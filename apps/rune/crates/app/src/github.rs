@@ -187,15 +187,15 @@ impl State {
     }
 
     pub(crate) fn github_step(&mut self, event: Event) -> Option<TaskId> {
-        let step = github::step(&mut self.github.cache, event);
+        let step = github::step(&mut self.session.github.cache, event);
         self.run_github(step.effects);
         step.task
     }
 
     fn github_write(&mut self, event: Event, then: Then) {
-        let step = github::step(&mut self.github.cache, event);
+        let step = github::step(&mut self.session.github.cache, event);
         if let Some(task) = step.task {
-            self.github.then.insert(task, then);
+            self.session.github.then.insert(task, then);
         }
         self.run_github(step.effects);
     }
@@ -205,9 +205,9 @@ impl State {
             match effect {
                 Effect::Call { task, call } => {
                     let request = HttpRequest { method: Method::Post, path: call.path.to_owned(), body: Some(call.request), command_id: None };
-                    match &mut self.host {
+                    match &mut self.session.host {
                         Some(host) => host.request(request, crate::host::Fetch::Github(task)),
-                        None => self.github.unsent.push((task, request)),
+                        None => self.session.github.unsent.push((task, request)),
                     }
                 }
                 Effect::Log { message } => log::warn!("[github] {message}"),
@@ -226,12 +226,12 @@ impl State {
     }
 
     fn github_settled(&mut self, task: TaskId, outcome: Option<Reply>) {
-        let (Some(then), Some(reply)) = (self.github.then.remove(&task), outcome) else {
+        let (Some(then), Some(reply)) = (self.session.github.then.remove(&task), outcome) else {
             return;
         };
         match then {
             Then::Merge { key, action } => {
-                if let Some(item) = self.github.items.get_mut(&key) {
+                if let Some(item) = self.session.github.items.get_mut(&key) {
                     item.acting = false;
                 }
                 match reply {
@@ -250,7 +250,7 @@ impl State {
                 }
             }
             Then::Comment { key, thread, sent } => {
-                let Some(item) = self.github.items.get_mut(&key) else {
+                let Some(item) = self.session.github.items.get_mut(&key) else {
                     return;
                 };
                 match thread {
@@ -281,15 +281,15 @@ impl State {
                 }
             }
             Then::Edit { session, what } => {
-                let still_open = self.github.picker.as_ref().is_some_and(|p| p.session == session);
+                let still_open = self.session.github.picker.as_ref().is_some_and(|p| p.session == session);
                 match reply {
                     Ok(_) if still_open => {
-                        self.github.picker = None;
+                        self.session.github.picker = None;
                         self.overlays.close(PICKER);
                     }
                     Ok(_) => {}
                     Err(f) => {
-                        if let Some(picker) = self.github.picker.as_mut().filter(|p| p.session == session) {
+                        if let Some(picker) = self.session.github.picker.as_mut().filter(|p| p.session == session) {
                             picker.applying = false;
                         }
                         self.report_write_failure(what, &f);
@@ -297,7 +297,7 @@ impl State {
                 }
             }
             Then::Busy { key, what } => {
-                if let Some(item) = self.github.items.get_mut(&key) {
+                if let Some(item) = self.session.github.items.get_mut(&key) {
                     item.busy = false;
                 }
                 if let Err(f) = reply {
@@ -305,7 +305,7 @@ impl State {
                 }
             }
             Then::CreateLabel { session } => {
-                let Some(picker) = self.github.picker.as_mut().filter(|p| p.session == session) else {
+                let Some(picker) = self.session.github.picker.as_mut().filter(|p| p.session == session) else {
                     if let Err(f) = reply {
                         self.report_write_failure("create the label", &f);
                     }
@@ -342,7 +342,7 @@ impl State {
     /// the visible item tab's reads. Returns the next time it wants to run.
     pub(crate) fn github_tick(&mut self) -> Option<f64> {
         let typing = self.github_sign_in_tick();
-        if self.status != client::link::Status::Live {
+        if self.session.status != client::link::Status::Live {
             return typing;
         }
         let mut next = Vec::new();
@@ -374,20 +374,20 @@ impl State {
     }
 
     fn github_panel_tick(&mut self, cwd: &str) -> Option<f64> {
-        let fresh_context = matches!(&self.github.context_read, Some((read, _)) if read == cwd);
+        let fresh_context = matches!(&self.session.github.context_read, Some((read, _)) if read == cwd);
         if !fresh_context {
-            self.github.context_read = Some((cwd.to_owned(), self.now));
+            self.session.github.context_read = Some((cwd.to_owned(), self.now));
             self.github_step(Event::LoadContext(cwd.to_owned()));
             return None;
         }
-        let context = self.github.cache.context(cwd).data?;
+        let context = self.session.github.cache.context(cwd).data?;
         if let Some(blocker) = blocker(&context) {
             if blocker == Blocker::NotGithub {
                 return None;
             }
-            let at = self.github.context_read.as_ref().map_or(self.now, |(_, at)| *at);
+            let at = self.session.github.context_read.as_ref().map_or(self.now, |(_, at)| *at);
             if self.now - at >= STATUS_POLL_SECS {
-                self.github.context_read = Some((cwd.to_owned(), self.now));
+                self.session.github.context_read = Some((cwd.to_owned(), self.now));
                 self.github_step(Event::LoadContext(cwd.to_owned()));
             }
             return Some(at + STATUS_POLL_SECS);
@@ -395,7 +395,7 @@ impl State {
         let RepoResolution::Resolved { origin, upstream } = &context.repo else {
             return None;
         };
-        let filter = self.github.cache.filter(cwd);
+        let filter = self.session.github.cache.filter(cwd);
         // A fork's upstream filter left over from another working copy falls back to origin.
         if upstream.is_none() && filter.repo == RepoSlot::Upstream {
             self.github_set_filter(cwd, model::github::FilterPatch { repo: Some(RepoSlot::Origin), ..Default::default() });
@@ -403,18 +403,18 @@ impl State {
         }
         let slot = if filter.repo == RepoSlot::Upstream { upstream.as_ref().unwrap_or(origin) } else { origin };
         let repo_id = format!("{}/{}", slot.host, slot.full_name());
-        match &self.github.list_read {
+        match &self.session.github.list_read {
             Some((read, id, at)) if read == cwd && *id == repo_id => {
                 let at = *at;
                 if self.now - at >= LIST_POLL_SECS {
-                    self.github.list_read = Some((cwd.to_owned(), repo_id, self.now));
+                    self.session.github.list_read = Some((cwd.to_owned(), repo_id, self.now));
                     self.github_step(Event::LoadList(cwd.to_owned(), None));
                     return Some(self.now + LIST_POLL_SECS);
                 }
                 Some(at + LIST_POLL_SECS)
             }
             _ => {
-                self.github.list_read = Some((cwd.to_owned(), repo_id, self.now));
+                self.session.github.list_read = Some((cwd.to_owned(), repo_id, self.now));
                 self.github_step(Event::LoadList(cwd.to_owned(), None));
                 Some(self.now + LIST_POLL_SECS)
             }
@@ -423,7 +423,7 @@ impl State {
 
     /// `setFilter`: the list reloads through the store.
     pub fn github_set_filter(&mut self, cwd: &str, patch: model::github::FilterPatch) {
-        self.github.list_read = self.github.list_read.take().map(|(c, id, _)| (c, id, self.now));
+        self.session.github.list_read = self.session.github.list_read.take().map(|(c, id, _)| (c, id, self.now));
         self.github_step(Event::SetFilter(cwd.to_owned(), patch));
     }
 
@@ -435,38 +435,38 @@ impl State {
 
     pub fn github_retry_context(&mut self) {
         if let Some(cwd) = self.github_cwd() {
-            self.github.context_read = Some((cwd.clone(), self.now));
+            self.session.github.context_read = Some((cwd.clone(), self.now));
             self.github_step(Event::LoadContext(cwd));
         }
     }
 
     /// The search field changed: it commits after a pause, or on Enter.
     pub fn github_search_edited(&mut self) {
-        self.github.search_edited = Some(self.now);
+        self.session.github.search_edited = Some(self.now);
     }
 
     pub fn github_search_commit(&mut self) {
-        self.github.search_edited = None;
+        self.session.github.search_edited = None;
         let Some(cwd) = self.github_cwd() else { return };
-        let text = self.github.search.text.clone();
-        if self.github.search_sent == (cwd.clone(), text.clone()) {
+        let text = self.session.github.search.text.clone();
+        if self.session.github.search_sent == (cwd.clone(), text.clone()) {
             return;
         }
-        self.github.search_sent = (cwd.clone(), text.clone());
+        self.session.github.search_sent = (cwd.clone(), text.clone());
         self.github_set_filter(&cwd, model::github::FilterPatch { search: Some(text), ..Default::default() });
     }
 
     fn github_search_due(&mut self) -> Option<f64> {
         let cwd = self.github_cwd()?;
         // Another working copy's filter replaces the text (`SearchField` keyed by cwd).
-        if self.github.search_sent.0 != cwd {
-            let search = self.github.cache.filter(&cwd).search;
-            self.github.search = TextEdit::new(&search);
-            self.github.search_sent = (cwd, search);
-            self.github.search_edited = None;
+        if self.session.github.search_sent.0 != cwd {
+            let search = self.session.github.cache.filter(&cwd).search;
+            self.session.github.search = TextEdit::new(&search);
+            self.session.github.search_sent = (cwd, search);
+            self.session.github.search_edited = None;
             return None;
         }
-        let edited = self.github.search_edited?;
+        let edited = self.session.github.search_edited?;
         let due = edited + SEARCH_DEBOUNCE_SECS;
         if self.now >= due {
             self.github_search_commit();
@@ -477,9 +477,9 @@ impl State {
 
     /// The GitHub item tab on screen, if any.
     pub(crate) fn github_visible_item(&self) -> Option<ItemRef> {
-        self.workspace.ready.then_some(())?;
-        let pane = &self.workspace.tree().active_pane_id;
-        let leaf = model::workspace::leaves(self.workspace.root()).into_iter().find(|l| &l.id == pane)?;
+        self.session.workspace.ready.then_some(())?;
+        let pane = &self.session.workspace.tree().active_pane_id;
+        let leaf = model::workspace::leaves(self.session.workspace.root()).into_iter().find(|l| &l.id == pane)?;
         let tab = leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref())?;
         item_ref(tab)
     }
@@ -487,7 +487,7 @@ impl State {
     fn github_item_tick(&mut self, at: &ItemRef) -> Option<f64> {
         let key = github::item_key(&at.cwd, at.repo, at.number);
         let now = self.now;
-        let item = self.github.items.entry(key).or_default();
+        let item = self.session.github.items.entry(key).or_default();
         let first = item.read.is_none();
         let due = item.read.is_some_and(|read| now - read >= ITEM_POLL_SECS);
         if first || due {
@@ -500,23 +500,23 @@ impl State {
                 if at.kind == model::github::ItemKind::Pr {
                     self.github_step(Event::LoadChecks(at.clone(), None));
                 }
-                let meta = self.github.cache.meta(&at.cwd, at.repo);
+                let meta = self.session.github.cache.meta(&at.cwd, at.repo);
                 if meta.is_none_or(|m| m.data.is_none() && m.status != github::Status::Loading) {
                     self.github_step(Event::LoadRepoMeta(at.cwd.clone(), at.repo, None));
                 }
             }
         }
-        let detail = self.github.cache.item(at).and_then(|r| r.data.clone());
-        let checks = self.github.cache.item_checks(at).and_then(|r| r.data.clone());
+        let detail = self.session.github.cache.item(at).and_then(|r| r.data.clone());
+        let checks = self.session.github.cache.item_checks(at).and_then(|r| r.data.clone());
         // After a push the item reports a new head before the cached checks do.
         let head = detail.as_ref().and_then(|d| d.pr.as_ref()).map(|pr| pr.head_sha.clone());
         let stale = matches!((&head, &checks), (Some(head), Some(c)) if &c.head_sha != head);
-        let loading = self.github.cache.item_checks(at).is_some_and(|r| r.status == github::Status::Loading);
+        let loading = self.session.github.cache.item_checks(at).is_some_and(|r| r.status == github::Status::Loading);
         if stale && !loading {
             self.github_step(Event::LoadChecks(at.clone(), Some(LoadOptions { refresh: Some(true) })));
         }
         let rollup = if stale { detail.as_ref().and_then(|d| d.item.checks) } else { checks.and_then(|c| c.rollup).or(detail.and_then(|d| d.item.checks)) };
-        let item = self.github.items.get_mut(&github::item_key(&at.cwd, at.repo, at.number))?;
+        let item = self.session.github.items.get_mut(&github::item_key(&at.cwd, at.repo, at.number))?;
         let mut wake = item.read.map(|r| r + ITEM_POLL_SECS);
         if at.kind == model::github::ItemKind::Pr && rollup == Some(model::github::CheckRollup::Pending) {
             let read = item.checks_read.unwrap_or(now);
@@ -531,12 +531,12 @@ impl State {
 
     /// `GithubPanel.openItem`: the item opens as a pane tab.
     pub fn github_open_item(&mut self, cwd: &str, item: &model::github::ListItem) {
-        let repo = self.github.cache.filter(cwd).repo;
+        let repo = self.session.github.cache.filter(cwd).repo;
         let kind = match item.kind {
             model::github::ItemKind::Issue => "issue",
             model::github::ItemKind::Pr => "pr",
         };
-        self.workspace.step(model::workspace::Event::AddGithubItemTab(
+        self.session.workspace.step(model::workspace::Event::AddGithubItemTab(
             model::workspace::GithubItem { cwd: cwd.to_owned(), repo: repo.as_str().to_owned(), kind: kind.to_owned(), number: item.number, title: item.title.clone() },
             None,
         ));
@@ -545,21 +545,21 @@ impl State {
 
     /// Opens one of an item tab's overlays for that item only.
     pub fn github_open_for(&mut self, overlay: &'static str, at: &ItemRef) {
-        self.github.owner = Some(github::item_key(&at.cwd, at.repo, at.number));
+        self.session.github.owner = Some(github::item_key(&at.cwd, at.repo, at.number));
         self.overlays.open(overlay);
     }
 
     /// Whether `overlay` is open for this item, not another tab's.
     pub fn github_is_open_for(&self, overlay: &str, at: &ItemRef) -> bool {
-        self.overlays.is_open(overlay) && self.github.owner.as_deref() == Some(github::item_key(&at.cwd, at.repo, at.number).as_str())
+        self.overlays.is_open(overlay) && self.session.github.owner.as_deref() == Some(github::item_key(&at.cwd, at.repo, at.number).as_str())
     }
 
     /// The tab an item overlay is open for went away: the menu or confirm is neither drawn nor
     /// closable any more, so it closes here rather than sit on the back stack unseen. A tab in
     /// a split or another pane keeps the overlay; a parked project's closes with the switch.
     pub(crate) fn github_reap_owner(&mut self) -> bool {
-        let Some(owner) = self.github.owner.clone() else { return false };
-        let shown = model::workspace::leaves(self.workspace.root())
+        let Some(owner) = self.session.github.owner.clone() else { return false };
+        let shown = model::workspace::leaves(self.session.workspace.root())
             .into_iter()
             .flat_map(|leaf| leaf.tabs.iter())
             .filter_map(item_ref)
@@ -570,7 +570,7 @@ impl State {
         for overlay in [ITEM_MENU, STATE_BUTTON_MENU, MERGE_METHOD, MERGE_CONFIRM] {
             self.overlays.close(overlay);
         }
-        self.github.owner = None;
+        self.session.github.owner = None;
         true
     }
 
@@ -585,7 +585,7 @@ impl State {
     }
 
     pub fn github_item_ui(&mut self, at: &ItemRef) -> &mut ItemUi {
-        self.github.items.entry(github::item_key(&at.cwd, at.repo, at.number)).or_default()
+        self.session.github.items.entry(github::item_key(&at.cwd, at.repo, at.number)).or_default()
     }
 
     /// `BranchRef`: the head branch name on the clipboard. The button reads Copied for 1.5 s.
@@ -601,7 +601,7 @@ impl State {
     pub(crate) fn github_branch_copy_tick(&mut self) -> bool {
         let now = self.now;
         let mut changed = false;
-        for item in self.github.items.values_mut() {
+        for item in self.session.github.items.values_mut() {
             if item.branch_copied_until.is_some_and(|until| until <= now) {
                 item.branch_copied_until = None;
                 changed = true;
@@ -670,19 +670,19 @@ impl State {
     pub fn github_open_picker(&mut self, of: PickerFor, initial: Vec<String>) {
         let (cwd, repo, mode) = match &of {
             PickerFor::LabelFilter(cwd) => {
-                let filter = self.github.cache.filter(cwd);
+                let filter = self.session.github.cache.filter(cwd);
                 (cwd.clone(), filter.repo, filter.label_mode)
             }
             PickerFor::Labels(at) | PickerFor::Assignees(at) => (at.cwd.clone(), at.repo, Default::default()),
         };
-        let meta = self.github.cache.meta(&cwd, repo);
+        let meta = self.session.github.cache.meta(&cwd, repo);
         if meta.is_none_or(|m| m.data.is_none() && m.status != github::Status::Loading) {
             self.github_step(Event::LoadRepoMeta(cwd, repo, None));
         }
         self.overlays.close(ITEM_MENU);
-        self.github.sessions += 1;
-        self.github.picker = Some(Picker {
-            session: self.github.sessions,
+        self.session.github.sessions += 1;
+        self.session.github.picker = Some(Picker {
+            session: self.session.github.sessions,
             of,
             opened: initial.clone(),
             selected: initial,
@@ -696,12 +696,12 @@ impl State {
     }
 
     pub fn github_close_picker(&mut self) {
-        self.github.picker = None;
+        self.session.github.picker = None;
         self.overlays.close(PICKER);
     }
 
     pub fn github_toggle_pick(&mut self, value: &str) {
-        let Some(picker) = self.github.picker.as_mut() else { return };
+        let Some(picker) = self.session.github.picker.as_mut() else { return };
         // Done already sent its snapshot: a pick now would vanish when the picker closes.
         if picker.applying {
             return;
@@ -715,7 +715,7 @@ impl State {
 
     /// The picker's apply button.
     pub fn github_apply_picker(&mut self) {
-        let Some(picker) = self.github.picker.as_mut() else { return };
+        let Some(picker) = self.session.github.picker.as_mut() else { return };
         let added = |next: &[String], prev: &[String]| -> Vec<String> { next.iter().filter(|v| !prev.contains(v)).cloned().collect() };
         let (selected, opened) = (picker.selected.clone(), picker.opened.clone());
         match picker.of.clone() {
@@ -743,7 +743,7 @@ impl State {
 
     /// The create form's Create label.
     pub fn github_create_label(&mut self) {
-        let Some(picker) = self.github.picker.as_mut() else { return };
+        let Some(picker) = self.session.github.picker.as_mut() else { return };
         let (PickerFor::Labels(at), Some((name, color, description))) = (&picker.of, &picker.create) else { return };
         let name = name.text.trim().to_owned();
         if name.is_empty() || picker.creating {

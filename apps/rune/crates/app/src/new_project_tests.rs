@@ -44,7 +44,7 @@ fn typed(rt: &mut Runtime<State>, text: &str) {
 
 fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<Value> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -153,7 +153,7 @@ fn advanced_options_scaffold_a_template_with_git_and_its_env_vars() {
     let added = calls(&rt, WsRequestType::AddProject);
     assert_eq!(added[0]["color"], "green");
     let id = added[0]["id"].as_str().unwrap().to_owned();
-    let known = rt.state.projects.prefs.known.iter().find(|(p, _)| *p == id).map(|(_, f)| f.clone()).expect("remembered before the reply");
+    let known = rt.state.session.projects.prefs.known.iter().find(|(p, _)| *p == id).map(|(_, f)| f.clone()).expect("remembered before the reply");
     assert_eq!(known.default_shell.as_deref(), Some(if cfg!(windows) { "powershell" } else { "bash" }));
     assert_eq!(known.env_vars.as_ref().map(Vec::len), Some(2));
     assert!(rt.state.new_project_registered(&id, Ok(())));
@@ -181,7 +181,7 @@ fn listed(rt: &mut Runtime<State>, path: &str, entries: Value) {
 #[test]
 fn the_picker_browses_the_server_and_fills_the_root() {
     let mut rt = opened((1280.0, 800.0));
-    rt.state.composer.selector.acp_catalog = Some(json!({ "host": { "os": "linux" } }));
+    rt.state.session.composer.selector.acp_catalog = Some(json!({ "host": { "os": "linux" } }));
     rt.state.open_picker(PickFor::NewProject);
     settle(&mut rt);
     assert_eq!(rt.state.overlays.top(), Some(PICKER));
@@ -211,7 +211,7 @@ fn the_picker_browses_the_server_and_fills_the_root() {
 #[test]
 fn escape_closes_the_picker_before_the_modal_and_a_late_listing_is_dropped() {
     let mut rt = opened((1280.0, 800.0));
-    rt.state.composer.selector.acp_catalog = Some(json!({ "host": { "os": "windows" } }));
+    rt.state.session.composer.selector.acp_catalog = Some(json!({ "host": { "os": "windows" } }));
     rt.state.open_picker(PickFor::NewProject);
     assert_eq!(rt.state.new_project.picker.current, "C:\\");
     let stale = rt.state.new_project.picker.session;
@@ -238,13 +238,13 @@ fn the_picker_waits_for_the_catalog_then_falls_back() {
 fn project_settings_browse_fills_its_root_directory() {
     let mut rt = runtime_at((1280.0, 800.0));
     rt.state.overlays.open(crate::project_settings::PROJECT);
-    rt.state.composer.selector.acp_catalog = Some(json!({ "host": { "os": "linux" } }));
+    rt.state.session.composer.selector.acp_catalog = Some(json!({ "host": { "os": "linux" } }));
     rt.state.open_picker(PickFor::ProjectSettings);
     listed(&mut rt, "/", json!([{ "name": "w", "path": "/w", "type": "directory" }]));
     tap(&mut rt, "picker-entry0");
     listed(&mut rt, "/w", json!([]));
     rt.state.folder_picker_select();
-    assert_eq!(rt.state.project_ui.path.text, "/w");
+    assert_eq!(rt.state.session.project_ui.path.text, "/w");
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn the_phone_form_has_44_point_fields_and_buttons() {
     assert_eq!(height(&rt, "browse"), 44.0);
     assert_eq!(height(&rt, "create"), 44.0);
     assert_eq!(height(&rt, "advanced"), 44.0);
-    rt.state.composer.selector.acp_catalog = Some(json!({ "host": { "os": "linux" } }));
+    rt.state.session.composer.selector.acp_catalog = Some(json!({ "host": { "os": "linux" } }));
     rt.state.open_picker(PickFor::NewProject);
     listed(&mut rt, "/", json!([{ "name": "srv", "path": "/srv", "type": "directory" }]));
     assert_eq!(height(&rt, "picker-entry0"), 44.0);

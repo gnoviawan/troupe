@@ -18,7 +18,7 @@ fn event(body: Value) -> Event {
 }
 
 fn store_writes(s: &crate::State) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|command| match command {
@@ -29,7 +29,7 @@ fn store_writes(s: &crate::State) -> Vec<Value> {
 }
 
 fn sent(s: &crate::State, kind: WsRequestType) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|command| match command {
@@ -43,7 +43,7 @@ fn sent(s: &crate::State, kind: WsRequestType) -> Vec<Value> {
 fn closing_a_background_chat_drops_its_transcript() {
     let mut s = loaded();
     s.install_new_chat(CHAT, "agent-1");
-    s.chat.acp.messages.get_mut(CHAT).expect("messages").push(ChatMessage {
+    s.session.chat.acp.messages.get_mut(CHAT).expect("messages").push(ChatMessage {
         id: "m1".into(),
         role: Role::Agent,
         blocks: vec![json!({ "type": "text", "text": "keep-me-not" })],
@@ -55,25 +55,25 @@ fn closing_a_background_chat_drops_its_transcript() {
         read_only_guard: None,
         rest: Default::default(),
     });
-    s.chat.acp.tool_calls.insert(CHAT.into(), vec![json!({ "toolCallId": "tool-1" }).as_object().unwrap().clone()]);
-    s.chat.acp.sessions.get_mut(CHAT).expect("session").status = SessionStatus::Closed;
-    s.chat.acp.book.open_chat_tabs.clear();
+    s.session.chat.acp.tool_calls.insert(CHAT.into(), vec![json!({ "toolCallId": "tool-1" }).as_object().unwrap().clone()]);
+    s.session.chat.acp.sessions.get_mut(CHAT).expect("session").status = SessionStatus::Closed;
+    s.session.chat.acp.book.open_chat_tabs.clear();
     s.acp_step(event(json!({ "closeSession": CHAT })));
-    assert!(s.chat.acp.messages.get(CHAT).is_none_or(|m| m.is_empty()), "closed chat kept its messages");
-    assert!(s.chat.acp.tool_calls.get(CHAT).is_none_or(|t| t.is_empty()), "closed chat kept its tool calls");
+    assert!(s.session.chat.acp.messages.get(CHAT).is_none_or(|m| m.is_empty()), "closed chat kept its messages");
+    assert!(s.session.chat.acp.tool_calls.get(CHAT).is_none_or(|t| t.is_empty()), "closed chat kept its tool calls");
 }
 
 #[test]
 fn a_remembered_auth_method_is_written_and_read_back() {
     let mut s = loaded();
     s.test_shared_read(crate::sync::Shared::AcpAuthMethods, 1);
-    s.chat.acp.config_to_live_agent.insert("claude".into(), json!("agent-1"));
-    s.chat.acp.agents.insert(
+    s.session.chat.acp.config_to_live_agent.insert("claude".into(), json!("agent-1"));
+    s.session.chat.acp.agents.insert(
         "agent-1".into(),
         json!({ "id": "agent-1", "authMethods": [{ "id": "oauth", "type": "agent" }] }),
     );
     s.acp_step(event(json!({ "authenticateAgent": ["agent-1", "oauth", null] })));
-    let call = s.sync.sent.iter().find_map(|command| match command {
+    let call = s.session.sync.sent.iter().find_map(|command| match command {
         Command::Call { call, kind: WsRequestType::AuthenticateAgent, .. } => Some(*call),
         _ => None,
     });
@@ -89,7 +89,7 @@ fn a_remembered_auth_method_is_written_and_read_back() {
     let mut fresh = loaded();
     fresh.auth_methods_loaded(Some(data.clone()), false);
     assert_eq!(
-        fresh.chat.acp.book.remembered_auth_methods.get("claude").map(String::as_str),
+        fresh.session.chat.acp.book.remembered_auth_methods.get("claude").map(String::as_str),
         Some("oauth"),
         "a reload did not restore the remembered method"
     );
@@ -98,7 +98,7 @@ fn a_remembered_auth_method_is_written_and_read_back() {
 #[test]
 fn an_agent_browser_tab_is_tracked_and_logout_reaches_the_host() {
     let mut s = loaded();
-    s.chat.acp.book.desktop = true;
+    s.session.chat.acp.book.desktop = true;
     s.acp_step(event(json!({
         "_onBrowserAgentTab": [{
             "action": "open",
@@ -117,7 +117,7 @@ fn an_agent_browser_tab_is_tracked_and_logout_reaches_the_host() {
     s.acp_step(event(json!({ "_onBrowserTabClosed": { "tabId": "agent-tab-1" } })));
     assert_eq!(s.browser.control.agent_tab_session("agent-tab-1"), None, "the closed tab stayed tracked");
 
-    s.chat.acp.agents.insert(
+    s.session.chat.acp.agents.insert(
         "agent-1".into(),
         json!({ "capabilities": { "auth": { "logout": true } } }),
     );
@@ -130,13 +130,13 @@ fn an_agent_browser_tab_is_tracked_and_logout_reaches_the_host() {
 fn a_factory_sign_in_reads_the_host_key_before_it_authenticates() {
     let mut s = loaded();
     s.install_new_chat(CHAT, "agent-1");
-    s.chat.acp.config_to_live_agent.insert("factory-droid".into(), json!("agent-1"));
-    s.chat.acp.agents.insert(
+    s.session.chat.acp.config_to_live_agent.insert("factory-droid".into(), json!("agent-1"));
+    s.session.chat.acp.agents.insert(
         "agent-1".into(),
         json!({ "authMethods": [{ "id": "factory-api-key", "type": "agent" }] }),
     );
     s.acp_step(event(json!({ "setMode": [CHAT, "plan"] })));
-    let call = s.sync.sent.iter().find_map(|command| match command {
+    let call = s.session.sync.sent.iter().find_map(|command| match command {
         Command::Call { call, kind: WsRequestType::SetMode, .. } => Some(*call),
         _ => None,
     });
@@ -149,7 +149,7 @@ fn a_factory_sign_in_reads_the_host_key_before_it_authenticates() {
             details: None,
         }),
     });
-    assert!(!s.chat.factory_key.is_empty(), "the host was not asked whether a Factory key is stored");
+    assert!(!s.session.chat.factory_key.is_empty(), "the host was not asked whether a Factory key is stored");
     assert!(sent(&s, WsRequestType::AuthenticateAgent).is_empty(), "authenticate ran before the key status");
     s.factory_key_fetched(Ok(json!({ "configured": true })));
     assert_eq!(
@@ -163,16 +163,16 @@ fn two_factory_sign_ins_both_continue_from_one_key_read() {
     let mut s = loaded();
     for (chat, agent) in [(CHAT, "agent-1"), ("chat-2", "agent-2")] {
         s.install_new_chat(chat, agent);
-        s.chat.acp.agents.insert(
+        s.session.chat.acp.agents.insert(
             agent.into(),
             json!({ "authMethods": [{ "id": "factory-api-key", "type": "agent" }] }),
         );
     }
-    s.chat.acp.config_to_live_agent.insert("factory-droid".into(), json!("agent-1"));
-    s.chat.acp.config_to_live_agent.insert("factory-droid\u{0}chat-2".into(), json!("agent-2"));
+    s.session.chat.acp.config_to_live_agent.insert("factory-droid".into(), json!("agent-1"));
+    s.session.chat.acp.config_to_live_agent.insert("factory-droid\u{0}chat-2".into(), json!("agent-2"));
     for chat in [CHAT, "chat-2"] {
         s.acp_step(event(json!({ "setMode": [chat, "plan"] })));
-        let call = s.sync.sent.iter().rev().find_map(|command| match command {
+        let call = s.session.sync.sent.iter().rev().find_map(|command| match command {
             Command::Call { call, kind: WsRequestType::SetMode, .. } => Some(*call),
             _ => None,
         });
@@ -185,7 +185,7 @@ fn two_factory_sign_ins_both_continue_from_one_key_read() {
             }),
         });
     }
-    assert_eq!(s.chat.factory_key.len(), 2, "the first Factory key read was replaced");
+    assert_eq!(s.session.chat.factory_key.len(), 2, "the first Factory key read was replaced");
     s.factory_key_fetched(Ok(json!({ "configured": true })));
     let agents: Vec<String> = sent(&s, WsRequestType::AuthenticateAgent)
         .iter()
@@ -197,13 +197,13 @@ fn two_factory_sign_ins_both_continue_from_one_key_read() {
 #[test]
 fn a_remembered_method_waits_for_the_read_then_saves_the_merged_book() {
     let mut s = loaded();
-    s.chat.acp.config_to_live_agent.insert("claude".into(), json!("agent-1"));
-    s.chat.acp.agents.insert(
+    s.session.chat.acp.config_to_live_agent.insert("claude".into(), json!("agent-1"));
+    s.session.chat.acp.agents.insert(
         "agent-1".into(),
         json!({ "id": "agent-1", "authMethods": [{ "id": "oauth", "type": "agent" }] }),
     );
     s.acp_step(event(json!({ "authenticateAgent": ["agent-1", "oauth", null] })));
-    let call = s.sync.sent.iter().find_map(|command| match command {
+    let call = s.session.sync.sent.iter().find_map(|command| match command {
         Command::Call { call, kind: WsRequestType::AuthenticateAgent, .. } => Some(*call),
         _ => None,
     });
@@ -215,7 +215,7 @@ fn a_remembered_method_waits_for_the_read_then_saves_the_merged_book() {
         store_writes(&s).iter().all(|payload| payload["key"] != "shared/lww/acp/auth-methods"),
         "the method was written before the key was read"
     );
-    let read = s.sync.sent.iter().find_map(|command| match command {
+    let read = s.session.sync.sent.iter().find_map(|command| match command {
         Command::Call { call, kind: WsRequestType::StoreRead, payload, .. }
             if payload["key"] == "shared/lww/acp/auth-methods" =>
         {
@@ -243,13 +243,13 @@ fn a_remembered_method_waits_for_the_read_then_saves_the_merged_book() {
 fn a_host_merge_replaces_a_method_this_client_did_not_change() {
     let mut s = loaded();
     s.test_shared_read(crate::sync::Shared::AcpAuthMethods, 1);
-    s.chat.acp.book.remembered_auth_methods.insert("a".into(), "oauth".into());
-    s.chat.acp.book.remembered_auth_methods.insert("b".into(), "old".into());
+    s.session.chat.acp.book.remembered_auth_methods.insert("a".into(), "oauth".into());
+    s.session.chat.acp.book.remembered_auth_methods.insert("b".into(), "old".into());
     s.write_shared(
         crate::sync::Shared::AcpAuthMethods,
         json!({ "a": "oauth", "b": "old" }),
     );
-    let call = s.sync.sent.iter().find_map(|command| match command {
+    let call = s.session.sync.sent.iter().find_map(|command| match command {
         Command::Call { call, kind: WsRequestType::StoreWrite, payload, .. }
             if payload["key"] == "shared/lww/acp/auth-methods" =>
         {
@@ -266,10 +266,10 @@ fn a_host_merge_replaces_a_method_this_client_did_not_change() {
         }))),
     });
     assert_eq!(
-        s.chat.acp.book.remembered_auth_methods.get("b").map(String::as_str),
+        s.session.chat.acp.book.remembered_auth_methods.get("b").map(String::as_str),
         Some("new")
     );
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.write_shared(crate::sync::Shared::AcpAuthMethods, json!({ "a": "oauth", "b": "new", "c": "x" }));
     let again = store_writes(&s)
         .into_iter()

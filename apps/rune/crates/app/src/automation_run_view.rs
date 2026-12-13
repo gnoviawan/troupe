@@ -19,18 +19,18 @@ use crate::automation_canvas::{Marks, cards_and_wires, look};
 use crate::automations_view::{now_ms, offset_min};
 
 fn run_lens(s: &mut State) -> &mut FlowState {
-    &mut s.automations.run_flow
+    &mut s.session.automations.run_flow
 }
 
 fn run_event(s: &mut State, event: FlowEvent, _: &mut Tx) {
     if let FlowEvent::Select(Some(Selection::Card(id))) = event {
-        s.automations.inspected = Some(id);
+        s.session.automations.inspected = Some(id);
     }
 }
 
 pub(crate) fn run_view(s: &State, t: &'static Tokens, run: &Run, phone: bool) -> El {
     let c = &t.colors;
-    let ui = &s.automations;
+    let ui = &s.session.automations;
     let steps = ui.steps.of(&run.id);
     let overlay = arun::overlay(run, steps.map_or(&[][..], Vec::as_slice), &ui.picks);
     let (label, tn) = run_presentation(run);
@@ -237,7 +237,7 @@ fn step_list(
     .variant(ButtonVariant::Ghost)
     .build(t)
     .key("automation-steps-toggle")
-    .on_press(|s: &mut State| s.automations.steps_closed = !s.automations.steps_closed);
+    .on_press(|s: &mut State| s.session.automations.steps_closed = !s.session.automations.steps_closed);
     let section = col()
         .key("automation-steps")
         .w_full()
@@ -313,7 +313,7 @@ fn step_list(
                     .font(TEXT_XS)
                     .color(c.muted_foreground),
             )
-            .on_press(move |s: &mut State| s.automations.inspected = Some(target.clone()))
+            .on_press(move |s: &mut State| s.session.automations.inspected = Some(target.clone()))
     };
     let trigger_status = overlay
         .cards

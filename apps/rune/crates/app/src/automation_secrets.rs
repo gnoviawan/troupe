@@ -61,7 +61,7 @@ impl State {
 
     /// The secret names the shown automation's graph references (`policy.secrets`).
     pub(crate) fn referenced_secrets(&self) -> Vec<String> {
-        let Some(detail) = self.automations.detail.data.as_ref() else {
+        let Some(detail) = self.session.automations.detail.data.as_ref() else {
             return Vec::new();
         };
         let names: BTreeSet<String> = detail
@@ -75,16 +75,16 @@ impl State {
 
     pub fn automation_open_secrets(&mut self) {
         let project = self
-            .automations
+            .session.automations
             .detail
             .data
             .as_ref()
             .map(|d| d.automation.project_id.clone())
-            .or_else(|| self.automations.project.clone());
+            .or_else(|| self.session.automations.project.clone());
         let Some(project) = project else {
             return;
         };
-        let secrets = &mut self.automations.secrets;
+        let secrets = &mut self.session.automations.secrets;
         if secrets.project.as_deref() != Some(project.as_str()) {
             // The request counter survives, so an old project's late read never matches.
             let request = secrets.request;
@@ -101,18 +101,18 @@ impl State {
     }
 
     pub fn automation_close_secrets(&mut self) {
-        let secrets = &mut self.automations.secrets;
+        let secrets = &mut self.session.automations.secrets;
         secrets.editing = None;
         secrets.draft = masked();
         self.close(SECRETS_DIALOG);
     }
 
     fn secrets_reload(&mut self) {
-        let Some(project) = self.automations.secrets.project.clone() else {
+        let Some(project) = self.session.automations.secrets.project.clone() else {
             return;
         };
-        self.automations.secrets.request += 1;
-        let request = self.automations.secrets.request;
+        self.session.automations.secrets.request += 1;
+        let request = self.session.automations.secrets.request;
         self.automation_send(
             Call::ListSecrets {
                 project_id: project.clone(),
@@ -122,26 +122,26 @@ impl State {
     }
 
     pub fn automation_edit_secret(&mut self, name: String) {
-        if !self.writes_admitted() || self.automations.secrets.busy {
+        if !self.writes_admitted() || self.session.automations.secrets.busy {
             return;
         }
-        let secrets = &mut self.automations.secrets;
+        let secrets = &mut self.session.automations.secrets;
         secrets.editing = Some(name);
         secrets.draft = masked();
     }
 
     pub fn automation_cancel_secret(&mut self) {
-        let secrets = &mut self.automations.secrets;
+        let secrets = &mut self.session.automations.secrets;
         secrets.draft = masked();
         secrets.editing = None;
     }
 
     /// Save: the typed value leaves the field before the call goes out.
     pub fn automation_save_secret(&mut self) {
-        if !self.writes_admitted() || self.automations.secrets.busy {
+        if !self.writes_admitted() || self.session.automations.secrets.busy {
             return;
         }
-        let secrets = &mut self.automations.secrets;
+        let secrets = &mut self.session.automations.secrets;
         let (Some(project), Some(name)) = (secrets.project.clone(), secrets.editing.clone()) else {
             return;
         };
@@ -163,13 +163,13 @@ impl State {
     }
 
     pub fn automation_delete_secret(&mut self, name: String) {
-        if !self.writes_admitted() || self.automations.secrets.busy {
+        if !self.writes_admitted() || self.session.automations.secrets.busy {
             return;
         }
-        let Some(project) = self.automations.secrets.project.clone() else {
+        let Some(project) = self.session.automations.secrets.project.clone() else {
             return;
         };
-        self.automations.secrets.busy = true;
+        self.session.automations.secrets.busy = true;
         self.automation_send(
             Call::DeleteSecret {
                 project_id: project.clone(),
@@ -184,7 +184,7 @@ impl State {
         fetch: VaultFetch,
         result: Result<serde_json::Value, client::http::HttpError>,
     ) {
-        let secrets = &mut self.automations.secrets;
+        let secrets = &mut self.session.automations.secrets;
         match fetch {
             VaultFetch::List { project, request } => {
                 if secrets.project.as_deref() != Some(project.as_str())
@@ -223,7 +223,7 @@ impl State {
 
 fn secret_row(s: &State, t: &'static Tokens, name: &str, referenced: bool, gated: bool) -> El {
     let c = &t.colors;
-    let ui = &s.automations.secrets;
+    let ui = &s.session.automations.secrets;
     let is_set = ui
         .stored
         .as_ref()
@@ -311,7 +311,7 @@ fn secret_row(s: &State, t: &'static Tokens, name: &str, referenced: bool, gated
                                 .build(t)
                                 .secure()
                                 .key("automation-secret-value")
-                                .on_edit_menu(|s: &mut State| &mut s.automations.secrets.draft)
+                                .on_edit_menu(|s: &mut State| &mut s.session.automations.secrets.draft)
                                 .on_submit(|s: &mut State, _tx: &mut rune::Tx| {
                                     s.automation_save_secret()
                                 }),
@@ -343,7 +343,7 @@ pub(crate) fn dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         return;
     }
     let c = &t.colors;
-    let ui = &s.automations.secrets;
+    let ui = &s.session.automations.secrets;
     let gated = !s.writes_admitted();
     let referenced = s.referenced_secrets();
     let names = secret_names(&referenced, ui.stored.as_ref());

@@ -147,7 +147,7 @@ impl State {
     }
 
     pub(crate) fn open_mcp_edit(&mut self, id: &str) {
-        let Some(server) = self.chat.acp.mcp_servers.iter().find(|s| s["id"] == json!(id)).cloned() else { return };
+        let Some(server) = self.session.chat.acp.mcp_servers.iter().find(|s| s["id"] == json!(id)).cloned() else { return };
         log::info!("[settings.McpServersSettings] edit dialog {id}");
         self.mcp_ui.dialog = Some(ServerDialog::of(&rules::draft_from_server(&server), Some(server)));
         self.overlays.open(DIALOG);
@@ -221,7 +221,7 @@ impl State {
 
     /// The paste-back fields follow the sign-in on screen.
     fn paste_flow(&self) -> Option<(String, Value)> {
-        self.chat.acp.mcp_oauth_paste_back.iter().next().map(|(id, pending)| (id.clone(), pending.clone()))
+        self.session.chat.acp.mcp_oauth_paste_back.iter().next().map(|(id, pending)| (id.clone(), pending.clone()))
     }
 
     fn complete_paste(&mut self) {

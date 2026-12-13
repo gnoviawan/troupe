@@ -31,7 +31,7 @@ fn reloaded(stored: Value) -> State {
 /// The value of the last workspace record write for `project`, envelope included.
 fn last_write(s: &State, project: &str) -> Value {
     let key = model::persistence::key(project);
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .rev()
@@ -47,14 +47,14 @@ fn last_write(s: &State, project: &str) -> Value {
 }
 
 fn tab_ids(s: &State) -> Vec<String> {
-    model::workspace::leaves(s.workspace.root())
+    model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter().map(|tab| tab.id().to_owned()))
         .collect()
 }
 
 fn open_dirs(s: &State) -> Vec<String> {
-    s.explorer.tree.open.iter().cloned().collect()
+    s.session.explorer.tree.open.iter().cloned().collect()
 }
 
 fn dir(path: &str) -> Entry {
@@ -65,12 +65,12 @@ fn dir(path: &str) -> Entry {
 fn src_open() -> State {
     let mut s = fresh();
     s.sync_explorer();
-    assert_eq!(s.explorer.tree.root.as_deref(), Some("/w/alpha"));
-    s.explorer.step(Tree::Listed { dir: "/w/alpha".into(), result: Ok(vec![dir("/w/alpha/src")]) });
+    assert_eq!(s.session.explorer.tree.root.as_deref(), Some("/w/alpha"));
+    s.session.explorer.step(Tree::Listed { dir: "/w/alpha".into(), result: Ok(vec![dir("/w/alpha/src")]) });
     // These tests have no host to answer a read, so open the folder the way a successful read
     // leaves it.
-    s.explorer.tree.open.insert("/w/alpha/src".into());
-    s.explorer.tree.listings.insert("/w/alpha/src".into(), Listing::Ready(vec![]));
+    s.session.explorer.tree.open.insert("/w/alpha/src".into());
+    s.session.explorer.tree.listings.insert("/w/alpha/src".into(), Listing::Ready(vec![]));
     s.sync_explorer();
     s.persist_workspace();
     s
@@ -93,7 +93,7 @@ fn image_pdf_and_video_tabs_come_back_after_a_reload() {
     let back = reloaded(stored);
     assert_eq!(tab_ids(&back), MEDIA.map(|p| format!("edit-{p}")));
     for path in MEDIA {
-        assert!(back.viewers.files.contains_key(path), "{path} shows in its viewer");
+        assert!(back.session.viewers.files.contains_key(path), "{path} shows in its viewer");
     }
 }
 
@@ -111,7 +111,7 @@ fn a_record_written_before_media_tabs_were_kept_still_loads() {
     });
     let back = reloaded(old);
     assert_eq!(tab_ids(&back), ["edit-/w/alpha/a.rs"], "a media tab with no entry is dropped as before");
-    assert!(back.editors.docs.docs.contains_key("/w/alpha/a.rs"));
+    assert!(back.session.editors.docs.docs.contains_key("/w/alpha/a.rs"));
 }
 
 #[test]
@@ -123,24 +123,24 @@ fn open_folders_are_saved_and_open_again_after_a_reload() {
     stored["data"]["expandedDirs"] = json!(["/w/alpha", "/w/alpha/src", "/elsewhere"]);
     let mut back = reloaded(stored);
     // Nothing answers a read by itself here, so the saved folder's listing lands by hand.
-    back.host = Some(crate::host::Host::quiet());
+    back.session.host = Some(crate::host::Host::quiet());
     back.sync_explorer();
     assert_eq!(open_dirs(&back), ["/w/alpha/src"], "the saved folder opens again; the root and the folder outside it do not");
-    back.explorer.step(Tree::Listed { dir: "/w/alpha/src".into(), result: Ok(vec![dir("/w/alpha/src/a.rs")]) });
+    back.session.explorer.step(Tree::Listed { dir: "/w/alpha/src".into(), result: Ok(vec![dir("/w/alpha/src/a.rs")]) });
     back.run_explorer_effects();
     back.sync_explorer();
     assert_eq!(open_dirs(&back), ["/w/alpha/src"], "a folder whose listing answers Ok stays open");
     assert!(
-        matches!(back.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Ready(entries)) if entries.len() == 1),
+        matches!(back.session.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Ready(entries)) if entries.len() == 1),
         "on the listing it asked for"
     );
-    assert_eq!(back.workspace.files.expanded_dirs, ["/w/alpha/src"], "and the record keeps it");
+    assert_eq!(back.session.workspace.files.expanded_dirs, ["/w/alpha/src"], "and the record keeps it");
 }
 
 #[test]
 fn a_closed_folder_is_saved_closed() {
     let mut s = src_open();
-    s.explorer.step(Tree::Press("/w/alpha/src".into()));
+    s.session.explorer.step(Tree::Press("/w/alpha/src".into()));
     s.sync_explorer();
     s.persist_workspace();
     assert_eq!(last_write(&s, "p-a")["data"]["expandedDirs"], json!([]));
@@ -153,12 +153,12 @@ fn a_project_switch_keeps_the_folders_of_the_project_left() {
     let mut s = src_open();
     s.select_project("p-b");
     s.sync_explorer();
-    assert_eq!(s.workspace.project(), Some("p-a"), "beta's record is not in yet");
-    assert_eq!(s.workspace.files.expanded_dirs, ["/w/alpha/src"]);
+    assert_eq!(s.session.workspace.project(), Some("p-a"), "beta's record is not in yet");
+    assert_eq!(s.session.workspace.files.expanded_dirs, ["/w/alpha/src"]);
     let mut answered = Vec::new();
-    while s.workspace.project() != Some("p-b") || s.workspace.record().is_none() {
+    while s.session.workspace.project() != Some("p-b") || s.session.workspace.record().is_none() {
         let call = s
-            .sync
+            .session.sync
             .sent
             .iter()
             .find_map(|c| match c {
@@ -174,19 +174,19 @@ fn a_project_switch_keeps_the_folders_of_the_project_left() {
         s.apply(Output::Reply { call, result: Ok(None) });
     }
     s.sync_explorer();
-    assert_eq!(s.explorer.tree.root.as_deref(), Some("/w/beta"));
+    assert_eq!(s.session.explorer.tree.root.as_deref(), Some("/w/beta"));
     assert_eq!(open_dirs(&s), Vec::<String>::new());
     // Nothing answers a read by itself here, so alpha's restored folder lists by hand.
-    s.host = Some(crate::host::Host::quiet());
+    s.session.host = Some(crate::host::Host::quiet());
     s.select_project("p-a");
     s.sync_explorer();
     s.sync_explorer();
-    assert_eq!(s.workspace.project(), Some("p-a"));
+    assert_eq!(s.session.workspace.project(), Some("p-a"));
     assert!(
-        matches!(s.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Loading)),
+        matches!(s.session.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Loading)),
         "alpha's own saved folder is listed again"
     );
-    s.explorer.step(Tree::Listed { dir: "/w/alpha/src".into(), result: Ok(vec![]) });
+    s.session.explorer.step(Tree::Listed { dir: "/w/alpha/src".into(), result: Ok(vec![]) });
     s.run_explorer_effects();
     assert_eq!(open_dirs(&s), ["/w/alpha/src"], "the folder opens again once its listing answers Ok");
 }
@@ -194,9 +194,9 @@ fn a_project_switch_keeps_the_folders_of_the_project_left() {
 /// Answers every read sent for `project` until it is the one shown.
 fn show_after_reads(s: &mut State, project: &str) {
     let mut answered = Vec::new();
-    while s.workspace.project() != Some(project) || s.workspace.record().is_none() {
+    while s.session.workspace.project() != Some(project) || s.session.workspace.record().is_none() {
         let call = s
-            .sync
+            .session.sync
             .sent
             .iter()
             .find_map(|c| match c {
@@ -218,8 +218,8 @@ fn show_after_reads(s: &mut State, project: &str) {
 fn a_folder_opened_just_before_a_switch_is_saved() {
     let mut s = fresh();
     s.sync_explorer();
-    s.explorer.step(Tree::Listed { dir: "/w/alpha".into(), result: Ok(vec![dir("/w/alpha/src")]) });
-    s.explorer.step(Tree::Press("/w/alpha/src".into()));
+    s.session.explorer.step(Tree::Listed { dir: "/w/alpha".into(), result: Ok(vec![dir("/w/alpha/src")]) });
+    s.session.explorer.step(Tree::Press("/w/alpha/src".into()));
     s.select_project("p-b");
     assert_eq!(last_write(&s, "p-a")["data"]["expandedDirs"], json!(["/w/alpha/src"]));
 }
@@ -228,11 +228,11 @@ fn a_folder_opened_just_before_a_switch_is_saved() {
 #[test]
 fn a_project_on_the_same_folder_does_not_inherit_open_folders() {
     let mut s = src_open();
-    s.projects.store.projects.iter_mut().find(|p| p.id == "p-b").unwrap().path = Some("/w/alpha".into());
+    s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-b").unwrap().path = Some("/w/alpha".into());
     s.select_project("p-b");
     show_after_reads(&mut s, "p-b");
     s.sync_explorer();
-    assert_eq!(s.explorer.tree.root.as_deref(), Some("/w/alpha"));
+    assert_eq!(s.session.explorer.tree.root.as_deref(), Some("/w/alpha"));
     assert_eq!(open_dirs(&s), Vec::<String>::new());
     s.select_project("p-a");
     s.sync_explorer();

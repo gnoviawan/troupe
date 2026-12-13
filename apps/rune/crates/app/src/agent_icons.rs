@@ -26,7 +26,7 @@ pub(crate) fn config_data(config: &AgentConfig) -> AgentIconData {
 pub(crate) fn chat_data(s: &State, session_id: &str) -> AgentIconData {
     let config = s
         .chat_config_id(session_id)
-        .and_then(|id| s.composer.agents.iter().find(|agent| agent.id == id));
+        .and_then(|id| s.session.composer.agents.iter().find(|agent| agent.id == id));
     config.map(config_data).unwrap_or_default()
 }
 
@@ -35,12 +35,12 @@ pub(crate) fn chat_data(s: &State, session_id: &str) -> AgentIconData {
 pub(crate) fn agent_ref_data(s: &State, agent_id: &str, name: Option<&str>) -> AgentIconData {
     // A running agent's id names no config: `selectAgentIdentity` finds the config it was
     // started from, so a native subagent wears its chat's icon rather than `Bot`.
-    if let Some(config) = live_config_id(s, agent_id).and_then(|id| s.composer.agents.iter().find(|config| config.id == id)) {
+    if let Some(config) = live_config_id(s, agent_id).and_then(|id| s.session.composer.agents.iter().find(|config| config.id == id)) {
         return config_data(config);
     }
     let canonical = model::selector::aliases::canonical_agent_id(agent_id);
     let registry = model::selector::aliases::registry_config_id(canonical);
-    let config = s.composer.agents.iter().find(|config| {
+    let config = s.session.composer.agents.iter().find(|config| {
         config.id == agent_id
             || config.id == registry
             || config.raw.get("templateId").and_then(serde_json::Value::as_str) == Some(canonical)
@@ -60,7 +60,7 @@ fn live_config_id(s: &State, agent_id: &str) -> Option<String> {
     if agent_id.is_empty() {
         return None;
     }
-    let acp = &s.chat.acp;
+    let acp = &s.session.chat.acp;
     acp.config_to_live_agent
         .iter()
         .find(|(_, live)| live.as_str() == Some(agent_id))
@@ -82,7 +82,7 @@ fn live_config_id(s: &State, agent_id: &str) -> Option<String> {
 pub(crate) fn shown_data(s: &State, host: &crate::composer::Host) -> Option<AgentIconData> {
     if let crate::composer::Host::Chat(session_id) = host {
         if let Some(target) = s.armed_config(session_id) {
-            if let Some(config) = s.composer.agents.iter().find(|agent| agent.id == target) {
+            if let Some(config) = s.session.composer.agents.iter().find(|agent| agent.id == target) {
                 return Some(config_data(config));
             }
             return Some(AgentIconData { agent_id: Some(target), template_id: None, name: None, icon: None, definition_icon: None });
@@ -90,7 +90,7 @@ pub(crate) fn shown_data(s: &State, host: &crate::composer::Host) -> Option<Agen
         if let Some(config) = s.shown_agent(host) {
             return Some(config_data(config));
         }
-        let session = s.chat.acp.sessions.get(session_id)?;
+        let session = s.session.chat.acp.sessions.get(session_id)?;
         return (!session.agent_id.is_empty()).then(|| AgentIconData {
             agent_id: Some(session.agent_id.clone()),
             template_id: None,

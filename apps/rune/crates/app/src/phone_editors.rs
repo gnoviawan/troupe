@@ -33,7 +33,7 @@ pub fn is_editor_kind(tab: &Tab) -> bool {
 
 /// The Editors tabs of every pane, in pane then tab order (`paneTabs`).
 pub fn rows(s: &State) -> Vec<EditorRow> {
-    model::workspace::leaves(s.workspace.root())
+    model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| {
             leaf.tabs
@@ -95,8 +95,8 @@ fn row_icon(t: &'static Tokens, tab: &Tab) -> El {
 
 /// The active pane's active tab (`activeTabId`).
 fn active_tab(s: &State) -> Option<String> {
-    let pane = &s.workspace.tree().active_pane_id;
-    model::workspace::leaves(s.workspace.root())
+    let pane = &s.session.workspace.tree().active_pane_id;
+    model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .find(|leaf| leaf.id == *pane)
         .and_then(|leaf| leaf.active_tab_id.clone())
@@ -117,7 +117,7 @@ pub fn list(s: &State, t: &'static Tokens) -> El {
                 .py(24.0),
         );
     }
-    let active_pane = &s.workspace.tree().active_pane_id;
+    let active_pane = &s.session.workspace.tree().active_pane_id;
     let active = active_tab(s);
     let mut seen = std::collections::BTreeSet::new();
     let mut list = list.role("group").label("Editors");
@@ -140,7 +140,7 @@ fn editor_row(s: &State, t: &'static Tokens, r: &EditorRow, active: bool, dup: b
     };
     // An editor with unsaved work shows the dirty dot (`fileNeedsAttention`).
     let dirty = match &r.tab {
-        Tab::Editor { file_path, .. } => s.workspace.files.get(file_path).is_some_and(|f| f.needs_attention()),
+        Tab::Editor { file_path, .. } => s.session.workspace.files.get(file_path).is_some_and(|f| f.needs_attention()),
         _ => false,
     };
     let (pane, tab, close_pane) = (r.pane.clone(), id.clone(), r.pane.clone());
@@ -184,8 +184,8 @@ impl State {
     /// of its way (`onConfirmOpened`).
     pub(crate) fn drawer_close_editor(&mut self, pane: &str, tab: &str) {
         log::info!("[phone] closing an editor tab in pane {pane} from the drawer");
-        self.workspace.close_in_pane(pane, tab);
-        if self.workspace.confirm_close.is_some() {
+        self.session.workspace.close_in_pane(pane, tab);
+        if self.session.workspace.confirm_close.is_some() {
             self.close(DRAWER);
         }
     }

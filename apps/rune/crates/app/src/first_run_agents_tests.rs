@@ -131,7 +131,7 @@ fn install_runs_on_the_host_and_reads_the_catalog_again() {
     tap(&mut rt, "onboarding-agent-action-codex-acp");
     assert!(shows(&rt, "Installing…"));
     assert!(!present(&rt, "onboarding-agent-action-codex-acp"), "Install hides while it runs");
-    let sent = rt.state.sync.sent.iter().filter(|c| matches!(c, Command::Call { kind: WsRequestType::InstallAcpAgent, payload, .. } if payload["agentId"] == "codex-acp")).count();
+    let sent = rt.state.session.sync.sent.iter().filter(|c| matches!(c, Command::Call { kind: WsRequestType::InstallAcpAgent, payload, .. } if payload["agentId"] == "codex-acp")).count();
     assert_eq!(sent, 1);
     rt.update_if(|s, _| {
         s.onboarding_installed("codex-acp", Err(WsError { code: "install_failed".into(), message: "disk full".into(), details: None }));
@@ -150,12 +150,12 @@ fn install_runs_on_the_host_and_reads_the_catalog_again() {
 fn check_again_reads_every_account_list() {
     let mut s = on_agents_step();
     s.acp_catalog_fetched(Ok(catalog()));
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     let mut rt = runtime(s);
     tap(&mut rt, "onboarding-check-again");
     let lists = rt
         .state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter(|c| matches!(c, Command::Call { kind: WsRequestType::ListClaudeAccounts | WsRequestType::ListCodexAccounts | WsRequestType::ListAntigravityAccounts, .. }))
@@ -183,7 +183,7 @@ fn with_no_ready_agent_the_step_offers_set_up_later() {
 fn agents_read_empty(s: &mut State) {
     s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
     let read = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .rev()
@@ -196,7 +196,7 @@ fn agents_read_empty(s: &mut State) {
 }
 
 fn agent_writes(s: &State) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -223,9 +223,9 @@ fn sign_in_saves_a_catalog_only_codex_before_its_dialog_opens() {
     s.acp_catalog_fetched(Ok(codex_ready_catalog()));
     s.account_group_mut(Provider::Codex).snapshot = Some(json!({ "defaultAccountId": "c1", "accounts": [{ "id": "c1", "name": "Home", "signedIn": false }] }));
     let mut rt = runtime(s);
-    assert!(rt.state.composer.agents.is_empty());
+    assert!(rt.state.session.composer.agents.is_empty());
     tap(&mut rt, "onboarding-agent-action-codex-acp");
-    assert!(rt.state.composer.agents.iter().any(|a| a.id == "acp-registry:codex-acp"), "the config is saved first");
+    assert!(rt.state.session.composer.agents.iter().any(|a| a.id == "acp-registry:codex-acp"), "the config is saved first");
     assert_eq!(agent_writes(&rt.state).len(), 1);
     assert!(rt.state.accounts_ui.sign_in.is_none(), "the dialog waits for the write, as React awaits the save");
     let call = agent_write_call(&rt.state);
@@ -245,12 +245,12 @@ fn a_failed_save_keeps_the_codex_sign_in_closed() {
     let call = agent_write_call(&rt.state);
     reply_to(&mut rt, call, Err(WsError { code: "IO".into(), message: "disk full".into(), details: None }));
     assert!(rt.state.accounts_ui.sign_in.is_none(), "no sign-in without its saved config");
-    assert!(rt.state.composer.agents.is_empty(), "the optimistic config rolls back");
+    assert!(rt.state.session.composer.agents.is_empty(), "the optimistic config rolls back");
     assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Could not start sign-in: disk full"));
 }
 
 fn agent_write_call(s: &State) -> u64 {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .rev()
@@ -286,12 +286,12 @@ fn landing_saves_and_remembers_a_catalog_only_pick() {
         s.finish_onboarding(None);
         true
     });
-    assert!(rt.state.composer.agents.iter().any(|a| a.id == "acp-registry:codex-acp"), "the pick is saved");
-    assert_eq!(rt.state.composer.picked, None, "remembered only once the save lands, as React awaits it");
+    assert!(rt.state.session.composer.agents.iter().any(|a| a.id == "acp-registry:codex-acp"), "the pick is saved");
+    assert_eq!(rt.state.session.composer.picked, None, "remembered only once the save lands, as React awaits it");
     let call = agent_write_call(&rt.state);
     reply_to(&mut rt, call, Ok(json!({ "revision": 2 })));
-    assert_eq!(rt.state.composer.picked.as_deref(), Some("acp-registry:codex-acp"), "and remembered for new chats");
-    let remembered = rt.state.sync.sent.iter().any(|c| {
+    assert_eq!(rt.state.session.composer.picked.as_deref(), Some("acp-registry:codex-acp"), "and remembered for new chats");
+    let remembered = rt.state.session.sync.sent.iter().any(|c| {
         matches!(c, Command::Call { kind: WsRequestType::StoreWrite, payload, .. }
             if payload["key"].as_str().is_some_and(|k| k.ends_with("agents/last-selected")) && payload.to_string().contains("acp-registry:codex-acp"))
     });
@@ -303,7 +303,7 @@ fn landing_saves_and_remembers_a_catalog_only_pick() {
 #[test]
 fn an_agent_sign_in_prompt_draws_over_onboarding() {
     let mut s = on_agents_step();
-    s.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": "https://login.example/a" }));
+    s.session.chat.acp.pending_sign_in.insert("agent-1".into(), json!({ "kind": "browser", "url": "https://login.example/a" }));
     let rt = runtime(s);
     assert!(present(&rt, "onboarding-agents"));
     assert!(present(&rt, "browser-body"), "the sign-in prompt shows over the step");
@@ -328,9 +328,9 @@ fn a_failed_landing_save_remembers_nothing_and_still_finishes() {
     let call = agent_write_call(&rt.state);
     reply_to(&mut rt, call, Err(WsError { code: "IO".into(), message: "disk full".into(), details: None }));
     assert!(!rt.state.onboarding_shown(), "onboarding still finishes");
-    assert!(rt.state.composer.agents.is_empty(), "the config rolls back");
-    assert_eq!(rt.state.composer.picked, None, "and no rolled-back agent is remembered");
-    let remembered = rt.state.sync.sent.iter().any(|c| {
+    assert!(rt.state.session.composer.agents.is_empty(), "the config rolls back");
+    assert_eq!(rt.state.session.composer.picked, None, "and no rolled-back agent is remembered");
+    let remembered = rt.state.session.sync.sent.iter().any(|c| {
         matches!(c, Command::Call { kind: WsRequestType::StoreWrite, payload, .. }
             if payload["key"].as_str().is_some_and(|k| k.ends_with("agents/last-selected")))
     });
@@ -363,7 +363,7 @@ fn landing_waits_for_the_save_before_opening_the_launcher() {
     agents_read_empty(&mut s);
     // An agent the user already had: the launcher would start it if it opened too early.
     s.agents_loaded(Some(json!([{ "id": "older", "name": "Older", "command": "older" }])));
-    s.composer.picked = Some("older".into());
+    s.session.composer.picked = Some("older".into());
     s.acp_catalog_fetched(Ok(codex_ready_catalog()));
     let codex = s.account_group_mut(Provider::Codex);
     codex.loading = false;
@@ -377,11 +377,11 @@ fn landing_waits_for_the_save_before_opening_the_launcher() {
     });
     assert!(rt.state.onboarding_shown(), "onboarding stays until the save answers");
     assert!(rt.state.first_run.landing, "its buttons are off meanwhile");
-    assert_eq!(rt.state.composer.picked.as_deref(), Some("older"));
+    assert_eq!(rt.state.session.composer.picked.as_deref(), Some("older"));
     let call = agent_write_call(&rt.state);
     reply_to(&mut rt, call, Ok(json!({ "revision": 2 })));
     assert!(!rt.state.onboarding_shown(), "then it lands");
-    assert_eq!(rt.state.composer.picked.as_deref(), Some("acp-registry:codex-acp"), "on the chosen agent");
+    assert_eq!(rt.state.session.composer.picked.as_deref(), Some("acp-registry:codex-acp"), "on the chosen agent");
 }
 
 /// `ProjectStep.tsx`: Back is off while landing (`disabled={busy}`), so the pick cannot change
@@ -406,5 +406,5 @@ fn back_is_off_while_the_landing_waits_for_its_save() {
     let call = agent_write_call(&rt.state);
     reply_to(&mut rt, call, Ok(json!({ "revision": 2 })));
     assert!(!rt.state.onboarding_shown());
-    assert_eq!(rt.state.composer.picked.as_deref(), Some("acp-registry:codex-acp"));
+    assert_eq!(rt.state.session.composer.picked.as_deref(), Some("acp-registry:codex-acp"));
 }

@@ -15,7 +15,7 @@ use crate::tests::{present, runtime_at, tap};
 
 fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<Value> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -43,9 +43,9 @@ fn quick_row(id: &str, from: Option<&str>) -> serde_json::Map<String, Value> {
 fn switched_quick_chat() -> Runtime<State> {
     let mut rt = runtime_at((1280.0, 800.0));
     rt.update_if(|s, _| {
-        s.chats.list.push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Scratch", "lastActivityAt": 0.0 })));
-        s.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
-        s.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": {} } }));
+        s.session.chats.list.push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Scratch", "lastActivityAt": 0.0 })));
+        s.session.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
+        s.session.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": {} } }));
         true
     });
     rt.frame(0.016);
@@ -74,10 +74,10 @@ fn open_delete(rt: &mut Runtime<State>, id: &str) {
 fn switched_quick_rows() -> Runtime<State> {
     let mut rt = runtime_at((1280.0, 800.0));
     rt.update_if(|s, _| {
-        s.chats.list.push(chat(json!({ "sessionId": "q0", "projectId": "__unassigned__", "kind": "quick", "title": "switch test", "lastActivityAt": 0.0 })));
-        s.chats.list.push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Untitled Chat", "continuedFrom": "q0", "lastActivityAt": 1.0 })));
-        s.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
-        s.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": {} } }));
+        s.session.chats.list.push(chat(json!({ "sessionId": "q0", "projectId": "__unassigned__", "kind": "quick", "title": "switch test", "lastActivityAt": 0.0 })));
+        s.session.chats.list.push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Untitled Chat", "continuedFrom": "q0", "lastActivityAt": 1.0 })));
+        s.session.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
+        s.session.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": {} } }));
         true
     });
     rt.frame(0.016);
@@ -162,7 +162,7 @@ fn a_quick_chat_rail_row_deletes_only_its_own_session() {
 #[test]
 fn the_phone_recents_sheet_still_deletes_the_whole_conversation() {
     let mut rt = switched_quick_chat();
-    let q1 = rt.state.chats.get("q1").cloned().expect("q1");
+    let q1 = rt.state.session.chats.get("q1").cloned().expect("q1");
     assert_eq!(delete_scope(&q1, true), DeleteScope::Conversation);
     rt.update_if(|s, _| {
         s.delete_chat("q1", DeleteScope::Conversation);
@@ -246,7 +246,7 @@ fn focus_leaving_the_quick_chat_rename_field_saves_it() {
     rt.frame(0.016);
     assert!(blur_tick(&mut rt), "focus leaving saves like Return");
     assert!(rt.state.rail.rename.is_none());
-    assert_eq!(rt.state.chats.get("q1").map(|c| c.title.as_str()), Some("Plans"));
+    assert_eq!(rt.state.session.chats.get("q1").map(|c| c.title.as_str()), Some("Plans"));
     assert_eq!(calls(&rt, WsRequestType::RenameSession), [json!({ "sessionId": "q1", "title": "Plans" })]);
 }
 
@@ -272,7 +272,7 @@ fn an_index_reload_during_a_delete_the_host_refuses_keeps_the_row() {
     tap(&mut rt, "confirm");
     let call = rt
         .state
-        .sync
+        .session.sync
         .sent
         .iter()
         .find_map(|c| match c {
@@ -305,7 +305,7 @@ fn the_delete_confirm_closes_once_its_chat_leaves_the_list() {
     assert!(present(&rt, "confirm"));
     // Another device deletes q0.
     rt.update_if(|s, _| {
-        s.chats.list.retain(|c| c.session_id != "q0");
+        s.session.chats.list.retain(|c| c.session_id != "q0");
         true
     });
     rt.update_if(|s, _| s.close_gone_chat_overlays());
@@ -326,7 +326,7 @@ fn a_row_menu_closes_once_its_chat_leaves_the_list() {
     let items = |rt: &Runtime<State>| rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item"))).count();
     assert!(items(&rt) > 0, "the menu is open");
     rt.update_if(|s, _| {
-        s.chats.list.retain(|c| c.session_id != "q1");
+        s.session.chats.list.retain(|c| c.session_id != "q1");
         true
     });
     rt.update_if(|s, _| s.close_gone_chat_overlays());

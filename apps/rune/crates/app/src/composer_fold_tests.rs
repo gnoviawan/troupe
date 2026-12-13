@@ -75,8 +75,8 @@ fn type_text(rt: &mut Runtime<State>, text: &str, t: &mut f64) {
 fn chat_with_host() -> Runtime<State> {
     let mut rt = crate::composer_accounts_tests::claude_chat();
     rt.update_if(|s, _| {
-        if s.host.is_none() {
-            s.host = Some(crate::host::Host::quiet());
+        if s.session.host.is_none() {
+            s.session.host = Some(crate::host::Host::quiet());
         }
         true
     });
@@ -126,8 +126,8 @@ fn a_narrow_pane_gives_the_prompt_its_own_row_and_keeps_send_in_the_card() {
         crate::tests::with_history(s, "chat-1");
         // The chat keeps the leading 30 % of the workspace: a ~285-point pane under React's
         // 400-point narrow breakpoint, inside a desktop-sized window.
-        let pane = s.workspace.tree().active_pane_id.clone();
-        s.workspace.step(model::workspace::Event::SplitPane(
+        let pane = s.session.workspace.tree().active_pane_id.clone();
+        s.session.workspace.step(model::workspace::Event::SplitPane(
             pane,
             model::workspace::Direction::Horizontal,
             model::workspace::Tab::Editor { id: "editor-split".into(), file_path: "/w/alpha/a.md".into() },

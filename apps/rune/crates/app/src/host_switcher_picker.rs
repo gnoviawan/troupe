@@ -61,7 +61,7 @@ impl State {
         } else if self.host_switcher.active_host_id == LOCAL_HOST_ID {
             local.push(DisplayHost {
                 id: LOCAL_HOST_ID.to_owned(),
-                display_name: this_name.clone().unwrap_or_else(|| current_origin_label(&self.server)),
+                display_name: this_name.clone().unwrap_or_else(|| current_origin_label(&self.session.server)),
                 is_local: true,
                 archived: false,
                 last_seen_at: None,

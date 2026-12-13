@@ -56,7 +56,7 @@ impl State {
         host_id: &str,
         fallback_name: Option<&str>,
     ) -> String {
-        if let Some(current) = self.remote_host.as_ref()
+        if let Some(current) = self.session.remote_host.as_ref()
             && current.id == host_id
             && !current.display_name.trim().is_empty()
         {

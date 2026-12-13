@@ -22,12 +22,12 @@ fn server(id: &str, name: &str, enabled: bool) -> serde_json::Map<String, serde_
 #[test]
 fn the_phone_add_sheet_does_not_read_twice_while_a_read_is_pending() {
     let (mut s, host) = chat();
-    assert!(s.chat.acp.mcp_read_pending, "the connection's read is in flight");
-    s.sync.sent.clear();
+    assert!(s.session.chat.acp.mcp_read_pending, "the connection's read is in flight");
+    s.session.sync.sent.clear();
     s.open_add_sheet(&host);
     assert!(s.overlays.is_open(crate::composer_sheet::ADD_SHEET));
     let reads = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter(|command| {
@@ -42,12 +42,12 @@ fn the_phone_add_sheet_does_not_read_twice_while_a_read_is_pending() {
 fn the_phone_add_sheet_retries_a_registry_read_that_failed() {
     let (mut s, host) = chat();
     // A failed (or dropped) read clears the in-flight guard and keeps the list unloaded.
-    s.chat.acp.mcp_read_pending = false;
-    s.chat.acp.mcp_servers_loaded = false;
-    s.sync.sent.clear();
+    s.session.chat.acp.mcp_read_pending = false;
+    s.session.chat.acp.mcp_servers_loaded = false;
+    s.session.sync.sent.clear();
     s.open_add_sheet(&host);
     let reads = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter(|command| {
@@ -61,8 +61,8 @@ fn the_phone_add_sheet_retries_a_registry_read_that_failed() {
 #[test]
 fn the_phone_add_sheet_counts_the_servers_it_has() {
     let (mut s, host) = chat();
-    s.chat.acp.mcp_servers = vec![server("gh", "GitHub", false)];
-    s.chat.acp.mcp_servers_loaded = true;
+    s.session.chat.acp.mcp_servers = vec![server("gh", "GitHub", false)];
+    s.session.chat.acp.mcp_servers_loaded = true;
     s.open_add_sheet(&host);
     let rt = crate::tests::runtime_with(s, (390.0, 844.0));
     let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();

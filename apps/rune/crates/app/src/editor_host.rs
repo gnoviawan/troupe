@@ -103,7 +103,7 @@ impl State {
             self.open_canvas_for_active(path);
             return;
         }
-        self.workspace.step(model::workspace::Event::AddEditorTab(path.to_owned(), None));
+        self.session.workspace.step(model::workspace::Event::AddEditorTab(path.to_owned(), None));
         self.sync_editors();
     }
 
@@ -113,7 +113,7 @@ impl State {
         self.drop_closed_saves();
         self.refresh_save_shortcut();
         let mut shown = BTreeSet::new();
-        for leaf in model::workspace::leaves(self.workspace.root()) {
+        for leaf in model::workspace::leaves(self.session.workspace.root()) {
             for tab in &leaf.tabs {
                 if let Tab::Editor { file_path, .. } = tab {
                     shown.insert(file_path.clone());
@@ -122,56 +122,56 @@ impl State {
         }
         // A line waiting for a file with no text tab (closed, or shown by a viewer) waits no more.
         let orphaned: Vec<String> = self
-            .editors
+            .session.editors
             .lines
             .keys()
-            .filter(|p| ui::viewers::viewer_for_path(p).is_some() || (!shown.contains(*p) && !self.editors.docs.docs.contains_key(*p)))
+            .filter(|p| ui::viewers::viewer_for_path(p).is_some() || (!shown.contains(*p) && !self.session.editors.docs.docs.contains_key(*p)))
             .cloned()
             .collect();
         for path in orphaned {
-            self.editors.lines.remove(&path);
+            self.session.editors.lines.remove(&path);
         }
-        if !self.workspace.ready {
+        if !self.session.workspace.ready {
             return;
         }
         for path in &shown {
             if let Some(kind) = ui::viewers::viewer_for_path(path) {
-                self.viewers.open(path, kind);
+                self.session.viewers.open(path, kind);
                 // `persistedFile` keeps an image, PDF or video as a plain entry, so its tab
                 // comes back on reload.
-                if self.workspace.files.get(path).is_none() {
-                    self.workspace.files.open.push(plain_file(path, ViewMode::Code));
-                    self.workspace.revision += 1;
+                if self.session.workspace.files.get(path).is_none() {
+                    self.session.workspace.files.open.push(plain_file(path, ViewMode::Code));
+                    self.session.workspace.revision += 1;
                 }
                 continue;
             }
-            if self.editors.docs.docs.contains_key(path) {
+            if self.session.editors.docs.docs.contains_key(path) {
                 continue;
             }
-            let draft = self.workspace.files.get(path).and_then(|f| {
+            let draft = self.session.workspace.files.get(path).and_then(|f| {
                 f.draft_content
                     .clone()
                     .filter(|_| f.is_dirty)
                     .map(|content| Draft { content, saved_at: f.last_modified })
             });
-            if self.workspace.files.get(path).is_none() {
+            if self.session.workspace.files.get(path).is_none() {
                 let mode = if ui::editor::is_markdown(path) || ui::editor::is_svg(path) { ViewMode::Preview } else { ViewMode::Code };
-                self.workspace.files.open.push(plain_file(path, mode));
+                self.session.workspace.files.open.push(plain_file(path, mode));
             }
-            self.editors.open(path, draft);
-            let preview = self.workspace.files.get(path).is_some_and(|f| f.view_mode != ViewMode::Code);
-            self.editors.set_preview(path, preview);
+            self.session.editors.open(path, draft);
+            let preview = self.session.workspace.files.get(path).is_some_and(|f| f.view_mode != ViewMode::Code);
+            self.session.editors.set_preview(path, preview);
         }
-        self.editors.follow_find();
-        let gone: Vec<String> = self.editors.docs.docs.keys().filter(|p| !shown.contains(*p)).cloned().collect();
+        self.session.editors.follow_find();
+        let gone: Vec<String> = self.session.editors.docs.docs.keys().filter(|p| !shown.contains(*p)).cloned().collect();
         for path in gone {
-            self.editors.close(&path);
-            self.editor_host.drafted.remove(&path);
-            self.editor_host.overwriting.remove(&path);
+            self.session.editors.close(&path);
+            self.session.editor_host.drafted.remove(&path);
+            self.session.editor_host.overwriting.remove(&path);
         }
-        let gone: Vec<String> = self.viewers.files.keys().filter(|p| !shown.contains(*p)).cloned().collect();
+        let gone: Vec<String> = self.session.viewers.files.keys().filter(|p| !shown.contains(*p)).cloned().collect();
         for path in gone {
-            self.viewers.close(&path);
+            self.session.viewers.close(&path);
         }
         self.run_editor_effects();
         self.run_viewer_effects();
@@ -179,12 +179,12 @@ impl State {
 
     pub(crate) fn run_editor_effects(&mut self) {
         // A save the user asked for owns its toast, over an auto save's or Overwrite's silence.
-        for path in std::mem::take(&mut self.editors.asked) {
-            self.editor_host.auto.writing.remove(&path);
-            self.editor_host.overwriting.remove(&path);
+        for path in std::mem::take(&mut self.session.editors.asked) {
+            self.session.editor_host.auto.writing.remove(&path);
+            self.session.editor_host.overwriting.remove(&path);
         }
         // An effect may ask for more (a tab waiting to close saves again).
-        while !self.editors.effects.is_empty() {
+        while !self.session.editors.effects.is_empty() {
             self.run_editor_effects_once();
         }
         self.send_renames();
@@ -194,27 +194,27 @@ impl State {
     /// when it moved the file.
     pub(crate) fn rename_answered(&mut self, from: &str, to: &str, renamed: bool) {
         self.drop_closed_saves();
-        let Some(at) = self.editor_host.renames.iter().position(|h| h.sent && h.from == from && h.to == to) else {
+        let Some(at) = self.session.editor_host.renames.iter().position(|h| h.sent && h.from == from && h.to == to) else {
             return;
         };
-        let hold = self.editor_host.renames.remove(at);
-        let visible = self.workspace.store.active_project_id.clone();
+        let hold = self.session.editor_host.renames.remove(at);
+        let visible = self.session.workspace.store.active_project_id.clone();
         for ((project, path), held) in hold.held {
             let path = match crate::explorer_host::under(&path, from) {
                 Some(rest) if renamed => format!("{to}{rest}"),
                 _ => path,
             };
-            if project != visible || !self.editors.docs.docs.contains_key(&path) {
+            if project != visible || !self.session.editors.docs.docs.contains_key(&path) {
                 // Its project was left: the write goes as one already sent would have, even
                 // when the project on screen has the same file open.
                 self.write_file(project, path, held.content, held.expected, held.asked);
                 continue;
             }
             if held.asked {
-                self.editor_host.auto.writing.remove(&path);
+                self.session.editor_host.auto.writing.remove(&path);
             }
             let event = if held.overwrite { Event::Overwrite { path } } else { Event::Save { path } };
-            self.editors.step(event);
+            self.session.editors.step(event);
         }
         self.run_editor_effects();
     }
@@ -224,9 +224,9 @@ impl State {
     /// false`). A project left parks its files rather than closing them, so their held saves
     /// still write, even when another project closes the same path.
     fn drop_closed_saves(&mut self) {
-        for closed in std::mem::take(&mut self.workspace.closed_files) {
+        for closed in std::mem::take(&mut self.session.workspace.closed_files) {
             let key = (closed.project, closed.path);
-            for hold in &mut self.editor_host.renames {
+            for hold in &mut self.session.editor_host.renames {
                 if hold.held.remove(&key).is_some() {
                     log::info!("[editor] a save held by a rename was dropped: its file was closed");
                 }
@@ -239,7 +239,7 @@ impl State {
     /// may name the path before the rename (a held save keeps its old path) or after it.
     pub(crate) fn drop_deleted_saves(&mut self, gone: &str) {
         let mut dropped = 0;
-        for hold in &mut self.editor_host.renames {
+        for hold in &mut self.session.editor_host.renames {
             let (from, to) = (hold.from.clone(), hold.to.clone());
             let before = hold.held.len();
             hold.held.retain(|(_, path), _| {
@@ -255,25 +255,25 @@ impl State {
     }
 
     fn run_editor_effects_once(&mut self) {
-        for effect in std::mem::take(&mut self.editors.effects) {
+        for effect in std::mem::take(&mut self.session.editors.effects) {
             match effect {
                 Effect::Read { path } => {
                     let url = format!("/fs/read?path={}", ui::composer::encode_query(&path));
-                    match &mut self.host {
+                    match &mut self.session.host {
                         Some(host) => host.fetch(url, Fetch::FileRead(path)),
-                        None => self.editors.step(Event::Loaded { path, result: Err(("NO_SERVER".into(), "No server".into())) }),
+                        None => self.session.editors.step(Event::Loaded { path, result: Err(("NO_SERVER".into(), "No server".into())) }),
                     }
                 }
                 Effect::Write { path, content, expected } => {
-                    let asked = !self.editor_host.auto.writing.contains(&path);
-                    let project = self.workspace.store.active_project_id.clone();
+                    let asked = !self.session.editor_host.auto.writing.contains(&path);
+                    let project = self.session.workspace.store.active_project_id.clone();
                     self.write_file(project, path, content, expected, asked);
                 }
                 Effect::ReadBack { path, content } => {
                     let url = format!("/fs/read?path={}", ui::composer::encode_query(&path));
-                    match &mut self.host {
+                    match &mut self.session.host {
                         Some(host) => host.fetch(url, Fetch::FileReadBack { path, content }),
-                        None => self.editors.step(Event::ReadBack { path, content, disk: None }),
+                        None => self.session.editors.step(Event::ReadBack { path, content, disk: None }),
                     }
                 }
                 Effect::Saved { path, clean, wrote } => {
@@ -282,11 +282,11 @@ impl State {
                     }
                     self.editor_images_forget(&path);
                     let auto = self.auto_save_landed(&path);
-                    let overwrite = self.editor_host.overwriting.remove(&path);
-                    let quiet = self.editor_host.quiet.remove(&path);
+                    let overwrite = self.session.editor_host.overwriting.remove(&path);
+                    let quiet = self.session.editor_host.quiet.remove(&path);
                     // The unsaved-changes dialog and bulk close save without a toast of their own.
-                    let closing = self.editor_host.closing.contains(&path)
-                        || self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path));
+                    let closing = self.session.editor_host.closing.contains(&path)
+                        || self.session.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path));
                     if !auto && !overwrite && !closing && !quiet {
                         let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
                         self.toasts.push(self.now, ToastKind::Success, format!("{name} saved"), None);
@@ -294,46 +294,46 @@ impl State {
                     if !clean {
                         // Edits landed while the write was in flight: a close waiting on the
                         // write saves again, and closes only once the disk holds them.
-                        let waiting = self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path));
-                        if self.editor_host.closing.contains(&path) || waiting {
-                            self.editors.save(&path);
+                        let waiting = self.session.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path));
+                        if self.session.editor_host.closing.contains(&path) || waiting {
+                            self.session.editors.save(&path);
                         }
                         continue;
                     }
-                    if let Some(file) = self.workspace.files.open.iter_mut().find(|f| f.file_path == path) {
+                    if let Some(file) = self.session.workspace.files.open.iter_mut().find(|f| f.file_path == path) {
                         file.is_dirty = false;
                         file.draft_content = None;
-                        self.workspace.revision += 1;
+                        self.session.workspace.revision += 1;
                     }
-                    if self.editor_host.closing.remove(&path) {
-                        self.workspace.saved(&path);
+                    if self.session.editor_host.closing.remove(&path) {
+                        self.session.workspace.saved(&path);
                     }
-                    let waiting = self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path));
+                    let waiting = self.session.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path));
                     if waiting {
-                        let done = self.editor_host.bulk.as_mut().and_then(|bulk| {
+                        let done = self.session.editor_host.bulk.as_mut().and_then(|bulk| {
                             bulk.paths.remove(&path);
                             bulk.paths.is_empty().then_some(bulk.token)
                         });
                         if let Some(token) = done {
-                            self.editor_host.bulk = None;
-                            self.workspace.bulk_close_saved(token);
+                            self.session.editor_host.bulk = None;
+                            self.session.workspace.bulk_close_saved(token);
                         }
                     }
                 }
                 Effect::SaveFailed { path, .. } => {
                     let auto = self.auto_save_failed(&path);
-                    let overwrite = self.editor_host.overwriting.remove(&path);
-                    let closing = self.editor_host.closing.remove(&path);
-                    let quiet = self.editor_host.quiet.contains(&path);
-                    let bulk = match self.editor_host.bulk.take_if(|bulk| bulk.paths.contains(&path)) {
+                    let overwrite = self.session.editor_host.overwriting.remove(&path);
+                    let closing = self.session.editor_host.closing.remove(&path);
+                    let quiet = self.session.editor_host.quiet.contains(&path);
+                    let bulk = match self.session.editor_host.bulk.take_if(|bulk| bulk.paths.contains(&path)) {
                         Some(bulk) => {
-                            self.workspace.bulk_close_failed(bulk.token);
+                            self.session.workspace.bulk_close_failed(bulk.token);
                             // The bulk's other saves are already on the wire; React stops at the
                             // first failure, so their answers stay silent. The failing path is
                             // not one of them: its own conflict toast still asks the user.
                             let mut rest = bulk.paths;
                             rest.remove(&path);
-                            self.editor_host.quiet.extend(rest);
+                            self.session.editor_host.quiet.extend(rest);
                             true
                         }
                         None => false,
@@ -353,15 +353,15 @@ impl State {
                 }
                 Effect::ExternalChange { path } => {
                     self.editor_images_forget(&path);
-                    self.editor_host.closing.remove(&path);
+                    self.session.editor_host.closing.remove(&path);
                     // The bulk's other saves stay silent (React stops at the first failure), but
                     // the changed file itself always offers Overwrite and Reload.
-                    self.editor_host.quiet.remove(&path);
+                    self.session.editor_host.quiet.remove(&path);
                     self.toast_save_conflict(&path);
-                    if self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path))
-                        && let Some(bulk) = self.editor_host.bulk.take()
+                    if self.session.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path))
+                        && let Some(bulk) = self.session.editor_host.bulk.take()
                     {
-                        self.workspace.bulk_close_failed(bulk.token);
+                        self.session.workspace.bulk_close_failed(bulk.token);
                     }
                 }
                 Effect::Log { level, message } => match level {
@@ -377,11 +377,11 @@ impl State {
     /// the user asked for it, so it toasts.
     fn write_file(&mut self, project: String, path: String, content: String, expected: Option<String>, asked: bool) {
         // A save the user or the app asks for now speaks for itself.
-        self.editor_host.quiet.remove(&path);
-        if let Some(hold) = self.editor_host.renames.iter_mut().find(|h| crate::explorer_host::under(&path, &h.from).is_some()) {
+        self.session.editor_host.quiet.remove(&path);
+        if let Some(hold) = self.session.editor_host.renames.iter_mut().find(|h| crate::explorer_host::under(&path, &h.from).is_some()) {
             log::info!("[editor] the save of {path} waits for the rename of {}", hold.from);
-            if let Some(doc) = self.editors.docs.docs.get_mut(&path)
-                && project == self.workspace.store.active_project_id
+            if let Some(doc) = self.session.editors.docs.docs.get_mut(&path)
+                && project == self.session.workspace.store.active_project_id
             {
                 doc.saving = None;
             }
@@ -393,15 +393,15 @@ impl State {
             return;
         }
         #[cfg(test)]
-        self.editor_host.writes.push((path.clone(), content.clone(), expected.clone()));
+        self.session.editor_host.writes.push((path.clone(), content.clone(), expected.clone()));
         self.note_self_save(&path);
         let mut body = json!({ "path": path, "content": content });
         if let Some(hash) = expected {
             body["expected"] = json!({ "sha256": hash });
         }
-        let command_id = Some(self.workspace.ids().next_id());
+        let command_id = Some(self.session.workspace.ids().next_id());
         let request = HttpRequest { method: Method::Post, path: "/fs/write".into(), body: Some(body), command_id };
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.request(request, Fetch::FileWrite { path, content });
         }
     }
@@ -410,18 +410,18 @@ impl State {
     pub(crate) fn editor_fetched(&mut self, tag: Fetch, result: Result<Value, HttpError>) {
         match tag {
             Fetch::FileRead(path) => {
-                self.editors.step(Event::Loaded { path, result: read_body(result) });
+                self.session.editors.step(Event::Loaded { path, result: read_body(result) });
             }
             Fetch::FileRefresh(path) => {
-                self.editors.step(Event::Refreshed { path, result: read_body(result) });
+                self.session.editors.step(Event::Refreshed { path, result: read_body(result) });
             }
             Fetch::FileWrite { path, content } => {
                 let result = result.map(|_| ()).map_err(refusal);
-                self.editors.step(Event::Written { path, content, result });
+                self.session.editors.step(Event::Written { path, content, result });
             }
             Fetch::FileReadBack { path, content } => {
                 let disk = result.ok().and_then(|v| v.get("content").and_then(Value::as_str).map(str::to_owned));
-                self.editors.step(Event::ReadBack { path, content, disk });
+                self.session.editors.step(Event::ReadBack { path, content, disk });
             }
             _ => {}
         }
@@ -435,30 +435,30 @@ impl State {
         let mut dirty = Vec::new();
         for tab in &tabs {
             let Tab::Editor { file_path, .. } = tab else { continue };
-            let Some(doc) = self.editors.docs.docs.get(file_path) else { continue };
+            let Some(doc) = self.session.editors.docs.docs.get(file_path) else { continue };
             if doc.draft_conflict.is_some() {
                 log::warn!("[editor] bulk close aborted: an editor has an unresolved draft conflict");
                 self.toast_error("Bulk close aborted", "Resolve the draft conflict first");
-                self.workspace.bulk_close_failed(token);
+                self.session.workspace.bulk_close_failed(token);
                 return;
             }
             if doc.needs_attention() {
                 if doc.load != Load::Ready {
                     log::warn!("[editor] bulk close aborted: an editor is not ready to save");
                     self.toast_error("Bulk close aborted", "A file is not ready to save");
-                    self.workspace.bulk_close_failed(token);
+                    self.session.workspace.bulk_close_failed(token);
                     return;
                 }
                 dirty.push(file_path.clone());
             }
         }
         if dirty.is_empty() {
-            self.workspace.bulk_close_saved(token);
+            self.session.workspace.bulk_close_saved(token);
             return;
         }
-        self.editor_host.bulk = Some(BulkSave { token, paths: dirty.iter().cloned().collect() });
+        self.session.editor_host.bulk = Some(BulkSave { token, paths: dirty.iter().cloned().collect() });
         for path in dirty {
-            self.editors.save(&path);
+            self.session.editors.save(&path);
         }
         self.run_editor_effects();
     }
@@ -468,17 +468,17 @@ impl State {
     /// newer text is written). A tab whose file never mounted mounts it first, so its draft is
     /// written with the same check; with no draft there is nothing to write.
     pub(crate) fn save_and_close(&mut self, path: String) {
-        self.editor_host.closing.insert(path.clone());
-        if !self.editors.docs.docs.contains_key(&path) {
+        self.session.editor_host.closing.insert(path.clone());
+        if !self.session.editors.docs.docs.contains_key(&path) {
             self.sync_editors();
         }
-        if self.editors.docs.docs.contains_key(&path) {
-            self.editors.save(&path);
-        } else if self.workspace.files.get(&path).is_none_or(|f| !f.is_dirty || f.draft_content.is_none()) {
-            self.editor_host.closing.remove(&path);
-            self.workspace.saved(&path);
+        if self.session.editors.docs.docs.contains_key(&path) {
+            self.session.editors.save(&path);
+        } else if self.session.workspace.files.get(&path).is_none_or(|f| !f.is_dirty || f.draft_content.is_none()) {
+            self.session.editor_host.closing.remove(&path);
+            self.session.workspace.saved(&path);
         } else {
-            self.editor_host.closing.remove(&path);
+            self.session.editor_host.closing.remove(&path);
             log::warn!("[editor] save and close: a draft has no open file to save it with");
             self.toast_error(DIALOG_SAVE_FAILED, "");
         }
@@ -500,16 +500,16 @@ impl State {
     /// Copies drafts that rested [`DRAFT_DEBOUNCE`], or every one when `forced`.
     fn copy_drafts(&mut self, now: f64, forced: bool) {
         let mut changed = false;
-        for (path, doc) in &self.editors.docs.docs {
+        for (path, doc) in &self.session.editors.docs.docs {
             let revision = doc.editor.revision();
-            let entry = self.editor_host.drafted.entry(path.clone()).or_insert((revision, now, true));
+            let entry = self.session.editor_host.drafted.entry(path.clone()).or_insert((revision, now, true));
             if entry.0 != revision {
                 *entry = (revision, now, false);
             }
-            let Some(file) = self.workspace.files.open.iter_mut().find(|f| &f.file_path == path) else {
+            let Some(file) = self.session.workspace.files.open.iter_mut().find(|f| &f.file_path == path) else {
                 continue;
             };
-            let preview = self.editors.previewing(path);
+            let preview = self.session.editors.previewing(path);
             if (ui::editor::is_markdown(path) || ui::editor::is_svg(path)) && (file.view_mode != ViewMode::Code) != preview {
                 file.view_mode = if preview { ViewMode::Preview } else { ViewMode::Code };
                 changed = true;
@@ -538,17 +538,17 @@ impl State {
             }
         }
         if changed {
-            self.workspace.revision += 1;
+            self.session.workspace.revision += 1;
         }
     }
 
     /// When the next draft copy is due.
     pub(crate) fn next_draft_sync(&self) -> Option<f64> {
-        self.editors
+        self.session.editors
             .docs
             .docs
             .keys()
-            .filter_map(|path| self.editor_host.drafted.get(path))
+            .filter_map(|path| self.session.editor_host.drafted.get(path))
             .filter(|(_, _, copied)| !copied)
             .map(|(_, at, _)| at + DRAFT_DEBOUNCE)
             .reduce(f64::min)
@@ -604,7 +604,7 @@ pub(crate) fn on_ime(s: &mut State, ime: &rune::Ime, tx: &mut rune::Tx) -> bool 
     if s.browser_ime(ime, tx) {
         return true;
     }
-    s.editors.ime(ime)
+    s.session.editors.ime(ime)
 }
 
 /// Milliseconds since the epoch: the clock file times and drafts are compared on.

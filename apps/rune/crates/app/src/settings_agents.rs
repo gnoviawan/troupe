@@ -85,11 +85,11 @@ fn glyph(name: &str) -> &'static rune::Icon {
 impl State {
     /// The rows: the host catalog over the saved configs.
     pub(crate) fn agent_entries(&self) -> Vec<SupportedEntry> {
-        resolve_catalog_entries(self.composer.selector.acp_catalog.as_ref(), &self.stored_configs())
+        resolve_catalog_entries(self.session.composer.selector.acp_catalog.as_ref(), &self.stored_configs())
     }
 
     pub(crate) fn raw_agents(&self) -> Vec<Value> {
-        self.composer.agents.iter().map(|a| a.raw.clone()).collect()
+        self.session.composer.agents.iter().map(|a| a.raw.clone()).collect()
     }
 
     /// The page opened: the configs and a fresh catalog.
@@ -204,7 +204,7 @@ impl State {
         let drift = self.agents_drift(&entries);
         let Some(update) = drift.updates.get(config_id) else { return };
         let Some(agent) = self.agents_ui.registry.target().iter().find(|a| a.id == update.agent_id).cloned() else { return };
-        let existing = self.composer.agents.iter().find(|a| a.id == config_id).map(|a| a.raw.clone());
+        let existing = self.session.composer.agents.iter().find(|a| a.id == config_id).map(|a| a.raw.clone());
         let opted_in = self.agents_ui.registry.active_remote;
         log::info!("[agents] updating {} to {}", agent.id, agent.version);
         let step = self.agents_ui.updates.start(config_id, agent, existing.as_ref(), opted_in, origin);
@@ -214,7 +214,7 @@ impl State {
     /// The rows' drift, less updates applied and waiting on their restart: until the
     /// catalog refresh lands, the row still reports the old version.
     fn agents_drift(&self, entries: &[SupportedEntry]) -> rules::Drift {
-        let acp = &self.chat.acp;
+        let acp = &self.session.chat.acp;
         rules::drift(&self.agents_ui.registry, entries).without_applied(|id| acp.pending_restart_version(id).map(str::to_owned))
     }
 
@@ -270,7 +270,7 @@ impl State {
 
     /// The selector's catalog read again, so rows show what the host holds now.
     pub(crate) fn refresh_acp_catalog(&mut self) {
-        self.composer.selector.acp_catalog_asked = false;
+        self.session.composer.selector.acp_catalog_asked = false;
         self.fetch_acp_catalog();
     }
 
@@ -529,8 +529,8 @@ fn small(words: String, color: rune::Color, key: &str) -> El {
 
 fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rules::Drift, phone: bool) -> El {
     let c = &t.colors;
-    let catalog = s.composer.selector.acp_catalog.as_ref();
-    let warm = rules::warm_state(&s.chat.acp, &entry.config_id);
+    let catalog = s.session.composer.selector.acp_catalog.as_ref();
+    let warm = rules::warm_state(&s.session.chat.acp, &entry.config_id);
     let (label, status_tone, pending) = rules::status(warm, entry);
     let update = drift.updates.get(&entry.config_id);
     let latest = update.is_none() && drift.latest.contains(&entry.config_id);

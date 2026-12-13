@@ -38,7 +38,7 @@ fn focus_shown(rt: &Runtime<State>, key: &str) -> bool {
 /// The `settings/app` records written, oldest first.
 fn written(rt: &Runtime<State>) -> Vec<Value> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -212,7 +212,7 @@ fn an_idle_window_pick_posts_to_the_host_route() {
 /// The `baseRevision` of each `settings/app` write, oldest first.
 fn bases(rt: &Runtime<State>) -> Vec<Value> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -232,7 +232,7 @@ fn bases(rt: &Runtime<State>) -> Vec<Value> {
 fn write_reply(rt: &mut Runtime<State>, reply: Value) {
     let call = rt
         .state
-        .sync
+        .session.sync
         .sent
         .iter()
         .rev()

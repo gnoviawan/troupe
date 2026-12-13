@@ -12,10 +12,10 @@ pub(crate) const SUBAGENT_SHEET: &str = "subagent-panel";
 
 /// The open subagent's panel (`SubagentSurface`), docked beside the chat.
 pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
-    let open = s.chat.reader.subagent_panel(session_id)?;
-    let dispatches = ui::chat::subagents::dispatches(&s.chat.acp, session_id);
+    let open = s.session.chat.reader.subagent_panel(session_id)?;
+    let dispatches = ui::chat::subagents::dispatches(&s.session.chat.acp, session_id);
     let at = |id: &str| dispatches.iter().position(|d| d.tool.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id));
-    let tools = s.chat.acp.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
+    let tools = s.session.chat.acp.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
     let find = |id: &str| tools.iter().find(|t| t.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id));
     // A nested subagent is no row of the transcript (it opened over its parent's panel, or from
     // the status pill): it takes the turn of the transcript dispatch it runs under, else of the
@@ -34,19 +34,19 @@ pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, ph
                 }
                 up = find(id).and_then(|t| t.get("parentToolCallId")).and_then(serde_json::Value::as_str);
             }
-            let root = root.or_else(|| s.chat.reader.subagent_stack(session_id).first().and_then(|id| at(id)));
+            let root = root.or_else(|| s.session.chat.reader.subagent_stack(session_id).first().and_then(|id| at(id)));
             let parent = match root {
                 Some(root) => dispatches[root].parent,
-                None => ui::chat::subagents_pill::parent_turn_of(&s.chat.acp, session_id, tool),
+                None => ui::chat::subagents_pill::parent_turn_of(&s.session.chat.acp, session_id, tool),
             };
             (tool, parent)
         }
     };
     let status = ui::chat::subagents::status(tool, parent);
     let stopping = status == ui::chat::subagents::Status::Running
-        && ui::chat::subagents::subagent_id(tool).is_some_and(|id| s.chat.reader.is_stopping(&id));
+        && ui::chat::subagents::subagent_id(tool).is_some_and(|id| s.session.chat.reader.is_stopping(&id));
     let agent = s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned()));
-    let chat_agent = s.chat.acp.sessions.get(session_id).map_or("", |session| session.agent_id.as_str());
+    let chat_agent = s.session.chat.acp.sessions.get(session_id).map_or("", |session| session.agent_id.as_str());
     let glyph = match ui::chat::subagents::glyph_of(tool, chat_agent) {
         ui::chat::subagents::Glyph::Agent { agent_id, config_id, name } => {
             crate::agent_icons::glyph(s, t, &crate::agent_icons::agent_ref_data(s, config_id.unwrap_or(agent_id), name), 16.0)
@@ -55,7 +55,7 @@ pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, ph
         ui::chat::subagents::Glyph::Bot => ui::agent_icon::bot(t, 16.0),
     };
     // Previous and Next walk only siblings the chat still holds: trimming can drop an old one.
-    let siblings: Vec<String> = s.chat.reader.subagent_siblings(session_id).iter().filter(|id| find(id).is_some()).cloned().collect();
+    let siblings: Vec<String> = s.session.chat.reader.subagent_siblings(session_id).iter().filter(|id| find(id).is_some()).cloned().collect();
     let (index, total, prev, next) = place(&siblings, open);
     let spec = ui::chat::subagent_panel::PanelSpec {
         session: session_id,
@@ -100,10 +100,10 @@ impl State {
             return false;
         }
         let Some(session_id) = self.chat_on_screen() else { return false };
-        if self.chat.reader.subagent_panel(&session_id).is_none() {
+        if self.session.chat.reader.subagent_panel(&session_id).is_none() {
             return false;
         }
-        self.chat.reader.close_subagent(&session_id);
+        self.session.chat.reader.close_subagent(&session_id);
         true
     }
 
@@ -120,7 +120,7 @@ impl State {
     /// Keeps the phone panel on the back stack while it shows; the docked desktop panel never
     /// joins it.
     pub(crate) fn sync_subagent_sheet(&mut self) {
-        let shown = self.chat.motion.phone() && self.chat_on_screen().is_some_and(|id| self.chat.reader.subagent_panel(&id).is_some());
+        let shown = self.session.chat.motion.phone() && self.chat_on_screen().is_some_and(|id| self.session.chat.reader.subagent_panel(&id).is_some());
         match (shown, self.overlays.is_open(SUBAGENT_SHEET)) {
             (true, false) => self.overlays.open(SUBAGENT_SHEET),
             (false, true) => {
@@ -134,7 +134,7 @@ impl State {
     pub(crate) fn close_subagent_sheet(&mut self) {
         if let Some(session_id) = self.chat_on_screen() {
             log::info!("[subagents] Back closed the subagent panel");
-            self.chat.reader.close_subagent(&session_id);
+            self.session.chat.reader.close_subagent(&session_id);
         }
     }
 }

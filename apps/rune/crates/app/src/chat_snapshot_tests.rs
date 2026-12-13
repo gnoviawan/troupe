@@ -20,8 +20,8 @@ const CHAT: &str = "chat-1";
 fn chat() -> State {
     let mut s = loaded();
     s.install_new_chat(CHAT, "agent-1");
-    s.chat.acp.book.history_watermarks.insert(CHAT.into(), 100.0);
-    s.chat.acp.messages.get_mut(CHAT).expect("the chat").push(ChatMessage {
+    s.session.chat.acp.book.history_watermarks.insert(CHAT.into(), 100.0);
+    s.session.chat.acp.messages.get_mut(CHAT).expect("the chat").push(ChatMessage {
         id: "old-local".into(),
         role: Role::Agent,
         blocks: vec![json!({ "type": "text", "text": "stale-before" })],
@@ -33,7 +33,7 @@ fn chat() -> State {
         read_only_guard: None,
         rest: Default::default(),
     });
-    s.chat.acp.messages.get_mut(CHAT).expect("the chat").push(ChatMessage {
+    s.session.chat.acp.messages.get_mut(CHAT).expect("the chat").push(ChatMessage {
         id: "switch-splice:kept".into(),
         role: Role::User,
         blocks: vec![json!({ "type": "text", "text": "splice-keep" })],
@@ -53,7 +53,7 @@ fn event(seq: u64, kind: WsEventType, payload: Value) -> WsEvent {
 }
 
 fn text_of(s: &State) -> String {
-    s.chat
+    s.session.chat
         .acp
         .messages
         .get(CHAT)
@@ -83,7 +83,7 @@ fn snapshot(events: Vec<WsEvent>, watermark: u64) -> SessionSnapshotEvent {
 #[test]
 fn a_closed_chat_snapshot_keeps_the_agent_reply() {
     let mut s = chat();
-    s.chat.acp.sessions.get_mut(CHAT).expect("the chat").status = SessionStatus::Closed;
+    s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").status = SessionStatus::Closed;
     let events = vec![
         event(1, WsEventType::UserPrompt, json!({
             "agentId": "agent-1", "sessionId": CHAT, "turnId": "t-1",
@@ -105,8 +105,8 @@ fn a_closed_chat_snapshot_keeps_the_agent_reply() {
     let text = text_of(&s);
     assert!(text.contains("One more place parses it"), "the agent reply was dropped: {text}");
     assert!(text.contains("Where else is the chat route parsed?"), "the user turn was dropped: {text}");
-    assert_eq!(s.chat.acp.sessions[CHAT].status, SessionStatus::Closed);
-    assert!(s.chat.acp.sessions[CHAT].replaying().is_none(), "the replay window stays closed");
+    assert_eq!(s.session.chat.acp.sessions[CHAT].status, SessionStatus::Closed);
+    assert!(s.session.chat.acp.sessions[CHAT].replaying().is_none(), "the replay window stays closed");
 }
 
 #[test]
@@ -143,12 +143,12 @@ fn a_snapshot_installs_every_event_under_the_old_watermark() {
         assert!(text.contains(part), "{part} missing from {text}");
     }
     assert!(!text.contains("stale-before"), "the replaced log stays: {text}");
-    let tools = s.chat.acp.tool_calls.get(CHAT).map(Vec::as_slice).unwrap_or_default();
+    let tools = s.session.chat.acp.tool_calls.get(CHAT).map(Vec::as_slice).unwrap_or_default();
     assert!(tools.iter().any(|call| call.get("toolCallId").and_then(Value::as_str) == Some("tool-gap")), "tool call dropped: {tools:?}");
-    let plan = s.chat.acp.plans.get(CHAT).map(Vec::as_slice).unwrap_or_default();
+    let plan = s.session.chat.acp.plans.get(CHAT).map(Vec::as_slice).unwrap_or_default();
     assert!(plan.iter().any(|entry| entry.text("content") == Some("plan-gap")), "plan dropped: {plan:?}");
-    assert!(s.chat.acp.sessions[CHAT].active_turn, "the snapshot ends on an open turn");
-    assert_eq!(s.chat.acp.book.history_watermarks.get(CHAT), Some(&4.0));
+    assert!(s.session.chat.acp.sessions[CHAT].active_turn, "the snapshot ends on an open turn");
+    assert_eq!(s.session.chat.acp.book.history_watermarks.get(CHAT), Some(&4.0));
 
     s.apply(Output::Event(event(4, WsEventType::MessageChunk, json!({
         "agentId": "agent-1", "sessionId": CHAT, "role": "agent",
@@ -179,19 +179,19 @@ fn a_snapshot_that_ends_the_turn_clears_it_and_a_live_only_loss_says_so() {
     ];
     s.apply(Output::Snapshot(snapshot(events, 2)));
     assert!(text_of(&s).contains("ask-done"));
-    assert!(!s.chat.acp.sessions[CHAT].active_turn, "prompt_complete left the turn open");
+    assert!(!s.session.chat.acp.sessions[CHAT].active_turn, "prompt_complete left the turn open");
 
     s.apply(Output::Degraded { session_id: CHAT.into() });
     assert_eq!(
-        s.chat.acp.sessions[CHAT].last_error.clone().flatten().as_deref(),
+        s.session.chat.acp.sessions[CHAT].last_error.clone().flatten().as_deref(),
         Some(DEGRADED_RECOVERY)
     );
     s.apply(Output::Snapshot(snapshot(Vec::new(), 2)));
-    assert_eq!(s.chat.acp.sessions[CHAT].last_error.clone().flatten(), None, "a later snapshot clears the live-only note");
+    assert_eq!(s.session.chat.acp.sessions[CHAT].last_error.clone().flatten(), None, "a later snapshot clears the live-only note");
 
     let lost = WsError { code: "not_found".into(), message: "session snapshot not found".into(), details: None };
     s.apply(Output::SessionLost { session_id: CHAT.into(), error: lost });
-    let shown = s.chat.acp.sessions[CHAT].last_error.clone().flatten().unwrap_or_default();
+    let shown = s.session.chat.acp.sessions[CHAT].last_error.clone().flatten().unwrap_or_default();
     assert!(shown.contains("session snapshot not found"), "session lost left no note: {shown}");
 }
 
@@ -202,7 +202,7 @@ fn prompt_chat() -> (State, Host) {
 }
 
 fn prompt_turns(s: &State) -> Vec<String> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|command| match command {
@@ -225,8 +225,8 @@ fn a_dropped_prompt_waits_and_the_same_turn_goes_out_again() {
         turn.clone(),
         Err(WsError { code: "closed".into(), message: "socket dropped".into(), details: None }),
     );
-    assert!(s.chat.acp.sessions[CHAT].active_turn, "an uncertain prompt must keep the turn open");
-    assert!(s.chat.acp.prompt_command_states.contains_key(CHAT), "the prompt never entered reconcile");
+    assert!(s.session.chat.acp.sessions[CHAT].active_turn, "an uncertain prompt must keep the turn open");
+    assert!(s.session.chat.acp.prompt_command_states.contains_key(CHAT), "the prompt never entered reconcile");
     assert!(s.toasts.visible().is_empty(), "a lost reply is not a refusal");
     let (fired, _) = s.fire_retries(s.now + 2.0);
     assert!(fired, "the resend timer did not run");

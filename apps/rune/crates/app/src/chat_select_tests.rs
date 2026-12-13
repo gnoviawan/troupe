@@ -38,12 +38,12 @@ fn the_sheet_lists_copy_select_text_and_edit_and_select_text_starts_the_mode() {
     }
     assert!(!present(&rt, "message-sheet-retry"), "the user's message has no Retry");
     tap(&mut rt, "message-sheet-select");
-    assert_eq!(rt.state.chat.reader.selecting(), Some("m1"));
+    assert_eq!(rt.state.session.chat.reader.selecting(), Some("m1"));
     assert!(!rt.state.overlays.is_open(MESSAGE_SHEET), "the sheet closes");
     assert!(rt.state.overlays.is_open(MESSAGE_SELECT), "the mode is on the overlay stack");
     assert!(rt.state.close_top(), "Escape and back close it");
-    assert_eq!(rt.state.chat.reader.selecting(), None);
-    assert!(rt.state.chat.selection.sheet.is_none());
+    assert_eq!(rt.state.session.chat.reader.selecting(), None);
+    assert!(rt.state.session.chat.selection.sheet.is_none());
 }
 
 
@@ -60,7 +60,7 @@ fn the_sheet_copy_shows_copied_then_closes_after_its_tick() {
     tap(&mut rt, "message-sheet-copy");
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("hello"));
     assert!(rt.state.overlays.is_open(MESSAGE_SHEET), "the sheet stays open for the tick");
-    let copy = rt.state.chat.selection.sheet_copy.expect("the tick is timed");
+    let copy = rt.state.session.chat.selection.sheet_copy.expect("the tick is timed");
     assert!(copy.copied);
     let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("message-sheet-copy")).and_then(|e| e.label);
     assert_eq!(label.as_deref(), Some("Copied"));
@@ -68,7 +68,7 @@ fn the_sheet_copy_shows_copied_then_closes_after_its_tick() {
     assert!(rt.state.overlays.is_open(MESSAGE_SHEET));
     assert!(rt.update_if(|s, _| s.message_sheet_tick(copy.close)), "the tick closes the sheet");
     assert!(!rt.state.overlays.is_open(MESSAGE_SHEET));
-    assert!(rt.state.chat.selection.sheet.is_none());
+    assert!(rt.state.session.chat.selection.sheet.is_none());
 }
 
 #[test]
@@ -88,12 +88,12 @@ fn noted_chat() -> Runtime<State> {
     let mut rt = claude_chat();
     rt.update_if(|s, _| {
         s.layout.status = model::shell_layout::Status::Ready;
-        let session = s.chat.acp.sessions.get_mut(CHAT).expect("the chat");
+        let session = s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat");
         session.rest.insert("projectId".into(), json!("p-a"));
         let message = json!({ "id": "m1", "role": "agent", "streaming": false, "timestamp": 1.0, "seq": 1.0,
             "blocks": [{ "type": "text", "text": "Dragged into the notes." }] });
-        s.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(message).unwrap()]);
-        s.chat.loaded.insert(CHAT.into());
+        s.session.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(message).unwrap()]);
+        s.session.chat.loaded.insert(CHAT.into());
         s.save_message_note(CHAT, "older", false, None);
         s.save_message_note(CHAT, "newer", false, None);
         true
@@ -122,7 +122,7 @@ fn excerpts(s: &State) -> Vec<String> {
 #[test]
 fn dragging_save_to_notes_onto_the_panel_drops_the_excerpt_where_it_lands() {
     let mut rt = noted_chat();
-    assert!(rt.state.chat.selection.held.is_some(), "the reply is selected");
+    assert!(rt.state.session.chat.selection.held.is_some(), "the reply is selected");
     let (cx, cy) = rt.find("chat-selection-save-note").expect("the floating bar's Save to Notes");
     let list = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("notes-list-{CHAT}"))).expect("the Notes list").rect;
     let (tx, ty) = (list[0] + list[2] / 2.0, list[1] + list[3] - 20.0);
@@ -138,7 +138,7 @@ fn dragging_save_to_notes_onto_the_panel_drops_the_excerpt_where_it_lands() {
     rt.pointer_up(tx, ty);
     settle(&mut rt);
     assert_eq!(excerpts(&rt.state), ["newer", "older", "Dragged"], "the double-clicked word lands last");
-    assert!(rt.state.chat.selection.held.is_none());
+    assert!(rt.state.session.chat.selection.held.is_none());
 }
 
 #[test]
@@ -167,7 +167,7 @@ fn select_text_holds_the_whole_message_so_save_to_notes_has_it() {
         s.start_message_select(&sheet, tx);
         true
     });
-    let held = rt.state.chat.selection.held.clone().expect("the message is held");
+    let held = rt.state.session.chat.selection.held.clone().expect("the message is held");
     assert_eq!(held.context.text, "Dragged into the notes.");
     assert_eq!(held.source.map(|s| s.message_id).as_deref(), Some("m1"));
 }
@@ -197,7 +197,7 @@ fn save_to_notes_takes_the_shown_text_and_marks_a_lone_code_block_as_code() {
         s.start_message_select(&sheet, tx);
         true
     });
-    let held = rt.state.chat.selection.held.clone().expect("the message is held");
+    let held = rt.state.session.chat.selection.held.clone().expect("the message is held");
     assert_eq!((held.context.text.as_str(), held.context.language.is_some()), ("fn main() {}", true));
 }
 
@@ -206,7 +206,7 @@ fn a_quick_chat_offers_no_save_to_notes() {
     let mut rt = noted_chat();
     assert!(rt.state.keeps_notes(CHAT), "a project chat keeps notes");
     rt.update_if(|s, _| {
-        let session = s.chat.acp.sessions.get_mut(CHAT).expect("the chat");
+        let session = s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat");
         session.rest.insert("projectId".into(), json!(model::chats::UNASSIGNED_PROJECT));
         s.open_message_sheet(MessageSheet { session: CHAT.into(), ..sheet(false) });
         true
@@ -215,7 +215,7 @@ fn a_quick_chat_offers_no_save_to_notes() {
     assert!(!rt.state.keeps_notes(CHAT), "a quick chat has no project");
     assert!(!present(&rt, "message-sheet-save-note"), "no Save to Notes in its sheet");
     rt.update_if(|s, _| {
-        s.chat.acp.sessions.get_mut(CHAT).expect("the chat").rest.remove("projectId");
+        s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").rest.remove("projectId");
         true
     });
     assert!(!rt.state.keeps_notes(CHAT), "nor without any project id");
@@ -226,7 +226,7 @@ fn the_floating_bar_has_no_save_to_notes_in_a_quick_chat() {
     let mut rt = noted_chat();
     assert!(present(&rt, "chat-selection-save-note"), "a project chat's bar offers it");
     rt.update_if(|s, _| {
-        let session = s.chat.acp.sessions.get_mut(CHAT).expect("the chat");
+        let session = s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat");
         session.rest.insert("projectId".into(), json!(model::chats::UNASSIGNED_PROJECT));
         true
     });
@@ -242,7 +242,7 @@ fn the_floating_bar_has_no_save_to_notes_in_a_quick_chat() {
 fn click_chip(rt: &mut Runtime<State>, key: &str) {
     // The app's per-frame poll runs between the selection and the click, as it does live.
     rt.update_if(|s, _| s.chat_changes_tick().0);
-    assert!(rt.state.chat.selection.held.is_some(), "the poll keeps a selection of a chat on screen");
+    assert!(rt.state.session.chat.selection.held.is_some(), "the poll keeps a selection of a chat on screen");
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} shows"));
     rt.pointer_move(x, y);
     rt.frame(1.0 / 60.0);
@@ -257,7 +257,7 @@ fn clicking_save_to_notes_on_the_floating_bar_saves_the_selection() {
     let mut rt = noted_chat();
     click_chip(&mut rt, "chat-selection-save-note");
     assert_eq!(excerpts(&rt.state), ["Dragged", "newer", "older"]);
-    assert!(rt.state.chat.selection.held.is_none());
+    assert!(rt.state.session.chat.selection.held.is_none());
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn clicking_add_to_context_on_the_floating_bar_adds_a_context_pill() {
     let mut rt = noted_chat();
     click_chip(&mut rt, "chat-selection-add");
     assert!(draft_text(&mut rt).starts_with("Dragged"), "the composer holds the selection as a context");
-    assert!(rt.state.chat.selection.held.is_none());
+    assert!(rt.state.session.chat.selection.held.is_none());
 }
 
 /// The chat with a multi-paragraph reply, a drag selecting across it as a reader does.
@@ -277,12 +277,12 @@ fn drag_selected_chat_with(before: impl Fn(&mut Runtime<State>)) -> Runtime<Stat
     let mut rt = claude_chat();
     rt.update_if(|s, _| {
         s.layout.status = model::shell_layout::Status::Ready;
-        let session = s.chat.acp.sessions.get_mut(CHAT).expect("the chat");
+        let session = s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat");
         session.rest.insert("projectId".into(), json!("p-a"));
         let message = json!({ "id": "m1", "role": "agent", "streaming": false, "timestamp": 1.0, "seq": 1.0,
             "blocks": [{ "type": "text", "text": "First paragraph of the reply.\n\nSecond paragraph with **bold** text.\n\n- a list item\n- another item" }] });
-        s.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(message).unwrap()]);
-        s.chat.loaded.insert(CHAT.into());
+        s.session.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(message).unwrap()]);
+        s.session.chat.loaded.insert(CHAT.into());
         true
     });
     settle(&mut rt);
@@ -309,9 +309,9 @@ fn drag_selected_chat_with(before: impl Fn(&mut Runtime<State>)) -> Runtime<Stat
 /// The chat in the left pane with another pane, the active one, beside it.
 fn split_beside(rt: &mut Runtime<State>) {
     rt.update_if(|s, _| {
-        let first = s.workspace.tree().active_pane_id.clone();
+        let first = s.session.workspace.tree().active_pane_id.clone();
         let tab = model::workspace::Tab::AgentChat { id: "chat-other".into(), session_id: "other".into(), mount_key: None };
-        s.workspace.step(model::workspace::Event::SplitPane(first, model::workspace::Direction::Horizontal, tab, None, None));
+        s.session.workspace.step(model::workspace::Event::SplitPane(first, model::workspace::Direction::Horizontal, tab, None, None));
         true
     });
     settle(rt);
@@ -338,7 +338,7 @@ fn the_bar_acts_on_a_chat_in_a_pane_that_is_not_the_active_one() {
     assert!(present(&rt, "chat-selection-save-note"), "the bar shows over the selection");
     click_chip(&mut rt, "chat-selection-save-note");
     assert_eq!(excerpts(&rt.state), ["First paragraph of the reply.\n\nSecond p"], "Save to Notes saved it");
-    assert!(rt.state.chat.selection.held.is_none());
+    assert!(rt.state.session.chat.selection.held.is_none());
     assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its pane becomes the active one, so the Notes panel shows the new note");
     assert!(present(&rt, &format!("notes-list-{CHAT}")), "the Notes panel lists this chat's notes");
 
@@ -353,9 +353,9 @@ fn add_to_context_works_in_a_quick_chat() {
     // A quick chat shows outside the pane workspace, so no pane's tab is it.
     let mut rt = drag_selected_chat_with(|rt| {
         rt.update_if(|s, _| {
-            s.chat.acp.sessions.get_mut(CHAT).expect("the chat").rest.insert("projectId".into(), json!(model::chats::UNASSIGNED_PROJECT));
+            s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").rest.insert("projectId".into(), json!(model::chats::UNASSIGNED_PROJECT));
             s.new_chat.quick = Some(crate::new_chat::QuickView::Chat(CHAT.into()));
-            s.workspace.close(&format!("chat-{CHAT}"));
+            s.session.workspace.close(&format!("chat-{CHAT}"));
             true
         });
         settle(rt);
@@ -449,7 +449,7 @@ fn click_chip_with_live_leave(rt: &mut Runtime<State>, key: &str) {
     rt.frame(1.0 / 60.0);
     rt.pointer_down(x, y);
     rt.frame(1.0 / 60.0);
-    let held = rt.state.chat.selection.held.as_ref().expect("the press keeps the selection");
+    let held = rt.state.session.chat.selection.held.as_ref().expect("the press keeps the selection");
     assert!(!held.cleared, "a press on the bar leaves the text selection as it is");
     rt.update_if(|s, _| {
         s.selection_button_hover(false);

@@ -30,7 +30,7 @@ fn idle_chat() -> Runtime<State> {
     s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.install_chat("chat-1", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
     crate::tests::with_history(&mut s, "chat-1");
-    s.workspace.step(Event::AddAgentChatTab("chat-1".into(), None));
+    s.session.workspace.step(Event::AddAgentChatTab("chat-1".into(), None));
     let mut slot = Some(s);
     let spec = AppSpec { poll: Some(recorded_poll), ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view) };
     let mut rt = App::new(spec).init(move || slot.take().expect("one state")).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
@@ -43,7 +43,7 @@ fn idle_chat() -> Runtime<State> {
 }
 
 fn open_tab_set(rt: &Runtime<State>) -> Vec<&str> {
-    rt.state.chat.acp.book.open_chat_tabs.iter().map(String::as_str).collect()
+    rt.state.session.chat.acp.book.open_chat_tabs.iter().map(String::as_str).collect()
 }
 
 #[test]
@@ -61,14 +61,14 @@ fn an_idle_chat_polls_without_changes_or_near_wakes() {
 fn the_open_tab_set_follows_a_closed_and_reopened_chat_tab() {
     let mut rt = idle_chat();
     assert_eq!(open_tab_set(&rt), ["chat-1"]);
-    let tab = model::workspace::leaves(rt.state.workspace.root())
+    let tab = model::workspace::leaves(rt.state.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .find(|tab| matches!(tab, Tab::AgentChat { .. }))
         .map(|tab| tab.id().to_owned())
         .expect("the chat's tab");
     rt.update_if(|s, _| {
-        s.workspace.close(&tab);
+        s.session.workspace.close(&tab);
         true
     });
     rt.frame(0.016);
@@ -77,7 +77,7 @@ fn the_open_tab_set_follows_a_closed_and_reopened_chat_tab() {
     assert_eq!(rt.state.chats_open_anywhere(), BTreeSet::new());
 
     rt.update_if(|s, _| {
-        s.workspace.step(Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.016);

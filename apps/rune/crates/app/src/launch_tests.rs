@@ -22,8 +22,8 @@ fn ready() -> State {
     s.apply(read_reply(9, Value::Null));
     s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A", "command": "a" }])));
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-a", "mode": "acp" })));
-    s.chat.acp.mcp_servers = vec![server("gh", "GitHub", true), server("linear", "Linear", false)];
-    s.chat.acp.mcp_servers_loaded = true;
+    s.session.chat.acp.mcp_servers = vec![server("gh", "GitHub", true), server("linear", "Linear", false)];
+    s.session.chat.acp.mcp_servers_loaded = true;
     s
 }
 
@@ -46,7 +46,7 @@ fn launch_replying(s: &mut State, project: &str, spawned: Value) {
 
 /// The newest `create_session` call: its id and payload.
 fn create_call(s: &State) -> (u64, Value) {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .rev()
@@ -86,17 +86,17 @@ fn a_launched_chat_runs_the_registry_list_until_the_list_changes() {
     let (call, _) = create_call(&s);
     s.apply(Output::Reply { call, result: Ok(Some(json!({ "sessionId": "chat-9" }))) });
     let chat = Host::Chat("chat-9".into());
-    assert_eq!(s.chat.acp.registry_mcp_current("chat-9"), Some(true));
+    assert_eq!(s.session.chat.acp.registry_mcp_current("chat-9"), Some(true));
     assert_eq!(s.connectors(&chat).footnote, Footnote::None, "no Reload for the list it started with");
-    s.chat.acp.mcp_servers[1].insert("enabled".into(), json!(true));
-    assert_eq!(s.chat.acp.registry_mcp_current("chat-9"), Some(false), "Linear switched on after it started");
+    s.session.chat.acp.mcp_servers[1].insert("enabled".into(), json!(true));
+    assert_eq!(s.session.chat.acp.registry_mcp_current("chat-9"), Some(false), "Linear switched on after it started");
 }
 
 /// Alpha's registry with an HTTP server, Context7, switched on beside GitHub.
 fn ready_with_http() -> State {
     let mut s = ready();
     let context7 = json!({ "id": "c7", "name": "Context7", "type": "http", "url": "https://mcp.example.test/mcp", "enabled": true });
-    s.chat.acp.mcp_servers.push(context7.as_object().cloned().expect("object"));
+    s.session.chat.acp.mcp_servers.push(context7.as_object().cloned().expect("object"));
     s
 }
 
@@ -142,10 +142,10 @@ fn a_quick_chat_warns_when_its_agent_cannot_take_an_http_server() {
 #[test]
 fn a_warm_prepare_names_the_skipped_servers_in_the_toast_description() {
     let mut s = ready_with_http();
-    s.composer.attach.shown.borrow_mut().push(Host::Launcher("p-a".into()));
+    s.session.composer.attach.shown.borrow_mut().push(Host::Launcher("p-a".into()));
     s.launcher_warm();
     let call = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .rev()
@@ -181,5 +181,5 @@ fn a_launched_chat_records_how_many_servers_it_started_with() {
     launch_replying(&mut s, "p-a", spawned_taking_http(true));
     let (call, _) = create_call(&s);
     s.apply(Output::Reply { call, result: Ok(Some(json!({ "sessionId": "chat-9" }))) });
-    assert_eq!(s.chat.acp.sessions["chat-9"].rest["mcpServerCount"], json!(2));
+    assert_eq!(s.session.chat.acp.sessions["chat-9"].rest["mcpServerCount"], json!(2));
 }

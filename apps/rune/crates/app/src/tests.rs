@@ -39,7 +39,7 @@ pub(crate) fn connected() -> State {
 }
 
 fn names(s: &State) -> Vec<&str> {
-    s.projects
+    s.session.projects
         .store
         .projects
         .iter()
@@ -51,7 +51,7 @@ fn names(s: &State) -> Vec<&str> {
 fn the_agents_watch_starts_with_the_connection() {
     let s = connected();
     assert!(
-        s.sync.sent.iter().any(|command| matches!(command, Command::Watch { watch, .. } if *watch == WsWatchName::Agents)),
+        s.session.sync.sent.iter().any(|command| matches!(command, Command::Watch { watch, .. } if *watch == WsWatchName::Agents)),
         "settings sign-in prompts do not wait for a workspace record"
     );
 }
@@ -60,7 +60,7 @@ fn the_agents_watch_starts_with_the_connection() {
 fn the_mcp_registry_is_read_with_the_connection() {
     let s = connected();
     let reads = |s: &State| {
-        s.sync
+        s.session.sync
             .sent
             .iter()
             .filter(|c| matches!(c, Command::Call { kind: WsRequestType::StoreRead, payload, .. } if payload["key"] == model::settings::mcp::KEY))
@@ -198,7 +198,7 @@ fn a_chat_without_a_title_still_lists_every_chat_in_the_rail() {
     rt.frame(0.016);
     assert!(present(&rt, "rail-chat-chat-1"), "alpha's chat row");
     assert!(present(&rt, "rail-chat-chat-untitled"), "beta's untitled chat row");
-    assert_eq!(rt.state.chats.get("chat-untitled").map(model::chats::Chat::label), Some("Untitled Chat"));
+    assert_eq!(rt.state.session.chats.get("chat-untitled").map(model::chats::Chat::label), Some("Untitled Chat"));
 }
 
 #[test]
@@ -261,7 +261,7 @@ pub(crate) fn showing_alpha() -> State {
 
 fn tab_kinds(s: &State) -> Vec<String> {
     let mut kinds = Vec::new();
-    let mut stack = vec![s.workspace.tree().root.clone()];
+    let mut stack = vec![s.session.workspace.tree().root.clone()];
     while let Some(node) = stack.pop() {
         match node {
             model::workspace::PaneNode::Leaf(leaf) => {
@@ -277,8 +277,8 @@ fn tab_kinds(s: &State) -> Vec<String> {
 fn a_workspace_record_that_failed_to_read_is_never_written_over() {
     let mut s = showing_alpha();
     s.apply(failed(8));
-    assert_eq!(s.workspace.project(), Some("p-a"), "a fresh workspace still shows");
-    s.workspace.focus_pane("elsewhere");
+    assert_eq!(s.session.workspace.project(), Some("p-a"), "a fresh workspace still shows");
+    s.session.workspace.focus_pane("elsewhere");
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), Vec::<&str>::new());
 }
@@ -317,7 +317,7 @@ fn a_failed_workspace_write_is_sent_again_with_the_same_value() {
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), ["p-a"]);
     s.apply(failed(10));
-    s.workspace.revision += 1;
+    s.session.workspace.revision += 1;
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), ["p-a"], "the same record goes out again");
 }
@@ -410,7 +410,7 @@ fn a_chat_tab_reads_host_activity_and_local_unrecoverable_close_as_status() {
 
     let mut s = loaded();
     s.install_new_chat("chat-1", "agent-1");
-    s.chat.acp.sessions.get_mut("chat-1").expect("the live session").rest.insert("projectId".into(), json!("p-a"));
+    s.session.chat.acp.sessions.get_mut("chat-1").expect("the live session").rest.insert("projectId".into(), json!("p-a"));
     s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "busy": true })).unwrap();
     assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::Working);
     s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "busy": true, "unread": true })).unwrap();
@@ -424,17 +424,17 @@ fn a_chat_tab_reads_host_activity_and_local_unrecoverable_close_as_status() {
     assert!(!crate::view::workspace_chat_tab(&s, "chat-1").busy, "no turn, no live edge");
 
     s.rail.live.activity.apply(json!({ "sessionId": "chat-1" })).unwrap();
-    s.chat.acp.agent_status.insert("agent-1".into(), json!("disconnected"));
+    s.session.chat.acp.agent_status.insert("agent-1".into(), json!("disconnected"));
     assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NeedsYou);
-    s.chat.acp.agent_status.insert("agent-1".into(), json!("connected"));
+    s.session.chat.acp.agent_status.insert("agent-1".into(), json!("connected"));
     {
-        let session = s.chat.acp.sessions.get_mut("chat-1").expect("the live session");
+        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the live session");
         session.status = SessionStatus::Closed;
         session.last_error = Some(Some("Resume failed: the stored transcript is missing".into()));
     }
     assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NeedsYou);
 
-    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the live session");
+    let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the live session");
     session.last_error = Some(None);
     let tab = crate::view::workspace_chat_tab(&s, "chat-1");
     assert_eq!(tab.status, ChatTabStatus::Idle, "a cleanly stopped chat only dims");
@@ -448,8 +448,8 @@ fn a_closed_chat_that_cannot_resume_needs_you_on_its_tab_and_in_the_rail_alike()
 
     let mut s = loaded();
     s.install_new_chat("chat-1", "agent-1");
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
-    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the live session");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the live session");
     session.rest.insert("projectId".into(), json!("p-a"));
     session.status = SessionStatus::Closed;
     session.last_error = Some(Some(model::chat_activity::CODEX_SIGNED_OUT.into()));
@@ -466,15 +466,15 @@ fn a_closed_chat_that_cannot_resume_needs_you_on_its_tab_and_in_the_rail_alike()
 fn an_untitled_chat_tab_falls_back_to_its_agent_name() {
     let mut s = loaded();
     s.install_new_chat("chat-1", "agent-1");
-    s.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude Code".into(), raw: Value::Null }];
-    s.composer.namespaces.insert("chat-1".into(), "config:cfg-a".into());
-    s.chats.list.iter_mut().find(|chat| chat.session_id == "chat-1").expect("the chat").title.clear();
+    s.session.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude Code".into(), raw: Value::Null }];
+    s.session.composer.namespaces.insert("chat-1".into(), "config:cfg-a".into());
+    s.session.chats.list.iter_mut().find(|chat| chat.session_id == "chat-1").expect("the chat").title.clear();
     let tab = model::workspace::Tab::AgentChat { id: "chat-chat-1".into(), session_id: "chat-1".into(), mount_key: None };
     assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Claude Code"));
     // A listed chat whose title is null reads as the placeholder; it is not a name either.
-    s.chats.list.iter_mut().find(|chat| chat.session_id == "chat-1").expect("the chat").title = model::chats::UNTITLED_HOST_TITLE.into();
+    s.session.chats.list.iter_mut().find(|chat| chat.session_id == "chat-1").expect("the chat").title = model::chats::UNTITLED_HOST_TITLE.into();
     assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Claude Code"), "the untitled placeholder falls back to the agent");
-    s.chat.acp.sessions.get_mut("chat-1").expect("the live session").title = Some("Named chat".into());
+    s.session.chat.acp.sessions.get_mut("chat-1").expect("the live session").title = Some("Named chat".into());
     assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Named chat"), "a live title still wins");
 }
 
@@ -483,7 +483,7 @@ fn an_untitled_chat_tab_falls_back_to_its_agent_name() {
 pub(crate) fn with_history(s: &mut State, session: &str) {
     let message = json!({ "id": "earlier", "role": "agent", "blocks": [{ "type": "text", "text": "Earlier." }], "streaming": false, "timestamp": 1.0 });
     let message = serde_json::from_value(message).expect("a message");
-    s.chat.acp.messages.entry(session.to_owned()).or_default().push(message);
+    s.session.chat.acp.messages.entry(session.to_owned()).or_default().push(message);
 }
 
 /// sonner pauses a toast's timer while the pointer rests on the stack: the app's real poll

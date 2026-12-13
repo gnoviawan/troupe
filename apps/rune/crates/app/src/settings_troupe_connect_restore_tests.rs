@@ -40,7 +40,7 @@ fn a_prompt_with_every_launcher_taken_stays_in_its_toast_with_copy_prompt() {
 #[test]
 fn a_launch_aborted_for_no_agent_keeps_the_prompt_when_launchers_are_taken() {
     let mut s = ready();
-    s.composer.agents.clear();
+    s.session.composer.agents.clear();
     s.draft_mut(&Host::Launcher("p-a".into())).edit.insert("my own draft");
     s.draft_mut(&Host::Launcher(QUICK.into())).edit.insert("a quick note");
     arrived_with(&mut s, intent_here("fix the build", None, 1.0e9));
@@ -128,7 +128,7 @@ fn an_image_only_launch_that_fails_to_start_puts_the_image_back() {
     let mut s = ready();
     arrived_with(&mut s, intent_with_image("", 1.0e9));
     s.troupe_connect_cross_host_tick(10.0);
-    assert!(s.composer.launching.is_some(), "the launch started");
+    assert!(s.session.composer.launching.is_some(), "the launch started");
     s.launch_ended();
     let draft = s.draft(&Host::Launcher("p-a".into())).expect("launcher draft");
     assert_eq!(draft.attachments, vec![image()]);
@@ -154,7 +154,7 @@ fn a_handed_over_launch_cancelled_by_another_switch_keeps_its_send() {
     let mut s = ready();
     arrived_with(&mut s, intent_with_image("ship the release notes", 1.0e9));
     s.troupe_connect_cross_host_tick(10.0);
-    assert!(s.composer.launching.is_some());
+    assert!(s.session.composer.launching.is_some());
     s.cancel_launch("host-switch");
     let draft = s.draft(&Host::Launcher(QUICK.into())).expect("quick launcher draft");
     assert_eq!(draft.edit.text, "ship the release notes");

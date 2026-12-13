@@ -49,7 +49,7 @@ pub fn tab_body(
     let Tab::Automations { project_id, .. } = tab else {
         return None;
     };
-    if s.automations.project.as_deref() != Some(project_id) {
+    if s.session.automations.project.as_deref() != Some(project_id) {
         return Some(message(t, "Loading…"));
     }
     Some(panel(s, t, phone, layer))
@@ -63,7 +63,7 @@ fn message(t: &Tokens, words: &str) -> El {
 }
 
 fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
-    let ui = &s.automations;
+    let ui = &s.session.automations;
     let c = &t.colors;
     if let Some(editor) = ui
         .editor
@@ -195,7 +195,7 @@ fn empty(t: &Tokens) -> El {
 }
 
 fn list_view(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let ui = &s.automations;
+    let ui = &s.session.automations;
     let Some(list) = ui.list.data.as_ref() else {
         let words = ui.list.error.as_ref().map_or_else(
             || "Loading…".to_owned(),
@@ -306,7 +306,7 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
 }
 
 fn detail_view(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let ui = &s.automations;
+    let ui = &s.session.automations;
     let id = ui.selected()?;
     let Some(detail) = ui.detail.of(id) else {
         let words = ui.detail.error.as_ref().map_or_else(
@@ -320,7 +320,7 @@ fn detail_view(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
 
 fn detail_body(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> El {
     let c = &t.colors;
-    let ui = &s.automations;
+    let ui = &s.session.automations;
     let a = &detail.automation;
     let busy = ui.busy.as_ref();
     let header = col()
@@ -533,7 +533,7 @@ fn issues(t: &Tokens, detail: &Detail) -> El {
 }
 
 fn diagram_lens(s: &mut State) -> &mut FlowState {
-    &mut s.automations.diagram
+    &mut s.session.automations.diagram
 }
 
 fn ignore(_: &mut State, _: FlowEvent, _: &mut Tx) {}
@@ -543,7 +543,7 @@ fn diagram(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> El {
     let marks = Marks {
         issues: &detail.issues,
         run: None,
-        selection: s.automations.diagram.selection.as_ref(),
+        selection: s.session.automations.diagram.selection.as_ref(),
         dimmed: &|_| false,
         now_ms: now_ms(),
         offset_min: offset_min(),
@@ -555,7 +555,7 @@ fn diagram(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> El {
         .readable(if phone { 0.85 } else { 0.75 })
         .cards(cards)
         .wires(wires)
-        .build(&s.automations.diagram);
+        .build(&s.session.automations.diagram);
     el().w_full()
         .h(DIAGRAM_H[usize::from(phone)])
         .radius(12.0)
@@ -636,7 +636,7 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         return;
     }
     let name = s
-        .automations
+        .session.automations
         .deleting
         .as_ref()
         .map_or("", |(_, name)| name.as_str());

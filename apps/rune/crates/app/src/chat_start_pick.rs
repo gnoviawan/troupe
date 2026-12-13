@@ -75,7 +75,7 @@ fn same_dir(a: &str, b: &str) -> bool {
 impl State {
     /// The folder the chat runs in: its own (`chat_cwd`), else the one it launched in.
     fn start_cwd(&self, session: &str) -> Option<String> {
-        self.chat_cwd(session).or_else(|| self.composer.launched.get(session).map(|l| l.cwd.clone())).filter(|c| !c.is_empty())
+        self.chat_cwd(session).or_else(|| self.session.composer.launched.get(session).map(|l| l.cwd.clone())).filter(|c| !c.is_empty())
     }
 
     fn chat_worktrees(&self, project: &str) -> Vec<Worktree> {
@@ -106,7 +106,7 @@ impl State {
             return None;
         }
         let config = self.chat_config_id(session)?;
-        let Some(crate::controls::SavedPicks::Read(saved)) = self.chat.saved_picks.get(&config) else { return None };
+        let Some(crate::controls::SavedPicks::Read(saved)) = self.session.chat.saved_picks.get(&config) else { return None };
         let worktree = saved.get("isolationMode").and_then(serde_json::Value::as_str) == Some("worktree");
         let base = saved.get("baseBranch").and_then(serde_json::Value::as_str).filter(|b| worktree && !b.is_empty())?;
         Some(self.live_base(project, base.to_owned()))
@@ -115,7 +115,7 @@ impl State {
     /// A base the project's local branches no longer have falls back to the default base, as
     /// the launcher's restore does. Until the list is read the base is kept.
     fn live_base(&self, project: &str, base: String) -> String {
-        let branches = self.worktrees.picks.get(project).map(|p| p.branches.as_slice()).unwrap_or_default();
+        let branches = self.session.worktrees.picks.get(project).map(|p| p.branches.as_slice()).unwrap_or_default();
         if !branches.is_empty() && !branches.contains(&base) {
             return self.default_base(project).unwrap_or(base);
         }
@@ -124,7 +124,7 @@ impl State {
 
     /// Whether the project's local branches were read, so a New pick's base is checked.
     fn branches_read(&self, project: &str) -> bool {
-        self.worktrees.picks.get(project).is_some_and(|p| p.branches_read)
+        self.session.worktrees.picks.get(project).is_some_and(|p| p.branches_read)
     }
 
     /// What an empty chat's Send would capture now: its project, the draft's text and its
@@ -142,35 +142,35 @@ impl State {
     /// or attachments changed meanwhile (the user sends again then).
     pub(crate) fn resume_start_sends(&mut self, project: &str) {
         let waiting: Vec<(String, StartWaiting)> =
-            self.worktrees.start_waiting.iter().filter(|(_, w)| w.project == project).map(|(s, w)| (s.clone(), w.clone())).collect();
+            self.session.worktrees.start_waiting.iter().filter(|(_, w)| w.project == project).map(|(s, w)| (s.clone(), w.clone())).collect();
         for (session, captured) in waiting {
-            self.worktrees.start_waiting.remove(&session);
+            self.session.worktrees.start_waiting.remove(&session);
             if self.start_capture(&session, project) != captured {
                 log::info!("[chat-start] a waiting first send was dropped: its draft changed");
                 continue;
             }
             let host = crate::composer::Host::Chat(session.clone());
-            self.worktrees.start_resuming = Some(session);
+            self.session.worktrees.start_resuming = Some(session);
             self.composer_send(&host);
-            self.worktrees.start_resuming = None;
+            self.session.worktrees.start_resuming = None;
         }
     }
 
     /// Whether the chat is starting again elsewhere: its replacement has not opened yet.
     pub(crate) fn restart_pending(&self, session: &str) -> bool {
-        self.composer.launching.as_ref().is_some_and(|l| l.replaces.as_deref() == Some(session))
+        self.session.composer.launching.as_ref().is_some_and(|l| l.replaces.as_deref() == Some(session))
     }
 
     /// The project's resolved default base, unless its HEAD is detached.
     fn default_base(&self, project: &str) -> Option<String> {
-        self.worktrees.picks.get(project).and_then(|p| p.info.as_ref()).filter(|i| !i.is_detached).map(|i| i.default_base.clone())
+        self.session.worktrees.picks.get(project).and_then(|p| p.info.as_ref()).filter(|i| !i.is_detached).map(|i| i.default_base.clone())
     }
 
     /// The pick that applies: the user's, else the restored New choice, else where the chat runs
     /// (its worktree, else Current checkout). The flag says whether a send applies it. A New pick
     /// without a base takes the default once the project's base info is read.
     fn start_pick(&self, session: &str, project: &str) -> (StartPick, bool) {
-        if let Some(pick) = self.worktrees.start_picks.get(session) {
+        if let Some(pick) = self.session.worktrees.start_picks.get(session) {
             let mut pick = pick.clone();
             if pick.mode == Mode::New {
                 pick.base = match pick.base {
@@ -212,7 +212,7 @@ impl State {
             })
             .collect();
         let project_paths: Vec<Option<String>> = self
-            .projects
+            .session.projects
             .store
             .projects
             .iter()
@@ -251,7 +251,7 @@ impl State {
         }
 
         let worktrees = self.chat_worktrees(&project);
-        let shared = self.worktrees.picks.get(&project).cloned().unwrap_or_default();
+        let shared = self.session.worktrees.picks.get(&project).cloned().unwrap_or_default();
         Some(Workspace {
             is_git_repo: true,
             computers,
@@ -284,7 +284,7 @@ impl State {
             return;
         }
         let (mut pick, _) = self.start_pick(session, &project);
-        if !matches!(act, WorkspaceAct::Open(_)) && self.worktrees.start_waiting.remove(session).is_some() {
+        if !matches!(act, WorkspaceAct::Open(_)) && self.session.worktrees.start_waiting.remove(session).is_some() {
             // A new pick drops the send that waited on the old one: the user sends again.
             log::info!("[chat-start] a waiting first send was dropped: the pick changed");
         }
@@ -296,13 +296,13 @@ impl State {
                     self.fetch_base(&project);
                 }
                 pick.open = menu;
-                self.worktrees.start_picks.insert(session.to_owned(), pick);
+                self.session.worktrees.start_picks.insert(session.to_owned(), pick);
                 return;
             }
             WorkspaceAct::Computer(host_id) => {
                 pick.open = None;
                 self.troupe_connect.model.composer_target_host_id = host_id;
-                self.worktrees.start_picks.insert(session.to_owned(), pick);
+                self.session.worktrees.start_picks.insert(session.to_owned(), pick);
                 return;
             }
             WorkspaceAct::Repo(slug) => {
@@ -315,7 +315,7 @@ impl State {
                         .find(|r| r.full_name == s)
                         .cloned()
                 });
-                self.worktrees.start_picks.insert(session.to_owned(), pick);
+                self.session.worktrees.start_picks.insert(session.to_owned(), pick);
                 return;
             }
             WorkspaceAct::Mode(Mode::New) if !admitted => return,
@@ -331,7 +331,7 @@ impl State {
                     pick.existing = here.or(first);
                 }
                 if next == Mode::New {
-                    let shared = self.worktrees.picks.get(&project);
+                    let shared = self.session.worktrees.picks.get(&project);
                     if pick.base.is_none() {
                         pick.base = shared.and_then(|p| p.info.as_ref()).filter(|i| !i.is_detached).map(|i| i.default_base.clone());
                     }
@@ -351,7 +351,7 @@ impl State {
         log::info!("[chat-start] an empty chat picked {:?}", pick.mode);
         let worktree = pick.mode == Mode::New;
         let patch = json!({ "isolationMode": if worktree { "worktree" } else { "current" }, "baseBranch": pick.base.clone().filter(|_| worktree) });
-        self.worktrees.start_picks.insert(session.to_owned(), pick);
+        self.session.worktrees.start_picks.insert(session.to_owned(), pick);
         if self.start_can_use_worktree(&project)
             && let Some(config) = self.chat_config_id(session)
         {
@@ -396,9 +396,9 @@ impl State {
             self.toasts.push(self.now, ui::overlay::ToastKind::Info, crate::launch::STILL_STARTING, Some("Send again once it opens."));
             return StartSend::Blocked;
         }
-        if !ui::chat::timeline_empty(&self.chat.acp, session) {
+        if !ui::chat::timeline_empty(&self.session.chat.acp, session) {
             // The chat already started: the pick no longer applies.
-            self.worktrees.start_picks.remove(session);
+            self.session.worktrees.start_picks.remove(session);
             return StartSend::Normal(send);
         }
         let chat_host = crate::composer::Host::Chat(session.to_owned());
@@ -444,7 +444,7 @@ impl State {
             };
             draft.edit.clear();
             draft.attachments.clear();
-            self.worktrees.start_picks.remove(session);
+            self.session.worktrees.start_picks.remove(session);
             self.troupe_connect.model.composer_target_host_id = None;
             self.troupe_connect.model.composer_target_repo = None;
             self.troupe_connect.cross_host_intent =
@@ -468,14 +468,14 @@ impl State {
             };
             let config = self.restart_config_id(session);
             let found = config.as_ref().and_then(|id| {
-                self.composer
+                self.session.composer
                     .agents
                     .iter()
                     .find(|a| &a.id == id)
                     .map(|a| (a.id.clone(), a.raw.clone()))
             });
             let Some((config_id, stored)) = found else {
-                if config.is_some() && !self.composer.agents_read {
+                if config.is_some() && !self.session.composer.agents_read {
                     self.toasts.push(
                         self.now,
                         ui::overlay::ToastKind::Info,
@@ -493,7 +493,7 @@ impl State {
                 }
                 return StartSend::Normal(send);
             };
-            if self.composer.launching.is_some() {
+            if self.session.composer.launching.is_some() {
                 self.toasts.push(
                     self.now,
                     ui::overlay::ToastKind::Info,
@@ -511,10 +511,10 @@ impl State {
             };
             match self.shown_restart_picks(session, &config_id) {
                 Some(picks) => {
-                    self.composer.restart_shown.insert(session.to_owned(), picks);
+                    self.session.composer.restart_shown.insert(session.to_owned(), picks);
                 }
                 None => {
-                    self.composer.restart_shown.remove(session);
+                    self.session.composer.restart_shown.remove(session);
                 }
             }
             let spawn = json!({
@@ -522,10 +522,10 @@ impl State {
                 "projectId": project,
             });
             self.troupe_connect.model.composer_target_repo = None;
-            self.composer.launch_seq += 1;
-            let seq = self.composer.launch_seq;
+            self.session.composer.launch_seq += 1;
+            let seq = self.session.composer.launch_seq;
             self.troupe_connect.launch_source_project_id = Some(project.clone());
-            self.composer.launching = Some(Launch {
+            self.session.composer.launching = Some(Launch {
                 project_id: project,
                 config_id,
                 cwd: String::new(),
@@ -553,7 +553,7 @@ impl State {
         }
         let (cwd, worktree, new_base) = match self.start_target(session) {
             Target::Stay => {
-                self.worktrees.start_picks.remove(session);
+                self.session.worktrees.start_picks.remove(session);
                 return StartSend::Normal(send);
             }
             Target::Blocked(why) => {
@@ -565,7 +565,7 @@ impl State {
             Target::NewWorktree { root, base } => (root.clone(), None, Some((root, base))),
         };
         let Some(project) = self.project_of(&crate::composer::Host::Chat(session.to_owned())) else { return StartSend::Normal(send) };
-        if new_base.is_some() && !self.branches_read(&project) && self.worktrees.start_resuming.as_deref() == Some(session) {
+        if new_base.is_some() && !self.branches_read(&project) && self.session.worktrees.start_resuming.as_deref() == Some(session) {
             // The list could not be read: a saved base cannot be checked, so nothing is made.
             log::warn!("[chat-start] the branch list could not be read; the first send was kept");
             self.toast_error("Couldn't read the branches", "Pick a base branch, then send again.");
@@ -575,14 +575,14 @@ impl State {
             // A restored base may be gone: read the branch list first, then send again.
             let captured = self.start_capture(session, &project);
             log::info!("[chat-start] an empty chat's new worktree waits for the branch list");
-            self.worktrees.start_waiting.insert(session.to_owned(), captured);
+            self.session.worktrees.start_waiting.insert(session.to_owned(), captured);
             self.fetch_base(&project);
             return StartSend::Blocked;
         }
         let config = self.restart_config_id(session);
-        let found = config.as_ref().and_then(|id| self.composer.agents.iter().find(|a| &a.id == id).map(|a| (a.id.clone(), a.raw.clone())));
+        let found = config.as_ref().and_then(|id| self.session.composer.agents.iter().find(|a| &a.id == id).map(|a| (a.id.clone(), a.raw.clone())));
         let Some((config_id, stored)) = found else {
-            if config.is_some() && !self.composer.agents_read {
+            if config.is_some() && !self.session.composer.agents_read {
                 // The agent's settings are still being read: starting again needs them, and
                 // sending in place would drop the pick. The draft stays.
                 log::info!("[chat-start] an empty chat's first send waits for the agent's settings");
@@ -599,7 +599,7 @@ impl State {
             log::warn!("[chat-start] an empty chat has no agent config; sent in place");
             return StartSend::Normal(send);
         };
-        if self.composer.launching.is_some() {
+        if self.session.composer.launching.is_some() {
             self.toasts.push(self.now, ui::overlay::ToastKind::Info, crate::launch::STILL_STARTING, Some("Send again once it opens."));
             return StartSend::Blocked;
         }
@@ -607,10 +607,10 @@ impl State {
         match self.shown_restart_picks(session, &config_id) {
             Some(picks) => {
                 log::info!("[chat-start] an empty chat keeps the options on screen");
-                self.composer.restart_shown.insert(session.to_owned(), picks);
+                self.session.composer.restart_shown.insert(session.to_owned(), picks);
             }
             None => {
-                self.composer.restart_shown.remove(session);
+                self.session.composer.restart_shown.remove(session);
             }
         }
         self.troupe_connect.launch_source_project_id = Some(project.clone());
@@ -619,8 +619,8 @@ impl State {
             "[chat-start] an empty chat starts again ({})",
             if new_base.is_some() { "new worktree" } else { "moved to the picked folder" }
         );
-        self.composer.launching = Some(launch);
-        self.composer.launch_seq += 1;
+        self.session.composer.launching = Some(launch);
+        self.session.composer.launch_seq += 1;
         match new_base {
             Some((root, base)) => self.begin_launch_worktree(&root, &base, None),
             None => self.launch_spawn(),
@@ -639,29 +639,29 @@ impl State {
         target_project: &str,
     ) {
         let host = crate::composer::Host::Chat(old.to_owned());
-        let held = self.composer.saved.by_host.get_mut(&host).and_then(|s| s.held.take());
+        let held = self.session.composer.saved.by_host.get_mut(&host).and_then(|s| s.held.take());
         let draft = self.draft_mut(&host);
         draft.edit.clear();
         let sent = std::mem::take(&mut draft.attachments);
         self.register_sent_temps(new, &sent);
         if source_project == target_project {
-            self.workspace
+            self.session.workspace
                 .step(model::workspace::Event::RemapAgentChatSession(
                     old.to_owned(),
                     new.to_owned(),
                     None,
                 ));
         } else {
-            self.workspace.step(model::workspace::Event::RemoveTab(
+            self.session.workspace.step(model::workspace::Event::RemoveTab(
                 model::workspace::agent_chat_tab_id(old),
             ));
-            if self.workspace.project() == Some(target_project) {
-                self.workspace
+            if self.session.workspace.project() == Some(target_project) {
+                self.session.workspace
                     .step(model::workspace::Event::AddAgentChatTab(new.to_owned(), None));
             }
         }
-        self.worktrees.start_picks.remove(old);
-        self.composer.replaced.insert(old.to_owned(), new.to_owned());
+        self.session.worktrees.start_picks.remove(old);
+        self.session.composer.replaced.insert(old.to_owned(), new.to_owned());
         if let Some(text) = held {
             // A saved draft that came back after Send is not lost with the old chat.
             self.restore_saved_text(&crate::composer::Host::Chat(new.to_owned()), &text);
@@ -698,7 +698,7 @@ impl State {
     /// model accepted the arm, so it is a real pick. A started chat leaves the new-chat agent
     /// alone.
     pub(crate) fn remember_armed_agent(&mut self, session: &str) {
-        if !ui::chat::timeline_empty(&self.chat.acp, session) {
+        if !ui::chat::timeline_empty(&self.session.chat.acp, session) {
             return;
         }
         let Some(armed) = self.armed_config(session) else { return };
@@ -712,11 +712,11 @@ impl State {
     /// then too (`replaceEmptyChat(configId)`): the next launcher starts on the agent this chat
     /// will actually run. Nothing is written when the new-chat agent already is that agent.
     pub(crate) fn remember_cancelled_switch(&mut self, session: &str) {
-        if !ui::chat::timeline_empty(&self.chat.acp, session) {
+        if !ui::chat::timeline_empty(&self.session.chat.acp, session) {
             return;
         }
         let Some(config_id) = self.chat_config_id(session) else { return };
-        if self.composer.picked.as_deref() == Some(config_id.as_str()) {
+        if self.session.composer.picked.as_deref() == Some(config_id.as_str()) {
             return;
         }
         self.remember_new_chat_agent(&config_id);
@@ -726,7 +726,7 @@ impl State {
     /// otherwise the chat's own (`chatConfigId`).
     fn restart_config_id(&self, session: &str) -> Option<String> {
         if let Some(armed) = self.armed_config(session)
-            && self.composer.agents.iter().any(|agent| agent.id == armed)
+            && self.session.composer.agents.iter().any(|agent| agent.id == armed)
         {
             return Some(armed);
         }
@@ -736,10 +736,10 @@ impl State {
     /// `shownOptions` then `optionsToPending`: what the empty chat's chips show, so the new
     /// session does not fall back to the agent's saved record.
     fn shown_restart_picks(&self, session: &str, config_id: &str) -> Option<Value> {
-        let sess = self.chat.acp.sessions.get(session)?;
+        let sess = self.session.chat.acp.sessions.get(session)?;
         let pending = sess.rest.get("switching").and_then(|sw| sw.get("pendingOptions")).filter(|p| p.is_object());
         let (models, modes, options) = if self.armed_config(session).as_deref() == Some(config_id) {
-            let cache = self.chat.acp.agent_options_cache.get(config_id);
+            let cache = self.session.chat.acp.agent_options_cache.get(config_id);
             (
                 cache.and_then(|c| c.get("models")).filter(|v| !v.is_null()).cloned(),
                 cache.and_then(|c| c.get("modes")).filter(|v| !v.is_null()).cloned(),

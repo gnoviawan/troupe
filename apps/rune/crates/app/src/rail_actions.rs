@@ -12,7 +12,7 @@ impl State {
     /// "Open in split" (`openAgentChatPlaced(id, { paneId: activePane, zone: 'right' })`): the
     /// chat's tab opens in (or moves to) a new split right of the active pane.
     pub(crate) fn open_chat_in_split(&mut self, session_id: &str) {
-        let pane = self.workspace.tree().active_pane_id.clone();
+        let pane = self.session.workspace.tree().active_pane_id.clone();
         self.open_chat_placed(session_id, &pane, Position::Right, "open-in-split");
     }
 
@@ -23,7 +23,7 @@ impl State {
     /// and nothing is placed while the project's workspace record is still loading.
     pub(crate) fn open_chat_placed(&mut self, session_id: &str, pane: &str, position: Position, source: &str) {
         self.leave_ssh_workspace_if_open();
-        let owner = self.chats.get(session_id).and_then(|c| c.project().map(str::to_owned));
+        let owner = self.session.chats.get(session_id).and_then(|c| c.project().map(str::to_owned));
         let Some(owner) = owner else {
             log::info!("[rail] {source}: rejected placement of a chat with no project");
             self.toasts.push(self.now, ToastKind::Info, "A chat with no project cannot open in a pane.", None);
@@ -44,22 +44,22 @@ impl State {
             log::info!("[rail] {source}: placement dropped: the workspace has not settled");
             return;
         }
-        if model::workspace::find_leaf(self.workspace.root(), pane).is_none() {
+        if model::workspace::find_leaf(self.session.workspace.root(), pane).is_none() {
             log::info!("[rail] {source}: target pane gone, opening in place");
-            self.workspace.step(WorkspaceEvent::AddAgentChatTab(session_id.to_owned(), None));
+            self.session.workspace.step(WorkspaceEvent::AddAgentChatTab(session_id.to_owned(), None));
             return;
         }
         // Creates the tab in the target pane, or just activates it where it already is.
-        self.workspace.step(WorkspaceEvent::AddAgentChatTab(session_id.to_owned(), Some(pane.to_owned())));
+        self.session.workspace.step(WorkspaceEvent::AddAgentChatTab(session_id.to_owned(), Some(pane.to_owned())));
         let tab = format!("chat-{session_id}");
         let Some((from, count)) =
-            model::workspace::find_pane_containing_tab(self.workspace.root(), &tab).map(|l| (l.id.clone(), l.tabs.len()))
+            model::workspace::find_pane_containing_tab(self.session.workspace.root(), &tab).map(|l| (l.id.clone(), l.tabs.len()))
         else {
             return;
         };
         if position == Position::Center {
             log::info!("[rail] {source}: chat placed in a pane");
-            self.workspace.step(WorkspaceEvent::MoveTabToPane(tab, from, pane.to_owned()));
+            self.session.workspace.step(WorkspaceEvent::MoveTabToPane(tab, from, pane.to_owned()));
             return;
         }
         // The only tab of a pane cannot be split off that same pane.
@@ -68,7 +68,7 @@ impl State {
             return;
         }
         log::info!("[rail] {source}: chat placed in a split");
-        self.workspace.step(WorkspaceEvent::MoveTabToNewSplit(tab, from, pane.to_owned(), position));
+        self.session.workspace.step(WorkspaceEvent::MoveTabToNewSplit(tab, from, pane.to_owned(), position));
     }
 
     /// `onCopyPath`: the path on the clipboard, with a toast.

@@ -15,7 +15,7 @@ pub(super) fn live_tab() -> (State, String) {
     s.open_browser_tab(None, Some("127.0.0.1:8199/test".into()));
     accept_local_probe(&mut s, true);
     let call = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .find_map(|c| match c {
@@ -32,12 +32,12 @@ pub(super) fn live_tab() -> (State, String) {
                      "loading": false, "agentControlled": false, "epoch": 1 }
         }))),
     });
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     (s, tab_id)
 }
 
 fn raw(s: &State, kind: &str) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -48,7 +48,7 @@ fn raw(s: &State, kind: &str) -> Vec<Value> {
 }
 
 fn last_raw_call(s: &State, kind: &str) -> u64 {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .rev()
@@ -66,13 +66,13 @@ fn view_with_dialog(host_tab: &str, dialog: Value) -> Value {
 
 /// Focuses the split pane the agent's tab opened in (it opens without focus).
 fn focus_agent_pane(s: &mut State) {
-    let root = s.workspace.root();
+    let root = s.session.workspace.root();
     let pane = model::workspace::leaves(root)
         .into_iter()
         .find(|l| l.tabs.iter().any(|t| matches!(t, model::workspace::Tab::Browser { browser_tab_id, .. } if browser_tab_id == "agent-tab-9")))
         .map(|l| l.id.clone())
         .expect("agent tab pane");
-    s.workspace.step(model::workspace::Event::SetActivePane(pane));
+    s.session.workspace.step(model::workspace::Event::SetActivePane(pane));
 }
 
 /// A `tab_updated` view on the tab's screencast watch, as the host pushes it.
@@ -114,7 +114,7 @@ fn zoom_steps_send_the_factor_and_the_pill_shows_off_100() {
 fn zoom_is_reapplied_after_a_load_finishes() {
     let (mut s, tab) = live_tab();
     s.browser_set_zoom(&tab, 1.5);
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     let view = |loading: bool| {
         json!({ "tabId": "host-tab-1", "url": "http://127.0.0.1:8199/next", "title": "Next",
                 "loading": loading, "agentControlled": false, "epoch": 3 })
@@ -154,7 +154,7 @@ fn find_bar_searches_as_typed_counts_matches_and_clears_on_close() {
     let rt = render(s, (1280.0, 800.0));
     assert!(present(&rt, &format!("browser-find-{tab}")), "the find bar shows");
     let mut s = rt.state;
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.browser_close_find(&tab);
     assert!(s.browser.panes[&tab].find.is_none());
     assert_eq!(raw(&s, "browser_tab_find").last().unwrap()["clear"], true, "closing clears the highlight");
@@ -194,7 +194,7 @@ fn alert_has_only_ok_and_confirm_cancel_dismisses() {
     assert!(raw(&s, "browser_tab_dialog")[0].get("text").is_none(), "only a prompt sends text");
 
     push_view(&mut s, view_with_dialog("host-tab-1", json!({ "kind": "confirm", "message": "Sure?" })));
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.browser_answer_dialog(&tab, false);
     assert_eq!(raw(&s, "browser_tab_dialog")[0]["action"], "dismiss");
 }
@@ -249,7 +249,7 @@ fn agent_tab_gets_no_find_zoom_or_file_chooser_from_the_user() {
 
 fn with_consent(s: &mut State) {
     focus_agent_pane(s);
-    s.chat.acp.pending_browser_consents.insert(
+    s.session.chat.acp.pending_browser_consents.insert(
         "host:ticket-1".into(),
         json!({
             "requestId": "host:ticket-1", "sessionId": "sess-1", "origin": "https://example.com",
@@ -274,18 +274,18 @@ fn consent_strip_hosts_the_ticket_in_the_pane_and_arms_before_answers_count() {
         s.browser_consent_answer(Surface::Strip, "host:ticket-1".into(), "deny".into());
         false
     });
-    assert!(rt.state.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "too early: ignored");
+    assert!(rt.state.session.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "too early: ignored");
     rt.update_if(|s, _| {
         s.now = 11.0;
         s.browser_consent_answer(Surface::Chat, "host:ticket-1".into(), "deny".into());
         false
     });
-    assert!(rt.state.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "no chat card drew it: its arming is not the strip's");
+    assert!(rt.state.session.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "no chat card drew it: its arming is not the strip's");
     rt.update_if(|s, _| {
         s.browser_consent_answer(Surface::Strip, "host:ticket-1".into(), "deny".into());
         true
     });
-    assert!(!rt.state.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "armed: answered");
+    assert!(!rt.state.session.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "armed: answered");
 }
 
 #[test]

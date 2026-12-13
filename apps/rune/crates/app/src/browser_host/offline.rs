@@ -297,7 +297,7 @@ impl State {
             return;
         };
         let Some(path) = self
-            .projects
+            .session.projects
             .store
             .projects
             .iter()
@@ -369,11 +369,11 @@ impl State {
 
     /// The active pane's browser tab, when that tab is the one on screen.
     pub(crate) fn active_browser_tab(&self) -> Option<String> {
-        if !self.workspace.ready {
+        if !self.session.workspace.ready {
             return None;
         }
-        let tree = self.workspace.tree();
-        let leaf = model::workspace::find_leaf(self.workspace.root(), &tree.active_pane_id)?;
+        let tree = self.session.workspace.tree();
+        let leaf = model::workspace::find_leaf(self.session.workspace.root(), &tree.active_pane_id)?;
         let tab = leaf
             .tabs
             .iter()
@@ -450,7 +450,7 @@ impl State {
         let title = if phone { 18.0 } else { 16.0 };
         let mut actions = row().gap(8.0).items_center();
         let has_folder = self.browser.panes.get(tab_id).is_some_and(|rt| {
-            self.projects.store.projects.iter().any(|p| {
+            self.session.projects.store.projects.iter().any(|p| {
                 p.id == rt.project_id && p.path.as_ref().is_some_and(|path| !path.is_empty())
             })
         });

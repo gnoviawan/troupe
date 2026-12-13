@@ -18,7 +18,7 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 
 fn calls(rt: &Runtime<State>, want: WsRequestType) -> Vec<(u64, Value)> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -545,17 +545,17 @@ fn signing_in(rt: &mut Runtime<State>, agent_id: &str, method: &str) {
 fn a_settings_sign_in_receives_agent_prompts_without_a_workspace() {
     let mut rt = runtime_with(connected(), (1280.0, 800.0));
     assert!(
-        rt.state.workspace.record().is_none(),
+        rt.state.session.workspace.record().is_none(),
         "this is the no-workspace path"
     );
     assert!(
-        rt.state.sync.sent.iter().any(|command| matches!(command, Command::Watch { watch, .. } if *watch == WsWatchName::Agents)),
+        rt.state.session.sync.sent.iter().any(|command| matches!(command, Command::Watch { watch, .. } if *watch == WsWatchName::Agents)),
         "the prompt watch is already subscribed"
     );
     edit(&mut rt, |s| s.open_settings(Some(PAGE)));
     signing_in(&mut rt, "login-agent-no-workspace", "chat-gpt-device-code");
     assert!(
-        rt.state.workspace.record().is_none(),
+        rt.state.session.workspace.record().is_none(),
         "no workspace arrived meanwhile"
     );
 
@@ -621,7 +621,7 @@ fn a_browser_auth_prompt_pastes_back_only_a_loopback_redirect() {
     reply(&mut rt, deliver, Ok(json!({ "status": 200 })));
     assert!(
         !rt.state
-            .chat
+            .session.chat
             .acp
             .pending_sign_in
             .contains_key("login-agent-4"),
@@ -634,7 +634,7 @@ fn browser_auth_drafts_and_deliveries_stay_per_agent() {
     let mut rt = opened();
     signing_in(&mut rt, "agent-a", "chat-gpt");
     edit(&mut rt, |s| {
-        s.chat.acp.agents.insert("agent-b".into(), json!({}));
+        s.session.chat.acp.agents.insert("agent-b".into(), json!({}));
     });
     for (agent_id, url) in [
         ("agent-a", "https://chatgpt.example/auth-a"),
@@ -721,7 +721,7 @@ fn a_failed_device_code_accept_can_be_retried_or_cancelled() {
     );
     assert!(
         rt.state
-            .chat
+            .session.chat
             .acp
             .pending_sign_in
             .contains_key("login-agent-6"),
@@ -781,7 +781,7 @@ fn a_device_code_prompt_accepts_once_and_hides_after_opening() {
     );
     assert!(
         !rt.state
-            .chat
+            .session.chat
             .acp
             .pending_sign_in
             .contains_key("login-agent-5")
@@ -828,7 +828,7 @@ fn making_an_account_default_restarts_follower_project_chats_only() {
             "chat-own-account",
             "chat-busy",
         ] {
-            s.workspace
+            s.session.workspace
                 .step(model::workspace::Event::AddAgentChatTab(id.into(), None));
         }
         s.sync_chats();
@@ -836,7 +836,7 @@ fn making_an_account_default_restarts_follower_project_chats_only() {
         s.acp_step(model::acp::Event::SetOwnAccountChats(vec![
             "chat-own-account".into(),
         ]));
-        if let Some(session) = s.chat.acp.sessions.get_mut("chat-busy") {
+        if let Some(session) = s.session.chat.acp.sessions.get_mut("chat-busy") {
             session.active_turn = true;
         }
     });
@@ -854,7 +854,7 @@ fn making_an_account_default_restarts_follower_project_chats_only() {
     // while the pinned project did not.
     assert!(
         rt.state
-            .chat
+            .session.chat
             .acp
             .credential_epoch("acp-registry:claude-acp", "p-b")
             >= 1,
@@ -862,7 +862,7 @@ fn making_an_account_default_restarts_follower_project_chats_only() {
     );
     assert!(
         rt.state
-            .chat
+            .session.chat
             .acp
             .credential_epoch("acp-registry:claude-acp", "p-c")
             >= 1,
@@ -870,7 +870,7 @@ fn making_an_account_default_restarts_follower_project_chats_only() {
     );
     assert_eq!(
         rt.state
-            .chat
+            .session.chat
             .acp
             .credential_epoch("acp-registry:claude-acp", "p-a"),
         0,
@@ -908,7 +908,7 @@ fn making_an_account_default_restarts_follower_project_chats_only() {
     );
     assert!(
         rt.state
-            .composer
+            .session.composer
             .account_chips
             .restarts
             .contains_key("chat-busy"),
@@ -916,7 +916,7 @@ fn making_an_account_default_restarts_follower_project_chats_only() {
     );
     assert!(
         !rt.state
-            .composer
+            .session.composer
             .account_chips
             .restarts
             .contains_key("chat-pinned-project"),
@@ -924,7 +924,7 @@ fn making_an_account_default_restarts_follower_project_chats_only() {
     );
     assert!(
         !rt.state
-            .composer
+            .session.composer
             .account_chips
             .restarts
             .contains_key("chat-own-account"),
@@ -954,7 +954,7 @@ fn a_failed_make_default_does_not_restart_follower_chats() {
             },
         };
         s.install_launched_chat("chat-follower", "agent-b", &launch);
-        s.workspace.step(model::workspace::Event::AddAgentChatTab(
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab(
             "chat-follower".into(),
             None,
         ));
@@ -976,7 +976,7 @@ fn a_failed_make_default_does_not_restart_follower_chats() {
 
     assert!(
         !rt.state
-            .composer
+            .session.composer
             .account_chips
             .restarts
             .contains_key("chat-follower"),

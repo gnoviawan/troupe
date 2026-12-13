@@ -30,7 +30,7 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 /// The `updateProject` payloads sent, oldest first.
 fn prefs_records(rt: &Runtime<State>) -> Vec<Value> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -46,7 +46,7 @@ fn prefs_records(rt: &Runtime<State>) -> Vec<Value> {
 
 fn updates(rt: &Runtime<State>) -> Vec<Value> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -59,7 +59,7 @@ fn updates(rt: &Runtime<State>) -> Vec<Value> {
 fn ack_prefs(rt: &mut Runtime<State>) {
     edit(rt, |s| {
         let call = s
-            .sync
+            .session.sync
             .sent
             .iter()
             .rev()
@@ -86,7 +86,7 @@ fn ack_prefs(rt: &mut Runtime<State>) {
 }
 
 fn beta(rt: &Runtime<State>) -> &model::projects::Project {
-    rt.state.projects.store.projects.iter().find(|p| p.id == "p-b").unwrap()
+    rt.state.session.projects.store.projects.iter().find(|p| p.id == "p-b").unwrap()
 }
 
 #[test]
@@ -95,8 +95,8 @@ fn the_rail_menu_opens_the_window_for_the_project_it_was_opened_on() {
     edit(&mut rt, |s| s.open_project_settings(Some("p-b"), None));
     assert_eq!(rt.state.overlays.top(), Some(PROJECT));
     assert!(present(&rt, "settings-page-general"));
-    assert_eq!(rt.state.project_ui.name.text, "beta");
-    assert_eq!(rt.state.project_ui.path.text, "/w/beta");
+    assert_eq!(rt.state.session.project_ui.name.text, "beta");
+    assert_eq!(rt.state.session.project_ui.path.text, "/w/beta");
     assert!(!present(&rt, "settings-footer"), "no footer before an edit");
 }
 
@@ -104,14 +104,14 @@ fn the_rail_menu_opens_the_window_for_the_project_it_was_opened_on() {
 fn an_edit_shows_the_footer_and_save_sends_one_update_with_the_draft() {
     let mut rt = desktop();
     edit(&mut rt, |s| s.open_project_settings(Some("p-b"), None));
-    edit(&mut rt, |s| s.project_ui.name = TextEdit::new("beta 2"));
+    edit(&mut rt, |s| s.session.project_ui.name = TextEdit::new("beta 2"));
     tap(&mut rt, "swatch-red");
     assert!(present(&rt, "settings-footer"));
     tap(&mut rt, "page-env-vars");
     tap(&mut rt, "add-env");
     edit(&mut rt, |s| {
-        s.project_ui.env[0].key = TextEdit::new(" API ");
-        s.project_ui.env[0].value = TextEdit::new("x");
+        s.session.project_ui.env[0].key = TextEdit::new(" API ");
+        s.session.project_ui.env[0].value = TextEdit::new("x");
     });
     tap(&mut rt, "add-env");
     tap(&mut rt, "save");
@@ -122,7 +122,7 @@ fn an_edit_shows_the_footer_and_save_sends_one_update_with_the_draft() {
     assert_eq!(p.client.env_vars.as_ref().map(|v| (v.len(), v[0].key.as_str())), Some((1, "API")), "the blank key is dropped, the other trimmed");
     assert_eq!(p.client.default_shell.as_deref(), Some(""));
     assert!(!present(&rt, "settings-footer"), "saved");
-    assert_eq!(rt.state.project_ui.env.len(), 1, "the form shows the normalized list");
+    assert_eq!(rt.state.session.project_ui.env.len(), 1, "the form shows the normalized list");
 }
 
 #[test]
@@ -131,8 +131,8 @@ fn saving_a_plain_env_var_keeps_it_in_the_project_prefs_record() {
     edit(&mut rt, |s| s.open_project_settings(Some("p-b"), Some("env-vars")));
     tap(&mut rt, "add-env");
     edit(&mut rt, |s| {
-        s.project_ui.env[0].key = TextEdit::new("PATH");
-        s.project_ui.env[0].value = TextEdit::new("/opt/bin");
+        s.session.project_ui.env[0].key = TextEdit::new("PATH");
+        s.session.project_ui.env[0].value = TextEdit::new("/opt/bin");
     });
     tap(&mut rt, "save");
     let records = prefs_records(&rt);
@@ -146,21 +146,21 @@ fn saving_a_plain_env_var_keeps_it_in_the_project_prefs_record() {
 fn saving_a_secret_writes_a_placeholder_only_after_the_keychain_accepts_it() {
     let mut rt = desktop();
     edit(&mut rt, |s| {
-        s.secrets.hold = true;
+        s.session.secrets.hold = true;
         s.open_project_settings(Some("p-b"), Some("env-vars"));
     });
     tap(&mut rt, "add-env");
     edit(&mut rt, |s| {
-        s.project_ui.env[0].key = TextEdit::new("TOKEN");
-        s.project_ui.env[0].value = TextEdit::new("raw-secret");
-        s.project_ui.env[0].is_secret = Some(true);
+        s.session.project_ui.env[0].key = TextEdit::new("TOKEN");
+        s.session.project_ui.env[0].value = TextEdit::new("raw-secret");
+        s.session.project_ui.env[0].is_secret = Some(true);
     });
     tap(&mut rt, "save");
     assert!(prefs_records(&rt).is_empty(), "the record waits for the keychain");
     assert!(present(&rt, "settings-footer"), "the form stays dirty until the secret is stored");
     let (call, request) = rt
         .state
-        .secrets
+        .session.secrets
         .sent
         .iter()
         .find(|(call, _)| matches!(call, SecretCall::Put { .. }))
@@ -183,19 +183,19 @@ fn saving_a_secret_writes_a_placeholder_only_after_the_keychain_accepts_it() {
 fn a_failed_secret_write_does_not_save_a_placeholder() {
     let mut rt = desktop();
     edit(&mut rt, |s| {
-        s.secrets.hold = true;
+        s.session.secrets.hold = true;
         s.open_project_settings(Some("p-b"), Some("env-vars"));
     });
     tap(&mut rt, "add-env");
     edit(&mut rt, |s| {
-        s.project_ui.env[0].key = TextEdit::new("TOKEN");
-        s.project_ui.env[0].value = TextEdit::new("raw-secret");
-        s.project_ui.env[0].is_secret = Some(true);
+        s.session.project_ui.env[0].key = TextEdit::new("TOKEN");
+        s.session.project_ui.env[0].value = TextEdit::new("raw-secret");
+        s.session.project_ui.env[0].is_secret = Some(true);
     });
     tap(&mut rt, "save");
     let call = rt
         .state
-        .secrets
+        .session.secrets
         .sent
         .iter()
         .find_map(|(call, _)| match call { SecretCall::Put { .. } => Some(call.clone()), _ => None })
@@ -214,7 +214,7 @@ fn a_failed_secret_write_does_not_save_a_placeholder() {
 #[test]
 fn a_restart_fills_a_placeholder_from_the_keychain() {
     let mut s = connected();
-    s.secrets.hold = true;
+    s.session.secrets.hold = true;
     s.apply(read_reply(1, Value::Null));
     s.apply(read_reply(2, Value::Null));
     s.apply(read_reply(3, json!({
@@ -230,15 +230,15 @@ fn a_restart_fills_a_placeholder_from_the_keychain() {
         "order": ["p-b"]
     })));
     s.apply(projects_frame());
-    let vars = s.projects.store.projects.iter().find(|p| p.id == "p-b").unwrap().client.env_vars.clone().unwrap();
+    let vars = s.session.projects.store.projects.iter().find(|p| p.id == "p-b").unwrap().client.env_vars.clone().unwrap();
     assert_eq!((vars[0].key.as_str(), vars[0].value.as_str()), ("PATH", "/opt/bin"));
     assert_eq!(vars[1].value, "[REDACTED]");
-    let call = s.secrets.sent.iter().find_map(|(call, _)| match call {
+    let call = s.session.secrets.sent.iter().find_map(|(call, _)| match call {
         SecretCall::Load { .. } => Some(call.clone()),
         _ => None,
     }).expect("a keychain read");
     s.project_secret_replied(call, Ok(json!("raw-secret")));
-    let vars = s.projects.store.projects.iter().find(|p| p.id == "p-b").unwrap().client.env_vars.clone().unwrap();
+    let vars = s.session.projects.store.projects.iter().find(|p| p.id == "p-b").unwrap().client.env_vars.clone().unwrap();
     assert_eq!(vars[1].value, "raw-secret");
 }
 
@@ -250,18 +250,18 @@ fn secret(key: &str) -> EnvVar {
 fn a_loaded_secret_does_not_fill_a_row_with_a_different_key() {
     let mut rt = desktop();
     edit(&mut rt, |s| {
-        let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-b").unwrap();
+        let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-b").unwrap();
         project.client.env_vars = Some(vec![secret("TOKEN"), secret("OTHER")]);
         s.open_project_settings(Some("p-b"), Some("env-vars"));
     });
     edit(&mut rt, |s| {
-        let at = s.project_ui.env.iter().position(|row| row.key.text == "TOKEN").unwrap();
+        let at = s.session.project_ui.env.iter().position(|row| row.key.text == "TOKEN").unwrap();
         s.remove_env_var(at);
         s.merge_loaded_secret("p-b", "TOKEN", "secret-a");
     });
     let rows: Vec<(String, String)> = rt
         .state
-        .project_ui
+        .session.project_ui
         .env
         .iter()
         .map(|row| (row.key.text.clone(), row.value.text.clone()))
@@ -273,18 +273,18 @@ fn a_loaded_secret_does_not_fill_a_row_with_a_different_key() {
 fn a_loaded_secret_fills_the_row_it_was_renamed_to() {
     let mut rt = desktop();
     edit(&mut rt, |s| {
-        let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-b").unwrap();
+        let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-b").unwrap();
         project.client.env_vars = Some(vec![secret("TOKEN"), secret("OTHER")]);
         s.open_project_settings(Some("p-b"), Some("env-vars"));
     });
     edit(&mut rt, |s| {
-        let row = s.project_ui.env.iter_mut().find(|row| row.key.text == "TOKEN").unwrap();
+        let row = s.session.project_ui.env.iter_mut().find(|row| row.key.text == "TOKEN").unwrap();
         row.key = TextEdit::new("TOKEN2");
         s.merge_loaded_secret("p-b", "TOKEN", "secret-a");
     });
     let rows: Vec<(String, String)> = rt
         .state
-        .project_ui
+        .session.project_ui
         .env
         .iter()
         .map(|row| (row.key.text.clone(), row.value.text.clone()))
@@ -312,16 +312,16 @@ fn closing_a_dirty_draft_asks_and_leave_drops_the_edits() {
     assert!(!rt.state.overlays.is_open(PROJECT));
     assert!(updates(&rt).is_empty());
     edit(&mut rt, |s| s.open_project_settings(None, Some("symlinks")));
-    assert!(rt.state.project_ui.dirs.is_empty(), "the next open shows the saved list");
+    assert!(rt.state.session.project_ui.dirs.is_empty(), "the next open shows the saved list");
 }
 
 #[test]
 fn discard_puts_the_saved_fields_back() {
     let mut rt = desktop();
     edit(&mut rt, |s| s.open_project_settings(Some("p-a"), None));
-    edit(&mut rt, |s| s.project_ui.name = TextEdit::new("renamed"));
+    edit(&mut rt, |s| s.session.project_ui.name = TextEdit::new("renamed"));
     tap(&mut rt, "discard");
-    assert_eq!(rt.state.project_ui.name.text, "alpha");
+    assert_eq!(rt.state.session.project_ui.name.text, "alpha");
     assert!(!present(&rt, "settings-footer"));
     tap(&mut rt, "settings-back");
     assert!(!rt.state.overlays.is_open(PROJECT), "a clean window closes at once");
@@ -333,14 +333,14 @@ fn removing_a_variable_removes_exactly_that_row() {
     edit(&mut rt, |s| s.open_project_settings(Some("p-a"), Some("env-vars")));
     for key in ["A", "B", "C"] {
         tap(&mut rt, "add-env");
-        let at = rt.state.project_ui.env.len() - 1;
-        edit(&mut rt, move |s| s.project_ui.env[at].key = TextEdit::new(key));
+        let at = rt.state.session.project_ui.env.len() - 1;
+        edit(&mut rt, move |s| s.session.project_ui.env[at].key = TextEdit::new(key));
     }
     let (x, y) = rt.find("env-1/remove").expect("B's remove button");
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     frame(&mut rt);
-    let keys: Vec<&str> = rt.state.project_ui.env.iter().map(|r| r.key.text.as_str()).collect();
+    let keys: Vec<&str> = rt.state.session.project_ui.env.iter().map(|r| r.key.text.as_str()).collect();
     assert_eq!(keys, ["A", "C"]);
 }
 
@@ -349,16 +349,16 @@ fn an_env_import_merges_and_a_stale_read_is_dropped() {
     let mut rt = desktop();
     edit(&mut rt, |s| s.open_project_settings(Some("p-a"), Some("env-vars")));
     edit(&mut rt, |s| s.import_env());
-    let first = rt.state.project_ui.import_request;
+    let first = rt.state.session.project_ui.import_request;
     edit(&mut rt, |s| s.import_env());
-    let second = rt.state.project_ui.import_request;
+    let second = rt.state.session.project_ui.import_request;
     let tag = |request| (request, "p-a".to_owned(), "/w/alpha".to_owned());
     edit(&mut rt, |s| s.env_read(tag(first), Ok(json!({ "content": "OLD=1" }))));
-    assert!(rt.state.project_ui.env.is_empty(), "the first read was overtaken");
+    assert!(rt.state.session.project_ui.env.is_empty(), "the first read was overtaken");
     edit(&mut rt, |s| s.env_read(tag(second), Ok(json!({ "content": "A=1\nbad\nB=\"two\"" }))));
-    let rows: Vec<(&str, &str)> = rt.state.project_ui.env.iter().map(|r| (r.key.text.as_str(), r.value.text.as_str())).collect();
+    let rows: Vec<(&str, &str)> = rt.state.session.project_ui.env.iter().map(|r| (r.key.text.as_str(), r.value.text.as_str())).collect();
     assert_eq!(rows, [("A", "1"), ("B", "two")]);
-    assert_eq!(rt.state.project_ui.import_warning.as_deref(), Some("Imported 2 variables.\nSkipped 1 invalid line(s):\nLine 2: bad"));
+    assert_eq!(rt.state.session.project_ui.import_warning.as_deref(), Some("Imported 2 variables.\nSkipped 1 invalid line(s):\nLine 2: bad"));
     assert!(present(&rt, "import-warning"));
     assert!(present(&rt, "settings-footer"));
 }
@@ -367,9 +367,9 @@ fn an_env_import_merges_and_a_stale_read_is_dropped() {
 fn an_import_with_no_root_says_so_without_a_read() {
     let mut rt = desktop();
     edit(&mut rt, |s| s.open_project_settings(Some("p-a"), Some("env-vars")));
-    edit(&mut rt, |s| s.project_ui.path = TextEdit::new("  "));
+    edit(&mut rt, |s| s.session.project_ui.path = TextEdit::new("  "));
     tap(&mut rt, "import-env");
-    assert_eq!(rt.state.project_ui.import_error.as_deref(), Some("Project root is required to import .env."));
+    assert_eq!(rt.state.session.project_ui.import_error.as_deref(), Some("Project root is required to import .env."));
     assert!(present(&rt, "import-error"));
 }
 
@@ -379,7 +379,7 @@ fn sync_adds_only_the_new_existing_directories() {
     edit(&mut rt, |s| s.open_project_settings(Some("p-a"), Some("symlinks")));
     edit(&mut rt, |s| {
         s.add_symlink_dir();
-        s.project_ui.dirs[0] = TextEdit::new("node_modules");
+        s.session.project_ui.dirs[0] = TextEdit::new("node_modules");
         s.add_symlink_dir();
     });
     let reply = json!([
@@ -394,7 +394,7 @@ fn sync_adds_only_the_new_existing_directories() {
     frame(&mut rt);
     assert!(ui::overlay::text_menu::is_open(), "the right-click opens the menu");
     edit(&mut rt, move |s| s.gitignore_parsed("p-a", super::GitignoreRead::Sync, Ok(reply)));
-    let dirs: Vec<&str> = rt.state.project_ui.dirs.iter().map(|d| d.text.as_str()).collect();
+    let dirs: Vec<&str> = rt.state.session.project_ui.dirs.iter().map(|d| d.text.as_str()).collect();
     assert_eq!(dirs, ["node_modules", ".venv"], "the blank row goes, as React's merge drops it");
     assert!(!ui::overlay::text_menu::is_open(), "the rebuilt list closes the menu");
 }
@@ -403,9 +403,9 @@ fn sync_adds_only_the_new_existing_directories() {
 fn a_removed_project_closes_its_window() {
     let mut rt = desktop();
     edit(&mut rt, |s| s.open_project_settings(Some("p-c"), None));
-    edit(&mut rt, |s| s.project_ui.name = TextEdit::new("dirty"));
+    edit(&mut rt, |s| s.session.project_ui.name = TextEdit::new("dirty"));
     edit(&mut rt, |s| {
-        let kept = s.projects.store.projects.iter().filter(|p| p.id != "p-c").cloned().collect();
+        let kept = s.session.projects.store.projects.iter().filter(|p| p.id != "p-c").cloned().collect();
         s.projects_step(model::projects::Event::SetProjects(kept, None, None));
     });
     assert!(!rt.state.overlays.is_open(PROJECT));
@@ -428,12 +428,12 @@ fn the_phone_window_stacks_its_rows_and_titles_the_project() {
 fn a_switch_of_the_active_project_reloads_the_form_so_save_never_writes_one_into_another() {
     let mut rt = desktop();
     edit(&mut rt, |s| s.open_project_settings(None, None));
-    edit(&mut rt, |s| s.project_ui.name = TextEdit::new("alpha renamed"));
+    edit(&mut rt, |s| s.session.project_ui.name = TextEdit::new("alpha renamed"));
     edit(&mut rt, |s| s.select_project("p-b"));
-    assert_eq!(rt.state.project_ui.inited.as_deref(), Some("p-b"));
-    assert_eq!(rt.state.project_ui.name.text, "beta", "the form follows the active project");
+    assert_eq!(rt.state.session.project_ui.inited.as_deref(), Some("p-b"));
+    assert_eq!(rt.state.session.project_ui.name.text, "beta", "the form follows the active project");
     assert!(!rt.state.project_dirty(), "alpha's edit is not carried over");
-    edit(&mut rt, |s| s.project_ui.name = TextEdit::new("beta 2"));
+    edit(&mut rt, |s| s.session.project_ui.name = TextEdit::new("beta 2"));
     tap(&mut rt, "save");
     assert_eq!(updates(&rt), vec![json!({ "projectId": "p-b", "name": "beta 2" })]);
 }
@@ -442,7 +442,7 @@ fn a_switch_of_the_active_project_reloads_the_form_so_save_never_writes_one_into
 fn save_goes_to_the_project_the_form_was_loaded_from() {
     let mut rt = desktop();
     edit(&mut rt, |s| s.open_project_settings(Some("p-c"), None));
-    edit(&mut rt, |s| s.project_ui.name = TextEdit::new("gamma 2"));
+    edit(&mut rt, |s| s.session.project_ui.name = TextEdit::new("gamma 2"));
     edit(&mut rt, |s| s.select_project("p-b"));
     edit(&mut rt, |s| s.save_project_settings());
     assert_eq!(updates(&rt), vec![json!({ "projectId": "p-c", "name": "gamma 2" })]);
@@ -462,7 +462,7 @@ fn colour_swatches_take_a_44px_touch_target_on_the_phone_and_stay_24px_on_the_de
     let [x2, ..] = rect(&rt, "swatch-orange");
     assert_eq!(x2 - x1, 44.0, "hit areas meet without overlapping, so the dots stand 20 px apart");
     tap(&mut rt, "swatch-orange");
-    assert_eq!(rt.state.project_ui.color, "orange");
+    assert_eq!(rt.state.session.project_ui.color, "orange");
 
     let mut rt = desktop();
     edit(&mut rt, |s| s.open_project_settings(Some("p-b"), None));
@@ -483,7 +483,7 @@ fn on_the_phone_all_nine_swatches_fit_by_wrapping() {
 
 fn make_git_with_symlink_dirs(rt: &mut Runtime<State>, dirs: Vec<String>) {
     edit(rt, move |s| {
-        let p = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+        let p = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
         p.client.is_git_repo = Some(true);
         p.client.symlink_dirs = Some(dirs);
     });
@@ -494,7 +494,7 @@ fn a_git_project_with_saved_symlink_dirs_opens_without_unsaved_changes() {
     let mut rt = desktop();
     make_git_with_symlink_dirs(&mut rt, vec!["node_modules".into()]);
     edit(&mut rt, |s| s.open_project_settings(Some("p-a"), Some("symlinks")));
-    let dirs: Vec<&str> = rt.state.project_ui.dirs.iter().map(|d| d.text.as_str()).collect();
+    let dirs: Vec<&str> = rt.state.session.project_ui.dirs.iter().map(|d| d.text.as_str()).collect();
     assert_eq!(dirs, ["node_modules"]);
     assert!(!rt.state.project_dirty(), "the saved list is the baseline");
     assert!(!present(&rt, "settings-footer"), "no unsaved bar on open");
@@ -505,7 +505,7 @@ fn the_gitignore_autofill_lists_found_dirs_and_marks_the_form_changed() {
     let mut rt = desktop();
     make_git_with_symlink_dirs(&mut rt, Vec::new());
     edit(&mut rt, |s| s.open_project_settings(Some("p-a"), Some("symlinks")));
-    assert!(rt.state.project_ui.dirs.is_empty());
+    assert!(rt.state.session.project_ui.dirs.is_empty());
     edit(&mut rt, |s| {
         s.gitignore_parsed(
             "p-a",
@@ -516,7 +516,7 @@ fn the_gitignore_autofill_lists_found_dirs_and_marks_the_form_changed() {
             ])),
         );
     });
-    let dirs: Vec<&str> = rt.state.project_ui.dirs.iter().map(|d| d.text.as_str()).collect();
+    let dirs: Vec<&str> = rt.state.session.project_ui.dirs.iter().map(|d| d.text.as_str()).collect();
     assert_eq!(dirs, ["node_modules"], "only the directories that exist");
     assert!(rt.state.project_dirty(), "React's D5 prefill asks to be saved");
     assert!(present(&rt, "settings-footer"));

@@ -98,7 +98,7 @@ impl State {
 
     pub(crate) fn mention_recents(&self, host: &Host) -> &[Entry] {
         let Some(partition) = self.mention_partition(host) else { return &[] };
-        self.composer
+        self.session.composer
             .mention_recents
             .get(&partition)
             .map_or(&[], |recents| recents.entries.as_slice())
@@ -108,14 +108,14 @@ impl State {
     /// `retry` (user input or a pick, never the search poll) reads again after a failure.
     pub(crate) fn ensure_mention_recents(&mut self, host: &Host, retry: bool) {
         let Some(partition) = self.mention_partition(host) else { return };
-        match self.composer.mention_recents.get_mut(&partition) {
+        match self.session.composer.mention_recents.get_mut(&partition) {
             Some(recents) if recents.failed && retry => {
                 log::info!("[composer] retrying the mention recents read");
                 recents.failed = false;
             }
             Some(_) => return,
             None => {
-                self.composer.mention_recents.insert(partition.clone(), MentionRecents::default());
+                self.session.composer.mention_recents.insert(partition.clone(), MentionRecents::default());
             }
         }
         let logical = mention_recents_key(&partition);
@@ -178,13 +178,13 @@ impl State {
             Loaded::Failed => {
                 // Keep the read unresolved: early picks wait for a retry instead of replacing
                 // the stored history with only themselves.
-                if let Some(recents) = self.composer.mention_recents.get_mut(&partition) {
+                if let Some(recents) = self.session.composer.mention_recents.get_mut(&partition) {
                     recents.failed = true;
                 }
                 return;
             }
         };
-        let Some(recents) = self.composer.mention_recents.get_mut(&partition) else { return };
+        let Some(recents) = self.session.composer.mention_recents.get_mut(&partition) else { return };
         recents.loaded = true;
         if !std::mem::take(&mut recents.picked_early) {
             recents.entries = entries;
@@ -202,7 +202,7 @@ impl State {
         let Some(partition) = self.mention_partition(host) else { return };
         self.ensure_mention_recents(host, true);
         let Some(entry) = rebase_recent(entry, partition_cwd(&partition)) else { return };
-        let recents = self.composer.mention_recents.entry(partition.clone()).or_default();
+        let recents = self.session.composer.mention_recents.entry(partition.clone()).or_default();
         recents.entries = menu::push_recent(&recents.entries, &entry);
         if !recents.loaded {
             // Writing now would replace the stored history the read has not returned yet.
@@ -267,7 +267,7 @@ impl State {
 
     /// Fires every due mention search; returns whether state changed and the next debounce wake.
     pub(crate) fn mention_search_tick(&mut self) -> (bool, Option<f64>) {
-        let hosts: Vec<Host> = self.composer.drafts.keys().cloned().collect();
+        let hosts: Vec<Host> = self.session.composer.drafts.keys().cloned().collect();
         let mut changed = false;
         let mut next = None;
         for host in hosts {
@@ -309,7 +309,7 @@ impl State {
         }
         let path = mention_search_path(&root, &query);
         log::info!("[composer] mention file search started");
-        if let Some(link) = &mut self.host {
+        if let Some(link) = &mut self.session.host {
             link.fetch(path, crate::host::Fetch::MentionSearch { host: host.clone(), id, root });
         } else {
             self.draft_mut(host).mention_search.pending = false;

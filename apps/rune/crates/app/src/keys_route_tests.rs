@@ -35,10 +35,10 @@ fn editing() -> State {
     let mut s = shown();
     s.open_file(PATH);
     let read = Read { content: "a".into(), modified_at: 1.0, content_hash: Some(sha256_hex("a")) };
-    s.editors.step(Event::Loaded { path: PATH.into(), result: Ok(read) });
-    s.editors.key(PATH, &KeyEvent { key: Key::End, mods: Mods { ctrl: true, cmd: true, ..Mods::default() } });
-    s.editors.key(PATH, &KeyEvent { key: Key::Text("b".into()), mods: Mods::default() });
-    s.editors.effects.clear();
+    s.session.editors.step(Event::Loaded { path: PATH.into(), result: Ok(read) });
+    s.session.editors.key(PATH, &KeyEvent { key: Key::End, mods: Mods { ctrl: true, cmd: true, ..Mods::default() } });
+    s.session.editors.key(PATH, &KeyEvent { key: Key::Text("b".into()), mods: Mods::default() });
+    s.session.editors.effects.clear();
     s
 }
 
@@ -59,7 +59,7 @@ fn save_file_saves_the_active_editor_with_focus_outside_its_buffer() {
     let mut s = editing();
     assert!(press(&mut s, &mod_key(Key::Command('s'), false, false)));
     assert!(toast_titles(&s).iter().all(|t| t != "Save file"), "no placeholder toast: {:?}", toast_titles(&s));
-    assert_eq!(s.editors.docs.docs[PATH].saving.as_deref(), Some("ab"), "the buffer is being written");
+    assert_eq!(s.session.editors.docs.docs[PATH].saving.as_deref(), Some("ab"), "the buffer is being written");
 }
 
 #[test]
@@ -68,9 +68,9 @@ fn a_custom_save_binding_saves_from_the_workspace_and_from_a_focused_buffer() {
     s.rebind("saveFile", "alt+shift+s".into());
     s.sync_editors();
     let custom = KeyEvent { key: Key::Text("S".into()), mods: Mods { shift: true, alt: true, ..Mods::default() } };
-    assert_eq!(s.editors.key(PATH, &custom), ui::editor::Outcome::Handled, "the buffer hands the binding to save");
-    assert_eq!(s.editors.docs.docs[PATH].saving.as_deref(), Some("ab"));
-    assert_eq!(s.editors.docs.docs[PATH].editor.rope().to_string(), "ab", "nothing typed");
+    assert_eq!(s.session.editors.key(PATH, &custom), ui::editor::Outcome::Handled, "the buffer hands the binding to save");
+    assert_eq!(s.session.editors.docs.docs[PATH].saving.as_deref(), Some("ab"));
+    assert_eq!(s.session.editors.docs.docs[PATH].editor.rope().to_string(), "ab", "nothing typed");
 }
 
 #[test]
@@ -143,10 +143,10 @@ fn alt_comma_in_a_focused_editor_opens_settings_and_types_nothing() {
     rt.frame(0.05);
     rt.key(KeyEvent { key: Key::Text("c".into()), mods: Mods::default() });
     rt.frame(0.1);
-    assert_eq!(rt.state.editors.docs.docs[PATH].editor.rope().to_string(), "abc", "the editor has the keyboard");
+    assert_eq!(rt.state.session.editors.docs.docs[PATH].editor.rope().to_string(), "abc", "the editor has the keyboard");
     assert!(!rt.state.overlays.is_open(crate::settings_view::APP));
     rt.key(KeyEvent { key: Key::Text(",".into()), mods: Mods { alt: true, ..Mods::default() } });
     rt.frame(0.15);
-    assert_eq!(rt.state.editors.docs.docs[PATH].editor.rope().to_string(), "abc", "no comma typed");
+    assert_eq!(rt.state.session.editors.docs.docs[PATH].editor.rope().to_string(), "abc", "no comma typed");
     assert!(rt.state.overlays.is_open(crate::settings_view::APP), "Settings opened");
 }

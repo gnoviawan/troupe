@@ -93,14 +93,14 @@ impl CardForm {
 impl State {
     /// The chat's oldest install request waiting (`pendingMcpInstall`).
     pub(crate) fn pending_mcp_install(&self, session_id: &str) -> Option<&Value> {
-        self.chat.acp.pending_mcp_installs.values().find(|v| v.get("sessionId").and_then(Value::as_str) == Some(session_id))
+        self.session.chat.acp.pending_mcp_installs.values().find(|v| v.get("sessionId").and_then(Value::as_str) == Some(session_id))
     }
 
     /// Keeps a form per waiting request, and its reviewed baseline: a newly planned launch
     /// takes the answers it was planned from; a request without one has none.
     pub(crate) fn mcp_cards_sync(&mut self) {
-        let pending = &self.chat.acp.pending_mcp_installs;
-        let cards = &mut self.chat.mcp_cards;
+        let pending = &self.session.chat.acp.pending_mcp_installs;
+        let cards = &mut self.session.chat.mcp_cards;
         cards.retain(|id, _| pending.contains_key(id));
         for (id, install) in pending {
             let fields = fields_of(install);
@@ -115,9 +115,9 @@ impl State {
         }
         // A Sign in that found the installed server missing asked for a registry re-read. Once
         // the read (or the re-read queued behind the one in flight) answers, finish the sign-in.
-        if !self.chat.acp.mcp_read_pending {
+        if !self.session.chat.acp.mcp_read_pending {
             let waiting: Vec<String> = self
-                .chat
+                .session.chat
                 .mcp_cards
                 .iter()
                 .filter(|(_, card)| card.sign_in_after_read)
@@ -126,7 +126,7 @@ impl State {
             // Every flag goes before the first settlement: settling one connects, which steps
             // the model and re-enters this sync, and the rest must not be settled twice.
             for id in &waiting {
-                if let Some(card) = self.chat.mcp_cards.get_mut(id) {
+                if let Some(card) = self.session.chat.mcp_cards.get_mut(id) {
                     card.sign_in_after_read = false;
                 }
             }
@@ -138,9 +138,9 @@ impl State {
 
     /// `send`: required blanks say so; otherwise the decision goes with the answers it needs.
     pub(crate) fn mcp_card_send(&mut self, request_id: &str, decision: Decision) {
-        let Some(install) = self.chat.acp.pending_mcp_installs.get(request_id).cloned() else { return };
+        let Some(install) = self.session.chat.acp.pending_mcp_installs.get(request_id).cloned() else { return };
         let fields = fields_of(&install);
-        let Some(card) = self.chat.mcp_cards.get_mut(request_id) else { return };
+        let Some(card) = self.session.chat.mcp_cards.get_mut(request_id) else { return };
         let answers = card.answers(&fields);
         let required: Vec<Field> = match decision {
             Decision::Decline => Vec::new(),
@@ -168,14 +168,14 @@ impl State {
     /// `signIn`: connect the installed server; one the registry does not list yet is asked
     /// for again first, as React awaits `loadMcpServers`.
     pub(crate) fn mcp_card_sign_in(&mut self, request_id: &str) {
-        let Some(install) = self.chat.acp.pending_mcp_installs.get(request_id).cloned() else { return };
+        let Some(install) = self.session.chat.acp.pending_mcp_installs.get(request_id).cloned() else { return };
         let Some(server_id) = install.pointer("/result/serverId").and_then(Value::as_str).map(str::to_owned) else { return };
-        if self.mcp_flag(&self.chat.acp.mcp_oauth_connecting, &server_id) {
+        if self.mcp_flag(&self.session.chat.acp.mcp_oauth_connecting, &server_id) {
             return;
         }
-        if !self.chat.acp.mcp_servers.iter().any(|s| s.get("id").and_then(Value::as_str) == Some(server_id.as_str())) {
+        if !self.session.chat.acp.mcp_servers.iter().any(|s| s.get("id").and_then(Value::as_str) == Some(server_id.as_str())) {
             log::warn!("[chat.McpInstallCard] mcp install sign-in waits for the registry to list the installed server");
-            if let Some(card) = self.chat.mcp_cards.get_mut(request_id) {
+            if let Some(card) = self.session.chat.mcp_cards.get_mut(request_id) {
                 card.sign_in_after_read = true;
             }
             // A read in flight leaves this to run after it (`mcp_reread`), and the card's sync
@@ -185,7 +185,7 @@ impl State {
         }
         // A list that picked the server up while the read was out settles this press here; the
         // re-read must not connect a second time (or after a cancelled OAuth).
-        if let Some(card) = self.chat.mcp_cards.get_mut(request_id) {
+        if let Some(card) = self.session.chat.mcp_cards.get_mut(request_id) {
             card.sign_in_after_read = false;
         }
         self.mcp_card_connect(&install, &server_id);
@@ -194,19 +194,19 @@ impl State {
     /// `connect(targetProjectId, serverId)` for the card's installed server.
     fn mcp_card_connect(&mut self, install: &Value, server_id: &str) {
         let session = install.get("sessionId").and_then(Value::as_str).unwrap_or_default();
-        let project = self.chat.acp.session_project_id(session).map(str::to_owned).unwrap_or_else(|| self.mcp_project());
+        let project = self.session.chat.acp.session_project_id(session).map(str::to_owned).unwrap_or_else(|| self.mcp_project());
         self.acp_step(Event::ConnectMcpOAuth(project, server_id.to_owned()));
     }
 
     /// The re-read a Sign in asked for has answered: connect when the registry lists the server
     /// now, else say so with React's wording.
     fn mcp_card_sign_in_settled(&mut self, request_id: &str) {
-        let Some(install) = self.chat.acp.pending_mcp_installs.get(request_id).cloned() else { return };
+        let Some(install) = self.session.chat.acp.pending_mcp_installs.get(request_id).cloned() else { return };
         let Some(server_id) = install.pointer("/result/serverId").and_then(Value::as_str).map(str::to_owned) else { return };
-        if self.mcp_flag(&self.chat.acp.mcp_oauth_connecting, &server_id) {
+        if self.mcp_flag(&self.session.chat.acp.mcp_oauth_connecting, &server_id) {
             return;
         }
-        if self.chat.acp.mcp_servers.iter().any(|s| s.get("id").and_then(Value::as_str) == Some(server_id.as_str())) {
+        if self.session.chat.acp.mcp_servers.iter().any(|s| s.get("id").and_then(Value::as_str) == Some(server_id.as_str())) {
             self.mcp_card_connect(&install, &server_id);
             return;
         }
@@ -215,7 +215,7 @@ impl State {
     }
 
     fn mcp_card(&mut self, request_id: &str) -> &mut CardForm {
-        self.chat.mcp_cards.entry(request_id.to_owned()).or_default()
+        self.session.chat.mcp_cards.entry(request_id.to_owned()).or_default()
     }
 
     // The install form's field state, for the catalog dialog or a card.
@@ -230,7 +230,7 @@ impl State {
     pub(crate) fn form_edit_ref(&self, form: &FormKey, id: &str) -> Option<&TextEdit> {
         match form {
             FormKey::Catalog => self.mcp_ui.install.edits.get(id),
-            FormKey::Card(request) => self.chat.mcp_cards.get(request)?.edits.get(id),
+            FormKey::Card(request) => self.session.chat.mcp_cards.get(request)?.edits.get(id),
         }
     }
 
@@ -267,7 +267,7 @@ impl State {
     pub(crate) fn form_choice_open(&self, form: &FormKey) -> Option<&str> {
         match form {
             FormKey::Catalog => self.mcp_ui.install.choice_open.as_deref(),
-            FormKey::Card(request) => self.chat.mcp_cards.get(request)?.choice_open.as_deref(),
+            FormKey::Card(request) => self.session.chat.mcp_cards.get(request)?.choice_open.as_deref(),
         }
     }
 }
@@ -289,7 +289,7 @@ pub(crate) fn card(s: &State, t: &'static Tokens, install: &Value, phone: bool, 
     let title = str_of("title");
     let fields = fields_of(install);
     let empty = CardForm::default();
-    let form = s.chat.mcp_cards.get(&request).unwrap_or(&empty);
+    let form = s.session.chat.mcp_cards.get(&request).unwrap_or(&empty);
     let saving = install.get("saving").and_then(Value::as_bool).unwrap_or(false);
     let consent = install.get("consent").filter(|v| v.is_object());
     let result = install.get("result").filter(|v| v.is_object());
@@ -353,7 +353,7 @@ pub(crate) fn card(s: &State, t: &'static Tokens, install: &Value, phone: bool, 
             let server = result.get("serverId").and_then(Value::as_str).filter(|id| !id.is_empty());
             let oauth = result.get("oauth").is_some_and(|v| v.as_bool() == Some(true) || v.is_object());
             if let (true, Some(server)) = (oauth, server) {
-                let acp = &s.chat.acp;
+                let acp = &s.session.chat.acp;
                 let connecting = s.mcp_flag(&acp.mcp_oauth_connecting, server);
                 let signed_in = s.mcp_flag(&acp.mcp_oauth_connected, server)
                     && acp.mcp_probe_status.get(server).and_then(Value::as_str) != Some("authRequired");

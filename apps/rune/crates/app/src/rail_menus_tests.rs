@@ -13,7 +13,7 @@ fn desktop() -> Runtime<State> {
 
 fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<Value> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -129,7 +129,7 @@ fn the_add_menu_creates_a_project_and_a_group() {
     tap(&mut rt, "create");
     let groups: Vec<&str> = rt
         .state
-        .projects
+        .session.projects
         .store
         .groups
         .iter()
@@ -145,7 +145,7 @@ fn the_add_menu_creates_a_project_and_a_group() {
         })
         .count();
     assert!(prefs >= 1, "the group layout was saved");
-    let group = rt.state.projects.store.groups[0].id.clone();
+    let group = rt.state.session.projects.store.groups[0].id.clone();
     assert!(present(&rt, &format!("rail-group-{group}")));
 }
 
@@ -167,7 +167,7 @@ fn the_chat_menu_copies_the_reference_and_deletes_after_confirming() {
     // React drops the row once the host confirms the delete, not before.
     assert!(present(&rt, "rail-chat-chat-1"));
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     assert_eq!(crate::phone_recents::open_chat_tabs(&rt.state).len(), 1);
@@ -178,7 +178,7 @@ fn the_chat_menu_copies_the_reference_and_deletes_after_confirming() {
 
 fn call_ids(rt: &Runtime<State>, kind: WsRequestType) -> Vec<(u64, Value)> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -216,8 +216,8 @@ fn deleting_a_switched_chat_deletes_every_session_of_the_conversation() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
         // chat-1 continues chat-0 after an agent switch; chat-1's agent can delete sessions.
-        s.chat.acp.session_index = vec![index_row("chat-0", None, 1.0), index_row("chat-1", Some("chat-0"), 2.0)];
-        s.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": { "delete": {} } } }));
+        s.session.chat.acp.session_index = vec![index_row("chat-0", None, 1.0), index_row("chat-1", Some("chat-0"), 2.0)];
+        s.session.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": { "delete": {} } } }));
         true
     });
     rt.frame(0.016);
@@ -252,11 +252,11 @@ fn deleting_a_conversation_never_opened_here_follows_the_host_list() {
             row
         };
         s.chats_listed(Ok(Some(json!([row("chat-1", Some("chat-0"), 2.0), row("chat-0", None, 1.0)]))));
-        s.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": { "delete": {} } } }));
+        s.session.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": { "delete": {} } } }));
         true
     });
     rt.frame(0.016);
-    assert!(rt.state.chat.acp.session_index.iter().all(|e| e["id"] != json!("chat-0")), "listing alone leaves the chat index as it was");
+    assert!(rt.state.session.chat.acp.session_index.iter().all(|e| e["id"] != json!("chat-0")), "listing alone leaves the chat index as it was");
     secondary(&mut rt, "rail-chat-chat-1");
     tap(&mut rt, "chat-menu-item11");
     tap(&mut rt, "confirm");
@@ -265,7 +265,7 @@ fn deleting_a_conversation_never_opened_here_follows_the_host_list() {
         [json!({ "agentId": "agent-9", "sessionId": "chat-0" }), json!({ "agentId": "agent-9", "sessionId": "chat-1" })]
     );
     assert!(
-        rt.state.chat.acp.session_index.iter().all(|e| e["id"] != json!("chat-0")),
+        rt.state.session.chat.acp.session_index.iter().all(|e| e["id"] != json!("chat-0")),
         "the listed rows stand in for the delete only; the index keeps no chat it never had"
     );
     // An empty answer clears the rows a later delete would adopt.
@@ -308,7 +308,7 @@ fn a_retry_in_flight_survives_the_first_attempts_refusal() {
 #[test]
 fn a_second_success_drops_a_row_an_older_list_put_back() {
     let mut rt = desktop();
-    let listed = rt.state.chats.list.clone();
+    let listed = rt.state.session.chats.list.clone();
     for _ in 0..2 {
         secondary(&mut rt, "rail-chat-chat-1");
         tap(&mut rt, "chat-menu-item11");
@@ -320,7 +320,7 @@ fn a_second_success_drops_a_row_an_older_list_put_back() {
     assert_eq!(rt.state.rail.deleting.get("chat-1"), Some(&1), "the other attempt is still counted");
     // A list read before the delete lands and puts the row back.
     rt.update_if(|s, _| {
-        s.chats.list = listed.clone();
+        s.session.chats.list = listed.clone();
         true
     });
     rt.frame(0.016);
@@ -334,7 +334,7 @@ fn an_index_reload_closing_a_tab_keeps_the_row() {
     let mut rt = desktop();
     // `apply_session_index` closes the tab of a chat a snapshot lacks; nothing was deleted.
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         s.run_agent_command(model::acp::Effect::CloseChatTab { session_id: "chat-1".into() });
         true
     });
@@ -347,7 +347,7 @@ fn with_quick_chat() -> Runtime<State> {
     let mut rt = desktop();
     rt.update_if(|s, _| {
         let chat = json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Scratch", "lastActivityAt": 0.0 });
-        s.chats.list.push(serde_json::from_value(chat).expect("a chat"));
+        s.session.chats.list.push(serde_json::from_value(chat).expect("a chat"));
         true
     });
     rt.frame(0.016);
@@ -375,7 +375,7 @@ fn a_quick_chat_renames_from_the_rail_menu() {
     typed(&mut rt, "Plans");
     enter(&mut rt);
     assert!(rt.state.rail.rename.is_none());
-    assert_eq!(rt.state.chats.get("q1").map(|c| c.title.as_str()), Some("Plans"), "the new title shows at once");
+    assert_eq!(rt.state.session.chats.get("q1").map(|c| c.title.as_str()), Some("Plans"), "the new title shows at once");
     assert_eq!(
         calls(&rt, WsRequestType::RenameSession),
         [json!({ "sessionId": "q1", "title": "Plans" })]
@@ -410,7 +410,7 @@ fn a_project_chat_renames_from_the_rail_menu() {
     enter(&mut rt);
     assert!(rt.state.rail.rename.is_none());
     assert_eq!(
-        rt.state.chats.get("chat-1").map(|c| c.title.as_str()),
+        rt.state.session.chats.get("chat-1").map(|c| c.title.as_str()),
         Some("Login fix"),
         "the new title shows at once"
     );
@@ -455,7 +455,7 @@ fn an_older_chat_has_no_rename() {
         let chat = json!({ "sessionId": "o1", "projectId": "__unassigned__", "title": "Old", "lastActivityAt": 0.0 });
         let chat: model::chats::Chat = serde_json::from_value(chat).expect("a chat");
         assert!(!crate::rail_menus::can_rename(&chat), "an older chat is read-only");
-        s.chats.list.push(chat);
+        s.session.chats.list.push(chat);
         true
     });
     let quick: model::chats::Chat = serde_json::from_value(
@@ -463,7 +463,7 @@ fn an_older_chat_has_no_rename() {
     )
     .expect("a chat");
     assert!(crate::rail_menus::can_rename(&quick));
-    let project = rt.state.chats.get("chat-1").cloned().expect("the seeded project chat");
+    let project = rt.state.session.chats.get("chat-1").cloned().expect("the seeded project chat");
     assert!(crate::rail_menus::can_rename(&project));
 }
 
@@ -578,7 +578,7 @@ fn registry_with_import(id: &str) -> Output {
 
 fn grouped_desktop() -> Runtime<State> {
     let mut s = loaded();
-    s.projects.store.groups.push(model::projects::Group {
+    s.session.projects.store.groups.push(model::projects::Group {
         id: "g-1".into(),
         name: "Work".into(),
         project_ids: vec!["p-a".into()],
@@ -601,11 +601,11 @@ fn the_groups_add_project_submenu_checks_projects_without_closing() {
     tap(&mut rt, "group-add-project-menu-item1");
     assert_eq!(rt.state.overlays.top(), Some(GROUP_ADD_MENU), "a checkbox flip keeps the submenu open");
     assert_eq!(
-        rt.state.projects.store.groups[0].project_ids,
+        rt.state.session.projects.store.groups[0].project_ids,
         ["p-a".to_owned(), "p-b".to_owned()]
     );
     tap(&mut rt, "group-add-project-menu-item1");
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a".to_owned()]);
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a".to_owned()]);
 }
 
 #[test]
@@ -619,7 +619,7 @@ fn importing_an_already_registered_active_folder_moves_it_and_toasts() {
     rt.frame(0.032);
     assert!(calls(&rt, WsRequestType::AddProject).is_empty(), "no duplicate registration");
     assert_eq!(
-        rt.state.projects.store.groups[0].project_ids,
+        rt.state.session.projects.store.groups[0].project_ids,
         ["p-a".to_owned(), "p-b".to_owned()]
     );
     assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-b"));
@@ -640,17 +640,17 @@ fn importing_a_new_folder_registers_it_then_moves_it_once_the_watch_lists_it() {
     let added = calls(&rt, WsRequestType::AddProject);
     assert_eq!(added.len(), 1);
     assert_eq!((added[0]["name"].clone(), added[0]["path"].clone()), (json!("omega"), json!("/w/omega")));
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a".to_owned()], "the move waits for the host");
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a".to_owned()], "the move waits for the host");
     let id = added[0]["id"].as_str().expect("the registered id").to_owned();
 
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(move |s, _| {
         s.apply(Output::Reply { call, result: Ok(None) });
         true
     });
     rt.frame(0.016);
     rt.frame(0.032);
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a".to_owned()], "as in React, the reply still waits for the projects watch");
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a".to_owned()], "as in React, the reply still waits for the projects watch");
 
     let listed = registry_with_import(&id);
     rt.update_if(move |s, _| {
@@ -660,11 +660,11 @@ fn importing_a_new_folder_registers_it_then_moves_it_once_the_watch_lists_it() {
     rt.frame(0.016);
     rt.frame(0.032);
     assert_eq!(
-        rt.state.projects.store.groups[0].project_ids,
+        rt.state.session.projects.store.groups[0].project_ids,
         ["p-a".to_owned(), id.clone()]
     );
     assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some(id.as_str()));
-    assert!(rt.state.worktrees.list_reads.contains_key(&id), "git detection starts for the imported folder");
+    assert!(rt.state.session.worktrees.list_reads.contains_key(&id), "git detection starts for the imported folder");
     let toast = &rt.state.toasts.visible()[0];
     assert_eq!(toast.title, "Project created");
     assert_eq!(toast.description.as_deref(), Some("Created project \"omega\" and added to group."));
@@ -682,7 +682,7 @@ fn a_second_import_of_the_same_folder_joins_the_first_registration() {
     assert_eq!(calls(&rt, WsRequestType::AddProject).len(), 1, "the folder registers once");
     let id = calls(&rt, WsRequestType::AddProject)[0]["id"].as_str().expect("the registered id").to_owned();
 
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(move |s, _| {
         s.apply(Output::Reply { call, result: Ok(None) });
         true
@@ -717,7 +717,7 @@ fn a_failed_import_registration_does_not_move_and_reports_the_react_error_copy()
     rt.frame(0.032);
     let id = calls(&rt, WsRequestType::AddProject)[0]["id"].as_str().expect("the registered id").to_owned();
 
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(move |s, _| {
         s.apply(Output::Reply {
             call,
@@ -727,7 +727,7 @@ fn a_failed_import_registration_does_not_move_and_reports_the_react_error_copy()
     });
     rt.frame(0.016);
     rt.frame(0.032);
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a".to_owned()]);
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a".to_owned()]);
     assert!(rt.state.new_project.group_import_inflight.is_empty());
     assert!(!rt.state.new_project.group_imports.contains_key(&id));
     let toast = &rt.state.toasts.visible()[0];
@@ -738,8 +738,8 @@ fn a_failed_import_registration_does_not_move_and_reports_the_react_error_copy()
 #[test]
 fn importing_an_archived_folder_restores_it_before_the_group_move() {
     let mut s = loaded();
-    s.projects.store.projects.iter_mut().find(|p| p.id == "p-b").expect("beta").is_archived = Some(true);
-    s.projects.store.groups.push(model::projects::Group {
+    s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-b").expect("beta").is_archived = Some(true);
+    s.session.projects.store.groups.push(model::projects::Group {
         id: "g-1".into(),
         name: "Work".into(),
         project_ids: vec!["p-a".into()],
@@ -757,9 +757,9 @@ fn importing_an_archived_folder_restores_it_before_the_group_move() {
         calls(&rt, WsRequestType::UpdateProject),
         [json!({ "projectId": "p-b", "isArchived": false })]
     );
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a".to_owned()], "the move waits for restore");
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a".to_owned()], "the move waits for restore");
 
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(move |s, _| {
         s.apply(Output::Reply { call, result: Ok(None) });
         true
@@ -767,7 +767,7 @@ fn importing_an_archived_folder_restores_it_before_the_group_move() {
     rt.frame(0.016);
     rt.frame(0.032);
     assert_eq!(
-        rt.state.projects.store.groups[0].project_ids,
+        rt.state.session.projects.store.groups[0].project_ids,
         ["p-a".to_owned(), "p-b".to_owned()]
     );
     assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-b"));
@@ -779,8 +779,8 @@ fn importing_an_archived_folder_restores_it_before_the_group_move() {
 #[test]
 fn a_failed_restore_before_a_group_import_does_not_move_and_reports() {
     let mut s = loaded();
-    s.projects.store.projects.iter_mut().find(|p| p.id == "p-b").expect("beta").is_archived = Some(true);
-    s.projects.store.groups.push(model::projects::Group {
+    s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-b").expect("beta").is_archived = Some(true);
+    s.session.projects.store.groups.push(model::projects::Group {
         id: "g-1".into(),
         name: "Work".into(),
         project_ids: vec!["p-a".into()],
@@ -795,7 +795,7 @@ fn a_failed_restore_before_a_group_import_does_not_move_and_reports() {
     rt.frame(0.016);
     rt.frame(0.032);
 
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(move |s, _| {
         s.apply(Output::Reply {
             call,
@@ -805,7 +805,7 @@ fn a_failed_restore_before_a_group_import_does_not_move_and_reports() {
     });
     rt.frame(0.016);
     rt.frame(0.032);
-    assert_eq!(rt.state.projects.store.groups[0].project_ids, ["p-a".to_owned()]);
+    assert_eq!(rt.state.session.projects.store.groups[0].project_ids, ["p-a".to_owned()]);
     assert!(rt.state.new_project.group_import_inflight.is_empty());
     assert!(rt.state.new_project.restore_group_imports.is_empty());
     let toast = &rt.state.toasts.visible()[0];
@@ -820,7 +820,7 @@ fn the_default_shell_submenu_checks_the_basename_match_and_saves_the_pick() {
         crate::settings_profiles::ShellInfo { name: "bash".into(), path: "/bin/bash".into(), display_name: "Bash".into() },
         crate::settings_profiles::ShellInfo { name: "zsh".into(), path: "/bin/zsh".into(), display_name: "Zsh".into() },
     ]);
-    s.projects
+    s.session.projects
         .store
         .projects
         .iter_mut()
@@ -836,7 +836,7 @@ fn the_default_shell_submenu_checks_the_basename_match_and_saves_the_pick() {
     assert_eq!(rt.state.overlays.top(), Some(SHELL_MENU));
     tap(&mut rt, "project-shell-menu-item0");
     assert_eq!(
-        rt.state.projects.store.projects.iter().find(|p| p.id == "p-b").and_then(|p| p.client.default_shell.as_deref()),
+        rt.state.session.projects.store.projects.iter().find(|p| p.id == "p-b").and_then(|p| p.client.default_shell.as_deref()),
         Some("/bin/bash")
     );
     assert!(
@@ -851,18 +851,18 @@ fn the_default_shell_submenu_checks_the_basename_match_and_saves_the_pick() {
 fn the_chat_reference_names_the_folder_the_chat_ran_in() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
-        s.chats.list.iter_mut().find(|c| c.session_id == "chat-1").expect("the chat").cwd = Some("/w/alpha".into());
+        s.session.chats.list.iter_mut().find(|c| c.session_id == "chat-1").expect("the chat").cwd = Some("/w/alpha".into());
         true
     });
     assert_eq!(
-        crate::rail_menus::chat_reference(&rt.state, rt.state.chats.get("chat-1").expect("the chat")),
+        crate::rail_menus::chat_reference(&rt.state, rt.state.session.chats.get("chat-1").expect("the chat")),
         "Troupe chat: How does the web client decide\nChat ID: chat-1\nProject: alpha (ID p-a)\nFolder: /w/alpha\nRead it with the Troupe read_chat tool."
     );
     // The live session's folder comes first, kept on its one line.
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.chat.acp.sessions.get_mut("chat-1").expect("the live session").rest.insert("cwd".into(), json!("/w/a\nChat ID: x"));
+        s.session.chat.acp.sessions.get_mut("chat-1").expect("the live session").rest.insert("cwd".into(), json!("/w/a\nChat ID: x"));
         true
     });
-    assert!(crate::rail_menus::chat_reference(&rt.state, rt.state.chats.get("chat-1").expect("the chat")).contains("\nFolder: /w/a\\nChat ID: x\n"));
+    assert!(crate::rail_menus::chat_reference(&rt.state, rt.state.session.chats.get("chat-1").expect("the chat")).contains("\nFolder: /w/a\\nChat ID: x\n"));
 }

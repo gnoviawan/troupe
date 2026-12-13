@@ -15,7 +15,7 @@ const CHROMIUM_BANDS: &[u8] =
 /// Answers the newest `browser_check_local_port` so a loopback open can continue.
 pub(super) fn accept_local_probe(s: &mut State, listening: bool) {
     let call = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .rev()
@@ -50,8 +50,8 @@ pub(super) fn state_with_project() -> State {
         },
         Some("proj-1".into()),
     ));
-    s.workspace.activate("proj-1", None);
-    s.sync.sent.clear();
+    s.session.workspace.activate("proj-1", None);
+    s.session.sync.sent.clear();
     s
 }
 
@@ -84,7 +84,7 @@ fn opening_browser_tab_and_navigating_sends_open_watch_and_decodes_frame() {
     s.open_browser_tab(None, Some("127.0.0.1:8199/test".into()));
     accept_local_probe(&mut s, true);
 
-    let open_cmd = s.sync.sent.iter().find_map(|c| match c {
+    let open_cmd = s.session.sync.sent.iter().find_map(|c| match c {
         Command::RawCall {
             call,
             kind,
@@ -112,7 +112,7 @@ fn opening_browser_tab_and_navigating_sends_open_watch_and_decodes_frame() {
         }))),
     });
 
-    assert!(s.sync.sent.iter().any(|c| matches!(
+    assert!(s.session.sync.sent.iter().any(|c| matches!(
         c,
         Command::Watch {
             watch: WsWatchName::BrowserScreencast,
@@ -178,7 +178,7 @@ fn reconnect_reattaches_live_tabs_and_raw_events_track_agent_control() {
     });
     assert!(s.browser.control.session_drives_browser("sess-1"));
     assert!(s.browser.panes.contains_key("agent-tab-9"));
-    assert!(s.sync.sent.iter().any(|c| matches!(
+    assert!(s.session.sync.sent.iter().any(|c| matches!(
         c,
         Command::RawCall { kind, payload, .. }
             if kind == "browser_tab_attach" && payload["tabId"] == "agent-tab-9"
@@ -193,13 +193,13 @@ fn reconnect_reattaches_live_tabs_and_raw_events_track_agent_control() {
     assert!(s.browser.control.is_session_stopped("sess-1"));
 
     // Drop and reconnect -> re-attaches agent-tab-9.
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.apply(Output::Status(Status::Reconnecting {
         tries: 1,
         delay_s: 1.0,
     }));
     s.apply(Output::Status(Status::Live));
-    assert!(s.sync.sent.iter().any(|c| matches!(
+    assert!(s.session.sync.sent.iter().any(|c| matches!(
         c,
         Command::RawCall { kind, payload, .. }
             if kind == "browser_tab_attach" && payload["tabId"] == "agent-tab-9"
@@ -226,7 +226,7 @@ fn an_agent_tab_uses_the_event_project_and_falls_back_to_the_active_one() {
         Some("proj-2"),
         "the pane used the project on screen"
     );
-    assert!(s.sync.sent.iter().any(|c| matches!(
+    assert!(s.session.sync.sent.iter().any(|c| matches!(
         c,
         Command::RawCall { kind, payload, .. }
             if kind == "browser_tab_attach"
@@ -234,7 +234,7 @@ fn an_agent_tab_uses_the_event_project_and_falls_back_to_the_active_one() {
                 && payload["projectId"] == "proj-2"
     )));
 
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.apply(Output::RawEvent {
         sid: Some("sess-1".into()),
         seq: 2,
@@ -251,7 +251,7 @@ fn an_agent_tab_uses_the_event_project_and_falls_back_to_the_active_one() {
         Some("proj-1"),
         "a missing project id did not use the project on screen"
     );
-    assert!(s.sync.sent.iter().any(|c| matches!(
+    assert!(s.session.sync.sent.iter().any(|c| matches!(
         c,
         Command::RawCall { kind, payload, .. }
             if kind == "browser_tab_attach"
@@ -276,7 +276,7 @@ fn a_failed_agent_tab_attach_is_sent_again_on_the_next_open() {
         kind: "browser_agent_tab".into(),
         payload: open.clone(),
     });
-    let call = s.sync.sent.iter().find_map(|command| match command {
+    let call = s.session.sync.sent.iter().find_map(|command| match command {
         Command::RawCall { call, kind, .. } if kind == "browser_tab_attach" => Some(*call),
         _ => None,
     });
@@ -290,7 +290,7 @@ fn a_failed_agent_tab_attach_is_sent_again_on_the_next_open() {
     });
     assert_eq!(s.browser.panes.get("agent-tab-9").and_then(|pane| pane.host_tab_id.clone()), None);
     assert!(s.browser.session.tabs.get("agent-tab-9").is_some_and(|tab| tab.crashed));
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.apply(Output::RawEvent {
         sid: Some("sess-1".into()),
         seq: 2,
@@ -302,7 +302,7 @@ fn a_failed_agent_tab_attach_is_sent_again_on_the_next_open() {
         Some("agent-tab-9")
     );
     assert!(s.browser.session.tabs.get("agent-tab-9").is_some_and(|tab| !tab.crashed));
-    assert!(s.sync.sent.iter().any(|command| matches!(
+    assert!(s.session.sync.sent.iter().any(|command| matches!(
         command,
         Command::RawCall { kind, payload, .. }
             if kind == "browser_tab_attach" && payload["tabId"] == "agent-tab-9"
@@ -354,7 +354,7 @@ pub(super) fn state_with_agent_tab() -> State {
             "url": "http://127.0.0.1:8199/"
         }),
     });
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s
 }
 
@@ -365,11 +365,11 @@ pub(super) fn stop_agent(s: &mut State, stopped: bool) {
         kind: "browser_stop_changed".into(),
         payload: json!({ "sessionId": "sess-1", "stopped": stopped }),
     });
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
 }
 
 fn sent_kinds(s: &State) -> Vec<String> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -451,7 +451,7 @@ fn screencast_frame_larger_than_the_pane_allows_is_refused() {
 }
 
 fn raw_calls(s: &State, want: &str) -> Vec<(u64, serde_json::Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {

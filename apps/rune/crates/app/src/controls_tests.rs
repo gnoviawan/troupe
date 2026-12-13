@@ -27,7 +27,7 @@ fn chat_with_options() -> Runtime<State> {
                 "options": [{ "value": "matrix-large", "name": "Matrix Large" }, { "value": "matrix-fast", "name": "Matrix Fast" }] }],
         });
         s.acp_step(Event::SessionCreated(serde_json::from_value(created).expect("created")));
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -35,7 +35,7 @@ fn chat_with_options() -> Runtime<State> {
 }
 
 fn sent(s: &State, kind: WsRequestType) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -46,7 +46,7 @@ fn sent(s: &State, kind: WsRequestType) -> Vec<Value> {
 }
 
 fn reply(rt: &mut Runtime<State>, result: Value) {
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(|s, _| {
         s.apply(Output::Reply { call, result: Ok(Some(result.clone())) });
         true
@@ -65,7 +65,7 @@ fn the_mode_chip_switches_the_chat_mode_through_the_model() {
         [json!({ "agentId": "agent-1", "sessionId": "chat-1", "modeId": "acceptEdits" })]
     );
     reply(&mut rt, Value::Null);
-    let modes = &rt.state.chat.acp.sessions["chat-1"].rest["modes"];
+    let modes = &rt.state.session.chat.acp.sessions["chat-1"].rest["modes"];
     assert_eq!(modes["currentModeId"], "acceptEdits", "the acknowledged mode is the chat's");
 }
 
@@ -182,7 +182,7 @@ fn a_failed_read_writes_nothing_and_the_next_pick_reads_again() {
         s.save_picks("cfg-1".into(), json!({ "modeId": "acceptEdits" }));
         true
     });
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(|s, _| {
         let error = troupe_protocol::ws::WsError { code: "internal".into(), message: "store down".into(), details: None };
         s.apply(Output::Reply { call, result: Err(error) });

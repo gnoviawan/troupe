@@ -47,7 +47,7 @@ const PLUS_REACH: f32 = 5.0 + 12.0;
 
 /// The editor camera's view point over the canvas point `p`, where a menu opens.
 fn view_point(s: &State, p: [f32; 2]) -> [f32; 2] {
-    s.automations
+    s.session.automations
         .editor
         .as_ref()
         .map_or(p, |e| e.flow.camera.to_view(p))

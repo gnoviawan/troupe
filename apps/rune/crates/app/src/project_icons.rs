@@ -74,7 +74,7 @@ pub fn stored(reply: &Value, now: f64) -> Option<Value> {
 
 /// `ProjectIcon`: the resolved logo, `size` px with 4 px corners, else the letter badge.
 pub fn view(s: &State, t: &Tokens, project: &Project, size: f32) -> El {
-    let picture = data_uri(project).and_then(|src| s.chat.images.as_ref()?.get(src));
+    let picture = data_uri(project).and_then(|src| s.session.chat.images.as_ref()?.get(src));
     match picture.filter(|image| image.is_ready() && image.error().is_none()) {
         Some(image) => el()
             .size(size, size)
@@ -90,11 +90,11 @@ impl State {
     /// Resolves the logos of projects that have none fresh. Runs every poll; [`due`] keeps it
     /// to one request per project per path a day.
     pub(crate) fn project_icons_tick(&mut self) {
-        if self.host.is_none() || !self.projects.store.is_loaded {
+        if self.session.host.is_none() || !self.session.projects.store.is_loaded {
             return;
         }
-        let due = due(&self.projects.store.projects, &mut self.rail.icon_attempts, ids::now_ms());
-        let Some(host) = &mut self.host else {
+        let due = due(&self.session.projects.store.projects, &mut self.rail.icon_attempts, ids::now_ms());
+        let Some(host) = &mut self.session.host else {
             return;
         };
         for (project, path) in due {
@@ -111,7 +111,7 @@ impl State {
     /// Stores one resolve's icon, unless the project went away or moved since. A failed
     /// request keeps the stored icon.
     pub(crate) fn project_icon_fetched(&mut self, project: String, path: String, result: Result<Value, HttpError>) {
-        let current = self.projects.store.projects.iter().any(|p| p.id == project && p.path.as_deref() == Some(path.as_str()));
+        let current = self.session.projects.store.projects.iter().any(|p| p.id == project && p.path.as_deref() == Some(path.as_str()));
         if !current {
             return;
         }

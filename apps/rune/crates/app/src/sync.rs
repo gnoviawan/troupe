@@ -289,7 +289,7 @@ impl State {
     /// Request ids of permission and consent answers still waiting on the host
     /// (`noteAnswering`). A resubscribe list must not bring those cards back.
     pub(crate) fn permission_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
-        self.sync
+        self.session.sync
             .pending
             .values()
             .filter_map(|pending| match pending {
@@ -305,7 +305,7 @@ impl State {
 
     /// Question ids whose answer is still on its way (`noteAnswering`).
     pub(crate) fn question_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
-        self.sync
+        self.session.sync
             .pending
             .values()
             .filter_map(|pending| match pending {
@@ -320,7 +320,7 @@ impl State {
 
     /// Elicitation request ids whose answer is still on its way (`noteAnswering`).
     pub(crate) fn elicitation_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
-        self.sync
+        self.session.sync
             .pending
             .values()
             .filter_map(|pending| match pending {
@@ -338,12 +338,12 @@ impl State {
         // Decided before `begin` sends anything on the new route.
         host.set_plaintext_http(self.relay_plaintext_http());
         host.set_relay_auth(self.relay_connect_auth());
-        self.chat.previews.borrow_mut().requeue_inflight();
-        if self.host.is_some() {
+        self.session.chat.previews.borrow_mut().requeue_inflight();
+        if self.session.host.is_some() {
             self.new_project_link_replaced();
             self.skill_index_host_replaced();
         }
-        self.host = Some(host);
+        self.session.host = Some(host);
         self.reset_host_probe();
         self.whats_new_start();
         self.begin();
@@ -353,11 +353,11 @@ impl State {
     /// The requests a fresh link sends: the projects and chat watches, then the device and
     /// shared reads (calls 1 to 5) and the chat list (call 6).
     pub(crate) fn begin(&mut self) {
-        self.status = Status::Connecting;
-        self.sync.pre_auth_device = Some(Vec::new());
-        self.composer.agents_asked = false;
-        self.sync.auth_methods_reading = false;
-        self.sync.auth_methods_gave_up = false;
+        self.session.status = Status::Connecting;
+        self.session.sync.pre_auth_device = Some(Vec::new());
+        self.session.composer.agents_asked = false;
+        self.session.sync.auth_methods_reading = false;
+        self.session.sync.auth_methods_gave_up = false;
         self.selector_reconnected();
         self.codex_auth_reconnected();
         // Agent-level facts (spawn, disconnect, browser and sign-in prompts)
@@ -405,8 +405,8 @@ impl State {
         // A new chat starts with the registry's servers, so it is read with the connection
         // (`useAcpMcp`), not only once Connectors or Settings opens. A read left pending by a
         // dropped link never answers: this connection asks again.
-        self.chat.acp.mcp_read_pending = false;
-        if !self.chat.acp.mcp_servers_loaded {
+        self.session.chat.acp.mcp_read_pending = false;
+        if !self.session.chat.acp.mcp_servers_loaded {
             log::info!("[app] reading the MCP registry");
             self.acp_step(model::acp::Event::LoadMcpServers(Vec::new()));
         }
@@ -421,7 +421,7 @@ impl State {
             return self.mcp_watched(state);
         }
         let shared = Shared::PinnedCommands;
-        if scope != shared.host_key() || self.sync.writing.contains(&shared) {
+        if scope != shared.host_key() || self.session.sync.writing.contains(&shared) {
             return;
         }
         if state.get("exists").and_then(Value::as_bool) != Some(true) {
@@ -458,12 +458,12 @@ impl State {
     /// The composers' agent reads (`acp/agents`, `agents/last-selected`); asked
     /// again after a reconnect. Settings can need them before a workspace shows.
     pub(crate) fn read_agents(&mut self) {
-        let down = crate::connection::link_is_down(&self.status);
-        if self.host.is_none() || down {
+        let down = crate::connection::link_is_down(&self.session.status);
+        if self.session.host.is_none() || down {
             return;
         }
-        if !self.composer.agents_asked {
-            self.composer.agents_asked = true;
+        if !self.session.composer.agents_asked {
+            self.session.composer.agents_asked = true;
             self.call(
                 WsRequestType::StoreRead,
                 json!({ "key": Shared::AcpAgents.host_key() }),
@@ -487,17 +487,17 @@ impl State {
     /// `shared/lww/acp/auth-methods`. A failed read is asked again after a dropped socket,
     /// or once more when a remember is waiting. A refused read is not asked on every poll.
     fn read_auth_methods(&mut self) {
-        let down = crate::connection::link_is_down(&self.status);
-        if down || (self.host.is_none() && !cfg!(test)) {
+        let down = crate::connection::link_is_down(&self.session.status);
+        if down || (self.session.host.is_none() && !cfg!(test)) {
             return;
         }
-        if self.sync.revisions.contains_key(&Shared::AcpAuthMethods)
-            || self.sync.auth_methods_reading
-            || self.sync.auth_methods_gave_up
+        if self.session.sync.revisions.contains_key(&Shared::AcpAuthMethods)
+            || self.session.sync.auth_methods_reading
+            || self.session.sync.auth_methods_gave_up
         {
             return;
         }
-        self.sync.auth_methods_reading = true;
+        self.session.sync.auth_methods_reading = true;
         self.call(
             WsRequestType::StoreRead,
             json!({ "key": Shared::AcpAuthMethods.host_key() }),
@@ -508,7 +508,7 @@ impl State {
     /// A read the dropped socket failed (`closed`) is asked again once the link is live.
     fn agents_read_lost(&mut self, e: &WsError) {
         if e.code == CLOSED {
-            self.composer.agents_asked = false;
+            self.session.composer.agents_asked = false;
         }
     }
 
@@ -519,15 +519,15 @@ impl State {
     /// host refuses them, so they go again under the new id and their first replies are
     /// dropped.
     pub(crate) fn adopt_host_device_id(&mut self, reply: &client::ws::AuthenticatedReply) {
-        let early = self.sync.pre_auth_device.take().unwrap_or_default();
-        let Some(device) = reply.device.as_ref().filter(|d| !d.id.is_empty() && d.id != self.device_id) else {
+        let early = self.session.sync.pre_auth_device.take().unwrap_or_default();
+        let Some(device) = reply.device.as_ref().filter(|d| !d.id.is_empty() && d.id != self.session.device_id) else {
             return;
         };
         log::info!("[app] device keys use the id the host gave this device");
-        let old = format!("device/{}/", self.device_id);
-        self.device_id = device.id.clone();
+        let old = format!("device/{}/", self.session.device_id);
+        self.session.device_id = device.id.clone();
         for (call, kind, mut payload, ledgered) in early {
-            let Some(pending) = self.sync.pending.remove(&call) else { continue };
+            let Some(pending) = self.session.sync.pending.remove(&call) else { continue };
             if let Some(rest) = payload["key"].as_str().and_then(|k| k.strip_prefix(&old)) {
                 payload["key"] = Value::from(self.device_key(rest));
             }
@@ -536,13 +536,13 @@ impl State {
     }
 
     pub(crate) fn device_key(&self, key: &str) -> String {
-        format!("device/{}/{key}", self.device_id)
+        format!("device/{}/{key}", self.session.device_id)
     }
 
     pub(crate) fn send(&mut self, command: Command) {
         #[cfg(test)]
-        self.sync.sent.push(command.clone());
-        if let Some(host) = &mut self.host {
+        self.session.sync.sent.push(command.clone());
+        if let Some(host) = &mut self.session.host {
             host.send(command);
         }
     }
@@ -553,9 +553,9 @@ impl State {
 
     /// Sends a raw `/ws` request type outside `WsRequestType` (e.g. `browser_tab_*`).
     pub(crate) fn raw_call(&mut self, kind: impl Into<String>, payload: Value, pending: Pending) {
-        self.sync.next_call += 1;
-        let call = self.sync.next_call;
-        self.sync.pending.insert(call, pending);
+        self.session.sync.next_call += 1;
+        let call = self.session.sync.next_call;
+        self.session.sync.pending.insert(call, pending);
         self.send(Command::RawCall {
             call,
             kind: kind.into(),
@@ -569,15 +569,15 @@ impl State {
     }
 
     pub(crate) fn next_ws_call_id(&mut self, pending: Pending) -> CallId {
-        self.sync.next_call += 1;
-        let call = self.sync.next_call;
-        self.sync.pending.insert(call, pending);
+        self.session.sync.next_call += 1;
+        let call = self.session.sync.next_call;
+        self.session.sync.pending.insert(call, pending);
         call
     }
 
     fn request(&mut self, kind: WsRequestType, payload: Value, pending: Pending, ledgered: bool) {
         let call = self.next_ws_call_id(pending);
-        if let Some(early) = &mut self.sync.pre_auth_device
+        if let Some(early) = &mut self.session.sync.pre_auth_device
             && payload["key"].as_str().is_some_and(|k| k.starts_with("device/"))
         {
             early.push((call, kind, payload.clone(), ledgered));
@@ -606,22 +606,22 @@ impl State {
         }
         match result.map(|r| r.map(parse_chat_list)) {
             Ok(Some(Ok((list, namespaces)))) => {
-                self.chats_list_error = false;
+                self.session.chats_list_error = false;
                 for (session_id, namespace) in namespaces {
-                    self.composer.namespaces.insert(session_id, namespace);
+                    self.session.composer.namespaces.insert(session_id, namespace);
                 }
-                self.chats.replace(list);
+                self.session.chats.replace(list);
                 self.cache_listed_chats();
             }
             Ok(Some(Err(e))) => log::warn!("[app] unreadable chat list: {e}"),
             Ok(None) => {
-                self.chats_list_error = false;
-                self.chats.replace(Vec::new());
+                self.session.chats_list_error = false;
+                self.session.chats.replace(Vec::new());
             }
             Err(e) => {
                 log::warn!("[app] listing chats failed: {}: {}", e.code, e.message);
-                if !self.chats.is_loaded {
-                    self.chats_list_error = true;
+                if !self.session.chats.is_loaded {
+                    self.session.chats_list_error = true;
                 }
             }
         }
@@ -637,7 +637,7 @@ impl State {
 
     /// Runs the outputs the link queued; true when the state changed.
     pub(crate) fn pump(&mut self, now: f64) -> bool {
-        let Some(host) = &mut self.host else {
+        let Some(host) = &mut self.session.host else {
             return false;
         };
         let outputs = host.drain(now);
@@ -729,11 +729,11 @@ impl State {
                     log::warn!("[app] the server refused this client: {code}: {message}");
                     self.device_trust_status_halted(code);
                 }
-                let previous = self.status.clone();
+                let previous = self.session.status.clone();
                 let became_live = status == Status::Live && previous != Status::Live;
-                self.connection.note_control(&status, self.now);
-                self.status = status;
-                self.host_switcher_status_changed(&self.status.clone());
+                self.session.connection.note_control(&status, self.now);
+                self.session.status = status;
+                self.host_switcher_status_changed(&self.session.status.clone());
                 self.note_link_status(&previous);
                 if became_live {
                     self.selector_reconnected();
@@ -877,7 +877,7 @@ impl State {
     }
 
     fn reply(&mut self, call: CallId, result: Result<Option<Value>, WsError>) {
-        let Some(pending) = self.sync.pending.remove(&call) else {
+        let Some(pending) = self.session.sync.pending.remove(&call) else {
             return;
         };
         match pending {
@@ -898,7 +898,7 @@ impl State {
                         None
                     }
                 };
-                self.sync.saved_active = Read::Read(saved);
+                self.session.sync.saved_active = Read::Read(saved);
                 self.release_held();
             }
             Pending::ReadPrefs => {
@@ -918,7 +918,7 @@ impl State {
                     }
                 };
                 self.projects_step(ProjectEvent::LoadProjectPrefs(record));
-                self.sync.prefs = Read::Read(());
+                self.session.sync.prefs = Read::Read(());
                 self.release_held();
                 self.hydrate_project_secrets();
             }
@@ -946,10 +946,10 @@ impl State {
                         .and_then(|r| r.get("revision"))
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
-                    self.sync.revisions.insert(shared, revision);
+                    self.session.sync.revisions.insert(shared, revision);
                     if shared == Shared::AcpAuthMethods {
-                        self.sync.auth_methods_reading = false;
-                        self.sync.auth_methods_gave_up = false;
+                        self.session.sync.auth_methods_reading = false;
+                        self.session.sync.auth_methods_gave_up = false;
                     }
                     self.shared_loaded(shared, stored_value(reply));
                 }
@@ -959,9 +959,9 @@ impl State {
                         Shared::AppSettings => self.settings_loaded(Err(e.code.clone())),
                         Shared::PinnedCommands => self.pinned_commands_unread(&e.code),
                         Shared::AcpAuthMethods => {
-                            self.sync.auth_methods_reading = false;
+                            self.session.sync.auth_methods_reading = false;
                             if e.code != CLOSED {
-                                self.sync.auth_methods_gave_up = true;
+                                self.session.sync.auth_methods_gave_up = true;
                             }
                         }
                         Shared::Shortcuts | Shared::AcpAgents => {}
@@ -975,13 +975,13 @@ impl State {
                         .and_then(|r| r.get("revision"))
                         .and_then(Value::as_u64)
                     {
-                        self.sync.revisions.insert(shared, revision);
+                        self.session.sync.revisions.insert(shared, revision);
                     }
-                    self.sync.writing.remove(&shared);
+                    self.session.sync.writing.remove(&shared);
                     if shared == Shared::AcpAgents {
                         self.selector_agents_saved(Ok(()));
                     }
-                    if let Some(next) = self.sync.queued.remove(&shared) {
+                    if let Some(next) = self.session.sync.queued.remove(&shared) {
                         self.write_shared(shared, next);
                     } else if let Some(merged) = merged_value(reply.as_ref()) {
                         // The host kept fields another device wrote since our read: show
@@ -993,8 +993,8 @@ impl State {
                     }
                 }
                 Err(e) => {
-                    self.sync.writing.remove(&shared);
-                    if let Some(next) = self.sync.queued.remove(&shared) {
+                    self.session.sync.writing.remove(&shared);
+                    if let Some(next) = self.session.sync.queued.remove(&shared) {
                         self.write_shared(shared, next);
                     }
                     log::warn!(
@@ -1019,7 +1019,7 @@ impl State {
                         .and_then(|r| r.get("revision"))
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
-                    self.sync.revisions.insert(Shared::AcpAgents, revision);
+                    self.session.sync.revisions.insert(Shared::AcpAgents, revision);
                     self.agents_loaded(stored_value(reply));
                 }
                 Err(e) => {
@@ -1066,10 +1066,10 @@ impl State {
             Pending::SavedPicks(config_id) => self.saved_picks_read(config_id, result),
             Pending::RejectedValues(config_id, kind) => self.rejected_values_replied(config_id, kind, result),
             Pending::Agent(effect) => self.agent_command_settled(*effect, result),
-            Pending::LaunchSpawn(seq) if seq == self.composer.launch_seq => {
+            Pending::LaunchSpawn(seq) if seq == self.session.composer.launch_seq => {
                 self.launch_spawned(result)
             }
-            Pending::LaunchSession(agent_id, seq, servers) if seq == self.composer.launch_seq => {
+            Pending::LaunchSession(agent_id, seq, servers) if seq == self.session.composer.launch_seq => {
                 self.launch_created(agent_id, servers, result)
             }
             Pending::LaunchSpawn(_) => self.cancelled_launch_replied(None, result),
@@ -1122,7 +1122,7 @@ impl State {
                         "[app] reading the workspace of {project_id} failed: {}; its stored record is left unwritten",
                         e.code
                     );
-                    self.sync.unwritable.insert(project_id.clone());
+                    self.session.sync.unwritable.insert(project_id.clone());
                     self.workspace_read(&project_id, None, None);
                 }
             },
@@ -1206,8 +1206,8 @@ impl State {
                 let imported = self.group_import_registered(&id, result.is_ok());
                 match result {
                     Ok(_) => {
-                        self.sync.select_when_listed = Some(id.clone());
-                        if self.projects.store.projects.iter().any(|p| p.id == id) {
+                        self.session.sync.select_when_listed = Some(id.clone());
+                        if self.session.projects.store.projects.iter().any(|p| p.id == id) {
                             self.select_project(&id);
                         }
                     }
@@ -1239,45 +1239,45 @@ impl State {
                         e.message
                     );
                     // The next change writes again, even back to the value that failed.
-                    self.sync.written.remove(&project_id);
+                    self.session.sync.written.remove(&project_id);
                 }
             }
         }
     }
 
     fn release_held(&mut self) {
-        if let Some(list) = self.sync.held.take() {
+        if let Some(list) = self.session.sync.held.take() {
             self.registry_list(list);
         }
     }
 
     fn registry_list(&mut self, list: ProjectList) {
         let ready =
-            matches!(self.sync.saved_active, Read::Read(_)) && self.sync.prefs == Read::Read(());
-        if !ready && !self.projects.store.is_loaded {
-            self.sync.held = Some(list);
+            matches!(self.session.sync.saved_active, Read::Read(_)) && self.session.sync.prefs == Read::Read(());
+        if !ready && !self.session.projects.store.is_loaded {
+            self.session.sync.held = Some(list);
             return;
         }
-        let saved = match &self.sync.saved_active {
+        let saved = match &self.session.sync.saved_active {
             Read::Read(saved) => saved.clone(),
             Read::Unread => None,
         };
         self.projects_step(ProjectEvent::ApplyRegistryList(list, saved));
-        if let Some(id) = self.sync.select_when_listed.take() {
-            if self.projects.store.projects.iter().any(|p| p.id == id) {
+        if let Some(id) = self.session.sync.select_when_listed.take() {
+            if self.session.projects.store.projects.iter().any(|p| p.id == id) {
                 self.select_project(&id);
             } else {
-                self.sync.select_when_listed = Some(id);
+                self.session.sync.select_when_listed = Some(id);
             }
         }
         self.group_imports_listed();
     }
 
     pub fn projects_step(&mut self, event: ProjectEvent) {
-        let active = self.projects.store.active_project_id.clone();
-        let out = projects::step(&mut self.projects, event, &mut Uuid);
+        let active = self.session.projects.store.active_project_id.clone();
+        let out = projects::step(&mut self.session.projects, event, &mut Uuid);
         self.run(out.effects);
-        if self.projects.store.active_project_id != active {
+        if self.session.projects.store.active_project_id != active {
             // `useAcpAgents` runs again on a project switch.
             self.sync_selected_agent();
         }
@@ -1293,12 +1293,12 @@ impl State {
         project_id: &str,
         hydrated: Option<persistence::Hydrated>,
     ) {
-        if self.workspace.project() != Some(project_id) && self.editor_host.bulk.take().is_some() {
+        if self.session.workspace.project() != Some(project_id) && self.session.editor_host.bulk.take().is_some() {
             log::warn!(
                 "[editor] abandoned bulk close saves: the project switched while they were in flight"
             );
         }
-        self.workspace.activate(project_id, hydrated);
+        self.session.workspace.activate(project_id, hydrated);
         self.troupe_connect_check_waiting_launch();
     }
 
@@ -1308,8 +1308,8 @@ impl State {
         let Some(project_id) = self.active_project().map(|p| p.id.clone()) else {
             return;
         };
-        if self.workspace.project() == Some(project_id.as_str())
-            || self.sync.reading.as_deref() == Some(project_id.as_str())
+        if self.session.workspace.project() == Some(project_id.as_str())
+            || self.session.sync.reading.as_deref() == Some(project_id.as_str())
         {
             return;
         }
@@ -1319,11 +1319,11 @@ impl State {
         self.flush_drafts();
         self.note_open_folders();
         self.persist_workspace();
-        if self.workspace.has_tree(&project_id) {
+        if self.session.workspace.has_tree(&project_id) {
             self.activate_workspace(&project_id, None);
             return;
         }
-        self.sync.reading = Some(project_id.clone());
+        self.session.sync.reading = Some(project_id.clone());
         let key = self.device_key(&persistence::key(&project_id));
         self.call(
             WsRequestType::StoreRead,
@@ -1338,12 +1338,12 @@ impl State {
         raw: Option<Value>,
         terminals: Option<Vec<persistence::TerminalInfo>>,
     ) {
-        if self.sync.reading.as_deref() != Some(project_id) {
+        if self.session.sync.reading.as_deref() != Some(project_id) {
             return;
         }
-        self.sync.reading = None;
+        self.session.sync.reading = None;
         let root = self
-            .projects
+            .session.projects
             .store
             .projects
             .iter()
@@ -1356,12 +1356,12 @@ impl State {
             root.as_deref(),
             &[],
             terminals.as_deref(),
-            self.workspace.ids(),
+            self.session.workspace.ids(),
             &mut effects,
         );
         self.run(effects);
         if hydrated.unreadable {
-            self.sync.unwritable.insert(project_id.to_owned());
+            self.session.sync.unwritable.insert(project_id.to_owned());
         }
         self.flush_drafts();
         self.persist_workspace();
@@ -1377,7 +1377,7 @@ impl State {
     /// when it asked anything, so the frame redraws: a request changes what is on screen (the
     /// launcher overlay) after the press that made it.
     pub(crate) fn run_workspace_requests(&mut self) -> bool {
-        let requests = std::mem::take(&mut self.workspace.requests);
+        let requests = std::mem::take(&mut self.session.workspace.requests);
         let asked = !requests.is_empty();
         for request in requests {
             // A tab for a pane opens only in the selected project's tree (`committedPaneProject`):
@@ -1425,22 +1425,22 @@ impl State {
     }
 
     pub(crate) fn persist_workspace(&mut self) {
-        let logs = std::mem::take(&mut self.workspace.logs);
+        let logs = std::mem::take(&mut self.session.workspace.logs);
         self.run(logs);
         // A request a handler made after this frame's poll began.
         self.run_workspace_requests();
-        for project_id in std::mem::take(&mut self.workspace.parked_changed) {
-            if let Some(record) = self.workspace.parked_record(&project_id) {
+        for project_id in std::mem::take(&mut self.session.workspace.parked_changed) {
+            if let Some(record) = self.session.workspace.parked_record(&project_id) {
                 self.write_workspace_record(project_id, record);
             }
         }
-        if self.workspace.revision == self.sync.persisted_revision {
+        if self.session.workspace.revision == self.session.sync.persisted_revision {
             return;
         }
-        self.sync.persisted_revision = self.workspace.revision;
+        self.session.sync.persisted_revision = self.session.workspace.revision;
         let (Some(project_id), Some(record)) = (
-            self.workspace.project().map(str::to_owned),
-            self.workspace.record(),
+            self.session.workspace.project().map(str::to_owned),
+            self.session.workspace.record(),
         ) else {
             return;
         };
@@ -1448,14 +1448,14 @@ impl State {
     }
 
     fn write_workspace_record(&mut self, project_id: String, record: persistence::Record) {
-        if self.sync.unwritable.contains(&project_id) {
+        if self.session.sync.unwritable.contains(&project_id) {
             return;
         }
         let value = persistence::js_numbers(serde_json::to_value(record).unwrap_or(Value::Null));
-        if self.sync.written.get(&project_id) == Some(&value) {
+        if self.session.sync.written.get(&project_id) == Some(&value) {
             return;
         }
-        self.sync.written.insert(project_id.clone(), value.clone());
+        self.session.sync.written.insert(project_id.clone(), value.clone());
         let key = self.device_key(&persistence::key(&project_id));
         self.call(
             WsRequestType::StoreWrite,
@@ -1467,7 +1467,7 @@ impl State {
     /// The projects whose workspace record has a write in flight.
     #[cfg(test)]
     pub(crate) fn workspace_writes(&self) -> Vec<&str> {
-        self.sync
+        self.session.sync
             .pending
             .values()
             .filter_map(|pending| match pending {
@@ -1500,55 +1500,55 @@ impl State {
     /// Whether this client has read (or written) a shared key, so it may write it.
     /// A write of the shared key is on the wire.
     pub(crate) fn shared_writing(&self, shared: Shared) -> bool {
-        self.sync.writing.contains(&shared)
+        self.session.sync.writing.contains(&shared)
     }
 
     pub(crate) fn shared_read(&self, shared: Shared) -> bool {
-        self.sync.revisions.contains_key(&shared)
+        self.session.sync.revisions.contains_key(&shared)
     }
 
     /// A remember is waiting, or a newer write is queued behind one on the wire.
     pub(crate) fn auth_methods_held(&self) -> bool {
-        self.sync.auth_methods_pending || self.sync.queued.contains_key(&Shared::AcpAuthMethods)
+        self.session.sync.auth_methods_pending || self.session.sync.queued.contains_key(&Shared::AcpAuthMethods)
     }
 
     /// The key now has a revision, so a remember that waited can be written.
     pub(crate) fn release_held_auth_methods(&mut self) -> bool {
-        if !self.sync.auth_methods_pending
-            || !self.sync.revisions.contains_key(&Shared::AcpAuthMethods)
+        if !self.session.sync.auth_methods_pending
+            || !self.session.sync.revisions.contains_key(&Shared::AcpAuthMethods)
         {
             return false;
         }
-        self.sync.auth_methods_pending = false;
+        self.session.sync.auth_methods_pending = false;
         true
     }
 
     /// Records that `shared` was read at `revision`, so a later write is allowed.
     #[cfg(test)]
     pub(crate) fn test_shared_read(&mut self, shared: Shared, revision: u64) {
-        self.sync.revisions.insert(shared, revision);
+        self.session.sync.revisions.insert(shared, revision);
     }
 
     /// Writes a shared key over the revision this client read; a key never read stays
     /// unwritten, so defaults cannot overwrite what another device saved.
     /// While the key has a write on the wire the value waits, and a newer one replaces it.
     pub(crate) fn write_shared(&mut self, shared: Shared, data: Value) {
-        let Some(&base) = self.sync.revisions.get(&shared) else {
+        let Some(&base) = self.session.sync.revisions.get(&shared) else {
             if shared == Shared::AcpAuthMethods {
                 log::info!("[app] holding auth methods until the key is read");
-                self.sync.auth_methods_pending = true;
-                self.sync.auth_methods_gave_up = false;
+                self.session.sync.auth_methods_pending = true;
+                self.session.sync.auth_methods_gave_up = false;
                 self.read_auth_methods();
             } else {
                 log::warn!("[app] not writing {}: it was never read", shared.host_key());
             }
             return;
         };
-        if self.sync.writing.contains(&shared) {
-            self.sync.queued.insert(shared, data);
+        if self.session.sync.writing.contains(&shared) {
+            self.session.sync.queued.insert(shared, data);
             return;
         }
-        self.sync.writing.insert(shared);
+        self.session.sync.writing.insert(shared);
         self.call(
             WsRequestType::StoreWrite,
             json!({ "key": shared.host_key(), "value": persistence::stored(data), "baseRevision": base }),

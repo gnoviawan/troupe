@@ -36,7 +36,7 @@ impl State {
                 self.call(WsRequestType::GetSessionPayloadBefore, payload, Pending::PagePayload(Box::new(effect)));
             }
             Effect::ReadSessionPayload { session_id, read: PayloadRead::Older { count } } => {
-                let head = self.chat.acp.messages.get(session_id).and_then(|list| list.first());
+                let head = self.session.chat.acp.messages.get(session_id).and_then(|list| list.first());
                 let spliced = head.is_some_and(|head| head.id.starts_with("switch-splice:"));
                 // A live `turn:` or `msg-` row has no host seq yet. Its `seq` is a renderer counter.
                 let unstamped = head.is_some_and(|head| {
@@ -64,8 +64,8 @@ impl State {
                 self.call(WsRequestType::GetSessionPayload, payload, Pending::Payload(Box::new(effect)));
             }
             // The web transport keeps no cache of its own: the host's copy is the one read.
-            Effect::ReloadSessionPayload { .. } => self.chat.deferred.push(Event::SessionPayloadRead(effect, Ok(None))),
-            Effect::EndReplay { .. } => self.chat.deferred.push(Event::ReplayEnd(effect)),
+            Effect::ReloadSessionPayload { .. } => self.session.chat.deferred.push(Event::SessionPayloadRead(effect, Ok(None))),
+            Effect::EndReplay { .. } => self.session.chat.deferred.push(Event::ReplayEnd(effect)),
             Effect::LoadSession { agent_id, session_id, cwd, additional_directories, mcp_servers, .. }
             | Effect::ResumeSession { agent_id, session_id, cwd, additional_directories, mcp_servers, .. } => {
                 let kind = match effect {
@@ -141,11 +141,11 @@ impl State {
     }
 
     fn follow_history(&mut self, session_id: &str) {
-        self.chat.requested.insert(session_id.to_owned());
-        if !self.chat.loaded.insert(session_id.to_owned()) {
+        self.session.chat.requested.insert(session_id.to_owned());
+        if !self.session.chat.loaded.insert(session_id.to_owned()) {
             return;
         }
-        let seq = self.chat.acp.book.history_watermarks.get(session_id).copied().unwrap_or(0.0) as u64;
+        let seq = self.session.chat.acp.book.history_watermarks.get(session_id).copied().unwrap_or(0.0) as u64;
         log::info!("[chat] following {session_id} from seq {seq}");
         let cursor = Cursor { last_seq: seq, head_seq: seq, ..Cursor::default() };
         self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor });

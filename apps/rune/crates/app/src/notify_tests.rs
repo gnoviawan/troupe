@@ -14,7 +14,7 @@ fn alpha() -> State {
     let mut s = showing_alpha();
     s.apply(read_reply(8, Value::Null));
     s.apply(read_reply(9, Value::Null));
-    assert!(s.workspace.ready, "alpha's workspace shows");
+    assert!(s.session.workspace.ready, "alpha's workspace shows");
     s
 }
 
@@ -27,14 +27,14 @@ fn with_chat() -> State {
         "id": "s1", "agentId": "a1", "status": "active", "title": "Deploy",
         "activeTurn": true, "openTurnId": null, "projectId": "p-a"
     });
-    s.chat.acp.sessions.insert("s1".into(), serde_json::from_value(session).expect("a session"));
+    s.session.chat.acp.sessions.insert("s1".into(), serde_json::from_value(session).expect("a session"));
     s.notify_tick(0.0, true);
     s
 }
 
 fn end_turn(s: &mut State, seq: u64, reason: &str) {
-    s.chat.acp.turn_end_notices.insert("s1".into(), json!({ "seq": seq, "stopReason": reason }));
-    s.chat.acp.sessions.get_mut("s1").expect("s1").active_turn = false;
+    s.session.chat.acp.turn_end_notices.insert("s1".into(), json!({ "seq": seq, "stopReason": reason }));
+    s.session.chat.acp.sessions.get_mut("s1").expect("s1").active_turn = false;
 }
 
 fn bodies(s: &State) -> Vec<&str> {
@@ -48,14 +48,14 @@ fn message(role: &str, text: &str) -> model::acp::types::ChatMessage {
 
 fn permission(s: &mut State, id: &str) {
     let permission = json!({ "requestId": id, "agentId": "a1", "sessionId": "s1", "options": [], "toolCall": null });
-    s.chat.acp.pending_permissions.insert(id.into(), serde_json::from_value(permission).expect("a permission"));
+    s.session.chat.acp.pending_permissions.insert(id.into(), serde_json::from_value(permission).expect("a permission"));
 }
 
 #[test]
 fn a_chat_without_a_title_is_named_from_its_first_message() {
     let mut s = with_chat();
-    s.chat.acp.sessions.get_mut("s1").expect("s1").title = None;
-    s.chat.acp.messages.insert("s1".into(), vec![message("user", "Fix the login bug\nand the header")]);
+    s.session.chat.acp.sessions.get_mut("s1").expect("s1").title = None;
+    s.session.chat.acp.messages.insert("s1".into(), vec![message("user", "Fix the login bug\nand the header")]);
     permission(&mut s, "r1");
     s.notify_tick(1.0, true);
     assert_eq!(bodies(&s), vec!["Fix the login bug — needs approval"], "a just-started chat names its first line");
@@ -64,18 +64,18 @@ fn a_chat_without_a_title_is_named_from_its_first_message() {
 #[test]
 fn a_chat_title_prefers_the_live_title_then_the_index_then_the_first_message() {
     let mut s = with_chat();
-    s.chat.acp.messages.insert("s1".into(), vec![message("user", "First words")]);
-    s.chat.acp.session_index.push(json!({ "id": "s1", "title": "Indexed name" }).as_object().cloned().expect("an index row"));
+    s.session.chat.acp.messages.insert("s1".into(), vec![message("user", "First words")]);
+    s.session.chat.acp.session_index.push(json!({ "id": "s1", "title": "Indexed name" }).as_object().cloned().expect("an index row"));
     permission(&mut s, "r1");
     s.notify_tick(1.0, true);
     assert_eq!(bodies(&s), vec!["Deploy — needs approval"], "the live title wins");
 
-    s.chat.acp.sessions.get_mut("s1").expect("s1").title = Some("  ".into());
+    s.session.chat.acp.sessions.get_mut("s1").expect("s1").title = Some("  ".into());
     permission(&mut s, "r2");
     s.notify_tick(2.0, true);
     assert_eq!(bodies(&s)[1], "Indexed name — needs approval", "a blank live title falls to the index");
 
-    s.chat.acp.session_index.clear();
+    s.session.chat.acp.session_index.clear();
     permission(&mut s, "r3");
     s.notify_tick(3.0, true);
     assert_eq!(bodies(&s)[2], "First words — needs approval", "with no title at all, the first message names it");
@@ -84,15 +84,15 @@ fn a_chat_title_prefers_the_live_title_then_the_index_then_the_first_message() {
 #[test]
 fn a_chat_title_falls_back_to_the_host_list_and_then_the_placeholder() {
     let mut s = with_chat();
-    s.chat.acp.sessions.get_mut("s1").expect("s1").title = None;
-    s.chats.replace(vec![
+    s.session.chat.acp.sessions.get_mut("s1").expect("s1").title = None;
+    s.session.chats.replace(vec![
         serde_json::from_value(json!({ "sessionId": "s1", "projectId": "p-a", "title": "Listed name" })).expect("a chat"),
     ]);
     permission(&mut s, "r1");
     s.notify_tick(1.0, true);
     assert_eq!(bodies(&s), vec!["Listed name — needs approval"]);
 
-    s.chats.replace(Vec::new());
+    s.session.chats.replace(Vec::new());
     permission(&mut s, "r2");
     s.notify_tick(2.0, true);
     assert_eq!(bodies(&s)[1], "Agent Chat — needs approval", "nothing names it: React's placeholder");
@@ -115,13 +115,13 @@ fn a_permission_pings_unless_the_setting_is_off() {
     let mut s = with_chat();
     s.settings.settings.insert("notifyOnAgentChatNeedsYou".into(), Value::Bool(false));
     let permission = json!({ "requestId": "r1", "agentId": "a1", "sessionId": "s1", "options": [], "toolCall": null });
-    s.chat.acp.pending_permissions.insert("r1".into(), serde_json::from_value(permission.clone()).expect("a permission"));
+    s.session.chat.acp.pending_permissions.insert("r1".into(), serde_json::from_value(permission.clone()).expect("a permission"));
     s.notify_tick(1.0, true);
     assert!(s.notify.sent.is_empty());
     s.settings.settings.insert("notifyOnAgentChatNeedsYou".into(), Value::Bool(true));
     let mut second = permission;
     second["requestId"] = json!("r2");
-    s.chat.acp.pending_permissions.insert("r2".into(), serde_json::from_value(second).expect("a permission"));
+    s.session.chat.acp.pending_permissions.insert("r2".into(), serde_json::from_value(second).expect("a permission"));
     s.notify_tick(2.0, true);
     assert_eq!(bodies(&s), vec!["Deploy — needs approval"]);
 }
@@ -129,12 +129,12 @@ fn a_permission_pings_unless_the_setting_is_off() {
 #[test]
 fn the_chat_on_screen_pings_only_once_the_window_loses_focus() {
     let mut s = with_chat();
-    s.workspace.step(WorkspaceEvent::AddAgentChatTab("s1".into(), None));
+    s.session.workspace.step(WorkspaceEvent::AddAgentChatTab("s1".into(), None));
     end_turn(&mut s, 1, "end_turn");
     s.notify_tick(1.0, true);
     assert!(s.notify.sent.is_empty(), "the user watches it");
 
-    s.chat.acp.sessions.get_mut("s1").expect("s1").active_turn = true;
+    s.session.chat.acp.sessions.get_mut("s1").expect("s1").active_turn = true;
     s.notify_tick(2.0, true);
     s.notify.focused = false;
     end_turn(&mut s, 2, "end_turn");
@@ -144,7 +144,7 @@ fn the_chat_on_screen_pings_only_once_the_window_loses_focus() {
 
 fn with_terminal() -> State {
     let mut s = alpha();
-    s.terms.sessions.spawn(1, "p-a", None);
+    s.session.terms.sessions.spawn(1, "p-a", None);
     let spawned = model::terminal::Spawned {
         id: "pty-1".into(),
         shell: "/bin/bash".into(),
@@ -154,8 +154,8 @@ fn with_terminal() -> State {
         rows: 24,
         claim: "c".into(),
     };
-    s.terms.sessions.spawned(1, spawned);
-    s.terms.names.insert("pty-1".into(), "Terminal 1".into());
+    s.session.terms.sessions.spawned(1, spawned);
+    s.session.terms.names.insert("pty-1".into(), "Terminal 1".into());
     s
 }
 
@@ -180,7 +180,7 @@ fn a_long_terminal_burst_pings_once_it_goes_quiet() {
 #[test]
 fn a_watched_or_switched_off_terminal_stays_quiet() {
     let mut s = with_terminal();
-    s.workspace.step(WorkspaceEvent::AddTerminalTab("pty-1".into(), None));
+    s.session.workspace.step(WorkspaceEvent::AddTerminalTab("pty-1".into(), None));
     s.notify_terminal_output("pty-1", 0.0);
     s.notify_terminal_output("pty-1", MIN_BUSY);
     s.notify_tick(MIN_BUSY + QUIET, true);
@@ -206,17 +206,17 @@ fn an_exit_pings_done_or_failed_but_not_for_a_closed_terminal() {
 #[test]
 fn clicking_a_terminal_ping_selects_its_tab() {
     let mut s = with_terminal();
-    s.workspace.step(WorkspaceEvent::AddTerminalTab("pty-1".into(), None));
+    s.session.workspace.step(WorkspaceEvent::AddTerminalTab("pty-1".into(), None));
     let active = |s: &State| {
-        let pane = s.workspace.tree().active_pane_id.clone();
-        let leaf = model::workspace::leaves(s.workspace.root()).into_iter().find(|l| l.id == pane).expect("a pane");
+        let pane = s.session.workspace.tree().active_pane_id.clone();
+        let leaf = model::workspace::leaves(s.session.workspace.root()).into_iter().find(|l| l.id == pane).expect("a pane");
         leaf.tabs.iter().find(|t| Some(t.id()) == leaf.active_tab_id.as_deref()).cloned()
     };
-    s.workspace.step(WorkspaceEvent::AddTerminalTab("pty-9".into(), None));
+    s.session.workspace.step(WorkspaceEvent::AddTerminalTab("pty-9".into(), None));
     assert!(matches!(active(&s), Some(Tab::Terminal { terminal_id, .. }) if terminal_id == "pty-9"));
     s.notification_clicked(&Target::Terminal("pty-1".into()).encode());
     assert!(matches!(active(&s), Some(Tab::Terminal { terminal_id, .. }) if terminal_id == "pty-1"));
-    assert_eq!(s.terms.focused.as_deref(), Some("pty-1"));
+    assert_eq!(s.session.terms.focused.as_deref(), Some("pty-1"));
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn clicking_a_chat_ping_opens_its_tab() {
     let mut s = with_chat();
     s.notify.clicks.borrow_mut().push_back(Target::Chat("s1".into()).encode());
     s.notify_tick(1.0, true);
-    let open = model::workspace::leaves(s.workspace.root())
+    let open = model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .any(|tab| matches!(tab, Tab::AgentChat { session_id, .. } if session_id == "s1"));
@@ -234,7 +234,7 @@ fn clicking_a_chat_ping_opens_its_tab() {
 #[test]
 fn the_snapshots_page_hides_the_chat_tab_and_a_click_returns_to_the_workspace() {
     let mut s = with_chat();
-    s.workspace.step(WorkspaceEvent::AddAgentChatTab("s1".into(), None));
+    s.session.workspace.step(WorkspaceEvent::AddAgentChatTab("s1".into(), None));
     s.route = crate::Route::Snapshots;
     end_turn(&mut s, 1, "end_turn");
     s.notify_tick(1.0, true);
@@ -253,17 +253,17 @@ fn clicking_a_ping_for_a_chat_the_host_list_lacks_opens_it_in_its_own_project() 
         "id": "s2", "agentId": "a1", "status": "active", "title": "Beta work",
         "activeTurn": false, "openTurnId": null, "projectId": "p-b"
     });
-    s.chat.acp.sessions.insert("s2".into(), serde_json::from_value(session).expect("a session"));
-    assert!(s.chats.get("s2").is_none(), "the host's chat list has not caught up");
+    s.session.chat.acp.sessions.insert("s2".into(), serde_json::from_value(session).expect("a session"));
+    assert!(s.session.chats.get("s2").is_none(), "the host's chat list has not caught up");
     s.notification_clicked(&Target::Chat("s2".into()).encode());
     assert_eq!(s.active_project().map(|p| p.id.as_str()), Some("p-b"), "the chat's own project shows");
-    assert_eq!(s.chat.open_when_shown, Some(("p-b".into(), "s2".into())));
+    assert_eq!(s.session.chat.open_when_shown, Some(("p-b".into(), "s2".into())));
 }
 
 #[test]
 fn a_terminal_click_is_dropped_when_the_user_goes_to_another_project_first() {
     let mut s = alpha();
-    s.terms.sessions.spawn(1, "p-b", None);
+    s.session.terms.sessions.spawn(1, "p-b", None);
     let spawned = model::terminal::Spawned {
         id: "pty-b".into(),
         shell: "/bin/bash".into(),
@@ -273,7 +273,7 @@ fn a_terminal_click_is_dropped_when_the_user_goes_to_another_project_first() {
         rows: 24,
         claim: "c".into(),
     };
-    s.terms.sessions.spawned(1, spawned);
+    s.session.terms.sessions.spawned(1, spawned);
     s.notification_clicked(&Target::Terminal("pty-b".into()).encode());
     assert_eq!(s.active_project().map(|p| p.id.as_str()), Some("p-b"));
     assert!(s.notify.pending_terminal.is_some(), "waits for beta's workspace");

@@ -19,12 +19,12 @@ pub(crate) const TURN_CLEAR_TIMEOUT_S: f64 = 5.0;
 impl State {
     /// The config a chat's armed switch targets (`session.switching.toConfigId`).
     pub(crate) fn armed_config(&self, session_id: &str) -> Option<String> {
-        let switching = self.chat.acp.sessions.get(session_id)?.rest.get("switching")?;
+        let switching = self.session.chat.acp.sessions.get(session_id)?.rest.get("switching")?;
         switching.get("toConfigId").and_then(Value::as_str).map(str::to_owned)
     }
 
     fn config_name(&self, config_id: &str) -> String {
-        self.composer
+        self.session.composer
             .agents
             .iter()
             .find(|a| a.id == config_id)
@@ -34,21 +34,21 @@ impl State {
     /// The switch a chat's menu shows: every agent, the armed target, a held busy pick.
     pub(crate) fn switch_view(&self, host: &Host) -> Option<SwitchView> {
         let Host::Chat(id) = host else { return None };
-        if self.composer.agents.is_empty() || !self.chat.loaded.contains(id) {
+        if self.session.composer.agents.is_empty() || !self.session.chat.loaded.contains(id) {
             return None;
         }
         let current = self.chat_config_id(id);
         let armed = self.armed_config(id);
         let shown = armed.clone().or(current.clone());
         let agents = self
-            .composer
+            .session.composer
             .agents
             .iter()
             .map(|a| AgentChoice { id: a.id.clone(), name: a.name.clone(), picked: shown.as_deref() == Some(a.id.as_str()), visual: Some(crate::agent_icons::config_data(a)) })
             .collect();
         let busy = self.draft(host).and_then(|d| d.switch_confirm.as_ref()).map(|_| {
             let name = current.as_deref().map_or_else(|| "The agent".to_owned(), |c| self.config_name(c));
-            (name, self.chat.acp.switch_gate(id).turn_busy)
+            (name, self.session.chat.acp.switch_gate(id).turn_busy)
         });
         Some(SwitchView { agents, armed: armed.map(|c| self.config_name(&c)), busy })
     }
@@ -84,7 +84,7 @@ impl State {
                     }
                     return self.close_agent_menu(host, tx);
                 }
-                if self.chat.acp.switch_gate(&session).blocked {
+                if self.session.chat.acp.switch_gate(&session).blocked {
                     log::info!("[composer] chat {session} is busy; holding the switch to {config}");
                     self.draft_mut(host).switch_confirm = Some(config);
                     return;
@@ -111,7 +111,7 @@ impl State {
                 self.close_agent_menu(host, tx);
                 log::info!("[composer] chat {session} stops its turn to switch to {config}");
                 self.acp_step(Event::CancelPrompt(session.clone()));
-                self.chat.pending_arm.insert(session, (config, self.now + TURN_CLEAR_TIMEOUT_S));
+                self.session.chat.pending_arm.insert(session, (config, self.now + TURN_CLEAR_TIMEOUT_S));
                 self.arm_when_turn_cleared();
             }
         }
@@ -134,12 +134,12 @@ impl State {
     /// is over; the model's own gate still refuses a chat something else keeps busy.
     pub(crate) fn arm_when_turn_cleared(&mut self) {
         let ready: Vec<String> =
-            self.chat.pending_arm.keys().filter(|session| !self.chat.acp.switch_gate(session).turn_running).cloned().collect();
+            self.session.chat.pending_arm.keys().filter(|session| !self.session.chat.acp.switch_gate(session).turn_running).cloned().collect();
         for session in ready {
-            if let Some((config, _)) = self.chat.pending_arm.remove(&session) {
+            if let Some((config, _)) = self.session.chat.pending_arm.remove(&session) {
                 self.arm_switch(&session, &config);
                 // The selector's cancel-then-switch arms with the model it picked.
-                if let Some(pick) = self.composer.selector.arm_picks.remove(&session) {
+                if let Some(pick) = self.session.composer.selector.arm_picks.remove(&session) {
                     self.arm_model_pick(&session, &config, pick);
                 }
             }
@@ -147,8 +147,8 @@ impl State {
     }
 
     fn drop_pending_arm(&mut self, session: &str) {
-        self.composer.selector.arm_picks.remove(session);
-        if let Some((config, _)) = self.chat.pending_arm.remove(session) {
+        self.session.composer.selector.arm_picks.remove(session);
+        if let Some((config, _)) = self.session.chat.pending_arm.remove(session) {
             log::info!("[composer] chat {session} drops its held switch to {config}");
         }
     }
@@ -157,14 +157,14 @@ impl State {
     /// rejects); returns whether any did, and when the next one is due.
     pub(crate) fn expire_pending_arms(&mut self, now: f64) -> (bool, Option<f64>) {
         let expired: Vec<String> =
-            self.chat.pending_arm.iter().filter(|(_, (_, due))| *due <= now).map(|(session, _)| session.clone()).collect();
+            self.session.chat.pending_arm.iter().filter(|(_, (_, due))| *due <= now).map(|(session, _)| session.clone()).collect();
         for session in &expired {
-            self.composer.selector.arm_picks.remove(session);
-            let Some((config, _)) = self.chat.pending_arm.remove(session) else { continue };
+            self.session.composer.selector.arm_picks.remove(session);
+            let Some((config, _)) = self.session.chat.pending_arm.remove(session) else { continue };
             log::warn!("[composer] cancel-then-switch to {config} failed for {session}: the turn did not end in time");
             self.toasts.push(now, ToastKind::Error, "Could not switch the agent: Error: timed out waiting for turn to clear", None);
         }
-        (!expired.is_empty(), self.chat.pending_arm.values().map(|(_, due)| *due).reduce(f64::min))
+        (!expired.is_empty(), self.session.chat.pending_arm.values().map(|(_, due)| *due).reduce(f64::min))
     }
 
     /// A model picked while a switch is armed goes with the switch (`armModelPick`): the
@@ -172,7 +172,7 @@ impl State {
     pub(crate) fn pick_switch_model(&mut self, session: &str, model_id: &str) -> bool {
         let Some(target) = self.armed_config(session) else { return false };
         let from_option = self
-            .chat
+            .session.chat
             .acp
             .switch_target_session(session)
             .and_then(|s| s.rest.get("configOptions"))

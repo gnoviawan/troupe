@@ -113,7 +113,7 @@ pub(crate) fn web_state() -> State {
     s.push.env = web_env();
     s.push.approval = DeviceApproval::Approved;
     s.push.store = Arc::new(MemoryStore::default());
-    s.remote_host = Some(saved_host("host-1", "https://troupe.example"));
+    s.session.remote_host = Some(saved_host("host-1", "https://troupe.example"));
     s.first_run.remote_policy = Some("unrestricted".into());
     s
 }
@@ -208,12 +208,12 @@ fn state_machine_covers_unsupported_insecure_ios_denied_policy_approval_off_and_
 #[test]
 fn subscribe_sends_push_config_then_push_subscribe_with_hide_content_true() {
     let mut s = web_state();
-    assert!(s.sync.sent.is_empty(), "passive setup must not send push requests");
+    assert!(s.session.sync.sent.is_empty(), "passive setup must not send push requests");
 
     s.push_toggle();
     assert_eq!(s.push_status(), PushStatus::Subscribing);
-    assert_eq!(s.sync.sent.len(), 1);
-    let config_call = match &s.sync.sent[0] {
+    assert_eq!(s.session.sync.sent.len(), 1);
+    let config_call = match &s.session.sync.sent[0] {
         Command::Call { call, kind, payload, ledgered } => {
             assert_eq!(*kind, WsRequestType::PushConfig);
             assert_eq!(*payload, json!({}));
@@ -231,8 +231,8 @@ fn subscribe_sends_push_config_then_push_subscribe_with_hide_content_true() {
     assert_eq!(s.push_status(), PushStatus::Subscribing);
 
     s.push_browser_subscribed(sample_subscription(), "https://troupe.example".into());
-    assert_eq!(s.sync.sent.len(), 2);
-    let sub_call = match &s.sync.sent[1] {
+    assert_eq!(s.session.sync.sent.len(), 2);
+    let sub_call = match &s.session.sync.sent[1] {
         Command::Call { call, kind, payload, ledgered } => {
             assert_eq!(*kind, WsRequestType::PushSubscribe);
             assert!(*ledgered);
@@ -254,8 +254,8 @@ fn subscribe_sends_push_config_then_push_subscribe_with_hide_content_true() {
 
     // Updating hideContent while On re-subscribes with hideContent: false.
     s.push_set_hide_content(false);
-    assert_eq!(s.sync.sent.len(), 3);
-    let privacy_call = match &s.sync.sent[2] {
+    assert_eq!(s.session.sync.sent.len(), 3);
+    let privacy_call = match &s.session.sync.sent[2] {
         Command::Call { call, kind, payload, .. } => {
             assert_eq!(*kind, WsRequestType::PushSubscribe);
             assert_eq!(payload["hideContent"], json!(false));
@@ -271,7 +271,7 @@ fn subscribe_sends_push_config_then_push_subscribe_with_hide_content_true() {
     // Unsubscribing sends push.unsubscribe with the stored subscription id.
     s.push_toggle();
     assert_eq!(s.push_status(), PushStatus::Unsubscribing);
-    let unsub_call = match &s.sync.sent[3] {
+    let unsub_call = match &s.session.sync.sent[3] {
         Command::Call { call, kind, payload, ledgered } => {
             assert_eq!(*kind, WsRequestType::PushUnsubscribe);
             assert!(*ledgered);
@@ -291,11 +291,11 @@ fn toggle_in_disabled_state_does_nothing_and_pending_error_disables_push() {
     let mut s = web_state();
     s.push.env.secure_context = false;
     s.push_toggle();
-    assert!(s.sync.sent.is_empty());
+    assert!(s.session.sync.sent.is_empty());
 
     s = web_state();
     s.push_toggle();
-    let config_call = match &s.sync.sent[0] {
+    let config_call = match &s.session.sync.sent[0] {
         Command::Call { call, .. } => *call,
         other => panic!("expected call, got {other:?}"),
     };
@@ -369,7 +369,7 @@ fn deep_link_parse_handles_host_and_chat_and_ignores_invalid() {
 fn authenticated_reply_sets_approval_and_resolves_matching_host_deep_link() {
     let mut s = State::default();
     s.push_deep_link_start("?host=host-1&chat=s1");
-    assert!(s.chat_route.pending.is_none(), "waits until host id is confirmed");
+    assert!(s.session.chat_route.pending.is_none(), "waits until host id is confirmed");
 
     s.apply(Output::Authenticated(AuthenticatedReply {
         host: Some(AuthHost {
@@ -381,7 +381,7 @@ fn authenticated_reply_sets_approval_and_resolves_matching_host_deep_link() {
         ..Default::default()
     }));
     assert_eq!(s.push.approval, DeviceApproval::Approved);
-    assert_eq!(s.chat_route.pending.as_deref(), Some("s1"));
+    assert_eq!(s.session.chat_route.pending.as_deref(), Some("s1"));
 
     // A mismatched host does not open a colliding chat id on the wrong host.
     s = State::default();
@@ -395,7 +395,7 @@ fn authenticated_reply_sets_approval_and_resolves_matching_host_deep_link() {
         }),
         ..Default::default()
     }));
-    assert_eq!(s.chat_route.pending, None);
+    assert_eq!(s.session.chat_route.pending, None);
     assert_eq!(s.push.pending_deep_link, None);
 
     // Sanity check literal privacy constants exist for Step 2.
@@ -408,7 +408,7 @@ fn native_chat_state() -> State {
     let mut s = showing_alpha();
     s.apply(read_reply(8, Value::Null));
     s.apply(read_reply(9, Value::Null));
-    assert!(s.workspace.ready, "alpha workspace ready");
+    assert!(s.session.workspace.ready, "alpha workspace ready");
     let session = json!({
         "id": "s1",
         "agentId": "a1",
@@ -418,7 +418,7 @@ fn native_chat_state() -> State {
         "openTurnId": null,
         "projectId": "p-a"
     });
-    s.chat
+    s.session.chat
         .acp
         .sessions
         .insert("s1".into(), serde_json::from_value(session).expect("a session"));
@@ -433,8 +433,8 @@ fn native_notifications_hide_content_by_default_and_click_opens_chat() {
     assert!(s.push.hide_content, "hideContent defaults to true on native");
 
     // 1. Turn finished
-    s.chat.acp.turn_end_notices.insert("s1".into(), json!({ "seq": 1, "stopReason": "end_turn" }));
-    s.chat.acp.sessions.get_mut("s1").expect("s1").active_turn = false;
+    s.session.chat.acp.turn_end_notices.insert("s1".into(), json!({ "seq": 1, "stopReason": "end_turn" }));
+    s.session.chat.acp.sessions.get_mut("s1").expect("s1").active_turn = false;
     s.notify_tick(1.0, true);
 
     // 2. Permission needed
@@ -445,7 +445,7 @@ fn native_notifications_hide_content_by_default_and_click_opens_chat() {
         "options": [],
         "toolCall": null
     });
-    s.chat
+    s.session.chat
         .acp
         .pending_permissions
         .insert("perm-1".into(), serde_json::from_value(permission).expect("permission"));
@@ -459,7 +459,7 @@ fn native_notifications_hide_content_by_default_and_click_opens_chat() {
         "question": "Continue deployment?",
         "options": []
     });
-    s.chat
+    s.session.chat
         .acp
         .pending_questions
         .insert("q-1".into(), serde_json::from_value(question).expect("question"));
@@ -489,7 +489,7 @@ fn native_notifications_hide_content_by_default_and_click_opens_chat() {
     // Clicking the notification opens chat s1.
     let target = s.notify.sent[0].target.as_ref().expect("chat target").encode();
     s.notification_clicked(&target);
-    let opened = model::workspace::leaves(s.workspace.root())
+    let opened = model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .any(|tab| matches!(tab, Tab::AgentChat { session_id, .. } if session_id == "s1"));
@@ -500,8 +500,8 @@ fn native_notifications_hide_content_by_default_and_click_opens_chat() {
 fn native_notifications_show_details_when_hide_content_is_off() {
     let mut s = native_chat_state();
     s.push_set_hide_content(false);
-    s.chat.acp.turn_end_notices.insert("s1".into(), json!({ "seq": 1, "stopReason": "end_turn" }));
-    s.chat.acp.sessions.get_mut("s1").expect("s1").active_turn = false;
+    s.session.chat.acp.turn_end_notices.insert("s1".into(), json!({ "seq": 1, "stopReason": "end_turn" }));
+    s.session.chat.acp.sessions.get_mut("s1").expect("s1").active_turn = false;
     s.notify_tick(1.0, true);
 
     assert_eq!(
@@ -561,11 +561,11 @@ fn settings_notifications_ready_state_renders_and_handles_gestures() {
     assert!(!rt.state.push.hide_content);
 
     // User gesture on toggle sends push.config.
-    let before = rt.state.sync.sent.len();
+    let before = rt.state.session.sync.sent.len();
     tap(&mut rt, "push-notifications-switch");
     assert_eq!(rt.state.push_status(), PushStatus::Subscribing);
     assert!(
-        rt.state.sync.sent[before..]
+        rt.state.session.sync.sent[before..]
             .iter()
             .any(|c| matches!(c, Command::Call { kind: WsRequestType::PushConfig, .. }))
     );
@@ -578,7 +578,7 @@ fn unconfirmed_privacy_checkbox_retries_the_desired_value_not_its_inverse() {
     s.push.env.permission = PermissionState::Granted;
     s.push.approval = DeviceApproval::Approved;
     s.first_run.remote_policy = Some("unrestricted".into());
-    s.remote_host = Some(saved_host("host-1", "https://troupe.example"));
+    s.session.remote_host = Some(saved_host("host-1", "https://troupe.example"));
     // Reload with the host's stored subscription but no confirmation yet. The user's desired
     // (and stored) privacy value is false, so the unconfirmed checkbox renders unchecked.
     s.push.subscription_id = Some("sub-42".into());
@@ -590,7 +590,7 @@ fn unconfirmed_privacy_checkbox_retries_the_desired_value_not_its_inverse() {
         origin: "https://troupe.example".into(),
         application_server_key: Some("vapid-pub-1".into()),
     });
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     let mut rt = open_preferences(s);
     assert!(!rt.state.push.displayed_hide_content(), "unconfirmed subscription shows unchecked");
     assert!(shows(
@@ -601,7 +601,7 @@ fn unconfirmed_privacy_checkbox_retries_the_desired_value_not_its_inverse() {
     // One click on the unchecked box must submit the desired false, never its inverse true.
     tap(&mut rt, "push-hide-content");
     assert!(!rt.state.push.hide_content);
-    match &rt.state.sync.sent[0] {
+    match &rt.state.session.sync.sent[0] {
         Command::Call { kind, payload, .. } => {
             assert_eq!(*kind, WsRequestType::PushSubscribe);
             assert_eq!(payload["hideContent"], json!(false));
@@ -622,9 +622,9 @@ fn settings_notifications_insecure_state_renders_exact_wording() {
         &rt,
         "Notifications need a secure (HTTPS) address. Open Troupe through your tunnel address or HTTPS to turn them on."
     ));
-    let before = rt.state.sync.sent.len();
+    let before = rt.state.session.sync.sent.len();
     tap(&mut rt, "push-notifications-switch");
-    assert_eq!(rt.state.sync.sent.len(), before);
+    assert_eq!(rt.state.session.sync.sent.len(), before);
     assert_eq!(rt.state.push_status(), PushStatus::Insecure);
 }
 
@@ -642,9 +642,9 @@ fn settings_notifications_ios_not_installed_renders_exact_wording() {
         &rt,
         "On iPhone and iPad, add Troupe to your Home Screen first, then turn on notifications here."
     ));
-    let before = rt.state.sync.sent.len();
+    let before = rt.state.session.sync.sent.len();
     tap(&mut rt, "push-notifications-switch");
-    assert_eq!(rt.state.sync.sent.len(), before);
+    assert_eq!(rt.state.session.sync.sent.len(), before);
     assert_eq!(rt.state.push_status(), PushStatus::IosNotInstalled);
 }
 
@@ -656,9 +656,9 @@ fn settings_notifications_policy_off_disables_controls_with_reason() {
     s.first_run.remote_policy = Some("off".into());
     let mut rt = open_preferences(s);
     assert!(shows(&rt, "Turned off by your administrator"));
-    let before = rt.state.sync.sent.len();
+    let before = rt.state.session.sync.sent.len();
     tap(&mut rt, "push-notifications-switch");
-    assert_eq!(rt.state.sync.sent.len(), before);
+    assert_eq!(rt.state.session.sync.sent.len(), before);
     tap(&mut rt, "push-hide-content");
     assert!(rt.state.push.hide_content, "hideContent stays locked when policy is off");
 }
@@ -671,9 +671,9 @@ fn settings_notifications_not_approved_disables_controls_with_reason() {
     s.first_run.remote_policy = Some("unrestricted".into());
     let mut rt = open_preferences(s);
     assert!(shows(&rt, MSG_NOT_APPROVED));
-    let before = rt.state.sync.sent.len();
+    let before = rt.state.session.sync.sent.len();
     tap(&mut rt, "push-notifications-switch");
-    assert_eq!(rt.state.sync.sent.len(), before);
+    assert_eq!(rt.state.session.sync.sent.len(), before);
 }
 
 #[test]
@@ -696,9 +696,9 @@ fn settings_notifications_on_native_hides_push_manager_and_keeps_hide_content() 
 #[test]
 fn launch_deep_link_opens_the_target_chat_in_workspace() {
     let mut s = native_chat_state();
-    s.chats.is_loaded = true;
+    s.session.chats.is_loaded = true;
     s.push_deep_link_start("?host=host-1&chat=s1");
-    assert!(s.chat_route.pending.is_none(), "waits for host identity");
+    assert!(s.session.chat_route.pending.is_none(), "waits for host identity");
 
     s.apply(Output::Authenticated(AuthenticatedReply {
         host: Some(AuthHost {
@@ -709,9 +709,9 @@ fn launch_deep_link_opens_the_target_chat_in_workspace() {
         }),
         ..Default::default()
     }));
-    assert_eq!(s.chat_route.pending.as_deref(), Some("s1"));
+    assert_eq!(s.session.chat_route.pending.as_deref(), Some("s1"));
     assert!(s.chat_route_tick(), "tick opens the deep-linked chat");
-    let opened = model::workspace::leaves(s.workspace.root())
+    let opened = model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .any(|tab| matches!(tab, Tab::AgentChat { session_id, .. } if session_id == "s1"));
@@ -722,7 +722,7 @@ fn subscribed_web_state() -> State {
     let mut s = web_state();
     s.push.env.permission = PermissionState::Granted;
     s.push_toggle();
-    let config_call = match &s.sync.sent[0] {
+    let config_call = match &s.session.sync.sent[0] {
         Command::Call { call, .. } => *call,
         other => panic!("expected push.config call, got {other:?}"),
     };
@@ -731,14 +731,14 @@ fn subscribed_web_state() -> State {
         result: Ok(Some(json!({ "publicKey": "vapid-pub-1", "supported": true }))),
     });
     s.push_browser_subscribed(sample_subscription(), "https://troupe.example".into());
-    let sub_call = match &s.sync.sent[1] {
+    let sub_call = match &s.session.sync.sent[1] {
         Command::Call { call, .. } => *call,
         other => panic!("expected push.subscribe call, got {other:?}"),
     };
     s.apply(Output::Reply { call: sub_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
     assert_eq!(s.push_status(), PushStatus::On);
     assert_eq!(s.push.subscription_id.as_deref(), Some("sub-42"));
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s
 }
 
@@ -776,8 +776,8 @@ fn stale_privacy_update_and_unsubscribe_are_serialized_and_generation_gated() {
 
     // Start a privacy update, then request unsubscribe before the update replies.
     s.push_set_hide_content(false);
-    assert_eq!(s.sync.sent.len(), 1);
-    let privacy_call = match &s.sync.sent[0] {
+    assert_eq!(s.session.sync.sent.len(), 1);
+    let privacy_call = match &s.session.sync.sent[0] {
         Command::Call { call, kind, payload, .. } => {
             assert_eq!(*kind, WsRequestType::PushSubscribe);
             assert_eq!(payload["hideContent"], json!(false));
@@ -789,15 +789,15 @@ fn stale_privacy_update_and_unsubscribe_are_serialized_and_generation_gated() {
     s.push_toggle();
     assert_eq!(s.push_status(), PushStatus::Unsubscribing);
     assert!(s.push.unsubscribe_pending);
-    assert_eq!(s.sync.sent.len(), 1, "unsubscribe waits for the in-flight privacy update");
+    assert_eq!(s.session.sync.sent.len(), 1, "unsubscribe waits for the in-flight privacy update");
 
     // When the earlier privacy update replies with a new host record id, Rune stays
     // Unsubscribing and removes that id rather than restoring On.
     s.apply(Output::Reply { call: privacy_call, result: Ok(Some(json!({ "id": "sub-99" }))) });
     assert_eq!(s.push_status(), PushStatus::Unsubscribing);
     assert!(!s.push.unsubscribe_pending);
-    assert_eq!(s.sync.sent.len(), 2);
-    let unsub_call = match &s.sync.sent[1] {
+    assert_eq!(s.session.sync.sent.len(), 2);
+    let unsub_call = match &s.session.sync.sent[1] {
         Command::Call { call, kind, payload, .. } => {
             assert_eq!(*kind, WsRequestType::PushUnsubscribe);
             assert_eq!(*payload, json!({ "id": "sub-99" }));
@@ -826,7 +826,7 @@ fn rejected_privacy_update_reverts_hide_content_to_last_confirmed_value() {
 
     // Subscribe with hideContent: false confirmed by the host.
     s.push_toggle();
-    let config_call = match &s.sync.sent[0] {
+    let config_call = match &s.session.sync.sent[0] {
         Command::Call { call, .. } => *call,
         other => panic!("expected push.config, got {other:?}"),
     };
@@ -835,20 +835,20 @@ fn rejected_privacy_update_reverts_hide_content_to_last_confirmed_value() {
         result: Ok(Some(json!({ "publicKey": "vapid-pub-1", "supported": true }))),
     });
     s.push_browser_subscribed(sample_subscription(), "https://troupe.example".into());
-    let sub_call = match &s.sync.sent[1] {
+    let sub_call = match &s.session.sync.sent[1] {
         Command::Call { call, .. } => *call,
         other => panic!("expected push.subscribe, got {other:?}"),
     };
     s.apply(Output::Reply { call: sub_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
     assert_eq!(s.push.confirmed_hide_content, Some(false));
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
 
     // User turns hideContent on, but the host rate-limits the update.
     s.push_set_hide_content(true);
     assert!(s.push.hide_content);
     assert_eq!(s.push.confirmed_hide_content, Some(false));
     assert!(!s.push.displayed_hide_content(), "UI shows only confirmed false while pending");
-    let update_call = match &s.sync.sent[0] {
+    let update_call = match &s.session.sync.sent[0] {
         Command::Call { call, kind, payload, .. } => {
             assert_eq!(*kind, WsRequestType::PushSubscribe);
             assert_eq!(payload["hideContent"], json!(true));
@@ -875,7 +875,7 @@ fn rejected_privacy_update_reverts_hide_content_to_last_confirmed_value() {
 
     // Retrying succeeds and confirms hideContent: true.
     s.push_set_hide_content(true);
-    let retry_call = match &s.sync.sent[1] {
+    let retry_call = match &s.session.sync.sent[1] {
         Command::Call { call, kind, payload, .. } => {
             assert_eq!(*kind, WsRequestType::PushSubscribe);
             assert_eq!(payload["hideContent"], json!(true));
@@ -902,7 +902,7 @@ fn privacy_change_before_existing_discovery_reconciles_once_subscription_is_foun
 
     // User enables hideContent before async getSubscription() resolves.
     s.push_set_hide_content(true);
-    assert!(s.sync.sent.is_empty(), "waits for browser subscription discovery");
+    assert!(s.session.sync.sent.is_empty(), "waits for browser subscription discovery");
     assert!(s.push.hide_content);
     assert_eq!(s.push.confirmed_hide_content, Some(false));
     assert!(!s.push.displayed_hide_content());
@@ -914,8 +914,8 @@ fn privacy_change_before_existing_discovery_reconciles_once_subscription_is_foun
         origin: "https://troupe.example".into(),
         application_server_key: None,
     })));
-    assert_eq!(s.sync.sent.len(), 1);
-    let reconcile_call = match &s.sync.sent[0] {
+    assert_eq!(s.session.sync.sent.len(), 1);
+    let reconcile_call = match &s.session.sync.sent[0] {
         Command::Call { call, kind, payload, .. } => {
             assert_eq!(*kind, WsRequestType::PushSubscribe);
             assert_eq!(payload["hideContent"], json!(true));
@@ -939,8 +939,8 @@ fn rapid_privacy_toggles_serialize_push_subscribe_writes_in_order() {
     // Uncheck then immediately re-check before the first write settles.
     s.push_set_hide_content(false);
     s.push_set_hide_content(true);
-    assert_eq!(s.sync.sent.len(), 1, "at most one push.subscribe is in flight");
-    let first_call = match &s.sync.sent[0] {
+    assert_eq!(s.session.sync.sent.len(), 1, "at most one push.subscribe is in flight");
+    let first_call = match &s.session.sync.sent[0] {
         Command::Call { call, kind, payload, .. } => {
             assert_eq!(*kind, WsRequestType::PushSubscribe);
             assert_eq!(payload["hideContent"], json!(false));
@@ -954,8 +954,8 @@ fn rapid_privacy_toggles_serialize_push_subscribe_writes_in_order() {
     // After the first write replies, Rune immediately dispatches the newer choice (true).
     s.apply(Output::Reply { call: first_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
     assert_eq!(s.push.confirmed_hide_content, Some(false));
-    assert_eq!(s.sync.sent.len(), 2);
-    let second_call = match &s.sync.sent[1] {
+    assert_eq!(s.session.sync.sent.len(), 2);
+    let second_call = match &s.session.sync.sent[1] {
         Command::Call { call, kind, payload, .. } => {
             assert_eq!(*kind, WsRequestType::PushSubscribe);
             assert_eq!(payload["hideContent"], json!(true));
@@ -968,7 +968,7 @@ fn rapid_privacy_toggles_serialize_push_subscribe_writes_in_order() {
     assert!(s.push.hide_content);
     assert_eq!(s.push.confirmed_hide_content, Some(true));
     assert!(s.push.subscribe_in_flight.is_none());
-    assert_eq!(s.sync.sent.len(), 2);
+    assert_eq!(s.session.sync.sent.len(), 2);
 }
 
 #[test]
@@ -1023,8 +1023,8 @@ fn privacy_change_reverts_and_reports_error_when_existing_discovery_exhausts_ret
         origin: "https://troupe.example".into(),
         application_server_key: None,
     })));
-    assert_eq!(s.sync.sent.len(), 1);
-    let retry_call = match &s.sync.sent[0] {
+    assert_eq!(s.session.sync.sent.len(), 1);
+    let retry_call = match &s.session.sync.sent[0] {
         Command::Call { call, kind, payload, .. } => {
             assert_eq!(*kind, WsRequestType::PushSubscribe);
             assert_eq!(payload["hideContent"], json!(true));
@@ -1099,7 +1099,7 @@ fn failed_unsubscribe_restores_last_confirmed_hide_content() {
     // Uncheck, re-check while first write is in flight, then click disable.
     s.push_set_hide_content(false);
     s.push_set_hide_content(true);
-    let first_call = match &s.sync.sent[0] {
+    let first_call = match &s.session.sync.sent[0] {
         Command::Call { call, .. } => *call,
         other => panic!("expected push.subscribe, got {other:?}"),
     };
@@ -1109,7 +1109,7 @@ fn failed_unsubscribe_restores_last_confirmed_hide_content() {
     // First privacy update settles with hideContent=false, then unsubscribe starts and fails.
     s.apply(Output::Reply { call: first_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
     assert_eq!(s.push.confirmed_hide_content, Some(false));
-    let unsub_call = match &s.sync.sent[1] {
+    let unsub_call = match &s.session.sync.sent[1] {
         Command::Call { call, kind, .. } => {
             assert_eq!(*kind, WsRequestType::PushUnsubscribe);
             *call
@@ -1140,7 +1140,7 @@ fn pending_privacy_update_shows_pending_description_in_settings() {
     s.push.env.permission = PermissionState::Granted;
     s.push.approval = DeviceApproval::Approved;
     s.push.store = Arc::new(MemoryStore::default());
-    s.remote_host = Some(saved_host("host-1", "https://troupe.example"));
+    s.session.remote_host = Some(saved_host("host-1", "https://troupe.example"));
     s.first_run.remote_policy = Some("unrestricted".into());
     s.push.subscription_id = Some("sub-42".into());
     s.push.active_subscription = Some(ActiveSubscription {

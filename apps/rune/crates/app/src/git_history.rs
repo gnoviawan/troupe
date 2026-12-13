@@ -140,14 +140,14 @@ fn post(path: &str, body: Value) -> HttpRequest {
 
 impl State {
     fn history_send(&mut self, request: HttpRequest, tag: HistoryFetch) {
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => host.request(request, crate::host::Fetch::History(tag)),
-            None => self.history.unsent.push((request.path, tag)),
+            None => self.session.history.unsent.push((request.path, tag)),
         }
     }
 
     fn bump(&mut self, key: String) -> u64 {
-        let token = self.history.tokens.entry(key).or_default();
+        let token = self.session.history.tokens.entry(key).or_default();
         *token += 1;
         *token
     }
@@ -155,10 +155,10 @@ impl State {
     /// `refreshLog`: the log in the working copy's scope.
     pub(crate) fn refresh_log(&mut self, cwd: &str) {
         let token = self.bump(format!("log:{cwd}"));
-        let all = self.history.scope.get(cwd).copied().unwrap_or_default() == Scope::All;
-        self.history.log_pending.insert(cwd.to_owned());
-        if !matches!(self.history.log.get(cwd), Some(Read::Ready(_))) {
-            self.history.log.insert(cwd.to_owned(), Read::Loading);
+        let all = self.session.history.scope.get(cwd).copied().unwrap_or_default() == Scope::All;
+        self.session.history.log_pending.insert(cwd.to_owned());
+        if !matches!(self.session.history.log.get(cwd), Some(Read::Ready(_))) {
+            self.session.history.log.insert(cwd.to_owned(), Read::Loading);
         }
         let mut body = json!({ "cwd": cwd, "limit": LOG_LIMIT });
         if all {
@@ -169,23 +169,23 @@ impl State {
 
     pub(crate) fn set_history_scope(&mut self, cwd: &str, scope: Scope) {
         self.close(SCOPE_MENU);
-        if self.history.scope.get(cwd).copied().unwrap_or_default() == scope {
+        if self.session.history.scope.get(cwd).copied().unwrap_or_default() == scope {
             return;
         }
-        self.history.scope.insert(cwd.to_owned(), scope);
+        self.session.history.scope.insert(cwd.to_owned(), scope);
         self.refresh_log(cwd);
     }
 
     /// `refreshHeadSummary`, again whenever the commit context changes.
     fn refresh_head(&mut self, cwd: &str) {
-        let signature = self.git.cache.commit_context(cwd).map(|c| {
+        let signature = self.session.git.cache.commit_context(cwd).map(|c| {
             format!("{:?}\u{0}{}\u{0}{}\u{0}{}\u{0}{}", c.branch, c.has_head, c.last_subject, c.ahead, c.behind)
         });
         let signature = signature.unwrap_or_default();
-        if self.history.head_read.get(cwd) == Some(&signature) {
+        if self.session.history.head_read.get(cwd) == Some(&signature) {
             return;
         }
-        self.history.head_read.insert(cwd.to_owned(), signature);
+        self.session.history.head_read.insert(cwd.to_owned(), signature);
         let token = self.bump(format!("head:{cwd}"));
         let body = json!({ "cwd": cwd, "limit": LOG_LIMIT });
         self.history_send(post("/git/log", body), HistoryFetch::Head { cwd: cwd.to_owned(), token });
@@ -194,42 +194,42 @@ impl State {
     /// `loadCommitDetail`: one read per commit.
     pub(crate) fn load_commit_detail(&mut self, cwd: &str, hash: &str) {
         let key = (cwd.to_owned(), hash.to_owned());
-        if matches!(self.history.details.get(&key), Some(Read::Loading | Read::Ready(_))) {
+        if matches!(self.session.history.details.get(&key), Some(Read::Loading | Read::Ready(_))) {
             return;
         }
-        self.history.details.insert(key, Read::Loading);
+        self.session.history.details.insert(key, Read::Loading);
         let body = json!({ "cwd": cwd, "hash": hash });
         self.history_send(post("/git/commit-detail", body), HistoryFetch::Detail { cwd: cwd.to_owned(), hash: hash.to_owned() });
     }
 
     pub(crate) fn select_commit(&mut self, cwd: &str, hash: &str) {
-        self.history.selected.insert(cwd.to_owned(), hash.to_owned());
-        self.history.filters.entry(cwd.to_owned()).or_default().detail_hidden = false;
+        self.session.history.selected.insert(cwd.to_owned(), hash.to_owned());
+        self.session.history.filters.entry(cwd.to_owned()).or_default().detail_hidden = false;
         self.load_commit_detail(cwd, hash);
     }
 
     /// Opens a commit file's diff tab (`addCommitDiffTab`).
     pub(crate) fn open_commit_file(&mut self, cwd: &str, hash: &str, file: &CommitFile) {
         let event = model::workspace::Event::AddCommitDiffTab(cwd.to_owned(), hash.to_owned(), file.path.clone(), file.old_path.clone(), None);
-        self.workspace.step(event);
+        self.session.workspace.step(event);
     }
 
     /// Each frame: the HEAD summary of the shown working copy, the log of open history
     /// tabs, and the patches of open commit diff tabs.
     pub(crate) fn history_tick(&mut self) {
         self.prune_history_filters();
-        if self.status != client::link::Status::Live {
+        if self.session.status != client::link::Status::Live {
             return;
         }
         if let Some(cwd) = self.git_cwd()
-            && self.git.cache.commit_context(&cwd).is_some()
+            && self.session.git.cache.commit_context(&cwd).is_some()
         {
             self.refresh_head(&cwd);
         }
-        if !self.workspace.ready {
+        if !self.session.workspace.ready {
             return;
         }
-        let tabs: Vec<Tab> = model::workspace::leaves(self.workspace.root())
+        let tabs: Vec<Tab> = model::workspace::leaves(self.session.workspace.root())
             .into_iter()
             .flat_map(|l| l.tabs.iter())
             .filter(|tab| matches!(tab, Tab::GitHistory { .. } | Tab::CommitDiff { .. }))
@@ -237,18 +237,18 @@ impl State {
             .collect();
         for tab in &tabs {
             match tab {
-                Tab::GitHistory { cwd, .. } if !self.history.log.contains_key(cwd) => self.refresh_log(cwd),
-                Tab::GitHistory { cwd, .. } if !self.history.selected.contains_key(cwd) => {
+                Tab::GitHistory { cwd, .. } if !self.session.history.log.contains_key(cwd) => self.refresh_log(cwd),
+                Tab::GitHistory { cwd, .. } if !self.session.history.selected.contains_key(cwd) => {
                     // `GitHistoryView` selects the newest commit once the log loads.
-                    if let Some(Read::Ready(commits)) = self.history.log.get(cwd)
+                    if let Some(Read::Ready(commits)) = self.session.history.log.get(cwd)
                         && let Some(first) = commits.first().map(|c| c.hash.clone())
                     {
                         let cwd = cwd.clone();
                         self.select_commit(&cwd, &first);
                     }
                 }
-                Tab::CommitDiff { id, cwd, commit, path, old_path } if !self.history.diffs.contains_key(id) => {
-                    self.history.diffs.insert(id.clone(), Read::Loading);
+                Tab::CommitDiff { id, cwd, commit, path, old_path } if !self.session.history.diffs.contains_key(id) => {
+                    self.session.history.diffs.insert(id.clone(), Read::Loading);
                     let mut body = json!({ "cwd": cwd, "hash": commit, "path": path });
                     if let Some(old) = old_path.as_ref().filter(|o| !o.is_empty()) {
                         body["oldPath"] = json!(old);
@@ -267,20 +267,20 @@ impl State {
         };
         match tag {
             HistoryFetch::Log { cwd, token } => {
-                if self.history.tokens.get(&format!("log:{cwd}")) != Some(&token) {
+                if self.session.history.tokens.get(&format!("log:{cwd}")) != Some(&token) {
                     return;
                 }
-                self.history.log_pending.remove(&cwd);
+                self.session.history.log_pending.remove(&cwd);
                 match result.map(serde_json::from_value::<Vec<Commit>>) {
                     Ok(Ok(commits)) => {
-                        self.history.log.insert(cwd, Read::Ready(commits));
+                        self.session.history.log.insert(cwd, Read::Ready(commits));
                     }
                     Ok(Err(e)) => self.history_failed(cwd, e.to_string()),
                     Err(e) => self.history_failed(cwd, message(&e)),
                 }
             }
             HistoryFetch::Head { cwd, token } => {
-                if self.history.tokens.get(&format!("head:{cwd}")) != Some(&token) {
+                if self.session.history.tokens.get(&format!("head:{cwd}")) != Some(&token) {
                     return;
                 }
                 let commits = match result.map(serde_json::from_value::<Vec<Commit>>) {
@@ -291,7 +291,7 @@ impl State {
                     }
                 };
                 let count = commits.len();
-                self.history.head.insert(cwd, (commits.into_iter().take(HEAD_RECENT).collect(), count));
+                self.session.history.head.insert(cwd, (commits.into_iter().take(HEAD_RECENT).collect(), count));
             }
             HistoryFetch::Detail { cwd, hash } => {
                 let read = match result.map(serde_json::from_value::<CommitDetail>) {
@@ -302,14 +302,14 @@ impl State {
                         Read::Failed(message(&e))
                     }
                 };
-                self.history.details.insert((cwd, hash), read);
+                self.session.history.details.insert((cwd, hash), read);
             }
             HistoryFetch::FileDiff { tab } => {
                 let read = match result {
                     Ok(value) => {
                         let patch = value.get("diff").and_then(Value::as_str).unwrap_or_default().to_owned();
                         let too_large = value.get("tooLarge").and_then(Value::as_bool).unwrap_or(false);
-                        self.history.diff_views.insert(tab.clone(), DiffState::new(rune_kit::diff::parse(&patch)));
+                        self.session.history.diff_views.insert(tab.clone(), DiffState::new(rune_kit::diff::parse(&patch)));
                         Read::Ready((patch, too_large))
                     }
                     Err(e) => {
@@ -317,7 +317,7 @@ impl State {
                         Read::Failed(message(&e))
                     }
                 };
-                self.history.diffs.insert(tab, read);
+                self.session.history.diffs.insert(tab, read);
             }
         }
     }
@@ -325,24 +325,24 @@ impl State {
     fn history_failed(&mut self, cwd: String, message: String) {
         log::warn!("[git-history] log failed for {cwd}: {message}");
         self.toast_error(&format!("Failed to load git history: Error: {message}"), "");
-        self.history.log.insert(cwd, Read::Failed(message));
+        self.session.history.log.insert(cwd, Read::Failed(message));
     }
 
     /// The working copy's History filters (none set when it has no entry).
     pub fn history_filters(&self, cwd: &str) -> &Filters {
         static NONE: std::sync::OnceLock<Filters> = std::sync::OnceLock::new();
-        self.history.filters.get(cwd).unwrap_or_else(|| NONE.get_or_init(Filters::default))
+        self.session.history.filters.get(cwd).unwrap_or_else(|| NONE.get_or_init(Filters::default))
     }
 
     /// Drops a working copy's History filters once its last History tab closes. React keeps the
     /// filter, the author pick and the details toggle in `GitHistoryView`, so a remount starts
     /// with the pane open; `detail_hidden` must not outlive the tab that set it.
     fn prune_history_filters(&mut self) {
-        if !self.workspace.ready {
-            self.history.filters.clear();
+        if !self.session.workspace.ready {
+            self.session.history.filters.clear();
             return;
         }
-        let open: HashSet<&str> = model::workspace::leaves(self.workspace.root())
+        let open: HashSet<&str> = model::workspace::leaves(self.session.workspace.root())
             .into_iter()
             .flat_map(|l| l.tabs.iter())
             .filter_map(|tab| match tab {
@@ -350,16 +350,16 @@ impl State {
                 _ => None,
             })
             .collect();
-        let before = self.history.filters.len();
-        self.history.filters.retain(|cwd, _| open.contains(cwd.as_str()));
-        if self.history.filters.len() != before {
+        let before = self.session.history.filters.len();
+        self.session.history.filters.retain(|cwd, _| open.contains(cwd.as_str()));
+        if self.session.history.filters.len() != before {
             log::debug!("[git-history] dropped the filters of closed History tabs");
         }
     }
 
     /// `GitHistoryView`'s filter: the commits that match the query and the author.
     pub fn visible_commits<'a>(&'a self, cwd: &str) -> Vec<&'a Commit> {
-        let Some(Read::Ready(commits)) = self.history.log.get(cwd) else {
+        let Some(Read::Ready(commits)) = self.session.history.log.get(cwd) else {
             return Vec::new();
         };
         let filters = self.history_filters(cwd);

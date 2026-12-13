@@ -18,7 +18,7 @@ impl State {
     pub(crate) fn open_lightbox(&mut self, images: Vec<ChatImage>, at: usize) {
         let Some(viewer) = Lightbox::open(images, at) else { return };
         log::info!("[chat] open the image viewer ({} image(s))", viewer.images.len());
-        self.chat.lightbox = Some(viewer);
+        self.session.chat.lightbox = Some(viewer);
         self.overlays.open(LIGHTBOX);
     }
 
@@ -30,20 +30,20 @@ impl State {
 
     /// The viewer's overlay is gone (closed, popped by Back or the stack).
     pub(crate) fn lightbox_closed(&mut self) {
-        self.chat.lightbox = None;
+        self.session.chat.lightbox = None;
     }
 
     pub(crate) fn lightbox_step(&mut self, delta: isize) {
-        if let Some(viewer) = &mut self.chat.lightbox {
+        if let Some(viewer) = &mut self.session.chat.lightbox {
             viewer.step(delta);
         }
     }
 
     /// Saves the image the viewer shows (`saveChatImage`).
     pub(crate) fn download_chat_image(&mut self, tx: &mut rune::Tx) {
-        let Some(image) = self.chat.lightbox.as_ref().map(|v| v.current().clone()) else { return };
+        let Some(image) = self.session.chat.lightbox.as_ref().map(|v| v.current().clone()) else { return };
         let name = media_file_name(&image);
-        let fetched = self.chat.images.as_ref().and_then(|store| store.bytes_for(image.source.key()));
+        let fetched = self.session.chat.images.as_ref().and_then(|store| store.bytes_for(image.source.key()));
         if let (ImageSource::Web(url), None) = (&image.source, &fetched) {
             // No bytes to save (the browser loaded it on web): open it, as React does when
             // it cannot fetch the image.
@@ -71,8 +71,8 @@ impl State {
 
     /// Starts the reads and fetches the chat's pictures asked for since the last poll.
     pub(crate) fn pump_chat_images(&mut self) {
-        let (files, web) = self.chat.clips.pump();
-        match &mut self.host {
+        let (files, web) = self.session.chat.clips.pump();
+        match &mut self.session.host {
             Some(host) => {
                 for path in files {
                     host.fetch_bytes(path);
@@ -87,16 +87,16 @@ impl State {
             // No host can read the file. Same as a picture: the slot must not stay on Loading.
             None => {
                 for key in files.into_iter().chain(web) {
-                    let _ = self.chat.clips.deliver(&key, &Err(("READ_ERROR".into(), String::new())));
+                    let _ = self.session.chat.clips.deliver(&key, &Err(("READ_ERROR".into(), String::new())));
                 }
             }
         }
-        let Some(store) = self.chat.images.clone() else { return };
+        let Some(store) = self.session.chat.images.clone() else { return };
         let wanted = store.take_wanted();
         if wanted.files.is_empty() && wanted.web.is_empty() {
             return;
         }
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => {
                 log::info!("[chat] reading {} chat image file(s), fetching {} web image(s)", wanted.files.len(), wanted.web.len());
                 for path in wanted.files {
@@ -116,10 +116,10 @@ impl State {
 
     /// Hands a raw read or fetch to the chat's pictures; true when it was theirs.
     pub(crate) fn chat_image_read(&mut self, key: &str, result: &Result<Vec<u8>, (String, String)>) -> bool {
-        if self.chat.clips.deliver(key, result) {
+        if self.session.chat.clips.deliver(key, result) {
             return true;
         }
-        let Some(store) = &self.chat.images else { return false };
+        let Some(store) = &self.session.chat.images else { return false };
         if let Err((code, _)) = result
             && store.is_reading(key)
         {
@@ -189,8 +189,8 @@ pub(crate) fn opener() -> ui::chat::attachments::OnImageOpen<State> {
 
 /// The viewer, when it is open.
 pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let Some(viewer) = s.chat.lightbox.as_ref().filter(|_| s.overlays.is_open(LIGHTBOX)) else { return };
-    let picture = s.chat.images.as_ref().and_then(|store| store.get(viewer.current().source.key()));
+    let Some(viewer) = s.session.chat.lightbox.as_ref().filter(|_| s.overlays.is_open(LIGHTBOX)) else { return };
+    let picture = s.session.chat.images.as_ref().and_then(|store| store.get(viewer.current().source.key()));
     let actions = lightbox::Actions::<State> {
         close: Rc::new(State::close_lightbox),
         step: Rc::new(State::lightbox_step),

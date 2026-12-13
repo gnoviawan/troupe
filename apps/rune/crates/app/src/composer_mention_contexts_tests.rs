@@ -8,7 +8,7 @@ use crate::composer::Host;
 use crate::tests::loaded;
 
 fn prompts(s: &crate::State) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -19,7 +19,7 @@ fn prompts(s: &crate::State) -> Vec<Value> {
 }
 
 fn tail_reads(s: &crate::State) -> Vec<(u64, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -74,14 +74,14 @@ fn a_cold_mentioned_chat_is_read_then_its_transcript_rides_the_send() {
     assert!(text.contains("<termul-conversation id=\"chat-2\" title=\"Build fix\">"), "{text}");
     assert!(text.contains("User: Fix the build\nAgent: Fixed it."), "{text}");
     assert_eq!(s.draft(&host).map(|d| d.edit.text.as_str()), Some(""), "the draft clears");
-    assert!(s.composer.mention_reads.is_empty());
+    assert!(s.session.composer.mention_reads.is_empty());
 }
 
 #[test]
 fn a_loaded_mentioned_chat_sends_at_once_from_the_store() {
     let (mut s, host) = mentioning();
     let records = model::acp::mention_transcript::payload_records(&payload()).expect("records");
-    s.chat.acp.messages.insert("chat-2".into(), records.0);
+    s.session.chat.acp.messages.insert("chat-2".into(), records.0);
     s.composer_send(&host);
     assert!(tail_reads(&s).is_empty());
     let sent = prompts(&s);
@@ -142,7 +142,7 @@ fn quick_launcher_waiting() -> (rune::Runtime<crate::State>, Host, u64) {
     let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
     let s = &mut rt.state;
     // The saved agent was read; no agent configs, so a resumed launch stops at "No agent to start".
-    s.composer.picked_read = true;
+    s.session.composer.picked_read = true;
     let host = Host::Launcher(crate::new_chat::QUICK.into());
     let draft = s.draft_mut(&host);
     draft.edit.insert("see @");
@@ -158,7 +158,7 @@ fn a_shown_launcher_takes_the_read_back_to_its_send() {
     let (mut rt, host, call) = quick_launcher_waiting();
     let s = &mut rt.state;
     s.apply(Output::Reply { call, result: Ok(Some(payload())) });
-    assert!(!s.composer.mention_reads.contains_key(&host), "the contexts were taken");
+    assert!(!s.session.composer.mention_reads.contains_key(&host), "the contexts were taken");
     assert!(toast_titles(s).iter().any(|t| t == "No agent to start"), "the shown launcher's Send resumed");
 }
 
@@ -172,8 +172,8 @@ fn dismissing_the_launcher_drops_its_waiting_send() {
     rt.frame(0.1);
     let s = &mut rt.state;
     s.apply(Output::Reply { call, result: Ok(Some(payload())) });
-    assert!(!s.composer.mention_reads.contains_key(&host), "a late reply resumes nothing");
-    assert!(s.composer.launching.is_none());
+    assert!(!s.session.composer.mention_reads.contains_key(&host), "a late reply resumes nothing");
+    assert!(s.session.composer.launching.is_none());
     assert!(!toast_titles(s).iter().any(|t| t == "No agent to start"), "no launch was attempted");
     assert!(s.draft(&host).is_some_and(|d| !d.edit.text.is_empty()), "the draft is kept");
 }
@@ -204,7 +204,7 @@ fn a_second_send_with_new_attachments_supersedes_the_first_and_sends_them() {
 fn the_context_names_the_agent_of_a_chat_never_opened_here() {
     let (mut s, host) = mentioning();
     s.chats_listed(Ok(Some(json!([{ "sessionId": "chat-2", "projectId": "p-a", "title": "Build fix", "stableAgentNamespace": "config:scenario", "lastActivityAt": 1.0 }]))));
-    s.chat.acp.agent_configs = vec![json!({ "id": "scenario", "name": "Chat Scenario Agent", "command": "x" }).as_object().cloned().expect("a config")];
+    s.session.chat.acp.agent_configs = vec![json!({ "id": "scenario", "name": "Chat Scenario Agent", "command": "x" }).as_object().cloned().expect("a config")];
     s.composer_send(&host);
     let call = tail_reads(&s)[0].0;
     s.apply(Output::Reply { call, result: Ok(Some(payload())) });

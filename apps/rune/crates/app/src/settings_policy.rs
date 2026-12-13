@@ -205,7 +205,7 @@ impl State {
         let epoch = if which == Which::Project { self.policies.epoch } else { 0 };
         #[cfg(test)]
         self.policies.sent.push((http.path.clone(), http.body.clone()));
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.request(http, Fetch::Policy(PolicyFetch { kind, which, project, read, epoch }));
         }
     }

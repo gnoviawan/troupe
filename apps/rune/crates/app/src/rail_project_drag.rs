@@ -374,7 +374,7 @@ fn inside_rail(geometry: &DragGeometry, point: [f32; 2]) -> bool {
 /// stale half of that stream before it reads it.
 fn prune_group_rects(s: &mut State) {
     let drawn = s.layout.record.rail_expanded;
-    let live: Vec<String> = s.projects.store.groups.iter().map(|g| g.id.clone()).collect();
+    let live: Vec<String> = s.session.projects.store.groups.iter().map(|g| g.id.clone()).collect();
     s.rail
         .project_drag_geometry
         .groups
@@ -386,7 +386,7 @@ fn prune_group_rects(s: &mut State) {
 /// rows with no on-screen counterpart.
 fn prune_project_rects(s: &mut State) {
     let collapsed = !s.layout.record.rail_expanded;
-    let drawn: BTreeSet<String> = visible_projects(&s.projects.store.projects, &s.projects.store.groups, collapsed)
+    let drawn: BTreeSet<String> = visible_projects(&s.session.projects.store.projects, &s.session.projects.store.groups, collapsed)
         .into_iter()
         .map(|project| project.id)
         .collect();
@@ -461,8 +461,8 @@ pub(crate) fn update_target(s: &mut State) {
     let point = drag.point;
     let collapsed = drag.collapsed;
     let subject = drag.subject.clone();
-    let projects = &s.projects.store.projects;
-    let groups = &s.projects.store.groups;
+    let projects = &s.session.projects.store.projects;
+    let groups = &s.session.projects.store.groups;
     let geometry = s.rail.project_drag_geometry.clone();
     let inside = inside_rail(&geometry, point);
     let (target_group, target_index, target_visual) = match &subject {
@@ -532,8 +532,8 @@ fn begin_drag(s: &mut State, subject: Subject, press: [f32; 2]) {
     prune_group_rects(s);
     prune_project_rects(s);
     let collapsed = !s.layout.record.rail_expanded;
-    let projects = &s.projects.store.projects;
-    let groups = &s.projects.store.groups;
+    let projects = &s.session.projects.store.projects;
+    let groups = &s.session.projects.store.groups;
     let (target_group, target_index, target_visual) = match &subject {
         Subject::Project { id, group } => {
             let visual = visible_projects(projects, groups, collapsed);
@@ -579,7 +579,7 @@ impl Start {
         match self {
             Start::Project(id) => Subject::Project {
                 id: id.clone(),
-                group: current_group(&s.projects.store.groups, id),
+                group: current_group(&s.session.projects.store.groups, id),
             },
             Start::Group(id) => Subject::Group { id: id.clone() },
         }
@@ -615,7 +615,7 @@ fn finish_drag(s: &mut State, start: &Start, cancelled: bool, tx: &mut Tx) {
     if cancel {
         log::info!("[rail] {} drag cancelled without persisting", start.kind());
     } else {
-        let commit = plan_commit(drag, &s.projects.store.projects, &s.projects.store.groups);
+        let commit = plan_commit(drag, &s.session.projects.store.projects, &s.session.projects.store.groups);
         cross_list_move = matches!(commit, Commit::Move { .. });
         apply_commit(s, commit);
     }
@@ -717,13 +717,13 @@ fn apply_commit(s: &mut State, commit: Commit) {
 fn subject_present(s: &State, subject: &Subject) -> bool {
     match subject {
         Subject::Project { id, .. } => s
-            .projects
+            .session.projects
             .store
             .projects
             .iter()
             .filter(open)
             .any(|p| &p.id == id),
-        Subject::Group { id } => s.projects.store.groups.iter().any(|g| &g.id == id),
+        Subject::Group { id } => s.session.projects.store.groups.iter().any(|g| &g.id == id),
     }
 }
 
