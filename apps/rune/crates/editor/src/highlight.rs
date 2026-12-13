@@ -147,8 +147,10 @@ pub type LineSpans = Vec<(Range<usize>, Tag)>;
 pub struct Highlights {
     lexer: Highlighter,
     lang: Option<(&'static str, Lang)>,
-    /// Chunk start line to (hash of the lexed text, the chunk's lines).
-    cache: HashMap<usize, (u64, Vec<LineSpans>)>,
+    /// Chunk start line to (hash of the lexed text, the chunk's lines). A chunk lexed with the
+    /// stand-in lexer while the browser still fetches the real ones has no hash, so the next
+    /// call lexes it again.
+    cache: HashMap<usize, (Option<u64>, Vec<LineSpans>)>,
 }
 
 impl Highlights {
@@ -179,12 +181,12 @@ impl Highlights {
             chunk.hash(&mut hasher);
         }
         let hash = hasher.finish();
-        let fresh = self.cache.get(&lines.start).is_none_or(|(h, _)| *h != hash);
+        let fresh = self.cache.get(&lines.start).is_none_or(|(h, _)| *h != Some(hash));
         if fresh {
             let source = source.to_string();
-            let tokens = self.lexer.highlight(lang, &source);
+            let (tokens, provisional) = self.lexer.highlight_checked(lang, &source);
             let spans = split_lines(name, &source, &tokens, lines.start - first, end_line - lines.start);
-            self.cache.insert(lines.start, (hash, spans));
+            self.cache.insert(lines.start, ((!provisional).then_some(hash), spans));
         }
         &self.cache[&lines.start].1
     }
