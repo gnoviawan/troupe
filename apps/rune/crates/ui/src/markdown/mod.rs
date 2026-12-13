@@ -17,6 +17,7 @@ mod gallery;
 mod highlight;
 mod links;
 mod mermaid;
+pub(crate) mod probe;
 mod rendered;
 mod segments;
 mod style;
@@ -256,28 +257,48 @@ pub fn display_source<S>(raw: &str, streaming: bool, hooks: &Hooks<S>) -> String
 /// An agent reply's prose: `raw` is the message text as the store holds it (plan fences and
 /// all); `streaming` while the reply is still arriving. `key` names this reply's root.
 pub fn prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bool, hooks: &Hooks<S>) -> El {
+    prose_in(t, key, raw, streaming, hooks, false)
+}
+
+/// [`prose`] for a transcript reply, inside its cached row with recording hooks
+/// ([`probe::recording`]): while it streams, each settled segment is its own cached subtree, so
+/// a token builds only the growing last one.
+pub(crate) fn reply_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bool, hooks: &Hooks<S>) -> El {
+    prose_in(t, key, raw, streaming, hooks, true)
+}
+
+fn prose_in<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bool, hooks: &Hooks<S>, settle: bool) -> El {
     let src = display_source(raw, streaming, hooks);
     let parts = segments(&src);
     let last = parts.len().saturating_sub(1);
     let defs = segments::shared_definitions(&src, &parts);
     let mut prev: Option<Segment> = None;
-    let blocks = parts.into_iter().enumerate().map(|(n, part)| {
+    let mut blocks = Vec::with_capacity(parts.len());
+    for (n, part) in parts.into_iter().enumerate() {
         // Only the last segment is still being written. Every segment draws its words on this
         // frame: a fade would hold the tail invisible (`stream_reveal`).
         let live = Live { parse: streaming && n == last, fade: streaming };
         let top = segments::seam_margin(prev.as_ref(), &part);
-        // The other runs' definitions draw nothing; Copy and the full view keep the run's own text.
-        let linked = |src: &str| format!("{}{src}", defs[n]);
-        let block = match &part {
-            Segment::Prose(src) => prose_run(t, &format!("{key}-seg{n}"), linked(src), live, streaming, hooks),
-            Segment::Table(src) => table::framed(t, src, &linked(src), live, hooks, &format!("{key}-table-{n}")),
-            // A fence is its own card. Its text is not a prose run, so it is not parsed as one.
-            Segment::Code(src) => prose_run(t, &format!("{key}-seg{n}"), src.clone(), Live { fade: false, ..live }, streaming, hooks),
+        let build = || {
+            // The other runs' definitions draw nothing; Copy and the full view keep the run's own text.
+            let linked = |src: &str| format!("{}{src}", defs[n]);
+            let block = match &part {
+                Segment::Prose(src) => prose_run(t, &format!("{key}-seg{n}"), linked(src), live, streaming, hooks),
+                Segment::Table(src) => table::framed(t, src, &linked(src), live, hooks, &format!("{key}-table-{n}")),
+                // A fence is its own card. Its text is not a prose run, so it is not parsed as one.
+                Segment::Code(src) => prose_run(t, &format!("{key}-seg{n}"), src.clone(), Live { fade: false, ..live }, streaming, hooks),
+            };
+            let block = block.key(format!("seg{n}"));
+            if top > 0.0 { block.mt(top) } else { block }
         };
+        blocks.push(if settle && streaming && n < last {
+            let inputs = (&part, &defs[n], top.to_bits(), live, probe::tokens_id(t));
+            probe::cached(format!("seg{n}"), format!("{key}-seg{n}"), inputs, hooks, build)
+        } else {
+            build()
+        });
         prev = Some(part);
-        let block = block.key(format!("seg{n}"));
-        if top > 0.0 { block.mt(top) } else { block }
-    });
+    }
     col().key(key.to_owned()).w_full().min_w(0.0).children(blocks)
 }
 
@@ -303,7 +324,7 @@ pub fn thought_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, strea
 }
 
 /// How one segment of a reply is still arriving.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Live {
     /// The segment's source is still growing: parse its unfinished tail (`parseIncompleteMarkdown`).
     pub parse: bool,

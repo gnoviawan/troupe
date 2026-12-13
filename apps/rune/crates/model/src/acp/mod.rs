@@ -93,6 +93,9 @@ mod restore;
 #[cfg(test)]
 mod restore_tests;
 mod reuse_key;
+pub mod revised;
+#[cfg(test)]
+mod revised_tests;
 pub mod roster;
 pub mod session;
 #[cfg(test)]
@@ -161,8 +164,10 @@ use types::{ChatMessage, LogPoint, Object, PlanEntry, Session, Usage};
 #[serde(rename_all = "camelCase")]
 pub struct State {
     pub sessions: BTreeMap<String, Session>,
-    pub messages: BTreeMap<String, Vec<ChatMessage>>,
-    pub tool_calls: BTreeMap<String, Vec<Object>>,
+    /// Every mutable borrow moves its revision ([`revised::Revised`]): the transcript view keeps
+    /// its rows until one of these three moves.
+    pub messages: revised::Revised<BTreeMap<String, Vec<ChatMessage>>>,
+    pub tool_calls: revised::Revised<BTreeMap<String, Vec<Object>>>,
     pub plans: BTreeMap<String, Vec<PlanEntry>>,
     pub commands: BTreeMap<String, Vec<Value>>,
     pub commands_seq: BTreeMap<String, LogPoint>,
@@ -201,7 +206,7 @@ pub struct State {
     /// Warm-slot key to the prepared session it holds.
     pub prepared_sessions: BTreeMap<String, String>,
     /// Per session, the durable in-chat agent switch markers.
-    pub agent_switches: BTreeMap<String, Vec<Value>>,
+    pub agent_switches: revised::Revised<BTreeMap<String, Vec<Value>>>,
     /// Registered agent processes: capabilities, auth methods, host auth.
     pub agents: BTreeMap<String, Value>,
     /// Per agent, the sign-in the user is asked for (a browser page or an
