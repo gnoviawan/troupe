@@ -45,32 +45,32 @@ fn a_history_tab_reads_the_log_and_a_commit_opens_its_file_diff() {
     for call in 4..=10 {
         s.apply(read_reply(call, Value::Null));
     }
-    s.workspace.step(model::workspace::Event::AddGitHistoryTab("/w/alpha".into(), None));
+    s.session.workspace.step(model::workspace::Event::AddGitHistoryTab("/w/alpha".into(), None));
     s.history_tick();
-    let (path, tag) = s.history.unsent.pop().expect("a log read");
+    let (path, tag) = s.session.history.unsent.pop().expect("a log read");
     assert_eq!(path, "/git/log");
     let log = json!([commit("aaaaaaa1", "Ada", "link the guide"), commit("bbbbbbb2", "Bo", "add utils")]);
     s.history_replied(tag, Ok(log));
     assert_eq!(s.visible_commits("/w/alpha").len(), 2);
-    s.history.filters.entry("/w/alpha".into()).or_default().author = Some("Bo".into());
+    s.session.history.filters.entry("/w/alpha".into()).or_default().author = Some("Bo".into());
     assert_eq!(s.visible_commits("/w/beta").len(), 0, "another working copy keeps its own filters");
     assert!(s.history_filters("/w/beta").author.is_none());
     assert_eq!(s.visible_commits("/w/alpha").iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["add utils"]);
     s.select_commit("/w/alpha", "bbbbbbb2");
-    let (path, tag) = s.history.unsent.pop().expect("a detail read");
+    let (path, tag) = s.session.history.unsent.pop().expect("a detail read");
     assert_eq!(path, "/git/commit-detail");
     s.history_replied(tag, Ok(json!({ "hash": "bbbbbbb2", "authorEmail": "bo@x", "message": "add utils", "parents": [], "files": [{ "path": "src/utils.ts", "oldPath": null, "status": "added", "added": 3, "removed": 0 }], "filesTruncated": false })));
-    let file = match s.history.details.get(&("/w/alpha".to_owned(), "bbbbbbb2".to_owned())) {
+    let file = match s.session.history.details.get(&("/w/alpha".to_owned(), "bbbbbbb2".to_owned())) {
         Some(Read::Ready(d)) => d.files[0].clone(),
         other => panic!("{other:?}"),
     };
     s.open_commit_file("/w/alpha", "bbbbbbb2", &file);
     s.history_tick();
-    let (path, tag) = s.history.unsent.pop().expect("a file diff read");
+    let (path, tag) = s.session.history.unsent.pop().expect("a file diff read");
     assert_eq!(path, "/git/commit-file-diff");
     let HistoryFetch::FileDiff { tab } = tag.clone() else { panic!() };
     s.history_replied(tag, Ok(json!({ "diff": "diff --git a/src/utils.ts b/src/utils.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/utils.ts\n@@ -0,0 +1 @@\n+export {}\n", "tooLarge": false })));
-    assert_eq!(s.history.diff_views[&tab].files()[0].additions(), 1);
+    assert_eq!(s.session.history.diff_views[&tab].files()[0].additions(), 1);
 }
 
 #[test]
@@ -78,8 +78,8 @@ fn a_stale_log_reply_is_ignored() {
     let mut s = connected();
     s.refresh_log("/r");
     s.refresh_log("/r");
-    let (_, second) = s.history.unsent.pop().unwrap();
-    let (_, first) = s.history.unsent.pop().unwrap();
+    let (_, second) = s.session.history.unsent.pop().unwrap();
+    let (_, first) = s.session.history.unsent.pop().unwrap();
     s.history_replied(second, Ok(json!([commit("ccccccc3", "A", "new")])));
     s.history_replied(first, Ok(json!([])));
     assert_eq!(s.visible_commits("/r").len(), 1);
@@ -104,7 +104,7 @@ fn subjects(s: &crate::State) -> Vec<&str> {
 #[test]
 fn the_history_filter_matches_refs_and_any_part_of_a_hash() {
     let mut s = connected();
-    s.history.log.insert(
+    s.session.history.log.insert(
         "/r".into(),
         Read::Ready(vec![
             stored("aaaa1111bbbb2222cccccccccccccccccccccccc", "aaaa111", &["HEAD -> refs/heads/feature/login"], "Ada", "unrelated"),
@@ -112,7 +112,7 @@ fn the_history_filter_matches_refs_and_any_part_of_a_hash() {
         ]),
     );
     let set = |s: &mut crate::State, q: &str| {
-        s.history.filters.entry("/r".into()).or_default().query = rune::TextEdit::new(q);
+        s.session.history.filters.entry("/r".into()).or_default().query = rune::TextEdit::new(q);
     };
     set(&mut s, "login");
     assert_eq!(subjects(&s), ["unrelated"], "a ref name matches");
@@ -137,8 +137,8 @@ fn an_empty_log_and_a_failed_log_use_reacts_empty_copy() {
         rt.state.apply(read_reply(call, Value::Null));
     }
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::AddGitHistoryTab("/w/alpha".into(), None));
-        s.history.log.insert("/w/alpha".into(), Read::Ready(Vec::new()));
+        s.session.workspace.step(model::workspace::Event::AddGitHistoryTab("/w/alpha".into(), None));
+        s.session.history.log.insert("/w/alpha".into(), Read::Ready(Vec::new()));
         true
     });
     rt.frame(0.016);
@@ -147,7 +147,7 @@ fn an_empty_log_and_a_failed_log_use_reacts_empty_copy() {
     assert!(shown.iter().any(|l| l == "No commit history"));
     assert!(shown.iter().any(|l| l.contains("Make your first commit")), "{shown:?}");
     rt.update_if(|s, _| {
-        s.history.log.insert("/w/alpha".into(), Read::Failed("not a git repository".into()));
+        s.session.history.log.insert("/w/alpha".into(), Read::Failed("not a git repository".into()));
         true
     });
     rt.frame(0.016);
@@ -178,13 +178,13 @@ fn closing_the_last_history_tab_drops_its_filters() {
     for call in 4..=10 {
         s.apply(read_reply(call, Value::Null));
     }
-    s.workspace.step(model::workspace::Event::AddGitHistoryTab("/w/alpha".into(), None));
+    s.session.workspace.step(model::workspace::Event::AddGitHistoryTab("/w/alpha".into(), None));
     s.history_tick();
-    s.history.filters.entry("/w/alpha".into()).or_default().detail_hidden = true;
+    s.session.history.filters.entry("/w/alpha".into()).or_default().detail_hidden = true;
     s.history_tick();
-    assert!(s.history.filters.contains_key("/w/alpha"), "the open tab keeps its details closed");
+    assert!(s.session.history.filters.contains_key("/w/alpha"), "the open tab keeps its details closed");
 
-    let root = s.workspace.root().clone();
+    let root = s.session.workspace.root().clone();
     let leaf = model::workspace::leaves(&root)
         .into_iter()
         .find(|l| l.tabs.iter().any(|t| matches!(t, model::workspace::Tab::GitHistory { cwd, .. } if cwd == "/w/alpha")))
@@ -197,7 +197,7 @@ fn closing_the_last_history_tab_drops_its_filters() {
             _ => None,
         })
         .expect("the history tab");
-    s.workspace.step(model::workspace::Event::CloseTab(leaf.id.clone(), tab));
+    s.session.workspace.step(model::workspace::Event::CloseTab(leaf.id.clone(), tab));
     s.history_tick();
-    assert!(!s.history.filters.contains_key("/w/alpha"), "detail_hidden does not outlive its tab");
+    assert!(!s.session.history.filters.contains_key("/w/alpha"), "detail_hidden does not outlive its tab");
 }

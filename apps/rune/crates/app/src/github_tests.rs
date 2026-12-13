@@ -66,8 +66,8 @@ fn host(path: &str) -> Value {
 /// Answers every call in flight with `host`, until none is left. Returns the paths and bodies.
 fn answer_all(s: &mut State) -> Vec<(String, Value)> {
     let mut sent = Vec::new();
-    while !s.github.unsent.is_empty() {
-        for (task, request) in std::mem::take(&mut s.github.unsent) {
+    while !s.session.github.unsent.is_empty() {
+        for (task, request) in std::mem::take(&mut s.session.github.unsent) {
             let reply = host(&request.path);
             sent.push((request.path.clone(), request.body.clone().unwrap_or_default()));
             s.github_replied(task, Ok(reply));
@@ -93,10 +93,10 @@ fn the_open_panel_reads_the_context_then_the_list() {
     let sent = answer_all(&mut s);
     assert_eq!(paths(&sent), ["/github/items"]);
     assert_eq!(sent[0].1["filter"]["state"], "open");
-    assert_eq!(s.github.cache.list("/w/alpha").data.map(|l| l.items.len()), Some(2));
+    assert_eq!(s.session.github.cache.list("/w/alpha").data.map(|l| l.items.len()), Some(2));
     s.now = 60.0;
     s.github_tick();
-    assert!(s.github.unsent.is_empty(), "the list polls every two minutes, not sooner");
+    assert!(s.session.github.unsent.is_empty(), "the list polls every two minutes, not sooner");
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn opening_a_row_adds_its_tab_and_the_tab_reads_the_item_checks_and_meta() {
     answer_all(&mut s);
     s.github_tick();
     answer_all(&mut s);
-    let row = s.github.cache.list("/w/alpha").data.unwrap().items[0].clone();
+    let row = s.session.github.cache.list("/w/alpha").data.unwrap().items[0].clone();
     s.github_open_item("/w/alpha", &row);
     assert_eq!(s.github_visible_item(), Some(pr()));
     s.github_tick();
@@ -132,9 +132,9 @@ fn merging_asks_first_and_only_the_confirm_posts_the_merge() {
     s.github_step(model::github::Event::LoadItem(pr(), None));
     answer_all(&mut s);
     s.overlays.open(MERGE_CONFIRM);
-    assert!(s.github.unsent.is_empty(), "opening the confirm posts nothing");
+    assert!(s.session.github.unsent.is_empty(), "opening the confirm posts nothing");
     s.close(MERGE_CONFIRM);
-    assert!(s.github.unsent.is_empty(), "cancel posts nothing");
+    assert!(s.session.github.unsent.is_empty(), "cancel posts nothing");
     s.github_merge(&pr(), MergeAction::Merge { method: MergeMethod::Squash });
     assert!(s.github_item_ui(&pr()).acting);
     let sent = answer_all(&mut s);
@@ -149,7 +149,7 @@ fn a_comment_clears_only_once_github_accepts_it() {
     s.github_item_ui(&pr()).comment.body = rune::TextEdit::new("hi");
     s.github_post_comment(&pr(), None);
     assert!(s.github_item_ui(&pr()).comment.posting);
-    let (task, _) = s.github.unsent.remove(0);
+    let (task, _) = s.session.github.unsent.remove(0);
     s.github_replied(task, Err(client::http::HttpError::Refused { code: "GH_FAILED".into(), message: "nope".into(), status: 502 }));
     let draft = &s.github_item_ui(&pr()).comment;
     assert_eq!((draft.body.text.as_str(), draft.error.as_deref(), draft.posting), ("hi", Some("nope"), false));
@@ -162,14 +162,14 @@ fn a_comment_clears_only_once_github_accepts_it() {
 fn a_picker_applies_only_the_difference_from_what_it_opened_with() {
     let mut s = on_alpha();
     s.github_open_picker(PickerFor::Assignees(pr()), vec!["bob".into()]);
-    s.github.unsent.clear();
+    s.session.github.unsent.clear();
     s.github_toggle_pick("bob");
     s.github_toggle_pick("ann");
     s.github_apply_picker();
     let sent = answer_all(&mut s);
     assert_eq!(sent[0].1["addAssignees"], json!(["ann"]));
     assert_eq!(sent[0].1["removeAssignees"], json!(["bob"]));
-    assert!(s.github.picker.is_none(), "Done closes the picker once GitHub accepts it");
+    assert!(s.session.github.picker.is_none(), "Done closes the picker once GitHub accepts it");
 }
 
 #[test]
@@ -234,13 +234,13 @@ fn closing_an_item_tab_closes_the_overlay_it_left_open() {
     answer_all(&mut s);
     s.github_tick();
     answer_all(&mut s);
-    let row = s.github.cache.list("/w/alpha").data.unwrap().items[0].clone();
+    let row = s.session.github.cache.list("/w/alpha").data.unwrap().items[0].clone();
     for overlay in [ITEM_MENU, STATE_BUTTON_MENU, MERGE_METHOD, MERGE_CONFIRM] {
         s.github_open_item("/w/alpha", &row);
         s.github_open_for(overlay, &pr());
         assert!(s.overlays.is_open(overlay));
         assert!(!s.github_reap_owner(), "{overlay} stays while its tab is open");
-        let (pane, tab) = model::workspace::leaves(s.workspace.root())
+        let (pane, tab) = model::workspace::leaves(s.session.workspace.root())
             .into_iter()
             .find_map(|leaf| {
                 leaf.tabs
@@ -249,7 +249,7 @@ fn closing_an_item_tab_closes_the_overlay_it_left_open() {
                     .map(|t| (leaf.id.clone(), t.id().to_owned()))
             })
             .expect("the item tab is open");
-        s.workspace.step(model::workspace::Event::CloseTab(pane, tab));
+        s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab));
         assert!(s.github_reap_owner(), "the overlay's tab is gone");
         assert!(!s.overlays.is_open(overlay), "{overlay} closes with its tab");
         assert!(!s.github_is_open_for(overlay, &pr()), "a reopened tab must not draw {overlay}");
@@ -260,15 +260,15 @@ fn closing_an_item_tab_closes_the_overlay_it_left_open() {
 fn a_created_label_joins_only_the_picker_it_was_created_in() {
     let mut s = on_alpha();
     s.github_open_picker(PickerFor::Labels(issue(1)), Vec::new());
-    s.github.picker.as_mut().unwrap().create = Some((rune::TextEdit::new("foo"), "b60205", rune::TextEdit::default()));
-    s.github.unsent.clear();
+    s.session.github.picker.as_mut().unwrap().create = Some((rune::TextEdit::new("foo"), "b60205", rune::TextEdit::default()));
+    s.session.github.unsent.clear();
     s.github_create_label();
-    let (task, _) = s.github.unsent.remove(0);
+    let (task, _) = s.session.github.unsent.remove(0);
     s.github_close_picker();
     s.github_open_picker(PickerFor::Labels(issue(2)), vec!["bug".into()]);
-    s.github.unsent.clear();
+    s.session.github.unsent.clear();
     s.github_replied(task, Ok(json!({ "label": { "name": "foo", "color": "b60205", "description": null } })));
-    let picker = s.github.picker.as_ref().unwrap();
+    let picker = s.session.github.picker.as_ref().unwrap();
     assert_eq!(picker.selected, ["bug"]);
     assert_eq!(picker.of, PickerFor::Labels(issue(2)));
 }
@@ -278,15 +278,15 @@ fn an_older_pickers_refused_edit_leaves_the_open_picker_alone() {
     let mut s = on_alpha();
     s.github_open_picker(PickerFor::Assignees(issue(1)), Vec::new());
     s.github_toggle_pick("ann");
-    s.github.unsent.clear();
+    s.session.github.unsent.clear();
     s.github_apply_picker();
-    let (task, _) = s.github.unsent.remove(0);
+    let (task, _) = s.session.github.unsent.remove(0);
     s.github_close_picker();
     s.github_open_picker(PickerFor::Assignees(issue(2)), Vec::new());
-    s.github.picker.as_mut().unwrap().applying = true;
-    s.github.unsent.clear();
+    s.session.github.picker.as_mut().unwrap().applying = true;
+    s.session.github.unsent.clear();
     s.github_replied(task, Err(client::http::HttpError::Refused { code: "GH_FAILED".into(), message: "no".into(), status: 502 }));
-    assert!(s.github.picker.as_ref().unwrap().applying, "the newer picker's own apply is still out");
+    assert!(s.session.github.picker.as_ref().unwrap().applying, "the newer picker's own apply is still out");
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn a_posted_comment_clears_only_the_text_that_was_sent() {
     s.github_item_ui(&pr()).comment.body = rune::TextEdit::new("first");
     s.github_post_comment(&pr(), None);
     s.github_item_ui(&pr()).comment.body = rune::TextEdit::new("first and more");
-    let (task, _) = s.github.unsent.remove(0);
+    let (task, _) = s.session.github.unsent.remove(0);
     s.github_replied(task, Ok(host("/github/comment")));
     let draft = &s.github_item_ui(&pr()).comment;
     assert_eq!((draft.body.text.as_str(), draft.posting), ("first and more", false));
@@ -304,7 +304,7 @@ fn a_posted_comment_clears_only_the_text_that_was_sent() {
 #[test]
 fn picker_fields_survive_a_picker_closed_under_them() {
     let mut s = on_alpha();
-    assert!(s.github.picker.is_none());
+    assert!(s.session.github.picker.is_none());
     *crate::github_view::picker_query(&mut s) = rune::TextEdit::new("x");
     crate::github_view::create_name(&mut s);
     crate::github_view::create_description(&mut s);
@@ -328,7 +328,7 @@ fn the_pr_header_copies_the_head_branch_name() {
     answer_all(&mut s);
     s.github_tick();
     answer_all(&mut s);
-    let row = s.github.cache.list("/w/alpha").data.unwrap().items[0].clone();
+    let row = s.session.github.cache.list("/w/alpha").data.unwrap().items[0].clone();
     s.github_open_item("/w/alpha", &row);
     s.github_tick();
     answer_all(&mut s);
@@ -350,7 +350,7 @@ fn the_pr_header_copies_the_head_branch_name() {
 fn retry_asks_the_host_again_after_the_remote_becomes_github() {
     let mut s = on_alpha();
     s.github_tick();
-    let (task, request) = s.github.unsent.remove(0);
+    let (task, request) = s.session.github.unsent.remove(0);
     assert_eq!(request.path, "/github/context");
     // No GitHub remote yet: the panel's status view.
     s.github_replied(
@@ -360,13 +360,13 @@ fn retry_asks_the_host_again_after_the_remote_becomes_github() {
             "repo": { "kind": "not_github" },
         })),
     );
-    assert!(s.github.unsent.is_empty());
+    assert!(s.session.github.unsent.is_empty());
     // The origin is a github.com remote now: Retry must read the context again rather than
     // keep the cached "not a GitHub repository".
     s.github_retry_context();
-    let (task, request) = s.github.unsent.remove(0);
+    let (task, request) = s.session.github.unsent.remove(0);
     assert_eq!(request.path, "/github/context", "Retry sends a fresh context read");
     s.github_replied(task, Ok(host("/github/context")));
-    let context = s.github.cache.context("/w/alpha").data.expect("the context");
+    let context = s.session.github.cache.context("/w/alpha").data.expect("the context");
     assert_ne!(blocker(&context), Some(Blocker::NotGithub), "the remote resolves after Retry");
 }

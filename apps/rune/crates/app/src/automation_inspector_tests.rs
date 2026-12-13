@@ -23,7 +23,7 @@ fn inspecting(card: &str) -> Runtime<State> {
 
 fn spec_of(rt: &Runtime<State>, id: &str) -> NodeSpec {
     rt.state
-        .automations
+        .session.automations
         .editor
         .as_ref()
         .and_then(|e| e.draft.doc.graph.node(id))
@@ -54,7 +54,7 @@ fn transform_step_edits_adds_validates_and_removes_output_fields() {
     );
 
     rt.update_if(|s, _| {
-        let pairs = &mut s.automations.editor.as_mut().unwrap().fields.pairs;
+        let pairs = &mut s.session.automations.editor.as_mut().unwrap().fields.pairs;
         pairs[1].0 = TextEdit::new("text");
         true
     });
@@ -65,7 +65,7 @@ fn transform_step_edits_adds_validates_and_removes_output_fields() {
     );
 
     rt.update_if(|s, _| {
-        let pairs = &mut s.automations.editor.as_mut().unwrap().fields.pairs;
+        let pairs = &mut s.session.automations.editor.as_mut().unwrap().fields.pairs;
         pairs[1].0 = TextEdit::new("count");
         pairs[1].1 = TextEdit::new("1");
         true
@@ -159,7 +159,7 @@ fn http_step_edits_adds_and_removes_headers() {
 
     tap(&mut rt, "automation-headers-add");
     rt.update_if(|s, _| {
-        let pairs = &mut s.automations.editor.as_mut().unwrap().fields.pairs;
+        let pairs = &mut s.session.automations.editor.as_mut().unwrap().fields.pairs;
         pairs[1].0 = TextEdit::new("Accept");
         pairs[1].1 = TextEdit::new("application/json");
         true

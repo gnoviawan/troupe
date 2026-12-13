@@ -75,7 +75,7 @@ fn load(rt: &mut Runtime<State>, allow_remote_writes: bool) {
 
 fn pairing_calls(rt: &Runtime<State>) -> Vec<(u64, serde_json::Value)> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|cmd| match cmd {

@@ -15,11 +15,11 @@ use crate::State;
 /// list, and its Changes segment while the chat has changed files (or the panel is open). A
 /// segment fades out as it leaves.
 pub(crate) fn status_rail(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
-    let session = s.chat.acp.sessions.get(session_id)?;
+    let session = s.session.chat.acp.sessions.get(session_id)?;
     let mut layer = Vec::new();
     let mut segments = Vec::new();
     let commands = ui::chat::background::commands(session);
-    let pill = ui::chat::subagents_pill::pill(&s.chat.acp, session_id);
+    let pill = ui::chat::subagents_pill::pill(&s.session.chat.acp, session_id);
     if let Some(segment) = subagents_segment(s, t, session_id, &pill, phone, &mut layer) {
         segments.push(slot("subagents", session_id, segment));
     }
@@ -27,7 +27,7 @@ pub(crate) fn status_rail(s: &State, t: &'static Tokens, session_id: &str, phone
         let spec = ui::chat::background::Spec {
             key: format!("chat-background-{session_id}"),
             commands: &commands,
-            open: s.chat.background_open.as_deref() == Some(session_id),
+            open: s.session.chat.background_open.as_deref() == Some(session_id),
             now_ms: crate::ids::now_ms(),
             phone,
         };
@@ -36,12 +36,12 @@ pub(crate) fn status_rail(s: &State, t: &'static Tokens, session_id: &str, phone
             t,
             spec,
             move |s: &mut State, open: bool| {
-                s.chat.background_open = open.then(|| id.clone());
-                s.chat.subagents_open = s.chat.subagents_open.take().filter(|_| !open);
+                s.session.chat.background_open = open.then(|| id.clone());
+                s.session.chat.subagents_open = s.session.chat.subagents_open.take().filter(|_| !open);
             },
             |s: &mut State, tx: &mut rune::Tx, tool: String| {
                 // The row closes the panel and shows its tool call card in the chat.
-                s.chat.background_open = None;
+                s.session.chat.background_open = None;
                 tx.scroll_into_view(format!("tool-{tool}"));
             },
             &mut layer,
@@ -71,7 +71,7 @@ fn changes_segment(s: &State, t: &'static Tokens, session_id: &str, phone: bool,
     use std::rc::Rc;
     use ui::chat::changes::{Actions, Mark, Spec};
     let view = s.chat_changes(session_id)?;
-    let open = s.chat.changes.open.as_deref() == Some(session_id);
+    let open = s.session.chat.changes.open.as_deref() == Some(session_id);
     if view.changes.files.is_empty() && !open {
         return None;
     }
@@ -80,7 +80,7 @@ fn changes_segment(s: &State, t: &'static Tokens, session_id: &str, phone: bool,
     } else {
         s.chat_changes_new(session_id, &view.changes).then_some(Mark::New)
     };
-    let error = s.chat.changes.errors.get(session_id).cloned().or(view.status_error.clone());
+    let error = s.session.chat.changes.errors.get(session_id).cloned().or(view.status_error.clone());
     let spec = Spec {
         key: format!("chat-changes-{session_id}"),
         changes: &view.changes,
@@ -90,8 +90,8 @@ fn changes_segment(s: &State, t: &'static Tokens, session_id: &str, phone: bool,
         first_read: view.first_read,
         skeleton: s.changes_skeleton_shown(session_id),
         error: error.as_deref(),
-        phase: if open { s.chat.changes.phase(session_id) } else { ui::chat::changes::Phase::Idle },
-        turn_active: ui::chat::turn_active(&s.chat.acp, session_id),
+        phase: if open { s.session.chat.changes.phase(session_id) } else { ui::chat::changes::Phase::Idle },
+        turn_active: ui::chat::turn_active(&s.session.chat.acp, session_id),
         // A git write on this chat's repository blocks the discard in the driver
         // (`discard_chat_changes`); the button says so instead of letting the click do nothing.
         // A write in another project's folder leaves it alone (issue #2751).
@@ -103,11 +103,11 @@ fn changes_segment(s: &State, t: &'static Tokens, session_id: &str, phone: bool,
     let (a, b, c, d, e) = (id(session_id), id(session_id), id(session_id), id(session_id), id(session_id));
     let actions = Actions {
         open: Rc::new(move |s: &mut State, open| {
-            s.chat.subagents_open = s.chat.subagents_open.take().filter(|_| !open);
+            s.session.chat.subagents_open = s.session.chat.subagents_open.take().filter(|_| !open);
             s.set_changes_open(&a, open)
         }),
         file: Rc::new(|s: &mut State, path: String| {
-            s.chat.changes.open = None;
+            s.session.chat.changes.open = None;
             s.open_file(&path);
         }),
         open_git: Some(Rc::new(move |s: &mut State| s.open_git_changes(&e, phone))),
@@ -129,16 +129,16 @@ fn subagents_segment(s: &State, t: &'static Tokens, session_id: &str, pill: &Pil
         key: format!("chat-subagents-{session_id}"),
         session: session_id,
         pill,
-        open: s.chat.subagents_open.as_deref() == Some(session_id),
+        open: s.session.chat.subagents_open.as_deref() == Some(session_id),
         phone,
-        asking: s.chat.subagent_stop_ask.as_ref(),
+        asking: s.session.chat.subagent_stop_ask.as_ref(),
     };
     let id = session_id.to_owned();
     let actions = Actions {
         open: Rc::new(move |s: &mut State, open: bool| s.set_subagents_open(&id, open)),
         ask: Rc::new(|s: &mut State, ask: Option<StopAsk>| {
             log::info!("[subagents] stop confirm {}", if ask.is_some() { "asked" } else { "settled" });
-            s.chat.subagent_stop_ask = ask;
+            s.session.chat.subagent_stop_ask = ask;
         }),
     };
     Some(subagents_pill::segment(t, s, spec, crate::chat_view::lenses(), actions, layer))
@@ -153,11 +153,11 @@ impl State {
     /// Opens or closes the Subagents panel of `session_id`; opening closes the rail's others.
     pub(crate) fn set_subagents_open(&mut self, session_id: &str, open: bool) {
         if open {
-            self.chat.background_open = None;
-            self.chat.changes.open = None;
-            self.chat.subagents_open = Some(session_id.to_owned());
-        } else if self.chat.subagents_open.as_deref() == Some(session_id) {
-            self.chat.subagents_open = None;
+            self.session.chat.background_open = None;
+            self.session.chat.changes.open = None;
+            self.session.chat.subagents_open = Some(session_id.to_owned());
+        } else if self.session.chat.subagents_open.as_deref() == Some(session_id) {
+            self.session.chat.subagents_open = None;
         }
     }
 
@@ -168,37 +168,37 @@ impl State {
     /// and stays closed when the chat shows again (`useOpenChip`'s `available`); the hidden
     /// panel's Stop confirm goes with it (`SubagentRowStop` unmounts).
     pub(crate) fn settle_subagents_panel(&mut self) {
-        let shown = |s: &Self, id: &str| s.settings_window().is_none() && s.chat.drawn.borrow().iter().any(|d| d == id);
-        if let Some(id) = self.chat.subagents_open.clone()
+        let shown = |s: &Self, id: &str| s.settings_window().is_none() && s.session.chat.drawn.borrow().iter().any(|d| d == id);
+        if let Some(id) = self.session.chat.subagents_open.clone()
             && !shown(self, &id)
         {
             log::debug!("[subagents] its chat is not on screen; closing its panel");
-            self.chat.subagents_open = None;
+            self.session.chat.subagents_open = None;
         }
-        if let Some(ask) = self.chat.subagent_stop_ask.as_ref()
+        if let Some(ask) = self.session.chat.subagent_stop_ask.as_ref()
             && !shown(self, &ask.session)
         {
             log::debug!("[subagents] its chat is not on screen; dropping its Stop confirm");
-            self.chat.subagent_stop_ask = None;
+            self.session.chat.subagent_stop_ask = None;
         }
-        if let Some(id) = self.chat.background_open.clone()
+        if let Some(id) = self.session.chat.background_open.clone()
             && !shown(self, &id)
         {
             log::debug!("[background] its chat is not on screen; closing its panel");
-            self.chat.background_open = None;
+            self.session.chat.background_open = None;
         }
-        let empty = |s: &Self, id: &str| subagents_pill::pill(&s.chat.acp, id).rows.is_empty();
-        if let Some(id) = self.chat.subagents_open.clone()
+        let empty = |s: &Self, id: &str| subagents_pill::pill(&s.session.chat.acp, id).rows.is_empty();
+        if let Some(id) = self.session.chat.subagents_open.clone()
             && empty(self, &id)
         {
             log::debug!("[subagents] the pill emptied; closing its panel");
-            self.chat.subagents_open = None;
+            self.session.chat.subagents_open = None;
         }
-        if let Some(ask) = self.chat.subagent_stop_ask.clone()
-            && !subagents_pill::pill(&self.chat.acp, &ask.session).stoppable(&ask.subagent_id)
+        if let Some(ask) = self.session.chat.subagent_stop_ask.clone()
+            && !subagents_pill::pill(&self.session.chat.acp, &ask.session).stoppable(&ask.subagent_id)
         {
             log::debug!("[subagents] the asked subagent can no longer stop; dropping its confirm");
-            self.chat.subagent_stop_ask = None;
+            self.session.chat.subagent_stop_ask = None;
         }
     }
 }

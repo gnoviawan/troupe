@@ -35,7 +35,7 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         .rail
         .project
         .as_ref()
-        .and_then(|id| s.projects.store.projects.iter().find(|p| p.id == *id))
+        .and_then(|id| s.session.projects.store.projects.iter().find(|p| p.id == *id))
     else {
         return;
     };
@@ -72,7 +72,7 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     }
 
     let git = project.client.is_git_repo.unwrap_or(false);
-    let groups = &s.projects.store.groups;
+    let groups = &s.session.projects.store.groups;
     let current = groups
         .iter()
         .find(|g| g.project_ids.contains(&id))
@@ -251,7 +251,7 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     if !s.overlays.is_open(GROUP_MENU) {
         return;
     }
-    let Some(group) = s.projects.store.groups.iter().find(|g| g.id == gid) else {
+    let Some(group) = s.session.projects.store.groups.iter().find(|g| g.id == gid) else {
         return;
     };
 
@@ -260,7 +260,7 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let mut add = Menu::new(GROUP_ADD_MENU)
         .width(192.0)
         .open(s.overlays.is_open(GROUP_ADD_MENU));
-    for project in s.projects.store.projects.iter().filter(|p| p.is_archived != Some(true)) {
+    for project in s.session.projects.store.projects.iter().filter(|p| p.is_archived != Some(true)) {
         let project_id = project.id.clone();
         let target = gid.clone();
         let in_group = group.project_ids.contains(&project.id);
@@ -363,7 +363,7 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         .open(true)
         .item({
             // `ReloadChatMenuItem`: disabled with its reason as the hint.
-            let blocked = s.chat.acp.reload_blocked_reason(&chat.session_id);
+            let blocked = s.session.chat.acp.reload_blocked_reason(&chat.session_id);
             let reload = chat.session_id.clone();
             let item = MenuItem::new("Reload this chat").icon(glyph("RefreshCw")).disabled(blocked.is_some()).on_select(move |s: &mut State| {
                 s.close(CHAT_MENU);
@@ -494,7 +494,7 @@ pub fn chat_reference(s: &State, chat: &Chat) -> String {
         format!("Chat ID: {session_id}"),
     ];
     if let Some(pid) = chat.project() {
-        let name = s.projects.store.projects.iter().find(|p| p.id == pid).map(|p| p.name.split_whitespace().collect::<Vec<_>>().join(" "));
+        let name = s.session.projects.store.projects.iter().find(|p| p.id == pid).map(|p| p.name.split_whitespace().collect::<Vec<_>>().join(" "));
         let id = one_line(pid);
         match name.filter(|n| !n.is_empty()) {
             Some(name) => lines.push(format!("Project: {name} (ID {id})")),
@@ -502,8 +502,8 @@ pub fn chat_reference(s: &State, chat: &Chat) -> String {
         }
     }
     // `resolveChatReference`: the live session's folder, then the index's.
-    let live = s.chat.acp.sessions.get(session_id).and_then(|l| l.rest.get("cwd")).and_then(serde_json::Value::as_str);
-    let indexed = s.chat.acp.session_index.iter().find(|e| e.get("id").and_then(serde_json::Value::as_str) == Some(session_id)).and_then(|e| e.get("cwd")).and_then(serde_json::Value::as_str);
+    let live = s.session.chat.acp.sessions.get(session_id).and_then(|l| l.rest.get("cwd")).and_then(serde_json::Value::as_str);
+    let indexed = s.session.chat.acp.session_index.iter().find(|e| e.get("id").and_then(serde_json::Value::as_str) == Some(session_id)).and_then(|e| e.get("cwd")).and_then(serde_json::Value::as_str);
     if let Some(cwd) = [live, indexed, chat.cwd.as_deref()].into_iter().flatten().find(|c| !c.is_empty()) {
         lines.push(format!("Folder: {}", one_line(cwd)));
     }
@@ -529,14 +529,14 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let c = &t.colors;
     let current = match paint {
         Paint::Project(id) => s
-            .projects
+            .session.projects
             .store
             .projects
             .iter()
             .find(|p| p.id == *id)
             .map(|p| p.color.clone()),
         Paint::Group(id) => s
-            .projects
+            .session.projects
             .store
             .groups
             .iter()
@@ -599,7 +599,7 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         .rail
         .project
         .as_ref()
-        .and_then(|id| s.projects.store.projects.iter().find(|p| p.id == *id));
+        .and_then(|id| s.session.projects.store.projects.iter().find(|p| p.id == *id));
     if let Some(project) = project.filter(|_| s.overlays.is_open(DELETE_PROJECT)) {
         let id = project.id.clone();
         ConfirmDialog::new(
@@ -623,7 +623,7 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     }
     let group =
         s.rail.group.as_ref().and_then(|(id, all)| {
-            Some((s.projects.store.groups.iter().find(|g| g.id == *id)?, *all))
+            Some((s.session.projects.store.groups.iter().find(|g| g.id == *id)?, *all))
         });
     if let Some((group, all)) = group.filter(|_| s.overlays.is_open(DELETE_GROUP)) {
         let message = if all {

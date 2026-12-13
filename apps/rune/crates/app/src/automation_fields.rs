@@ -345,7 +345,7 @@ impl crate::State {
     pub fn automation_set_spec(&mut self, id: &str, change: impl FnOnce(&mut NodeSpec)) {
         self.automation_commit_fields();
         let Some(node) = self
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .and_then(|e| e.draft.doc.graph.node(id))
@@ -364,7 +364,7 @@ impl crate::State {
                 }],
                 model::automations::draft::LayoutPatch::new(),
             ) {
-                if let Some(editor) = self.automations.editor.as_mut()
+                if let Some(editor) = self.session.automations.editor.as_mut()
                     && editor.inspected.as_deref() == Some(id.as_str())
                 {
                     editor.fields = fields_of(&editor.draft, &id);
@@ -375,7 +375,7 @@ impl crate::State {
     }
 
     pub fn automation_toggle_menu(&mut self, id: &'static str) {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         editor.menu = if editor.menu == Some(id) {
@@ -386,14 +386,14 @@ impl crate::State {
     }
 
     pub fn automation_close_menu(&mut self) {
-        if let Some(editor) = self.automations.editor.as_mut() {
+        if let Some(editor) = self.session.automations.editor.as_mut() {
             editor.menu = None;
         }
     }
 
     pub fn automation_set_trigger(&mut self, trigger: Trigger) {
         let same = self
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .is_none_or(|e| e.draft.doc.trigger == trigger);

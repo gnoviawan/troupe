@@ -560,7 +560,7 @@ impl State {
     /// The project folder files are chosen from: the tab's project.
     pub(crate) fn browser_project_root(&self, tab_id: &str) -> Option<String> {
         let project_id = self.browser.panes.get(tab_id)?.project_id.clone();
-        self.projects
+        self.session.projects
             .store
             .projects
             .iter()
@@ -635,12 +635,12 @@ impl State {
     /// (`hosting`), preferring the ticket of the session driving that tab.
     /// The in-chat card hosts every other ticket.
     pub(crate) fn browser_consent_host(&self) -> Option<(String, &Value)> {
-        let pending = &self.chat.acp.pending_browser_consents;
-        if pending.is_empty() || self.workspace.record().is_none() {
+        let pending = &self.session.chat.acp.pending_browser_consents;
+        if pending.is_empty() || self.session.workspace.record().is_none() {
             return None;
         }
-        let tree = self.workspace.tree();
-        let leaf = model::workspace::leaves(self.workspace.root())
+        let tree = self.session.workspace.tree();
+        let leaf = model::workspace::leaves(self.session.workspace.root())
             .into_iter()
             .find(|l| l.id == tree.active_pane_id)?;
         let tab = leaf

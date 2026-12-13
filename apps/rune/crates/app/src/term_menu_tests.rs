@@ -31,8 +31,8 @@ fn suggested_commands_are_single_line_shell_fences_only() {
 
 /// Terminal tab `pty-1`'s session, live in pane `pane`.
 fn live(s: &mut State, id: &str, call: u64) {
-    let pane = s.workspace.tree().active_pane_id.clone();
-    s.terms.sessions.spawn(call, "p-a", Some(pane));
+    let pane = s.session.workspace.tree().active_pane_id.clone();
+    s.session.terms.sessions.spawn(call, "p-a", Some(pane));
     s.terminal_output(Output::Reply {
         call,
         result: Ok(json!({ "id": id, "shell": "bash", "cwd": "/a", "pid": 10, "cols": 80, "rows": 24, "claim": "c" })),
@@ -40,7 +40,7 @@ fn live(s: &mut State, id: &str, call: u64) {
 }
 
 fn terminal_tabs(s: &State) -> Vec<String> {
-    model::workspace::leaves(s.workspace.root())
+    model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .filter_map(|tab| match tab {
@@ -51,7 +51,7 @@ fn terminal_tabs(s: &State) -> Vec<String> {
 }
 
 fn kinds(s: &State) -> Vec<(WebTerminalRequestType, String)> {
-    s.terms
+    s.session.terms
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -69,47 +69,47 @@ fn a_secondary_press_opens_the_menu_and_the_ai_rows_need_a_selection() {
     rt.secondary_up(cx, cy);
     rt.frame(0.048);
     assert!(rt.state.overlays.is_open(MENU), "the context menu opened");
-    assert_eq!(rt.state.terms.menu.as_ref().map(|m| m.0.as_str()), Some("pty-1"));
+    assert_eq!(rt.state.session.terms.menu.as_ref().map(|m| m.0.as_str()), Some("pty-1"));
     rt.update_if(|s, _| {
         s.close(MENU);
         s.terminal_assist("pty-1", AssistKind::Explain);
         true
     });
     rt.frame(0.064);
-    let status = rt.state.terms.assist.as_ref().map(|a| a.status.clone());
+    let status = rt.state.session.terms.assist.as_ref().map(|a| a.status.clone());
     assert_eq!(status, Some(AssistStatus::Error("Select some terminal output first".into())));
     assert!(present(&rt, "terminal-assist-pty-1"), "the card shows over the pane");
     rt.update_if(|s, _| {
-        s.terms.sessions.sessions.insert("pty-1".into(), pty("/a"));
+        s.session.terms.sessions.sessions.insert("pty-1".into(), pty("/a"));
         s.terminal_select_all("pty-1");
         s.terminal_assist("pty-1", AssistKind::Fix);
         true
     });
-    let assist = rt.state.terms.assist.clone().expect("open");
+    let assist = rt.state.session.terms.assist.clone().expect("open");
     let refused = AssistStatus::Error("Error: Configure and select an ACP agent before using terminal assist".into());
     assert_eq!((assist.kind, assist.status), (AssistKind::Fix, refused));
     assert!(rt.state.toasts.visible().is_empty(), "the refusal is the card's, not the composer's");
     let escape = rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() };
     rt.update_if(move |s, tx| crate::keys::on_key(s, &escape, tx));
-    assert!(rt.state.terms.assist.is_none(), "Escape closed the card");
+    assert!(rt.state.session.terms.assist.is_none(), "Escape closed the card");
 }
 
 #[test]
 fn a_done_card_offers_its_commands_and_inserts_them_unsent() {
     let mut s = showing();
     live(&mut s, "pty-1", 41);
-    s.terms.assist = Some(super::Assist {
+    s.session.terms.assist = Some(super::Assist {
         terminal: "pty-1".into(),
         kind: AssistKind::Fix,
         status: AssistStatus::Done("Port taken.\n```sh\nkill 4242\n```".into()),
         request: None,
     });
-    s.terms.sent.clear();
+    s.session.terms.sent.clear();
     s.insert_assist_command("pty-1", "kill 4242");
     s.insert_assist_command("pty-1", "ls\u{202e}");
     s.insert_assist_command("pty-1", "ls\u{9b}");
     let writes: Vec<String> = s
-        .terms
+        .session.terms
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -125,10 +125,10 @@ fn restart_puts_a_new_shell_in_the_tab_and_kills_the_old_one() {
     let mut s = showing();
     live(&mut s, "pty-1", 41);
     s.reap_closed_tabs();
-    s.terms.names.insert("pty-1".into(), "Terminal 1".into());
-    s.terms.sent.clear();
+    s.session.terms.names.insert("pty-1".into(), "Terminal 1".into());
+    s.session.terms.sent.clear();
     s.restart_terminal("pty-1");
-    let spawn = s.terms.sent.iter().find_map(|c| match c {
+    let spawn = s.session.terms.sent.iter().find_map(|c| match c {
         Command::Call { call, kind: WebTerminalRequestType::Spawn, .. } => Some(*call),
         _ => None,
     });
@@ -138,7 +138,7 @@ fn restart_puts_a_new_shell_in_the_tab_and_kills_the_old_one() {
         result: Ok(json!({ "id": "pty-2", "shell": "bash", "cwd": "/a", "pid": 11, "cols": 80, "rows": 24, "claim": "d" })),
     });
     assert_eq!(terminal_tabs(&s), ["pty-2"], "the tab moved to the new PTY");
-    assert_eq!(s.terms.names.get("pty-2").map(String::as_str), Some("Terminal 1"), "and kept its name");
+    assert_eq!(s.session.terms.names.get("pty-2").map(String::as_str), Some("Terminal 1"), "and kept its name");
     s.reap_closed_tabs();
     assert!(kinds(&s).contains(&(WebTerminalRequestType::Kill, "pty-1".into())), "{:?}", kinds(&s));
 }
@@ -148,11 +148,11 @@ fn a_second_restart_waits_and_a_tab_closed_before_its_shell_starts_frees_the_she
     let mut s = showing();
     live(&mut s, "pty-1", 41);
     s.reap_closed_tabs();
-    s.terms.sent.clear();
+    s.session.terms.sent.clear();
     s.restart_terminal("pty-1");
     s.restart_terminal("pty-1");
     let spawns: Vec<u64> = s
-        .terms
+        .session.terms
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -161,20 +161,20 @@ fn a_second_restart_waits_and_a_tab_closed_before_its_shell_starts_frees_the_she
         })
         .collect();
     assert_eq!(spawns.len(), 1, "one restart at a time");
-    let pane = s.workspace.tree().active_pane_id.clone();
-    let tab_id = model::workspace::leaves(s.workspace.root())
+    let pane = s.session.workspace.tree().active_pane_id.clone();
+    let tab_id = model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .find(|l| l.id == pane)
         .and_then(|l| l.tabs.first().map(|t| t.id().to_owned()))
         .expect("the terminal tab");
-    s.workspace.step(model::workspace::Event::CloseTab(pane, tab_id));
+    s.session.workspace.step(model::workspace::Event::CloseTab(pane, tab_id));
     s.reap_closed_tabs();
     s.terminal_output(Output::Reply {
         call: spawns[0],
         result: Ok(json!({ "id": "pty-2", "shell": "bash", "cwd": "/a", "pid": 11, "cols": 80, "rows": 24, "claim": "d" })),
     });
     assert!(terminal_tabs(&s).is_empty(), "no tab comes back");
-    assert!(s.terms.sessions.get("pty-2").is_none(), "the new shell is not held");
+    assert!(s.session.terms.sessions.get("pty-2").is_none(), "the new shell is not held");
     assert!(kinds(&s).contains(&(WebTerminalRequestType::Kill, "pty-2".into())), "{:?}", kinds(&s));
 }
 
@@ -197,7 +197,7 @@ fn pty(cwd: &str) -> model::terminal::Session {
 
 /// The selected `gemini` config, with `agent-1` connected for `/a`.
 fn agent_ready(s: &mut State) {
-    let acp = &mut s.chat.acp;
+    let acp = &mut s.session.chat.acp;
     acp.agent_configs = vec![json!({ "id": "gemini", "name": "Gemini", "command": "g" }).as_object().cloned().expect("an object")];
     acp.selected_agent_config_id = Some("gemini".into());
     acp.config_to_live_agent.insert("gemini\u{0}/a".into(), json!("agent-1"));
@@ -206,7 +206,7 @@ fn agent_ready(s: &mut State) {
 }
 
 fn ws_calls(s: &State, kind: WsRequestType) -> Vec<(u64, serde_json::Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -225,8 +225,8 @@ fn reply(s: &mut State, call: u64, value: serde_json::Value) {
 fn asked() -> rune::Runtime<State> {
     let mut rt = shown(b"Error: EADDRINUSE");
     rt.update_if(|s, _| {
-        s.terms.sessions.sessions.insert("pty-1".into(), pty("/a"));
-        s.terms.sessions.exit_code_changed("pty-1", 1);
+        s.session.terms.sessions.sessions.insert("pty-1".into(), pty("/a"));
+        s.session.terms.sessions.exit_code_changed("pty-1", 1);
         agent_ready(s);
         s.terminal_select_all("pty-1");
         s.terminal_assist("pty-1", AssistKind::Fix);
@@ -238,7 +238,7 @@ fn asked() -> rune::Runtime<State> {
 #[test]
 fn an_assist_runs_once_on_the_selected_agent_and_its_card_shows_the_reply() {
     let mut rt = asked();
-    assert_eq!(rt.state.terms.assist.as_ref().map(|a| a.status.clone()), Some(AssistStatus::Loading));
+    assert_eq!(rt.state.session.terms.assist.as_ref().map(|a| a.status.clone()), Some(AssistStatus::Loading));
     let (create, payload) = ws_calls(&rt.state, WsRequestType::CreateSession).pop().expect("a temporary session");
     assert_eq!((payload["cwd"].as_str(), payload["ephemeral"].as_bool()), (Some("/a"), Some(true)));
     reply(&mut rt.state, create, json!({ "sessionId": "tmp-1" }));
@@ -246,7 +246,7 @@ fn an_assist_runs_once_on_the_selected_agent_and_its_card_shows_the_reply() {
     // The temporary session is followed before its prompt goes, so its reply reaches the run.
     let order: Vec<&str> = rt
         .state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -276,13 +276,13 @@ fn an_assist_runs_once_on_the_selected_agent_and_its_card_shows_the_reply() {
     let (dispose, _) = ws_calls(&rt.state, WsRequestType::DisposeEphemeralSession).pop().expect("the session is disposed");
     reply(&mut rt.state, dispose, serde_json::Value::Null);
     assert!(
-        rt.state.sync.sent.iter().any(|c| matches!(c, WsCommand::Unsubscribe { session_id } if session_id == "tmp-1")),
+        rt.state.session.sync.sent.iter().any(|c| matches!(c, WsCommand::Unsubscribe { session_id } if session_id == "tmp-1")),
         "and no longer followed"
     );
-    assert!(!rt.state.chat.loaded.contains("tmp-1"));
-    assert_eq!(rt.state.terms.assist.as_ref().map(|a| a.status.clone()), Some(AssistStatus::Done(answer.into())));
+    assert!(!rt.state.session.chat.loaded.contains("tmp-1"));
+    assert_eq!(rt.state.session.terms.assist.as_ref().map(|a| a.status.clone()), Some(AssistStatus::Done(answer.into())));
     assert!(rt.state.toasts.visible().is_empty(), "{:?}", rt.state.toasts.visible());
-    assert!(rt.state.chat.acp.sessions.get("tmp-1").is_none(), "no chat is left behind");
+    assert!(rt.state.session.chat.acp.sessions.get("tmp-1").is_none(), "no chat is left behind");
     rt.frame(0.2);
     assert!(present(&rt, "terminal-assist-command-pty-1-0"), "the suggested command is offered");
 }
@@ -291,10 +291,10 @@ fn an_assist_runs_once_on_the_selected_agent_and_its_card_shows_the_reply() {
 fn with_an_agent_configured_and_none_saved_the_assist_runs_on_it() {
     let mut rt = shown(b"Error: EADDRINUSE");
     rt.update_if(|s, _| {
-        s.terms.sessions.sessions.insert("pty-1".into(), pty("/a"));
+        s.session.terms.sessions.sessions.insert("pty-1".into(), pty("/a"));
         s.agents_loaded(Some(json!([{ "id": "gemini", "name": "Gemini", "command": "g" }])));
         s.last_agent_loaded(None);
-        let acp = &mut s.chat.acp;
+        let acp = &mut s.session.chat.acp;
         acp.config_to_live_agent.insert("gemini\u{0}/a".into(), json!("agent-1"));
         acp.agent_status.insert("agent-1".into(), json!("connected"));
         acp.agents.insert("agent-1".into(), json!({ "id": "agent-1", "capabilities": {} }));
@@ -302,7 +302,7 @@ fn with_an_agent_configured_and_none_saved_the_assist_runs_on_it() {
         s.terminal_assist("pty-1", AssistKind::Explain);
         true
     });
-    assert_eq!(rt.state.terms.assist.as_ref().map(|a| a.status.clone()), Some(AssistStatus::Loading));
+    assert_eq!(rt.state.session.terms.assist.as_ref().map(|a| a.status.clone()), Some(AssistStatus::Loading));
     assert_eq!(ws_calls(&rt.state, WsRequestType::CreateSession).len(), 1, "a temporary session on the agent");
 }
 
@@ -315,17 +315,17 @@ fn an_assist_that_outlasts_its_time_says_so() {
     assert_eq!(due, Some(now + 90.0), "React's 90 s");
     let (fired, _) = rt.state.fire_retries(now + 90.0);
     assert!(fired);
-    let status = rt.state.terms.assist.as_ref().map(|a| a.status.clone());
+    let status = rt.state.session.terms.assist.as_ref().map(|a| a.status.clone());
     assert_eq!(status, Some(AssistStatus::Error("Error: Terminal assist timed out".into())));
 }
 
 #[test]
 fn a_late_answer_does_not_reopen_a_closed_card() {
     let mut rt = asked();
-    let request = rt.state.terms.assist.as_ref().and_then(|a| a.request).expect("a run");
+    let request = rt.state.session.terms.assist.as_ref().and_then(|a| a.request).expect("a run");
     assert!(rt.state.close_terminal_assist());
     rt.state.terminal_assist_settled(request, Ok(json!("too late")));
-    assert!(rt.state.terms.assist.is_none());
+    assert!(rt.state.session.terms.assist.is_none());
 }
 
 #[test]
@@ -337,7 +337,7 @@ fn an_unknown_folder_gets_the_models_own_refusal() {
         s.terminal_assist("pty-1", AssistKind::Explain);
         true
     });
-    let status = rt.state.terms.assist.as_ref().map(|a| a.status.clone());
+    let status = rt.state.session.terms.assist.as_ref().map(|a| a.status.clone());
     assert_eq!(status, Some(AssistStatus::Error("Error: The terminal working directory is not known yet".into())));
 }
 
@@ -361,7 +361,7 @@ fn closing_the_card_calls_its_run_off() {
     assert!(ws_calls(&rt.state, WsRequestType::CancelPrompt).iter().any(|(_, p)| p["sessionId"] == "tmp-1"));
     let (dispose, _) = ws_calls(&rt.state, WsRequestType::DisposeEphemeralSession).pop().expect("the dispose");
     reply(&mut rt.state, dispose, serde_json::Value::Null);
-    assert!(rt.state.terms.assist.is_none(), "the cancelled answer reopens nothing");
+    assert!(rt.state.session.terms.assist.is_none(), "the cancelled answer reopens nothing");
     assert!(rt.state.toasts.visible().is_empty());
 }
 
@@ -375,6 +375,6 @@ fn asking_again_calls_the_replaced_run_off() {
     assert_eq!(disposed(&rt.state), ["tmp-1"]);
     let (dispose, _) = ws_calls(&rt.state, WsRequestType::DisposeEphemeralSession).pop().expect("the dispose");
     reply(&mut rt.state, dispose, serde_json::Value::Null);
-    let assist = rt.state.terms.assist.clone().expect("the new card");
+    let assist = rt.state.session.terms.assist.clone().expect("the new card");
     assert_eq!((assist.kind, assist.status), (AssistKind::Explain, AssistStatus::Loading), "the new run is untouched");
 }

@@ -92,11 +92,11 @@ impl State {
     /// through `onEffort` and `onToggleFast`, whose refusals mark nothing.
     pub(crate) fn selector_try_set(&mut self, host: &Host, option_id: &str, value: Value) {
         let tried = self.try_set_target(host, option_id, &value);
-        let before = self.sync.last_call();
+        let before = self.session.sync.last_call();
         self.selector_set_option(host, option_id, value);
-        let call = self.sync.last_call();
+        let call = self.session.sync.last_call();
         if let Some(set) = tried.filter(|_| call != before) {
-            self.composer.selector.rejected.sets.insert(call, set);
+            self.session.composer.selector.rejected.sets.insert(call, set);
         }
     }
 
@@ -114,14 +114,14 @@ impl State {
 
     /// The host's answer to a set command: a selector set the agent refused marks its value.
     pub(crate) fn selector_set_settled(&mut self, call: client::CallId, result: &Result<Option<Value>, WsError>) {
-        let Some(set) = self.composer.selector.rejected.sets.remove(&call) else { return };
+        let Some(set) = self.session.composer.selector.rejected.sets.remove(&call) else { return };
         let Err(e) = result else { return };
         if crate::chat::is_outcome_uncertain(e) {
             return;
         }
         log::info!("[composer] the agent refused an option value; hiding it");
-        self.composer.selector.rejected.add(&set.config_id, &set.option_id, &set.value);
-        let queue = self.composer.selector.rejected.writes.entry(set.config_id.clone()).or_default();
+        self.session.composer.selector.rejected.add(&set.config_id, &set.option_id, &set.value);
+        let queue = self.session.composer.selector.rejected.writes.entry(set.config_id.clone()).or_default();
         queue.waiting.push((set.option_id, set.value));
         if !queue.busy {
             self.read_rejected(&set.config_id, RejectedCall::Read);
@@ -134,7 +134,7 @@ impl State {
         let Some(config_id) = self.rejected_agent_id(host) else { return };
         self.record_rejected_load(host, &config_id);
         self.read_rejected(&config_id, RejectedCall::Load);
-        if self.composer.selector.rejected.writes.get(&config_id).is_some_and(|q| !q.busy && !q.waiting.is_empty()) {
+        if self.session.composer.selector.rejected.writes.get(&config_id).is_some_and(|q| !q.busy && !q.waiting.is_empty()) {
             log::info!("[composer] saving refused option values again after a failed read");
             self.read_rejected(&config_id, RejectedCall::Read);
         }
@@ -146,11 +146,11 @@ impl State {
     /// whole selector context on every poll.
     pub(crate) fn selector_rejected_tick(&mut self) {
         let open = self.open_selector_hosts();
-        self.composer.selector.rejected.loaded.retain(|host, _| open.contains(host));
+        self.session.composer.selector.rejected.loaded.retain(|host, _| open.contains(host));
         for host in open {
             let Some(config_id) = self.rejected_agent_id(&host) else { continue };
             let signature = (config_id.clone(), self.rejected_option_ids(&host, &config_id));
-            if self.composer.selector.rejected.loaded.get(&host) != Some(&signature) {
+            if self.session.composer.selector.rejected.loaded.get(&host) != Some(&signature) {
                 self.load_rejected(&host);
             }
         }
@@ -172,12 +172,12 @@ impl State {
         let options = match host {
             Host::Chat(id) => {
                 let armed = self.armed_config(id);
-                let target = self.chat.acp.switch_target_session(id);
+                let target = self.session.chat.acp.switch_target_session(id);
                 match (armed.as_deref(), target) {
                     // An armed target not warmed yet: the list it last advertised.
                     (Some(armed), None) => self.cached_options(armed).0,
                     _ => target
-                        .or_else(|| self.chat.acp.sessions.get(id))
+                        .or_else(|| self.session.chat.acp.sessions.get(id))
                         .and_then(|session| session.rest.get("configOptions"))
                         .and_then(Value::as_array)
                         .cloned()
@@ -194,12 +194,12 @@ impl State {
 
     fn record_rejected_load(&mut self, host: &Host, config_id: &str) {
         let signature = (config_id.to_owned(), self.rejected_option_ids(host, config_id));
-        self.composer.selector.rejected.loaded.insert(host.clone(), signature);
+        self.session.composer.selector.rejected.loaded.insert(host.clone(), signature);
     }
 
     pub(crate) fn read_rejected(&mut self, config_id: &str, kind: RejectedCall) {
         if kind == RejectedCall::Read {
-            self.composer.selector.rejected.writes.entry(config_id.to_owned()).or_default().busy = true;
+            self.session.composer.selector.rejected.writes.entry(config_id.to_owned()).or_default().busy = true;
         }
         let key = self.device_key(&rejected_key(config_id));
         self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::RejectedValues(config_id.to_owned(), kind));
@@ -212,7 +212,7 @@ impl State {
                     let record = record_of(stored_value(reply));
                     for option_id in record.keys() {
                         for value in values_of(&record, option_id) {
-                            self.composer.selector.rejected.add(&config_id, option_id, &value);
+                            self.session.composer.selector.rejected.add(&config_id, option_id, &value);
                         }
                     }
                 }
@@ -224,15 +224,15 @@ impl State {
                     Err(e) => {
                         // Writing the waiting values alone would replace the stored record.
                         log::warn!("[composer] reading the refused option values before a save failed: {}; saving later", e.code);
-                        if let Some(queue) = self.composer.selector.rejected.writes.get_mut(&config_id) {
+                        if let Some(queue) = self.session.composer.selector.rejected.writes.get_mut(&config_id) {
                             queue.busy = false;
                         }
                         return;
                     }
                 };
                 let mut record = record_of(stored_value(reply));
-                let waiting = self.composer.selector.rejected.writes.get_mut(&config_id).map(|q| std::mem::take(&mut q.waiting)).unwrap_or_default();
-                if let Some(queue) = self.composer.selector.rejected.writes.get_mut(&config_id) {
+                let waiting = self.session.composer.selector.rejected.writes.get_mut(&config_id).map(|q| std::mem::take(&mut q.waiting)).unwrap_or_default();
+                if let Some(queue) = self.session.composer.selector.rejected.writes.get_mut(&config_id) {
                     queue.sent.clone_from(&waiting);
                 }
                 for (option_id, value) in waiting {
@@ -249,7 +249,7 @@ impl State {
                 if failed {
                     log::warn!("[composer] failed to persist a rejected option value (details withheld)");
                 }
-                let queue = self.composer.selector.rejected.writes.entry(config_id.clone()).or_default();
+                let queue = self.session.composer.selector.rejected.writes.entry(config_id.clone()).or_default();
                 queue.busy = false;
                 if failed {
                     // The values this write carried go back: a failed write must not drop them

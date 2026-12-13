@@ -91,8 +91,8 @@ impl State {
         let options = TerminalSpawnOptions { cwd, env: (!env.is_empty()).then_some(env), kind: Some(TerminalKind::Shell), ..options };
         log::info!("[palette] opening a terminal from a profile");
         if let Some(call) = self.spawn_terminal_options(None, options) {
-            self.terms.spawn_failures.insert(call, crate::terminal::SpawnFailure::Profile(profile.name.clone()));
-            self.terms.restored_names.insert(call, profile.name);
+            self.session.terms.spawn_failures.insert(call, crate::terminal::SpawnFailure::Profile(profile.name.clone()));
+            self.session.terms.restored_names.insert(call, profile.name);
         }
     }
 
@@ -112,8 +112,8 @@ impl State {
         };
         log::info!("[palette] launching the default CLI agent");
         if let Some(call) = self.spawn_terminal_options(None, options) {
-            self.terms.spawn_failures.insert(call, crate::terminal::SpawnFailure::Agent);
-            self.terms.restored_names.insert(call, AGENT_NAME.to_owned());
+            self.session.terms.spawn_failures.insert(call, crate::terminal::SpawnFailure::Agent);
+            self.session.terms.restored_names.insert(call, AGENT_NAME.to_owned());
         }
     }
 }

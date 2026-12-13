@@ -18,9 +18,9 @@ impl State {
         let Some(id) = session else { return (None, None) };
         // The live session's metadata first (a chat started here may not be listed yet), then
         // the persisted row.
-        let live = self.chat.acp.sessions.get(id).map(|s| &s.rest);
+        let live = self.session.chat.acp.sessions.get(id).map(|s| &s.rest);
         let live_str = |key: &str| live.and_then(|r| r.get(key)).and_then(Value::as_str).map(str::to_owned);
-        let listed = self.chats.get(id);
+        let listed = self.session.chats.get(id);
         if live.is_none() && listed.is_none() {
             return (None, None);
         }
@@ -31,7 +31,7 @@ impl State {
             return (None, None);
         }
         let cwd = live_str("cwd").or_else(|| listed.and_then(|c| c.cwd.clone())).filter(|c| !c.trim().is_empty());
-        let project = project_id.as_deref().and_then(|id| self.projects.store.projects.iter().find(|p| p.id == id));
+        let project = project_id.as_deref().and_then(|id| self.session.projects.store.projects.iter().find(|p| p.id == id));
         let root = project.and_then(|p| p.path.clone()).filter(|p| !p.trim().is_empty()).or_else(|| cwd.clone());
         (cwd, root)
     }
@@ -52,9 +52,9 @@ impl State {
             Err(failure) => return self.file_link_failed(path, failure),
         };
         let (probe, step) = Probe::start(paths);
-        let request = self.chat.next_file_link;
-        self.chat.next_file_link += 1;
-        self.chat.file_links.insert(request, (path.to_owned(), probe));
+        let request = self.session.chat.next_file_link;
+        self.session.chat.next_file_link += 1;
+        self.session.chat.file_links.insert(request, (path.to_owned(), probe));
         self.file_link_step(request, step);
     }
 
@@ -72,22 +72,22 @@ impl State {
             Step::Info(path) => format!("/fs/info?path={}", ui::composer::encode_query(path)),
             Step::Read(path) => format!("/fs/read?path={}", ui::composer::encode_query(path)),
             Step::Open(path) => {
-                self.chat.file_links.remove(&request);
+                self.session.chat.file_links.remove(&request);
                 let path = path.clone();
                 return self.open_file(&path);
             }
             Step::Fail(failure) => {
                 let failure = *failure;
-                if let Some((raw, _)) = self.chat.file_links.remove(&request) {
+                if let Some((raw, _)) = self.session.chat.file_links.remove(&request) {
                     self.file_link_failed(&raw, failure);
                 }
                 return;
             }
         };
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => host.fetch(url, Fetch::FileLink(request)),
             None => {
-                self.chat.file_links.remove(&request);
+                self.session.chat.file_links.remove(&request);
                 self.toast_error("Failed to open file from chat.", "");
             }
         }
@@ -95,7 +95,7 @@ impl State {
 
     /// The host's answer for a link's current candidate.
     pub(crate) fn file_link_answered(&mut self, request: u64, result: Result<Value, HttpError>) {
-        let Some((_, probe)) = self.chat.file_links.get_mut(&request) else { return };
+        let Some((_, probe)) = self.session.chat.file_links.get_mut(&request) else { return };
         let reading = probe.reading();
         let answer = match (reading, result) {
             (false, Ok(info)) => match info.get("type").and_then(Value::as_str) {

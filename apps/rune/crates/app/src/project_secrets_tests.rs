@@ -24,8 +24,8 @@ fn project_with(value: &str) -> Project {
 }
 
 fn held(s: &mut crate::State) {
-    s.secrets.hold = true;
-    s.projects.store.projects = vec![project_with(REDACTED)];
+    s.session.secrets.hold = true;
+    s.session.projects.store.projects = vec![project_with(REDACTED)];
     s.project_secret_replied(
         SecretCall::Load {
             project_id: "p-1".into(),
@@ -33,11 +33,11 @@ fn held(s: &mut crate::State) {
         },
         Ok(json!("raw-secret")),
     );
-    s.secrets.sent.clear();
+    s.session.secrets.sent.clear();
 }
 
 fn put_calls(s: &crate::State) -> Vec<SecretCall> {
-    s.secrets
+    s.session.secrets
         .sent
         .iter()
         .filter_map(|(call, _)| match call {
@@ -56,13 +56,13 @@ fn a_prefs_write_does_not_store_a_secret_that_was_just_loaded() {
         put_calls(&s).is_empty(),
         "a layout write does not re-store a loaded secret"
     );
-    s.projects.store.projects[0]
+    s.session.projects.store.projects[0]
         .client
         .env_vars
         .as_mut()
         .unwrap()[0]
         .value = "next".into();
-    s.secrets.sent.clear();
+    s.session.secrets.sent.clear();
     s.projects_step(ProjectEvent::PersistProjectPrefs);
     assert_eq!(put_calls(&s).len(), 1, "an edited secret is stored");
 }
@@ -81,11 +81,11 @@ fn a_delete_names_the_secret_in_the_query() {
 #[test]
 fn a_second_save_waits_until_the_first_put_finishes() {
     let mut s = crate::State::default();
-    s.secrets.hold = true;
-    s.projects.store.projects = vec![project_with("one")];
+    s.session.secrets.hold = true;
+    s.session.projects.store.projects = vec![project_with("one")];
     s.projects_step(ProjectEvent::PersistProjectPrefs);
     assert_eq!(put_calls(&s).len(), 1, "the first value is stored");
-    s.projects.store.projects[0]
+    s.session.projects.store.projects[0]
         .client
         .env_vars
         .as_mut()
@@ -96,7 +96,7 @@ fn a_second_save_waits_until_the_first_put_finishes() {
     let call = put_calls(&s).remove(0);
     s.project_secret_replied(call, Ok(json!(null)));
     let body = s
-        .secrets
+        .session.secrets
         .sent
         .iter()
         .rev()
@@ -115,7 +115,7 @@ fn a_second_save_waits_until_the_first_put_finishes() {
 fn a_failed_put_does_not_keep_a_stale_cached_value() {
     let mut s = crate::State::default();
     held(&mut s);
-    s.projects.store.projects[0]
+    s.session.projects.store.projects[0]
         .client
         .env_vars
         .as_mut()
@@ -131,13 +131,13 @@ fn a_failed_put_does_not_keep_a_stale_cached_value() {
             message: "OS keychain unavailable".into(),
         }),
     );
-    s.projects.store.projects[0]
+    s.session.projects.store.projects[0]
         .client
         .env_vars
         .as_mut()
         .unwrap()[0]
         .value = "raw-secret".into();
-    s.secrets.sent.clear();
+    s.session.secrets.sent.clear();
     s.projects_step(ProjectEvent::PersistProjectPrefs);
     assert_eq!(
         put_calls(&s).len(),
@@ -150,7 +150,7 @@ fn a_failed_put_does_not_keep_a_stale_cached_value() {
 fn an_edit_to_the_placeholder_text_is_stored() {
     let mut s = crate::State::default();
     held(&mut s);
-    s.projects.store.projects[0]
+    s.session.projects.store.projects[0]
         .client
         .env_vars
         .as_mut()
@@ -158,7 +158,7 @@ fn an_edit_to_the_placeholder_text_is_stored() {
         .value = REDACTED.into();
     s.projects_step(ProjectEvent::PersistProjectPrefs);
     let body = s
-        .secrets
+        .session.secrets
         .sent
         .iter()
         .find_map(|(call, request)| match call {
@@ -176,7 +176,7 @@ fn an_edit_to_the_placeholder_text_is_stored() {
 fn a_queued_save_restores_a_value_the_older_put_replaced() {
     let mut s = crate::State::default();
     held(&mut s);
-    s.projects.store.projects[0]
+    s.session.projects.store.projects[0]
         .client
         .env_vars
         .as_mut()
@@ -184,7 +184,7 @@ fn a_queued_save_restores_a_value_the_older_put_replaced() {
         .value = "B".into();
     s.projects_step(ProjectEvent::PersistProjectPrefs);
     assert_eq!(put_calls(&s).len(), 1, "the first value is stored");
-    s.projects.store.projects[0]
+    s.session.projects.store.projects[0]
         .client
         .env_vars
         .as_mut()
@@ -195,7 +195,7 @@ fn a_queued_save_restores_a_value_the_older_put_replaced() {
     let call = put_calls(&s).remove(0);
     s.project_secret_replied(call, Ok(json!(null)));
     let body = s
-        .secrets
+        .session.secrets
         .sent
         .iter()
         .rev()
@@ -213,20 +213,20 @@ fn a_queued_save_restores_a_value_the_older_put_replaced() {
 #[test]
 fn a_readded_secret_is_not_removed_by_a_failed_cleanup() {
     let mut s = crate::State::default();
-    s.secrets.hold = true;
-    s.projects.store.projects = vec![project_with("raw-secret")];
+    s.session.secrets.hold = true;
+    s.session.projects.store.projects = vec![project_with("raw-secret")];
     s.projects_step(ProjectEvent::PersistProjectPrefs);
     let call = put_calls(&s).remove(0);
     s.project_secret_replied(call, Ok(json!(null)));
-    s.secrets.eager_drops.push(SecretName {
+    s.session.secrets.eager_drops.push(SecretName {
         project_id: "p-1".into(),
         key: "TOKEN".into(),
     });
-    s.secrets.retry_eager = true;
-    s.secrets.sent.clear();
+    s.session.secrets.retry_eager = true;
+    s.session.secrets.sent.clear();
     s.flush_secret_queue();
     assert!(
-        s.secrets
+        s.session.secrets
             .sent
             .iter()
             .all(|(call, _)| !matches!(call, SecretCall::Drop { .. })),
@@ -237,15 +237,15 @@ fn a_readded_secret_is_not_removed_by_a_failed_cleanup() {
 #[test]
 fn a_failed_project_delete_is_retried_on_the_next_save() {
     let mut s = crate::State::default();
-    s.secrets.hold = true;
-    s.projects.store.projects = vec![project_with("raw-secret")];
+    s.session.secrets.hold = true;
+    s.session.projects.store.projects = vec![project_with("raw-secret")];
     s.projects_step(ProjectEvent::PersistProjectPrefs);
     let call = put_calls(&s).remove(0);
     s.project_secret_replied(call, Ok(json!(null)));
-    s.secrets.sent.clear();
+    s.session.secrets.sent.clear();
     s.forget_project_secrets("p-1");
     let call = s
-        .secrets
+        .session.secrets
         .sent
         .iter()
         .find_map(|(call, _)| match call {
@@ -261,11 +261,11 @@ fn a_failed_project_delete_is_retried_on_the_next_save() {
             message: "OS keychain unavailable".into(),
         }),
     );
-    s.secrets.sent.clear();
-    s.projects.store.projects.clear();
+    s.session.secrets.sent.clear();
+    s.session.projects.store.projects.clear();
     s.projects_step(ProjectEvent::PersistProjectPrefs);
     assert!(
-        s.secrets
+        s.session.secrets
             .sent
             .iter()
             .any(|(call, _)| matches!(call, SecretCall::Drop { .. })),
@@ -276,26 +276,26 @@ fn a_failed_project_delete_is_retried_on_the_next_save() {
 #[test]
 fn a_removed_secret_is_deleted_only_after_the_prefs_write_succeeds() {
     let mut s = crate::State::default();
-    s.secrets.hold = true;
-    s.projects.store.projects = vec![project_with("raw-secret")];
+    s.session.secrets.hold = true;
+    s.session.projects.store.projects = vec![project_with("raw-secret")];
     s.projects_step(ProjectEvent::PersistProjectPrefs);
     let call = put_calls(&s).remove(0);
     s.project_secret_replied(call, Ok(json!(null)));
-    s.prefs_write_settled(Vec::new(), true, s.secrets.generation);
-    s.projects.store.projects[0].client.env_vars = None;
-    s.secrets.sent.clear();
+    s.prefs_write_settled(Vec::new(), true, s.session.secrets.generation);
+    s.session.projects.store.projects[0].client.env_vars = None;
+    s.session.secrets.sent.clear();
     s.projects_step(ProjectEvent::PersistProjectPrefs);
     assert!(
-        s.secrets
+        s.session.secrets
             .sent
             .iter()
             .all(|(call, _)| !matches!(call, SecretCall::Drop { .. })),
         "the delete waits for the prefs write"
     );
-    let drops = s.secrets.pending_drops.clone();
-    s.prefs_write_settled(drops, true, s.secrets.generation);
+    let drops = s.session.secrets.pending_drops.clone();
+    s.prefs_write_settled(drops, true, s.session.secrets.generation);
     assert!(
-        s.secrets
+        s.session.secrets
             .sent
             .iter()
             .any(|(call, _)| matches!(call, SecretCall::Drop { .. })),
@@ -307,7 +307,7 @@ fn a_removed_secret_is_deleted_only_after_the_prefs_write_succeeds() {
 fn a_failed_placeholder_edit_is_stored_again() {
     let mut s = crate::State::default();
     held(&mut s);
-    s.projects.store.projects[0]
+    s.session.projects.store.projects[0]
         .client
         .env_vars
         .as_mut()
@@ -323,9 +323,9 @@ fn a_failed_placeholder_edit_is_stored_again() {
             message: "OS keychain unavailable".into(),
         }),
     );
-    s.secrets.sent.clear();
+    s.session.secrets.sent.clear();
     s.projects_step(ProjectEvent::PersistProjectPrefs);
-    let body = s.secrets.sent.iter().find_map(|(call, request)| match call {
+    let body = s.session.secrets.sent.iter().find_map(|(call, request)| match call {
         SecretCall::Put { .. } => request.body.as_ref(),
         _ => None,
     });
@@ -339,7 +339,7 @@ fn a_failed_placeholder_edit_is_stored_again() {
 #[test]
 fn an_older_prefs_ack_does_not_delete_a_secret_a_later_record_still_names() {
     let mut s = crate::State::default();
-    s.secrets.hold = true;
+    s.session.secrets.hold = true;
     let mut record = Record::default();
     record.projects.insert(
         "p-1".into(),
@@ -352,7 +352,7 @@ fn an_older_prefs_ack_does_not_delete_a_secret_a_later_record_still_names() {
             ..ClientFields::default()
         },
     );
-    s.secrets.unacked.push(SentPrefs {
+    s.session.secrets.unacked.push(SentPrefs {
         generation: 2,
         record,
     });
@@ -365,7 +365,7 @@ fn an_older_prefs_ack_does_not_delete_a_secret_a_later_record_still_names() {
         1,
     );
     assert!(
-        s.secrets
+        s.session.secrets
             .sent
             .iter()
             .all(|(call, _)| !matches!(call, SecretCall::Drop { .. })),
@@ -376,13 +376,13 @@ fn an_older_prefs_ack_does_not_delete_a_secret_a_later_record_still_names() {
 #[test]
 fn an_older_prefs_ack_does_not_apply_a_newer_draft() {
     let mut s = crate::State::default();
-    s.secrets.form = Some(FormHold {
+    s.session.secrets.form = Some(FormHold {
         project_id: "p-1".into(),
         draft: Draft::default(),
         generation: 2,
     });
     s.prefs_write_settled(Vec::new(), true, 1);
-    assert!(s.secrets.form.is_some(), "the newer draft stays dirty");
+    assert!(s.session.secrets.form.is_some(), "the newer draft stays dirty");
     s.prefs_write_settled(Vec::new(), true, 2);
-    assert!(s.secrets.form.is_none(), "its own ack applies the draft");
+    assert!(s.session.secrets.form.is_none(), "its own ack applies the draft");
 }

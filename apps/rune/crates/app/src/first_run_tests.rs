@@ -163,7 +163,7 @@ fn a_halt_for_the_token_brings_the_screen_back_after_a_network_error_probe() {
     s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok" })));
     s.first_run_replied(Ask::Projects { submitted: false }, Err(HttpError::Network("blip".into())));
     assert_eq!(s.first_run.auth, AuthGate::NetworkError);
-    s.status = client::link::Status::Halted { code: "unauthorized".into(), message: "bad token".into() };
+    s.session.status = client::link::Status::Halted { code: "unauthorized".into(), message: "bad token".into() };
     s.first_run_tick(0.0);
     assert_eq!(s.first_run.auth, AuthGate::Unauthorized);
 }
@@ -362,7 +362,7 @@ fn failed_health_retries_preserve_the_live_startup_connection() {
     assert_eq!(projects(&s), 1, "the startup timeout probes the token once");
     s.first_run_replied(Ask::Projects { submitted: false }, Err(HttpError::Network("down".into())));
     assert_eq!(s.first_run.connect_attempts, 1, "the shell opened its one startup link");
-    s.status = client::link::Status::Live;
+    s.session.status = client::link::Status::Live;
     let auth = s.first_run.auth;
     for now in [30.0, 60.0, 90.0] {
         s.first_run_tick(now);
@@ -370,7 +370,7 @@ fn failed_health_retries_preserve_the_live_startup_connection() {
         assert_eq!(projects(&s), 1);
         assert_eq!(s.first_run.auth, auth);
         assert_eq!(s.first_run.connect_attempts, 1);
-        assert_eq!(s.status, client::link::Status::Live);
+        assert_eq!(s.session.status, client::link::Status::Live);
     }
 }
 

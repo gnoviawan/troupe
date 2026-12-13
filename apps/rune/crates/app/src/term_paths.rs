@@ -48,8 +48,8 @@ impl State {
         if d.phase != Phase::Up || d.clicks > 1 || d.cancelled() || !opens(mods) || self.terminal_wants_mouse(id) {
             return false;
         }
-        let m = self.terms.metrics();
-        let Some(view) = self.terms.views.get(id) else { return false };
+        let m = self.session.terms.metrics();
+        let Some(view) = self.session.terms.views.get(id) else { return false };
         if view.selection.is_some() {
             return false;
         }
@@ -67,10 +67,10 @@ impl State {
     /// Opens `raw` from terminal `id`'s output: resolved under the terminal's folder, then its
     /// project's root.
     pub(crate) fn open_terminal_path(&mut self, id: &str, raw: &str) {
-        let session = self.terms.sessions.get(id);
+        let session = self.session.terms.sessions.get(id);
         let cwd = session.map(|s| s.cwd.clone()).filter(|c| !c.trim().is_empty());
         let root = session
-            .and_then(|s| self.projects.store.projects.iter().find(|p| p.id == s.project_id))
+            .and_then(|s| self.session.projects.store.projects.iter().find(|p| p.id == s.project_id))
             .and_then(|p| p.path.clone())
             .filter(|p| !p.trim().is_empty());
         let paths = match file_links::candidates(raw, cwd.as_deref(), root.as_deref()) {
@@ -81,8 +81,8 @@ impl State {
             }
         };
         let (probe, step) = Probe::start(paths);
-        let request = self.chat.next_file_link;
-        self.chat.next_file_link += 1;
+        let request = self.session.chat.next_file_link;
+        self.session.chat.next_file_link += 1;
         let url = match step {
             Step::Info(path) => format!("/fs/info?path={}", ui::composer::encode_query(&path)),
             Step::Read(path) => format!("/fs/read?path={}", ui::composer::encode_query(&path)),
@@ -90,9 +90,9 @@ impl State {
             Step::Fail(failure) => return self.toast_error(&file_links::message(raw, failure), ""),
         };
         // The host's answers go on through the chat's file link probe.
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => {
-                self.chat.file_links.insert(request, (raw.to_owned(), probe));
+                self.session.chat.file_links.insert(request, (raw.to_owned(), probe));
                 host.fetch(url, Fetch::FileLink(request));
             }
             None => {

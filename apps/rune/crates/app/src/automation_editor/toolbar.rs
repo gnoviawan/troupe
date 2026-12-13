@@ -133,7 +133,7 @@ pub(crate) fn diagram_toolbar(t: &Tokens, prefix: &str, lens: FlowLens, phone: b
 
 fn editor_lens(s: &mut State) -> &mut FlowState {
     &mut s
-        .automations
+        .session.automations
         .editor
         .as_mut()
         .expect("the editor is open")
@@ -157,7 +157,7 @@ pub(crate) fn editor_toolbar(t: &Tokens, ed: &EditorUi, phone: bool) -> El {
     )
     .on_press(move |s: &mut State| {
         let open = s
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .is_some_and(|e| e.adding.as_ref().is_some_and(|r| r.anchor.is_none()));

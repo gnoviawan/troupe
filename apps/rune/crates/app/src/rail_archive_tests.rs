@@ -53,7 +53,7 @@ fn secondary(rt: &mut Runtime<State>, key: &str) {
 
 fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<Value> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -64,7 +64,7 @@ fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<Value> {
 }
 
 fn answer_last(rt: &mut Runtime<State>, result: Result<Option<Value>, WsError>) {
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(move |s, _| {
         s.apply(Output::Reply { call, result: result.clone() });
         true

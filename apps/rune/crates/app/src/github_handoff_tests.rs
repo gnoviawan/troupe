@@ -44,13 +44,13 @@ fn ready(item: &ItemRef) -> State {
     let mut s = crate::tests::showing_alpha();
     s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.apply(Output::Reply { call: 9, result: Ok(None) });
-    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.is_git_repo = Some(true);
     s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A" }])));
     s.last_agent_loaded(Some(json!({ "agentId": "cfg", "mode": "acp" })));
     s.github_step(Event::LoadItem(item.clone(), None));
     let kind = if item.kind == ItemKind::Pr { "pr" } else { "issue" };
-    for (task, _) in std::mem::take(&mut s.github.unsent) {
+    for (task, _) in std::mem::take(&mut s.session.github.unsent) {
         s.github_replied(task, Ok(detail(kind, item.number)));
     }
     s
@@ -58,7 +58,7 @@ fn ready(item: &ItemRef) -> State {
 
 /// The call of the newest store command of `kind` on the links key, and its payload.
 fn links_call(s: &State, kind: WsRequestType) -> Option<(u64, Value)> {
-    s.sync.sent.iter().rev().find_map(|c| match c {
+    s.session.sync.sent.iter().rev().find_map(|c| match c {
         Command::Call { call, kind: k, payload, .. }
             if *k == kind && payload["key"].as_str().is_some_and(|key| key.ends_with("github/chat-links/p-a")) =>
         {
@@ -74,11 +74,11 @@ fn read_links(s: &mut State, stored: Value) {
 }
 
 fn spawns(s: &State) -> usize {
-    s.sync.sent.iter().filter(|c| matches!(c, Command::Call { kind: WsRequestType::SpawnAgent, .. })).count()
+    s.session.sync.sent.iter().filter(|c| matches!(c, Command::Call { kind: WsRequestType::SpawnAgent, .. })).count()
 }
 
 fn prompts(s: &State) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -125,14 +125,14 @@ fn ask_waits_for_the_links_then_starts_a_linked_chat_with_its_question_as_a_draf
     assert_eq!(saved[0]["action"], "ask");
     assert_eq!(saved[0]["itemId"], "github.com/acme/app#12");
     // Every turn of the chat carries the read-only guard, the first one included.
-    assert!(s.chat.acp.book.read_only_guards["chat-ask"].contains("gh issue view 12 --repo acme/app"));
+    assert!(s.session.chat.acp.book.read_only_guards["chat-ask"].contains("gh issue view 12 --repo acme/app"));
     let linked = s.github_linked_chats("p-a", "github.com/acme/app#12");
     assert_eq!(linked.iter().map(|l| (l.link.session_id.as_str(), l.link.action)).collect::<Vec<_>>(), [("chat-ask", Action::Ask)]);
     // Deleting the chat from the rail drops its link and guard, and saves the list.
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.github_unlink_chat("chat-ask");
     assert!(s.github_linked_chats("p-a", "github.com/acme/app#12").is_empty());
-    assert!(!s.chat.acp.book.read_only_guards.contains_key("chat-ask"));
+    assert!(!s.session.chat.acp.book.read_only_guards.contains_key("chat-ask"));
     let (_, write) = links_call(&s, WsRequestType::StoreWrite).expect("the list is saved");
     assert_eq!(model::persistence::unwrap_stored(write["value"].clone()), json!([]));
 }
@@ -186,7 +186,7 @@ fn hydrated_links_count_only_chats_that_still_exist_and_a_failed_read_stops_the_
     );
     let linked = s.github_linked_chats("p-a", "github.com/acme/app#15");
     assert_eq!(linked.iter().map(|l| l.link.session_id.as_str()).collect::<Vec<_>>(), ["chat-1"], "a deleted chat drops out");
-    assert!(s.chat.acp.book.read_only_guards.contains_key("chat-1"));
+    assert!(s.session.chat.acp.book.read_only_guards.contains_key("chat-1"));
 }
 
 #[test]
@@ -196,9 +196,9 @@ fn start_working_resolves_the_base_then_makes_a_worktree_named_after_the_issue()
     s.github_hydrate_links("p-a");
     read_links(&mut s, Value::Null);
     s.github_handoff(&issue, Action::Start);
-    assert!(s.worktrees.sent.iter().any(|r| r.path == "/worktree/resolve-base-branch"));
+    assert!(s.session.worktrees.sent.iter().any(|r| r.path == "/worktree/resolve-base-branch"));
     s.worktree_replied(WorktreeFetch::HandoffBase, Ok(json!({ "defaultBase": "main", "currentBranch": "dev", "isDetached": false })));
-    let c = s.worktrees.launch.clone().expect("the worktree is being made");
+    let c = s.session.worktrees.launch.clone().expect("the worktree is being made");
     assert_eq!((c.base.as_str(), c.id.as_str()), ("main", "issue-12-fix-the-crash"));
     assert_eq!(c.names().1, "chat/issue-12-fix-the-crash");
     let mut retried = c.clone();
@@ -212,13 +212,13 @@ fn start_working_resolves_the_base_then_makes_a_worktree_named_after_the_issue()
 fn sign_in_opens_a_named_terminal_and_types_the_login_command_once_the_shell_prints() {
     let item = at(ItemKind::Issue, 12);
     let mut s = ready(&item);
-    s.terms.sent.clear();
+    s.session.terms.sent.clear();
     s.github_sign_in("gh auth login --hostname github.com");
     s.github_sign_in("gh auth login --hostname github.com");
-    let spawns = s.terms.sent.iter().filter(|c| matches!(c, TermCommand::Call { kind: WebTerminalRequestType::Spawn, .. })).count();
+    let spawns = s.session.terms.sent.iter().filter(|c| matches!(c, TermCommand::Call { kind: WebTerminalRequestType::Spawn, .. })).count();
     assert_eq!(spawns, 1, "a second press while it opens adds no terminal");
     let call = s
-        .terms
+        .session.terms
         .sent
         .iter()
         .find_map(|c| match c {
@@ -233,9 +233,9 @@ fn sign_in_opens_a_named_terminal_and_types_the_login_command_once_the_shell_pri
         call,
         result: Ok(json!({ "id": "pty-9", "shell": "bash", "cwd": "/w/alpha", "pid": 10, "cols": 80, "rows": 24, "claim": "c" })),
     });
-    assert_eq!(s.terms.names.get("pty-9").map(String::as_str), Some(crate::github_handoff::SIGN_IN_TAB));
+    assert_eq!(s.session.terms.names.get("pty-9").map(String::as_str), Some(crate::github_handoff::SIGN_IN_TAB));
     let writes = |s: &State| -> Vec<String> {
-        s.terms
+        s.session.terms
             .sent
             .iter()
             .filter_map(|c| match c {
@@ -257,9 +257,9 @@ fn sign_in_opens_a_named_terminal_and_types_the_login_command_once_the_shell_pri
 fn sign_in_refuses_a_command_with_control_characters() {
     let item = at(ItemKind::Issue, 12);
     let mut s = ready(&item);
-    s.terms.sent.clear();
+    s.session.terms.sent.clear();
     s.github_sign_in("gh auth login\nrm -rf ~");
-    assert!(s.terms.sent.is_empty());
+    assert!(s.session.terms.sent.is_empty());
 }
 
 /// PR 15 loaded with a failing check (job 5) on its head and one unresolved review thread.
@@ -273,7 +273,7 @@ fn pr_with_work() -> (State, ItemRef) {
     }]);
     s.github_step(Event::LoadItem(pr.clone(), None));
     s.github_step(Event::LoadChecks(pr.clone(), None));
-    for (task, request) in std::mem::take(&mut s.github.unsent) {
+    for (task, request) in std::mem::take(&mut s.session.github.unsent) {
         let reply = if request.path == "/github/checks" {
             json!({ "headSha": "abc123", "rollup": "failure", "fetchedAt": "x", "checks": [
                 { "name": "test", "workflow": "CI", "status": "failure", "detailsUrl": null, "jobId": 5 },
@@ -291,7 +291,7 @@ fn pr_with_work() -> (State, ItemRef) {
 /// The hand-off's worktree made: the PR step runs next.
 fn worktree_made(s: &mut State) {
     s.worktree_replied(WorktreeFetch::HandoffBase, Ok(json!({ "defaultBase": "main", "currentBranch": "dev", "isDetached": false })));
-    let c = s.worktrees.launch.clone().expect("the worktree is being made");
+    let c = s.session.worktrees.launch.clone().expect("the worktree is being made");
     let path = format!("/w/alpha/.termul/worktrees/{}", c.id);
     s.worktree_replied(
         WorktreeFetch::Create { progress: c.progress.clone() },
@@ -302,7 +302,7 @@ fn worktree_made(s: &mut State) {
 #[test]
 fn fix_ci_checks_out_the_pr_head_and_reads_the_failed_logs_before_the_agent_starts() {
     let (mut s, pr) = pr_with_work();
-    let names: Vec<_> = model::github::handoff::actions(&s.github.cache.item(&pr).unwrap().data.clone().unwrap(), s.github_current_checks(&pr).as_ref(), true)
+    let names: Vec<_> = model::github::handoff::actions(&s.session.github.cache.item(&pr).unwrap().data.clone().unwrap(), s.github_current_checks(&pr).as_ref(), true)
         .iter()
         .map(|a| a.label)
         .collect();
@@ -310,7 +310,7 @@ fn fix_ci_checks_out_the_pr_head_and_reads_the_failed_logs_before_the_agent_star
     s.github_handoff(&pr, Action::FixCi);
     worktree_made(&mut s);
     assert_eq!(spawns(&s), 0, "the agent waits for the PR step");
-    let sent = std::mem::take(&mut s.github.handoff.sent);
+    let sent = std::mem::take(&mut s.session.github.handoff.sent);
     assert_eq!(sent.iter().map(|(_, r)| r.path.as_str()).collect::<Vec<_>>(), ["/github/checkout-pr", "/github/check-log"]);
     assert_eq!(sent[0].1.body.as_ref().unwrap()["number"], 15);
     assert_eq!(sent[1].1.body.as_ref().unwrap()["jobId"], 5);
@@ -319,7 +319,7 @@ fn fix_ci_checks_out_the_pr_head_and_reads_the_failed_logs_before_the_agent_star
     assert_eq!(spawns(&s), 0);
     s.github_handoff_fetched(checkout, Ok(json!({ "headSha": "abc123", "headRefName": "fix/crash", "pushCommand": "git push origin HEAD:fix/crash" })));
     assert_eq!(spawns(&s), 1, "then the agent starts");
-    let launch = s.composer.launching.clone().expect("launching");
+    let launch = s.session.composer.launching.clone().expect("launching");
     assert_eq!(launch.worktree.as_ref().map(|w| w.branch.as_str()), Some("fix/crash"), "the chat tracks the PR head branch");
     let ui::composer::Send::Text { text } = &launch.send else { panic!("a text turn") };
     assert!(text.starts_with("Fix the failing CI checks on pull request acme/app#15."));
@@ -335,15 +335,15 @@ fn a_refused_checkout_calls_the_launch_off_and_removes_its_worktree() {
     let (mut s, pr) = pr_with_work();
     s.github_handoff(&pr, Action::FixCi);
     worktree_made(&mut s);
-    let worktree_path = s.composer.launching.as_ref().and_then(|l| l.worktree.as_ref()).expect("the launch worktree").path.clone();
-    let sent = std::mem::take(&mut s.github.handoff.sent);
+    let worktree_path = s.session.composer.launching.as_ref().and_then(|l| l.worktree.as_ref()).expect("the launch worktree").path.clone();
+    let sent = std::mem::take(&mut s.session.github.handoff.sent);
     s.github_handoff_fetched(
         sent[0].0.clone(),
         Err(client::http::HttpError::Refused { status: 200, code: "GH_FORK_PUSH_BLOCKED".into(), message: "You cannot push to this fork.".into() }),
     );
-    assert!(s.composer.launching.is_none());
+    assert!(s.session.composer.launching.is_none());
     assert_eq!(spawns(&s), 0);
-    let remove = s.worktrees.sent.iter().find(|r| r.path == "/worktree/remove").expect("its worktree goes");
+    let remove = s.session.worktrees.sent.iter().find(|r| r.path == "/worktree/remove").expect("its worktree goes");
     let expected = json!({ "projectPath": "/w/alpha", "worktreePath": worktree_path, "force": true });
     assert_eq!(remove.body.as_ref(), Some(&expected), "rollback matches the desktop launch rollback exactly");
     // A late log reply of the called-off launch changes nothing.
@@ -356,18 +356,18 @@ fn resolve_comments_hands_off_only_the_chosen_threads() {
     let (mut s, pr) = pr_with_work();
     s.github_handoff(&pr, Action::ResolveComments);
     assert!(s.overlays.is_open(crate::github_handoff_pr::RESOLVE_DIALOG));
-    assert_eq!(s.github.handoff.resolve.as_ref().map(|p| p.selected.len()), Some(1), "every unresolved thread starts on");
+    assert_eq!(s.session.github.handoff.resolve.as_ref().map(|p| p.selected.len()), Some(1), "every unresolved thread starts on");
     s.github_toggle_resolve("t1");
     s.github_confirm_resolve();
-    assert!(s.worktrees.sent.iter().all(|r| r.path != "/worktree/resolve-base-branch"), "nothing chosen, nothing handed off");
+    assert!(s.session.worktrees.sent.iter().all(|r| r.path != "/worktree/resolve-base-branch"), "nothing chosen, nothing handed off");
     s.github_handoff(&pr, Action::ResolveComments);
     s.github_confirm_resolve();
     assert!(!s.overlays.is_open(crate::github_handoff_pr::RESOLVE_DIALOG));
     worktree_made(&mut s);
-    let sent = std::mem::take(&mut s.github.handoff.sent);
+    let sent = std::mem::take(&mut s.session.github.handoff.sent);
     assert_eq!(sent.len(), 1, "no logs to read");
     s.github_handoff_fetched(sent[0].0.clone(), Ok(json!({ "headSha": "abc123", "headRefName": "fix/crash", "pushCommand": "git push" })));
-    let launch = s.composer.launching.clone().expect("launching");
+    let launch = s.session.composer.launching.clone().expect("launching");
     let ui::composer::Send::Text { text } = &launch.send else { panic!("a text turn") };
     assert!(text.starts_with("Address one review thread on pull request acme/app#15."));
     assert!(text.contains("Thread 1: src/app.ts:10"));

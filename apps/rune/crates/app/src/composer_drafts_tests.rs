@@ -20,7 +20,7 @@ use crate::tests::loaded;
 fn chat() -> (State, Host) {
     let mut s = loaded();
     s.install_new_chat("chat-1", "agent-1");
-    s.chat.acp.agents.insert(
+    s.session.chat.acp.agents.insert(
         "agent-1".into(),
         json!({ "capabilities": { "promptCapabilities": { "image": true, "embeddedContext": true } } }),
     );
@@ -29,13 +29,13 @@ fn chat() -> (State, Host) {
 
 /// `host`'s composer drawn on screen this frame.
 fn show(s: &State, host: &Host) {
-    s.composer.attach.shown.borrow_mut().push(host.clone());
+    s.session.composer.attach.shown.borrow_mut().push(host.clone());
 }
 
 /// The draft store calls of `kind` sent so far: (call number, device key, value). Other
 /// store keys (the shell layout) are left out.
 fn calls(s: &State, kind: WsRequestType) -> Vec<(u64, String, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -249,7 +249,7 @@ fn a_message_edit_stops_saving_that_chats_draft() {
 fn closing_and_reopening_a_chat_after_a_message_edit_resumes_draft_saving() {
     let (mut s, host) = chat();
     let key = chat_key(&s, &host);
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     s.sync_chats();
     show(&s, &host);
     s.composer_drafts_tick();
@@ -271,7 +271,7 @@ fn closing_and_reopening_a_chat_after_a_message_edit_resumes_draft_saving() {
     assert!(std::path::Path::new(&temp_path).exists(), "owned temp file exists while staged");
 
     // While the tab stays open (even behind another tab when not drawn), suppression holds.
-    s.composer.attach.shown.borrow_mut().clear();
+    s.session.composer.attach.shown.borrow_mut().clear();
     s.now = 1.0;
     s.composer_drafts_tick();
     assert!(
@@ -280,7 +280,7 @@ fn closing_and_reopening_a_chat_after_a_message_edit_resumes_draft_saving() {
     );
 
     // Closing the chat tab unmounts the panel: the unsent edit seed and temp files are cleaned up.
-    let tab_id = model::workspace::leaves(s.workspace.root())
+    let tab_id = model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .find_map(|tab| match tab {
@@ -290,7 +290,7 @@ fn closing_and_reopening_a_chat_after_a_message_edit_resumes_draft_saving() {
             _ => None,
         })
         .expect("chat-1 tab is open");
-    s.workspace.close(&tab_id);
+    s.session.workspace.close(&tab_id);
     s.sync_chats();
     s.now = 2.0;
     s.composer_drafts_tick();
@@ -300,10 +300,10 @@ fn closing_and_reopening_a_chat_after_a_message_edit_resumes_draft_saving() {
     );
     assert_eq!(text(&s, &host), "", "unmounting discards the edit seed");
     assert!(!std::path::Path::new(&temp_path).exists(), "unmounting unlinks owned temp attachments");
-    assert!(s.composer.attach.thumbs.is_empty(), "unmounting clears cached attachment thumbnails");
+    assert!(s.session.composer.attach.thumbs.is_empty(), "unmounting clears cached attachment thumbnails");
 
     // Reopening the same chat starts a fresh mount that reads once and saves new drafts again.
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     s.sync_chats();
     show(&s, &host);
     s.composer_drafts_tick();
@@ -363,15 +363,15 @@ fn pasted_files_attach_as_a_drop_and_win_over_the_clipboard_text() {
 fn files_pasted_on_the_web_land_only_in_the_focused_composer() {
     let (mut s, host) = chat();
     let arrival = || Arrival { host: None, epoch: 0, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0, refocus: false };
-    s.composer.attach.focused = None;
+    s.session.composer.attach.focused = None;
     assert!(s.pasted_arrivals(vec![arrival()]).is_empty(), "a paste into another field attaches nothing");
     show(&s, &host);
     s.note_composer_focus(Some("composer-chat-chat-1-field"));
-    assert_eq!(s.composer.attach.focused, Some(host.clone()));
+    assert_eq!(s.session.composer.attach.focused, Some(host.clone()));
     let routed = s.pasted_arrivals(vec![arrival()]);
     assert_eq!(routed.iter().map(|a| a.host.clone()).collect::<Vec<_>>(), [Some(host)]);
     s.note_composer_focus(None);
-    assert_eq!(s.composer.attach.focused, None, "focus leaving the composer clears it");
+    assert_eq!(s.session.composer.attach.focused, None, "focus leaving the composer clears it");
 }
 
 #[test]
@@ -384,15 +384,15 @@ fn pasted_web_files_attach_to_paste_target_even_when_focus_moves_during_read() {
 
     // Non-composer paste at paste time captures None even if focus moves into B afterward.
     s.note_composer_focus(None);
-    assert_eq!(capture_paste_host(&s.composer.attach.paste_target), None);
+    assert_eq!(capture_paste_host(&s.session.composer.attach.paste_target), None);
 
     // Focus composer A when paste fires, then move focus to composer B during async read.
     s.note_composer_focus(Some("composer-chat-chat-1-field"));
-    let (target_at_paste, epoch_at_paste) = capture_paste_host(&s.composer.attach.paste_target).expect("target A");
+    let (target_at_paste, epoch_at_paste) = capture_paste_host(&s.session.composer.attach.paste_target).expect("target A");
     assert_eq!(target_at_paste, host_a);
 
     s.note_composer_focus(Some("composer-chat-chat-2-field"));
-    assert_eq!(s.composer.attach.focused, Some(host_b.clone()));
+    assert_eq!(s.session.composer.attach.focused, Some(host_b.clone()));
 
     let routed = s.pasted_arrivals(vec![Arrival {
         host: Some(target_at_paste),
@@ -426,7 +426,7 @@ fn pasted_web_files_attach_to_paste_target_even_when_focus_moves_during_read() {
 #[test]
 fn stale_draft_read_from_prior_mount_does_not_settle_reopened_chat() {
     let (mut s, host) = chat();
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     s.sync_chats();
     show(&s, &host);
     s.composer_drafts_tick();
@@ -434,7 +434,7 @@ fn stale_draft_read_from_prior_mount_does_not_settle_reopened_chat() {
 
     // Seed an edit and close the chat before the first StoreRead reply arrives.
     s.composer_draft_seeded(&host);
-    let tab_id = model::workspace::leaves(s.workspace.root())
+    let tab_id = model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .find_map(|tab| match tab {
@@ -442,11 +442,11 @@ fn stale_draft_read_from_prior_mount_does_not_settle_reopened_chat() {
             _ => None,
         })
         .expect("chat-1 tab");
-    s.workspace.close(&tab_id);
+    s.session.workspace.close(&tab_id);
     s.sync_chats();
 
     // Reopen the chat: a fresh StoreRead goes out.
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     s.sync_chats();
     show(&s, &host);
     s.composer_drafts_tick();
@@ -460,7 +460,7 @@ fn stale_draft_read_from_prior_mount_does_not_settle_reopened_chat() {
         result: Ok(Some(json!({ "revision": 1, "value": model::persistence::stored(json!("stale prior mount")) }))),
     });
     assert!(
-        s.composer.saved.by_host.get(&host).is_some_and(|saved| saved.reading),
+        s.session.composer.saved.by_host.get(&host).is_some_and(|saved| saved.reading),
         "reopened mount still waits for its own read"
     );
     assert_eq!(text(&s, &host), "");
@@ -476,16 +476,16 @@ fn stale_draft_read_from_prior_mount_does_not_settle_reopened_chat() {
 #[test]
 fn late_attachment_read_for_unmounted_chat_is_dropped_while_backgrounded_chat_stays() {
     let (mut s, host) = chat();
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     s.sync_chats();
     show(&s, &host);
     s.note_composer_focus(Some("composer-chat-chat-1-field"));
-    let (captured_host, captured_epoch) = capture_paste_host(&s.composer.attach.paste_target).expect("captured");
+    let (captured_host, captured_epoch) = capture_paste_host(&s.session.composer.attach.paste_target).expect("captured");
 
     // Backgrounding the tab (not drawn) keeps the same mount epoch so pending reads still attach.
-    s.composer.attach.shown.borrow_mut().clear();
+    s.session.composer.attach.shown.borrow_mut().clear();
     s.composer_drafts_tick();
-    s.composer.attach.inbox.borrow_mut().push(Arrival {
+    s.session.composer.attach.inbox.borrow_mut().push(Arrival {
         host: Some(captured_host.clone()),
         epoch: captured_epoch,
         files: vec![ReadFile {
@@ -502,7 +502,7 @@ fn late_attachment_read_for_unmounted_chat_is_dropped_while_backgrounded_chat_st
 
     // Closing the chat tab unmounts it and invalidates any still-pending reads from that mount.
     s.composer_draft_seeded(&host);
-    let tab_id = model::workspace::leaves(s.workspace.root())
+    let tab_id = model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .find_map(|tab| match tab {
@@ -510,7 +510,7 @@ fn late_attachment_read_for_unmounted_chat_is_dropped_while_backgrounded_chat_st
             _ => None,
         })
         .expect("chat-1 tab");
-    s.workspace.close(&tab_id);
+    s.session.workspace.close(&tab_id);
     s.sync_chats();
 
     let late_pasted = s.pasted_arrivals(vec![Arrival {
@@ -527,7 +527,7 @@ fn late_attachment_read_for_unmounted_chat_is_dropped_while_backgrounded_chat_st
     }]);
     assert!(late_pasted.is_empty(), "unmounted chat drops late paste read");
 
-    s.composer.attach.inbox.borrow_mut().push(Arrival {
+    s.session.composer.attach.inbox.borrow_mut().push(Arrival {
         host: Some(captured_host),
         epoch: captured_epoch,
         files: vec![ReadFile {
@@ -685,9 +685,9 @@ fn a_restored_skill_pill_lists_the_skills_and_send_waits_for_them() {
     let token = ui::composer::Pill::Skill { name: "tidy".into(), path: String::new() }.token();
     answer_read(&mut s, Some(&format!("{token} please")));
     let root = s.root_of(&host).unwrap_or_default();
-    assert!(s.composer.skills_loading.contains(&root), "the restore lists the project's skills");
+    assert!(s.session.composer.skills_loading.contains(&root), "the restore lists the project's skills");
 
-    let prompts = |s: &State| s.sync.sent.iter().filter(|c| matches!(c, Command::Call { kind: WsRequestType::SendPrompt, .. })).count();
+    let prompts = |s: &State| s.session.sync.sent.iter().filter(|c| matches!(c, Command::Call { kind: WsRequestType::SendPrompt, .. })).count();
     s.composer_send(&host);
     assert_eq!(prompts(&s), 0, "no send while the skills list is out");
     assert!(s.toasts.visible().iter().any(|t| t.title == "Skills are still loading"));
@@ -706,7 +706,7 @@ fn a_launcher_send_resolves_a_skill_pill_from_the_skills_list() {
     let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
     let s = &mut rt.state;
     // No agent configs: a Send that gets past composing stops at "No agent to start".
-    s.composer.picked_read = true;
+    s.session.composer.picked_read = true;
     let host = Host::Launcher(crate::new_chat::QUICK.into());
     let token = ui::composer::Pill::Skill { name: "tidy".into(), path: String::new() }.token();
     s.draft_mut(&host).edit = field::edit_of(&ui::composer::parse_display(&format!("{token} please")));
@@ -728,9 +728,9 @@ fn an_unreadable_skills_list_is_asked_again_on_send() {
     let root = s.root_of(&host).unwrap_or_default();
     s.fetch_skills_for(root.clone());
     s.skills_listed(root.clone(), Ok(json!({ "not": "a list" })));
-    assert!(!s.composer.skills.contains_key(&root), "an undecodable list is forgotten");
+    assert!(!s.session.composer.skills.contains_key(&root), "an undecodable list is forgotten");
     let token = ui::composer::Pill::Skill { name: "tidy".into(), path: String::new() }.token();
     s.draft_mut(&host).edit = field::edit_of(&ui::composer::parse_display(&format!("{token} go")));
     s.composer_send(&host);
-    assert!(s.composer.skills_loading.contains(&root), "the send asks for the list again");
+    assert!(s.session.composer.skills_loading.contains(&root), "the send asks for the list again");
 }

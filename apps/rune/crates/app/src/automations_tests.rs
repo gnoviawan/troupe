@@ -43,7 +43,7 @@ fn detail(a: &Value) -> Value {
 pub(crate) fn answer_all(s: &mut State, answer: &dyn Fn(&str, &str) -> Value) -> Vec<String> {
     let mut seen = Vec::new();
     for _ in 0..8 {
-        let calls = std::mem::take(&mut s.automations.unsent);
+        let calls = std::mem::take(&mut s.session.automations.unsent);
         if calls.is_empty() {
             break;
         }
@@ -85,15 +85,15 @@ fn the_tab_reads_the_list_then_the_first_automation_and_its_runs() {
         calls.contains(&"GET /api/automations/a1/runs?limit=25".to_owned()),
         "{calls:?}"
     );
-    assert_eq!(s.automations.selected(), Some("a1"));
+    assert_eq!(s.session.automations.selected(), Some("a1"));
     assert_eq!(
-        s.automations
+        s.session.automations
             .detail
             .of("a1")
             .map(|d| d.automation.name.as_str()),
         Some("Digest")
     );
-    assert_eq!(s.automations.runs.of("a1").map(Vec::len), Some(3));
+    assert_eq!(s.session.automations.runs.of("a1").map(Vec::len), Some(3));
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn picking_another_automation_reads_its_detail() {
         "{calls:?}"
     );
     assert_eq!(
-        s.automations
+        s.session.automations
             .detail
             .of("a2")
             .map(|d| d.automation.name.as_str()),
@@ -123,7 +123,7 @@ fn delete_asks_first_and_only_the_confirm_deletes() {
     s.automation_ask_delete();
     assert!(s.overlays.is_open(DELETE_CONFIRM));
     assert!(
-        s.automations.unsent.is_empty(),
+        s.session.automations.unsent.is_empty(),
         "nothing is deleted before the confirm"
     );
     s.automation_confirm_delete();
@@ -143,7 +143,7 @@ fn run_now_opens_the_new_run_and_polls_its_steps_while_it_works() {
     s.automation_run_now();
     let calls = answer_all(&mut s, &host);
     assert_eq!(calls[0], "POST /api/automations/a1/run");
-    assert_eq!(s.automations.run_id.as_deref(), Some("run-2"));
+    assert_eq!(s.session.automations.run_id.as_deref(), Some("run-2"));
     assert!(
         calls.contains(&"GET /api/automation-runs/run-2/steps".to_owned()),
         "{calls:?}"
@@ -160,10 +160,10 @@ fn cancel_run_posts_without_a_confirm_as_react_does() {
     s.automations_tick(2.0);
     answer_all(&mut s, &host);
     s.automation_cancel_run();
-    assert!(s.automations.cancelling);
+    assert!(s.session.automations.cancelling);
     let calls = answer_all(&mut s, &host);
     assert_eq!(calls[0], "POST /api/automation-runs/run-3/cancel");
-    assert!(!s.automations.cancelling);
+    assert!(!s.session.automations.cancelling);
 }
 
 #[test]
@@ -240,7 +240,7 @@ fn the_editor_adds_two_steps_connects_them_and_saves_one_batch() {
     s.automation_add(model::automations::NodeKind::Wait);
     s.automation_request_add_after("wait", model::automations::Port::Out, [0.0, 0.0]);
     s.automation_add(model::automations::NodeKind::Fail);
-    let editor = s.automations.editor.as_ref().expect("editor");
+    let editor = s.session.automations.editor.as_ref().expect("editor");
     let ids: Vec<&str> = editor
         .draft
         .doc
@@ -267,7 +267,7 @@ fn the_editor_adds_two_steps_connects_them_and_saves_one_batch() {
         to: "wait".into(),
     });
     assert_eq!(
-        s.automations.editor.as_ref().unwrap().draft.pending.len(),
+        s.session.automations.editor.as_ref().unwrap().draft.pending.len(),
         2
     );
     s.automation_flow_event(troupe_flow::canvas::FlowEvent::Connect {
@@ -276,7 +276,7 @@ fn the_editor_adds_two_steps_connects_them_and_saves_one_batch() {
         to: "wait".into(),
     });
     assert_eq!(
-        s.automations.editor.as_ref().unwrap().draft.pending.len(),
+        s.session.automations.editor.as_ref().unwrap().draft.pending.len(),
         3
     );
     s.automation_save();
@@ -286,7 +286,7 @@ fn the_editor_adds_two_steps_connects_them_and_saves_one_batch() {
         calls.contains(&"POST /api/automations/a1/layout".to_owned()),
         "{calls:?}"
     );
-    let editor = s.automations.editor.as_ref().expect("editor");
+    let editor = s.session.automations.editor.as_ref().expect("editor");
     assert!(!editor.draft.dirty() && !editor.saving);
 }
 
@@ -301,9 +301,9 @@ fn closing_a_dirty_editor_asks_first() {
         s.overlays
             .is_open(crate::automation_editor::DISCARD_CONFIRM)
     );
-    assert!(s.automations.editor.is_some());
+    assert!(s.session.automations.editor.is_some());
     s.automation_discard_and_close();
-    assert!(s.automations.editor.is_none());
+    assert!(s.session.automations.editor.is_none());
 }
 
 #[test]
@@ -314,11 +314,11 @@ fn deleting_a_step_needs_no_confirm_and_undo_brings_it_back() {
     s.automation_flow_event(troupe_flow::canvas::FlowEvent::Select(Some(
         troupe_flow::canvas::Selection::Card("check".into()),
     )));
-    s.automations.editor.as_mut().unwrap().flow.selection =
+    s.session.automations.editor.as_mut().unwrap().flow.selection =
         Some(troupe_flow::canvas::Selection::Card("check".into()));
     s.automation_delete_selected();
     assert!(
-        s.automations
+        s.session.automations
             .editor
             .as_ref()
             .unwrap()
@@ -329,7 +329,7 @@ fn deleting_a_step_needs_no_confirm_and_undo_brings_it_back() {
             .is_none()
     );
     s.automation_undo();
-    let editor = s.automations.editor.as_ref().unwrap();
+    let editor = s.session.automations.editor.as_ref().unwrap();
     assert!(editor.draft.doc.graph.node("check").is_some());
     assert!(
         !editor.draft.dirty(),
@@ -343,11 +343,11 @@ fn the_inspector_writes_a_steps_fields_as_one_update() {
     answer_all(&mut s, &host);
     s.automation_edit();
     s.automation_inspect(Some("alert".into()));
-    let editor = s.automations.editor.as_mut().unwrap();
+    let editor = s.session.automations.editor.as_mut().unwrap();
     editor.fields.a = rune::TextEdit::new("Something broke");
     editor.fields.label = rune::TextEdit::new("Alarm");
     s.automation_commit_fields();
-    let draft = &s.automations.editor.as_ref().unwrap().draft;
+    let draft = &s.session.automations.editor.as_ref().unwrap().draft;
     let node = draft.doc.graph.node("alert").unwrap();
     assert_eq!(node.label, "Alarm");
     assert!(
@@ -369,7 +369,7 @@ fn delete_removes_the_automation_the_confirm_named_even_after_the_selection_move
     };
     s.automation_changed(None);
     answer_all(&mut s, &only_a2);
-    assert_eq!(s.automations.selected(), Some("a2"));
+    assert_eq!(s.session.automations.selected(), Some("a2"));
     s.automation_confirm_delete();
     let calls = answer_all(&mut s, &only_a2);
     assert_eq!(calls[0], "DELETE /api/automations/a1", "{calls:?}");
@@ -384,7 +384,7 @@ fn a_cancelled_delete_forgets_its_automation() {
     s.automation_cancel_delete();
     s.automation_confirm_delete();
     assert!(
-        s.automations.unsent.is_empty(),
+        s.session.automations.unsent.is_empty(),
         "nothing is deleted after a cancel"
     );
 }
@@ -416,7 +416,7 @@ fn inspecting_every_card_without_typing_makes_no_edit() {
     s.automation_edit();
     let ids: Vec<String> = std::iter::once("trigger".to_owned())
         .chain(
-            s.automations
+            s.session.automations
                 .editor
                 .as_ref()
                 .unwrap()
@@ -432,7 +432,7 @@ fn inspecting_every_card_without_typing_makes_no_edit() {
         s.automation_inspect(Some(id.clone()));
         s.automation_commit_fields();
         assert!(
-            !s.automations.editor.as_ref().unwrap().draft.dirty(),
+            !s.session.automations.editor.as_ref().unwrap().draft.dirty(),
             "inspecting {id} made an edit"
         );
     }
@@ -449,7 +449,7 @@ fn exists_drops_the_right_operand_as_react_does() {
         crate::automation_fields::set_op(spec, ConditionOp::Exists)
     });
     let node = s
-        .automations
+        .session.automations
         .editor
         .as_ref()
         .unwrap()
@@ -475,7 +475,7 @@ fn exists_drops_the_right_operand_as_react_does() {
         crate::automation_fields::set_op(spec, ConditionOp::Eq)
     });
     let node = s
-        .automations
+        .session.automations
         .editor
         .as_ref()
         .unwrap()
@@ -493,7 +493,7 @@ fn a_refused_position_write_keeps_the_saved_revision() {
     let mut s = on_alpha();
     answer_all(&mut s, &host);
     s.automation_edit();
-    let base = s.automations.editor.as_ref().unwrap().draft.base.revision;
+    let base = s.session.automations.editor.as_ref().unwrap().draft.base.revision;
     s.automation_add(model::automations::NodeKind::Wait);
     s.automation_save();
     let refusing = |method: &str, path: &str| match (method, path) {
@@ -501,7 +501,7 @@ fn a_refused_position_write_keeps_the_saved_revision() {
         _ => editor_host(method, path),
     };
     answer_all(&mut s, &refusing);
-    let editor = s.automations.editor.as_ref().unwrap();
+    let editor = s.session.automations.editor.as_ref().unwrap();
     assert_eq!(
         editor.draft.base.revision,
         base + 1,
@@ -522,25 +522,25 @@ fn a_late_reply_for_another_automations_editor_is_dropped() {
     s.automation_edit();
     s.automation_add(model::automations::NodeKind::Wait);
     s.automation_save();
-    let late = std::mem::take(&mut s.automations.unsent);
+    let late = std::mem::take(&mut s.session.automations.unsent);
     // The user leaves A's editor and opens B's before A's Save answers.
-    s.automations.editor = None;
-    s.automations.editing = None;
+    s.session.automations.editor = None;
+    s.session.automations.editing = None;
     s.automation_select(Some("a2".into()));
     s.automations_tick(2.0);
     answer_all(&mut s, &host);
     s.automation_edit();
-    let before = s.automations.editor.as_ref().unwrap().draft.base.clone();
+    let before = s.session.automations.editor.as_ref().unwrap().draft.base.clone();
     for (tag, _) in late {
         s.automation_replied(tag, Ok(editor_host("POST", "/api/automations/a1/ops")));
     }
-    let editor = s.automations.editor.as_ref().unwrap();
+    let editor = s.session.automations.editor.as_ref().unwrap();
     assert_eq!(
         editor.draft.base, before,
         "A's reply did not touch B's draft"
     );
     assert!(
-        s.automations.unsent.is_empty(),
+        s.session.automations.unsent.is_empty(),
         "nothing was written on B's behalf"
     );
 }
@@ -557,7 +557,7 @@ fn on_parked_run() -> State {
 }
 
 fn calls(s: &State) -> Vec<String> {
-    s.automations
+    s.session.automations
         .unsent
         .iter()
         .map(|(_, r)| format!("{} {}", r.method.as_str(), r.path))
@@ -567,24 +567,24 @@ fn calls(s: &State) -> Vec<String> {
 #[test]
 fn a_parked_run_opens_on_its_approval_step_and_approve_waits_for_the_message() {
     let mut s = on_parked_run();
-    assert_eq!(s.automations.inspected.as_deref(), Some("gate"));
+    assert_eq!(s.session.automations.inspected.as_deref(), Some("gate"));
     // The steps are still loading: Approve is refused, Reject is not.
-    s.automations.unsent.retain(|(_, r)| !r.path.ends_with("/steps"));
+    s.session.automations.unsent.retain(|(_, r)| !r.path.ends_with("/steps"));
     s.automation_decide(true);
     assert!(calls(&s).iter().all(|c| !c.ends_with("/approval")), "{:?}", calls(&s));
-    s.automations.unsent.clear();
-    s.automations.steps = Default::default();
+    s.session.automations.unsent.clear();
+    s.session.automations.steps = Default::default();
     s.automations_tick(3.0);
     answer_all(&mut s, &host);
     s.automation_decide(true);
-    let sent: Vec<_> = s.automations.unsent.iter().map(|(_, r)| r.clone()).collect();
+    let sent: Vec<_> = s.session.automations.unsent.iter().map(|(_, r)| r.clone()).collect();
     assert_eq!(sent.len(), 1, "{:?}", calls(&s));
     assert_eq!(sent[0].path, "/api/automation-runs/run-3/approval");
     assert_eq!(sent[0].body, Some(json!({ "node_id": "gate", "approved": true })));
-    assert_eq!(s.automations.deciding, Some(("run-3".to_owned(), true)));
+    assert_eq!(s.session.automations.deciding, Some(("run-3".to_owned(), true)));
     // A second press while the first is in flight sends nothing.
     s.automation_decide(false);
-    assert_eq!(s.automations.unsent.len(), 1);
+    assert_eq!(s.session.automations.unsent.len(), 1);
 }
 
 #[test]
@@ -592,10 +592,10 @@ fn a_decision_the_run_had_moved_past_says_so_and_rereads_the_steps() {
     let mut s = on_parked_run();
     answer_all(&mut s, &host);
     s.automation_decide(false);
-    let (tag, request) = s.automations.unsent.pop().expect("decide call");
+    let (tag, request) = s.session.automations.unsent.pop().expect("decide call");
     assert_eq!(request.body, Some(json!({ "node_id": "gate", "approved": false })));
     s.automation_replied(tag, Ok(json!(false)));
-    assert_eq!(s.automations.deciding, None);
+    assert_eq!(s.session.automations.deciding, None);
     assert!(
         s.toasts
             .visible()
@@ -615,19 +615,19 @@ fn a_failed_decision_toasts_and_keeps_the_card() {
     let mut s = on_parked_run();
     answer_all(&mut s, &host);
     s.automation_decide(true);
-    let (tag, _) = s.automations.unsent.pop().expect("decide call");
+    let (tag, _) = s.session.automations.unsent.pop().expect("decide call");
     s.automation_replied(
         tag,
         Err(client::http::HttpError::Network("offline".into())),
     );
-    assert_eq!(s.automations.deciding, None);
+    assert_eq!(s.session.automations.deciding, None);
     assert!(
         s.toasts
             .visible()
             .iter()
             .any(|t| t.title == "Could not record the decision: offline")
     );
-    assert!(s.automations.unsent.is_empty(), "no reload after a failure");
+    assert!(s.session.automations.unsent.is_empty(), "no reload after a failure");
 }
 
 #[test]
@@ -639,11 +639,11 @@ fn a_read_only_server_refuses_decisions_and_secret_writes() {
     s.automation_decide(false);
     s.automation_decide(true);
     s.automation_open_secrets();
-    s.automations.unsent.clear();
+    s.session.automations.unsent.clear();
     s.automation_edit_secret("API_KEY".into());
     s.automation_delete_secret("API_KEY".into());
-    assert!(s.automations.secrets.editing.is_none());
-    assert!(s.automations.unsent.is_empty(), "{:?}", calls(&s));
+    assert!(s.session.automations.secrets.editing.is_none());
+    assert!(s.session.automations.unsent.is_empty(), "{:?}", calls(&s));
 }
 
 #[test]
@@ -673,7 +673,7 @@ fn the_inspector_draws_the_approval_card_and_the_steps_output() {
     crate::tests::tap(&mut rt, "automation-output-toggle");
     assert!(!crate::tests::present(&rt, "automation-output-text"));
     crate::tests::tap(&mut rt, "automation-run-inspector-close");
-    assert_eq!(rt.state.automations.inspected, None);
+    assert_eq!(rt.state.session.automations.inspected, None);
 }
 
 #[test]
@@ -686,17 +686,17 @@ fn secrets_list_set_and_delete_without_keeping_or_showing_a_value() {
         calls(&s),
         ["GET /api/automation-secrets?project_id=project-1".to_owned()]
     );
-    let (tag, _) = s.automations.unsent.pop().expect("list");
+    let (tag, _) = s.session.automations.unsent.pop().expect("list");
     s.automation_replied(tag, Ok(json!(["API_KEY", "OLD"])));
     assert_eq!(
         model::automations::inspect::secret_names(
             &s.referenced_secrets(),
-            s.automations.secrets.stored.as_ref()
+            s.session.automations.secrets.stored.as_ref()
         ),
         ["API_KEY", "HOOK_KEY", "OLD"]
     );
     s.automation_edit_secret("HOOK_KEY".into());
-    s.automations.secrets.draft = rune::TextEdit::new("hunter2").secure();
+    s.session.automations.secrets.draft = rune::TextEdit::new("hunter2").secure();
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.016);
@@ -710,8 +710,8 @@ fn secrets_list_set_and_delete_without_keeping_or_showing_a_value() {
     );
     let mut s = rt.state;
     s.automation_save_secret();
-    assert!(s.automations.secrets.draft.text.is_empty(), "the value leaves the field");
-    let (tag, request) = s.automations.unsent.pop().expect("set");
+    assert!(s.session.automations.secrets.draft.text.is_empty(), "the value leaves the field");
+    let (tag, request) = s.session.automations.unsent.pop().expect("set");
     assert_eq!(request.path, "/api/automation-secrets");
     assert_eq!(request.method.as_str(), "PUT");
     assert_eq!(
@@ -719,24 +719,24 @@ fn secrets_list_set_and_delete_without_keeping_or_showing_a_value() {
         Some(json!({ "project_id": "project-1", "name": "HOOK_KEY", "value": "hunter2" }))
     );
     s.automation_replied(tag, Ok(Value::Null));
-    assert_eq!(s.automations.secrets.editing, None);
+    assert_eq!(s.session.automations.secrets.editing, None);
     assert_eq!(
         calls(&s),
         ["GET /api/automation-secrets?project_id=project-1".to_owned()]
     );
-    s.automations.unsent.clear();
+    s.session.automations.unsent.clear();
     s.automation_delete_secret("OLD".into());
     assert_eq!(
         calls(&s),
         ["DELETE /api/automation-secrets?project_id=project-1&name=OLD".to_owned()]
     );
-    let (tag, _) = s.automations.unsent.pop().expect("delete");
+    let (tag, _) = s.session.automations.unsent.pop().expect("delete");
     s.automation_replied(
         tag,
         Err(client::http::HttpError::Network("keyring locked".into())),
     );
-    assert_eq!(s.automations.secrets.error.as_deref(), Some("keyring locked"));
-    assert!(!s.automations.secrets.busy);
+    assert_eq!(s.session.automations.secrets.error.as_deref(), Some("keyring locked"));
+    assert!(!s.session.automations.secrets.busy);
 }
 
 #[test]
@@ -744,21 +744,21 @@ fn a_late_reply_frees_only_its_own_decision_and_secret_write() {
     let mut s = on_parked_run();
     answer_all(&mut s, &host);
     s.automation_decide(false);
-    let (old, _) = s.automations.unsent.pop().expect("decide");
+    let (old, _) = s.session.automations.unsent.pop().expect("decide");
     // Another decision is in flight when the first one's reply lands.
-    s.automations.deciding = Some(("run-3".into(), true));
+    s.session.automations.deciding = Some(("run-3".into(), true));
     s.automation_replied(old, Ok(json!(true)));
-    assert_eq!(s.automations.deciding, Some(("run-3".to_owned(), true)));
+    assert_eq!(s.session.automations.deciding, Some(("run-3".to_owned(), true)));
     // A write sent for another project leaves this project's dialog as it is.
     s.automation_open_secrets();
-    s.automations.unsent.clear();
-    s.automations.secrets.busy = true;
+    s.session.automations.unsent.clear();
+    s.session.automations.secrets.busy = true;
     s.automation_replied(
         AutoFetch::Vault(crate::automation_secrets::VaultFetch::Delete("elsewhere".into())),
         Err(client::http::HttpError::Network("gone".into())),
     );
-    assert!(s.automations.secrets.busy);
-    assert_eq!(s.automations.secrets.error, None);
+    assert!(s.session.automations.secrets.busy);
+    assert_eq!(s.session.automations.secrets.error, None);
 }
 
 #[test]

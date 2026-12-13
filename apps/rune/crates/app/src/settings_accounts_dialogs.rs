@@ -203,7 +203,7 @@ impl State {
     pub(crate) fn provider_sign_in_config(&self, p: Provider) -> Result<Value, String> {
         let canonical = sign_in_config_id(p);
         let stored = self
-            .composer
+            .session.composer
             .agents
             .iter()
             .find(|agent| {

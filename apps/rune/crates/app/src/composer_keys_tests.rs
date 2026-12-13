@@ -15,7 +15,7 @@ fn host() -> Host {
 }
 
 fn calls(s: &State, kind: WsRequestType) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -34,11 +34,11 @@ fn chat_at(size: (f32, f32)) -> Runtime<State> {
     rt.frame(0.0);
     rt.update_if(|s, _| {
         // The field stays disabled until a host is set. A quiet host starts no socket thread.
-        if s.host.is_none() {
-            s.host = Some(crate::host::Host::quiet());
+        if s.session.host.is_none() {
+            s.session.host = Some(crate::host::Host::quiet());
         }
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -58,7 +58,7 @@ fn message(id: &str, role: &str, text: &str) -> model::acp::types::ChatMessage {
 fn with_history(rt: &mut Runtime<State>) {
     rt.update_if(|s, _| {
         let messages = vec![message("1", "user", "first"), message("2", "agent", "reply"), message("3", "user", "second")];
-        s.chat.acp.messages.insert("chat-1".into(), messages);
+        s.session.chat.acp.messages.insert("chat-1".into(), messages);
         true
     });
     rt.frame(0.06);
@@ -216,7 +216,7 @@ fn a_send_or_a_queue_edit_ends_the_browse_for_good() {
 fn a_menu_pick_on_a_recalled_prompt_ends_the_browse() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
-        s.chat.acp.messages.insert("chat-1".into(), vec![message("1", "user", "see @")]);
+        s.session.chat.acp.messages.insert("chat-1".into(), vec![message("1", "user", "see @")]);
         true
     });
     assert!(recall(&mut rt, Key::Up));
@@ -239,7 +239,7 @@ fn undoing_a_note_pill_does_not_revive_the_browse() {
     assert!(recall(&mut rt, Key::Up));
     assert_eq!(draft(&rt), "second");
     rt.update_if(|s, tx| {
-        s.chat.notes.by_chat.insert(
+        s.session.chat.notes.by_chat.insert(
             "chat-1".into(),
             vec![model::notes::ThreadNote { id: "n1".into(), comment: "Remember this".into(), ..Default::default() }],
         );
@@ -266,14 +266,14 @@ fn undoing_a_selection_pill_does_not_revive_the_browse() {
     with_history(&mut rt);
     assert!(recall(&mut rt, Key::Up));
     rt.update_if(|s, tx| {
-        s.chat.selection.held = Some(crate::chat_changes::Held {
+        s.session.chat.selection.held = Some(crate::chat_changes::Held {
             session: "chat-1".into(),
             context: ui::composer::Context { text: "selected line".into(), language: None },
             source: None,
             dragging: false,
             cleared: false,
         });
-        s.chat.selection.laid_out.replace(Some("chat-1".into()));
+        s.session.chat.selection.laid_out.replace(Some("chat-1".into()));
         assert!(s.add_selection_context(tx), "the selection becomes a pill");
         true
     });
@@ -356,7 +356,7 @@ fn arrow_down_on_a_soft_wrapped_line_moves_by_the_visual_line_first() {
     let mut rt = desktop();
     let long = wrapped_prompt();
     rt.update_if(|s, _| {
-        s.chat.acp.messages.insert("chat-1".into(), vec![message("1", "user", &long)]);
+        s.session.chat.acp.messages.insert("chat-1".into(), vec![message("1", "user", &long)]);
         true
     });
     rt.frame(0.06);
@@ -456,7 +456,7 @@ fn the_handle_moves_a_prompt_by_arrow_keys_and_by_drag() {
 fn escape_stops_the_agents_own_work_outside_a_turn() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
-        let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
         session.agent_working = Some(true);
         session.active_turn = false;
         session.open_turn_id = None;
@@ -479,20 +479,20 @@ fn a_chat_switch_ends_the_browse_and_keeps_the_recalled_text() {
     assert!(recall(&mut rt, Key::Up));
     assert_eq!(draft(&rt), "second");
     let tab = |s: &State| {
-        let leaf = model::workspace::leaves(s.workspace.root()).into_iter().next().expect("a pane");
+        let leaf = model::workspace::leaves(s.session.workspace.root()).into_iter().next().expect("a pane");
         (leaf.id.clone(), leaf.active_tab_id.clone().expect("a tab"))
     };
     let (pane, chat_tab) = tab(&rt.state);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-2", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
         s.end_unseen_history();
         true
     });
     rt.frame(0.2);
     assert_ne!(tab(&rt.state).1, chat_tab, "chat-2 shows");
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::SetActiveTab(pane.clone(), chat_tab.clone()));
+        s.session.workspace.step(model::workspace::Event::SetActiveTab(pane.clone(), chat_tab.clone()));
         s.end_unseen_history();
         true
     });
@@ -514,7 +514,7 @@ fn switching_quick_chats_ends_the_hidden_quick_chats_browse() {
     let show = |rt: &mut Runtime<State>, id: &str, t: f64| {
         let id = id.to_string();
         rt.update_if(move |s, _| {
-            if !s.chat.acp.sessions.contains_key(&id) {
+            if !s.session.chat.acp.sessions.contains_key(&id) {
                 s.install_new_chat(&id, "agent-1");
             }
             s.new_chat.quick = Some(crate::new_chat::QuickView::Chat(id.clone()));
@@ -531,7 +531,7 @@ fn switching_quick_chats_ends_the_hidden_quick_chats_browse() {
     show(&mut rt, "quick-a", 0.1);
     rt.update_if(|s, _| {
         let messages = vec![message("1", "user", "first"), message("2", "agent", "reply"), message("3", "user", "second")];
-        s.chat.acp.messages.insert("quick-a".into(), messages);
+        s.session.chat.acp.messages.insert("quick-a".into(), messages);
         true
     });
     rt.frame(0.15);
@@ -630,10 +630,10 @@ fn a_reorder_says_its_new_place_in_a_polite_live_region() {
 fn the_phone_adds_a_line_on_return_under_the_start_screen_strip() {
     let mut rt = chat_at((390.0, 844.0));
     rt.update_if(|s, _| {
-        let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+        let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
         project.client.is_git_repo = Some(true);
         let cwd = project.path.clone().unwrap_or_default();
-        s.composer.launched.insert("chat-1".into(), crate::composer::Launched { project_id: "p-a".into(), cwd });
+        s.session.composer.launched.insert("chat-1".into(), crate::composer::Launched { project_id: "p-a".into(), cwd });
         true
     });
     rt.frame(0.06);

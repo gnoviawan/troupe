@@ -71,13 +71,13 @@ impl State {
     /// cleared by hand (only focus leaving or a send folds it); a focus move steps each chat's
     /// composer. Returns whether a composer opened or folded; the glide is animated.
     pub(crate) fn composer_fold_tick(&mut self, focused: Option<&str>, tx: &mut Tx) -> bool {
-        let moved = self.composer.fold_focus.as_deref() != focused;
+        let moved = self.session.composer.fold_focus.as_deref() != focused;
         if moved {
-            self.composer.fold_focus = focused.map(str::to_owned);
+            self.session.composer.fold_focus = focused.map(str::to_owned);
         }
         let window_focused = self.notify.focused;
         let mut changed = false;
-        for (host, draft) in &mut self.composer.drafts {
+        for (host, draft) in &mut self.session.composer.drafts {
             if !matches!(host, Host::Chat(_)) {
                 continue;
             }

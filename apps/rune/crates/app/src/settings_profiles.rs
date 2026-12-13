@@ -65,7 +65,7 @@ impl State {
         if self.settings_ui.shells.is_some() {
             return;
         }
-        let Some(host) = &mut self.host else {
+        let Some(host) = &mut self.session.host else {
             return;
         };
         self.settings_ui.shells = Some(Vec::new());
@@ -372,7 +372,7 @@ pub fn skills_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let c = &t.colors;
     let project = s.active_project();
     let root = project.and_then(|p| p.path.clone()).unwrap_or_default();
-    let listed = s.composer.skills.get(&root);
+    let listed = s.session.composer.skills.get(&root);
     let query = s.settings_ui.skills.filter.text.trim().to_lowercase();
     let matching: Vec<&ui::composer::menu::Skill> = listed
         .into_iter()
@@ -405,7 +405,7 @@ pub fn skills_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         |i, e| e.on_press(move |s: &mut State| s.settings_ui.skills.scope = i),
     );
     let mut out = vec![row().key("skills-tools").w_full().gap(8.0).items_center().flex_wrap().child(filter_well).child(switch)];
-    if s.composer.skills_loading.contains(&root) {
+    if s.session.composer.skills_loading.contains(&root) {
         out.push(text("Loading skills…").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
         return out;
     }

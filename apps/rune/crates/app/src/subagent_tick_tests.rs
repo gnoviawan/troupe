@@ -19,7 +19,7 @@ fn chat_at(size: (f32, f32)) -> Runtime<State> {
     rt.frame(0.0);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -70,7 +70,7 @@ fn poll(rt: &mut Runtime<State>, now: f64) -> bool {
 
 /// Milliseconds until chat-1's next timer turnover.
 fn turnover(rt: &Runtime<State>) -> u64 {
-    ui::chat::subagents::clock(&rt.state.chat.acp, "chat-1", ui::chat::subagents::now_ms()).1.expect("a ticking timer") as u64
+    ui::chat::subagents::clock(&rt.state.session.chat.acp, "chat-1", ui::chat::subagents::now_ms()).1.expect("a ticking timer") as u64
 }
 
 #[test]
@@ -117,14 +117,14 @@ fn every_split_panes_chat_ticks_not_only_the_active_panes() {
     ask(&mut rt, running("chat-1", "a", 2_000.0));
     rt.update_if(|s, _| {
         s.install_new_chat("chat-2", "agent-1");
-        let pane = s.workspace.tree().active_pane_id.clone();
+        let pane = s.session.workspace.tree().active_pane_id.clone();
         let tab = Tab::AgentChat { id: "chat-chat-2".into(), session_id: "chat-2".into(), mount_key: None };
-        s.workspace.step(model::workspace::Event::SplitPane(pane, model::workspace::Direction::Horizontal, tab, None, None));
+        s.session.workspace.step(model::workspace::Event::SplitPane(pane, model::workspace::Direction::Horizontal, tab, None, None));
         true
     });
     rt.frame(0.2);
-    let active = rt.state.workspace.tree().active_pane_id.clone();
-    let shows_two = model::workspace::find_leaf(rt.state.workspace.root(), &active)
+    let active = rt.state.session.workspace.tree().active_pane_id.clone();
+    let shows_two = model::workspace::find_leaf(rt.state.session.workspace.root(), &active)
         .and_then(|leaf| leaf.active_tab_id.clone())
         .is_some_and(|tab| tab == "chat-chat-2");
     assert!(shows_two, "the new pane, showing chat-2, is active");
@@ -216,12 +216,12 @@ fn the_phone_launcher_over_a_running_chat_stops_its_tick() {
     assert_eq!(rt.state.drawn_chats(), ["chat-1"], "the phone shows the chat");
     assert!(rt.state.subagent_clock_tick(1.0, true).1.is_some(), "and its timer ticks");
     rt.update_if(|s, _| {
-        let pane = s.workspace.tree().active_pane_id.clone();
-        s.workspace.step(model::workspace::Event::ShowAgentLauncher(pane));
+        let pane = s.session.workspace.tree().active_pane_id.clone();
+        s.session.workspace.step(model::workspace::Event::ShowAgentLauncher(pane));
         true
     });
     rt.frame(0.3);
-    assert!(rt.state.workspace.launcher_pane().is_some(), "the pane's New chat launcher is open");
+    assert!(rt.state.session.workspace.launcher_pane().is_some(), "the pane's New chat launcher is open");
     assert_eq!(rt.state.drawn_chats(), Vec::<String>::new(), "it covers the chat");
     assert_eq!(rt.state.subagent_clock_tick(2.0, true).1, None, "the hidden chat does not wake the app");
 }

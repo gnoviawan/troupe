@@ -127,7 +127,7 @@ impl State {
         #[cfg(test)]
         self.mcp_ui.posted.push((path.to_owned(), body.clone()));
         let request = HttpRequest { method: Method::Post, path: path.to_owned(), body: Some(body), command_id: None };
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.request(request, tag);
         }
     }
@@ -303,7 +303,7 @@ impl State {
             _ => Some(OnReject::Quiet),
         };
         let connected_before = match &effect {
-            Effect::StartMcpOAuth { server_id, .. } => Some((server_id.clone(), self.mcp_flag(&self.chat.acp.mcp_oauth_connecting, server_id))),
+            Effect::StartMcpOAuth { server_id, .. } => Some((server_id.clone(), self.mcp_flag(&self.session.chat.acp.mcp_oauth_connecting, server_id))),
             _ => None,
         };
         let ok = outcome.is_ok();
@@ -313,7 +313,7 @@ impl State {
         };
         self.mcp_step(event, on_reject, registry);
         if let Some((id, true)) = connected_before {
-            let acp = &self.chat.acp;
+            let acp = &self.session.chat.acp;
             if ok && !self.mcp_flag(&acp.mcp_oauth_connecting, &id) && self.mcp_flag(&acp.mcp_oauth_connected, &id) {
                 let name = acp.mcp_servers.iter().find(|s| s["id"] == json!(id)).and_then(|s| s["name"].as_str()).unwrap_or_default().to_owned();
                 self.toasts.push(self.now, ui::overlay::ToastKind::Success, format!("Connected to {name}"), None);

@@ -26,14 +26,14 @@ fn color(t: &Tokens, note: &ThreadNote) -> Color {
 }
 
 fn source_of(s: &State, chat: &str, note: &ThreadNote) -> notes::NoteSource {
-    let messages = s.chat.acp.messages.get(chat).map_or(&[][..], Vec::as_slice);
-    notes::resolve_source(note, messages, s.chat.acp.history_complete(chat))
+    let messages = s.session.chat.acp.messages.get(chat).map_or(&[][..], Vec::as_slice);
+    notes::resolve_source(note, messages, s.session.chat.acp.history_complete(chat))
 }
 
 fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone: bool, wide: bool) -> El {
     let c = &t.colors;
     let ink = color(t, note);
-    let editing = s.chat.notes.editing.as_deref() == Some(&note.id);
+    let editing = s.session.chat.notes.editing.as_deref() == Some(&note.id);
     let source = source_of(s, chat, note);
     // An unloaded source pages older history in (`jumpToNote`).
     let can_jump = matches!(source, notes::NoteSource::Live { .. }) || (matches!(source, notes::NoteSource::Unloaded) && note.source_message_id.is_some());
@@ -127,7 +127,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
     }
 
     if editing {
-        let edit = s.chat.notes.edits.get(&note.id).cloned().unwrap_or_else(|| rune::TextEdit::new(&note.comment));
+        let edit = s.session.chat.notes.edits.get(&note.id).cloned().unwrap_or_else(|| rune::TextEdit::new(&note.comment));
         let (edit_chat, edit_id, cancel_id) = (chat.to_owned(), id.clone(), id.clone());
         let seed = note.comment.clone();
         let field = text_input(&edit, sans(if phone { 15.0 } else { 13.0 }, 400.0, 19.0))
@@ -143,7 +143,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
             .fill(c.card)
             .border(1.0, c.field_border)
             .focus_within_ring(1.0, -1.0, c.focus_ring)
-            .on_edit_menu(rune::edit_access(move |s: &mut State| s.chat.notes.edits.entry(edit_id.clone()).or_insert_with(|| rune::TextEdit::new(&seed))));
+            .on_edit_menu(rune::edit_access(move |s: &mut State| s.session.chat.notes.edits.entry(edit_id.clone()).or_insert_with(|| rune::TextEdit::new(&seed))));
         let save_chat = edit_chat.clone();
         let save_id = id.clone();
         let buttons = row()
@@ -193,7 +193,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
 
 fn quick_add(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> El {
     let draft_chat = chat.to_owned();
-    let Some(draft) = s.chat.notes.drafts.get(chat) else {
+    let Some(draft) = s.session.chat.notes.drafts.get(chat) else {
         // The field is created on first edit; an empty placeholder edit draws before that.
         let empty = rune::TextEdit::new("");
         return quick_add_field(t, chat, &empty, phone);
@@ -215,7 +215,7 @@ fn quick_add_field(t: &'static Tokens, chat: &str, draft: &rune::TextEdit, phone
         .min_h(if phone { 40.0 } else { 28.0 })
         .px(10.0)
         .py(5.0)
-        .on_edit_menu(rune::edit_access(move |s: &mut State| s.chat.notes.draft_mut(&chat_edit)))
+        .on_edit_menu(rune::edit_access(move |s: &mut State| s.session.chat.notes.draft_mut(&chat_edit)))
         .on_input_key(move |s: &mut State, key: &rune::KeyEvent, _tx: &mut rune::Tx| {
             if key.key == Key::Enter && !key.mods.shift {
                 s.submit_note(&chat_key);
@@ -238,7 +238,7 @@ fn quick_add_field(t: &'static Tokens, chat: &str, draft: &rune::TextEdit, phone
             ui::quiet_icon_button(t, &i::LIST_CHECKS, "Add a checklist item", if phone { 32.0 } else { 24.0 }, 13.0)
                 .key(format!("note-checklist-{chat}"))
                 .on_press(move |s: &mut State| {
-                    s.chat.notes.draft_mut(&check_chat).insert("- [ ] ");
+                    s.session.chat.notes.draft_mut(&check_chat).insert("- [ ] ");
                 }),
         )
         .child(text("↵").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).pb(5.0).a11y_hidden())
@@ -257,12 +257,12 @@ pub fn panel(s: &State, t: &'static Tokens, chat: Option<&str>, phone: bool) -> 
                 .wrap(),
         );
     };
-    if s.chat.notes.is_unreadable(chat) {
+    if s.session.chat.notes.is_unreadable(chat) {
         return col().w_full().grow(1.0).min_h(0.0).center().child(
             text("Couldn't load notes").font(sans(13.0, 500.0, 18.0)).color(c.foreground),
         );
     }
-    if s.chat.notes.is_loading(chat) {
+    if s.session.chat.notes.is_loading(chat) {
         return col().w_full().grow(1.0).min_h(0.0).center().child(
             text("Loading notes…").font(sans(13.0, 400.0, 18.0)).color(c.muted_foreground),
         );
@@ -389,7 +389,7 @@ pub(crate) fn minimap_rail(s: &State, t: &'static Tokens, chat: &str) -> Option<
     if !notes.iter().any(|n| n.kind == NoteKind::Excerpt) {
         return None;
     }
-    let messages = s.chat.acp.messages.get(chat).map_or(&[][..], Vec::as_slice);
+    let messages = s.session.chat.acp.messages.get(chat).map_or(&[][..], Vec::as_slice);
     let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
     let live: Vec<(&ThreadNote, String)> = notes
         .iter()

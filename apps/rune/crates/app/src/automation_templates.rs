@@ -23,7 +23,7 @@ pub fn prompt_help(t: &Tokens, graph: &Graph, id: &str, edit: &TextEdit) -> El {
 
 fn prompt_lens(s: &mut State) -> &mut TextEdit {
     &mut s
-        .automations
+        .session.automations
         .editor
         .as_mut()
         .expect("the editor is open")
@@ -33,7 +33,7 @@ fn prompt_lens(s: &mut State) -> &mut TextEdit {
 
 fn url_lens(s: &mut State) -> &mut TextEdit {
     &mut s
-        .automations
+        .session.automations
         .editor
         .as_mut()
         .expect("the editor is open")

@@ -123,7 +123,7 @@ fn approval_card(s: &State, t: &'static Tokens, run: &Run, steps: Option<&[Step]
     let c = &t.colors;
     let parked = run.parked.as_ref()?;
     let node = run.graph.node(&parked.node_id)?;
-    let ui = &s.automations;
+    let ui = &s.session.automations;
     let gated = !s.writes_admitted();
     let message = approval_message(run, steps);
     let failed = steps.is_none() && ui.steps.error.is_some();
@@ -387,7 +387,7 @@ fn step_body(s: &State, t: &'static Tokens, step: &Step, kind: NodeKind, phone: 
         );
     }
     if !step.output.is_null() {
-        let ui = &s.automations;
+        let ui = &s.session.automations;
         let folded = ui.output_folded.is_some() && ui.output_folded == ui.inspected;
         out.push(output(t, step, !folded, phone));
     }
@@ -404,7 +404,7 @@ pub(crate) fn run_inspector(
     phone: bool,
 ) -> Option<El> {
     let c = &t.colors;
-    let id = s.automations.inspected.as_deref()?;
+    let id = s.session.automations.inspected.as_deref()?;
     let (glyph_of, title, kind, status, body): (_, String, &str, StepView, Vec<El>) =
         if id == TRIGGER {
             let fired = overlay.fired.by;

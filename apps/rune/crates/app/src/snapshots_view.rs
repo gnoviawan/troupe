@@ -204,7 +204,7 @@ fn icon_button(t: &Tokens, name: &str, label: &str, key: String, shown: bool) ->
 
 fn card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
     let c = &t.colors;
-    let hovered = s.snapshots.hovered.as_deref() == Some(snapshot.id.as_str());
+    let hovered = s.session.snapshots.hovered.as_deref() == Some(snapshot.id.as_str());
     let (restore_pick, delete_pick, hover_id) = (snapshot.clone(), snapshot.clone(), snapshot.id.clone());
     let mut name_row = row().gap(12.0).items_center().child(
         text(snapshot.name.clone()).font(sans(16.0, 600.0, 24.0)).color(c.foreground).role("heading"),
@@ -271,21 +271,21 @@ fn card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
         )
         .on_hover_change(move |s: &mut State, on: bool, _tx: &mut Tx| {
             if on {
-                s.snapshots.hovered = Some(hover_id.clone());
-            } else if s.snapshots.hovered.as_deref() == Some(&hover_id) {
-                s.snapshots.hovered = None;
+                s.session.snapshots.hovered = Some(hover_id.clone());
+            } else if s.session.snapshots.hovered.as_deref() == Some(&hover_id) {
+                s.session.snapshots.hovered = None;
             }
         })
 }
 
 fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
     let c = &t.colors;
-    let renaming = s.snapshots.renaming.as_deref() == Some(snapshot.id.as_str());
+    let renaming = s.session.snapshots.renaming.as_deref() == Some(snapshot.id.as_str());
     let (restore_pick, delete_pick, rename_pick) = (snapshot.clone(), snapshot.clone(), snapshot.clone());
     let mut title = row().w_full().gap(8.0).items_center().mb(4.0);
     if renaming {
         title = title.child(
-            text_input(&s.snapshots.rename, sans(16.0, 400.0, 24.0))
+            text_input(&s.session.snapshots.rename, sans(16.0, 400.0, 24.0))
                 .single_line()
                 .align_y(rune::Align::Center)
                 .key(RENAME_FIELD)
@@ -299,7 +299,7 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
                 .fill(c.background)
                 .border(1.0, c.border)
                 .focus_within_ring(1.0, -1.0, c.focus_ring)
-                .on_edit_menu(|s: &mut State| &mut s.snapshots.rename)
+                .on_edit_menu(|s: &mut State| &mut s.session.snapshots.rename)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.confirm_snapshot_rename()),
         );
     } else {
@@ -401,7 +401,7 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         return;
     }
     let c = &t.colors;
-    let ui = &s.snapshots;
+    let ui = &s.session.snapshots;
     let field_font = sans(if phone { 16.0 } else { 14.0 }, 400.0, 20.0);
     let name = text_input(&ui.name, field_font)
         .single_line()
@@ -418,7 +418,7 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .border(1.0, c.border)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
-        .on_edit_menu(|s: &mut State| &mut s.snapshots.name)
+        .on_edit_menu(|s: &mut State| &mut s.session.snapshots.name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.create_snapshot());
     let description = text_input(&ui.description, field_font)
         .key("snapshot-description")
@@ -433,7 +433,7 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .fill(c.secondary)
         .border(1.0, c.border)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
-        .on_edit_menu(|s: &mut State| &mut s.snapshots.description);
+        .on_edit_menu(|s: &mut State| &mut s.session.snapshots.description);
     let can_create = !ui.name.text.trim().is_empty() && !ui.creating;
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
@@ -474,11 +474,11 @@ fn confirm_body(t: &Tokens, verb: &str, name: &str, rest: &str) -> El {
 }
 
 fn restore(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
-    let Some(snapshot) = s.snapshots.restore.as_ref().filter(|_| s.overlays.is_open(RESTORE)) else {
+    let Some(snapshot) = s.session.snapshots.restore.as_ref().filter(|_| s.overlays.is_open(RESTORE)) else {
         return;
     };
     let c = &t.colors;
-    let busy = s.snapshots.restoring;
+    let busy = s.session.snapshots.restoring;
     let plural = if snapshot.pane_count == 1 { "" } else { "s" };
     let rest = format!(
         "This will close all current terminals and recreate {} terminal{plural} from the snapshot.",
@@ -529,11 +529,11 @@ fn restore(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
 }
 
 fn delete(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
-    let Some(snapshot) = s.snapshots.delete.as_ref().filter(|_| s.overlays.is_open(DELETE)) else {
+    let Some(snapshot) = s.session.snapshots.delete.as_ref().filter(|_| s.overlays.is_open(DELETE)) else {
         return;
     };
     let c = &t.colors;
-    let busy = s.snapshots.deleting;
+    let busy = s.session.snapshots.deleting;
     let body = confirm_body(t, "delete", &snapshot.name, "This action cannot be undone.");
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)

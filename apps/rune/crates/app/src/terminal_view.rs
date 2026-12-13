@@ -15,14 +15,14 @@ use crate::term_select::{self, Find, find_field_key};
 /// The tab's name (`Terminal <n>`), or None for a tab this client did not open.
 pub fn tab_title(s: &State, tab: &Tab) -> Option<String> {
     let Tab::Terminal { terminal_id, .. } = tab else { return None };
-    s.terms.names.get(terminal_id).cloned()
+    s.session.terms.names.get(terminal_id).cloned()
 }
 
 /// `touch` is the phone shell, whose command editor keeps the touch font floor.
 pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, touch: bool) -> Option<El> {
     let Tab::Terminal { terminal_id, .. } = tab else { return None };
     let palette = Palette::new(t);
-    let m = s.terms.metrics();
+    let m = s.session.terms.metrics();
     let body = col()
         .key(format!("tab-body-{}", tab.id()))
         .w_full()
@@ -34,17 +34,17 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, touch: bool) -> Option
         .pt(PAD[1])
         .pb(PAD[2]);
     let note = |message: String| text(message).font(mono(13.0, 400.0, 18.0)).color(t.colors.muted_foreground);
-    let Some(view) = s.terms.views.get(terminal_id) else {
+    let Some(view) = s.session.terms.views.get(terminal_id) else {
         return Some(body.child(note("This terminal is not running in this window.".into())));
     };
     let Ok(term) = view.cells.lock() else {
         return Some(body.child(note("This terminal's screen is unavailable.".into())));
     };
-    let focused = s.terms.focused.as_deref() == Some(terminal_id.as_str());
+    let focused = s.session.terms.focused.as_deref() == Some(terminal_id.as_str());
     let marks = term_select::marks(view, &term, &palette, [t.colors.search_match, t.colors.search_match_active], focused);
     let blink_on = s.cursor_shown(terminal_id, term.cursor().blink.unwrap_or(true));
     // The command editor holds focus at a prompt, so xterm.js draws its cursor hollow.
-    let editing = s.terms.editor.lines.contains_key(terminal_id);
+    let editing = s.session.terms.editor.lines.contains_key(terminal_id);
     let shown = Screen { term: &term, scrolled: view.scrolled, focused: !editing, blink_on, marks: &marks, compact: touch, screen_reader: view.screen_reader };
     let id = terminal_id.clone();
     let screen = ui::terminal::screen(&format!("terminal-{terminal_id}"), &shown, &palette, &m, &view.cache)
@@ -88,7 +88,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, touch: bool) -> Option
     let pad = if touch { PAD_PHONE } else { PAD[0] };
     let gutter = ui::terminal::status_gutter(&format!("terminal-{terminal_id}"), &shown, &palette, &m, pad).absolute(0.0, PAD[1]);
     let mut body = body.child(surface).child(gutter);
-    match s.terms.sessions.get(terminal_id).map(|session| &session.status) {
+    match s.session.terms.sessions.get(terminal_id).map(|session| &session.status) {
         Some(Status::Exited { code }) => {
             let code = code.map_or_else(|| "unknown".to_owned(), |c| c.to_string());
             body = body.child(note(format!("Process exited with code {code}")));
@@ -139,9 +139,9 @@ fn find_bar(t: &'static Tokens, id: &str, find: &Find) -> El {
         .w(200.0)
         .px(8.0)
         .py(3.0)
-        .on_edit_menu(move |s: &mut State| match s.terms.views.get_mut(&edited).and_then(|v| v.find.as_mut()) {
+        .on_edit_menu(move |s: &mut State| match s.session.terms.views.get_mut(&edited).and_then(|v| v.find.as_mut()) {
             Some(find) => &mut find.edit,
-            None => &mut s.terms.spare_edit,
+            None => &mut s.session.terms.spare_edit,
         })
         .on_submit(move |s: &mut State, _tx| s.terminal_find_step(&submit, true))
         .on_key(move |s: &mut State, key, tx| match key.key {

@@ -68,10 +68,10 @@ pub(crate) fn connect_bearer_for_relay(
 impl State {
     /// The window's HTTP goes through a Connect relay route of its saved host.
     pub(crate) fn on_connect_relay(&self) -> bool {
-        let Some(saved) = &self.remote_host else {
+        let Some(saved) = &self.session.remote_host else {
             return false;
         };
-        let server = self.server.trim_end_matches('/');
+        let server = self.session.server.trim_end_matches('/');
         saved.routes.iter().any(|r| {
             r.kind == troupe_protocol::ws::RouteKind::Relay
                 && model::remote::route_endpoint_base(r, &saved.id)
@@ -84,13 +84,13 @@ impl State {
         if !self.on_connect_relay() {
             return None;
         }
-        connect_bearer_for_relay(&self.server, self.troupe_connect.model.session.as_ref())
+        connect_bearer_for_relay(&self.session.server, self.troupe_connect.model.session.as_ref())
     }
 
     /// The session changed (sign-in, sign-out, expiry): the live route's header follows.
     pub(crate) fn troupe_connect_sync_relay_auth(&mut self) {
         let auth = self.relay_connect_auth();
-        if let Some(host) = &mut self.host
+        if let Some(host) = &mut self.session.host
             && host.relay_auth().is_some() != auth.is_some()
         {
             log::info!(
@@ -98,7 +98,7 @@ impl State {
                 if auth.is_some() { "attached" } else { "removed" }
             );
         }
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.set_relay_auth(auth);
         }
     }

@@ -72,13 +72,13 @@ fn place(s: &State, drawer: bool) -> Place {
     let chat = header_chat(s);
     let session_project = chat
         .as_deref()
-        .and_then(|id| s.chat.acp.session_project_id(id))
+        .and_then(|id| s.session.chat.acp.session_project_id(id))
         .map(str::to_owned);
     if let (Some(id), Some(project_id)) = (chat.as_deref(), session_project) {
         let project = s.project_by_id(&project_id);
-        let listed = s.chats.get(id);
+        let listed = s.session.chats.get(id);
         let field = |key: &str| {
-            s.chat
+            s.session.chat
                 .acp
                 .sessions
                 .get(id)
@@ -257,10 +257,10 @@ fn attention_pill(t: &'static Tokens, attention: usize) -> Option<El> {
 /// which opens the launcher over the active pane.
 fn new_button(s: &State, t: &'static Tokens) -> El {
     let on_terminal = matches!(
-        model::workspace::query(&s.workspace.store, model::workspace::Query::GetActiveTab),
+        model::workspace::query(&s.session.workspace.store, model::workspace::Query::GetActiveTab),
         model::workspace::Reply::Tab(Some(model::workspace::Tab::Terminal { .. }))
     ) && s.new_chat.quick.is_none()
-        && s.workspace.tree().agent_launcher_pane_id.is_none();
+        && s.session.workspace.tree().agent_launcher_pane_id.is_none();
     if on_terminal {
         return mobile::icon_button(t, glyph("MessageSquarePlus"), "New terminal")
             .key("phone-new-chat")
@@ -281,7 +281,7 @@ fn header_title(s: &State) -> String {
     if s.new_chat.quick.is_some() {
         return "New chat".to_owned();
     }
-    let active = model::workspace::query(&s.workspace.store, model::workspace::Query::GetActiveTab);
+    let active = model::workspace::query(&s.session.workspace.store, model::workspace::Query::GetActiveTab);
     match active {
         model::workspace::Reply::Tab(Some(tab @ model::workspace::Tab::AgentChat { .. })) => {
             crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Agent Chat".to_owned())
@@ -315,7 +315,7 @@ pub(crate) fn header_chat(s: &State) -> Option<String> {
     let tab = match s.quick_chat_tab() {
         Some(tab) => tab,
         None => {
-            match model::workspace::query(&s.workspace.store, model::workspace::Query::GetActiveTab)
+            match model::workspace::query(&s.session.workspace.store, model::workspace::Query::GetActiveTab)
             {
                 model::workspace::Reply::Tab(Some(tab)) => tab,
                 _ => return None,
@@ -476,8 +476,8 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
     };
     let row_on_screen = match s.phone.section {
         Section::Chats => header_chat(s).is_some_and(|id| {
-            project.is_some_and(|p| s.fold_switched(s.chats.of_project(&p.id).collect()).iter().any(|c| c.shows(&id) && shown(c)))
-                || s.fold_switched(s.chats.quick().collect()).iter().any(|c| c.shows(&id) && shown(c))
+            project.is_some_and(|p| s.fold_switched(s.session.chats.of_project(&p.id).collect()).iter().any(|c| c.shows(&id) && shown(c)))
+                || s.fold_switched(s.session.chats.quick().collect()).iter().any(|c| c.shows(&id) && shown(c))
         }),
         _ => true,
     };
@@ -632,13 +632,13 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .w_full()
         .pt(8.0);
     let catalog = project
-        .map(|p| s.chats.of_project(&p.id).count())
+        .map(|p| s.session.chats.of_project(&p.id).count())
         .unwrap_or(0)
-        + s.chats.quick().count();
+        + s.session.chats.quick().count();
     // `useChatHistoryEntries` folds each switched conversation before the search filters it.
-    let folded = project.map(|p| s.fold_switched(s.chats.of_project(&p.id).collect())).unwrap_or_default();
+    let folded = project.map(|p| s.fold_switched(s.session.chats.of_project(&p.id).collect())).unwrap_or_default();
     let recents: Vec<&Chat> = folded.iter().map(|c| &**c).filter(hit).collect();
-    let folded_quick = s.fold_switched(s.chats.quick().collect());
+    let folded_quick = s.fold_switched(s.session.chats.quick().collect());
     let mut quick: Vec<&Chat> = folded_quick.iter().map(|c| &**c).filter(hit).collect();
     quick.sort_by(|a, b| b.created_at.total_cmp(&a.created_at));
     // The empty line sits under Recents. It does not replace Quick chats.
@@ -983,7 +983,7 @@ fn more_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec
     if let Some(session) = header_chat(s) {
         // `MobileHeaderMoreSheet`'s Reload: a touch has no hover, so a disabled row says why
         // under its label.
-        let blocked = s.chat.acp.reload_blocked_reason(&session);
+        let blocked = s.session.chat.acp.reload_blocked_reason(&session);
         let mut reload = mobile::sheet_row(t, glyph("RefreshCw"), "Reload this chat", false)
             .key("more-reload-chat");
         reload = match blocked {
@@ -1039,7 +1039,7 @@ fn close_row(s: &State, t: &'static Tokens) -> Option<El> {
         return None;
     }
     let model::workspace::Reply::Tab(Some(tab)) =
-        model::workspace::query(&s.workspace.store, model::workspace::Query::GetActiveTab)
+        model::workspace::query(&s.session.workspace.store, model::workspace::Query::GetActiveTab)
     else {
         return None;
     };
@@ -1054,7 +1054,7 @@ fn close_row(s: &State, t: &'static Tokens) -> Option<El> {
             .key(key)
             .on_press(move |s: &mut State| {
                 s.close(MORE);
-                s.workspace.close(&id);
+                s.session.workspace.close(&id);
             }),
     )
 }
@@ -1063,7 +1063,7 @@ fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
     let c = &t.colors;
     let active = s.active_project().map(|p| p.id.clone());
     let mut rows = Vec::new();
-    if s.projects.store.projects.is_empty() {
+    if s.session.projects.store.projects.is_empty() {
         rows.push(
             text("No projects available. Add one to get started.")
                 .font(sans(14.0, 400.0, 20.0))
@@ -1075,7 +1075,7 @@ fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
                 .key("sheet-projects-empty"),
         );
     }
-    for project in &s.projects.store.projects {
+    for project in &s.session.projects.store.projects {
         let archived = project.is_archived == Some(true);
         let current = active.as_deref() == Some(project.id.as_str());
         let default = project.is_default == Some(true);
@@ -1152,8 +1152,8 @@ fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
         // host would refuse it).
         if !archived && !default && project.path.as_deref().is_some_and(|p| !p.is_empty()) {
             let target = project.id.clone();
-            let busy = s.sync.defaulting.is_some();
-            let setting = s.sync.defaulting.as_deref() == Some(project.id.as_str());
+            let busy = s.session.sync.defaulting.is_some();
+            let setting = s.session.sync.defaulting.as_deref() == Some(project.id.as_str());
             let mut button = mobile::icon_button(
                 t,
                 glyph("Home"),

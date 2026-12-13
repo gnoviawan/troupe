@@ -131,8 +131,8 @@ impl State {
                 );
             }
         }
-        if self.remote_host.as_ref().is_some_and(|h| h.id == host_id) {
-            self.remote_host = self.remote_hosts.get(host_id, now);
+        if self.session.remote_host.as_ref().is_some_and(|h| h.id == host_id) {
+            self.session.remote_host = self.remote_hosts.get(host_id, now);
         }
         // A concurrent save of the pre-mutation record (a route merge or a
         // reconnect upsert) can still be queued behind this durable write on
