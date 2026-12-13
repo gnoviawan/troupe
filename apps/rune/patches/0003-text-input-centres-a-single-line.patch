@@ -17,8 +17,8 @@ Upstream issue: drafted in Troupe's apps/rune/patches/README.md, not filed.
 ---
  crates/rune/src/runtime.rs                    |  2 +
  crates/rune/src/runtime/anchor/layout.rs      | 17 +++++++
- .../src/runtime/single_line_centre_tests.rs   | 46 +++++++++++++++++++
- 3 files changed, 65 insertions(+)
+ .../src/runtime/single_line_centre_tests.rs   | 45 +++++++++++++++++++
+ 3 files changed, 64 insertions(+)
  create mode 100644 crates/rune/src/runtime/single_line_centre_tests.rs
 
 diff --git a/crates/rune/src/runtime.rs b/crates/rune/src/runtime.rs
@@ -71,11 +71,10 @@ index ee184f6..dab1709 100644
              let mut x = px + l.x;
 diff --git a/crates/rune/src/runtime/single_line_centre_tests.rs b/crates/rune/src/runtime/single_line_centre_tests.rs
 new file mode 100644
-index 0000000..da2bd3e
+index 0000000..0d83803
 --- /dev/null
 +++ b/crates/rune/src/runtime/single_line_centre_tests.rs
-@@ -0,0 +1,46 @@
-+@@ -0,0 +1,45 @@
+@@ -0,0 +1,45 @@
 +//! A single-line text field taller than its line centres the line, as a web `<input>` does:
 +//! the caret sits midway, a field whose line fills it is unchanged, and a multi-line field
 +//! keeps its line at the top.
