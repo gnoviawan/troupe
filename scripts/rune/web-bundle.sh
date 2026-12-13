@@ -17,6 +17,10 @@ rune_root=$(node -e "
   const path = require('node:path');
   console.log(path.dirname(path.dirname(path.dirname(p.manifest_path))));
 ")
-bash "$rune_root/scripts/web-build.sh" troupe-web --out "$out" --no-html
+# wasm SIMD: Rune's glyph coverage takes its 128-bit lane path and LLVM vectorizes the CPU
+# canvas's pixel loops. Browsers without it (Safari before 16.4, Chrome before 91) can't load
+# the module. web-build.sh appends its own flags to RUSTFLAGS.
+RUSTFLAGS="-C target-feature=+simd128 ${RUSTFLAGS:-}" \
+  bash "$rune_root/scripts/web-build.sh" troupe-web --out "$out" --no-html
 cp crates/web/index.html "$out/"
 node "$here/web-size.mjs" "$out"
