@@ -31,6 +31,7 @@ RUSTFLAGS="-C target-feature=+simd128 ${RUSTFLAGS:-}" \
   bash "$rune_root/scripts/web-build.sh" troupe-web --out "$out" --no-html
 # The pinned wasm-opt instead of web-build.sh's --opt, which lists features without SIMD. With
 # no feature flags, wasm-opt takes them (SIMD included) from the module's target_features section.
+node "$here/web-size.mjs" "$out"
 wasm-opt -Oz "$out/app_bg.wasm" -o "$out/app_bg.opt.wasm"
 mv "$out/app_bg.opt.wasm" "$out/app_bg.wasm"
 cp crates/web/index.html "$out/"
