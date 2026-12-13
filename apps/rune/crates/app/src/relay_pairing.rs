@@ -164,7 +164,7 @@ impl State {
                     let config = client::Config {
                         base_url,
                         token: None,
-                        device_id: self.device_id.clone(),
+                        device_id: self.session.device_id.clone(),
                         client_instance_id: format!("rune-{}", crate::ids::uuid()),
                         seed: crate::seed(),
                         host_local: None,

@@ -95,7 +95,7 @@ impl State {
     fn window_page(&self, w: Window) -> &'static Page {
         match w {
             Window::App => self.settings_page(),
-            Window::Project => pages::find(&PROJECT_PAGES, self.project_ui.page.unwrap_or("general")),
+            Window::Project => pages::find(&PROJECT_PAGES, self.session.project_ui.page.unwrap_or("general")),
         }
     }
 
@@ -123,7 +123,7 @@ impl State {
                 self.settings_page_opened();
             }
             Window::Project => {
-                self.project_ui.page = Some(id);
+                self.session.project_ui.page = Some(id);
                 self.project_policy_page_opened();
             }
         }

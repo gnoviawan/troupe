@@ -17,7 +17,7 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 }
 
 fn calls(rt: &Runtime<State>, want: WsRequestType) -> Vec<(u64, Value)> {
-    rt.state.sync.sent.iter().filter_map(|c| match c {
+    rt.state.session.sync.sent.iter().filter_map(|c| match c {
         Command::Call { call, kind, payload, .. } if *kind == want => Some((*call, payload.clone())),
         _ => None,
     }).collect()
@@ -88,7 +88,7 @@ fn a_profiles_model_chip_shows_its_thinking_level_and_saves_a_new_one() {
         let mut view = view();
         view["profiles"][0]["model"] = json!("opus");
         s.subagents_ui.host = Some(view);
-        s.chat.acp.agent_options_cache.insert(
+        s.session.chat.acp.agent_options_cache.insert(
             "claude-acp".into(),
             json!({
                 "models": { "currentModelId": "opus", "availableModels": [
@@ -128,7 +128,7 @@ fn a_profiles_model_chip_shows_its_thinking_level_and_saves_a_new_one() {
 fn a_profiles_menu_offers_the_agents_other_options_and_saves_them() {
     let mut rt = opened();
     edit(&mut rt, |s| {
-        s.chat.acp.agent_options_cache.insert(
+        s.session.chat.acp.agent_options_cache.insert(
             "claude-acp".into(),
             json!({
                 "configOptions": [
@@ -179,7 +179,7 @@ fn reads_checked(rt: &Runtime<State>, name: &str) -> Option<bool> {
 fn a_select_fast_option_saves_its_on_value_and_reads_on_again() {
     let mut rt = opened();
     edit(&mut rt, |s| {
-        s.chat.acp.agent_options_cache.insert(
+        s.session.chat.acp.agent_options_cache.insert(
             "claude-acp".into(),
             json!({
                 "configOptions": [
@@ -271,11 +271,11 @@ fn with_composer_agents(rt: &mut Runtime<State>) {
             { "id": "codex-acp", "name": "Codex", "command": "codex-acp" },
             { "id": "gemini", "name": "Gemini CLI", "command": "gemini" }
         ])));
-        s.composer.selector.catalogs.on_read("claude-acp", Some(json!({
+        s.session.composer.selector.catalogs.on_read("claude-acp", Some(json!({
             "models": { "currentModelId": "sonnet", "availableModels": [{ "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }] },
             "modes": { "currentModeId": "default", "availableModes": [{ "id": "default", "name": "Default" }, { "id": "plan", "name": "Plan" }] }
         })));
-        s.composer.selector.catalogs.on_read("codex-acp", Some(json!({
+        s.session.composer.selector.catalogs.on_read("codex-acp", Some(json!({
             "modelOption": { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "gpt-5", "options": [{ "value": "gpt-5", "name": "GPT-5" }] }
         })));
     });
@@ -339,7 +339,7 @@ fn the_pickers_agents_are_the_composers_that_the_host_can_start() {
     };
     assert_eq!(tabs(&rt, "codex-2"), ["claude-acp", "codex-acp"], "Gemini has no profile, so the host cannot start it");
     assert_eq!(tabs(&rt, "claude"), ["claude-acp"], "an agent's only profile stays on it");
-    edit(&mut rt, |s| s.composer.agents.retain(|a| a.id != "claude-acp"));
+    edit(&mut rt, |s| s.session.composer.agents.retain(|a| a.id != "claude-acp"));
     assert_eq!(tabs(&rt, "codex-2"), ["codex-acp"], "an agent gone from the composer is gone here");
 }
 
@@ -362,7 +362,7 @@ fn an_agent_with_no_known_modes_loads_them_when_its_row_opens() {
     edit(&mut rt, |s| s.subagents_toggle("codex"));
     assert!(present(&rt, "mode-note"), "Loading modes… while the agent starts");
     let cwd = rt.state.active_project().and_then(|p| p.path.clone()).unwrap_or_default();
-    let status = rt.state.chat.acp.prepare_status("codex-acp", &cwd);
+    let status = rt.state.session.chat.acp.prepare_status("codex-acp", &cwd);
     assert!(status.preparing || status.prepared || status.error.is_some(), "opening the row prepares the agent");
 }
 
@@ -376,7 +376,7 @@ fn an_open_rows_agent_is_prepared_again_when_its_prepared_chat_goes_away() {
     let cwd = rt.state.active_project().and_then(|p| p.path.clone()).unwrap_or_default();
     let key = model::acp::State::prepare_key("codex-acp", &cwd);
     let busy = |rt: &Runtime<State>| {
-        let status = rt.state.chat.acp.prepare_status("codex-acp", &cwd);
+        let status = rt.state.session.chat.acp.prepare_status("codex-acp", &cwd);
         status.preparing || status.prepared
     };
     assert!(busy(&rt), "opening the row prepares the agent");
@@ -437,7 +437,7 @@ fn an_agent_that_dies_before_its_session_starts_shows_an_error_not_a_respawn() {
     }
     assert_eq!(calls(&rt, WsRequestType::SpawnAgent).len(), 1, "the agent is not started again every frame");
     let cwd = rt.state.active_project().and_then(|p| p.path.clone()).unwrap_or_default();
-    let status = rt.state.chat.acp.prepare_status("codex-acp", &cwd);
+    let status = rt.state.session.chat.acp.prepare_status("codex-acp", &cwd);
     assert!(!status.prepared && !status.preparing);
     let error = status.error.expect("the prepare records the error");
     assert_eq!(error["label"], json!("The agent stopped while starting"));

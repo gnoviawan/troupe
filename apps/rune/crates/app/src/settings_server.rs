@@ -115,7 +115,7 @@ impl State {
         } else {
             crate::host::Fetch::About(tag)
         };
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.request(request, fetch);
         }
     }

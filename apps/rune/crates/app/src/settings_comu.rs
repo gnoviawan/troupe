@@ -75,7 +75,7 @@ impl State {
         self.comu_perms.out += 1;
         #[cfg(test)]
         self.policies.sent.push((request.path.clone(), request.body.clone()));
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.request(request, Fetch::ComuPermissions(tag));
         }
     }
