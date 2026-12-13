@@ -81,7 +81,7 @@ fn rune_troupe_connect_settings_opens_from_rail_and_toggles_advanced() {
     tap(&mut rt, "rail-settings");
     tap(&mut rt, "page-remote-access");
 
-    assert_eq!(rt.state.troupe_connect.sent.len(), 4);
+    assert_eq!(rt.state.troupe_connect.sent.len(), 5);
     assert_eq!(rt.state.troupe_connect.sent[0].0, ConnectFetch::HostStatus);
     assert_eq!(
         rt.state.troupe_connect.sent[1].0,
@@ -89,6 +89,8 @@ fn rune_troupe_connect_settings_opens_from_rail_and_toggles_advanced() {
     );
     assert_eq!(rt.state.troupe_connect.sent[2].0, ConnectFetch::NoticePolicy);
     assert_eq!(rt.state.troupe_connect.sent[3].0, ConnectFetch::NoticeHostWrites);
+    // Remote access also reads "Require approval for new devices" (`/server/config`).
+    assert_eq!(rt.state.troupe_connect.sent[4].0, ConnectFetch::DeviceApproval { generation: 0 });
     assert!(
         rt.state
             .troupe_connect

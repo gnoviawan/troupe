@@ -140,6 +140,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'settings.app-about',
   'notifications.push',
   'device-trust.paired-devices',
+  'device-trust.device-approval',
+  'device-trust.device-approval-on',
   'phone.journey-mobile-header-palette-parity',
   'snapshots.page',
   'snapshots.create',

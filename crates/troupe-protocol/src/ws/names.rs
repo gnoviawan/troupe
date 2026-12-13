@@ -397,6 +397,7 @@ wire_enum! {
         DevicePaired = "device.paired",
         DeviceApproved = "device.approved",
         DeviceRevoked = "device.revoked",
+        DeviceEnrolled = "device.enrolled",
     }
 }
 

@@ -34,6 +34,7 @@ type ExtraEventTypes =
   | 'device.paired'
   | 'device.approved'
   | 'device.revoked'
+  | 'device.enrolled'
   | 'question_request'
   | 'question_cancelled'
   | 'permission_resolved'
@@ -202,6 +203,7 @@ describe('troupe-protocol fixtures', () => {
     expect(mismatch(events['device.paired'].payload, schema.$defs.DevicePairedEvent)).toBeNull()
     expect(mismatch(events['device.approved'].payload, schema.$defs.DeviceApprovedEvent)).toBeNull()
     expect(mismatch(events['device.revoked'].payload, schema.$defs.DeviceRevokedEvent)).toBeNull()
+    expect(mismatch(events['device.enrolled'].payload, schema.$defs.DeviceEnrolledEvent)).toBeNull()
     expect(mismatch(replies['devices.list'].payload, schema.$defs.DevicesListReply)).toBeNull()
     expect(mismatch(replies['devices.revoke'].payload, schema.$defs.DevicesRevokeReply)).toBeNull()
     expect(mismatch(replies['devices.approve'].payload, schema.$defs.DevicePublic)).toBeNull()
@@ -258,7 +260,8 @@ describe('generated constants', () => {
       'routes.changed',
       'device.paired',
       'device.approved',
-      'device.revoked'
+      'device.revoked',
+      'device.enrolled'
     ])
   })
 })

@@ -19,7 +19,6 @@ fn copy_matches_react() {
     assert_eq!(changes_request_check("Pixel 8", "482913"), "Check that Pixel 8 shows 482 913.");
     assert_eq!(changes_code_label("Pixel 8"), "Code shown on Pixel 8");
     assert_eq!(changes_approved_toast("HOME"), "You can make changes on HOME now.");
-    assert_eq!(copy::VIEW_ONLY_FOR_NOW, "View only for now · show this code to make changes");
     assert_eq!(copy::MAKE_CHANGES, "Make changes");
     assert_eq!(format_approval_code("482913"), "482 913");
     assert_eq!(format_approval_code("12"), "12");

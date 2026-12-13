@@ -282,6 +282,7 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens) -> El {
                 |id| {
                     Box::new(move |s: &mut State| {
                         s.forget_fs_reload(id);
+                        s.dismiss_device_enrolled(id);
                         s.toasts.dismiss(id);
                     })
                 },
@@ -294,9 +295,15 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens) -> El {
                         s.fs_watch_action(id);
                         s.popout_toast_action(id);
                         s.run_copy_prompt_toast(id);
+                        s.run_device_enrolled_revoke(id);
                     }) as Box<dyn Fn(&mut State)>)
                 },
-                |id| Some(Box::new(move |s: &mut State| s.fs_watch_cancel(id)) as Box<dyn Fn(&mut State)>),
+                |id| {
+                    Some(Box::new(move |s: &mut State| {
+                        s.fs_watch_cancel(id);
+                        s.dismiss_device_enrolled(id);
+                    }) as Box<dyn Fn(&mut State)>)
+                },
             ))
 }
 

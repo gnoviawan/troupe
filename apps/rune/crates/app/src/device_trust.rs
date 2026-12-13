@@ -590,11 +590,20 @@ impl State {
             self.close(REVOKE_CONFIRM);
             return;
         };
-        let id = target.id;
+        self.revoke_device_now(target.id);
+    }
+
+    /// Send `devices.revoke` for `id` (the confirmed Remove, or a new-device notice's Revoke).
+    /// False when the administrator policy refuses device management, so nothing went out.
+    pub(crate) fn revoke_device_now(&mut self, id: String) -> bool {
+        if !self.device_trust_policy().allows_device_trust() {
+            return false;
+        }
         self.device_trust.list.begin_action(&id);
         self.send_device_trust(DeviceTrustCall::Revoke(id.clone()), move |call| {
             devices_revoke_command(call, id)
         });
+        true
     }
 
     /// Apply a reply to any of the six device-trust WS methods.
@@ -670,6 +679,7 @@ impl State {
             DeviceTrustCall::Revoke(id) => match decode_devices_revoke_reply(result) {
                 Ok(_) => {
                     log::info!("[device-trust] devices.revoke succeeded");
+                    self.device_enrolled_revoke_replied(&id, true);
                     self.device_trust.list.apply_action_ok(&id);
                     if self
                         .device_trust
@@ -684,6 +694,7 @@ impl State {
                 }
                 Err(err) => {
                     log::warn!("[device-trust] devices.revoke failed (code={})", err.code);
+                    self.device_enrolled_revoke_replied(&id, false);
                     self.device_trust.list.apply_action_err(&id, Some(&err.code));
                 }
             },
@@ -807,7 +818,8 @@ impl State {
         }
     }
 
-    /// Apply live `device.paired`, `device.approved`, and `device.revoked` events.
+    /// Apply live `device.paired`, `device.approved`, `device.revoked`, and `device.enrolled`
+    /// events.
     pub(crate) fn device_trust_event(&mut self, event: &WsEvent) {
         let Some(trust_event) = decode_device_trust_event(event) else {
             return;
@@ -816,6 +828,7 @@ impl State {
             DeviceTrustEvent::Paired(ev) => self.device_trust.list.on_device_paired(ev),
             DeviceTrustEvent::Approved(ev) => self.device_trust.list.on_device_approved(ev),
             DeviceTrustEvent::Revoked(ev) => self.device_trust.list.on_device_revoked(ev),
+            DeviceTrustEvent::Enrolled(ev) => self.device_enrolled(ev),
         }
         if self.remote_access_open() {
             self.refresh_devices();

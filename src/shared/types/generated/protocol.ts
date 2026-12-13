@@ -374,6 +374,18 @@ export type DeviceAuthenticateReply = {
 }
 
 /**
+ * `device.enrolled` event payload: a device signed in through Troupe Connect
+ * and got a new registry row. Managers see a notice with a Revoke action.
+ */
+export type DeviceEnrolledEvent = {
+  access: DeviceAccess
+  approval: DeviceApproval
+  deviceId: string
+  name: string
+  platform: string
+}
+
+/**
  * How a device entered the host trust registry. `paired` is the default
  * and is omitted on the wire so older clients can read new projections.
  */
@@ -1535,6 +1547,7 @@ export type WsEventType =
   | 'device.paired'
   | 'device.approved'
   | 'device.revoked'
+  | 'device.enrolled'
 
 export const WsEventTypeValues = [
   'agent_spawned',
@@ -1577,7 +1590,8 @@ export const WsEventTypeValues = [
   'routes.changed',
   'device.paired',
   'device.approved',
-  'device.revoked'
+  'device.revoked',
+  'device.enrolled'
 ] as const
 
 /**

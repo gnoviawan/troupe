@@ -138,6 +138,7 @@ pub fn protocol_schema() -> Value {
     add::<ws::DevicesRejectReply>(g);
     add::<ws::DeviceApprovedEvent>(g);
     add::<ws::DeviceRevokedEvent>(g);
+    add::<ws::DeviceEnrolledEvent>(g);
     add::<ws::AcpAuthenticatePayload>(g);
     add::<ws::AcpAuthenticateReply>(g);
     add::<ws::DeleteSessionPayload>(g);

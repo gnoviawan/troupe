@@ -7,12 +7,38 @@
  * `RUNE_SHELL_SURFACES` alongside the React implementation (#2527).
  */
 
+import { spawnSync } from 'node:child_process'
 import type { Surface } from '../../types'
+import type { World } from '../../world'
 import { click, DASHBOARD, label, see, step, txt, wait, wheel } from '../dsl'
 
 const openPreferences = click(label('Settings'))
 const openAbout = click(label('About'))
 const PREFERENCES = step('b-preferences', [openPreferences], see('Preferences', 'Interface zoom'))
+
+/** Settings → Remote access → Devices: the approval switch (#2869 Rune, #2870 React). */
+const APPROVAL = 'Require approval for new devices'
+
+/** Sets the host setting the way a headless owner does, so each run starts from a known state. */
+async function setDeviceApproval(world: World, require: boolean): Promise<void> {
+  const { binary, stateDir, home } = world.server
+  const args = ['devices', 'approval', require ? 'on' : 'off', '--state-dir', stateDir]
+  const run = spawnSync(binary, args, { env: { ...process.env, HOME: home }, encoding: 'utf8' })
+  if (run.status !== 0)
+    throw new Error(`troupe-server ${args.join(' ')}: ${run.stderr || run.stdout}`)
+}
+
+/** The Devices card with the approval row, scrolled up under the section title. */
+const approvalSteps = (state: 'off' | 'on') => [
+  DASHBOARD,
+  PREFERENCES,
+  step('c-remote-access', [click(label('Remote access'))], see('Remote access')),
+  step(
+    `d-approval-${state}`,
+    [wheel(txt('Let my devices make changes'), 400), wait(300)],
+    see('Let my devices make changes', APPROVAL)
+  )
+]
 
 /** Literal copy contract shared 1:1 by React (d8) and Rune (d9). */
 export const DEVICE_TRUST_COPY_PARITY = {
@@ -59,6 +85,40 @@ export const DEVICE_TRUST_SURFACES: Surface[] = [
           : see('Paired devices', 'Manage devices that can connect to this Troupe host.', 'Refresh')
       )
     ]
+  },
+  {
+    id: 'device-trust.device-approval',
+    area: 'settings',
+    title: 'Require approval for new devices switch in Settings → Remote access → Devices',
+    source: { journey: 'device-trust' },
+    prepare: (world) => setDeviceApproval(world, false),
+    steps: approvalSteps('off')
+  },
+  {
+    id: 'device-trust.device-approval-on',
+    area: 'settings',
+    title: 'Require approval for new devices, turned on from the host',
+    source: { journey: 'device-trust' },
+    prepare: (world) => setDeviceApproval(world, true),
+    steps: approvalSteps('on')
+  },
+  {
+    id: 'device-trust.new-device-notice',
+    area: 'notifications',
+    title: 'New device signed in toast with Revoke and Dismiss',
+    source: { journey: 'device-trust' },
+    blocked:
+      'device.enrolled goes only to host-local or approved full-control sockets, and only after a connectGrant from a linked Troupe Connect issuer; the seeded host is unlinked and its matrix clients are view-only browsers (remote writes off, no host-local proof); covered by React use-new-device-notice.test.tsx and Rune settings_remote_access_approval_tests.rs',
+    steps: []
+  },
+  {
+    id: 'device-trust.view-only-banner',
+    area: 'notifications',
+    title: 'View only for now banner with the approve --code line',
+    source: { journey: 'device-trust' },
+    blocked:
+      'shows only on a view-only device that opened this computer through Troupe Connect with an open change request; the seeded matrix clients sign in with the host token; covered by React DeviceChangesBanner.test.tsx and Rune device_trust_changes_tests.rs',
+    steps: []
   },
   {
     id: 'device-trust.pairing-qr',

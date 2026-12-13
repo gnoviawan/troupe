@@ -787,6 +787,18 @@ pub struct DeviceRevokedEvent {
     pub device_id: String,
 }
 
+/// `device.enrolled` event payload: a device signed in through Troupe Connect
+/// and got a new registry row. Managers see a notice with a Revoke action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceEnrolledEvent {
+    pub device_id: String,
+    pub name: String,
+    pub platform: String,
+    pub access: DeviceAccess,
+    pub approval: DeviceApproval,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceAuthenticateReply {

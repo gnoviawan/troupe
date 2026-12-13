@@ -62,6 +62,22 @@ pub(crate) fn muted(t: &Tokens, words: impl Into<String>) -> El {
     text(words.into()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap()
 }
 
+/// [`muted`] with each `backtick` span drawn as inline code, a command to run (React
+/// `CopyWithCode`).
+pub(crate) fn muted_with_code(t: &Tokens, words: &str) -> El {
+    let c = &t.colors;
+    let mut plain = String::with_capacity(words.len());
+    let mut spans = Vec::new();
+    for (i, part) in words.split('`').enumerate() {
+        let start = plain.len();
+        plain.push_str(part);
+        if i % 2 == 1 {
+            spans.push(rune::Span::new(start, plain.len()).mono().color(c.foreground).bg(c.muted, 2.0));
+        }
+    }
+    muted(t, plain).spans(spans)
+}
+
 /// A conflict shown in place (spec section 4): one muted line with the reason and, when another
 /// control on this page causes it, a **Change** link that scrolls to it, focuses it and rings it.
 pub(crate) fn conflict(t: &'static Tokens, key: &str, reason: &str, cause: Option<&'static str>) -> El {
@@ -496,7 +512,7 @@ fn computers(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) ->
     let only_this = m.fleet_hosts.iter().all(|h| this_id == Some(h.host_id.as_str()));
     if only_this {
         let login = session.user.as_ref().map_or("you", |u| u.github_login.as_str());
-        rows.push(col().key("remote-access-computers-empty").w_full().px(16.0).py(16.0).child(muted(t, fill("computers.empty", &[("login", login)]))));
+        rows.push(col().key("remote-access-computers-empty").w_full().px(16.0).py(16.0).child(muted_with_code(t, &fill("computers.empty", &[("login", login)]))));
     }
     let meta = fill("computers.meta", &[("n", &m.fleet_hosts.len().to_string()), ("max", &max.to_string())]);
     let mut list = card(t, anchor::COMPUTERS, rows);

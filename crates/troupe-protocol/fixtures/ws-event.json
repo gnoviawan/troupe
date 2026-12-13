@@ -409,5 +409,17 @@
     "payload": {
       "deviceId": "device-a"
     }
+  },
+  "device.enrolled": {
+    "sid": null,
+    "seq": 0,
+    "type": "device.enrolled",
+    "payload": {
+      "deviceId": "device-b",
+      "name": "Pixel 9",
+      "platform": "Android",
+      "access": "full-control",
+      "approval": "approved"
+    }
   }
 }

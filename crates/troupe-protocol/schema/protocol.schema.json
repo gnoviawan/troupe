@@ -776,6 +776,28 @@
       "required": ["version", "host", "device", "capabilities"],
       "type": "object"
     },
+    "DeviceEnrolledEvent": {
+      "description": "`device.enrolled` event payload: a device signed in through Troupe Connect\nand got a new registry row. Managers see a notice with a Revoke action.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/DeviceAccess"
+        },
+        "approval": {
+          "$ref": "#/$defs/DeviceApproval"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "name", "platform", "access", "approval"],
+      "type": "object"
+    },
     "DeviceOrigin": {
       "description": "How a device entered the host trust registry. `paired` is the default\nand is omitted on the wire so older clients can read new projections.",
       "enum": ["paired", "legacy-enrolled", "connect", "compat"],
@@ -3158,7 +3180,8 @@
         "routes.changed",
         "device.paired",
         "device.approved",
-        "device.revoked"
+        "device.revoked",
+        "device.enrolled"
       ],
       "type": "string"
     },

@@ -387,6 +387,9 @@ mod remote_access_setup;
 mod remote_access_setup_tests;
 mod remote_access_setup_view;
 mod settings_remote_access;
+mod settings_remote_access_approval;
+#[cfg(test)]
+mod settings_remote_access_approval_tests;
 mod settings_remote_access_connection_view;
 mod settings_remote_access_devices_view;
 #[cfg(test)]

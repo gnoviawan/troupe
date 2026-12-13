@@ -249,6 +249,9 @@ fn every_ws_event_round_trips() {
         if event.kind == WsEventType::DeviceRevoked {
             round_trip::<DeviceRevokedEvent>(&label, &event.payload);
         }
+        if event.kind == WsEventType::DeviceEnrolled {
+            round_trip::<DeviceEnrolledEvent>(&label, &event.payload);
+        }
     }
 }
 

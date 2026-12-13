@@ -12,7 +12,6 @@ pub mod copy {
     pub const APPROVE: &str = "Approve";
     pub const DENY: &str = "Deny";
     pub const CODE_PLACEHOLDER: &str = "6-digit code";
-    pub const VIEW_ONLY_FOR_NOW: &str = "View only for now · show this code to make changes";
     pub const MAKE_CHANGES: &str = "Make changes";
     pub const CHANGES_TOO_SOON: &str = "Wait a minute, then try again.";
     pub const CHANGES_FAILED: &str = "Couldn't ask. Try again.";
@@ -108,7 +107,7 @@ pub enum ChangesStatus {
 }
 
 /// THIS device's status line for every status but `Requested` (which shows
-/// [`copy::VIEW_ONLY_FOR_NOW`] and its code). Matches React `formatChangesStatusLine`.
+/// `banner.viewOnly.requested` from [`crate::remote_access`] and its code). Matches React `formatChangesStatusLine`.
 #[must_use]
 pub fn changes_status_line(status: &ChangesStatus, host_name: Option<&str>) -> String {
     let host = host_name.unwrap_or(copy::THIS_COMPUTER);

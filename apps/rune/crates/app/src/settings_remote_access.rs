@@ -56,6 +56,8 @@ pub struct RemoteAccessUi {
     pub copied_until: Option<f64>,
     /// The Sign in with GitHub QR: the link it encodes and its pixels, built once per link.
     pub github_qr: Option<(String, rune::Pixels)>,
+    /// "Require approval for new devices" and the new-device notices.
+    pub approval: crate::settings_remote_access_approval::DeviceApprovalUi,
 }
 
 impl State {
@@ -71,6 +73,7 @@ impl State {
         self.troupe_connect_opened();
         self.load_tunnel();
         self.server_config_opened();
+        self.device_approval_load();
         self.device_trust_about_opened();
         self.remote_access.next_refresh = self.now + REFRESH_SECS;
     }
@@ -132,6 +135,7 @@ impl State {
         if self.troupe_connect.oauth_poll.is_none() {
             self.troupe_connect_refresh();
         }
+        self.device_approval_load();
         let list = &self.device_trust.list;
         if self.device_trust_resolved().list_allowed && !list.loading && !list.refreshing {
             self.refresh_devices();

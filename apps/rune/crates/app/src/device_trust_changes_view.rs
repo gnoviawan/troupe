@@ -1,10 +1,11 @@
-//! THIS device's request to make changes: its status line ("View only on {computer}" with Make changes, the code to show,
-//! or why the computer said no for now). Copy is 1:1 with React
+//! THIS device's request to make changes: its status line ("View only on {computer}" with Make changes, the code to show
+//! with how a headless owner approves it, or why the computer said no for now). Copy is 1:1 with React
 //! (`DeviceChangesBanner.tsx`). The host's side, Row B, is Remote access > Devices
 //! (`settings_remote_access_devices_view.rs`).
 
 use model::device_changes::{ChangesStatus, changes_status_line, copy, format_approval_code};
-use rune::{El, row, text};
+use model::remote_access;
+use rune::{El, col, row, text};
 use theme::Tokens;
 use ui::type_::{mono, sans};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
@@ -23,20 +24,14 @@ pub(crate) fn this_device_changes_banner(s: &State, t: &'static Tokens) -> Optio
     }
     let c = &t.colors;
     let mut line = row()
-        .key("device-changes-banner")
-        .role("status")
+        .key("device-changes-banner-line")
         .gap(8.0)
-        .px(12.0)
-        .py(6.0)
-        .radius(8.0)
-        .fill(c.popover)
-        .border(1.0, c.border)
         .items_center();
     if changes.status == ChangesStatus::Asking {
         line = line.child(Spinner::new().size(12.0).build(c.muted_foreground, false));
     }
     let message = if matches!(changes.status, ChangesStatus::Requested { .. }) {
-        copy::VIEW_ONLY_FOR_NOW.to_owned()
+        remote_access::copy("banner.viewOnly.requested").to_owned()
     } else {
         changes_status_line(&changes.status, changes.host_name.as_deref())
     };
@@ -65,12 +60,30 @@ pub(crate) fn this_device_changes_banner(s: &State, t: &'static Tokens) -> Optio
                 .on_press(|s: &mut State| s.ask_to_make_changes()),
         );
     }
+    let mut banner = col()
+        .key("device-changes-banner")
+        .role("status")
+        .gap(4.0)
+        .px(12.0)
+        .py(6.0)
+        .radius(8.0)
+        .fill(c.popover)
+        .border(1.0, c.border)
+        .child(line);
+    // A headless owner approves with the CLI instead of another device.
+    if let Some(code) = changes.code() {
+        let words = remote_access::fill("banner.viewOnly.headless", &[("code", code)]);
+        banner = banner.child(
+            crate::settings_remote_access_view::muted_with_code(t, &words)
+                .key("device-changes-headless"),
+        );
+    }
     Some(
         row()
             .key("device-changes-banner-layer")
             .paint_order(1)
             .pin(Some(16.0), None, Some(16.0), Some(12.0))
             .center()
-            .child(line),
+            .child(banner),
     )
 }

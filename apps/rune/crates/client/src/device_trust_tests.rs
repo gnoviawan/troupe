@@ -162,6 +162,25 @@ fn decodes_live_device_trust_events_and_ignores_session_scoped_ones() {
     });
     assert!(matches!(revoked, Some(DeviceTrustEvent::Revoked(ev)) if ev.device_id == "dev-p"));
 
+    let enrolled = decode_device_trust_event(&WsEvent {
+        sid: None,
+        seq: 0,
+        kind: WsEventType::DeviceEnrolled,
+        payload: json!({
+            "deviceId": "dev-n",
+            "name": "Pixel 9",
+            "platform": "Android",
+            "access": "full-control",
+            "approval": "approved"
+        }),
+    });
+    match enrolled {
+        Some(DeviceTrustEvent::Enrolled(ev)) => {
+            assert_eq!((ev.device_id.as_str(), ev.name.as_str(), ev.platform.as_str()), ("dev-n", "Pixel 9", "Android"));
+        }
+        other => panic!("expected enrolled event, got {other:?}"),
+    }
+
     let ignored = decode_device_trust_event(&WsEvent {
         sid: Some("session-1".into()),
         seq: 1,

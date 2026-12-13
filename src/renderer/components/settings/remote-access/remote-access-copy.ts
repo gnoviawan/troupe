@@ -34,6 +34,7 @@ export const REMOTE_ACCESS_ANCHORS = {
   reachable: 'remote-access-reachable',
   devices: 'remote-access-devices',
   deviceWrites: 'remote-access-device-writes',
+  deviceApproval: 'remote-access-device-approval',
   addDevice: 'remote-access-add-device',
   computers: 'remote-access-computers',
   connection: 'remote-access-connection',
@@ -124,6 +125,9 @@ export const REMOTE_ACCESS_COPY = {
     'Prompt agents, run commands and edit files. When off, devices can only watch.',
   'devices.writes.offCaption': 'All devices are view only while this is off.',
   'devices.writes.adminViewOnly': 'Set to view only by your administrator.',
+  'devices.approval': 'Require approval for new devices',
+  'devices.approval.description':
+    'Off: any device signed in to your Troupe Connect account gets full access. On: new devices wait until you approve them here or with `troupe-server devices approve --code`.',
   'devices.adminOff': 'Your administrator turned off remote access.',
   'devices.request.title': '{device} wants to make changes',
   'devices.request.code': 'Check that {device} shows {code}.',
@@ -150,6 +154,19 @@ export const REMOTE_ACCESS_COPY = {
     "Change this device to View only? You'll lose full control here, including managing devices. Only another device that can make changes can undo this.",
   'devices.empty.title': 'No devices yet',
   'devices.empty.body': 'Sign in with GitHub on your phone at app.usetroupe.dev. It shows up here.',
+
+  // The notice a manager sees when a device signs in (`device.enrolled`)
+  'notice.enrolled.title': 'New device signed in',
+  'notice.enrolled.body': '{device} · {platform}',
+  'notice.enrolled.revoke': 'Revoke',
+  'notice.enrolled.dismiss': 'Dismiss',
+  'notice.enrolled.revokeFailed': "Couldn't revoke {device}. Remove it in Remote access.",
+
+  // The view-only device's own banner while its request to make changes is open
+  'banner.viewOnly.requested':
+    'View only for now · approve this code on another device to make changes',
+  'banner.viewOnly.headless':
+    'Or run `troupe-server devices approve --code {code}` on the computer.',
 
   // Add a device sheet
   'addDevice.title': 'Add a device',

@@ -3,6 +3,8 @@
 Defines the Rune ↔ React parity surfaces for device trust:
 
 - `device-trust.paired-devices` — Settings → About → Paired devices (`Paired devices`, empty/loading/error/policy-off states, pending short-code approve/reject, approved revoke, `This device` badge), scrolled into view in `d-paired-devices-visible`.
+- `device-trust.device-approval` / `device-trust.device-approval-on` — Settings → Remote access → Devices with the `Require approval for new devices` row, the host setting set off or on through `troupe-server devices approval off|on` before each client starts.
+- `device-trust.new-device-notice` and `device-trust.view-only-banner` — `blocked`: both need a device that signed in through a linked Troupe Connect issuer, which the seeded world does not have.
 - `device-trust.pairing-qr` — `pairing.create` QR panel (`Full control` / `View only` segmented access selector, `Expires in M:SS` countdown, auto-regenerate on expiry, `New code`, `Turned off by your administrator`, `SecureContextRequired` notice).
 - `device-trust.revoke-confirm` — destructive `Revoke device?` / `Revoke this device?` confirmation dialog.
 - `device-trust.pending-approval` — full-screen `Waiting for approval` gate with 6-digit approval code and `Cancel`.
@@ -34,3 +36,12 @@ Remaining visual differences in `pair.png`:
 2. **Server version string**: React renders `termul-server v0.7.0` vs Rune's `termul-server 0.8.198`.
 3. **Standalone `Connect another device` card**: On the loopback-only parity server, React mounts `ServerQrPanel` directly (showing `Pairing is unavailable until a LAN listener or tunnel is running. While End-to-end encrypted relay only is on in Troupe Connect, sign in to Troupe Connect on the other device instead.`), whereas Rune's `settings_server::qr_panel` shows its localhost notice while `Paired devices` provides the `Pair a device` toggle (`device_trust_view::pairing_panel`) alongside `Refresh`.
 4. **Error-card action button placement in `Paired devices`**: React places `Try again` inline on the right of the destructive alert banner; Rune stacks `Try again` beneath the alert banner inside the card.
+
+## Device approval proof (#2869 Rune, #2870 React)
+
+```sh
+TROUPE_SERVER_BIN=<server with #2868> TROUPE_RUNE_TROUPE_WEB=<troupe-web build> \
+  bun run parity:matrix --only device-trust.device-approval,device-trust.device-approval-on --client rune-web --against react
+```
+
+Both clients pass every action and check (11/11). The switch reads the host value in both states and stays disabled with the same host-only reason, because the matrix browsers hold no host-local proof. The remaining pixel difference is the page around the row: Rune's two-column section layout, the inline-code chip, and the device rows each run adds to the shared server.

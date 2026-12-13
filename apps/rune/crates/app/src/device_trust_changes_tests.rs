@@ -123,8 +123,10 @@ fn device_shows_view_only_for_now_with_its_code_then_toasts_once_approved() {
     });
     settle(&mut rt);
     assert!(present(&rt, "device-changes-banner"));
-    assert!(shows(&rt, "View only for now · show this code to make changes"));
+    assert!(shows(&rt, "View only for now · approve this code on another device to make changes"));
     assert!(shows(&rt, "482 913"));
+    // A headless owner gets the CLI line with the raw code; backticks draw as inline code.
+    assert!(shows(&rt, "Or run troupe-server devices approve --code 482913 on the computer."));
     assert!(calls_of(&rt, WsRequestType::DevicesRequestChanges).is_empty(), "the reply carried the code");
 
     rt.update_if(|s, _| {
@@ -185,6 +187,7 @@ fn a_view_only_connect_device_offers_make_changes_and_shows_the_code() {
     authenticate(&mut rt, device_reply(DeviceAccess::ViewOnly, false, None));
     assert!(present(&rt, "device-changes-banner"));
     assert!(shows(&rt, "View only on HOME"));
+    assert!(!present(&rt, "device-changes-headless"), "no CLI line without a code");
     assert!(calls_of(&rt, WsRequestType::DevicesRequestChanges).is_empty(), "it asks only on demand");
 
     tap(&mut rt, "device-changes-ask");
@@ -193,7 +196,7 @@ fn a_view_only_connect_device_offers_make_changes_and_shows_the_code() {
     assert!(shows(&rt, "Asking HOME…"));
     assert!(!present(&rt, "device-changes-ask"));
     reply_ok(&mut rt, call, json!({ "deviceId": "dev-connect", "approvalCode": "482913" }));
-    assert!(shows(&rt, "View only for now · show this code to make changes"));
+    assert!(shows(&rt, "View only for now · approve this code on another device to make changes"));
     assert!(shows(&rt, "482 913"));
 }
 

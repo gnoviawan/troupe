@@ -4,7 +4,8 @@
 
 use serde_json::{Value, json};
 use troupe_protocol::ws::{
-    DeviceAccess, DeviceApprovedEvent, DevicePairedEvent, DevicePublic, DeviceRevokedEvent,
+    DeviceAccess, DeviceApprovedEvent, DeviceEnrolledEvent, DevicePairedEvent, DevicePublic,
+    DeviceRevokedEvent,
     DevicesApprovePayload, DevicesListPayload, DevicesListReply, DevicesRejectPayload,
     DevicesRejectReply, DevicesRequestChangesPayload, DevicesRequestChangesReply,
     DevicesRevokePayload, DevicesRevokeReply, DevicesSetAccessPayload,
@@ -199,9 +200,11 @@ pub enum DeviceTrustEvent {
     Paired(DevicePairedEvent),
     Approved(DeviceApprovedEvent),
     Revoked(DeviceRevokedEvent),
+    Enrolled(DeviceEnrolledEvent),
 }
 
-/// Parse a host-level `device.paired`, `device.approved`, or `device.revoked` event.
+/// Parse a host-level `device.paired`, `device.approved`, `device.revoked`, or
+/// `device.enrolled` event.
 #[must_use]
 pub fn decode_device_trust_event(event: &WsEvent) -> Option<DeviceTrustEvent> {
     if event.sid.is_some() {
@@ -217,6 +220,9 @@ pub fn decode_device_trust_event(event: &WsEvent) -> Option<DeviceTrustEvent> {
         WsEventType::DeviceRevoked => serde_json::from_value::<DeviceRevokedEvent>(event.payload.clone())
             .ok()
             .map(DeviceTrustEvent::Revoked),
+        WsEventType::DeviceEnrolled => serde_json::from_value::<DeviceEnrolledEvent>(event.payload.clone())
+            .ok()
+            .map(DeviceTrustEvent::Enrolled),
         _ => None,
     }
 }

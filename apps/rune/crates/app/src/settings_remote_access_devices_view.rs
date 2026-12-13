@@ -352,7 +352,7 @@ pub(crate) fn devices(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
         sorted.iter().filter(|d| device_display_state(d) == DeviceDisplayState::Approved && d.changes_requested).collect();
     let approved: Vec<&DevicePublic> = sorted.iter().filter(|d| device_display_state(d) == DeviceDisplayState::Approved).collect();
 
-    let mut rows = vec![writes_row(s, t)];
+    let mut rows = vec![writes_row(s, t), crate::settings_remote_access_approval::approval_row(s, t)];
     let mut after = Vec::new();
     if list.loading {
         rows.push(spinner_row(t, "device-trust-loading", "Loading paired devices"));
@@ -381,6 +381,7 @@ pub(crate) fn devices(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
     }
     let mut content = vec![card(t, "remote-access-devices-card", rows)];
     content.extend(after);
+    content.extend(crate::settings_remote_access_approval::approval_error(s, t));
     let count = approved.len() + pending.len();
     let meta = if count > 0 { count.to_string() } else { String::new() };
     ui::settings::group_with_meta(t, anchor::DEVICES, title, &meta, vec![add], content)

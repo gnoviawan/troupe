@@ -13,6 +13,10 @@ test('device-trust parity surfaces have unique ids, weighted areas, and driven o
   expect(new Set(ids).size).toBe(ids.length)
   expect(ids).toEqual([
     'device-trust.paired-devices',
+    'device-trust.device-approval',
+    'device-trust.device-approval-on',
+    'device-trust.new-device-notice',
+    'device-trust.view-only-banner',
     'device-trust.pairing-qr',
     'device-trust.revoke-confirm',
     'device-trust.pending-approval',
@@ -37,6 +41,8 @@ test('device-trust surfaces are registered in SURFACES and RUNE_SHELL_SURFACES',
   }
   expect(RUNE_SHELL_SURFACES.has('settings.app-about')).toBe(true)
   expect(RUNE_SHELL_SURFACES.has('device-trust.paired-devices')).toBe(true)
+  expect(RUNE_SHELL_SURFACES.has('device-trust.device-approval')).toBe(true)
+  expect(RUNE_SHELL_SURFACES.has('device-trust.device-approval-on')).toBe(true)
   expect(RUNE_SHELL_SURFACES.has('device-trust.pairing-qr')).toBe(false)
 })
 

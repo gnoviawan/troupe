@@ -26,6 +26,7 @@ export interface TestServer {
   baseUrl: string
   token: string
   stateDir: string
+  binary: string
   /** The server's HOME, a throwaway dir inside `stateDir`. */
   home: string
   stop(): Promise<void>
@@ -126,7 +127,7 @@ export async function startTestServer(opts: {
     await stop()
     throw error
   }
-  return { baseUrl, token: opts.token, stateDir: opts.stateDir, home, stop }
+  return { baseUrl, token: opts.token, stateDir: opts.stateDir, binary, home, stop }
 }
 
 /** An authenticated HTTP call to the server; throws on a non-2xx reply. */

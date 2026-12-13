@@ -53,6 +53,11 @@ pub enum ConnectFetch {
     NoticeHostWrites,
     /// `POST /server/remote-writes`: "Let my devices make changes" (Remote access > Devices).
     SetHostWrites,
+    /// `GET /server/config` for "Require approval for new devices", sent at that setting's
+    /// change `generation`.
+    DeviceApproval { generation: u64 },
+    /// `POST /server/device-approval`: "Require approval for new devices".
+    SetDeviceApproval,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -588,6 +593,9 @@ impl State {
                     log::warn!("[troupe-connect] host remote-writes setting unreadable");
                 }
                 self.troupe_connect.notice_host_writes = writes;
+            }
+            ConnectFetch::DeviceApproval { .. } | ConnectFetch::SetDeviceApproval => {
+                self.device_approval_fetched(tag, result);
             }
             ConnectFetch::SetHostWrites => {
                 self.troupe_connect.full_control_saving = false;

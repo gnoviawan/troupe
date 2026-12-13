@@ -381,6 +381,7 @@ impl State {
             &self.troupe_connect.local_host_repos,
         );
         self.sync = Default::default();
+        self.device_approval_reset_for_host_switch();
     }
 
     pub(crate) fn troupe_connect_begin_repo_prep(
