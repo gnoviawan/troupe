@@ -9,7 +9,7 @@ use super::Host;
 use crate::tests::loaded;
 
 fn prompts(s: &crate::State) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -62,7 +62,7 @@ fn send_dispatches_the_composed_prompt_through_the_model() {
         Some(""),
         "the draft clears"
     );
-    let messages = &s.chat.acp.messages["chat-1"];
+    let messages = &s.session.chat.acp.messages["chat-1"];
     assert_eq!(
         messages[0].blocks,
         [json!({ "type": "text", "text": "Run \u{E000}matrix-review\u{E001}\u{E002}\u{2007}\u{E003} now" })],
@@ -81,9 +81,9 @@ fn a_blank_draft_sends_nothing() {
 #[test]
 fn the_slash_menu_lists_skills_and_a_pick_becomes_a_pill() {
     let (mut s, host) = chat();
-    s.composer.skills.insert(String::new(), vec![]);
+    s.session.composer.skills.insert(String::new(), vec![]);
     let root = s
-        .projects
+        .session.projects
         .store
         .projects
         .iter()
@@ -96,7 +96,7 @@ fn the_slash_menu_lists_skills_and_a_pick_becomes_a_pill() {
         scope: "global".into(),
         path: "/s".into(),
     };
-    s.composer.skills.insert(root, vec![skill.clone()]);
+    s.session.composer.skills.insert(root, vec![skill.clone()]);
     s.draft_mut(&host).edit.insert("/ma");
     let Some(MenuView { sections, .. }) = s.menu_view(&host) else {
         panic!("the slash menu opens")
@@ -148,7 +148,7 @@ fn return_in_the_launcher_starts_a_chat() {
     let mut s = crate::tests::showing_alpha();
     // The field stays disabled, and so unfocusable, until a host is set. A quiet host starts no
     // socket thread.
-    s.host = Some(crate::host::Host::quiet());
+    s.session.host = Some(crate::host::Host::quiet());
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
@@ -159,7 +159,7 @@ fn return_in_the_launcher_starts_a_chat() {
     rt.frame(0.05);
     let root = rt
         .state
-        .projects
+        .session.projects
         .store
         .projects
         .iter()
@@ -172,7 +172,7 @@ fn return_in_the_launcher_starts_a_chat() {
         scope: "global".into(),
         path: "/s/SKILL.md".into(),
     };
-    rt.state.composer.skills.insert(root, vec![skill]);
+    rt.state.session.composer.skills.insert(root, vec![skill]);
     let key = "composer-launcher-p-a-field";
     crate::tests::tap(&mut rt, key);
     let typed = |rt: &mut rune::Runtime<crate::State>, text: &str| {
@@ -196,7 +196,7 @@ fn return_in_the_launcher_starts_a_chat() {
         mods: Mods::default(),
     });
     rt.frame(0.15);
-    let spawn = rt.state.sync.sent.iter().find_map(|c| match c {
+    let spawn = rt.state.session.sync.sent.iter().find_map(|c| match c {
         Command::Call {
             kind: WsRequestType::SpawnAgent,
             payload,
@@ -224,7 +224,7 @@ fn a_refused_prompt_shows_the_host_error_once_prefixed() {
         details: None,
     };
     s.prompt_settled("chat-1".into(), turn, Err(error));
-    let session = &s.chat.acp.sessions["chat-1"];
+    let session = &s.session.chat.acp.sessions["chat-1"];
     assert_eq!(session.last_error, Some(Some("Error: agent busy elsewhere".to_owned())));
 }
 
@@ -249,7 +249,7 @@ fn a_phone_shows_the_chat_the_launcher_started() {
         call: 9,
         result: Ok(None),
     });
-    assert!(s.workspace.record().is_some(), "alpha's workspace shows");
+    assert!(s.session.workspace.record().is_some(), "alpha's workspace shows");
     let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     assert!(
@@ -258,7 +258,7 @@ fn a_phone_shows_the_chat_the_launcher_started() {
     );
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace
+        s.session.workspace
             .step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
@@ -276,7 +276,7 @@ fn a_prompt_goes_out_ledgered_so_a_reconnect_resends_it() {
     s.draft_mut(&host).edit.insert("hello");
     s.composer_send(&host);
     let ledgered: Vec<bool> = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -303,7 +303,7 @@ fn a_busy_host_queues_the_prompt_and_the_retry_sends_it() {
         details: None,
     };
     s.prompt_settled("chat-1".into(), turn, Err(busy));
-    assert_eq!(s.chat.acp.sessions["chat-1"].last_error.clone().flatten(), None, "busy is not a failure");
+    assert_eq!(s.session.chat.acp.sessions["chat-1"].last_error.clone().flatten(), None, "busy is not a failure");
     assert!(s.toasts.visible().is_empty(), "no failure toast");
 
     let (fired, next) = s.fire_retries(s.now + 1.0);
@@ -320,8 +320,8 @@ fn a_busy_host_queues_the_prompt_and_the_retry_sends_it() {
 fn the_chip_names_the_agent_of_the_chat_config_exactly() {
     let (mut s, host) = chat();
     let agent = |id: &str, name: &str| crate::composer::AgentConfig { id: id.into(), name: name.into(), raw: Value::Null };
-    s.composer.agents = vec![agent("claude", "Claude"), agent("claude-code", "Claude Code")];
-    s.composer.namespaces.insert("chat-1".into(), "config:claude-code".into());
+    s.session.composer.agents = vec![agent("claude", "Claude"), agent("claude-code", "Claude Code")];
+    s.session.composer.namespaces.insert("chat-1".into(), "config:claude-code".into());
     assert_eq!(s.agent_label(&host).as_deref(), Some("Claude Code"));
 }
 
@@ -346,7 +346,7 @@ fn the_launcher_chip_switches_the_agent_and_remembers_it() {
     assert_eq!(rt.state.agent_label(&host).as_deref(), Some("Second Agent"));
     let saved: Vec<Value> = rt
         .state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -361,7 +361,7 @@ fn the_launcher_chip_switches_the_agent_and_remembers_it() {
         })
         .collect();
     assert_eq!(saved, [json!({ "agentId": "cfg-b", "mode": "acp" })]);
-    assert_eq!(rt.state.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the selector's pick is the selected agent");
+    assert_eq!(rt.state.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the selector's pick is the selected agent");
     // `openAgent` with `selectAgent`: the panel stays open on the picked agent's models.
     assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open && d.selector.view.is_none()));
 }
@@ -428,7 +428,7 @@ fn mention_menu_right_drills_and_backspace_backs_out() {
         dir: true,
         ignored: false,
     };
-    s.composer.listings.insert(root.clone(), menu::Listing::Ready(vec![dir]));
+    s.session.composer.listings.insert(root.clone(), menu::Listing::Ready(vec![dir]));
     s.draft_mut(&host).edit.insert("@");
     s.draft_mut(&host).panel = menu::Panel::Explorer(root.clone());
     let view = s.menu_view(&host).expect("the mention menu is open");
@@ -456,7 +456,7 @@ fn mention_menu_right_rejects_files_and_backspace_yields_to_a_typed_query() {
         dir: false,
         ignored: false,
     };
-    s.composer.listings.insert(root.clone(), menu::Listing::Ready(vec![file.clone()]));
+    s.session.composer.listings.insert(root.clone(), menu::Listing::Ready(vec![file.clone()]));
     s.draft_mut(&host).edit.insert("@mai");
     s.draft_mut(&host).panel = menu::Panel::Explorer(root.clone());
     s.draft_mut(&host).mention_search.matches = vec![file];
@@ -494,7 +494,7 @@ fn the_phone_plus_opens_the_add_sheet_and_mention_puts_an_at_sign() {
 fn a_refused_send_puts_the_draft_back() {
     let (mut s, host) = chat();
     // A failed resume: a clean stop would resume on the send and queue it instead.
-    let session = s.chat.acp.sessions.get_mut("chat-1").expect("session");
+    let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("session");
     session.status = model::acp::types::SessionStatus::Closed;
     session.last_error = Some(Some(format!("Resume failed: {}", crate::chat_lifecycle::RESUME_FAILED_REASON)));
     s.draft_mut(&host).edit.insert("keep me");
@@ -508,15 +508,15 @@ fn the_launcher_waits_for_the_saved_agent_before_it_starts() {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    assert_eq!(s.workspace.project(), Some("p-a"));
+    assert_eq!(s.session.workspace.project(), Some("p-a"));
     s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A" }])));
     let host = Host::Launcher("p-a".into());
     s.draft_mut(&host).edit.insert("go");
     s.composer_send(&host);
-    assert!(s.composer.launching.is_none(), "no launch before agents/last-selected is read");
+    assert!(s.session.composer.launching.is_none(), "no launch before agents/last-selected is read");
     s.last_agent_loaded(None);
     s.composer_send(&host);
-    assert!(s.composer.launching.is_some(), "the launch starts once the read is in");
+    assert!(s.session.composer.launching.is_some(), "the launch starts once the read is in");
 }
 
 #[test]
@@ -555,8 +555,8 @@ fn a_pick_made_while_the_saved_agent_read_is_out_stays() {
     s.composer_pick_agent(&host, "cfg-b", &mut rune::Tx::default());
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-a", "mode": "acp" })));
     assert_eq!(s.agent_label(&host).as_deref(), Some("B"));
-    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the pick is the selected agent");
-    assert!(s.composer.picked_read, "the launch may start");
+    assert_eq!(s.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the pick is the selected agent");
+    assert!(s.session.composer.picked_read, "the launch may start");
 }
 
 #[test]
@@ -564,7 +564,7 @@ fn a_launched_chat_keeps_naming_its_own_agent() {
     let mut s = crate::tests::showing_alpha();
     s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }, { "id": "cfg-b", "name": "B" }])));
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-b", "mode": "acp" })));
-    s.composer.launching = Some(crate::launch::Launch {
+    s.session.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
         pane: None,
         spawn: serde_json::Value::Null,
@@ -582,7 +582,7 @@ fn a_launched_chat_keeps_naming_its_own_agent() {
 /// Sends `pending`'s read and returns its call id.
 fn read_call(s: &mut crate::State, pending: crate::sync::Pending) -> u64 {
     s.call(WsRequestType::StoreRead, json!({}), pending);
-    match s.sync.sent.last() {
+    match s.session.sync.sent.last() {
         Some(Command::Call { call, .. }) => *call,
         _ => panic!("the read went out"),
     }
@@ -593,19 +593,19 @@ fn agent_reads_a_dropped_socket_lost_are_asked_again() {
     use crate::sync::Pending;
     let error = |code: &str| troupe_protocol::ws::WsError { code: code.into(), message: String::new(), details: None };
     let mut s = loaded();
-    s.composer.agents_asked = true;
+    s.session.composer.agents_asked = true;
     let agents = read_call(&mut s, Pending::ReadAgents);
     let last = read_call(&mut s, Pending::ReadLastAgent);
     s.apply(client::ws::Output::Reply { call: agents, result: Err(error("closed")) });
     s.apply(client::ws::Output::Reply { call: last, result: Err(error("closed")) });
-    assert!(!s.composer.agents_asked, "the next live poll reads them again");
-    assert!(!s.composer.picked_read, "the launch waits for the reread");
+    assert!(!s.session.composer.agents_asked, "the next live poll reads them again");
+    assert!(!s.session.composer.picked_read, "the launch waits for the reread");
 
-    s.composer.agents_asked = true;
+    s.session.composer.agents_asked = true;
     let last = read_call(&mut s, Pending::ReadLastAgent);
     s.apply(client::ws::Output::Reply { call: last, result: Err(error("store_error")) });
-    assert!(s.composer.agents_asked, "a refused read is not retried");
-    assert!(s.composer.picked_read, "it settles to no saved agent");
+    assert!(s.session.composer.agents_asked, "a refused read is not retried");
+    assert!(s.session.composer.picked_read, "it settles to no saved agent");
 }
 
 #[test]
@@ -617,7 +617,7 @@ fn a_phone_chat_opens_the_add_sheet() {
     rt.frame(0.0);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -631,11 +631,11 @@ fn a_composer_foot_names_its_project_branch_only_when_read() {
     let (mut s, host) = chat();
     let launcher = Host::Launcher("p-a".into());
     assert_eq!(s.foot(&host), Foot::Chat { worktree: None, branch: None });
-    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.git_branch = Some("feature/login".into());
     assert_eq!(s.foot(&host), Foot::Chat { worktree: None, branch: Some("feature/login".into()) });
     assert_eq!(s.foot(&launcher), Foot::Launcher { branch: Some("feature/login".into()), workspace: None }, "not a git repo: no strip");
-    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.is_git_repo = Some(true);
     let Foot::Launcher { workspace: Some(w), .. } = s.foot(&launcher) else { panic!("a git project's strip") };
     assert_eq!(w.mode, ui::composer::view::Mode::Current);
@@ -647,7 +647,7 @@ fn the_phone_launcher_shows_the_worktree_strip_and_a_phone_chat_does_not() {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.git_branch = Some("main".into());
     project.client.is_git_repo = Some(true);
     let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
@@ -656,7 +656,7 @@ fn the_phone_launcher_shows_the_worktree_strip_and_a_phone_chat_does_not() {
     assert!(crate::tests::present(&rt, "composer-launcher-p-a-strip-branch"));
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -666,7 +666,7 @@ fn the_phone_launcher_shows_the_worktree_strip_and_a_phone_chat_does_not() {
 
 fn launching_in_alpha(s: &mut crate::State) {
     s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A" }])));
-    s.composer.launching = Some(crate::launch::Launch {
+    s.session.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
         pane: None,
         spawn: serde_json::Value::Null,
@@ -678,7 +678,7 @@ fn launching_in_alpha(s: &mut crate::State) {
 }
 
 fn chat_tabs(s: &crate::State) -> Vec<String> {
-    model::workspace::leaves(s.workspace.root())
+    model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .filter_map(|tab| match tab {
@@ -695,19 +695,19 @@ fn a_launch_opens_its_chat_in_its_own_project_after_a_switch() {
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     s.select_project("p-b");
     for _ in 0..2 {
-        let read = s.sync.sent.iter().rev().find_map(|c| match c {
+        let read = s.session.sync.sent.iter().rev().find_map(|c| match c {
             Command::Call { call, payload, .. } if payload["key"].as_str().is_some_and(|k| k.ends_with("p-b")) => Some(*call),
             _ => None,
         });
         s.apply(client::ws::Output::Reply { call: read.expect("beta's reads"), result: Ok(None) });
     }
-    assert_eq!(s.workspace.project(), Some("p-b"), "beta is open this session");
+    assert_eq!(s.session.workspace.project(), Some("p-b"), "beta is open this session");
     s.select_project("p-a");
     launching_in_alpha(&mut s);
     s.select_project("p-b");
-    assert_eq!(s.workspace.project(), Some("p-b"));
+    assert_eq!(s.session.workspace.project(), Some("p-b"));
     s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
-    assert_eq!(s.workspace.project(), Some("p-a"), "the chat's project comes back on screen");
+    assert_eq!(s.session.workspace.project(), Some("p-a"), "the chat's project comes back on screen");
     assert_eq!(chat_tabs(&s), ["chat-9"]);
 }
 
@@ -753,8 +753,8 @@ fn the_launcher_composer_flies_down_into_the_new_chat() {
         s.install_new_chat("chat-1", "agent-1");
         // A launched chat carries its first prompt, so it opens on its transcript.
         crate::tests::with_history(s, "chat-1");
-        s.composer.morphed.insert("chat-1".into(), "p-a".into());
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.composer.morphed.insert("chat-1".into(), "p-a".into());
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(1.0 / 120.0);
@@ -771,12 +771,12 @@ fn the_launcher_composer_flies_down_into_the_new_chat() {
 fn a_send_while_another_launch_runs_says_so_and_keeps_that_launch() {
     let mut s = crate::tests::showing_alpha();
     launching_in_alpha(&mut s);
-    let sent = s.sync.sent.len();
+    let sent = s.session.sync.sent.len();
     s.launch_from(&Host::Launcher("p-b".into()));
     let titles: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
     assert!(titles.contains(&"A chat is still starting".to_owned()), "{titles:?}");
-    assert_eq!(s.composer.launching.as_ref().map(|l| l.project_id.as_str()), Some("p-a"), "alpha's launch goes on");
-    assert_eq!(s.sync.sent.len(), sent, "nothing is spawned");
+    assert_eq!(s.session.composer.launching.as_ref().map(|l| l.project_id.as_str()), Some("p-a"), "alpha's launch goes on");
+    assert_eq!(s.session.sync.sent.len(), sent, "nothing is spawned");
 }
 
 /// The desktop composer's raised card sits flush with the tray's top and sides, so the two
@@ -804,8 +804,8 @@ fn a_running_turn_lights_the_flush_card_too() {
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     s.install_new_chat("chat-1", "agent-1");
-    s.chat.acp.sessions.get_mut("chat-1").expect("the chat").active_turn = true;
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").active_turn = true;
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     let keys: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key).filter(|k| k.contains("beam") && !k.contains("sweep") && !k.contains("cover")).collect();
@@ -823,14 +823,14 @@ fn a_running_turn_lights_the_flush_card_too() {
 fn a_worktree_chat_foot_names_its_worktree_and_branch() {
     use ui::composer::view::Foot;
     let (mut s, host) = chat();
-    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.git_branch = Some("main".into());
-    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat's session");
+    let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat's session");
     session.rest.insert("projectId".into(), json!("p-a"));
     session.rest.insert("worktreePath".into(), json!("/w/alpha/.termul/worktrees/3c913d1e"));
     session.rest.insert("worktreeBranch".into(), json!("chat/3c913d1e"));
     assert_eq!(s.foot(&host), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("chat/3c913d1e".into()) });
-    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.worktrees = Some(vec![serde_json::from_value(json!({ "id": "3c913d1e", "name": "3c913d1e", "branch": "renamed", "path": "/w/alpha/.termul/worktrees/3c913d1e", "createdAt": "" })).unwrap()]);
     assert_eq!(s.foot(&host), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("renamed".into()) }, "the listed worktree's branch wins");
 }
@@ -841,7 +841,7 @@ fn a_launched_worktree_chat_foot_names_its_worktree_before_the_chat_list() {
     use ui::composer::view::Foot;
     const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
     let mut s = loaded();
-    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.git_branch = Some("main".into());
     let launch = crate::launch::Launch {
         project_id: "p-a".into(),
@@ -866,12 +866,12 @@ fn a_removed_selected_agent_stays_selected_until_the_project_switches() {
     let mut s = loaded();
     s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }, { "id": "cfg-b", "name": "B" }])));
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-b", "mode": "acp" })));
-    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"));
+    assert_eq!(s.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"));
     s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }])));
-    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the removed agent stays selected");
+    assert_eq!(s.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the removed agent stays selected");
     assert!(!s.git_has_usable_agent(), "but it is not usable");
     s.select_project("p-b");
-    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-a"), "a project switch selects the first agent");
+    assert_eq!(s.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-a"), "a project switch selects the first agent");
 }
 
 /// `useAcpAgents`: a project with no folder selects no agent; one with a folder selects again.
@@ -881,15 +881,15 @@ fn a_project_with_no_folder_selects_no_agent() {
     let mut s = loaded();
     s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }, { "id": "cfg-b", "name": "B" }])));
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-b", "mode": "acp" })));
-    s.projects.store.projects.iter_mut().find(|p| p.id == "p-b").expect("beta").path = None;
+    s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-b").expect("beta").path = None;
     s.select_project("p-b");
-    assert_eq!(s.chat.acp.selected_agent_config_id, None, "no folder, no agent");
+    assert_eq!(s.session.chat.acp.selected_agent_config_id, None, "no folder, no agent");
     s.composer_pick_agent(&Host::Launcher("p-b".into()), "cfg-a", &mut rune::Tx::default());
-    assert_eq!(s.chat.acp.selected_agent_config_id, None, "a folderless project's launcher does not warm");
+    assert_eq!(s.session.chat.acp.selected_agent_config_id, None, "a folderless project's launcher does not warm");
     s.composer_pick_agent(&Host::Launcher(crate::new_chat::QUICK.into()), "cfg-b", &mut rune::Tx::default());
-    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "a quick chat's pick selects");
+    assert_eq!(s.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "a quick chat's pick selects");
     s.select_project("p-a");
-    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "a project with a folder selects the pick");
+    assert_eq!(s.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "a project with a folder selects the pick");
 }
 
 /// `landOnboarding`'s `rememberNewChatAgent`: the onboarding pick, once saved, is the agent new
@@ -899,13 +899,13 @@ fn the_onboarding_pick_is_remembered_and_selected_once_saved() {
     let mut s = loaded();
     s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }])));
     s.last_agent_loaded(None);
-    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-a"));
+    assert_eq!(s.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-a"));
     s.first_run.agents_step.remember_after_save = Some("cfg-b".into());
     s.onboarding_saved(&Ok(()));
     s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }, { "id": "cfg-b", "name": "B" }])));
-    assert_eq!(s.composer.picked.as_deref(), Some("cfg-b"));
-    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the pick is selected");
-    let saved = s.sync.sent.iter().any(|c| matches!(c, Command::Call { kind: WsRequestType::StoreWrite, payload, .. }
+    assert_eq!(s.session.composer.picked.as_deref(), Some("cfg-b"));
+    assert_eq!(s.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the pick is selected");
+    let saved = s.session.sync.sent.iter().any(|c| matches!(c, Command::Call { kind: WsRequestType::StoreWrite, payload, .. }
         if payload["key"].as_str().is_some_and(|k| k.ends_with("/agents/last-selected")) && payload["value"]["data"] == json!({ "agentId": "cfg-b", "mode": "acp" })));
     assert!(saved, "and saved");
 }
@@ -915,12 +915,12 @@ fn the_onboarding_pick_is_remembered_and_selected_once_saved() {
 #[test]
 fn a_quick_chat_pick_in_a_folderless_project_outlives_the_saved_pick_read() {
     let mut s = loaded();
-    s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha").path = None;
+    s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha").path = None;
     s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }, { "id": "cfg-b", "name": "B" }])));
     s.composer_pick_agent(&Host::Launcher(crate::new_chat::QUICK.into()), "cfg-b", &mut rune::Tx::default());
-    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"));
+    assert_eq!(s.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"));
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-a", "mode": "acp" })));
-    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the saved pick read keeps the quick chat's pick");
+    assert_eq!(s.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the saved pick read keeps the quick chat's pick");
 }
 
 /// React's `CHAT_GUTTER_X` is `px-3` below the 400-point pane breakpoint and `px-5` at or above
@@ -934,11 +934,11 @@ fn a_narrow_pane_tightens_the_chat_gutter_to_reacts_12_points() {
     let (mut s, host) = chat();
     // A 520-point pane, laid out with the 20-point gutters: 480 points of composer.
     assert!(!s.composer_measured(&host, 480.0), "the first measure is wide");
-    assert_eq!(s.composer.widths.get(&host), Some(&520.0), "the pane, gutters included");
+    assert_eq!(s.session.composer.widths.get(&host), Some(&520.0), "the pane, gutters included");
     assert!(!s.composer_narrow(&host));
     // Narrowed to a 392-point pane while still laid out with the wide gutters: 352 inside.
     assert!(s.composer_measured(&host, 352.0), "crossing React's breakpoint rebuilds");
-    assert_eq!(s.composer.widths.get(&host), Some(&392.0));
+    assert_eq!(s.session.composer.widths.get(&host), Some(&392.0));
     assert!(s.composer_narrow(&host));
     // Its 12-point gutters keep it narrow: 368 points inside is still a 392-point pane.
     assert!(!s.composer_measured(&host, 368.0), "a narrow pane stays narrow");
@@ -968,13 +968,13 @@ fn tray_rect(pane: f32) -> [f32; 4] {
         s.install_new_chat("chat-1", "agent-1");
         // A docked composer, not the empty chat's start block.
         crate::tests::with_history(s, "chat-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
     rt.frame(0.5);
     rt.update_if(|s, _| {
-        s.composer.widths.insert(Host::Chat("chat-1".into()), pane);
+        s.session.composer.widths.insert(Host::Chat("chat-1".into()), pane);
         true
     });
     rt.frame(0.6);
@@ -991,7 +991,7 @@ fn the_phone_launcher_text_sits_on_the_phone_text_floor() {
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     s.agents_loaded(Some(json!([{ "id": "cfg", "name": "Agent" }])));
-    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.git_branch = Some("main".into());
     project.client.is_git_repo = Some(true);
     let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));

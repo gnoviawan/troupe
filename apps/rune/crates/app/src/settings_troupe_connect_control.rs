@@ -92,7 +92,7 @@ impl State {
                             // The fleet carries the computer's current E2EE-only setting: a
                             // switch made since this route connected applies from here on.
                             let verdict = self.relay_plaintext_http();
-                            if let Some(host) = &mut self.host {
+                            if let Some(host) = &mut self.session.host {
                                 host.fleet_plaintext_http(verdict);
                             }
                             self.troupe_connect_sync_relay_auth();
@@ -422,7 +422,7 @@ impl State {
                 repo_full_name,
                 base_branch,
             } => {
-                if seq != self.composer.launch_seq || self.composer.launching.is_none() {
+                if seq != self.session.composer.launch_seq || self.session.composer.launching.is_none() {
                     return;
                 }
                 let clone_token = result.ok().and_then(|v| {

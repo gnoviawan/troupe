@@ -35,7 +35,7 @@ impl State {
             return None;
         }
         let current = self
-            .remote_host
+            .session.remote_host
             .as_ref()
             .map(|h| h.id.as_str())
             .or_else(|| {
@@ -58,7 +58,7 @@ impl State {
         if !self.on_connect_relay() {
             return PlaintextHttp::Allowed;
         }
-        let Some(saved) = &self.remote_host else {
+        let Some(saved) = &self.session.remote_host else {
             return PlaintextHttp::Allowed;
         };
         match self.troupe_connect.model.fleet_hosts.iter().find(|h| h.host_id == saved.id) {
@@ -255,11 +255,11 @@ impl State {
             self.overlays.close(crate::settings_view::APP);
             self.route = Route::Workspace;
             self.reset_for_host_switch();
-            self.server = local_cfg.base_url.clone();
-            self.remote_host = None;
+            self.session.server = local_cfg.base_url.clone();
+            self.session.remote_host = None;
             self.first_run.config = Some(local_cfg.clone());
             if let Some(wake) = self.waker.clone() {
-                self.terms.host = Some(crate::term_host::TermHost::connect(
+                self.session.terms.host = Some(crate::term_host::TermHost::connect(
                     local_cfg.clone(),
                     wake.clone(),
                 ));
@@ -314,7 +314,7 @@ impl State {
         };
         let page_proto = crate::remote_hosts::page_protocol();
         let last_ok =
-            model::remote::last_successful_route_url(&saved, self.remote_epoch.current());
+            model::remote::last_successful_route_url(&saved, self.session.remote_epoch.current());
         let planned =
             model::remote::plan_route_race(&saved.routes, page_proto.as_deref(), last_ok.as_deref());
         let chosen_route = planned
@@ -333,13 +333,13 @@ impl State {
         self.overlays.close(crate::settings_view::APP);
         self.route = Route::Workspace;
         self.reset_for_host_switch();
-        self.server = base_url.clone();
-        self.remote_host = Some(saved);
+        self.session.server = base_url.clone();
+        self.session.remote_host = Some(saved);
         let device_id = self
             .first_run
             .config
             .as_ref()
-            .map_or_else(|| self.device_id.clone(), |c| c.device_id.clone());
+            .map_or_else(|| self.session.device_id.clone(), |c| c.device_id.clone());
         let config = client::Config {
             base_url,
             token: None,
@@ -351,7 +351,7 @@ impl State {
         };
         self.first_run.config = Some(config.clone());
         if let Some(wake) = self.waker.clone() {
-            self.terms.host = Some(crate::term_host::TermHost::connect(
+            self.session.terms.host = Some(crate::term_host::TermHost::connect(
                 config.clone(),
                 wake.clone(),
             ));
@@ -363,14 +363,14 @@ impl State {
     pub(crate) fn reset_for_host_switch(&mut self) {
         self.cancel_launch("host-switch");
         self.first_run_leave_token_gate();
-        self.projects = Default::default();
-        self.chats = Default::default();
-        self.workspace =
+        self.session.projects = Default::default();
+        self.session.chats = Default::default();
+        self.session.workspace =
             ui::workspace::Workspace::new(Box::new(ui::workspace::Uuids::new(crate::seed())));
-        self.composer.agents.clear();
-        self.composer.agents_read = false;
-        self.composer.picked = None;
-        self.composer.picked_read = false;
+        self.session.composer.agents.clear();
+        self.session.composer.agents_read = false;
+        self.session.composer.picked = None;
+        self.session.composer.picked_read = false;
         self.troupe_connect.local_host_repos.clear();
         self.troupe_connect.model.host_status = None;
         // The next computer's status seeds its own name and download folder.
@@ -380,7 +380,7 @@ impl State {
             self.troupe_connect.remote_connect_repos.clone(),
             &self.troupe_connect.local_host_repos,
         );
-        self.sync = Default::default();
+        self.session.sync = Default::default();
         self.device_approval_reset_for_host_switch();
     }
 
@@ -472,27 +472,27 @@ impl State {
         let Some(waiting) = self.troupe_connect.waiting_workspace_launch.clone() else {
             return;
         };
-        if waiting.seq != self.composer.launch_seq || self.composer.launching.is_none() {
+        if waiting.seq != self.session.composer.launch_seq || self.session.composer.launching.is_none() {
             self.troupe_connect.waiting_workspace_launch = None;
             return;
         }
         if self.now >= waiting.deadline {
             log::warn!("[troupe-connect] the launch's project never became ready; ending it");
             self.troupe_connect.waiting_workspace_launch = None;
-            if self.sync.select_when_listed.as_deref() == Some(waiting.project_id.as_str()) {
-                self.sync.select_when_listed = None;
+            if self.session.sync.select_when_listed.as_deref() == Some(waiting.project_id.as_str()) {
+                self.session.sync.select_when_listed = None;
             }
             self.launch_ended_saying(Some(LAUNCH_NOT_READY));
             return;
         }
         if !self
-            .projects
+            .session.projects
             .store
             .projects
             .iter()
             .any(|p| p.id == waiting.project_id)
         {
-            self.sync.select_when_listed = Some(waiting.project_id);
+            self.session.sync.select_when_listed = Some(waiting.project_id);
             return;
         }
         if self.active_project().map(|p| p.id.as_str()) != Some(waiting.project_id.as_str()) {
@@ -508,13 +508,13 @@ impl State {
         }
         self.troupe_connect.waiting_workspace_launch = None;
         let mut is_replacement = false;
-        if let Some(launch) = self.composer.launching.as_mut() {
+        if let Some(launch) = self.session.composer.launching.as_mut() {
             is_replacement = launch.replaces.is_some();
             if launch.pane.is_none() && !is_replacement {
                 launch.pane = Some(
-                    self.workspace
+                    self.session.workspace
                         .launcher_pane()
-                        .map_or_else(|| self.workspace.tree().active_pane_id.clone(), str::to_owned),
+                        .map_or_else(|| self.session.workspace.tree().active_pane_id.clone(), str::to_owned),
                 );
             }
         }
@@ -522,7 +522,7 @@ impl State {
             let base = waiting
                 .worktree_base
                 .or_else(|| {
-                    self.worktrees
+                    self.session.worktrees
                         .picks
                         .get(&waiting.project_id)
                         .and_then(|p| p.info.as_ref())
@@ -629,7 +629,7 @@ impl State {
         let has_folder = |p: &&model::projects::Project| p.path.as_deref().is_some_and(|d| !d.is_empty());
         self.active_project()
             .filter(has_folder)
-            .or_else(|| self.projects.store.projects.iter().find(has_folder))
+            .or_else(|| self.session.projects.store.projects.iter().find(has_folder))
             .map(|p| (p.id.clone(), p.path.clone().unwrap_or_default()))
     }
 
@@ -649,25 +649,25 @@ impl State {
             return (true, None);
         }
         let on_dest = self
-            .remote_host
+            .session.remote_host
             .as_ref()
             .is_some_and(|h| h.id == intent.target_host_id)
-            || (self.remote_host.is_none()
+            || (self.session.remote_host.is_none()
                 && self.troupe_connect.orig_local_host_id.as_deref()
                     == Some(intent.target_host_id.as_str()));
         let ready = on_dest
-            && self.status == client::link::Status::Live
-            && self.projects.store.is_loaded
-            && self.composer.agents_read
-            && self.composer.picked_read
-            && self.composer.launching.is_none();
+            && self.session.status == client::link::Status::Live
+            && self.session.projects.store.is_loaded
+            && self.session.composer.agents_read
+            && self.session.composer.picked_read
+            && self.session.composer.launching.is_none();
         if !ready {
             return (false, Some(intent.expires_at));
         }
         let Some(intent) = self.troupe_connect.cross_host_intent.take() else {
             return (false, None);
         };
-        let agents = &self.composer.agents;
+        let agents = &self.session.composer.agents;
         let chosen = intent
             .preferred_agent_id
             .as_deref()
@@ -678,7 +678,7 @@ impl State {
                 })
             })
             .or_else(|| {
-                self.composer
+                self.session.composer
                     .picked
                     .as_deref()
                     .and_then(|id| agents.iter().find(|a| a.id == id))
@@ -703,8 +703,8 @@ impl State {
             self.troupe_connect_abort_toast(LAUNCH_NO_PROJECT, &kept, false);
             return (true, None);
         }
-        self.composer.launch_seq += 1;
-        let seq = self.composer.launch_seq;
+        self.session.composer.launch_seq += 1;
+        let seq = self.session.composer.launch_seq;
         self.troupe_connect.intent_launch_seq = Some(seq);
         self.troupe_connect.intent_launch_repo_pending = intent.repo.is_some();
         self.troupe_connect.intent_launch_attachments =
@@ -712,7 +712,7 @@ impl State {
         self.troupe_connect.launch_source_project_id = None;
         if let Some(repo) = intent.repo {
             let fallback_proj = project.map_or_else(String::new, |(id, _)| id);
-            self.composer.launching = Some(crate::launch::Launch {
+            self.session.composer.launching = Some(crate::launch::Launch {
                 project_id: fallback_proj.clone(),
                 config_id,
                 cwd: String::new(),
@@ -738,7 +738,7 @@ impl State {
         let Some((proj_id, proj_path)) = project else {
             return (true, None);
         };
-        self.composer.launching = Some(crate::launch::Launch {
+        self.session.composer.launching = Some(crate::launch::Launch {
             project_id: proj_id.clone(),
             config_id,
             cwd: proj_path.clone(),

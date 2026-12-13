@@ -14,17 +14,17 @@ fn sized(size: (f32, f32), touch: bool) -> rune::Runtime<crate::State> {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    let pane = s.workspace.tree().active_pane_id.clone();
-    s.terms.sessions.spawn(41, "p-a", Some(pane));
+    let pane = s.session.workspace.tree().active_pane_id.clone();
+    s.session.terms.sessions.spawn(41, "p-a", Some(pane));
     s.terminal_output(Output::Reply {
         call: 41,
         result: Ok(json!({ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10, "cols": 60, "rows": 20, "claim": "c" })),
     });
-    s.terms.views.insert(
+    s.session.terms.views.insert(
         "pty-1".into(),
         crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(60, 20)))),
     );
-    s.terms.focused = Some("pty-1".into());
+    s.session.terms.focused = Some("pty-1".into());
     let mut rt = rune::Runtime::new(s, crate::view, size, rune::Env::new(touch, 1.0));
     step(&mut rt);
     rt
@@ -91,7 +91,7 @@ fn press(rt: &mut rune::Runtime<crate::State>, key: Key, shift: bool) {
 /// The session calls sent so far, as `(type, payload)`.
 fn calls(rt: &rune::Runtime<crate::State>) -> Vec<(WebTerminalRequestType, Value, u64)> {
     rt.state
-        .terms
+        .session.terms
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -129,19 +129,19 @@ fn a_trusted_prompt_mounts_the_editor_and_enter_sends_a_multi_line_draft_as_one_
     assert_eq!(kind, WebTerminalRequestType::CommandEditorSubmit);
     assert_eq!(payload, json!({ "terminalId": "pty-1", "draft": "echo \"a\nb\"" }));
     assert!(!present(&rt, "command-editor-pty-1"), "the editor gives way while the command runs");
-    assert_eq!(rt.state.terms.editor.sessions.draft("pty-1"), "echo \"a\nb\"", "the draft stays until the host takes it");
+    assert_eq!(rt.state.session.terms.editor.sessions.draft("pty-1"), "echo \"a\nb\"", "the draft stays until the host takes it");
 
     rt.state.terminal_output(Output::Reply { call, result: Ok(json!("Accepted")) });
     rt.state.terminal_output(lifecycle("CommandStarted", None));
     rt.state.terminal_output(lifecycle("CommandFinished", None));
     at_prompt(&mut rt, 2);
     assert!(present(&rt, "command-editor-pty-1"), "the next prompt mounts it again");
-    assert_eq!(rt.state.terms.editor.sessions.draft("pty-1"), "", "an accepted submit drops the draft");
-    assert_eq!(rt.state.terms.editor.history.recall("p-a"), vec!["echo \"a\nb\"".to_owned()], "and joins the history");
+    assert_eq!(rt.state.session.terms.editor.sessions.draft("pty-1"), "", "an accepted submit drops the draft");
+    assert_eq!(rt.state.session.terms.editor.history.recall("p-a"), vec!["echo \"a\nb\"".to_owned()], "and joins the history");
 
     press(&mut rt, Key::Up, false);
     step(&mut rt);
-    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "echo \"a\nb\"", "Arrow Up recalls it");
+    assert_eq!(rt.state.session.terms.editor.lines["pty-1"].text(), "echo \"a\nb\"", "Arrow Up recalls it");
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn a_refused_submit_brings_the_draft_back_and_keys_never_reach_the_pty_meanwhile
     let at = rt.state.now + 0.01;
     focus(&mut rt, at);
     assert!(present(&rt, "command-editor-pty-1"), "nothing was written: the editor comes back");
-    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "ls", "with the draft");
+    assert_eq!(rt.state.session.terms.editor.lines["pty-1"].text(), "ls", "with the draft");
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn tab_asks_for_completions_and_accepting_one_spells_it_for_the_shell() {
     assert_eq!(rt.state.ghost("pty-1").as_deref(), Some("r\\ with\\ space/"), "the lit row's rest shows as a ghost");
     press(&mut rt, Key::Tab, false);
     step(&mut rt);
-    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "cat dir\\ with\\ space/");
+    assert_eq!(rt.state.session.terms.editor.lines["pty-1"].text(), "cat dir\\ with\\ space/");
     assert!(!present(&rt, "command-completions-pty-1"));
 }
 
@@ -196,19 +196,19 @@ fn the_alternate_screen_takes_the_editor_away_and_gives_it_back() {
     let mut rt = shown();
     at_prompt(&mut rt, 1);
     typed(&mut rt, "vim");
-    if let Ok(mut term) = rt.state.terms.views["pty-1"].cells.lock() {
+    if let Ok(mut term) = rt.state.session.terms.views["pty-1"].cells.lock() {
         term.advance(b"\x1b[?1049h");
     }
     rt.state.command_editor_screen("pty-1");
     step(&mut rt);
     assert!(!present(&rt, "command-editor-pty-1"), "a full-screen program gets the keys");
-    if let Ok(mut term) = rt.state.terms.views["pty-1"].cells.lock() {
+    if let Ok(mut term) = rt.state.session.terms.views["pty-1"].cells.lock() {
         term.advance(b"\x1b[?1049l");
     }
     rt.state.command_editor_screen("pty-1");
     step(&mut rt);
     assert!(present(&rt, "command-editor-pty-1"), "leaving it brings the prompt's editor back");
-    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "vim", "with the draft");
+    assert_eq!(rt.state.session.terms.editor.lines["pty-1"].text(), "vim", "with the draft");
 }
 
 /// The editor's height to a tenth of a point (layout keeps 1/64 pt).
@@ -238,15 +238,15 @@ fn on_the_phone_the_editor_keeps_the_touch_font_and_the_key_bar_drives_it() {
     assert_eq!((kind, payload["draft"].as_str()), (WebTerminalRequestType::CommandEditorRequestCompletion, Some("ls")), "Tab asks the host");
     key_bar(&mut rt, "←");
     typed(&mut rt, "x");
-    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "lxs", "the arrows move the caret");
+    assert_eq!(rt.state.session.terms.editor.lines["pty-1"].text(), "lxs", "the arrows move the caret");
     key_bar(&mut rt, "Ctrl+C");
-    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "", "Ctrl+C clears the draft");
+    assert_eq!(rt.state.session.terms.editor.lines["pty-1"].text(), "", "Ctrl+C clears the draft");
     assert!(calls(&rt).iter().all(|(k, ..)| *k != WebTerminalRequestType::Write), "no key bar key reached the PTY");
 }
 
 /// The app's last store call of `kind`: its call id and payload.
 fn store_call(rt: &rune::Runtime<crate::State>, kind: troupe_protocol::ws::WsRequestType) -> Option<(u64, Value)> {
-    rt.state.sync.sent.iter().rev().find_map(|c| match c {
+    rt.state.session.sync.sent.iter().rev().find_map(|c| match c {
         client::ws::Command::Call { call, kind: k, payload, .. } if *k == kind => Some((*call, payload.clone())),
         _ => None,
     })
@@ -274,7 +274,7 @@ fn a_command_accepted_before_the_history_is_read_joins_the_stored_list_instead_o
     assert_ne!(again, read, "the failed read is asked again on the next mount");
     let stored = json!([{ "id": "1", "command": "npm test", "terminalName": "Terminal 1", "terminalId": "t-0", "projectId": "p-a", "timestamp": 1 }]);
     rt.state.apply(crate::tests::read_reply(again, json!({ "_version": 1, "data": stored })));
-    assert_eq!(rt.state.terms.editor.history.recall("p-a"), ["npm test", "ls"], "the stored list, then the new command");
+    assert_eq!(rt.state.session.terms.editor.history.recall("p-a"), ["npm test", "ls"], "the stored list, then the new command");
     let (_, write) = store_call(&rt, WsRequestType::StoreWrite).expect("the merged list is written");
     let written: Vec<&str> = write["value"]["data"].as_array().unwrap().iter().map(|e| e["command"].as_str().unwrap()).collect();
     assert_eq!(written, ["ls", "npm test"]);
@@ -290,7 +290,7 @@ fn an_input_method_composes_at_the_caret_and_commits_into_the_draft() {
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("ni")), "the composition shows at the caret");
     assert!(rt.state.command_editor_ime("pty-1", &rune::Ime::Commit("你".into())));
     step(&mut rt);
-    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "echo 你");
+    assert_eq!(rt.state.session.terms.editor.lines["pty-1"].text(), "echo 你");
     assert!(!rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("ni")), "and leaves");
     assert_eq!(crate::command_editor::field_terminal(&crate::command_editor::field_key("pty-1")), Some("pty-1"));
 }

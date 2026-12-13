@@ -112,8 +112,8 @@ impl State {
     pub(crate) fn project_command_replied(&mut self, command: ProjectCommand, resent: Option<u64>, result: Result<Option<Value>, WsError>) {
         if let Some(id) = resent {
             // Drop only the request just answered: a resend refused again queues a fresh one.
-            self.busy.resending = false;
-            self.busy.requests.retain(|r| r.id != id);
+            self.session.busy.resending = false;
+            self.session.busy.requests.retain(|r| r.id != id);
         }
         match result {
             Ok(_) => {
@@ -127,10 +127,10 @@ impl State {
                 let (sessions, terminals) = e.details.as_ref().map_or((0, 0), |d| (d.sessions.len(), d.terminals.len()));
                 log::info!("[projects] {:?} refused: project busy ({sessions} chat(s), {terminals} terminal(s))", command.kind);
                 let project_name = self.project_by_id(&command.project_id).map_or_else(|| "This project".to_owned(), |p| p.name.clone());
-                self.busy.requests.retain(|r| r.command.project_id != command.project_id);
-                let id = self.busy.next_id;
-                self.busy.next_id += 1;
-                self.busy.requests.push_back(BusyRequest { id, command, project_name, sessions, terminals });
+                self.session.busy.requests.retain(|r| r.command.project_id != command.project_id);
+                let id = self.session.busy.next_id;
+                self.session.busy.next_id += 1;
+                self.session.busy.requests.push_back(BusyRequest { id, command, project_name, sessions, terminals });
                 self.overlays.open(PROJECT_BUSY);
             }
             Err(e) => {
@@ -138,7 +138,7 @@ impl State {
                 self.toast_error(command.what, &e.message);
             }
         }
-        if self.busy.requests.is_empty() {
+        if self.session.busy.requests.is_empty() {
             self.overlays.close(PROJECT_BUSY);
         }
     }
@@ -146,15 +146,15 @@ impl State {
     /// `projectRegistryApi.setDefault`: the host default that devices with no choice of their
     /// own start on. The Default label moves when the `projects` watch delivers it.
     pub(crate) fn set_default_project(&mut self, project_id: &str) {
-        if self.sync.defaulting.is_some() {
+        if self.session.sync.defaulting.is_some() {
             return;
         }
-        self.sync.defaulting = Some(project_id.to_owned());
+        self.session.sync.defaulting = Some(project_id.to_owned());
         self.call(WsRequestType::SetDefaultProject, serde_json::json!({ "projectId": project_id }), Pending::SetDefault(project_id.to_owned()));
     }
 
     pub(crate) fn default_project_set(&mut self, project_id: &str, result: Result<Option<Value>, WsError>) {
-        self.sync.defaulting = None;
+        self.session.sync.defaulting = None;
         match result {
             Ok(_) => {
                 let name = self.project_by_id(project_id).map_or_else(|| "The project".to_owned(), |p| p.name.clone());
@@ -169,11 +169,11 @@ impl State {
 
     /// Confirm: resend the first request with `cascade: true`.
     pub(crate) fn confirm_project_busy(&mut self) {
-        if self.busy.resending {
+        if self.session.busy.resending {
             return;
         }
-        let Some(first) = self.busy.requests.front().cloned() else { return };
-        self.busy.resending = true;
+        let Some(first) = self.session.busy.requests.front().cloned() else { return };
+        self.session.busy.resending = true;
         let mut command = first.command;
         command.payload["cascade"] = Value::Bool(true);
         log::info!("[projects] {:?} resent with cascade", command.kind);
@@ -182,11 +182,11 @@ impl State {
 
     /// Cancel: the project stays as it is.
     pub(crate) fn dismiss_project_busy(&mut self) {
-        if self.busy.resending {
+        if self.session.busy.resending {
             return;
         }
-        self.busy.requests.pop_front();
-        if self.busy.requests.is_empty() {
+        self.session.busy.requests.pop_front();
+        if self.session.busy.requests.is_empty() {
             self.overlays.close(PROJECT_BUSY);
         }
     }
@@ -196,13 +196,13 @@ pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     if !s.overlays.is_open(PROJECT_BUSY) {
         return;
     }
-    let Some(request) = s.busy.requests.front() else { return };
+    let Some(request) = s.session.busy.requests.front() else { return };
     let copy = busy_copy(request.command.kind, &request.project_name, request.sessions, request.terminals);
     ConfirmDialog::new(PROJECT_BUSY, copy.title, copy.message)
         .variant(ConfirmVariant::Danger)
         .confirm_label(copy.confirm)
         .cancel_label("Keep project")
-        .loading(s.busy.resending)
+        .loading(s.session.busy.resending)
         .open(true)
         .on_cancel(|s: &mut State| s.dismiss_project_busy())
         .on_confirm(|s: &mut State| s.confirm_project_busy())

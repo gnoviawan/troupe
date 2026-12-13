@@ -87,7 +87,7 @@ impl State {
             body: route.body,
             command_id: None,
         };
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => host.request(http, Fetch::Settings(tag)),
             None => log::debug!("[settings] no host for {}", route.path),
         }

@@ -83,7 +83,7 @@ fn glyph(name: &str) -> &'static rune::Icon {
 
 /// The open context menu, pushed onto `layer`.
 pub fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let Some((id, at)) = s.terms.menu.clone().filter(|_| s.overlays.is_open(MENU)) else { return };
+    let Some((id, at)) = s.session.terms.menu.clone().filter(|_| s.overlays.is_open(MENU)) else { return };
     let selected = s.terminal_selection_text(&id).is_some();
     let item = |label: &str, run: fn(&mut State, &str, &mut Tx)| {
         let id = id.clone();
@@ -114,7 +114,7 @@ pub fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 
 /// The assist card over terminal `id`'s pane, when it shows one.
 pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
-    let assist = s.terms.assist.as_ref().filter(|a| a.terminal == id)?;
+    let assist = s.session.terms.assist.as_ref().filter(|a| a.terminal == id)?;
     let c = &t.colors;
     let title = match assist.kind {
         AssistKind::Fix => "Fix command",
@@ -209,8 +209,8 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
 impl State {
     /// A secondary press on terminal `id`: its context menu opens at the pointer.
     pub(crate) fn open_terminal_menu(&mut self, id: &str, at: PointerPress) {
-        self.terms.focused = Some(id.to_owned());
-        self.terms.menu = Some((id.to_owned(), at));
+        self.session.terms.focused = Some(id.to_owned());
+        self.session.terms.menu = Some((id.to_owned(), at));
         self.overlays.open(MENU);
     }
 
@@ -221,19 +221,19 @@ impl State {
         // A run still out for the card it replaces is called off.
         self.abandon_terminal_assist();
         let selection = self.terminal_selection_text(id).map(|t| t.trim().to_owned()).unwrap_or_default();
-        let session = self.terms.sessions.get(id);
+        let session = self.session.terms.sessions.get(id);
         // An unknown folder goes as "": the model answers that it is not known yet.
         let cwd = session.map(|s| s.cwd.clone()).unwrap_or_default();
         let exit_code = session.and_then(|s| s.last_exit_code).map_or(Value::Null, Value::from);
         if selection.is_empty() {
             let status = AssistStatus::Error("Select some terminal output first".into());
-            self.terms.assist = Some(Assist { terminal: id.to_owned(), kind, status, request: None });
+            self.session.terms.assist = Some(Assist { terminal: id.to_owned(), kind, status, request: None });
             return;
         }
-        self.terms.assist_seq += 1;
-        let request = ASSIST_BASE + self.terms.assist_seq;
+        self.session.terms.assist_seq += 1;
+        let request = ASSIST_BASE + self.session.terms.assist_seq;
         let status = AssistStatus::Loading;
-        self.terms.assist = Some(Assist { terminal: id.to_owned(), kind, status, request: Some(request) });
+        self.session.terms.assist = Some(Assist { terminal: id.to_owned(), kind, status, request: Some(request) });
         let name = if kind == AssistKind::Fix { "fix" } else { "explain" };
         log::info!("[term] terminal assist ({name}) asked for {id}");
         self.acp_step(model::acp::Event::AssistTerminal(name.to_owned(), cwd, selection, exit_code, request));
@@ -241,7 +241,7 @@ impl State {
 
     /// The card's run is no longer wanted: its temporary session is cancelled and disposed.
     fn abandon_terminal_assist(&mut self) {
-        if let Some(request) = self.terms.assist.as_mut().and_then(|a| a.request.take()) {
+        if let Some(request) = self.session.terms.assist.as_mut().and_then(|a| a.request.take()) {
             log::info!("[term] a terminal assist was called off");
             self.acp_step(model::acp::Event::AbandonOneShot(request));
         }
@@ -250,7 +250,7 @@ impl State {
     /// An assist run answered: its card shows the reply or why it failed. A card closed or
     /// asked again meanwhile stays as it is (React's functional update).
     pub(crate) fn terminal_assist_settled(&mut self, request: u64, outcome: Result<Value, String>) {
-        let Some(assist) = self.terms.assist.as_mut().filter(|a| a.request == Some(request)) else {
+        let Some(assist) = self.session.terms.assist.as_mut().filter(|a| a.request == Some(request)) else {
             log::info!("[term] a terminal assist answered after its card closed or moved on");
             return;
         };
@@ -265,7 +265,7 @@ impl State {
     /// Closes the assist card (Escape, ✕). False when none was open.
     pub(crate) fn close_terminal_assist(&mut self) -> bool {
         self.abandon_terminal_assist();
-        self.terms.assist.take().is_some()
+        self.session.terms.assist.take().is_some()
     }
 
     /// An assist card's Insert: the command lands at the prompt with no Return.
@@ -281,7 +281,7 @@ impl State {
     /// "Restart Terminal" (`restartTerminal`): a fresh shell takes the tab's place in its pane
     /// and keeps its name; the old PTY is killed once the tab moves to the new one.
     pub(crate) fn restart_terminal(&mut self, id: &str) {
-        let pane = model::workspace::leaves(self.workspace.root())
+        let pane = model::workspace::leaves(self.session.workspace.root())
             .into_iter()
             .find(|leaf| leaf.tabs.iter().any(|tab| matches!(tab, Tab::Terminal { terminal_id, .. } if terminal_id == id)))
             .map(|leaf| leaf.id.clone());
@@ -289,19 +289,19 @@ impl State {
             log::warn!("[term] restart asked for {id}, which no pane shows");
             return;
         };
-        if self.terms.restarts.values().any(|old| old == id) {
+        if self.session.terms.restarts.values().any(|old| old == id) {
             log::info!("[term] restart of {id} already waits for its shell");
             return;
         }
         log::info!("[term] restarting {id}");
         if let Some(call) = self.spawn_terminal(Some(pane)) {
-            self.terms.restarts.insert(call, id.to_owned());
+            self.session.terms.restarts.insert(call, id.to_owned());
         }
     }
 
     /// Whether a tab of the visible workspace shows terminal `id`.
     pub(crate) fn shows_terminal(&self, id: &str) -> bool {
-        model::workspace::leaves(self.workspace.root())
+        model::workspace::leaves(self.session.workspace.root())
             .into_iter()
             .flat_map(|leaf| leaf.tabs.iter())
             .any(|tab| matches!(tab, Tab::Terminal { terminal_id, .. } if terminal_id == id))
@@ -310,12 +310,12 @@ impl State {
     /// The new PTY of a restart arrived: the tab moves to it.
     pub(crate) fn terminal_restarted(&mut self, old: &str, new: &str) {
         let map = [(old.to_owned(), new.to_owned())].into_iter().collect();
-        self.workspace.step(WorkspaceEvent::RemapTerminalTabs(map));
-        if let Some(name) = self.terms.names.get(old).cloned() {
-            self.terms.names.insert(new.to_owned(), name);
+        self.session.workspace.step(WorkspaceEvent::RemapTerminalTabs(map));
+        if let Some(name) = self.session.terms.names.get(old).cloned() {
+            self.session.terms.names.insert(new.to_owned(), name);
         }
-        if self.terms.focused.as_deref() == Some(old) {
-            self.terms.focused = Some(new.to_owned());
+        if self.session.terms.focused.as_deref() == Some(old) {
+            self.session.terms.focused = Some(new.to_owned());
         }
     }
 }

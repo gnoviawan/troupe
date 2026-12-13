@@ -26,14 +26,14 @@ impl State {
         // The Connectors row says how many servers are on: read the registry if the
         // connection's own read has not come back yet, instead of saying "None added".
         self.read_connectors();
-        self.composer.sheet_host = Some(host.clone());
+        self.session.composer.sheet_host = Some(host.clone());
         self.overlays.open(ADD_SHEET);
     }
 
     /// A sheet row that writes into the draft: close the sheet, then act as the desktop menu.
     fn sheet_add(&mut self, what: &str, tx: &mut Tx) {
         self.close(ADD_SHEET);
-        if let Some(host) = self.composer.sheet_host.clone() {
+        if let Some(host) = self.session.composer.sheet_host.clone() {
             self.composer_add(&host, what, tx);
         }
     }
@@ -115,7 +115,7 @@ fn tile(t: &Tokens, glyph: &'static rune::Icon, label: &'static str, kind: PickK
                 return;
             }
             s.close(ADD_SHEET);
-            if let Some(host) = s.composer.sheet_host.clone() {
+            if let Some(host) = s.session.composer.sheet_host.clone() {
                 // The phone sheet hands focus back to `+`, not the prompt: no keyboard pops up.
                 s.composer_pick_files(&host, kind, tx, false);
             }
@@ -126,7 +126,7 @@ fn tile(t: &Tokens, glyph: &'static rune::Icon, label: &'static str, kind: PickK
 
 fn root_view(s: &State, t: &Tokens) -> Vec<El> {
     // `canPick` and `canPickImages`: the web takes an image only for an agent that takes them.
-    let host = s.composer.sheet_host.as_ref();
+    let host = s.session.composer.sheet_host.as_ref();
     let can_pick = host.is_some_and(|h| !s.composer_locked(h));
     let can_pick_images = can_pick && host.is_some_and(|h| s.attach_caps(h).image || s.attach_caps(h).temp_files);
     let connectors = host.map_or_else(|| "None added".to_owned(), |h| crate::composer_connectors::summary(&s.connectors(h)));

@@ -16,15 +16,15 @@ use crate::State;
 /// tick does not close the view as another pane's chat).
 pub(crate) fn hooks(s: &State, session: Option<&str>, pane: Option<&str>) -> DiagramHooks<State> {
     // Only diagrams the reader moved keep a view, so this copy stays small.
-    let views = s.chat.diagram_views.clone();
+    let views = s.session.chat.diagram_views.clone();
     let session = session.map(str::to_owned);
     let pane = pane.map(str::to_owned);
     DiagramHooks {
         view: Rc::new(move |key: &str| views.get(key).copied().unwrap_or_default()),
         act: Rc::new(|s: &mut State, key: &str, action: Action, _tx: &mut rune::Tx| s.diagram_act(key, action)),
         open: Rc::new(move |s: &mut State, zoomed: ZoomedDiagram| {
-            s.chat.zoomed_diagram = Some(zoomed);
-            s.chat.diagram_session = session.clone();
+            s.session.chat.zoomed_diagram = Some(zoomed);
+            s.session.chat.diagram_session = session.clone();
             s.overlays.open(DIAGRAM_ZOOM);
             if let Some(session) = session.as_deref() {
                 s.focus_chat_pane_in(pane.as_deref(), session);
@@ -59,16 +59,16 @@ pub(crate) fn diagram_download(t: &Tokens, source: &str, format: DiagramFormat) 
 
 /// The full-window diagram, when one is open.
 pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let Some(zoomed) = s.chat.zoomed_diagram.as_ref().filter(|_| s.overlays.is_open(DIAGRAM_ZOOM)) else { return };
-    let session = s.chat.diagram_session.clone();
+    let Some(zoomed) = s.session.chat.zoomed_diagram.as_ref().filter(|_| s.overlays.is_open(DIAGRAM_ZOOM)) else { return };
+    let session = s.session.chat.diagram_session.clone();
     let hooks = Hooks::<State> {
-        diagrams: Some(hooks(s, s.chat.diagram_session.as_deref(), None)),
+        diagrams: Some(hooks(s, s.session.chat.diagram_session.as_deref(), None)),
         on_download: Some(Rc::new(State::download_markdown_text)),
         on_mermaid_download_menu: Some(Rc::new(move |s: &mut State, menu| {
-            if s.chat.mermaid_download.as_ref().is_some_and(|open| open.diagram.key == menu.key) {
-                s.chat.mermaid_download = None;
+            if s.session.chat.mermaid_download.as_ref().is_some_and(|open| open.diagram.key == menu.key) {
+                s.session.chat.mermaid_download = None;
             } else {
-                s.chat.mermaid_download = Some(crate::chat::MermaidDownloadMenu { diagram: menu, session: session.clone() });
+                s.session.chat.mermaid_download = Some(crate::chat::MermaidDownloadMenu { diagram: menu, session: session.clone() });
                 if let Some(session) = session.as_deref() {
                     s.focus_chat_pane(session);
                 }
@@ -83,16 +83,16 @@ impl State {
     /// One reader action on the diagram keyed `key`, or on the full-window one.
     pub(crate) fn diagram_act(&mut self, key: &str, action: Action) {
         if key == DIAGRAM_ZOOM {
-            if let Some(zoomed) = self.chat.zoomed_diagram.as_mut() {
+            if let Some(zoomed) = self.session.chat.zoomed_diagram.as_mut() {
                 zoomed.view.apply(action);
             }
             return;
         }
-        let view = self.chat.diagram_views.entry(key.to_owned()).or_default();
+        let view = self.session.chat.diagram_views.entry(key.to_owned()).or_default();
         view.apply(action);
         // A view back at rest (Reset, or a press that never moved) holds nothing to keep.
         if *view == PanZoom::default() {
-            self.chat.diagram_views.remove(key);
+            self.session.chat.diagram_views.remove(key);
         }
     }
 
@@ -100,7 +100,7 @@ impl State {
     /// moves it, fits it.
     pub(crate) fn diagram_viewport(&mut self, size: [f32; 2]) {
         let t = self.tokens();
-        let Some(zoomed) = self.chat.zoomed_diagram.as_mut() else { return };
+        let Some(zoomed) = self.session.chat.zoomed_diagram.as_mut() else { return };
         if zoomed.viewport.is_some_and(|[w, h]| (w - size[0]).abs() < 0.5 && (h - size[1]).abs() < 0.5) {
             return;
         }
@@ -116,10 +116,10 @@ impl State {
 
     /// The full-window diagram's overlay is gone (closed, popped by Back or the stack).
     pub(crate) fn diagram_zoom_closed(&mut self) {
-        self.chat.zoomed_diagram = None;
-        self.chat.diagram_session = None;
-        if self.chat.mermaid_download.as_ref().is_some_and(|menu| menu.diagram.key == "diagram-zoom-download") {
-            self.chat.mermaid_download = None;
+        self.session.chat.zoomed_diagram = None;
+        self.session.chat.diagram_session = None;
+        if self.session.chat.mermaid_download.as_ref().is_some_and(|menu| menu.diagram.key == "diagram-zoom-download") {
+            self.session.chat.mermaid_download = None;
         }
     }
 
@@ -128,14 +128,14 @@ impl State {
     /// other way is let go. Returns whether it closed one.
     pub(crate) fn diagram_zoom_tick(&mut self) -> bool {
         if !self.overlays.is_open(DIAGRAM_ZOOM) {
-            let held = self.chat.zoomed_diagram.is_some() || self.chat.diagram_session.is_some();
+            let held = self.session.chat.zoomed_diagram.is_some() || self.session.chat.diagram_session.is_some();
             if held {
                 self.diagram_zoom_closed();
             }
             return held;
         }
         let shown = self.shown_chat_session();
-        if self.chat.diagram_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
+        if self.session.chat.diagram_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
             log::info!("[chat] full-window diagram closed: its chat is no longer shown");
             self.close_diagram_zoom();
             return true;

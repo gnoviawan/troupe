@@ -138,7 +138,7 @@ fn the_project_card_shows_the_uncommitted_diff_stat_and_a_crash() {
     let mut rt = collapsed(0, json!({}));
     rt.update_if(|s, _| {
         let key = model::workspace::normalize_path("/w/alpha");
-        s.git.cache.diff_stats.insert(key, DiffStat { added: 13, removed: 3, files: None, root: None });
+        s.session.git.cache.diff_stats.insert(key, DiffStat { added: 13, removed: 3, files: None, root: None });
         true
     });
     rest_on(&mut rt, "project-item-p-a", 5.0);
@@ -148,7 +148,7 @@ fn the_project_card_shows_the_uncommitted_diff_stat_and_a_crash() {
     assert!(!present(&rt, "rail-project-card-crashed"));
     // A clean tree shows no stat.
     rt.update_if(|s, _| {
-        s.git.cache.diff_stats.clear();
+        s.session.git.cache.diff_stats.clear();
         true
     });
     rt.frame(0.3);
@@ -171,7 +171,7 @@ fn leaving_the_project_icon_closes_its_card_after_the_close_delay() {
 #[test]
 fn the_collapsed_rail_watches_each_projects_diff_stat_and_releases_them_when_expanded() {
     let mut rt = collapsed(0, json!({}));
-    rt.state.status = client::link::Status::Live;
+    rt.state.session.status = client::link::Status::Live;
     tick(&mut rt, 1.0);
     let watched: Vec<&str> = rt.state.rail.stat_watches.iter().map(String::as_str).collect();
     assert_eq!(watched, ["/w/alpha", "/w/beta", "/w/gamma"]);

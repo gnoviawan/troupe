@@ -10,8 +10,8 @@ use crate::State;
 impl State {
     /// The active pane's active tab.
     fn active_workspace_tab(&self) -> Option<Tab> {
-        let pane = &self.workspace.tree().active_pane_id;
-        let leaf = model::workspace::leaves(self.workspace.root()).into_iter().find(|l| &l.id == pane)?;
+        let pane = &self.session.workspace.tree().active_pane_id;
+        let leaf = model::workspace::leaves(self.session.workspace.root()).into_iter().find(|l| &l.id == pane)?;
         leaf.tabs.iter().find(|t| Some(t.id()) == leaf.active_tab_id.as_deref()).cloned()
     }
 
@@ -23,14 +23,14 @@ impl State {
         }
         let path = match self.active_workspace_tab() {
             Some(Tab::Editor { file_path, .. }) => Some(file_path),
-            _ => self.editors.focused.clone(),
+            _ => self.session.editors.focused.clone(),
         };
-        let Some(path) = path.filter(|p| self.editors.docs.docs.contains_key(p)) else {
+        let Some(path) = path.filter(|p| self.session.editors.docs.docs.contains_key(p)) else {
             log::info!("[keys] save file: no canvas or editor file is active");
             return;
         };
         log::info!("[keys] save file from the shortcut");
-        self.editors.save(&path);
+        self.session.editors.save(&path);
         self.run_editor_effects();
     }
 
@@ -39,12 +39,12 @@ impl State {
     pub(crate) fn refresh_save_shortcut(&mut self) {
         let platform = self.shortcuts.platform;
         let binding = self.shortcuts.shortcuts.get("saveFile").map(|s| s.active_key().to_owned()).unwrap_or_default();
-        if self.editors.save_shortcut.as_ref().is_some_and(|s| s.binding == binding) {
+        if self.session.editors.save_shortcut.as_ref().is_some_and(|s| s.binding == binding) {
             return;
         }
         let key = binding.clone();
         let matches = move |ev: &KeyEvent| !key.is_empty() && crate::keys::chord(ev, platform).is_some_and(|c| model::shortcuts::matches_shortcut(&c, &key, platform));
-        self.editors.save_shortcut = Some(ui::editor::SaveShortcut { binding, matches: std::rc::Rc::new(matches) });
+        self.session.editors.save_shortcut = Some(ui::editor::SaveShortcut { binding, matches: std::rc::Rc::new(matches) });
     }
 
     /// `browserZoomTarget`: the active Browser tab while the workspace shows (no SSH
@@ -52,7 +52,7 @@ impl State {
     /// (React's `isInInput`), where the zoom keys zoom the whole UI instead.
     fn browser_zoom_target(&self, tx: &Tx) -> Option<String> {
         if self.ssh.model.workspace_open
-            || self.workspace.tree().agent_launcher_pane_id.is_some()
+            || self.session.workspace.tree().agent_launcher_pane_id.is_some()
             || tx.text_focused()
             || tx.focused().is_some_and(|k| k.starts_with("editor-"))
         {
@@ -101,7 +101,7 @@ pub(crate) fn project_digit(s: &mut State, key: &KeyEvent) -> bool {
     let Some(digit) = digit.filter(|_| (chord.ctrl_key || chord.meta_key) && !chord.shift_key && !chord.alt_key) else {
         return false;
     };
-    if let Some(id) = s.projects.store.projects.get(digit - 1).map(|p| p.id.clone()) {
+    if let Some(id) = s.session.projects.store.projects.get(digit - 1).map(|p| p.id.clone()) {
         log::info!("[keys] project {digit} selected from the keyboard");
         s.select_project(&id);
     }

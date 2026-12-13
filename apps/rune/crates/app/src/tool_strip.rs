@@ -44,7 +44,7 @@ fn views_badge(s: &State, tab: Tab) -> Option<u64> {
     match tab {
         Tab::Changes => {
             let cwd = s.git_cwd()?;
-            let count = model::git::changed_file_count(&s.git.cache, &cwd) as u64;
+            let count = model::git::changed_file_count(&s.session.git.cache, &cwd) as u64;
             (count > 0).then_some(count)
         }
         Tab::Notes => {
@@ -162,7 +162,7 @@ impl State {
     /// The strip's terminal button. A click uses the default shell. A right-click
     /// lists the others (`TerminalStripButton`).
     pub(crate) fn open_strip_shell_menu(&mut self, at: PointerPress) {
-        if !self.tabs_ready() || self.terms.host.is_none() {
+        if !self.tabs_ready() || self.session.terms.host.is_none() {
             return;
         }
         self.strip_menu = Some(at);
@@ -201,7 +201,7 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
         .on_press(move |s: &mut State| toggle_view(s, tab))
     });
     let tabs = s.tabs_ready();
-    let term_off = !tabs || s.terms.host.is_none();
+    let term_off = !tabs || s.session.terms.host.is_none();
     let term_tip = tip(
         "New terminal",
         s.shortcut_label("worktreeOpenTerminal").as_deref(),
@@ -260,7 +260,7 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
     // React's connection lamp is the web client. The desktop app hides it.
     #[cfg(target_arch = "wasm32")]
     {
-        let (control, terminal) = s.connection.shown(s.now);
+        let (control, terminal) = s.session.connection.shown(s.now);
         let tone = match connection::worst(control, terminal) {
             Channel::Connected => shell::LampTone::Connected,
             Channel::Connecting | Channel::Reconnecting => shell::LampTone::Busy,

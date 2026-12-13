@@ -16,7 +16,7 @@ fn editing() -> State {
 }
 
 fn graph(s: &State) -> &model::automations::Graph {
-    &s.automations
+    &s.session.automations
         .editor
         .as_ref()
         .expect("editor")
@@ -34,7 +34,7 @@ fn has(s: &State, from: &str, port: Port, to: &str) -> bool {
 }
 
 fn drawn(s: &State, id: &str) -> model::automations::NodePosition {
-    let ed = s.automations.editor.as_ref().unwrap();
+    let ed = s.session.automations.editor.as_ref().unwrap();
     model::automations::layout::place_nodes(&ed.draft.doc.graph, &ed.draft.layout)[id]
 }
 
@@ -57,17 +57,17 @@ fn redraw(rt: &mut Runtime<State>) {
 fn the_toolbar_plus_adds_an_unconnected_step_at_the_canvas_centre() {
     // `addAtCentre`: the free spot under the canvas centre, hanging off nothing.
     let mut s = editing();
-    let ed = s.automations.editor.as_mut().unwrap();
+    let ed = s.session.automations.editor.as_mut().unwrap();
     ed.flow.size = [800.0, 600.0];
     ed.flow.camera.set([0.0, 0.0], 1.0);
     s.automation_request_add_at_centre();
     assert!(
-        s.automations.editor.as_ref().unwrap().adding.is_some(),
+        s.session.automations.editor.as_ref().unwrap().adding.is_some(),
         "the menu opens"
     );
     s.automation_add(NodeKind::Wait);
     assert!(
-        s.automations.editor.as_ref().unwrap().adding.is_none(),
+        s.session.automations.editor.as_ref().unwrap().adding.is_none(),
         "a pick closes it"
     );
     assert!(
@@ -92,7 +92,7 @@ fn a_cards_plus_adds_a_step_chained_after_that_port() {
     assert!(has(&s, "post", Port::Out, "fail"));
     let at = drawn(&s, "fail");
     assert_eq!(at.x, post.x + 192.0 + 80.0, "CHAIN_GAP right of the source");
-    let ed = s.automations.editor.as_ref().unwrap();
+    let ed = s.session.automations.editor.as_ref().unwrap();
     assert_eq!(
         ed.inspected.as_deref(),
         Some("fail"),
@@ -130,17 +130,17 @@ fn an_edges_plus_splits_it_around_the_new_step_and_offers_no_dead_end() {
 fn enter_in_the_search_takes_the_top_match_and_nothing_matching_says_so() {
     let mut s = editing();
     s.automation_request_add_at_centre();
-    s.automations.editor.as_mut().unwrap().add_query = rune::TextEdit::new("zzz");
+    s.session.automations.editor.as_mut().unwrap().add_query = rune::TextEdit::new("zzz");
     assert!(s.automation_add_groups().is_empty());
     s.automation_add_top();
     assert!(
-        s.automations.editor.as_ref().unwrap().adding.is_some(),
+        s.session.automations.editor.as_ref().unwrap().adding.is_some(),
         "nothing to take"
     );
-    s.automations.editor.as_mut().unwrap().add_query = rune::TextEdit::new(" WAI");
+    s.session.automations.editor.as_mut().unwrap().add_query = rune::TextEdit::new(" WAI");
     s.automation_add_top();
     assert!(graph(&s).node("wait").is_some());
-    let ed = s.automations.editor.as_ref().unwrap();
+    let ed = s.session.automations.editor.as_ref().unwrap();
     assert!(
         ed.adding.is_none() && ed.add_query.text.is_empty(),
         "a pick clears the search"
@@ -162,7 +162,7 @@ fn the_menu_draws_its_search_and_the_empty_state() {
         http[1] >= menu[1] + 40.0 && http[1] + http[3] <= menu[1] + menu[3],
         "the first row {http:?} shows inside the menu {menu:?}"
     );
-    rt.state.automations.editor.as_mut().unwrap().add_query = rune::TextEdit::new("zzz");
+    rt.state.session.automations.editor.as_mut().unwrap().add_query = rune::TextEdit::new("zzz");
     redraw(&mut rt);
     assert!(present(&rt, "automation-add-empty"), "No step matches.");
     assert!(!present(&rt, "automation-add-wait"));
@@ -182,7 +182,7 @@ fn open_outputs_and_a_selected_edge_draw_their_plus() {
     tap(&mut rt, "automation-insert-shape:out->post");
     assert!(
         rt.state
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .unwrap()
@@ -206,7 +206,7 @@ fn typing_right_after_the_menu_opens_goes_to_the_search() {
         });
     }
     redraw(&mut rt);
-    let ed = rt.state.automations.editor.as_ref().unwrap();
+    let ed = rt.state.session.automations.editor.as_ref().unwrap();
     assert_eq!(ed.add_query.text, "zzz");
     assert!(present(&rt, "automation-add-empty"));
 }

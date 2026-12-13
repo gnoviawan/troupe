@@ -23,7 +23,7 @@ pub const RENAME_FIELD: &str = "recents-rename-field";
 /// The open chat tabs of the workspace on screen: (tab id, session id), in tree order. The
 /// quick chat view's chat has no tab, so it is not one (`paneTabs`).
 pub(crate) fn open_chat_tabs(s: &State) -> Vec<(String, String)> {
-    model::workspace::leaves(s.workspace.root())
+    model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .filter_map(|tab| match tab {
@@ -212,7 +212,7 @@ impl State {
     pub(crate) fn recents_sheet_row(&self) -> Option<Cow<'_, Chat>> {
         let row = self.recents_row()?;
         let live = crate::rail_menus::can_rename(&row)
-            .then(|| self.chats.get(&row.session_id))
+            .then(|| self.session.chats.get(&row.session_id))
             .flatten()
             .map(|c| c.title.as_str());
         Some(match live.filter(|title| !title.is_empty() && *title != row.title) {
@@ -228,13 +228,13 @@ impl State {
         if open && let Some((tab, _)) = open_chat_tabs(self).into_iter().find(|(_, s)| row.shows(s)) {
             self.leave_quick_view("mobile-recents");
             self.route = crate::Route::Workspace;
-            if let Some(leaf) = model::workspace::find_pane_containing_tab(self.workspace.root(), &tab) {
+            if let Some(leaf) = model::workspace::find_pane_containing_tab(self.session.workspace.root(), &tab) {
                 let pane = leaf.id.clone();
                 // A fullscreen pane would keep the active pane on itself.
-                if self.workspace.tree().fullscreen_pane_id.as_deref().is_some_and(|full| full != pane) {
-                    self.workspace.step(model::workspace::Event::ClearFullscreenPane);
+                if self.session.workspace.tree().fullscreen_pane_id.as_deref().is_some_and(|full| full != pane) {
+                    self.session.workspace.step(model::workspace::Event::ClearFullscreenPane);
                 }
-                self.workspace.select(&pane, &tab);
+                self.session.workspace.select(&pane, &tab);
             }
             return;
         }
@@ -245,7 +245,7 @@ impl State {
     /// on its own schedule.
     pub(crate) fn recents_close_chat(&mut self, tab: &str) {
         log::info!("[phone] closing a chat from Recents");
-        self.workspace.close(tab);
+        self.session.workspace.close(tab);
     }
 
     /// Rename chat: the field opens holding the current title.
@@ -262,7 +262,7 @@ impl State {
     pub(crate) fn recents_end_rename(&mut self, commit: bool) -> bool {
         let Some(edit) = self.phone.chat_rename.take() else { return false };
         let Some(row) = self.recents_sheet_row().map(Cow::into_owned) else { return false };
-        let previous = self.chats.get(&row.session_id).map_or_else(|| row.title.clone(), |c| c.title.clone());
+        let previous = self.session.chats.get(&row.session_id).map_or_else(|| row.title.clone(), |c| c.title.clone());
         commit && self.rename_chat(&row.session_id, &edit.text, &previous, &row.title)
     }
 
@@ -273,7 +273,7 @@ impl State {
     pub(crate) fn rename_chat(&mut self, session_id: &str, next: &str, previous: &str, shown: &str) -> bool {
         // `String.trim`, so a title of U+FEFF alone is blank and U+0085 is kept.
         let title = model::js_trim(next);
-        if self.chats.get(session_id).is_none() || title.is_empty() || title == shown {
+        if self.session.chats.get(session_id).is_none() || title.is_empty() || title == shown {
             return false;
         }
         self.phone.rename_seq += 1;
@@ -283,7 +283,7 @@ impl State {
         let confirmed = self.phone.renaming.get(session_id).map_or_else(
             || Confirmed {
                 title: previous.to_owned(),
-                source: self.chats.get(session_id).and_then(|c| c.title_source.clone()),
+                source: self.session.chats.get(session_id).and_then(|c| c.title_source.clone()),
             },
             |(_, c)| c.clone(),
         );
@@ -338,7 +338,7 @@ impl State {
 
     /// Sets the listed chat's `titleSource` (`local_alias` marks the user's own title).
     fn set_title_source(&mut self, session_id: &str, source: Option<String>) {
-        if let Some(chat) = self.chats.list.iter_mut().find(|c| c.session_id == session_id) {
+        if let Some(chat) = self.session.chats.list.iter_mut().find(|c| c.session_id == session_id) {
             chat.title_source = source;
         }
     }
@@ -346,13 +346,13 @@ impl State {
     /// The title in the chat list, the session index and the open session record
     /// (`setChatTitle`), so an open tab's label follows a rename and its rollback.
     fn set_chat_title(&mut self, session_id: &str, title: &str) {
-        if let Some(session) = self.chat.acp.sessions.get_mut(session_id) {
+        if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
             session.title = Some(title.to_owned());
         }
-        if let Some(chat) = self.chats.list.iter_mut().find(|c| c.session_id == session_id) {
+        if let Some(chat) = self.session.chats.list.iter_mut().find(|c| c.session_id == session_id) {
             chat.title = title.to_owned();
         }
-        for entry in &mut self.chat.acp.session_index {
+        for entry in &mut self.session.chat.acp.session_index {
             if entry.get("id").and_then(Value::as_str) == Some(session_id) {
                 entry.insert("title".to_owned(), Value::String(title.to_owned()));
             }

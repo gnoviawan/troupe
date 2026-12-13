@@ -26,7 +26,7 @@ fn delta(s: &mut State, session_id: &str, record: Value) {
 
 /// The `mark_chat_read` calls sent so far: (call, payload).
 fn marks(s: &State) -> Vec<(u64, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {

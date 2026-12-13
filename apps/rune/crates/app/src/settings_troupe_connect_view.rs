@@ -30,7 +30,7 @@ pub(crate) fn pending_request_rows(s: &State, t: &'static Tokens, phone: bool) -
                 .troupe_connect
                 .approval_codes
                 .get(&req.request_id)
-                .unwrap_or(&s.composer.empty.edit);
+                .unwrap_or(&s.session.composer.empty.edit);
             let code_ok = edit.text.trim().len() == 6;
             let input = field(
                 t,

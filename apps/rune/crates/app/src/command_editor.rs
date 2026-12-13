@@ -137,12 +137,12 @@ fn edit_command(key: &KeyEvent) -> Option<Command> {
 
 impl State {
     fn sessions(&mut self) -> &mut Store {
-        &mut self.terms.editor.sessions
+        &mut self.session.terms.editor.sessions
     }
 
     /// The session's mode for terminal `id` (`PTY` before any frame).
     pub(crate) fn input_mode(&self, id: &str) -> Mode {
-        self.terms.editor.sessions.read(id).mode
+        self.session.terms.editor.sessions.read(id).mode
     }
 
     fn drain_session_logs(&mut self) {
@@ -182,8 +182,8 @@ impl State {
             }
             WebTerminalEventPayload::GitBranchChanged { terminal_id, branch } => {
                 match branch {
-                    Some(b) => self.terms.editor.branches.insert(terminal_id.clone(), b.clone()),
-                    None => self.terms.editor.branches.remove(terminal_id),
+                    Some(b) => self.session.terms.editor.branches.insert(terminal_id.clone(), b.clone()),
+                    None => self.session.terms.editor.branches.remove(terminal_id),
                 };
                 true
             }
@@ -193,8 +193,8 @@ impl State {
 
     /// Terminal `id`'s screen changed: follow its alternate screen.
     pub(crate) fn command_editor_screen(&mut self, id: &str) {
-        let Some(alt) = self.terms.views.get(id).and_then(|v| v.cells.lock().ok().map(|t| t.alt_screen())) else { return };
-        if self.terms.editor.sessions.read(id).alternate_screen == alt {
+        let Some(alt) = self.session.terms.views.get(id).and_then(|v| v.cells.lock().ok().map(|t| t.alt_screen())) else { return };
+        if self.session.terms.editor.sessions.read(id).alternate_screen == alt {
             return;
         }
         self.sessions().apply_screen(id, alt);
@@ -206,29 +206,29 @@ impl State {
     pub(crate) fn command_editor_forget(&mut self, id: &str) {
         self.unmount_command_editor(id);
         self.sessions().forget(id);
-        self.terms.editor.seen.remove(id);
-        self.terms.editor.branches.remove(id);
-        self.terms.editor.columns.remove(id);
+        self.session.terms.editor.seen.remove(id);
+        self.session.terms.editor.branches.remove(id);
+        self.session.terms.editor.columns.remove(id);
     }
 
     /// Mounts or unmounts terminal `id`'s editor to match its session, and drops a completion
     /// asked for a prompt that is gone (`watchCompletionSession`).
     pub(crate) fn sync_command_editor(&mut self, id: &str) {
-        let session = self.terms.editor.sessions.read(id);
+        let session = self.session.terms.editor.sessions.read(id);
         let seen = (session.session_id.clone(), session.nonce.clone(), session.prompt_generation);
-        let moved = self.terms.editor.seen.insert(id.to_owned(), seen.clone()).is_some_and(|before| before != seen);
-        let mounted = self.terms.editor.lines.contains_key(id);
+        let moved = self.session.terms.editor.seen.insert(id.to_owned(), seen.clone()).is_some_and(|before| before != seen);
+        let mounted = self.session.terms.editor.lines.contains_key(id);
         match (session.mode == Mode::Editor, mounted) {
             (true, false) => {
-                let draft = self.terms.editor.sessions.draft(id).to_owned();
+                let draft = self.session.terms.editor.sessions.draft(id).to_owned();
                 let mut line = Line::new(&draft);
-                if let Some(&columns) = self.terms.editor.columns.get(id) {
+                if let Some(&columns) = self.session.terms.editor.columns.get(id) {
                     line.editor.set_wrap(columns);
                 }
-                self.terms.editor.lines.insert(id.to_owned(), line);
+                self.session.terms.editor.lines.insert(id.to_owned(), line);
                 log::info!("[CommandEditor] Command editor mounted on {id}");
-                if self.terms.focused.as_deref() == Some(id) {
-                    self.terms.editor.focus = Some(id.to_owned());
+                if self.session.terms.focused.as_deref() == Some(id) {
+                    self.session.terms.editor.focus = Some(id.to_owned());
                 }
                 self.load_command_history(id);
             }
@@ -239,34 +239,34 @@ impl State {
     }
 
     fn unmount_command_editor(&mut self, id: &str) {
-        self.terms.editor.preedit.remove(id);
-        if self.terms.editor.has_focus.as_deref() == Some(id) {
-            self.terms.editor.has_focus = None;
+        self.session.terms.editor.preedit.remove(id);
+        if self.session.terms.editor.has_focus.as_deref() == Some(id) {
+            self.session.terms.editor.has_focus = None;
         }
-        if self.terms.editor.lines.remove(id).is_some() {
+        if self.session.terms.editor.lines.remove(id).is_some() {
             log::info!("[CommandEditor] Command editor unmounted from {id}");
         }
         self.invalidate_completion(id);
     }
 
     fn invalidate_completion(&mut self, id: &str) {
-        self.terms.editor.shown.remove(id);
-        self.terms.editor.completions.remove(id);
+        self.session.terms.editor.shown.remove(id);
+        self.session.terms.editor.completions.remove(id);
         let mut out = Vec::new();
-        if let Some(scheduler) = self.terms.editor.schedulers.get_mut(id) {
+        if let Some(scheduler) = self.session.terms.editor.schedulers.get_mut(id) {
             scheduler.invalidate(&mut out);
         }
         self.run_completion_effects(id, out);
     }
 
     fn terminal_project(&self, id: &str) -> Option<String> {
-        self.terms.sessions.get(id).map(|s| s.project_id.clone())
+        self.session.terms.sessions.get(id).map(|s| s.project_id.clone())
     }
 
     /// Reads the project's sent commands once, for Arrow Up (`useCommandHistoryLoader`).
     fn load_command_history(&mut self, id: &str) {
         let Some(project) = self.terminal_project(id) else { return };
-        if !self.terms.editor.asked.insert(project.clone()) {
+        if !self.session.terms.editor.asked.insert(project.clone()) {
             return;
         }
         let key = self.device_key(&model::terminal::history::key(&project));
@@ -277,7 +277,7 @@ impl State {
     /// Commands accepted before the first read are kept on top of the stored list and written.
     pub(crate) fn command_history_loaded(&mut self, project: &str, list: &Value) {
         let entries: Vec<Entry> = list.as_array().into_iter().flatten().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect();
-        let editor = &mut self.terms.editor;
+        let editor = &mut self.session.terms.editor;
         let early: Vec<Entry> = if editor.read.insert(project.to_owned()) { editor.history.entries.iter().filter(|e| e.project_id == project).cloned().collect() } else { Vec::new() };
         editor.history.loaded(project, entries);
         let mut write = None;
@@ -292,23 +292,23 @@ impl State {
 
     /// The history modal cleared the project's list: nothing accepted earlier comes back.
     pub(crate) fn command_history_cleared(&mut self, project: &str) {
-        self.terms.editor.read.insert(project.to_owned());
-        self.terms.editor.history.loaded(project, Vec::new());
+        self.session.terms.editor.read.insert(project.to_owned());
+        self.session.terms.editor.history.loaded(project, Vec::new());
     }
 
     /// The read failed: the next editor to mount asks again.
     pub(crate) fn command_history_unread(&mut self, project: &str) {
-        self.terms.editor.asked.remove(project);
+        self.session.terms.editor.asked.remove(project);
     }
 
     fn recall_list(&self, id: &str) -> Vec<String> {
-        self.terminal_project(id).map(|p| self.terms.editor.history.recall(&p)).unwrap_or_default()
+        self.terminal_project(id).map(|p| self.session.terms.editor.history.recall(&p)).unwrap_or_default()
     }
 
     /// The completion context for terminal `id`'s editor (`resolveCompletionContext`).
     fn completion_context(&self, id: &str) -> Option<Context> {
-        let s = self.terms.editor.sessions.read(id);
-        let line = self.terms.editor.lines.get(id)?;
+        let s = self.session.terms.editor.sessions.read(id);
+        let line = self.session.terms.editor.lines.get(id)?;
         let ok = s.registered && s.alive && s.trusted && s.mode == Mode::Editor && s.phase == Phase::AtPrompt;
         let (session_id, generation, cwd) = (s.session_id.clone()?, s.prompt_generation?, s.cwd.clone()?);
         (ok && !session_id.is_empty() && !cwd.is_empty()).then(|| Context {
@@ -317,7 +317,7 @@ impl State {
             mode: s.mode,
             phase: s.phase,
             draft: line.text(),
-            buffer_revision: self.terms.editor.sessions.revision(id),
+            buffer_revision: self.session.terms.editor.sessions.revision(id),
             cursor: line.caret_utf16(),
             prompt_generation: generation,
             cwd: Some(cwd),
@@ -326,7 +326,7 @@ impl State {
 
     fn scheduler(&mut self, id: &str) -> &mut Scheduler {
         let auto = self.settings.get("automaticCompletionRefresh") != &Value::Bool(false);
-        let scheduler = self.terms.editor.schedulers.entry(id.to_owned()).or_default();
+        let scheduler = self.session.terms.editor.schedulers.entry(id.to_owned()).or_default();
         scheduler.auto_refresh = auto;
         scheduler
     }
@@ -335,12 +335,12 @@ impl State {
     fn command_edited(&mut self, id: &str, text_changed: bool) {
         self.sessions().bump_revision(id);
         if text_changed {
-            let text = self.terms.editor.lines.get(id).map(Line::text).unwrap_or_default();
+            let text = self.session.terms.editor.lines.get(id).map(Line::text).unwrap_or_default();
             let mode = self.input_mode(id);
             self.sessions().offer(id, mode, &text);
         }
-        self.terms.editor.completions.remove(id);
-        self.terms.editor.shown.remove(id);
+        self.session.terms.editor.completions.remove(id);
+        self.session.terms.editor.shown.remove(id);
         let now = self.now * 1000.0;
         let mut out = Vec::new();
         match self.completion_context(id) {
@@ -353,7 +353,7 @@ impl State {
     /// Runs one editor command (typing, a move) on terminal `id`'s editor.
     pub(crate) fn command_apply(&mut self, id: &str, command: Command) -> bool {
         let now = self.now;
-        let Some(line) = self.terms.editor.lines.get_mut(id) else { return false };
+        let Some(line) = self.session.terms.editor.lines.get_mut(id) else { return false };
         let (revision, selection) = (line.editor.revision(), line.editor.selection());
         line.apply(command, now);
         let text_changed = line.editor.revision() != revision;
@@ -366,17 +366,17 @@ impl State {
 
     /// An input method event for terminal `id`'s focused editor. True when it was used.
     pub(crate) fn command_editor_ime(&mut self, id: &str, ime: &rune::Ime) -> bool {
-        if !self.terms.editor.lines.contains_key(id) {
+        if !self.session.terms.editor.lines.contains_key(id) {
             return false;
         }
         match ime {
-            rune::Ime::Preedit(text, ..) if text.is_empty() => self.terms.editor.preedit.remove(id).is_some(),
+            rune::Ime::Preedit(text, ..) if text.is_empty() => self.session.terms.editor.preedit.remove(id).is_some(),
             rune::Ime::Preedit(text, ..) => {
-                self.terms.editor.preedit.insert(id.to_owned(), text.clone());
+                self.session.terms.editor.preedit.insert(id.to_owned(), text.clone());
                 true
             }
             rune::Ime::Commit(text) => {
-                self.terms.editor.preedit.remove(id);
+                self.session.terms.editor.preedit.remove(id);
                 self.command_apply(id, Command::Insert(text.clone()));
                 true
             }
@@ -398,8 +398,8 @@ impl State {
 
     /// A key while terminal `id`'s editor has focus. True when the editor took it.
     pub(crate) fn command_editor_key(&mut self, id: &str, key: &KeyEvent, tx: &mut Tx) -> bool {
-        self.terms.focused = Some(id.to_owned());
-        if self.terms.editor.sessions.read(id).phase == Phase::Submitting {
+        self.session.terms.focused = Some(id.to_owned());
+        if self.session.terms.editor.sessions.read(id).phase == Phase::Submitting {
             return true;
         }
         if self.completion_key(id, key) {
@@ -429,7 +429,7 @@ impl State {
         let history = self.recall_list(id);
         let selection = self.terminal_selection_text(id).unwrap_or_default();
         let now = self.now;
-        let Some(line) = self.terms.editor.lines.get_mut(id) else { return false };
+        let Some(line) = self.session.terms.editor.lines.get_mut(id) else { return false };
         let (revision, sel) = (line.editor.revision(), line.editor.selection());
         let action = line.key(key, &history, &selection, now);
         let text_changed = line.editor.revision() != revision;
@@ -456,7 +456,7 @@ impl State {
 
     /// Ctrl+D on an empty draft (`sendEditorEof`): `^D` to the PTY while the editor is mounted.
     fn command_eof(&mut self, id: &str) {
-        let s = self.terms.editor.sessions.read(id);
+        let s = self.session.terms.editor.sessions.read(id);
         if !(s.alive && s.trusted && s.mode == Mode::Editor && s.phase == Phase::AtPrompt) {
             return;
         }
@@ -466,7 +466,7 @@ impl State {
     /// Enter: send the draft as one transaction (`submitBoundDraft`). The host writes it to the
     /// shell; the editor unmounts until the next prompt.
     pub(crate) fn submit_command(&mut self, id: &str, draft: &str) {
-        if self.terms.sessions.get(id).is_none() {
+        if self.session.terms.sessions.get(id).is_none() {
             log::info!("[bindSessionClient] submit skipped: pty id is null");
             return;
         }
@@ -482,7 +482,7 @@ impl State {
         let call = Call::Submit { terminal_id: id.to_owned(), draft: draft.to_owned() };
         log::info!("[CommandEditor] submit on {id}: {} chars", draft.chars().count());
         let sent = self.session_call(&call);
-        self.terms.editor.pending.insert(sent, Pending::Submit { id: id.to_owned(), epoch: token.epoch, draft: draft.to_owned() });
+        self.session.terms.editor.pending.insert(sent, Pending::Submit { id: id.to_owned(), epoch: token.epoch, draft: draft.to_owned() });
         self.sync_command_editor(id);
     }
 
@@ -493,12 +493,12 @@ impl State {
             Call::CancelCompletion { .. } => WebTerminalRequestType::CommandEditorCancelCompletion,
             Call::RestorePrompt { .. } => WebTerminalRequestType::CommandEditorRestorePrompt,
         };
-        self.terms.session_request(kind, call.payload())
+        self.session.terms.session_request(kind, call.payload())
     }
 
     /// A reply to a session call. True when it was one.
     pub(crate) fn command_editor_reply(&mut self, call: CallId, result: &Result<Value, TermError>) -> bool {
-        let Some(pending) = self.terms.editor.pending.remove(&call) else { return false };
+        let Some(pending) = self.session.terms.editor.pending.remove(&call) else { return false };
         let reply = result.clone().map_err(|e| e.code);
         if reply.is_err() {
             log::warn!("[WebCommandEditorTransport] session RPC failed: {pending:?}");
@@ -533,11 +533,11 @@ impl State {
     /// An accepted command joins the project's history and the host's copy is rewritten.
     fn remember_command(&mut self, id: &str, draft: &str) {
         let Some(project) = self.terminal_project(id) else { return };
-        let name = self.terms.names.get(id).cloned().unwrap_or_else(|| "terminal".into());
+        let name = self.session.terms.names.get(id).cloned().unwrap_or_else(|| "terminal".into());
         let at = (crate::editor_host::epoch_ms()) as i64;
-        let entry_id = format!("{at}-{}", self.terms.editor.history.entries.len());
-        let Some(write) = self.terms.editor.history.add(draft, &name, id, &project, at, entry_id) else { return };
-        if !self.terms.editor.read.contains(&project) {
+        let entry_id = format!("{at}-{}", self.session.terms.editor.history.entries.len());
+        let Some(write) = self.session.terms.editor.history.add(draft, &name, id, &project, at, entry_id) else { return };
+        if !self.session.terms.editor.read.contains(&project) {
             log::info!("[history] {project}'s history is not read yet; the command waits in memory");
             return;
         }
@@ -546,7 +546,7 @@ impl State {
 
     fn write_command_history(&mut self, project: &str, write: model::terminal::history::Write) {
         if let Some(list) = write.value.get("data") {
-            self.terms.history.loaded.insert(project.to_owned(), crate::command_history::parse_list(list));
+            self.session.terms.history.loaded.insert(project.to_owned(), crate::command_history::parse_list(list));
         }
         let key = self.device_key(&write.key);
         self.call(WsRequestType::StoreWrite, json!({ "key": key, "value": write.value }), SyncPending::Write(write.key));
@@ -562,14 +562,14 @@ impl State {
                         continue;
                     }
                     let sent = self.session_call(&call);
-                    self.terms.editor.pending.insert(sent, Pending::Completion { id: id.to_owned(), request_id });
+                    self.session.terms.editor.pending.insert(sent, Pending::Completion { id: id.to_owned(), request_id });
                 }
                 Effect::Cancel { terminal_id, request_id } => {
                     let sent = self.session_call(&Call::CancelCompletion { terminal_id, request_id });
-                    self.terms.editor.pending.insert(sent, Pending::Fire);
+                    self.session.terms.editor.pending.insert(sent, Pending::Fire);
                 }
                 Effect::Show(completion) => {
-                    self.terms.editor.completions.insert(id.to_owned(), completion);
+                    self.session.terms.editor.completions.insert(id.to_owned(), completion);
                     self.show_completion(id);
                 }
                 Effect::Log { name, detail } => log::info!("[CompletionScheduler] {name} {detail}"),
@@ -579,8 +579,8 @@ impl State {
 
     /// The rows of the editor's valid completion, for the text it shows now.
     fn completion_rows(&self, id: &str) -> Vec<Row> {
-        let (Some(c), Some(line)) = (self.terms.editor.completions.get(id), self.terms.editor.lines.get(id)) else { return Vec::new() };
-        if c.buffer_revision != self.terms.editor.sessions.revision(id) || c.cursor != line.caret_utf16() {
+        let (Some(c), Some(line)) = (self.session.terms.editor.completions.get(id), self.session.terms.editor.lines.get(id)) else { return Vec::new() };
+        if c.buffer_revision != self.session.terms.editor.sessions.revision(id) || c.cursor != line.caret_utf16() {
             return Vec::new();
         }
         let cursor = usize::try_from(c.cursor).unwrap_or(usize::MAX);
@@ -590,16 +590,16 @@ impl State {
     fn show_completion(&mut self, id: &str) {
         let rows = self.completion_rows(id);
         if rows.is_empty() {
-            self.terms.editor.shown.remove(id);
+            self.session.terms.editor.shown.remove(id);
         } else {
-            self.terms.editor.shown.insert(id.to_owned(), Shown { rows, lit: 0 });
+            self.session.terms.editor.shown.insert(id.to_owned(), Shown { rows, lit: 0 });
         }
     }
 
     /// The completion keys (`completionKeymap`): Tab asks or accepts, Right accepts the ghost
     /// at the end, Escape closes, Up and Down move the highlight.
     fn completion_key(&mut self, id: &str, key: &KeyEvent) -> bool {
-        let open = self.terms.editor.shown.contains_key(id);
+        let open = self.session.terms.editor.shown.contains_key(id);
         match key.key {
             Key::Tab if !key.mods.shift => {
                 if open {
@@ -610,17 +610,17 @@ impl State {
                 true
             }
             Key::Escape if open => {
-                self.terms.editor.shown.remove(id);
+                self.session.terms.editor.shown.remove(id);
                 true
             }
             Key::Up | Key::Down if open => {
-                let shown = self.terms.editor.shown.get_mut(id).expect("open");
+                let shown = self.session.terms.editor.shown.get_mut(id).expect("open");
                 let n = shown.rows.len();
                 shown.lit = if key.key == Key::Up { (shown.lit + n - 1) % n } else { (shown.lit + 1) % n };
                 true
             }
             Key::Right if open && self.ghost(id).is_some() => {
-                let at_end = self.terms.editor.lines.get(id).is_some_and(|l| l.editor.selection().head == l.editor.rope().len_chars());
+                let at_end = self.session.terms.editor.lines.get(id).is_some_and(|l| l.editor.selection().head == l.editor.rope().len_chars());
                 if at_end {
                     self.accept_completion(id, None);
                 } else {
@@ -634,9 +634,9 @@ impl State {
 
     /// The lit row's text past what is typed, drawn after the caret.
     pub(crate) fn ghost(&self, id: &str) -> Option<String> {
-        let shown = self.terms.editor.shown.get(id)?;
+        let shown = self.session.terms.editor.shown.get(id)?;
         let row = shown.rows.get(shown.lit)?;
-        let line = self.terms.editor.lines.get(id)?;
+        let line = self.session.terms.editor.lines.get(id)?;
         let units: Vec<u16> = line.text().encode_utf16().collect();
         let head = usize::try_from(line.caret_utf16()).ok()?;
         if !line.editor.selection().is_empty() || head != row.to || row.from > head {
@@ -649,15 +649,15 @@ impl State {
 
     /// The lit row's start, as a char index into the draft.
     pub(crate) fn completion_from(&self, id: &str) -> Option<usize> {
-        let shown = self.terms.editor.shown.get(id)?;
+        let shown = self.session.terms.editor.shown.get(id)?;
         let row = shown.rows.get(shown.lit)?;
-        let units: Vec<u16> = self.terms.editor.lines.get(id)?.text().encode_utf16().collect();
+        let units: Vec<u16> = self.session.terms.editor.lines.get(id)?.text().encode_utf16().collect();
         Some(String::from_utf16_lossy(&units[..row.from.min(units.len())]).chars().count())
     }
 
     /// What is typed of the word being completed: the draft from the lit row's start to the caret.
     pub(crate) fn completion_typed(&self, id: &str) -> String {
-        let (Some(shown), Some(line)) = (self.terms.editor.shown.get(id), self.terms.editor.lines.get(id)) else { return String::new() };
+        let (Some(shown), Some(line)) = (self.session.terms.editor.shown.get(id), self.session.terms.editor.lines.get(id)) else { return String::new() };
         let Some(row) = shown.rows.get(shown.lit) else { return String::new() };
         let units: Vec<u16> = line.text().encode_utf16().collect();
         let head = usize::try_from(line.caret_utf16()).unwrap_or(0).min(units.len());
@@ -671,7 +671,7 @@ impl State {
         match self.completion_context(id) {
             Some(context) => self.scheduler(id).request(context, false, now, &mut out),
             None => {
-                self.terms.editor.completions.remove(id);
+                self.session.terms.editor.completions.remove(id);
                 self.scheduler(id).invalidate(&mut out);
             }
         }
@@ -680,9 +680,9 @@ impl State {
 
     /// Replaces the typed word with row `index` (the lit one by default).
     pub(crate) fn accept_completion(&mut self, id: &str, index: Option<usize>) {
-        let Some(shown) = self.terms.editor.shown.remove(id) else { return };
+        let Some(shown) = self.session.terms.editor.shown.remove(id) else { return };
         let Some(row) = shown.rows.get(index.unwrap_or(shown.lit)).cloned() else { return };
-        let Some(line) = self.terms.editor.lines.get(id) else { return };
+        let Some(line) = self.session.terms.editor.lines.get(id) else { return };
         let text = line.text();
         let units: Vec<u16> = text.encode_utf16().collect();
         let from = String::from_utf16_lossy(&units[..row.from.min(units.len())]).chars().count();
@@ -696,11 +696,11 @@ impl State {
     /// Fires the completion timers and hands focus to an editor that just mounted.
     pub(crate) fn pump_command_editors(&mut self, tx: &mut Tx) -> Option<f64> {
         let now = self.now * 1000.0;
-        let ids: Vec<String> = self.terms.editor.schedulers.keys().cloned().collect();
+        let ids: Vec<String> = self.session.terms.editor.schedulers.keys().cloned().collect();
         let mut next: Option<f64> = None;
         for id in ids {
             let mut out = Vec::new();
-            if let Some(s) = self.terms.editor.schedulers.get_mut(&id) {
+            if let Some(s) = self.session.terms.editor.schedulers.get_mut(&id) {
                 s.tick(now, &mut out);
                 if let Some(due) = s.deadline() {
                     next = Some(next.map_or(due, |n: f64| n.min(due)));
@@ -708,8 +708,8 @@ impl State {
             }
             self.run_completion_effects(&id, out);
         }
-        if let Some(id) = self.terms.editor.focus.take()
-            && self.terms.editor.lines.contains_key(&id)
+        if let Some(id) = self.session.terms.editor.focus.take()
+            && self.session.terms.editor.lines.contains_key(&id)
         {
             tx.focus(field_key(&id), false);
         }
@@ -719,7 +719,7 @@ impl State {
     /// A key bar key while terminal `id`'s editor is mounted: the key it stands for goes to
     /// the editor, and Page Up and Down scroll the screen. False when no editor is mounted.
     pub(crate) fn key_bar_to_editor(&mut self, id: &str, bytes: &str, tx: &mut Tx) -> bool {
-        if !self.terms.editor.lines.contains_key(id) {
+        if !self.session.terms.editor.lines.contains_key(id) {
             return false;
         }
         // The key bar is not where typing goes: the editor keeps the soft keyboard.
@@ -734,7 +734,7 @@ impl State {
             "\x1b[A" => (Key::Up, rune::Mods::default()),
             "\x1b[B" => (Key::Down, rune::Mods::default()),
             "\x1b[5~" | "\x1b[6~" => {
-                if let Some(view) = self.terms.views.get_mut(id) {
+                if let Some(view) = self.session.terms.views.get_mut(id) {
                     let (rows, history) = view.cells.lock().map(|t| (t.rows(), t.screen_start())).unwrap_or((0, 0));
                     let page = rows.saturating_sub(1).max(1);
                     view.scrolled = if bytes == "\x1b[5~" { (view.scrolled + page).min(history) } else { view.scrolled.saturating_sub(page) };
@@ -749,10 +749,10 @@ impl State {
 
     /// A saved command from the history modal, into the editor when it is mounted.
     pub(crate) fn insert_into_command_editor(&mut self, id: &str, command: &str) -> bool {
-        if !self.terms.editor.lines.contains_key(id) {
+        if !self.session.terms.editor.lines.contains_key(id) {
             return false;
         }
-        self.terms.editor.focus = Some(id.to_owned());
+        self.session.terms.editor.focus = Some(id.to_owned());
         self.command_apply(id, Command::Insert(command.to_owned()));
         true
     }

@@ -27,17 +27,17 @@ fn at_prompt() -> rune::Runtime<crate::State> {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    let pane = s.workspace.tree().active_pane_id.clone();
-    s.terms.sessions.spawn(41, "p-a", Some(pane));
+    let pane = s.session.workspace.tree().active_pane_id.clone();
+    s.session.terms.sessions.spawn(41, "p-a", Some(pane));
     s.terminal_output(Output::Reply {
         call: 41,
         result: Ok(json!({ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10, "cols": 60, "rows": 20, "claim": "c" })),
     });
-    s.terms.views.insert(
+    s.session.terms.views.insert(
         "pty-1".into(),
         crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(60, 20)))),
     );
-    s.terms.focused = Some("pty-1".into());
+    s.session.terms.focused = Some("pty-1".into());
     s.terminal_output(lifecycle("InitShell", None));
     s.terminal_output(lifecycle("PromptReady", Some(1)));
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(false, 1.0));
@@ -52,7 +52,7 @@ fn at_prompt() -> rune::Runtime<crate::State> {
 
 fn writes(rt: &rune::Runtime<crate::State>) -> Vec<String> {
     rt.state
-        .terms
+        .session.terms
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -91,10 +91,10 @@ fn a_browser_paste_while_the_editor_has_focus_lands_in_the_draft() {
     assert_eq!(rt.presented_focus_key(), Some("command-editor-pty-1"));
     rt.paste("echo ctrlv-qa");
     rt.frame(0.06);
-    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "echo ctrlv-qa");
+    assert_eq!(rt.state.session.terms.editor.lines["pty-1"].text(), "echo ctrlv-qa");
     rt.paste("echo ctrlv-qa");
     rt.frame(0.08);
-    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "echo ctrlv-qaecho ctrlv-qa", "a second paste doubles it");
+    assert_eq!(rt.state.session.terms.editor.lines["pty-1"].text(), "echo ctrlv-qaecho ctrlv-qa", "a second paste doubles it");
     assert!(writes(&rt).is_empty(), "the paste stays in the draft");
 }
 
@@ -103,16 +103,16 @@ fn a_browser_paste_while_the_editor_has_focus_lands_in_the_draft() {
 #[test]
 fn the_window_paste_follows_the_editors_focus() {
     let mut rt = at_prompt();
-    assert_eq!(rt.state.terms.editor.has_focus.as_deref(), Some("pty-1"));
+    assert_eq!(rt.state.session.terms.editor.has_focus.as_deref(), Some("pty-1"));
     let (x, y) = rt.find("tab-term-pty-1").expect("the tab");
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.06);
     assert_ne!(rt.presented_focus_key(), Some("command-editor-pty-1"));
-    assert_eq!(rt.state.terms.editor.has_focus, None);
+    assert_eq!(rt.state.session.terms.editor.has_focus, None);
     rt.paste("echo away");
     rt.frame(0.08);
-    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "");
+    assert_eq!(rt.state.session.terms.editor.lines["pty-1"].text(), "");
 }
 
 /// A browser paste after Enter, while the line is being submitted, reaches neither the editor
@@ -124,9 +124,9 @@ fn a_browser_paste_while_the_line_is_submitting_is_dropped() {
     rt.frame(0.06);
     rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
     rt.frame(0.08);
-    assert_eq!(rt.state.terms.editor.sessions.read("pty-1").phase, model::terminal::session::Phase::Submitting);
+    assert_eq!(rt.state.session.terms.editor.sessions.read("pty-1").phase, model::terminal::session::Phase::Submitting);
     rt.paste("echo late");
     rt.frame(0.1);
     assert!(!writes(&rt).iter().any(|w| w.contains("echo late")), "{:?}", writes(&rt));
-    assert!(!rt.state.terms.editor.sessions.draft("pty-1").contains("echo late"));
+    assert!(!rt.state.session.terms.editor.sessions.draft("pty-1").contains("echo late"));
 }

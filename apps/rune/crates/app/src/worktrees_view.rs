@@ -153,11 +153,11 @@ fn advanced(s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
             let form = d.form();
             let branch = field(t, m, &d.new_branch, &form.branch_placeholder(), "Branch Name")
                 .key("new-branch")
-                .on_edit_menu(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).new_branch)
+                .on_edit_menu(|s: &mut State| &mut s.session.worktrees.dialog.get_or_insert_with(Dialog::default).new_branch)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.create_worktree());
             let start = field(t, m, &d.start_ref, "HEAD, main, or a commit hash", "Start Reference")
                 .key("start-ref")
-                .on_edit_menu(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).start_ref)
+                .on_edit_menu(|s: &mut State| &mut s.session.worktrees.dialog.get_or_insert_with(Dialog::default).start_ref)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.create_worktree());
             let optional = |label: &str| {
                 text(format!("{label} (optional)"))
@@ -204,7 +204,7 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
         .fill(c.secondary)
         .border(1.0, c.border)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
-        .on_edit_menu(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).search);
+        .on_edit_menu(|s: &mut State| &mut s.session.worktrees.dialog.get_or_insert_with(Dialog::default).search);
     picker = picker
         .child(
             row()
@@ -285,7 +285,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     if !s.overlays.is_open(NEW_WORKTREE) {
         return;
     }
-    let Some(d) = &s.worktrees.dialog else {
+    let Some(d) = &s.session.worktrees.dialog else {
         return;
     };
     let Some(project) = s.project_by_id(&d.project) else {
@@ -294,7 +294,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let c = &t.colors;
     let m = Metrics { phone };
     let is_git = project.client.is_git_repo == Some(true);
-    let locked = s.projects.store.is_worktree_operation_locked;
+    let locked = s.session.projects.store.is_worktree_operation_locked;
     let can_proceed = is_git && !locked;
     let root = project.path.clone().unwrap_or_default();
     let project_name = TextEdit::new(&project.name);
@@ -314,9 +314,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let name = field(t, m, &d.name, "e.g. try-new-hero", "Name")
         .key("worktree-name")
         .autofocus()
-        .on_edit_menu(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).name)
+        .on_edit_menu(|s: &mut State| &mut s.session.worktrees.dialog.get_or_insert_with(Dialog::default).name)
         .on_submit(|s: &mut State, _tx: &mut Tx| {
-            if s.projects.store.is_worktree_operation_locked {
+            if s.session.projects.store.is_worktree_operation_locked {
                 return;
             }
             s.create_worktree();
@@ -376,10 +376,10 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         modal = modal.child(section);
     }
     if let Some(progress) = &d.creating
-        && let Some(op) = s.worktrees.ops.get(progress)
+        && let Some(op) = s.session.worktrees.ops.get(progress)
     {
         let id = progress.clone();
-        let card = ui::chat::worktree_card::card(t, "worktree-progress", &op.card(), &op.lines, !s.worktrees.collapsed.contains(progress), move |s: &mut State| s.toggle_worktree_card(&id));
+        let card = ui::chat::worktree_card::card(t, "worktree-progress", &op.card(), &op.lines, !s.session.worktrees.collapsed.contains(progress), move |s: &mut State| s.toggle_worktree_card(&id));
         modal = modal.child(col().w_full().radius(8.0).border(1.0, c.border).fill(c.muted.alpha(0.3)).px(8.0).py(6.0).child(card));
     }
     if let Some(error) = &d.error {

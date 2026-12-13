@@ -24,8 +24,8 @@ pub(crate) fn surface_of(tab: Option<&str>) -> String {
 
 /// `filteredStatuses` split into staged and unstaged rows.
 fn lists<'a>(s: &'a State, cwd: &str) -> (Vec<&'a StatusDetail>, Vec<&'a StatusDetail>) {
-    let query = s.git.filter.text.to_lowercase();
-    s.git
+    let query = s.session.git.filter.text.to_lowercase();
+    s.session.git
         .cache
         .statuses(cwd)
         .iter()
@@ -51,8 +51,8 @@ fn press_row(tab: Option<&str>, cwd: &str, path: String, staged: bool, section: 
             // gesture, so the file is selected without opening its Diff tab.
             None if (click.shift || click.toggle) && !s.overlays.is_open(crate::git::GIT_SHEET) => {
                 s.git_step(model::git::Event::SetSelectedFile(Some(path.clone())));
-                s.git.selected_staged = staged;
-                s.git.selected_cwd = Some(cwd.clone());
+                s.session.git.selected_staged = staged;
+                s.session.git.selected_cwd = Some(cwd.clone());
             }
             None => s.git_open_diff(path.clone(), staged),
         }
@@ -63,9 +63,9 @@ fn press_row(tab: Option<&str>, cwd: &str, path: String, staged: bool, section: 
 /// shown (a partly staged file has a row on each side, and only the side shown is lit), else
 /// selected when it is part of that surface's multi-selection.
 pub(crate) fn row_state(s: &State, surface: &str, cwd: &str, path: &str, staged: bool) -> RowState {
-    let shown = s.git.selected_cwd.as_deref() == Some(cwd)
-        && s.git.selected_staged == staged
-        && s.git.cache.selected_file.as_deref() == Some(path);
+    let shown = s.session.git.selected_cwd.as_deref() == Some(cwd)
+        && s.session.git.selected_staged == staged
+        && s.session.git.cache.selected_file.as_deref() == Some(path);
     if shown {
         RowState::Active
     } else if s.git_selection(surface).is_some_and(|sel| sel.contains(cwd, path, staged)) {
@@ -77,12 +77,12 @@ pub(crate) fn row_state(s: &State, surface: &str, cwd: &str, path: &str, staged:
 
 impl State {
     pub(crate) fn git_selection(&self, surface: &str) -> Option<&Selection> {
-        self.git.selections.get(surface)
+        self.session.git.selections.get(surface)
     }
 
     /// `handleFileClick`'s selection half, on `surface`'s selection.
     pub(crate) fn git_click_row(&mut self, surface: &str, cwd: &str, path: &str, staged: bool, section: &[String], mods: ClickMods) {
-        let selection = self.git.selections.entry(surface.to_owned()).or_default();
+        let selection = self.session.git.selections.entry(surface.to_owned()).or_default();
         selection.click(cwd, path, staged, section, mods);
         let count = selection.count(cwd, staged);
         if count > 1 {
@@ -101,7 +101,7 @@ impl State {
     /// target.
     pub(crate) fn git_targets(&self, surface: &str, cwd: &str, path: &str, staged: bool) -> Vec<String> {
         let targets = self.git_selection(surface).map_or_else(|| vec![path.to_owned()], |sel| sel.targets_for(cwd, path, staged));
-        let statuses = self.git.cache.statuses(cwd);
+        let statuses = self.session.git.cache.statuses(cwd);
         targets.into_iter().filter(|t| t == path || statuses.iter().any(|f| f.staged == staged && &f.path == t)).collect()
     }
 
@@ -109,14 +109,14 @@ impl State {
     fn git_request_discard_in(&mut self, surface: &str, cwd: String, paths: Vec<String>) {
         self.git_request_discard(cwd, paths);
         if self.overlays.is_open(crate::git::DISCARD_CONFIRM) {
-            self.git.discard_surface = Some(surface.to_owned());
+            self.session.git.discard_surface = Some(surface.to_owned());
         }
     }
 }
 
 pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool, tab: Option<&str>) -> El {
     let (staged, unstaged) = lists(s, cwd);
-    let busy = s.git.busy();
+    let busy = s.session.git.busy();
     let surface = surface_of(tab);
     let active = |path: &str, staged: bool| row_state(s, &surface, cwd, path, staged);
     let size = if touch { 16.0 } else { 13.0 };
@@ -174,7 +174,7 @@ pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool,
     let header = parts::section_header(t, "Changes", unstaged.len(), s.git_selection_count(&surface, cwd, false), actions);
     let mut section = col().w_full().child(header);
     if unstaged.is_empty() {
-        let error = s.git.cache.errors(cwd).status;
+        let error = s.session.git.cache.errors(cwd).status;
         section = section.child(parts::empty_changes(t, error.as_deref()));
     }
     for file in &unstaged {

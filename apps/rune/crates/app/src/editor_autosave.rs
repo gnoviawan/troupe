@@ -55,11 +55,11 @@ impl State {
         let on = self.auto_save_on();
         let delay = self.auto_save_delay();
         // Turning auto save on covers buffers that were already dirty (`scheduleAllDirtyAutoSaves`).
-        let turned_on = on && !self.editor_host.auto.on;
-        self.editor_host.auto.on = on;
-        let held = self.editor_host.held_in(&self.workspace.store.active_project_id);
-        let docs = &self.editors.docs.docs;
-        let auto = &mut self.editor_host.auto;
+        let turned_on = on && !self.session.editor_host.auto.on;
+        self.session.editor_host.auto.on = on;
+        let held = self.session.editor_host.held_in(&self.session.workspace.store.active_project_id);
+        let docs = &self.session.editors.docs.docs;
+        let auto = &mut self.session.editor_host.auto;
         auto.timers.retain(|path, _| docs.contains_key(path));
         auto.writing.retain(|path| docs.contains_key(path));
         auto.failed.retain(|path| docs.contains_key(path));
@@ -111,18 +111,18 @@ impl State {
         }
         for path in due {
             log::info!("[editor] auto save {}", file_name(&path));
-            self.editor_host.auto.writing.insert(path.clone());
-            self.editors.step(Event::Save { path });
+            self.session.editor_host.auto.writing.insert(path.clone());
+            self.session.editors.step(Event::Save { path });
         }
         self.run_editor_effects();
     }
 
     /// When the next auto save timer fires.
     pub(crate) fn next_auto_save(&self) -> Option<f64> {
-        if !self.editor_host.auto.on {
+        if !self.session.editor_host.auto.on {
             return None;
         }
-        self.editor_host.auto.timers.values().filter_map(|(_, at)| *at).reduce(f64::min)
+        self.session.editor_host.auto.timers.values().filter_map(|(_, at)| *at).reduce(f64::min)
     }
 
     /// Saves every file with a pending timer now (`flushPendingAutoSaves`): before its project
@@ -136,28 +136,28 @@ impl State {
 
     /// A save landed: true when it was an auto save, which writes silently.
     pub(crate) fn auto_save_landed(&mut self, path: &str) -> bool {
-        self.editor_host.auto.failed.remove(path);
-        self.editor_host.auto.writing.remove(path)
+        self.session.editor_host.auto.failed.remove(path);
+        self.session.editor_host.auto.writing.remove(path)
     }
 
     /// A save failed: true when it was an auto save. A refusal because the disk changed waits
     /// for the user's Reload or Overwrite; any other failure toasts once and retries.
     pub(crate) fn auto_save_failed(&mut self, path: &str) -> bool {
-        if !self.editor_host.auto.writing.remove(path) {
+        if !self.session.editor_host.auto.writing.remove(path) {
             return false;
         }
-        let Some(doc) = self.editors.docs.docs.get(path) else {
+        let Some(doc) = self.session.editors.docs.docs.get(path) else {
             return true;
         };
         if !doc.is_dirty() || doc.external_conflict {
             return true;
         }
-        if self.editor_host.auto.failed.insert(path.to_owned()) {
+        if self.session.editor_host.auto.failed.insert(path.to_owned()) {
             self.toasts.push(self.now, ToastKind::Error, "Auto save failed", Some(file_name(path)));
         }
         if self.auto_save_on() {
             let at = self.now + self.auto_save_delay();
-            if let Some(entry) = self.editor_host.auto.timers.get_mut(path) {
+            if let Some(entry) = self.session.editor_host.auto.timers.get_mut(path) {
                 entry.1 = Some(at);
             }
         }

@@ -16,7 +16,7 @@ fn key_starting(rt: &Runtime<State>, prefix: &str) -> Option<String> {
 
 /// The `git/diff-view-mode` store calls sent so far: call id, kind and payload.
 fn mode_calls(s: &State) -> Vec<(u64, WsRequestType, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|command| match command {
@@ -27,11 +27,11 @@ fn mode_calls(s: &State) -> Vec<(u64, WsRequestType, Value)> {
 }
 
 fn modes(s: &State) -> Vec<DiffMode> {
-    s.git.diff_views.values().map(|diff| diff.view.mode()).collect()
+    s.session.git.diff_views.values().map(|diff| diff.view.mode()).collect()
 }
 
 fn select(rt: &mut Runtime<State>, at: LineRef) {
-    for diff in rt.state.git.diff_views.values_mut() {
+    for diff in rt.state.session.git.diff_views.values_mut() {
         diff.view.set_selection(Some(LineRange::line(0, at)));
     }
     rt.invalidate();
@@ -74,7 +74,7 @@ fn the_side_by_side_layout_survives_a_diff_refresh() {
         answer_all(&mut rt.state, |path| if path == "/git/diff" { json!(ONE_HUNK_DIFF) } else { host(path) });
         rt.state.git_tick();
     }
-    let texts: Vec<&str> = rt.state.git.diff_views.values().map(|diff| diff.text.as_str()).collect();
+    let texts: Vec<&str> = rt.state.session.git.diff_views.values().map(|diff| diff.text.as_str()).collect();
     assert_eq!(texts, [ONE_HUNK_DIFF], "the view was rebuilt from the refreshed diff");
     assert_eq!(modes(&rt.state), [DiffMode::Split]);
 }
@@ -88,7 +88,7 @@ fn a_saved_side_by_side_layout_is_read_once_and_shown() {
     assert_eq!(kind, WsRequestType::StoreRead);
     rt.state.apply(read_reply(call, json!({ "_version": 1, "data": "split" })));
     assert_eq!(modes(&rt.state), [DiffMode::Split]);
-    assert_eq!(rt.state.git.diff_mode.mode, DiffMode::Split, "new diff views take it");
+    assert_eq!(rt.state.session.git.diff_mode.mode, DiffMode::Split, "new diff views take it");
     rt.state.git_tick();
     assert_eq!(mode_calls(&rt.state).len(), 1, "never read again");
 }
@@ -114,7 +114,7 @@ fn selected_lines_get_their_own_button_that_sends_only_those_lines() {
     tap(&mut rt, &lines);
     let (_, patch, _) = take_hunk_write(&mut rt, "/git/stage-hunk");
     assert_eq!(patch, "--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,3 @@\n ctx1\n old one\n+new one\n");
-    assert!(rt.state.git.diff_views.values().all(|diff| diff.view.selection().is_none()), "an apply clears the selection");
+    assert!(rt.state.session.git.diff_views.values().all(|diff| diff.view.selection().is_none()), "an apply clears the selection");
 }
 
 #[test]

@@ -278,11 +278,11 @@ pub const NO_DRAFT: &str = "";
 
 impl State {
     pub fn draft(&self, host: &Host) -> Option<&Draft> {
-        self.composer.drafts.get(host)
+        self.session.composer.drafts.get(host)
     }
 
     pub fn draft_mut(&mut self, host: &Host) -> &mut Draft {
-        self.composer.drafts.entry(host.clone()).or_default()
+        self.session.composer.drafts.entry(host.clone()).or_default()
     }
 
     /// A composer's width after layout; true when it crossed React's narrow breakpoint (the
@@ -291,13 +291,13 @@ impl State {
     pub(crate) fn composer_measured(&mut self, host: &Host, width: f32) -> bool {
         let was = self.composer_narrow(host);
         let pane = composer_outer(host, width, was);
-        self.composer.widths.insert(host.clone(), pane);
+        self.session.composer.widths.insert(host.clone(), pane);
         was != (pane > 0.0 && pane < ui::composer::view::NARROW_PX)
     }
 
     /// The composer's last measured pane width is below React's narrow breakpoint.
     pub(crate) fn composer_narrow(&self, host: &Host) -> bool {
-        self.composer.widths.get(host).copied().is_some_and(|w| w > 0.0 && w < ui::composer::view::NARROW_PX)
+        self.session.composer.widths.get(host).copied().is_some_and(|w| w > 0.0 && w < ui::composer::view::NARROW_PX)
     }
 
     /// The folder the composer's skills and mentions read: a chat's own working folder
@@ -305,17 +305,17 @@ impl State {
     pub(crate) fn root_of(&self, host: &Host) -> Option<String> {
         if let Host::Chat(id) = host {
             let cwd = self
-                .chats
+                .session.chats
                 .get(id)
                 .and_then(|c| c.cwd.clone())
-                .or_else(|| self.composer.launched.get(id).map(|l| l.cwd.clone()))
+                .or_else(|| self.session.composer.launched.get(id).map(|l| l.cwd.clone()))
                 .filter(|cwd| !cwd.is_empty());
             if cwd.is_some() {
                 return cwd;
             }
         }
         let project = self.project_of(host)?;
-        self.projects
+        self.session.projects
             .store
             .projects
             .iter()
@@ -327,10 +327,10 @@ impl State {
         match host {
             Host::Launcher(id) => Some(id.clone()),
             Host::Chat(id) => self
-                .chats
+                .session.chats
                 .get(id)
                 .and_then(|c| c.project_id.clone())
-                .or_else(|| self.composer.launched.get(id).map(|l| l.project_id.clone())),
+                .or_else(|| self.session.composer.launched.get(id).map(|l| l.project_id.clone())),
         }
     }
 
@@ -338,7 +338,7 @@ impl State {
     /// project's branch when the project has read one.
     pub fn foot(&self, host: &Host) -> ui::composer::view::Foot {
         let branch = self.project_of(host).and_then(|id| {
-            self.projects
+            self.session.projects
                 .store
                 .projects
                 .iter()
@@ -372,13 +372,13 @@ impl State {
     /// `ComposerWorktreeLabel`: a worktree chat's folder name and branch, the listed worktree's
     /// (fresh after a checkout) before the one recorded at launch; never the project's.
     fn chat_worktree(&self, id: &str) -> Option<(String, Option<String>)> {
-        let text = |key: &str| self.chat.acp.sessions.get(id).and_then(|s| s.rest.get(key)?.as_str().map(str::to_owned));
-        let chat = self.chats.get(id);
+        let text = |key: &str| self.session.chat.acp.sessions.get(id).and_then(|s| s.rest.get(key)?.as_str().map(str::to_owned));
+        let chat = self.session.chats.get(id);
         let path = text("worktreePath").or_else(|| chat?.worktree_path.clone()).filter(|p| !p.is_empty())?;
         let recorded = text("worktreeBranch").or_else(|| chat?.worktree_branch.clone());
         let key = model::workspace::normalize_path(&path);
         let listed = self.project_of(&Host::Chat(id.to_owned())).and_then(|project| {
-            let project = self.projects.store.projects.iter().find(|p| p.id == project)?;
+            let project = self.session.projects.store.projects.iter().find(|p| p.id == project)?;
             let worktrees = project.client.worktrees.as_deref()?;
             worktrees.iter().find(|w| model::workspace::normalize_path(&w.path) == key).map(|w| w.branch.clone())
         });
@@ -397,11 +397,11 @@ impl State {
         match trigger.kind {
             TriggerKind::Slash => {
                 let commands = match host {
-                    Host::Chat(id) => self.chat.acp.commands.get(id).cloned().unwrap_or_default(),
+                    Host::Chat(id) => self.session.chat.acp.commands.get(id).cloned().unwrap_or_default(),
                     Host::Launcher(_) => Vec::new(),
                 };
                 let root = self.root_of(host).unwrap_or_default();
-                let skills = self.composer.skills.get(&root).cloned().unwrap_or_default();
+                let skills = self.session.composer.skills.get(&root).cloned().unwrap_or_default();
                 let mut sections = menu::slash_sections(&commands, &skills, &trigger.query);
                 sections.extend(self.slash_option_sections(host, &trigger.query));
                 sections
@@ -425,7 +425,7 @@ impl State {
                         // `projectConversations`: a switched conversation is offered once, and
                         // not at all from a composer open on any of its sessions.
                         let now = crate::ids::now_ms().max(0.0) as u64;
-                        self.fold_switched(self.chats.of_project(&p).collect())
+                        self.fold_switched(self.session.chats.of_project(&p).collect())
                             .iter()
                             .filter(|c| !c.shows(skip))
                             .map(|c| ChatRef {
@@ -438,7 +438,7 @@ impl State {
                     })
                     .unwrap_or_default();
                 let listing = match &panel {
-                    Panel::Explorer(dir) => self.composer.listings.get(dir),
+                    Panel::Explorer(dir) => self.session.composer.listings.get(dir),
                     _ => None,
                 };
                 let notes = match host {
@@ -544,7 +544,7 @@ impl State {
     /// The field changed: reset the highlight, and leave a drilled panel when the trigger goes.
     pub(crate) fn composer_changed(&mut self, host: &Host) {
         self.composer_draft_edited(host);
-        self.composer.attach.last_host = Some(host.clone());
+        self.session.composer.attach.last_host = Some(host.clone());
         self.end_stale_history(host);
         let trigger = self.draft(host).and_then(|d| field::trigger(&d.edit));
         let draft = self.draft_mut(host);
@@ -584,18 +584,18 @@ impl State {
 
     /// `skillsApi.listSkills(root)`, once per folder; an empty root lists the global ones.
     pub(crate) fn fetch_skills_for(&mut self, root: String) {
-        if self.composer.skills.contains_key(&root) {
+        if self.session.composer.skills.contains_key(&root) {
             return;
         }
-        self.composer.skills.insert(root.clone(), Vec::new());
-        self.composer.skills_loading.insert(root.clone());
+        self.session.composer.skills.insert(root.clone(), Vec::new());
+        self.session.composer.skills_loading.insert(root.clone());
         let path = if root.is_empty() {
             "/skills".to_owned()
         } else {
             format!("/skills?projectRoot={}", ui::composer::encode_query(&root))
         };
         log::info!("[composer] listing skills for {root:?}");
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.fetch(path, crate::host::Fetch::Skills(root));
         }
     }
@@ -605,20 +605,20 @@ impl State {
         root: String,
         result: Result<Value, client::http::HttpError>,
     ) {
-        self.composer.skills_loading.remove(&root);
+        self.session.composer.skills_loading.remove(&root);
         match result.map(serde_json::from_value::<Vec<Skill>>) {
             Ok(Ok(list)) => {
                 log::info!("[composer] {} skills for {root:?}", list.len());
-                self.composer.skills.insert(root, list);
+                self.session.composer.skills.insert(root, list);
             }
             Ok(Err(e)) => {
                 // Forget it, so a later Send or `/` asks again instead of trusting an empty list.
                 log::warn!("[composer] unreadable skills list: {e}");
-                self.composer.skills.remove(&root);
+                self.session.composer.skills.remove(&root);
             }
             Err(e) => {
                 log::warn!("[composer] listing skills failed: {e}");
-                self.composer.skills.remove(&root);
+                self.session.composer.skills.remove(&root);
             }
         }
     }
@@ -779,16 +779,16 @@ impl State {
 
     /// `filesystemApi.readDirectory` for an Explorer folder; a ready listing is kept.
     fn read_listing(&mut self, host: &Host, dir: String) {
-        if matches!(self.composer.listings.get(&dir), Some(Listing::Ready(_))) {
+        if matches!(self.session.composer.listings.get(&dir), Some(Listing::Ready(_))) {
             return;
         }
         let root = menu::normalize_root(&self.root_of(host).unwrap_or_default());
-        self.composer.listings.insert(dir.clone(), Listing::Loading);
+        self.session.composer.listings.insert(dir.clone(), Listing::Loading);
         let path = format!(
             "/fs/ls?path={}",
             ui::composer::encode_query(&menu::listing_path(&dir))
         );
-        if let Some(link) = &mut self.host {
+        if let Some(link) = &mut self.session.host {
             link.fetch(path, crate::host::Fetch::Listing { dir, root });
         }
     }
@@ -812,7 +812,7 @@ impl State {
                 Listing::Error
             }
         };
-        self.composer.listings.insert(dir, listing);
+        self.session.composer.listings.insert(dir, listing);
     }
 
     /// An add-menu row: put a trigger at the caret, a tool pill, or (later) the file picker.
@@ -862,7 +862,7 @@ impl State {
     /// skill pills with.
     pub(crate) fn skill_paths(&self, host: &Host) -> Vec<(String, String)> {
         let root = self.root_of(host).unwrap_or_default();
-        self.composer
+        self.session.composer
             .skills
             .get(&root)
             .into_iter()
@@ -942,7 +942,7 @@ impl State {
             self.launch_from(host);
             return;
         };
-        if !self.chat.loaded.contains(session) {
+        if !self.session.chat.loaded.contains(session) {
             log::warn!("[composer] send to {session} before its transcript loaded; kept the draft");
             return;
         }
@@ -1003,9 +1003,9 @@ impl State {
         let kept = (draft.edit.clone(), std::mem::take(&mut draft.attachments));
         draft.edit.clear();
         draft.reset_panels();
-        self.composer.rejected = false;
+        self.session.composer.rejected = false;
         self.acp_step(event);
-        if std::mem::take(&mut self.composer.rejected) {
+        if std::mem::take(&mut self.session.composer.rejected) {
             let draft = self.draft_mut(host);
             (draft.edit, draft.attachments) = kept;
         } else {
@@ -1188,7 +1188,7 @@ impl State {
         let Host::Chat(id) = host else {
             return Vec::new();
         };
-        let Some(queue) = self.chat.acp.prompt_queues.get(id) else {
+        let Some(queue) = self.session.chat.acp.prompt_queues.get(id) else {
             return Vec::new();
         };
         queue
@@ -1228,7 +1228,7 @@ impl State {
             QueueAct::Move(id, to) => self.move_queued(&session, id, to),
             QueueAct::Edit(id) => {
                 let Some((text, true)) = self
-                    .chat
+                    .session.chat
                     .acp
                     .prompt_queues
                     .get(&session)

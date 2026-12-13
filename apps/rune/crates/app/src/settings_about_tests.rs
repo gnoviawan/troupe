@@ -127,7 +127,7 @@ fn an_empty_server_log_says_it_could_not_copy() {
 
 fn pairing_creates(rt: &Runtime<State>) -> Vec<serde_json::Value> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|cmd| match cmd {

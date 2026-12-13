@@ -9,8 +9,8 @@ use crate::host::Fetch;
 const PATH: &str = "/w/alpha/src/main.rs";
 
 fn typed(s: &mut State, text: &str) {
-    s.editors.key(PATH, &KeyEvent { key: Key::End, mods: Mods { ctrl: true, cmd: true, ..Mods::default() } });
-    s.editors.key(PATH, &KeyEvent { key: Key::Text(text.into()), mods: Mods::default() });
+    s.session.editors.key(PATH, &KeyEvent { key: Key::End, mods: Mods { ctrl: true, cmd: true, ..Mods::default() } });
+    s.session.editors.key(PATH, &KeyEvent { key: Key::Text(text.into()), mods: Mods::default() });
 }
 
 /// `main.rs` loaded as "a", with auto save set to `delay_ms` (`None`: off).
@@ -20,10 +20,10 @@ fn opened(delay_ms: Option<u64>) -> State {
         s.set_setting("editorAutoSaveDelayMs", json!(delay));
         s.set_setting("editorAutoSave", json!(true));
     }
-    s.editors.open(PATH, None);
+    s.session.editors.open(PATH, None);
     let read = Read { content: "a".into(), modified_at: 1.0, content_hash: Some(sha256_hex("a")) };
-    s.editors.step(Event::Loaded { path: PATH.into(), result: Ok(read) });
-    s.editors.effects.clear();
+    s.session.editors.step(Event::Loaded { path: PATH.into(), result: Ok(read) });
+    s.session.editors.effects.clear();
     s
 }
 
@@ -33,7 +33,7 @@ fn tick(s: &mut State, now: f64) {
 }
 
 fn writing(s: &State) -> Option<&str> {
-    s.editors.docs.docs[PATH].saving.as_deref()
+    s.session.editors.docs.docs[PATH].saving.as_deref()
 }
 
 fn answered(s: &mut State, content: &str, result: Result<Value, HttpError>) {
@@ -58,7 +58,7 @@ fn a_dirty_file_saves_silently_once_its_buffer_rests_for_the_delay() {
     tick(&mut s, 11.0);
     assert_eq!(writing(&s), Some("ab"));
     answered(&mut s, "ab", Ok(Value::Null));
-    assert!(!s.editors.docs.docs[PATH].is_dirty());
+    assert!(!s.session.editors.docs.docs[PATH].is_dirty());
     assert!(titles(&s).is_empty(), "auto save writes without a toast: {:?}", titles(&s));
 }
 
@@ -106,7 +106,7 @@ fn a_save_refused_because_the_disk_changed_waits_for_reload_or_overwrite() {
     tick(&mut s, 10.0);
     tick(&mut s, 11.0);
     answered(&mut s, "ab", refused("PRECONDITION_FAILED"));
-    assert!(s.editors.docs.docs[PATH].external_conflict);
+    assert!(s.session.editors.docs.docs[PATH].external_conflict);
     assert_eq!(titles(&s), ["File changed externally"], "no failure toast, only the conflict notice");
     tick(&mut s, 12.0);
     tick(&mut s, 20.0);
@@ -134,7 +134,7 @@ fn a_failed_auto_save_toasts_once_and_retries_after_the_delay() {
 fn a_file_mid_write_waits_another_window() {
     let mut s = opened(Some(1000));
     typed(&mut s, "b");
-    s.editors.save(PATH);
+    s.session.editors.save(PATH);
     s.run_editor_effects();
     typed(&mut s, "c");
     tick(&mut s, 10.0);
@@ -153,7 +153,7 @@ fn pending_auto_saves_write_before_the_project_is_left() {
 }
 
 fn ctrl_s(s: &mut State) {
-    s.editors.key(PATH, &KeyEvent { key: Key::Text("s".into()), mods: Mods { ctrl: true, ..Mods::default() } });
+    s.session.editors.key(PATH, &KeyEvent { key: Key::Text("s".into()), mods: Mods { ctrl: true, ..Mods::default() } });
     s.run_editor_effects();
 }
 
@@ -178,7 +178,7 @@ fn the_save_shortcut_takes_over_an_auto_save_in_flight() {
     typed(&mut s, "b");
     tick(&mut s, 10.0);
     tick(&mut s, 11.0);
-    s.editors.focused = Some(PATH.into());
+    s.session.editors.focused = Some(PATH.into());
     s.save_file_shortcut();
     answered(&mut s, "ab", Ok(Value::Null));
     assert_eq!(titles(&s), ["main.rs saved"]);
@@ -195,7 +195,7 @@ fn the_dialogs_save_behind_an_auto_save_in_flight_writes_the_later_edits_without
     answered(&mut s, "ab", Ok(Value::Null));
     assert_eq!(writing(&s), Some("abc"));
     answered(&mut s, "abc", Ok(Value::Null));
-    assert!(!s.editor_host.closing.contains(PATH), "the tab closed");
+    assert!(!s.session.editor_host.closing.contains(PATH), "the tab closed");
     assert_eq!(titles(&s), Vec::<String>::new(), "React's dialog Save toasts nothing");
 }
 
@@ -211,7 +211,7 @@ fn a_failed_dialog_save_behind_a_failed_auto_save_still_says_so() {
     assert_eq!(writing(&s), Some("ab"), "the retry");
     s.save_and_close(PATH.into());
     answered(&mut s, "ab", refused("WRITE_FAILED"));
-    assert!(!s.editor_host.closing.contains(PATH));
+    assert!(!s.session.editor_host.closing.contains(PATH));
     assert_eq!(titles(&s), ["Auto save failed", "Failed to save file. Changes were not discarded."], "the close does not fail silently");
 }
 
@@ -223,9 +223,9 @@ fn bulk_save_and_close_behind_an_auto_save_in_flight_resolves_without_a_toast() 
     tick(&mut s, 11.0);
     let tab = model::workspace::Tab::Editor { id: model::workspace::editor_tab_id(PATH), file_path: PATH.into() };
     s.save_and_close_bulk(1, vec![tab]);
-    assert!(s.editor_host.bulk.is_some());
+    assert!(s.session.editor_host.bulk.is_some());
     answered(&mut s, "ab", Ok(Value::Null));
-    assert!(s.editor_host.bulk.is_none(), "the bulk close saw its save land");
+    assert!(s.session.editor_host.bulk.is_none(), "the bulk close saw its save land");
     assert_eq!(titles(&s), Vec::<String>::new(), "React's Save & Close toasts nothing");
 }
 
@@ -248,13 +248,13 @@ fn on_alpha_editing() -> State {
     for call in 4..=10 {
         s.apply(crate::tests::read_reply(call, Value::Null));
     }
-    assert!(s.workspace.record().is_some(), "alpha's tree is on screen");
+    assert!(s.session.workspace.record().is_some(), "alpha's tree is on screen");
     s.set_setting("editorAutoSaveDelayMs", json!(5000));
     s.set_setting("editorAutoSave", json!(true));
     s.open_file(PATH);
     let read = Read { content: "a".into(), modified_at: 1.0, content_hash: Some(sha256_hex("a")) };
-    s.editors.step(Event::Loaded { path: PATH.into(), result: Ok(read) });
-    s.editors.effects.clear();
+    s.session.editors.step(Event::Loaded { path: PATH.into(), result: Ok(read) });
+    s.session.editors.effects.clear();
     s
 }
 
@@ -264,7 +264,7 @@ fn switching_projects_writes_the_pending_auto_saves_of_the_project_left() {
     typed(&mut s, "b");
     tick(&mut s, 10.0);
     s.select_project("p-b");
-    assert_eq!(s.editor_host.writes, [(PATH.to_owned(), "ab".to_owned(), Some(sha256_hex("a")))]);
+    assert_eq!(s.session.editor_host.writes, [(PATH.to_owned(), "ab".to_owned(), Some(sha256_hex("a")))]);
 }
 
 #[test]
@@ -273,25 +273,25 @@ fn an_edit_in_the_frame_of_a_project_switch_is_written_before_the_project_is_lef
     tick(&mut s, 10.0);
     typed(&mut s, "b");
     s.select_project("p-b");
-    assert_eq!(s.editor_host.writes, [(PATH.to_owned(), "ab".to_owned(), Some(sha256_hex("a")))]);
+    assert_eq!(s.session.editor_host.writes, [(PATH.to_owned(), "ab".to_owned(), Some(sha256_hex("a")))]);
 }
 
 #[test]
 fn a_save_held_by_a_rename_still_writes_after_the_project_is_left() {
     const MOVED: &str = "/w/alpha/src/lib.rs";
     let mut s = on_alpha_editing();
-    s.host = Some(crate::host::Host::quiet());
+    s.session.host = Some(crate::host::Host::quiet());
     let rename = model::explorer::Op::Rename { from: PATH.into(), to: MOVED.into() };
-    s.explorer.effects.push(model::explorer::Effect::Run(rename.clone()));
+    s.session.explorer.effects.push(model::explorer::Effect::Run(rename.clone()));
     s.run_explorer_effects();
-    assert!(s.editor_host.renames.iter().any(|h| h.sent), "the rename is on the wire");
+    assert!(s.session.editor_host.renames.iter().any(|h| h.sent), "the rename is on the wire");
     typed(&mut s, "b");
-    s.editors.save(PATH);
+    s.session.editors.save(PATH);
     s.run_editor_effects();
     s.select_project("p-b");
     let mut answered = Vec::new();
-    while s.workspace.project() != Some("p-b") || s.workspace.record().is_none() {
-        let read = s.sync.sent.iter().find_map(|c| match c {
+    while s.session.workspace.project() != Some("p-b") || s.session.workspace.record().is_none() {
+        let read = s.session.sync.sent.iter().find_map(|c| match c {
             client::ws::Command::Call { call, payload, .. }
                 if !answered.contains(call) && payload["key"].as_str().is_some_and(|k| k.ends_with("p-b")) =>
             {
@@ -304,10 +304,10 @@ fn a_save_held_by_a_rename_still_writes_after_the_project_is_left() {
         s.apply(client::ws::Output::Reply { call, result: Ok(None) });
     }
     s.sync_editors();
-    assert!(!s.editors.docs.docs.contains_key(PATH), "the tab closed with its project");
-    assert!(s.editor_host.writes.is_empty(), "the save waits for the rename");
+    assert!(!s.session.editors.docs.docs.contains_key(PATH), "the tab closed with its project");
+    assert!(s.session.editor_host.writes.is_empty(), "the save waits for the rename");
     s.explorer_fetched(Fetch::ExplorerOp(rename), Ok(Value::Null));
-    assert_eq!(s.editor_host.writes, [(MOVED.to_owned(), "ab".to_owned(), Some(sha256_hex("a")))]);
+    assert_eq!(s.session.editor_host.writes, [(MOVED.to_owned(), "ab".to_owned(), Some(sha256_hex("a")))]);
 }
 
 #[test]
@@ -316,13 +316,13 @@ fn discarding_a_file_in_the_frame_its_auto_save_comes_due_never_writes_the_disca
     typed(&mut s, "b");
     tick(&mut s, 10.0);
     s.sync_drafts(10.0);
-    s.workspace.close(&model::workspace::editor_tab_id(PATH));
-    assert_eq!(s.workspace.confirm_close.as_deref(), Some(PATH), "the unsaved-changes dialog asks");
+    s.session.workspace.close(&model::workspace::editor_tab_id(PATH));
+    assert_eq!(s.session.workspace.confirm_close.as_deref(), Some(PATH), "the unsaved-changes dialog asks");
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.update_if(|s, tx| {
-        s.workspace.discard_and_close();
+        s.session.workspace.discard_and_close();
         crate::poll(s, 15.0, tx)
     });
-    assert!(!rt.state.editors.docs.docs.contains_key(PATH), "the discarded file closed");
-    assert!(rt.state.editor_host.writes.is_empty(), "{:?}", rt.state.editor_host.writes);
+    assert!(!rt.state.session.editors.docs.docs.contains_key(PATH), "the discarded file closed");
+    assert!(rt.state.session.editor_host.writes.is_empty(), "{:?}", rt.state.session.editor_host.writes);
 }

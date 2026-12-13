@@ -62,14 +62,14 @@ fn the_viewer_opens_pages_and_closes_with_its_overlay() {
     let mut s = State::default();
     let image = |n: &str| ChatImage { name: n.into(), source: ImageSource::File(format!("/w/{n}")) };
     s.open_lightbox(Vec::new(), 0);
-    assert!(s.chat.lightbox.is_none(), "no images, no viewer");
+    assert!(s.session.chat.lightbox.is_none(), "no images, no viewer");
     s.open_lightbox(vec![image("a.png"), image("b.png")], 1);
     assert!(s.overlays.is_open(ui::chat::lightbox::LIGHTBOX));
-    assert_eq!(s.chat.lightbox.as_ref().map(|v| v.index()), Some(1));
+    assert_eq!(s.session.chat.lightbox.as_ref().map(|v| v.index()), Some(1));
     s.lightbox_step(-1);
-    assert_eq!(s.chat.lightbox.as_ref().map(|v| v.index()), Some(0));
+    assert_eq!(s.session.chat.lightbox.as_ref().map(|v| v.index()), Some(0));
     s.close_lightbox();
-    assert!(s.chat.lightbox.is_none() && !s.overlays.is_open(ui::chat::lightbox::LIGHTBOX));
+    assert!(s.session.chat.lightbox.is_none() && !s.overlays.is_open(ui::chat::lightbox::LIGHTBOX));
 }
 
 #[test]
@@ -94,15 +94,15 @@ fn a_clip_with_no_host_says_it_could_not_be_read() {
         kind: ClipKind::Video,
         source: ClipSource::Web("https://cdn.example/a.mp4".into()),
     };
-    assert!(matches!(s.chat.clips.face(&file, ""), ClipFace::Prompt));
-    let _ = s.chat.clips.face(&web, "");
-    s.chat.clips.play("/tmp/demo.mp4");
-    s.chat.clips.play("https://cdn.example/a.mp4");
+    assert!(matches!(s.session.chat.clips.face(&file, ""), ClipFace::Prompt));
+    let _ = s.session.chat.clips.face(&web, "");
+    s.session.chat.clips.play("/tmp/demo.mp4");
+    s.session.chat.clips.play("https://cdn.example/a.mp4");
     s.pump_chat_images();
-    let ClipFace::Failed(file_text) = s.chat.clips.face(&file, "") else {
+    let ClipFace::Failed(file_text) = s.session.chat.clips.face(&file, "") else {
         panic!("the file clip stays on Loading")
     };
-    let ClipFace::Failed(web_text) = s.chat.clips.face(&web, "") else {
+    let ClipFace::Failed(web_text) = s.session.chat.clips.face(&web, "") else {
         panic!("the web clip stays on Loading")
     };
     assert_eq!(file_text, "demo.mp4 couldn't be read");

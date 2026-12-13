@@ -28,30 +28,30 @@ fn zoomed() -> Runtime<State> {
 
 fn let_go(rt: &Runtime<State>) {
     assert!(!rt.state.overlays.is_open(DIAGRAM_ZOOM));
-    assert!(rt.state.chat.zoomed_diagram.is_none(), "the diagram is let go");
-    assert!(rt.state.chat.diagram_session.is_none(), "and the chat it came from");
+    assert!(rt.state.session.chat.zoomed_diagram.is_none(), "the diagram is let go");
+    assert!(rt.state.session.chat.diagram_session.is_none(), "and the chat it came from");
 }
 
 #[test]
 fn a_moved_view_is_kept_until_it_is_back_at_rest() {
     let mut rt = claude_chat();
     rt.state.diagram_act("md-m1-seg0-1", Action::ZoomIn);
-    assert_eq!(rt.state.chat.diagram_views.get("md-m1-seg0-1").map(|v| v.zoom), Some(1.1));
+    assert_eq!(rt.state.session.chat.diagram_views.get("md-m1-seg0-1").map(|v| v.zoom), Some(1.1));
     let view = (crate::chat_diagrams::hooks(&rt.state, Some(CHAT), None).view)("md-m1-seg0-1");
     assert_eq!(view.zoom, 1.1, "the stage reads the kept view");
     rt.state.diagram_act("md-m1-seg0-1", Action::Reset);
-    assert!(rt.state.chat.diagram_views.is_empty(), "Reset lets it go");
+    assert!(rt.state.session.chat.diagram_views.is_empty(), "Reset lets it go");
     rt.state.diagram_act("md-m1-seg0-1", Action::Grab);
     rt.state.diagram_act("md-m1-seg0-1", Action::Release);
     // As in Streamdown, a press counts as a touch even when the hand never moves.
-    assert!(rt.state.chat.diagram_views.get("md-m1-seg0-1").is_some(), "a press keeps the view");
+    assert!(rt.state.session.chat.diagram_views.get("md-m1-seg0-1").is_some(), "a press keeps the view");
     settle(&mut rt);
 }
 
 #[test]
 fn the_full_window_stage_fits_the_room_it_measured() {
     let rt = zoomed();
-    let z = rt.state.chat.zoomed_diagram.clone().expect("open");
+    let z = rt.state.session.chat.zoomed_diagram.clone().expect("open");
     assert!(z.viewport.is_some(), "the stage measured the room");
     assert!(z.view.fit() > 0.0 && z.view.fit() <= 1.0);
     assert_eq!(z.view, PanZoom::fitted(z.view.fit()), "an untouched view sits at its fit");
@@ -60,12 +60,12 @@ fn the_full_window_stage_fits_the_room_it_measured() {
 #[test]
 fn the_full_window_zoom_box_acts_on_its_own_view() {
     let mut rt = zoomed();
-    let before = rt.state.chat.zoomed_diagram.as_ref().map(|z| z.view.zoom).expect("open");
+    let before = rt.state.session.chat.zoomed_diagram.as_ref().map(|z| z.view.zoom).expect("open");
     tap(&mut rt, "diagram-zoom-in-diagram-zoom");
     settle(&mut rt);
-    let after = rt.state.chat.zoomed_diagram.as_ref().map(|z| z.view.zoom).expect("open");
+    let after = rt.state.session.chat.zoomed_diagram.as_ref().map(|z| z.view.zoom).expect("open");
     assert!(after > before, "Zoom in steps the full-window view: {before} -> {after}");
-    assert!(rt.state.chat.diagram_views.is_empty(), "the inline view is untouched");
+    assert!(rt.state.session.chat.diagram_views.is_empty(), "the inline view is untouched");
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn back_lets_the_diagram_go() {
 fn switching_to_another_chat_closes_the_diagram() {
     let mut rt = zoomed();
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
         true
     });
     settle(&mut rt);
@@ -100,10 +100,10 @@ fn switching_to_another_chat_closes_the_diagram() {
 #[test]
 fn the_zoomed_diagrams_download_opens_svg_and_mmd_and_a_pick_closes_it() {
     let mut rt = zoomed();
-    assert!(rt.state.chat.mermaid_download.is_none());
+    assert!(rt.state.session.chat.mermaid_download.is_none());
     tap(&mut rt, "diagram-zoom-download");
     settle(&mut rt);
-    let menu = rt.state.chat.mermaid_download.clone().expect("Download opens its format menu");
+    let menu = rt.state.session.chat.mermaid_download.clone().expect("Download opens its format menu");
     assert_eq!(menu.diagram.key, "diagram-zoom-download");
     assert_eq!(menu.diagram.source, SOURCE);
     // No PNG pick: rune builds resvg/usvg without their `text` feature, so a raster would drop
@@ -113,7 +113,7 @@ fn the_zoomed_diagrams_download_opens_svg_and_mmd_and_a_pick_closes_it() {
     assert!(!present(&rt, "chat-mermaid-download-item2"), "no PNG pick until the rasterizer can draw text");
     tap(&mut rt, "chat-mermaid-download-item1");
     settle(&mut rt);
-    assert!(rt.state.chat.mermaid_download.is_none(), "a pick closes the menu");
+    assert!(rt.state.session.chat.mermaid_download.is_none(), "a pick closes the menu");
     assert_eq!(save(&mut rt, "diagram.mmd"), SOURCE, "MMD saves the source as written");
 
     tap(&mut rt, "diagram-zoom-download");
@@ -153,9 +153,9 @@ fn each_download_pick_names_its_file_and_type() {
 fn a_download_menu_opened_in_a_pane_that_is_not_the_active_one_stays_open() {
     let mut rt = claude_chat();
     rt.update_if(|s, _| {
-        let first = s.workspace.tree().active_pane_id.clone();
+        let first = s.session.workspace.tree().active_pane_id.clone();
         let tab = model::workspace::Tab::AgentChat { id: "chat-other".into(), session_id: "other".into(), mount_key: None };
-        s.workspace.step(model::workspace::Event::SplitPane(first, model::workspace::Direction::Horizontal, tab, None, None));
+        s.session.workspace.step(model::workspace::Event::SplitPane(first, model::workspace::Direction::Horizontal, tab, None, None));
         true
     });
     settle(&mut rt);
@@ -168,18 +168,18 @@ fn a_download_menu_opened_in_a_pane_that_is_not_the_active_one_stays_open() {
     settle(&mut rt);
     rt.state.chat_changes_tick();
     settle(&mut rt);
-    assert!(rt.state.chat.mermaid_download.is_some(), "the menu outlives the next tick");
+    assert!(rt.state.session.chat.mermaid_download.is_some(), "the menu outlives the next tick");
     assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its chat's pane is the active one, as a press inside it makes it");
 }
 
 #[test]
 fn a_diagram_opened_full_window_from_a_pane_that_is_not_the_active_one_stays_open() {
     let mut rt = claude_chat();
-    let chat_pane = rt.state.workspace.tree().active_pane_id.clone();
+    let chat_pane = rt.state.session.workspace.tree().active_pane_id.clone();
     rt.update_if(|s, _| {
-        let first = s.workspace.tree().active_pane_id.clone();
+        let first = s.session.workspace.tree().active_pane_id.clone();
         let tab = model::workspace::Tab::AgentChat { id: "chat-other".into(), session_id: "other".into(), mount_key: None };
-        s.workspace.step(model::workspace::Event::SplitPane(first, model::workspace::Direction::Horizontal, tab, None, None));
+        s.session.workspace.step(model::workspace::Event::SplitPane(first, model::workspace::Direction::Horizontal, tab, None, None));
         true
     });
     settle(&mut rt);
@@ -189,12 +189,12 @@ fn a_diagram_opened_full_window_from_a_pane_that_is_not_the_active_one_stays_ope
         open(s, ZoomedDiagram::new(SOURCE.into()));
         true
     });
-    assert_eq!(rt.state.workspace.tree().active_pane_id, chat_pane, "View fullscreen focuses the pane it was drawn in");
+    assert_eq!(rt.state.session.workspace.tree().active_pane_id, chat_pane, "View fullscreen focuses the pane it was drawn in");
     settle(&mut rt);
     settle(&mut rt);
     rt.state.chat_changes_tick();
     assert!(rt.state.overlays.is_open(DIAGRAM_ZOOM), "the full-window diagram outlives the next tick");
-    assert_eq!(rt.state.chat.diagram_session.as_deref(), Some(CHAT));
+    assert_eq!(rt.state.session.chat.diagram_session.as_deref(), Some(CHAT));
 }
 
 #[test]
@@ -202,21 +202,21 @@ fn closing_the_zoomed_diagram_lets_its_download_menu_go() {
     let mut rt = zoomed();
     tap(&mut rt, "diagram-zoom-download");
     settle(&mut rt);
-    assert!(rt.state.chat.mermaid_download.is_some());
+    assert!(rt.state.session.chat.mermaid_download.is_some());
     rt.update_if(|s, _| s.close_top());
     settle(&mut rt);
     let_go(&rt);
-    assert!(rt.state.chat.mermaid_download.is_none(), "the zoom-anchored menu goes with it");
+    assert!(rt.state.session.chat.mermaid_download.is_none(), "the zoom-anchored menu goes with it");
 }
 
 #[test]
 fn a_thread_window_keeps_its_own_chats_diagram() {
     let mut rt = zoomed();
     rt.state.route = crate::Route::ThreadWindow(CHAT.into());
-    rt.state.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+    rt.state.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
     rt.state.chat_changes_tick();
     assert!(rt.state.overlays.is_open(DIAGRAM_ZOOM), "the thread window still shows its chat");
-    assert_eq!(rt.state.chat.diagram_session.as_deref(), Some(CHAT));
+    assert_eq!(rt.state.session.chat.diagram_session.as_deref(), Some(CHAT));
 }
 
 #[test]
@@ -225,5 +225,5 @@ fn the_snapshots_page_closes_the_diagram() {
     rt.state.route = crate::Route::Snapshots;
     rt.state.chat_changes_tick();
     assert!(!rt.state.overlays.is_open(DIAGRAM_ZOOM), "no chat is shown under Snapshots");
-    assert!(rt.state.chat.diagram_session.is_none());
+    assert!(rt.state.session.chat.diagram_session.is_none());
 }

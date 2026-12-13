@@ -11,7 +11,7 @@ use crate::tests::loaded;
 
 /// The store calls sent since `from`, as (call, key, value).
 pub(super) fn store_calls(s: &crate::State, kind: WsRequestType, from: usize) -> Vec<(u64, String, Value)> {
-    s.sync.sent[from..]
+    s.session.sync.sent[from..]
         .iter()
         .filter_map(|c| match c {
             Command::Call { call, kind: k, payload, .. } if *k == kind => Some((
@@ -58,7 +58,7 @@ fn favorites_save_one_write_at_a_time_under_reacts_key() {
     let mut s = loaded();
     let host = Host::Launcher("p-a".into());
     let mut tx = rune::Tx::default();
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, star("opus"), &mut tx);
     assert!(store_calls(&s, WsRequestType::StoreWrite, from).is_empty(), "held until the stored list is read");
     answer_favorites_read(&mut s, None);
@@ -80,7 +80,7 @@ fn favorites_save_one_write_at_a_time_under_reacts_key() {
     let models: Vec<&str> = writes[1].2.as_array().unwrap().iter().filter_map(|f| f["modelId"].as_str()).collect();
     assert_eq!(models, ["opus", "sonnet"], "the whole list, both starred");
     ok(&mut s, writes[1].0);
-    assert_eq!(s.composer.selector.favorites.list().len(), 2);
+    assert_eq!(s.session.composer.selector.favorites.list().len(), 2);
 }
 
 #[test]
@@ -88,13 +88,13 @@ fn a_refused_favorite_write_rolls_the_star_back() {
     let mut s = loaded();
     let host = Host::Launcher("p-a".into());
     let mut tx = rune::Tx::default();
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, star("opus"), &mut tx);
     answer_favorites_read(&mut s, None);
     let writes = store_calls(&s, WsRequestType::StoreWrite, from);
     let error = WsError { code: "store_error".into(), message: "disk full".into(), details: None };
     s.apply(Output::Reply { call: writes[0].0, result: Err(error) });
-    assert!(s.composer.selector.favorites.list().is_empty(), "the optimistic star is undone");
+    assert!(s.session.composer.selector.favorites.list().is_empty(), "the optimistic star is undone");
 }
 
 #[test]
@@ -108,24 +108,24 @@ fn a_saved_model_list_whose_read_failed_is_read_again() {
         store_calls(s, WsRequestType::StoreRead, from).into_iter().filter(|(_, k, _)| *k == catalog_key).map(|(c, _, _)| c).collect()
     };
 
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
     let reads = catalog_reads(&s, from);
     assert_eq!(reads.len(), 1, "opening the panel reads the agent's saved list");
     let error = WsError { code: "store_error".into(), message: String::new(), details: None };
     s.apply(Output::Reply { call: reads[0], result: Err(error) });
-    assert!(!s.composer.selector.catalogs.is_read("agent-1"), "a failed read records nothing");
+    assert!(!s.session.composer.selector.catalogs.is_read("agent-1"), "a failed read records nothing");
 
     s.selector_act(&host, SelectorAct::Open(false), &mut tx);
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
     let reads = catalog_reads(&s, from);
     assert_eq!(reads.len(), 1, "the next opening asks again");
     s.apply(Output::Reply { call: reads[0], result: Ok(Some(json!({ "revision": 0 }))) });
-    assert!(s.composer.selector.catalogs.is_read("agent-1"), "an empty read is a result");
+    assert!(s.session.composer.selector.catalogs.is_read("agent-1"), "an empty read is a result");
 
     s.selector_act(&host, SelectorAct::Open(false), &mut tx);
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
     assert!(catalog_reads(&s, from).is_empty(), "a resolved read is not repeated");
 }
@@ -151,14 +151,14 @@ fn with_catalog() -> (crate::State, Host) {
     let mut s = loaded();
     s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
     read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
-    s.composer.selector.acp_catalog = Some(json!({ "agents": [
+    s.session.composer.selector.acp_catalog = Some(json!({ "agents": [
         { "id": "gemini", "name": "Gemini", "status": "ready", "installed": { "command": "gemini", "args": ["--acp"] } }
     ]}));
     (s, Host::Launcher("p-a".into()))
 }
 
 fn agents_writes(s: &crate::State, from: usize) -> Vec<(u64, Value)> {
-    s.sync.sent[from..]
+    s.session.sync.sent[from..]
         .iter()
         .filter_map(|c| match c {
             Command::Call { call, kind: WsRequestType::StoreWrite, payload, .. } if payload["key"] == "shared/lww/acp/agents" => {
@@ -170,7 +170,7 @@ fn agents_writes(s: &crate::State, from: usize) -> Vec<(u64, Value)> {
 }
 
 fn raw_agents(s: &crate::State) -> Vec<Value> {
-    s.composer.agents.iter().map(|a| a.raw.clone()).collect()
+    s.session.composer.agents.iter().map(|a| a.raw.clone()).collect()
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn setup_saves_the_agent_list_over_its_revision_and_rolls_back_when_refused() {
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
     s.selector_act(&host, SelectorAct::OpenSetup(GEMINI.into()), &mut tx);
 
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, SelectorAct::SetupStart, &mut tx);
     let writes = agents_writes(&s, from);
     assert_eq!(writes.len(), 1, "one write of the whole list");
@@ -208,7 +208,7 @@ fn a_saved_agent_starts_and_signs_in_with_a_typed_key_then_starts_again() {
     let mut tx = rune::Tx::default();
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
     s.selector_act(&host, SelectorAct::OpenSetup(GEMINI.into()), &mut tx);
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, SelectorAct::SetupStart, &mut tx);
     let writes = agents_writes(&s, from);
     s.apply(Output::Reply { call: writes[0].0, result: Ok(Some(json!({ "revision": 4 }))) });
@@ -223,7 +223,7 @@ fn a_saved_agent_starts_and_signs_in_with_a_typed_key_then_starts_again() {
     s.flush_chat();
     // Its session asks for a sign-in.
     let key = model::acp::State::prepare_key(GEMINI, "/w/alpha");
-    s.chat.acp.prepare_chat_errors.insert(key, json!({ "category": "auth", "label": "Sign in to Gemini", "detail": "" }));
+    s.session.chat.acp.prepare_chat_errors.insert(key, json!({ "category": "auth", "label": "Sign in to Gemini", "detail": "" }));
     let draft = s.draft(&host).expect("draft");
     let view = s.selector_setup_view(&host, draft).expect("the setup screen");
     assert!(matches!(view.phase, model::selector::SetupPhase::SignIn { .. }), "{:?}", view.phase);
@@ -231,20 +231,20 @@ fn a_saved_agent_starts_and_signs_in_with_a_typed_key_then_starts_again() {
     assert_eq!(sign.methods.iter().map(|m| (m.id.as_str(), m.kind.as_str())).collect::<Vec<_>>(), [("gemini-key", "api-key")]);
 
     s.draft_mut(&host).selector_api_key = rune::TextEdit::new("sk-typed-key");
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, SelectorAct::SignInApiKey { config_id: GEMINI.into(), method_id: "gemini-key".into() }, &mut tx);
     s.flush_chat();
     let auth = store_calls_of(&s, WsRequestType::AuthenticateAgent);
     let (auth_call, payload) = auth.last().cloned().expect("authenticate goes to the host");
     assert_eq!(payload, json!({ "agentId": "agent-g", "methodId": "gemini-key", "apiKey": "sk-typed-key" }));
     assert!(s.draft(&host).is_some_and(|d| d.selector_api_key.text.is_empty()), "the typed key is not kept");
-    assert!(s.sync.sent.len() > from);
+    assert!(s.session.sync.sent.len() > from);
 
-    let before = s.sync.sent.len();
+    let before = s.session.sync.sent.len();
     s.apply(Output::Reply { call: auth_call, result: Ok(Some(json!({}))) });
     s.flush_chat();
-    assert!(s.composer.selector.signing_in.is_empty(), "the method stops spinning");
-    let again = s.sync.sent[before..].iter().any(|c| {
+    assert!(s.session.composer.selector.signing_in.is_empty(), "the method stops spinning");
+    let again = s.session.sync.sent[before..].iter().any(|c| {
         matches!(c, Command::Call { kind: WsRequestType::CreateSession | WsRequestType::SpawnAgent, .. })
     });
     assert!(again, "the agent starts again after the sign-in");
@@ -252,7 +252,7 @@ fn a_saved_agent_starts_and_signs_in_with_a_typed_key_then_starts_again() {
 
 /// The calls of `kind` sent so far, with their ids.
 fn store_calls_of(s: &crate::State, kind: WsRequestType) -> Vec<(u64, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -267,11 +267,11 @@ fn a_star_tapped_before_the_favorites_read_never_shrinks_the_stored_list() {
     let mut s = loaded();
     let host = Host::Launcher("p-a".into());
     let mut tx = rune::Tx::default();
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
     s.selector_act(&host, star("opus"), &mut tx);
     assert!(store_calls(&s, WsRequestType::StoreWrite, from).is_empty(), "no write before the read lands");
-    assert!(s.composer.selector.favorites.contains(&model::selector::favorite_key("agent-1", "opus", None)), "the star shows");
+    assert!(s.session.composer.selector.favorites.contains(&model::selector::favorite_key("agent-1", "opus", None)), "the star shows");
 
     let stored = json!([
         { "configId": "agent-1", "modelId": "sonnet", "addedAt": "2026-11-01T00:00:00.000Z" },
@@ -290,7 +290,7 @@ fn a_failed_favorites_read_writes_nothing_and_is_asked_again() {
     let mut s = loaded();
     let host = Host::Launcher("p-a".into());
     let mut tx = rune::Tx::default();
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, star("opus"), &mut tx);
     let key = s.device_key("termul.favoriteModels.v1");
     let reads = |s: &crate::State| store_calls(s, WsRequestType::StoreRead, from).into_iter().filter(|(_, k, _)| *k == key).count();
@@ -341,7 +341,7 @@ fn the_launchers_model_pick_is_applied_to_its_new_chat() {
     let host = Host::Launcher("p-a".into());
     let mut tx = rune::Tx::default();
     s.selector_act(&host, SelectorAct::PickModel { config_id: None, model_id: "opus".into(), values: None }, &mut tx);
-    assert!(s.composer.selector.launcher_picks.contains_key(&host), "the pick waits for the launch");
+    assert!(s.session.composer.selector.launcher_picks.contains_key(&host), "the pick waits for the launch");
     s.draft_mut(&host).edit.insert("go");
     s.composer_send(&host);
     crate::launch_claim_tests::no_saved_picks(&mut s, "agent-1");
@@ -353,14 +353,14 @@ fn the_launchers_model_pick_is_applied_to_its_new_chat() {
     s.flush_chat();
     let set = store_calls_of(&s, WsRequestType::SetModel);
     assert_eq!(set.last().map(|(_, p)| (p["sessionId"].clone(), p["modelId"].clone())), Some((json!("chat-9"), json!("opus"))));
-    assert!(s.composer.selector.launcher_picks.is_empty(), "the pick is used once");
+    assert!(s.session.composer.selector.launcher_picks.is_empty(), "the pick is used once");
     // The first prompt waits until the pick is applied (`AgentLauncher` awaits it).
     assert!(store_calls_of(&s, WsRequestType::SendPrompt).is_empty(), "the prompt waits for the model");
     let (call, _) = set.last().cloned().expect("set_model sent");
     s.apply(client::ws::Output::Reply { call, result: Ok(Some(json!({}))) });
     s.flush_chat();
     assert_eq!(store_calls_of(&s, WsRequestType::SendPrompt).len(), 1, "then the prompt goes");
-    assert!(s.composer.launch_holds.is_empty());
+    assert!(s.session.composer.launch_holds.is_empty());
 }
 
 /// A launch from alpha's launcher with the agent's saved record: the new session lists sonnet
@@ -371,7 +371,7 @@ fn launch_with_saved(saved: Value, pick: Option<SelectorAct>, options: Value) ->
     s.apply(crate::tests::read_reply(9, Value::Null));
     s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
-    s.chat.saved_picks.insert("agent-1".into(), crate::controls::SavedPicks::Read(saved));
+    s.session.chat.saved_picks.insert("agent-1".into(), crate::controls::SavedPicks::Read(saved));
     s.open_new_chat(None, None, "test");
     let host = Host::Launcher("p-a".into());
     if let Some(act) = pick {
@@ -445,14 +445,14 @@ fn the_launcher_saves_only_model_scoped_options_per_model() {
     s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
     let models = json!({ "currentModelId": "opus", "availableModels": [{ "modelId": "opus", "name": "Opus" }] });
-    s.chat.acp.agent_options_cache.insert("agent-1".into(), json!({ "models": models, "modes": null, "configOptions": permission_and_effort() }));
-    s.chat.saved_picks.insert("agent-1".into(), crate::controls::SavedPicks::Read(json!({})));
+    s.session.chat.acp.agent_options_cache.insert("agent-1".into(), json!({ "models": models, "modes": null, "configOptions": permission_and_effort() }));
+    s.session.chat.saved_picks.insert("agent-1".into(), crate::controls::SavedPicks::Read(json!({})));
     s.open_new_chat(None, None, "test");
     let host = Host::Launcher("p-a".into());
     let mut tx = rune::Tx::default();
     s.selector_act(&host, SelectorAct::SetOption { option_id: "permission".into(), value: "bypassPermissions".into() }, &mut tx);
     s.selector_act(&host, SelectorAct::SetOption { option_id: "effort".into(), value: "high".into() }, &mut tx);
-    let Some(crate::controls::SavedPicks::Read(saved)) = s.chat.saved_picks.get("agent-1") else { panic!("the record was read") };
+    let Some(crate::controls::SavedPicks::Read(saved)) = s.session.chat.saved_picks.get("agent-1") else { panic!("the record was read") };
     assert_eq!(saved["configValues"]["permission"], json!("bypassPermissions"));
     assert_eq!(saved["modelValues"], json!({ "opus": { "effort": "high" } }), "the permission is not saved per model");
 }
@@ -467,8 +467,8 @@ fn the_launcher_shows_the_agents_modes_and_starts_the_chat_in_the_picked_one() {
     let modes = json!({ "currentModeId": "default", "availableModes": [
         { "id": "default", "name": "Default" }, { "id": "bypassPermissions", "name": "Bypass Permissions" }
     ]});
-    s.chat.acp.agent_options_cache.insert("agent-1".into(), json!({ "models": null, "modes": modes, "configOptions": [] }));
-    s.chat.saved_picks.insert("agent-1".into(), crate::controls::SavedPicks::Read(json!({})));
+    s.session.chat.acp.agent_options_cache.insert("agent-1".into(), json!({ "models": null, "modes": modes, "configOptions": [] }));
+    s.session.chat.saved_picks.insert("agent-1".into(), crate::controls::SavedPicks::Read(json!({})));
     s.open_new_chat(None, None, "test");
     let host = Host::Launcher("p-a".into());
     let shown = s.mode_view(&host).expect("the launcher shows the mode chip");
@@ -476,7 +476,7 @@ fn the_launcher_shows_the_agents_modes_and_starts_the_chat_in_the_picked_one() {
 
     s.composer_control(&host, ui::composer::controls::ControlAct::Mode("bypassPermissions".into()));
     assert_eq!(s.mode_view(&host).map(|m| m.current), Some("bypassPermissions".into()), "the chip shows the pick");
-    let saved = match s.chat.saved_picks.get("agent-1") {
+    let saved = match s.session.chat.saved_picks.get("agent-1") {
         Some(crate::controls::SavedPicks::Read(saved)) => saved["modeId"].clone(),
         other => panic!("the saved picks were read: {other:?}"),
     };
@@ -494,7 +494,7 @@ fn the_launcher_shows_the_agents_modes_and_starts_the_chat_in_the_picked_one() {
 #[test]
 fn a_launch_prompt_held_for_picks_that_never_settle_goes_after_the_timeout() {
     let mut s = crate::tests::showing_alpha();
-    s.composer.launch_holds.insert(
+    s.session.composer.launch_holds.insert(
         1,
         crate::launch::LaunchHold {
             session_id: "chat-9".into(),
@@ -505,7 +505,7 @@ fn a_launch_prompt_held_for_picks_that_never_settle_goes_after_the_timeout() {
     );
     assert_eq!(s.launch_holds_tick(10.0), Some(30.0), "it waits");
     assert_eq!(s.launch_holds_tick(31.0), None);
-    assert!(s.composer.launch_holds.is_empty(), "the hold is released");
+    assert!(s.session.composer.launch_holds.is_empty(), "the hold is released");
 }
 
 #[test]
@@ -530,7 +530,7 @@ fn arrows_move_the_search_highlight_and_enter_picks_the_row() {
     s.selector_act(&host, SelectorAct::SearchKey(NavKey::Up), &mut tx);
     assert_eq!(hl(&s), Some(1), "Up wraps to the last row");
     s.selector_act(&host, SelectorAct::SearchKey(NavKey::Enter), &mut tx);
-    assert_eq!(s.composer.picked.as_deref(), Some("cfg-b"), "Enter picks the highlighted agent");
+    assert_eq!(s.session.composer.picked.as_deref(), Some("cfg-b"), "Enter picks the highlighted agent");
     s.selector_act(&host, SelectorAct::SearchKey(NavKey::Escape), &mut tx);
     s.selector_act(&host, SelectorAct::SearchKey(NavKey::Escape), &mut tx);
     assert!(!s.draft(&host).is_some_and(|d| d.agent_open), "Escape closes the panel");
@@ -543,7 +543,7 @@ fn a_typed_api_key_is_never_drawn() {
     let mut tx = rune::Tx::default();
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
     s.selector_act(&host, SelectorAct::OpenSetup(GEMINI.into()), &mut tx);
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, SelectorAct::SetupStart, &mut tx);
     let writes = agents_writes(&s, from);
     s.apply(Output::Reply { call: writes[0].0, result: Ok(Some(json!({ "revision": 4 }))) });
@@ -553,7 +553,7 @@ fn a_typed_api_key_is_never_drawn() {
     s.apply(Output::Reply { call: spawn.0, result: Ok(Some(json!({ "agentId": "agent-g", "capabilities": {}, "authMethods": methods }))) });
     s.flush_chat();
     let key = model::acp::State::prepare_key(GEMINI, "/w/alpha");
-    s.chat.acp.prepare_chat_errors.insert(key, json!({ "category": "auth", "label": "Sign in to Gemini", "detail": "" }));
+    s.session.chat.acp.prepare_chat_errors.insert(key, json!({ "category": "auth", "label": "Sign in to Gemini", "detail": "" }));
     const SECRET: &str = "sk-live-0123456789";
     s.draft_mut(&host).selector_api_key = rune::TextEdit::new(SECRET);
 
@@ -579,7 +579,7 @@ fn picker_signing_in() -> (crate::State, Host, u64) {
     let mut tx = rune::Tx::default();
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
     s.selector_act(&host, SelectorAct::OpenSetup(GEMINI.into()), &mut tx);
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, SelectorAct::SetupStart, &mut tx);
     let writes = agents_writes(&s, from);
     s.apply(Output::Reply { call: writes[0].0, result: Ok(Some(json!({ "revision": 4 }))) });
@@ -605,12 +605,12 @@ fn the_shared_sign_in_dialog_names_the_pickers_agent() {
 #[test]
 fn a_failed_picker_sign_in_stays_on_its_step_and_starts_nothing() {
     let (mut s, host, call) = picker_signing_in();
-    let before = s.sync.sent.len();
+    let before = s.session.sync.sent.len();
     let error = WsError { code: "auth_failed".into(), message: "Invalid API key".into(), details: None };
     s.apply(Output::Reply { call, result: Err(error) });
     s.flush_chat();
-    assert!(s.composer.selector.signing_in.is_empty(), "the method stops spinning");
-    let restarted = s.sync.sent[before..]
+    assert!(s.session.composer.selector.signing_in.is_empty(), "the method stops spinning");
+    let restarted = s.session.sync.sent[before..]
         .iter()
         .any(|c| matches!(c, Command::Call { kind: WsRequestType::CreateSession | WsRequestType::SpawnAgent, .. }));
     assert!(!restarted, "a failed sign-in does not start the agent again");
@@ -627,7 +627,7 @@ fn another_agents_authenticate_does_not_settle_the_pickers() {
     assert_eq!(payload["agentId"], "agent-other");
     s.apply(Output::Reply { call, result: Ok(Some(json!({}))) });
     s.flush_chat();
-    assert_eq!(s.composer.selector.signing_in.values().next().map(|sign| sign.agent_id.as_str()), Some("agent-g"), "still signing in");
+    assert_eq!(s.session.composer.selector.signing_in.values().next().map(|sign| sign.agent_id.as_str()), Some("agent-g"), "still signing in");
 }
 
 /// The launcher's panel for agent 1, opened in alpha, as the projection draws it.
@@ -639,7 +639,7 @@ fn launcher_view(s: &crate::State, host: &Host) -> model::selector::PanelView {
 /// Opens the launcher's panel and answers agent 1's saved-list read with `stored`.
 fn open_with_saved(s: &mut crate::State, host: &Host, stored: Option<Value>) {
     let mut tx = rune::Tx::default();
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(host, SelectorAct::Open(true), &mut tx);
     let key = s.device_key("agents/model-catalog/agent-1");
     let call = store_calls(s, WsRequestType::StoreRead, from)
@@ -769,7 +769,7 @@ fn clearing_a_search_starts_the_model_load_the_search_held_back() {
     let (mut s, host) = with_catalog();
     s.open_new_chat(None, None, "test");
     let mut tx = rune::Tx::default();
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
     s.draft_mut(&host).selector_search = rune::TextEdit::new("zzz");
     s.selector_act(&host, SelectorAct::SearchChanged, &mut tx);
@@ -801,10 +801,10 @@ fn the_launcher_shows_the_warm_sessions_effort_with_no_cached_options() {
     s.install_new_chat("warm-a", "agent-a");
     let effort = json!({ "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "high",
         "options": [{ "value": "low", "name": "Low" }, { "value": "high", "name": "High" }] });
-    let session = s.chat.acp.sessions.get_mut("warm-a").expect("the warm session");
+    let session = s.session.chat.acp.sessions.get_mut("warm-a").expect("the warm session");
     session.rest.insert("configOptions".into(), json!([effort]));
-    s.chat.acp.prepared_sessions.insert(model::acp::State::prepare_key("agent-1", &cwd), "warm-a".into());
-    assert!(s.chat.acp.agent_options_cache.get("agent-1").is_none(), "nothing cached for the agent");
+    s.session.chat.acp.prepared_sessions.insert(model::acp::State::prepare_key("agent-1", &cwd), "warm-a".into());
+    assert!(s.session.chat.acp.agent_options_cache.get("agent-1").is_none(), "nothing cached for the agent");
 
     let ids: Vec<String> = s.selector_ctx(&host).options.iter().filter_map(|o| o["id"].as_str().map(str::to_owned)).collect();
     assert_eq!(ids, ["effort"], "the warm session's own options, not the saved model list");
@@ -819,7 +819,7 @@ fn a_launcher_on_screen_starts_its_saved_agent_without_opening_the_picker() {
     read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1" })));
     let host = Host::Launcher("p-a".into());
-    s.composer.attach.shown.borrow_mut().push(host.clone());
+    s.session.composer.attach.shown.borrow_mut().push(host.clone());
     s.launcher_warm();
     let spawns = store_calls_of(&s, WsRequestType::SpawnAgent);
     assert_eq!(spawns.len(), 1, "the launcher's agent starts silently");
@@ -851,10 +851,10 @@ fn effort_panel_with(extra: &[Value]) -> (rune::Runtime<crate::State>, Host) {
     let models = json!({ "currentModelId": "sonnet", "availableModels": [
         { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
     ]});
-    let session = s.chat.acp.sessions.get_mut("warm-a").expect("the warm session");
+    let session = s.session.chat.acp.sessions.get_mut("warm-a").expect("the warm session");
     session.rest.insert("configOptions".into(), options);
     session.rest.insert("models".into(), models);
-    s.chat.acp.prepared_sessions.insert(model::acp::State::prepare_key("agent-1", &cwd), "warm-a".into());
+    s.session.chat.acp.prepared_sessions.insert(model::acp::State::prepare_key("agent-1", &cwd), "warm-a".into());
     let mut tx = rune::Tx::default();
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
     let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
@@ -961,15 +961,15 @@ fn the_effort_picker_opens_in_a_flyout_beside_the_model_row_not_inline() {
 
     // A pick sets the level and the flyout stays open for the model's other options.
     click(&mut rt, &format!("{row}-flyout-thinking-low"));
-    let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
+    let picks = rt.state.session.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
     assert_eq!(picks["configValues"]["effort"], "low");
     assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")), "the Edit flyout stays open");
     assert_eq!(text_under(&rt, &format!("{row}-edit")), "Low");
 
     // Picking the level already shown sets nothing again and keeps the flyout open.
-    let (saves, queued) = (rt.state.sync.sent.len(), rt.state.chat.saved_picks.clone());
+    let (saves, queued) = (rt.state.session.sync.sent.len(), rt.state.session.chat.saved_picks.clone());
     click(&mut rt, &format!("{row}-flyout-thinking-low"));
-    assert_eq!((rt.state.sync.sent.len(), &rt.state.chat.saved_picks), (saves, &queued), "no second save of the same pick");
+    assert_eq!((rt.state.session.sync.sent.len(), &rt.state.session.chat.saved_picks), (saves, &queued), "no second save of the same pick");
     assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")));
 }
 
@@ -993,7 +993,7 @@ fn a_press_outside_the_effort_flyout_closes_it_and_reaches_what_it_lands_on() {
     assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")));
     click(&mut rt, &format!("{key}-model-opus-btn"));
     assert_eq!(open_flyout(&rt, &host), None);
-    let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
+    let picks = rt.state.session.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
     assert_eq!(picks["modelId"], "opus", "the press picked the model");
 
     // The Edit button itself toggles it closed, as Radix leaves a press on the trigger alone.
@@ -1102,16 +1102,16 @@ fn a_footer_option_opens_beside_its_row_and_closes_on_a_pick() {
     assert_eq!(open_flyout(&rt, &host), None);
     assert!(!crate::tests::present(&rt, &format!("{key}-opt-flyout-style-surface")));
     assert_eq!(focused(&rt), Some(opt.clone()), "focus is back on Style");
-    let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
+    let picks = rt.state.session.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
     assert_eq!(picks["configValues"]["style"], "chatty");
 
     // Picking the value already set closes the flyout and saves nothing again.
     key_in(&mut rt, rune::Key::Right);
     assert_eq!(focused(&rt), Some(format!("{key}-opt-flyout-style-style-chatty")), "on the checked choice");
-    let (saves, queued) = (rt.state.sync.sent.len(), rt.state.chat.saved_picks.clone());
+    let (saves, queued) = (rt.state.session.sync.sent.len(), rt.state.session.chat.saved_picks.clone());
     click(&mut rt, &format!("{key}-opt-flyout-style-style-chatty"));
     assert_eq!(open_flyout(&rt, &host), None);
-    assert_eq!((rt.state.sync.sent.len(), &rt.state.chat.saved_picks), (saves, &queued), "no second save");
+    assert_eq!((rt.state.session.sync.sent.len(), &rt.state.session.chat.saved_picks), (saves, &queued), "no second save");
     assert_eq!(focused(&rt), Some(opt.clone()));
 
     // Right on the row opens it again; a press elsewhere in the panel closes only the flyout
@@ -1152,7 +1152,7 @@ pub(super) fn live_chat_panel_with(extra: &[Value]) -> (rune::Runtime<crate::Sta
         ]},
     });
     s.acp_step(model::acp::Event::SessionCreated(serde_json::from_value(created).expect("created")));
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     let host = Host::Chat("chat-1".into());
     let mut tx = rune::Tx::default();
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
@@ -1162,7 +1162,7 @@ pub(super) fn live_chat_panel_with(extra: &[Value]) -> (rune::Runtime<crate::Sta
 }
 
 fn set_config_calls(s: &crate::State) -> usize {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter(|c| matches!(c, client::ws::Command::Call { kind: WsRequestType::SetConfigOption, .. }))
@@ -1188,7 +1188,7 @@ fn a_live_chats_thinking_pick_shows_at_once_and_reverts_when_the_agent_refuses()
     assert_eq!(set_config_calls(&rt.state), 1, "the shown value is not set again");
 
     // The agent refuses: High comes back.
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(|s, _| {
         let refused = WsError { code: "INVALID_PARAMS".into(), message: "no".into(), details: None };
         s.apply(client::ws::Output::Reply { call, result: Err(refused) });
@@ -1201,14 +1201,14 @@ fn a_live_chats_thinking_pick_shows_at_once_and_reverts_when_the_agent_refuses()
     // A pick the agent takes stays.
     click(&mut rt, &format!("{row}-flyout-thinking-medium"));
     assert_eq!(text_under(&rt, &format!("{row}-edit")), "Medium");
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     rt.update_if(|s, _| {
         s.apply(client::ws::Output::Reply { call, result: Ok(None) });
         true
     });
     settle(&mut rt);
     assert_eq!(text_under(&rt, &format!("{row}-edit")), "Medium");
-    assert!(rt.state.composer.selector.optimistic.is_empty(), "the answer leaves the agent's value");
+    assert!(rt.state.session.composer.selector.optimistic.is_empty(), "the answer leaves the agent's value");
 }
 
 fn refuse(rt: &mut rune::Runtime<crate::State>, call: u64) {
@@ -1227,11 +1227,11 @@ fn a_superseded_picks_refusal_leaves_the_latest_pick_marked() {
     click(&mut rt, &format!("{row}-edit"));
     // Low, Medium, then Low again, before the agent answers any.
     click(&mut rt, &format!("{row}-flyout-thinking-low"));
-    let first_low = rt.state.sync.last_call();
+    let first_low = rt.state.session.sync.last_call();
     click(&mut rt, &format!("{row}-flyout-thinking-medium"));
-    let medium = rt.state.sync.last_call();
+    let medium = rt.state.session.sync.last_call();
     click(&mut rt, &format!("{row}-flyout-thinking-low"));
-    let latest_low = rt.state.sync.last_call();
+    let latest_low = rt.state.session.sync.last_call();
     assert_eq!(set_config_calls(&rt.state), 3, "each pick goes to the agent");
     assert!(first_low < medium && medium < latest_low);
 
@@ -1247,7 +1247,7 @@ fn a_superseded_picks_refusal_leaves_the_latest_pick_marked() {
     // The latest pick's own refusal puts the agent's value back.
     refuse(&mut rt, latest_low);
     assert_eq!(text_under(&rt, &format!("{row}-edit")), "High");
-    assert!(rt.state.composer.selector.optimistic.is_empty());
+    assert!(rt.state.session.composer.selector.optimistic.is_empty());
 }
 
 #[test]
@@ -1257,8 +1257,8 @@ fn a_live_chats_favorite_keeps_the_agents_confirmed_values_while_a_pick_is_on_it
     // The chat runs the saved agent's config.
     let high = sel_favorite("agent-1", "high");
     rt.update_if(|s, _| {
-        s.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
-        s.composer.selector.favorites.reload(vec![high.clone()]);
+        s.session.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
+        s.session.composer.selector.favorites.reload(vec![high.clone()]);
         true
     });
     settle(&mut rt);
@@ -1281,7 +1281,7 @@ fn a_live_chats_favorite_keeps_the_agents_confirmed_values_while_a_pick_is_on_it
     assert_eq!(active(&rt), vec![(high_options.clone(), true)], "the favorite reads the confirmed High");
 
     // The agent refuses: still High, still the favorite.
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     refuse(&mut rt, call);
     assert_eq!(active(&rt), vec![(high_options, true)]);
 }
@@ -1308,7 +1308,7 @@ fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone
 
     // `MobileModelPill` opens `MobileModelSheet`, not the desktop panel.
     crate::tests::tap(&mut rt, &pill);
-    assert_eq!(rt.state.composer.sheet_host.as_ref(), Some(&host), "the launcher's pill opens the model sheet");
+    assert_eq!(rt.state.session.composer.sheet_host.as_ref(), Some(&host), "the launcher's pill opens the model sheet");
     assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "not the desktop panel");
     // The options card leads with Effort; its row pushes the choices, a pick goes back.
     let effort = element(&rt, "model-sheet-option-thinking");
@@ -1321,9 +1321,9 @@ fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone
     assert_eq!(element(&rt, "model-sheet-choice-thinking-low").fill.a, 0.0);
     assert_eq!(high.rect[3], 48.0, "a 48-point row");
     crate::tests::tap(&mut rt, "model-sheet-choice-thinking-low");
-    let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
+    let picks = rt.state.session.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
     assert_eq!(picks["configValues"]["effort"], "low");
-    assert!(rt.state.composer.model_sheet.routes.is_empty(), "the pick goes back to the list");
+    assert!(rt.state.session.composer.model_sheet.routes.is_empty(), "the pick goes back to the list");
     assert!(!crate::tests::present(&rt, &format!("{}-model-sonnet-flyout-sheet", host.key())), "no touch flyout");
 }
 
@@ -1377,7 +1377,7 @@ fn fast_and_context() -> [Value; 2] {
 }
 
 fn launcher_value(rt: &rune::Runtime<crate::State>, host: &Host, option: &str) -> Value {
-    rt.state.composer.selector.launcher_picks.get(host).map(|(_, p)| p["configValues"][option].clone()).unwrap_or(Value::Null)
+    rt.state.session.composer.selector.launcher_picks.get(host).map(|(_, p)| p["configValues"][option].clone()).unwrap_or(Value::Null)
 }
 
 #[test]
@@ -1445,15 +1445,15 @@ fn a_mode_category_choice_already_shown_is_not_set_again() {
             true
         });
     };
-    let sent = rt.state.sync.sent.len();
+    let sent = rt.state.session.sync.sent.len();
     set(&mut rt, "ask");
-    assert_eq!(rt.state.sync.sent.len(), sent, "the advertised value is not set again");
+    assert_eq!(rt.state.session.sync.sent.len(), sent, "the advertised value is not set again");
     assert_eq!(launcher_value(&rt, &host, "mode"), Value::Null);
     set(&mut rt, "code");
     assert_eq!(launcher_value(&rt, &host, "mode"), "code");
-    let sent = rt.state.sync.sent.len();
+    let sent = rt.state.session.sync.sent.len();
     set(&mut rt, "code");
-    assert_eq!(rt.state.sync.sent.len(), sent, "nor is the held pick");
+    assert_eq!(rt.state.session.sync.sent.len(), sent, "nor is the held pick");
 }
 
 #[test]

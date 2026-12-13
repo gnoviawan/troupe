@@ -20,7 +20,7 @@ pub(crate) fn ready() -> State {
 }
 
 pub(crate) fn calls(s: &State, kind: WsRequestType) -> Vec<(u64, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -56,13 +56,13 @@ fn warmed() -> (State, Host) {
     let mut s = ready();
     s.open_new_chat(None, None, "test");
     let host = Host::Launcher("p-a".into());
-    s.composer.attach.shown.borrow_mut().push(host.clone());
+    s.session.composer.attach.shown.borrow_mut().push(host.clone());
     s.launcher_warm();
     s.flush_chat();
     reply(&mut s, WsRequestType::SpawnAgent, json!({ "agentId": "agent-w" }));
     reply(&mut s, WsRequestType::CreateSession, json!({ "sessionId": "warm-1" }));
     let cwd = s.selector_ctx(&host).cwd;
-    assert!(s.chat.acp.prepare_status("cfg-a", &cwd).prepared, "the launcher's agent is warm");
+    assert!(s.session.chat.acp.prepare_status("cfg-a", &cwd).prepared, "the launcher's agent is warm");
     no_saved_picks(&mut s, "cfg-a");
     (s, host)
 }
@@ -73,7 +73,7 @@ fn a_send_from_the_launcher_takes_the_warm_session_instead_of_starting_another_a
     s.draft_mut(&host).edit.insert("go");
     s.composer_send(&host);
     s.flush_chat();
-    assert!(s.composer.launching.is_none(), "no agent starts for the chat");
+    assert!(s.session.composer.launching.is_none(), "no agent starts for the chat");
     let promoted = calls(&s, WsRequestType::PromoteSession);
     assert_eq!(promoted.last().map(|(_, p)| p["sessionId"].clone()), Some(json!("warm-1")), "the warm session becomes the chat");
     let prompt = calls(&s, WsRequestType::SendPrompt).pop().expect("the first prompt goes");
@@ -89,7 +89,7 @@ fn mention_loaded_chat(s: &mut State, host: &Host) {
         "streaming": false, "timestamp": 1.0, "seq": 1,
     }))
     .expect("message");
-    s.chat.acp.messages.insert("chat-2".into(), vec![message]);
+    s.session.chat.acp.messages.insert("chat-2".into(), vec![message]);
     let draft = s.draft_mut(host);
     draft.edit.insert("see @");
     let t = trigger(&draft.edit).expect("mention");
@@ -104,17 +104,17 @@ fn a_warm_launch_clears_the_launch_contexts() {
     s.flush_chat();
     let (_, prompt) = calls(&s, WsRequestType::SendPrompt).pop().expect("the warm session took the send");
     assert!(prompt.to_string().contains("<termul-conversation id="), "the contexts rode the send: {prompt}");
-    assert!(s.composer.launch_chats.is_none(), "no stale contexts outlive the warm launch");
+    assert!(s.session.composer.launch_chats.is_none(), "no stale contexts outlive the warm launch");
 }
 
 #[test]
 fn an_empty_panes_launcher_resumes_a_waiting_mention_send() {
     let s = ready();
-    assert!(s.workspace.tree().agent_launcher_pane_id.is_none(), "no launcher id: the empty pane shows it");
+    assert!(s.session.workspace.tree().agent_launcher_pane_id.is_none(), "no launcher id: the empty pane shows it");
     let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
     let host = Host::Launcher("p-a".into());
     mention_send(&mut rt.state, &host);
-    assert!(rt.state.composer.launching.is_none() && calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "Send waits on the read");
+    assert!(rt.state.session.composer.launching.is_none() && calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "Send waits on the read");
     reply(&mut rt.state, WsRequestType::GetSessionPayloadTail, json!({ "messages": [], "toolCalls": [] }));
     assert!(!calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "the shown launcher's Send resumed and started the agent");
 }
@@ -133,7 +133,7 @@ fn the_quick_view_hides_an_empty_panes_launcher_and_drops_its_waiting_send() {
     reply(&mut rt.state, WsRequestType::GetSessionPayloadTail, json!({ "messages": [], "toolCalls": [] }));
     assert!(calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "the hidden launcher starts nothing");
     assert!(rt.state.draft(&host).is_some_and(|d| !d.edit.text.is_empty()), "its draft is kept");
-    assert!(!rt.state.composer.mention_reads.contains_key(&host), "the dropped Send's read is cleared");
+    assert!(!rt.state.session.composer.mention_reads.contains_key(&host), "the dropped Send's read is cleared");
 }
 
 fn mention_send(s: &mut State, host: &Host) {

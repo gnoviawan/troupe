@@ -146,7 +146,7 @@ fn linked_row(t: &'static Tokens, chat: &LinkedChat, phone: bool) -> El {
 /// `ResolveCommentsDialog`: the unresolved threads, all on at first; only the chosen ones
 /// reach the prompt.
 pub fn resolve_dialog(s: &State, t: &'static Tokens, at: &ItemRef, phone: bool, layer: &mut Vec<El>) {
-    let Some(pick) = s.github.handoff.resolve.as_ref().filter(|p| &p.at == at) else { return };
+    let Some(pick) = s.session.github.handoff.resolve.as_ref().filter(|p| &p.at == at) else { return };
     let c = &t.colors;
     let threads = s.github_unresolved_threads(at);
     let mut list = col().key("github-resolve-threads").w_full().gap(4.0);

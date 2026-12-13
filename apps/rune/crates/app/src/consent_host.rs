@@ -75,7 +75,7 @@ fn session_of(ticket: &Value) -> Option<&str> {
 impl State {
     /// Whether `surface`'s consent card for `request_id` takes answers yet.
     pub(crate) fn consent_armed(&self, surface: Surface, request_id: &str) -> bool {
-        self.strips.arming.armed(&surface.key(request_id), self.now)
+        self.session.strips.arming.armed(&surface.key(request_id), self.now)
     }
 
     /// Notes that the view draws `surface`'s card for `request_id` and says whether it takes
@@ -83,9 +83,9 @@ impl State {
     /// starts its wait.
     pub(crate) fn consent_drawn(&self, surface: Surface, request_id: &str) -> bool {
         let key = surface.key(request_id);
-        self.strips.consent_shown.borrow_mut().insert(key.clone());
-        if !self.strips.arming.tracked(&key)
-            && self.strips.consent_woke.borrow_mut().insert(key.clone())
+        self.session.strips.consent_shown.borrow_mut().insert(key.clone());
+        if !self.session.strips.arming.tracked(&key)
+            && self.session.strips.consent_woke.borrow_mut().insert(key.clone())
             && let Some(wake) = &self.waker
         {
             wake();
@@ -96,15 +96,15 @@ impl State {
     /// The request the strip drew in the view being built, if any.
     fn strip_drawn(&self) -> Option<String> {
         let prefix = Surface::Strip.prefix();
-        self.strips.consent_shown.borrow().iter().find_map(|k| k.strip_prefix(prefix).map(str::to_owned))
+        self.session.strips.consent_shown.borrow().iter().find_map(|k| k.strip_prefix(prefix).map(str::to_owned))
     }
 
     /// Before the view builds: what the strip drew last becomes `strip_last`, and the draw set
     /// starts empty.
     pub(crate) fn consent_view_start(&self) {
         let strip = self.strip_drawn();
-        *self.strips.strip_last.borrow_mut() = strip;
-        self.strips.consent_shown.borrow_mut().clear();
+        *self.session.strips.strip_last.borrow_mut() = strip;
+        self.session.strips.consent_shown.borrow_mut().clear();
     }
 
     /// Notes the consent cards the last view drew. Returns whether the view must draw again (a
@@ -112,17 +112,17 @@ impl State {
     /// and the corner; or the strip came, went or changed ticket, which moves a browser ticket
     /// between the strip and its chat) and when the next card arms.
     pub(crate) fn consent_arm_tick(&mut self, now: f64) -> (bool, Option<f64>) {
-        let shown: Vec<String> = self.strips.consent_shown.borrow().iter().cloned().collect();
-        let (armed, next) = self.strips.arming.track(shown, now);
-        let arming = &self.strips.arming;
-        self.strips.consent_woke.borrow_mut().retain(|key| !arming.tracked(key));
+        let shown: Vec<String> = self.session.strips.consent_shown.borrow().iter().cloned().collect();
+        let (armed, next) = self.session.strips.arming.track(shown, now);
+        let arming = &self.session.strips.arming;
+        self.session.strips.consent_woke.borrow_mut().retain(|key| !arming.tracked(key));
         if armed {
             log::debug!("[consent] a consent card armed");
         }
-        let overlay = self.strips.overlay_drawn.get();
-        let flipped = overlay != std::mem::replace(&mut self.strips.overlay_seen, overlay);
+        let overlay = self.session.strips.overlay_drawn.get();
+        let flipped = overlay != std::mem::replace(&mut self.session.strips.overlay_seen, overlay);
         // The chats drew their browser cards for the strip before the last one.
-        let strip_moved = *self.strips.strip_last.borrow() != self.strip_drawn();
+        let strip_moved = *self.session.strips.strip_last.borrow() != self.strip_drawn();
         (armed || flipped || strip_moved, next)
     }
 
@@ -143,8 +143,8 @@ impl State {
 
     /// The pending Computer Use tickets no visible chat hosts: every one while `overlay`.
     fn unhosted_comu_consents(&self, overlay: bool) -> Vec<&Value> {
-        let drawn = self.chat.drawn.borrow();
-        self.chat.acp.pending_comu_consents.values().filter(|t| overlay || !self.chat_hosts(t, &drawn)).collect()
+        let drawn = self.session.chat.drawn.borrow();
+        self.session.chat.acp.pending_comu_consents.values().filter(|t| overlay || !self.chat_hosts(t, &drawn)).collect()
     }
 
     /// `syncPendingPrompts` for `pendingPermissions` (`pending-permission-sync.ts`).
@@ -189,7 +189,7 @@ impl State {
     /// Drop this chat's consents and approvals the host list leaves out.
     fn drop_unlisted_permissions(&mut self, session_id: &str, listed: &BTreeSet<String>) {
         let keep = |id: &String, owner: Option<&str>| owner != Some(session_id) || listed.contains(id);
-        let acp = &mut self.chat.acp;
+        let acp = &mut self.session.chat.acp;
         let before = acp.pending_comu_consents.len() + acp.pending_browser_consents.len() + acp.pending_permissions.len();
         acp.pending_comu_consents.retain(|id, ticket| keep(id, ticket.get("sessionId").and_then(Value::as_str)));
         acp.pending_browser_consents.retain(|id, ticket| keep(id, ticket.get("sessionId").and_then(Value::as_str)));
@@ -205,14 +205,14 @@ impl State {
 /// `ComuConsentCardHost`: the corner stack of the unhosted Computer Use cards, pushed onto
 /// `layer` above what it holds; `overlay` says an overlay covers the workspace.
 pub(crate) fn corner(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), overlay: bool, layer: &mut Vec<El>) {
-    if *s.strips.strip_last.borrow() != s.strip_drawn()
+    if *s.session.strips.strip_last.borrow() != s.strip_drawn()
         && let Some(wake) = &s.waker
     {
         // The chats drew their browser cards for the last strip: draw them again.
         wake();
     }
-    if s.strips.overlay_drawn.replace(overlay) != overlay
-        && !s.chat.acp.pending_comu_consents.is_empty()
+    if s.session.strips.overlay_drawn.replace(overlay) != overlay
+        && !s.session.chat.acp.pending_comu_consents.is_empty()
         && let Some(wake) = &s.waker
     {
         // The chats drew their Computer Use cards for the last overlay state: draw them again.

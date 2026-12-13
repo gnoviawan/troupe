@@ -223,7 +223,7 @@ enum Tick {
 
 impl State {
     fn schedule_preview_action(&mut self, now: f64) -> Tick {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return Tick::Idle;
         };
         if editor.inspected.as_deref() != Some(TRIGGER) {
@@ -277,7 +277,7 @@ impl State {
         key: String,
         result: Result<Value, HttpError>,
     ) {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             log::info!("[automations] dropped a schedule preview: the editor is closed");
             return;
         };
@@ -307,7 +307,7 @@ impl State {
 
 /// The trigger kind the inspector is showing: `manual`, `every`, `cron` or `at`.
 pub fn open_kind(s: &State) -> &'static str {
-    s.automations
+    s.session.automations
         .editor
         .as_ref()
         .map(|editor| kind_of(&editor.draft.doc.trigger))
