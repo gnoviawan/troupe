@@ -50,8 +50,9 @@ export async function measure(dir) {
   )
 }
 
-// Placeholder while the Rune pin bump's size is measured.
-export const BUDGET = { name: 'app_bg.wasm', raw: 50_000_000, br: 12_000_000 }
+// 10% over the 35,020,651 B raw and 8,987,228 B Brotli measured in #2880 at Rune 413bddc.
+// Raise it in the PR that grows the bundle.
+export const BUDGET = { name: 'app_bg.wasm', raw: 38_500_000, br: 9_900_000 }
 
 export function overBudget(rows, budget = BUDGET) {
   const row = rows.find((r) => r.name === budget.name)

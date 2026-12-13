@@ -24,11 +24,11 @@ rune_root=$(node -e "
 # the module. web-build.sh appends its own flags to RUSTFLAGS.
 # Size first: opt-level z and fat LTO, except the paint crates apps/rune/Cargo.toml keeps at 3.
 # web-build.sh defaults to s and thin LTO and keeps what the caller sets. Its --size preset would
-# also run wasm-opt (see below). --size-report prints the wasm's bytes per section and per crate.
+# also run wasm-opt (see below).
 CARGO_PROFILE_RELEASE_OPT_LEVEL=${CARGO_PROFILE_RELEASE_OPT_LEVEL:-z} \
 CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO:-fat} \
 RUSTFLAGS="-C target-feature=+simd128 ${RUSTFLAGS:-}" \
-  bash "$rune_root/scripts/web-build.sh" troupe-web --out "$out" --no-html --size-report
+  bash "$rune_root/scripts/web-build.sh" troupe-web --out "$out" --no-html
 # No wasm-opt pass: on this module -Oz cut the raw wasm by 11% but grew its Brotli copy by 4%,
 # and the Brotli copy is what a browser downloads.
 cp crates/web/index.html "$out/"
