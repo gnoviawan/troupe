@@ -220,6 +220,16 @@ export function AutomationEditor({
     if (dirty) setConfirmClose(true)
     else onClose()
   }
+  // A reload or tab close would drop the draft without the in-app confirm, so the browser asks first.
+  useEffect(() => {
+    if (!dirty) return
+    const guard = (event: BeforeUnloadEvent): void => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', guard)
+    return () => window.removeEventListener('beforeunload', guard)
+  }, [dirty])
   const leaveNonce = leave?.nonce
   const closeRef = useRef(close)
   closeRef.current = close

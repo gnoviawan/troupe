@@ -136,6 +136,21 @@ describe('AutomationEditor', () => {
     expect(status()).toBe('No unsaved changes')
   })
 
+  it('asks the browser to confirm a reload or tab close while the draft has unsaved edits', () => {
+    open()
+    const unload = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event
+    }
+    expect(unload().defaultPrevented).toBe(false)
+
+    fireEvent.click(handle('check', 'true'))
+    fireEvent.click(handle('shape', 'in'))
+    expect(status()).toBe('Draft · 1 unsaved change')
+    expect(unload().defaultPrevented).toBe(true)
+  })
+
   it('on the phone, taps a port, then any card to connect', () => {
     open(true)
 
