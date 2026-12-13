@@ -217,8 +217,8 @@ fn malformed_and_null_replies_settle_as_misses_without_panicking() {
     let mut state = State::default();
     for (name, body) in [("malformed", json!({ "title": 3 })), ("null", Value::Null)] {
         let url = format!("https://{name}.example.com/");
-        state.chat.previews.borrow_mut().begin(&url);
+        state.session.chat.previews.borrow_mut().begin(&url);
         state.link_preview_fetched(url.clone(), Ok(body));
-        assert_eq!(state.chat.previews.borrow().peek(&url), link_previews::Peek::Miss);
+        assert_eq!(state.session.chat.previews.borrow().peek(&url), link_previews::Peek::Miss);
     }
 }

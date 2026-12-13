@@ -58,9 +58,9 @@ impl State {
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
         self.drawer_end_rename(true);
         self.close_drawer_raw();
-        let shown = self.workspace.project() == Some(project.as_str())
+        let shown = self.session.workspace.project() == Some(project.as_str())
             && self.active_project().map(|p| p.id.as_str()) == Some(project.as_str())
-            && self.workspace.record().is_some();
+            && self.session.workspace.record().is_some();
         if !shown {
             log::info!("[new-chat] reason={reason}: waiting for {project} to show");
             self.new_chat.when_shown = Some(project.clone());
@@ -74,12 +74,12 @@ impl State {
     }
 
     fn show_launcher_in(&mut self, project: &str, pane: Option<String>, reason: &str) {
-        let pane = pane.unwrap_or_else(|| self.workspace.tree().active_pane_id.clone());
-        if model::workspace::find_leaf(self.workspace.root(), &pane).is_none() {
+        let pane = pane.unwrap_or_else(|| self.session.workspace.tree().active_pane_id.clone());
+        if model::workspace::find_leaf(self.session.workspace.root(), &pane).is_none() {
             log::warn!("[new-chat] reason={reason} skipped: pane {pane} is not on screen");
             return;
         }
-        self.workspace.show_launcher(&pane);
+        self.session.workspace.show_launcher(&pane);
         self.new_chat.focus = Some(launcher_field(project));
         self.restore_launch_isolation(project);
         log::info!("[new-chat] reason={reason} opened the launcher in pane {pane} of {project}");
@@ -108,8 +108,8 @@ impl State {
     /// The launcher shortcut (`newTerminal`, Ctrl+T): the launcher in the active pane, or
     /// closed when it already covers that pane.
     pub(crate) fn launcher_shortcut(&mut self) {
-        let pane = self.workspace.tree().active_pane_id.clone();
-        if self.workspace.tree().agent_launcher_pane_id.as_deref() == Some(pane.as_str()) && self.new_chat.quick.is_none() {
+        let pane = self.session.workspace.tree().active_pane_id.clone();
+        if self.session.workspace.tree().agent_launcher_pane_id.as_deref() == Some(pane.as_str()) && self.new_chat.quick.is_none() {
             self.hide_workspace_launcher();
             log::info!("[new-chat] shortcut closed the launcher in pane {pane}");
             return;
@@ -152,7 +152,7 @@ impl State {
             Some(QuickView::Chat(_)) => return false,
             None => {}
         }
-        if self.workspace.launcher_pane().is_none() {
+        if self.session.workspace.launcher_pane().is_none() {
             return false;
         }
         self.hide_workspace_launcher()
@@ -161,28 +161,28 @@ impl State {
     /// Hides the project's launcher overlay. The Sends it left waiting are dropped with it, so
     /// a reply that lands after it opens again starts nothing.
     pub(crate) fn hide_workspace_launcher(&mut self) -> bool {
-        if let Some(project) = self.workspace.project().map(str::to_owned) {
+        if let Some(project) = self.session.workspace.project().map(str::to_owned) {
             self.drop_send_reads(&crate::composer::Host::Launcher(project));
         }
-        self.workspace.hide_launcher()
+        self.session.workspace.hide_launcher()
     }
 
     /// Tab cycling (`nextTerminal` / `prevTerminal`) in the active pane.
     pub(crate) fn cycle_tab(&mut self, step: i8) {
-        if let Reply::TabId(Some(tab)) = model::workspace::query(&self.workspace.store, Query::GetNextTabId(step)) {
-            let pane = self.workspace.tree().active_pane_id.clone();
-            self.workspace.select(&pane, &tab);
+        if let Reply::TabId(Some(tab)) = model::workspace::query(&self.session.workspace.store, Query::GetNextTabId(step)) {
+            let pane = self.session.workspace.tree().active_pane_id.clone();
+            self.session.workspace.select(&pane, &tab);
         }
     }
 
     /// `closeTab`: the active tab, unless the launcher is open.
     pub(crate) fn close_active_tab(&mut self) {
-        if self.workspace.tree().agent_launcher_pane_id.is_some() {
+        if self.session.workspace.tree().agent_launcher_pane_id.is_some() {
             return;
         }
-        if let Reply::Tab(Some(tab)) = model::workspace::query(&self.workspace.store, Query::GetActiveTab) {
+        if let Reply::Tab(Some(tab)) = model::workspace::query(&self.session.workspace.store, Query::GetActiveTab) {
             self.sync_terminal_close_setting();
-            self.workspace.close(tab.id());
+            self.session.workspace.close(tab.id());
             // A terminal's confirm goes on the overlay stack now, not at the next poll.
             self.sync_terminal_close_setting();
         }
@@ -192,8 +192,8 @@ impl State {
     /// caller with no `Tx`.
     pub(crate) fn sync_new_chat(&mut self, tx: &mut Tx) {
         if let Some(project) = self.new_chat.when_shown.clone()
-            && self.workspace.project() == Some(project.as_str())
-            && self.workspace.record().is_some()
+            && self.session.workspace.project() == Some(project.as_str())
+            && self.session.workspace.record().is_some()
         {
             self.new_chat.when_shown = None;
             self.show_launcher_in(&project, None, "deferred");
@@ -220,7 +220,7 @@ impl State {
     /// True when `pane` is a leaf of the tree on screen and that tree is the selected
     /// project's (`committedPaneProject`).
     pub(crate) fn pane_committed(&self, pane: &str) -> bool {
-        self.workspace_settled() && model::workspace::find_leaf(self.workspace.root(), pane).is_some()
+        self.workspace_settled() && model::workspace::find_leaf(self.session.workspace.root(), pane).is_some()
     }
 
     /// `useWorkspaceSettled`: the tree on screen is the selected project's. False while a
@@ -230,7 +230,7 @@ impl State {
         let Some(active) = self.active_project().map(|p| p.id.as_str()).filter(|id| !id.is_empty()) else {
             return true;
         };
-        self.workspace.project() == Some(active) && self.workspace.record().is_some()
+        self.session.workspace.project() == Some(active) && self.session.workspace.record().is_some()
     }
 
     fn shell_choices(&self) -> ui::workspace::Shells {

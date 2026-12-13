@@ -175,9 +175,9 @@ impl State {
         let current = chip::find_account(snapshot, &runs_on)?;
         // Resets are wall-clock times.
         let now_ms = crate::ids::now_ms();
-        let live = self.chat.acp.session_usage.get(session).and_then(|u| u.rate_limit.as_ref());
+        let live = self.session.chat.acp.session_usage.get(session).and_then(|u| u.rate_limit.as_ref());
         let limit = lim::display_limit(provider, live, group.usage.get(&runs_on), now_ms)?;
-        if self.composer.limits.dismissed.contains(&lim::dismiss_key(session, &limit)) {
+        if self.session.composer.limits.dismissed.contains(&lim::dismiss_key(session, &limit)) {
             return None;
         }
         let usage_of = |id: &str| group.usage.get(id).cloned();
@@ -196,7 +196,7 @@ impl State {
 
     /// `atUsageLimit`: a live chat at its limit, whose dock the at-limit notice takes.
     pub(crate) fn at_usage_limit(&self, session: &str) -> bool {
-        let live = self.chat.acp.sessions.get(session).is_some_and(|s| s.status == SessionStatus::Active);
+        let live = self.session.chat.acp.sessions.get(session).is_some_and(|s| s.status == SessionStatus::Active);
         live && self.limit_ctx(session).is_some_and(|c| lim::is_at_limit(c.provider, &c.limit))
     }
 
@@ -204,7 +204,7 @@ impl State {
     /// warning.
     pub(crate) fn limit_dock(&self, t: &theme::Tokens, session: &str, phone: bool, notice: bool) -> Option<LimitDock> {
         let ctx = self.limit_ctx(session)?;
-        let ui = &self.composer.limits;
+        let ui = &self.session.composer.limits;
         let at = lim::is_at_limit(ctx.provider, &ctx.limit);
         let key = format!("limit-{}-{session}", ctx.provider.id());
         let menu_open = ui.menu.as_deref() == Some(session);
@@ -309,15 +309,15 @@ impl State {
         let Some(ctx) = self.limit_ctx(session) else { return };
         let at = lim::is_at_limit(ctx.provider, &ctx.limit);
         match act {
-            LimitAct::Menu(open) => self.composer.limits.menu = open.then(|| session.to_owned()),
+            LimitAct::Menu(open) => self.session.composer.limits.menu = open.then(|| session.to_owned()),
             LimitAct::Dismiss => {
-                self.composer.limits.dismissed.insert(lim::dismiss_key(session, &ctx.limit));
+                self.session.composer.limits.dismissed.insert(lim::dismiss_key(session, &ctx.limit));
             }
             LimitAct::Pick(id) => {
-                self.composer.limits.menu = None;
+                self.session.composer.limits.menu = None;
                 if at && ctx.provider == Provider::Claude {
                     // Claude's at-limit menu picks the Account; the button switches.
-                    self.composer.limits.chosen.insert(session.to_owned(), id);
+                    self.session.composer.limits.chosen.insert(session.to_owned(), id);
                 } else if let Some(choice) = ctx.alternatives.iter().find(|c| c.id == id).cloned() {
                     self.limit_switch(session, &ctx, &choice);
                 }
@@ -341,7 +341,7 @@ impl State {
     /// `switchTo`: the chat's own Account becomes `choice`; at the limit, the chat restarts on
     /// it and continues with the switch notice.
     fn limit_switch(&mut self, session: &str, ctx: &LimitCtx, choice: &Choice) {
-        if self.composer.limits.switching.contains_key(session) {
+        if self.session.composer.limits.switching.contains_key(session) {
             return;
         }
         if ctx.own.as_deref() == Some(choice.id.as_str()) {
@@ -349,14 +349,14 @@ impl State {
         }
         let at = lim::is_at_limit(ctx.provider, &ctx.limit);
         log::info!("[limits] a chat switches its {} account (at limit={at})", ctx.provider.id());
-        self.composer.limits.switching.insert(session.to_owned(), choice.name.clone());
-        if ctx.provider == Provider::Claude && self.composer.limits.resume.contains_key(session) {
+        self.session.composer.limits.switching.insert(session.to_owned(), choice.name.clone());
+        if ctx.provider == Provider::Claude && self.session.composer.limits.resume.contains_key(session) {
             self.cancel_resume(ctx.provider, session);
         } else if at && ctx.provider != Provider::Claude {
             // Codex and Antigravity set the continue aside until the restart shows how it went.
-            let saved = self.composer.limits.resume.remove(session);
-            self.composer.limits.cancelling.remove(session);
-            self.composer.limits.saved.insert(session.to_owned(), (ctx.provider, saved));
+            let saved = self.session.composer.limits.resume.remove(session);
+            self.session.composer.limits.cancelling.remove(session);
+            self.session.composer.limits.saved.insert(session.to_owned(), (ctx.provider, saved));
         }
         let notice = at.then(|| lim::switch_notice(ctx.provider, &ctx.name, &choice.name, lim::window_name(ctx.provider, &ctx.limit)));
         let host = crate::composer::Host::Chat(session.to_owned());
@@ -379,10 +379,10 @@ impl State {
     /// An at-limit switch ended (`ran`: the chat restarted on the new Account). A Codex or
     /// Antigravity continue is then dropped on the host; otherwise the one set aside shows again.
     pub(crate) fn limit_switch_settled(&mut self, session: &str, ran: bool) {
-        let Some((provider, saved)) = self.composer.limits.saved.remove(session) else { return };
+        let Some((provider, saved)) = self.session.composer.limits.saved.remove(session) else { return };
         if !ran {
             if let Some(saved) = saved {
-                self.composer.limits.resume.entry(session.to_owned()).or_insert(saved);
+                self.session.composer.limits.resume.entry(session.to_owned()).or_insert(saved);
             }
             return;
         }
@@ -398,20 +398,20 @@ impl State {
     /// Sends the switch notice a restarted chat continues with; a refusal (now, or by the host)
     /// warns that it was not sent.
     pub(crate) fn limit_notice_send(&mut self, session: &str, notice: String) {
-        self.composer.limits.notice_send = Some(NoticeSend::default());
+        self.session.composer.limits.notice_send = Some(NoticeSend::default());
         self.acp_step(model::acp::Event::SendPrompt(session.to_owned(), notice));
-        let sent = self.composer.limits.notice_send.take().unwrap_or_default();
+        let sent = self.session.composer.limits.notice_send.take().unwrap_or_default();
         if sent.rejected {
             self.limit_notice_failed();
         } else if let Some(turn) = sent.turn {
-            self.composer.limits.notice_turns.insert((session.to_owned(), turn));
+            self.session.composer.limits.notice_turns.insert((session.to_owned(), turn));
         }
     }
 
     /// A prompt settled: a switch notice's failure warns. Returns whether it was one.
     pub(crate) fn limit_notice_settled(&mut self, session: &str, turn: &str, failed: bool, busy: bool) {
         let key = (session.to_owned(), turn.to_owned());
-        if busy || !self.composer.limits.notice_turns.remove(&key) {
+        if busy || !self.session.composer.limits.notice_turns.remove(&key) {
             return;
         }
         if failed {
@@ -432,7 +432,7 @@ impl State {
     /// Asks the host to drop a chat's continue, once while a cancel is out. The schedule stays
     /// shown (with "Cancelling…") until the host confirms, so a refused cancel can be retried.
     fn cancel_resume(&mut self, provider: Provider, session: &str) {
-        let ui = &mut self.composer.limits;
+        let ui = &mut self.session.composer.limits;
         if ui.cancelling.contains_key(session) {
             return;
         }
@@ -448,7 +448,7 @@ impl State {
 
     /// A limit switch ended, however it went.
     pub(crate) fn limit_switch_done(&mut self, session: &str) {
-        self.composer.limits.switching.remove(session);
+        self.session.composer.limits.switching.remove(session);
     }
 
     /// "Continue when it resets" (`at`) or Cancel (`None`). Codex and Antigravity keep the
@@ -458,12 +458,12 @@ impl State {
             self.cancel_resume(provider, session);
             return;
         };
-        let turn = self.chat.acp.sessions.get(session).and_then(|s| s.open_turn_id.clone());
+        let turn = self.session.chat.acp.sessions.get(session).and_then(|s| s.open_turn_id.clone());
         log::info!("[limits] a {} chat continues when its window resets", provider.id());
         // A newer schedule supersedes a cancel still out: its reply settles nothing.
-        self.composer.limits.cancelling.remove(session);
+        self.session.composer.limits.cancelling.remove(session);
         if provider != Provider::Claude {
-            self.composer.limits.resume.insert(session.to_owned(), Resume { at, turn: turn.clone() });
+            self.session.composer.limits.resume.insert(session.to_owned(), Resume { at, turn: turn.clone() });
         }
         self.call(
             set_resume(provider),
@@ -502,8 +502,8 @@ impl State {
                 // The schedule stays shown, with its Cancel to try again; it now counts as the
                 // current turn's, so the replaced-turn check does not resend the cancel.
                 ui.cancelling.remove(&session);
-                let current = self.chat.acp.sessions.get(&session).and_then(|s| s.open_turn_id.clone());
-                if let Some(r) = self.composer.limits.resume.get_mut(&session) {
+                let current = self.session.chat.acp.sessions.get(&session).and_then(|s| s.open_turn_id.clone());
+                if let Some(r) = self.session.composer.limits.resume.get_mut(&session) {
                     r.turn = current;
                 }
                 let title = if provider == Provider::Claude { "Could not change when the chat continues" } else { "Could not cancel the continue" };
@@ -522,7 +522,7 @@ impl State {
     pub(crate) fn limit_action_event(&mut self, provider: Provider, event: &WsEvent) {
         let Some(session) = event.payload.get("sessionId").and_then(Value::as_str).or(event.sid.as_deref()).map(str::to_owned) else { return };
         let Some(action) = LimitAction::from_value(&event.payload) else { return };
-        let ui = &mut self.composer.limits;
+        let ui = &mut self.session.composer.limits;
         match action {
             LimitAction::ResumeScheduled(at) => {
                 let turn = ui.resume.get(&session).and_then(|r| r.turn.clone());
@@ -558,12 +558,12 @@ impl State {
     }
 
     fn limit_follow(&mut self, provider: Provider, session: &str, follow: PendingFollow) {
-        self.composer.limits.follows.remove(session);
+        self.session.composer.limits.follows.remove(session);
         let config = chip::config_for(provider);
-        match self.chat.acp.follow_limit_agent(session, follow.from_agent.as_deref(), &follow.new_agent, config) {
+        match self.session.chat.acp.follow_limit_agent(session, follow.from_agent.as_deref(), &follow.new_agent, config) {
             Follow::Followed => self.limit_followed(session, &follow),
             Follow::Waiting => {
-                self.composer.limits.follows.insert(session.to_owned(), follow);
+                self.session.composer.limits.follows.insert(session.to_owned(), follow);
             }
             Follow::Stale => {}
         }
@@ -573,8 +573,8 @@ impl State {
         log::info!("[limits] a chat follows the host's new {} agent", follow.provider.id());
         if let Some((from, to)) = &follow.switched {
             let keying = Keying { provider: follow.provider, new_agent: follow.new_agent.clone(), list_seq: follow.list_seq };
-            self.composer.limits.keying.insert(session.to_owned(), keying);
-            if self.composer.limits.listed.get(follow.provider.id()).is_some_and(|&got| got >= follow.list_seq) {
+            self.session.composer.limits.keying.insert(session.to_owned(), keying);
+            if self.session.composer.limits.listed.get(follow.provider.id()).is_some_and(|&got| got >= follow.list_seq) {
                 self.limit_keys_listed(follow.provider);
             }
             self.toasts.push(self.now, ToastKind::Success, format!("{from} reached its limit. Continued on {to}."), None);
@@ -586,19 +586,19 @@ impl State {
     /// Project's. Runs before the list's own-account sync, so that sync finds the chat's agent
     /// keyed to it and does not restart it.
     pub(crate) fn limit_listed(&mut self, provider: Provider, seq: u64) {
-        let got = self.composer.limits.listed.entry(provider.id()).or_default();
+        let got = self.session.composer.limits.listed.entry(provider.id()).or_default();
         *got = (*got).max(seq);
         self.limit_keys_listed(provider);
     }
 
     fn limit_keys_listed(&mut self, provider: Provider) {
-        let got = self.composer.limits.listed.get(provider.id()).copied().unwrap_or_default();
+        let got = self.session.composer.limits.listed.get(provider.id()).copied().unwrap_or_default();
         let ready: Vec<(String, Keying)> =
-            self.composer.limits.keying.iter().filter(|(_, k)| k.provider == provider && k.list_seq <= got).map(|(s, k)| (s.clone(), k.clone())).collect();
+            self.session.composer.limits.keying.iter().filter(|(_, k)| k.provider == provider && k.list_seq <= got).map(|(s, k)| (s.clone(), k.clone())).collect();
         for (session, keying) in ready {
-            self.composer.limits.keying.remove(&session);
+            self.session.composer.limits.keying.remove(&session);
             let own = self.account_group(provider).snapshot.as_ref().is_some_and(|snapshot| chip::own_chat_account(snapshot, &session).is_some());
-            if self.chat.acp.key_limit_agent(&session, &keying.new_agent, chip::config_for(provider), own) {
+            if self.session.chat.acp.key_limit_agent(&session, &keying.new_agent, chip::config_for(provider), own) {
                 log::info!("[limits] a followed {} agent took its reuse key (own account={own})", provider.id());
             }
         }
@@ -607,35 +607,35 @@ impl State {
     /// Follows waiting on their agent, and Codex/Antigravity continues a newer turn replaced.
     /// Returns when to look again.
     pub(crate) fn limits_tick(&mut self, now: f64) -> Option<f64> {
-        let waiting: Vec<(String, PendingFollow)> = self.composer.limits.follows.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let waiting: Vec<(String, PendingFollow)> = self.session.composer.limits.follows.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let mut wake: Option<f64> = None;
         for (session, follow) in waiting {
             let config = chip::config_for(follow.provider);
-            match self.chat.acp.follow_limit_agent(&session, follow.from_agent.as_deref(), &follow.new_agent, config) {
+            match self.session.chat.acp.follow_limit_agent(&session, follow.from_agent.as_deref(), &follow.new_agent, config) {
                 Follow::Followed => {
-                    self.composer.limits.follows.remove(&session);
+                    self.session.composer.limits.follows.remove(&session);
                     self.limit_followed(&session, &follow);
                 }
                 Follow::Stale => {
-                    self.composer.limits.follows.remove(&session);
+                    self.session.composer.limits.follows.remove(&session);
                 }
                 Follow::Waiting if now >= follow.deadline => {
                     log::warn!("[limits] the host's new agent did not connect here within {FOLLOW_WAIT_S} s; stopped waiting");
-                    self.composer.limits.follows.remove(&session);
+                    self.session.composer.limits.follows.remove(&session);
                 }
                 Follow::Waiting => wake = Some(wake.map_or(follow.deadline, |w: f64| w.min(follow.deadline))),
             }
         }
         let replaced: Vec<(String, Provider)> = self
-            .composer
+            .session.composer
             .limits
             .resume
             .iter()
             .filter(|(session, r)| {
-                if self.composer.limits.cancelling.contains_key(*session) {
+                if self.session.composer.limits.cancelling.contains_key(*session) {
                     return false;
                 }
-                let current = self.chat.acp.sessions.get(*session).and_then(|s| s.open_turn_id.as_deref());
+                let current = self.session.chat.acp.sessions.get(*session).and_then(|s| s.open_turn_id.as_deref());
                 lim::turn_replaced(r.turn.as_deref(), current)
             })
             .filter_map(|(session, _)| {
@@ -649,7 +649,7 @@ impl State {
         }
         // The open Background panel's elapsed times tick each second while a command runs
         // (running subagents' timers tick in `subagent_tick`).
-        let ticking = self.chat.background_open.as_deref().and_then(|id| self.chat.acp.sessions.get(id)).is_some_and(|session| ui::chat::background::commands(session).iter().any(|c| c.running));
+        let ticking = self.session.chat.background_open.as_deref().and_then(|id| self.session.chat.acp.sessions.get(id)).is_some_and(|session| ui::chat::background::commands(session).iter().any(|c| c.running));
         if ticking {
             let due = (now + 1.0).floor();
             wake = Some(wake.map_or(due, |w: f64| w.min(due)));

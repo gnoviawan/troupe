@@ -55,7 +55,7 @@ fn post(path: &str, body: Value) -> HttpRequest {
 
 impl State {
     fn client_id(&self) -> String {
-        self.host.as_ref().map(|h| h.client_id().to_owned()).unwrap_or_default()
+        self.session.host.as_ref().map(|h| h.client_id().to_owned()).unwrap_or_default()
     }
 
     fn install_send(&mut self, request: HttpRequest, tag: InstallFetch) {
@@ -286,7 +286,7 @@ impl State {
     pub(crate) fn install_saved(&mut self, ok: bool) {
         let digest = self.mcp_ui.install.saving.take();
         let Flow::Committing { filling, .. } = self.mcp_ui.install.flow.clone() else { return };
-        let server = digest.and_then(|d| self.chat.acp.mcp_servers.iter().rev().find(|s| s.get("catalog").and_then(|c| c.get("launchDigest")).and_then(Value::as_str) == Some(d.as_str())).cloned());
+        let server = digest.and_then(|d| self.session.chat.acp.mcp_servers.iter().rev().find(|s| s.get("catalog").and_then(|c| c.get("launchDigest")).and_then(Value::as_str) == Some(d.as_str())).cloned());
         let Some(server) = server.filter(|_| ok) else {
             return self.install_fail(filling.target, "save", Failure::Save);
         };
@@ -301,7 +301,7 @@ impl State {
     pub(crate) fn install_follow(&mut self) {
         let Flow::Probing { target, server } = &self.mcp_ui.install.flow else { return };
         let id = server["id"].as_str().unwrap_or_default();
-        let acp = &self.chat.acp;
+        let acp = &self.session.chat.acp;
         if self.mcp_flag(&acp.mcp_probing, id) {
             return;
         }

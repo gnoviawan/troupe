@@ -172,7 +172,7 @@ impl State {
         let trimmed = path.trim().to_owned();
         self.new_project.empty = None;
         if !trimmed.is_empty()
-            && let Some(host) = &mut self.host
+            && let Some(host) = &mut self.session.host
         {
             host.fetch(format!("/fs/ls?path={}", np::encode(&trimmed)), Fetch::FolderEmpty(trimmed));
         }
@@ -244,11 +244,11 @@ impl State {
                         method: Method::Post,
                         path: (*path).to_owned(),
                         body: Some(body.clone()),
-                        command_id: Some(self.workspace.ids().next_id()),
+                        command_id: Some(self.session.workspace.ids().next_id()),
                     },
                 };
                 self.new_project.runs[at].waiting = Some(call);
-                match &mut self.host {
+                match &mut self.session.host {
                     Some(host) => host.request(request, Fetch::NewProject(id)),
                     None => {
                         log::info!("[new-project] run {id}: held until the server link exists");
@@ -274,7 +274,7 @@ impl State {
             Next::Done { git_repo } => {
                 let run = self.new_project.runs.remove(at);
                 if let Some(project) = &run.project_id {
-                    if self.projects.store.projects.iter().any(|p| &p.id == project) {
+                    if self.session.projects.store.projects.iter().any(|p| &p.id == project) {
                         let updates = ProjectUpdates { client: ClientFields { is_git_repo: Some(git_repo), ..Default::default() }, ..Default::default() };
                         self.projects_step(ProjectEvent::UpdateProject(project.clone(), updates));
                         self.projects_step(ProjectEvent::PersistProjectPrefs);
@@ -390,7 +390,7 @@ impl State {
         ui.picker.loading = true;
         ui.picker.session += 1;
         self.overlays.open(PICKER);
-        if let Some(catalog) = &self.composer.selector.acp_catalog {
+        if let Some(catalog) = &self.session.composer.selector.acp_catalog {
             let start = np::picker::initial_path(np::picker::host_os(catalog), client_windows());
             self.folder_picker_load(&start);
             return;
@@ -398,7 +398,7 @@ impl State {
         self.new_project.picker.awaiting_root = true;
         self.new_project.catalog_deadline = Some(self.now + CATALOG_WAIT);
         self.fetch_acp_catalog();
-        if self.host.is_none() {
+        if self.session.host.is_none() {
             self.folder_picker_catalog_settled();
         }
     }
@@ -408,7 +408,7 @@ impl State {
         if !self.new_project.picker.awaiting_root || !self.overlays.is_open(PICKER) {
             return;
         }
-        let os = self.composer.selector.acp_catalog.as_ref().and_then(np::picker::host_os).map(str::to_owned);
+        let os = self.session.composer.selector.acp_catalog.as_ref().and_then(np::picker::host_os).map(str::to_owned);
         let start = np::picker::initial_path(os.as_deref(), client_windows());
         self.folder_picker_load(&start);
     }
@@ -431,7 +431,7 @@ impl State {
     pub(crate) fn folder_picker_load(&mut self, path: &str) {
         self.new_project.catalog_deadline = None;
         let session = self.new_project.picker.load(path);
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => host.fetch(format!("/fs/browse?path={}", np::encode(path)), Fetch::Browse { session, path: path.to_owned() }),
             None => {
                 self.new_project.picker.listed(session, path, Err("No server connection".into()));
@@ -501,7 +501,7 @@ impl State {
             return;
         }
         let existing = self
-            .projects
+            .session.projects
             .store
             .projects
             .iter()
@@ -551,7 +551,7 @@ impl State {
             self.new_project.group_import_inflight.retain(|_, id| id != project);
             return true;
         }
-        if self.projects.store.projects.iter().any(|p| p.id == project) {
+        if self.session.projects.store.projects.iter().any(|p| p.id == project) {
             self.finish_group_import(project);
         } else if let Some((_, _, _, answered, listed)) = self.new_project.group_imports.get_mut(project) {
             if *listed {
@@ -636,7 +636,7 @@ impl State {
                 self.rail.project_path = edit;
             }
             PickFor::ProjectSettings if self.overlays.is_open(crate::project_settings::PROJECT) => {
-                self.project_ui.path = TextEdit::new(path);
+                self.session.project_ui.path = TextEdit::new(path);
             }
             PickFor::GroupImport(group) => self.import_project_into_group(&group, path),
             _ => log::info!("[new-project] a picked folder found its form closed"),

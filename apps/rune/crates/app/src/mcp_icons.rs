@@ -174,29 +174,29 @@ impl State {
     /// A ready picture for `id`, when the host resolved one.
     pub(crate) fn mcp_icon_image(&self, id: &str) -> Option<Image> {
         let uri = self.mcp_icons.by_id.get(id)?.as_deref()?;
-        let image = self.chat.images.as_ref()?.get(uri)?;
+        let image = self.session.chat.images.as_ref()?.get(uri)?;
         (image.is_ready() && image.error().is_none()).then_some(image)
     }
 
     /// Asks the host for icons when the server list, probe info or theme changes.
     pub(crate) fn mcp_icons_tick(&mut self) {
-        if self.host.is_none() || !self.chat.acp.mcp_servers_loaded {
+        if self.session.host.is_none() || !self.session.chat.acp.mcp_servers_loaded {
             return;
         }
-        let next = fingerprint(&self.chat.acp.mcp_servers, &self.chat.acp.mcp_server_info, self.dark);
+        let next = fingerprint(&self.session.chat.acp.mcp_servers, &self.session.chat.acp.mcp_server_info, self.dark);
         if !self.mcp_icons.due(&next, self.now) {
             return;
         }
         self.mcp_icons.fingerprint = next.clone();
         self.mcp_icons.failed.clear();
-        if self.chat.acp.mcp_servers.is_empty() {
+        if self.session.chat.acp.mcp_servers.is_empty() {
             self.mcp_icons.by_id.clear();
             return;
         }
-        let body = request_body(&self.chat.acp.mcp_servers, &self.chat.acp.mcp_server_info, self.dark);
+        let body = request_body(&self.session.chat.acp.mcp_servers, &self.session.chat.acp.mcp_server_info, self.dark);
         let count = body.get("servers").and_then(Value::as_array).map_or(0, Vec::len);
         log::info!("[mcp_icons] resolving icons for {count} servers");
-        let Some(host) = &mut self.host else { return };
+        let Some(host) = &mut self.session.host else { return };
         host.request(
             HttpRequest {
                 method: Method::Post,

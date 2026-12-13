@@ -769,7 +769,7 @@ impl Default for State {
         };
         // The Rune client draws the server's browser pane on desktop and on the
         // web, so an agent tab opens here the way the desktop store opens it.
-        state.chat.acp.book.desktop = true;
+        state.session.chat.acp.book.desktop = true;
         state
     }
 }
@@ -777,7 +777,7 @@ impl Default for State {
 impl State {
     /// The project the workspace shows.
     pub fn active_project(&self) -> Option<&projects::Project> {
-        let store = &self.projects.store;
+        let store = &self.session.projects.store;
         store
             .projects
             .iter()
@@ -797,22 +797,22 @@ impl State {
         // A newer pick replaces the switch a deferred open waited on (`projectSwitch.request`
         // keeps only the latest `afterCommit`): its terminal or chat never opens later.
         if self
-            .worktrees
+            .session.worktrees
             .switcher
             .terminal_when_shown
             .as_ref()
             .is_some_and(|(project, _)| project != id)
         {
             log::info!("[rail] deferred terminal dropped: another project was picked");
-            self.worktrees.switcher.terminal_when_shown = None;
+            self.session.worktrees.switcher.terminal_when_shown = None;
         }
         if self
-            .chat
+            .session.chat
             .open_when_shown
             .as_ref()
             .is_some_and(|(project, _)| project != id)
         {
-            self.chat.open_when_shown = None;
+            self.session.chat.open_when_shown = None;
         }
         // Leaving the active project spends a notification's pending terminal click.
         if self.active_project().map(|p| p.id.as_str()) != Some(id) {
@@ -897,8 +897,8 @@ pub(crate) fn reload_for_host(
     state.host_switcher.is_local_supervised = is_local_supervised;
     state.host_switcher.device_auth = config.as_ref().and_then(|c| c.device.clone());
     if let Some(config) = &config {
-        state.server = config.base_url.clone();
-        state.device_id = config.device_id.clone();
+        state.session.server = config.base_url.clone();
+        state.session.device_id = config.device_id.clone();
     }
     setup_with_config(state, wake, config);
 }
@@ -920,19 +920,19 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     }
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
-    state.chat.images = Some(chat_images::ChatImages::new(wake.clone()));
-    state.chat.clips = std::rc::Rc::new(chat_clips::ChatClips::new(wake.clone()));
+    state.session.chat.images = Some(chat_images::ChatImages::new(wake.clone()));
+    state.session.chat.clips = std::rc::Rc::new(chat_clips::ChatClips::new(wake.clone()));
     state.agent_icons = ui::agent_icon::AgentIcons::new(wake.clone());
-    state.viewers.images = Some(rune::ImageCache::new(wake.clone()));
+    state.session.viewers.images = Some(rune::ImageCache::new(wake.clone()));
     let editor_images = editor_images::EditorImages::new(wake.clone());
     let lookup = editor_images.clone();
-    state.editors.images = Some(std::rc::Rc::new(move |file: &str, src: &str| {
+    state.session.editors.images = Some(std::rc::Rc::new(move |file: &str, src: &str| {
         lookup.get(file, src)
     }));
     let svg = editor_images.clone();
-    state.editors.svg = Some(std::rc::Rc::new(move |text: &str| svg.raster_svg(text)));
-    state.editor_images = Some(editor_images);
-    state.viewers.waker = Some(wake.clone());
+    state.session.editors.svg = Some(std::rc::Rc::new(move |text: &str| svg.raster_svg(text)));
+    state.session.editor_images = Some(editor_images);
+    state.session.viewers.waker = Some(wake.clone());
     #[cfg(target_arch = "wasm32")]
     composer_attach_web::install_drop(wake.clone());
     if let Some(config) = config {
@@ -943,7 +943,7 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
             return;
         }
         state.remember_launch_config(&config);
-        state.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
+        state.session.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
         let race = state.route_race_config(&config);
         state.connect(Host::connect_with_race(config, wake, race));
     }
@@ -1004,7 +1004,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     if !ui::overlay::text_menu::is_open() {
         changed |= state.chat_rename_blur_tick(focused.as_deref());
         changed |= state.explorer_name_blur(focused.as_deref());
-        changed |= state.editors.frontmatter_blur(focused.as_deref());
+        changed |= state.session.editors.frontmatter_blur(focused.as_deref());
     }
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.selector_flyout_focus_tick(focused.as_deref());
@@ -1035,9 +1035,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     // After `pump`, so a ticket that came in this poll starts its wait now.
     let (consent_armed, next_consent) = state.consent_arm_tick(now);
     changed |= consent_armed;
-    state.editors.now = editor_host::epoch_ms();
-    changed |= state.editors.expire_saved_flash();
-    if let Some(wait) = state.editors.saved_flash_wait() {
+    state.session.editors.now = editor_host::epoch_ms();
+    changed |= state.session.editors.expire_saved_flash();
+    if let Some(wait) = state.session.editors.saved_flash_wait() {
         tx.wake_at(now + wait);
     }
     state.sync_drafts(now);
@@ -1095,7 +1095,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_browsers(tx);
     state.pump_editor_images();
     state.pump_chat_images();
-    changed |= state.chat.clips.playback_tick();
+    changed |= state.session.chat.clips.playback_tick();
     let next_html_preview = state.pump_html_previews(now);
     let next_terminal_layout = state.terminal_layout_tick();
     let (live_changed, next_live) = state.rail_live_tick(now);
@@ -1167,9 +1167,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     // The text field menu holds the keyboard while it is open; the rename it opened over stays.
     if !ui::overlay::text_menu::is_open() {
-        changed |= state.workspace.sync_rename_focus(focused.as_deref());
+        changed |= state.session.workspace.sync_rename_focus(focused.as_deref());
     }
-    state.workspace.reveal_active_tabs(tx);
+    state.session.workspace.reveal_active_tabs(tx);
     state.persist_workspace();
     // Last: the route the app moved to this poll, after the store effects wrote theirs.
     state.chat_route_sync();

@@ -19,7 +19,7 @@ fn glyph(name: &str) -> &'static rune::Icon {
 impl State {
     /// The More sheet's Files row and the drawer's Files view.
     pub(crate) fn open_files(&mut self) {
-        self.explorer.open_phone();
+        self.session.explorer.open_phone();
         self.overlays.open(FILES);
         self.run_explorer_effects();
     }
@@ -46,22 +46,22 @@ pub fn files_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
 
 pub fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
     let Some(path) = s.phone.file.clone() else { return };
-    let Some(entry) = s.explorer.tree.entry(&path).cloned() else { return };
+    let Some(entry) = s.session.explorer.tree.entry(&path).cloned() else { return };
     let (renamed, duplicated, deleted) = (path.clone(), path.clone(), path);
     let rows = vec![
         mobile::sheet_row(t, glyph("Edit"), "Rename", false).key("phone-file-rename").on_press(move |s: &mut State, tx: &mut rune::Tx| {
             s.close(FILE_ACTIONS);
-            s.explorer.step(model::explorer::Event::StartRename(renamed.clone()));
+            s.session.explorer.step(model::explorer::Event::StartRename(renamed.clone()));
             tx.focus(PHONE_NAME_KEY, false);
         }),
         mobile::sheet_row(t, glyph("Copy"), "Duplicate", false).key("phone-file-duplicate").on_press(move |s: &mut State| {
             s.close(FILE_ACTIONS);
-            s.explorer.step(model::explorer::Event::Duplicate(duplicated.clone()));
+            s.session.explorer.step(model::explorer::Event::Duplicate(duplicated.clone()));
             s.run_explorer_effects();
         }),
         mobile::sheet_row(t, glyph("Trash2"), "Delete", true).key("phone-file-delete").on_press(move |s: &mut State| {
             s.close(FILE_ACTIONS);
-            s.explorer.step(model::explorer::Event::RequestDelete(deleted.clone()));
+            s.session.explorer.step(model::explorer::Event::RequestDelete(deleted.clone()));
         }),
     ];
     crate::phone::sheet(FILE_ACTIONS, entry.name, s)

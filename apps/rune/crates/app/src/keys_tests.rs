@@ -45,7 +45,7 @@ fn key(s: &mut State, ev: &KeyEvent) -> bool {
 }
 
 fn shortcut_writes(s: &State) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {

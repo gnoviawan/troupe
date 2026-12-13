@@ -24,12 +24,12 @@ impl State {
     /// meanwhile, so the launcher shows the model the chat will start on. Once per agent, until
     /// a launch takes the picks.
     pub(crate) fn quick_launcher_restore(&mut self, host: &Host, config_id: &str) {
-        let saved = match self.chat.saved_picks.get(config_id) {
+        let saved = match self.session.chat.saved_picks.get(config_id) {
             None => return self.read_saved_picks(config_id.to_owned()),
             Some(SavedPicks::Read(saved)) => saved.clone(),
             Some(_) => return,
         };
-        let ui = &mut self.composer.selector;
+        let ui = &mut self.session.composer.selector;
         if ui.launcher_restored.get(host).map(String::as_str) == Some(config_id) {
             return;
         }
@@ -55,23 +55,23 @@ impl State {
             shown.insert("configValues".into(), Value::Object(values));
         }
         log::info!("[composer] the quick chat launcher shows its agent's saved picks");
-        self.composer.selector.launcher_picks.insert(host.clone(), (config_id.to_owned(), Value::Object(shown)));
+        self.session.composer.selector.launcher_picks.insert(host.clone(), (config_id.to_owned(), Value::Object(shown)));
     }
 
     /// The launcher's picks over the agent's saved record, against the lists the held chat's
     /// session advertises (`applyPendingLauncherOptions`). With nothing to set, the hold goes
     /// and its first prompt with it.
     pub(crate) fn apply_launch_picks(&mut self, request: u64, config_id: &str, pending: Option<Value>) {
-        let Some(session_id) = self.composer.launch_holds.get(&request).map(|h| h.session_id.clone()) else { return };
+        let Some(session_id) = self.session.composer.launch_holds.get(&request).map(|h| h.session_id.clone()) else { return };
         let pending = pending.and_then(|picks| {
             serde_json::from_value(picks).map_err(|e| log::warn!("[launch] unreadable launcher picks: {e}")).ok()
         });
         let picks = {
-            let saved = match self.chat.saved_picks.get(config_id) {
+            let saved = match self.session.chat.saved_picks.get(config_id) {
                 Some(SavedPicks::Read(saved)) => Some(saved),
                 _ => None,
             };
-            let rest = self.chat.acp.sessions.get(&session_id).map(|s| &s.rest);
+            let rest = self.session.chat.acp.sessions.get(&session_id).map(|s| &s.rest);
             let listed = |key: &str| rest.and_then(|r| r.get(key)).filter(|v| !v.is_null());
             let options = listed("configOptions").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
             model::acp::launch_picks(pending, saved, listed("models"), listed("modes"), options)
@@ -89,7 +89,7 @@ impl State {
     /// for it apply them now.
     pub(crate) fn launch_saved_picks_landed(&mut self, config_id: &str) {
         let waiting: Vec<(u64, Option<Value>)> = self
-            .composer
+            .session.composer
             .launch_holds
             .iter_mut()
             .filter_map(|(request, hold)| {
