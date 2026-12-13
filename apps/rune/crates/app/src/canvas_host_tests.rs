@@ -25,7 +25,7 @@ fn state_with_project(id: &str, root: &str) -> State {
         ProjectList { projects: vec![project], default_project_id: Some(id.into()) },
         Some(id.into()),
     ));
-    s.workspace.activate(id, None);
+    s.session.workspace.activate(id, None);
     s
 }
 
@@ -54,19 +54,19 @@ fn slice_end_utf8_respects_multibyte_boundaries() {
 fn open_file_routes_figcraft_documents_to_canvas_tab() {
     let mut s = state_with_project("p1", "/work/alpha");
     s.open_file("/work/alpha/sample.figcraft");
-    let has_canvas_tab = model::workspace::leaves(s.workspace.root())
+    let has_canvas_tab = model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|l| l.tabs.iter())
         .any(|tab| matches!(tab, Tab::Canvas { project_id, doc_path, .. } if project_id == "p1" && doc_path == "/work/alpha/sample.figcraft"));
     assert!(has_canvas_tab, "opening .figcraft creates a Tab::Canvas");
-    assert!(s.editors.docs.docs.is_empty(), "binary .figcraft must not open in text editor");
+    assert!(s.session.editors.docs.docs.is_empty(), "binary .figcraft must not open in text editor");
 }
 
 #[test]
 fn ws_canvas_call_and_lease_lost_drive_session_and_gateway_replies() {
     let mut s = state_with_project("p1", "/work/alpha");
-    s.canvases.open("p1", "/work/alpha/sample.figcraft", true, 0.0);
-    let _ = s.canvases.take_effects();
+    s.session.canvases.open("p1", "/work/alpha/sample.figcraft", true, 0.0);
+    let _ = s.session.canvases.take_effects();
     // Simulate `/canvas/open` success so a mount is held on mountSeq 12.
     s.canvas_fetched(
         CanvasFetch::Post { project_id: "p1".into(), then: Then::Open { generation: 1 } },
@@ -75,7 +75,7 @@ fn ws_canvas_call_and_lease_lost_drive_session_and_gateway_replies() {
             "docKey": "/work/alpha/sample.figcraft", "mountSeq": 12, "evicted": [], "fallbackFonts": []
         })),
     );
-    assert!(s.sync.sent.iter().any(|cmd| matches!(cmd, Command::Call { kind: WsRequestType::CanvasMount, payload, .. } if payload["mountSeq"] == 12)));
+    assert!(s.session.sync.sent.iter().any(|cmd| matches!(cmd, Command::Call { kind: WsRequestType::CanvasMount, payload, .. } if payload["mountSeq"] == 12)));
 
     // A canvas_call for a stale mountSeq is answered CANVAS_CLOSED over /ws.
     s.canvas_ws_frame(WsServerFrame::CanvasCall(WsCanvasCallFrame {
@@ -87,7 +87,7 @@ fn ws_canvas_call_and_lease_lost_drive_session_and_gateway_replies() {
         params: "{}".into(),
         timeout_ms: Some(5_000),
     }));
-    assert!(s.sync.sent.iter().any(|cmd| matches!(
+    assert!(s.session.sync.sent.iter().any(|cmd| matches!(
         cmd,
         Command::Call { kind: WsRequestType::CanvasReply, payload, .. }
         if payload["callId"] == 99 && payload["ok"] == false && payload["error"]["code"] == "CANVAS_CLOSED"
@@ -100,7 +100,7 @@ fn ws_canvas_call_and_lease_lost_drive_session_and_gateway_replies() {
         mount_seq: 12,
         reason: CanvasLeaseLostReason::TakenOver,
     }));
-    assert_eq!(s.canvases.session("p1").unwrap().phase, Phase::Elsewhere);
+    assert_eq!(s.session.canvases.session("p1").unwrap().phase, Phase::Elsewhere);
 
     // Mount refusal also transitions cleanly without panicking.
     s.canvas_ws_reply(CanvasWsPending::Mount { project_id: "p1".into(), mount_seq: 12 }, Ok(Some(json!({"attached": false, "heldElsewhere": true}))));

@@ -9,7 +9,7 @@ use super::tests::{accept_local_probe, state_with_project};
 use crate::State;
 
 fn probe_calls(s: &State) -> Vec<(u64, serde_json::Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -24,7 +24,7 @@ fn probe_calls(s: &State) -> Vec<(u64, serde_json::Value)> {
 }
 
 fn open_calls(s: &State) -> usize {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter(|c| matches!(c, Command::RawCall { kind, .. } if kind == "browser_tab_open"))
@@ -86,7 +86,7 @@ fn retry_toasts_while_the_port_is_closed_and_a_later_probe_opens_the_tab() {
     accept_local_probe(&mut s, false);
     assert!(s.browser.session.tabs[&tab].load_error.is_some());
 
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.browser_retry_offline(&tab);
     assert_eq!(probe_calls(&s).len(), 1);
     accept_local_probe(&mut s, false);
@@ -100,7 +100,7 @@ fn retry_toasts_while_the_port_is_closed_and_a_later_probe_opens_the_tab() {
     assert!(s.browser.session.tabs[&tab].load_error.is_some());
     assert_eq!(open_calls(&s), 0);
 
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.browser.visible_now.borrow_mut().insert(tab.clone());
     s.now = 10.0;
     let mut tx = rune::Tx::default();
@@ -113,7 +113,7 @@ fn retry_toasts_while_the_port_is_closed_and_a_later_probe_opens_the_tab() {
     accept_local_probe(&mut s, true);
     assert!(s.browser.session.tabs[&tab].load_error.is_none());
     assert_eq!(open_calls(&s), 1);
-    let open = s.sync.sent.iter().find_map(|c| match c {
+    let open = s.session.sync.sent.iter().find_map(|c| match c {
         Command::RawCall { kind, payload, .. } if kind == "browser_tab_open" => {
             Some(payload.clone())
         }
@@ -211,7 +211,7 @@ fn a_host_update_for_the_old_page_does_not_replace_the_offline_url() {
     s.open_browser_tab(None, Some("https://example.com".into()));
     let tab = s.browser.focused.clone().expect("tab");
     let open = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .find_map(|c| match c {
@@ -233,7 +233,7 @@ fn a_host_update_for_the_old_page_does_not_replace_the_offline_url() {
             }
         }))),
     });
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.browser_navigate(&tab, "localhost:9");
     accept_local_probe(&mut s, false);
     assert_eq!(s.browser.session.tabs[&tab].url, "http://localhost:9");
@@ -267,13 +267,13 @@ fn a_host_update_for_the_old_page_does_not_replace_the_offline_url() {
         "the address bar keeps the typed port"
     );
 
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.browser.visible_now.borrow_mut().insert(tab.clone());
     s.now = 10.0;
     let mut tx = rune::Tx::default();
     s.pump_browsers(&mut tx);
     accept_local_probe(&mut s, true);
-    let nav = s.sync.sent.iter().find_map(|c| match c {
+    let nav = s.session.sync.sent.iter().find_map(|c| match c {
         Command::RawCall { kind, payload, .. } if kind == "browser_tab_navigate" => {
             Some(payload["url"].as_str().unwrap_or("").to_owned())
         }
@@ -287,7 +287,7 @@ fn offline_on_example(s: &mut State) -> String {
     s.open_browser_tab(None, Some("https://example.com".into()));
     let tab = s.browser.focused.clone().expect("tab");
     let open = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .find_map(|c| match c {
@@ -309,7 +309,7 @@ fn offline_on_example(s: &mut State) -> String {
             }
         }))),
     });
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.browser_navigate(&tab, "localhost:9");
     accept_local_probe(s, false);
     tab
@@ -319,12 +319,12 @@ fn offline_on_example(s: &mut State) -> String {
 fn back_from_the_offline_page_returns_to_the_previous_address() {
     let mut s = state_with_project();
     let tab = offline_on_example(&mut s);
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     s.browser_history(&tab, "back");
     assert_eq!(s.browser.session.tabs[&tab].url, "https://example.com");
     assert!(s.browser.session.tabs[&tab].load_error.is_none());
     let kinds: Vec<_> = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {

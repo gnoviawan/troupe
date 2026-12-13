@@ -48,7 +48,7 @@ fn cmd(shift: bool) -> Mods {
 
 fn pending(rt: &Runtime<State>) -> usize {
     rt.state
-        .automations
+        .session.automations
         .editor
         .as_ref()
         .unwrap()
@@ -85,12 +85,12 @@ fn mod_z_undoes_and_shift_mod_z_or_mod_y_redo() {
 #[test]
 fn delete_and_backspace_remove_the_selection() {
     let mut rt = runtime();
-    rt.state.automations.editor.as_mut().unwrap().flow.selection =
+    rt.state.session.automations.editor.as_mut().unwrap().flow.selection =
         Some(Selection::Card("post".into()));
     press(&mut rt, Key::Delete, Mods::default());
     let graph = |rt: &Runtime<State>| {
         rt.state
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .unwrap()
@@ -100,7 +100,7 @@ fn delete_and_backspace_remove_the_selection() {
             .clone()
     };
     assert!(graph(&rt).node("post").is_none());
-    rt.state.automations.editor.as_mut().unwrap().flow.selection =
+    rt.state.session.automations.editor.as_mut().unwrap().flow.selection =
         Some(Selection::Wire("check:true->shape".into()));
     press(&mut rt, Key::Backspace, Mods::default());
     assert!(
@@ -110,7 +110,7 @@ fn delete_and_backspace_remove_the_selection() {
             .any(|e| e.key() == "check:true->shape")
     );
     // A box of cards goes at once; the trigger never does.
-    rt.state.automations.editor.as_mut().unwrap().flow.selection = Some(Selection::Cards(vec![
+    rt.state.session.automations.editor.as_mut().unwrap().flow.selection = Some(Selection::Cards(vec![
         "trigger".into(),
         "shape".into(),
         "alert".into(),
@@ -132,7 +132,7 @@ fn keys_typed_into_an_inspector_field_stay_the_fields() {
     press(&mut rt, Key::Backspace, Mods::default());
     assert!(
         rt.state
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .unwrap()
@@ -153,7 +153,7 @@ fn escape_closes_the_add_menu() {
     press(&mut rt, Key::Escape, Mods::default());
     assert!(
         rt.state
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .unwrap()
@@ -180,7 +180,7 @@ fn the_toolbar_fits_zooms_and_switches_tools() {
     }
     let zoom = |rt: &Runtime<State>| {
         rt.state
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .unwrap()
@@ -198,12 +198,12 @@ fn the_toolbar_fits_zooms_and_switches_tools() {
     assert!(zoom(&rt) <= 1.0);
     tap(&mut rt, "automation-tool-pan");
     assert_eq!(
-        rt.state.automations.editor.as_ref().unwrap().flow.tool,
+        rt.state.session.automations.editor.as_ref().unwrap().flow.tool,
         Tool::Pan
     );
     tap(&mut rt, "automation-tool-select");
     assert_eq!(
-        rt.state.automations.editor.as_ref().unwrap().flow.tool,
+        rt.state.session.automations.editor.as_ref().unwrap().flow.tool,
         Tool::Select
     );
 }
@@ -226,9 +226,9 @@ fn the_view_only_diagram_has_the_diagram_view_toolbar() {
     }
     // View mode has no editing tools.
     assert!(!present(&rt, "automation-add-step") && !present(&rt, "automation-undo"));
-    let before = rt.state.automations.diagram.camera.zoom.get();
+    let before = rt.state.session.automations.diagram.camera.zoom.get();
     tap(&mut rt, "automation-diagram-zoom-out");
-    let after = rt.state.automations.diagram.camera.zoom.get();
+    let after = rt.state.session.automations.diagram.camera.zoom.get();
     assert!(
         (after - (before / 1.2).max(0.2)).abs() < 1e-4,
         "{before} -> {after}"
