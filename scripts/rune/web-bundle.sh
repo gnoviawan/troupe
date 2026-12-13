@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the troupe-web bundle (app.js, app_bg.wasm, index.html, Inter faces) into <out dir>
-# with the pinned Rune checkout's scripts/web-build.sh. Needs the wasm32 target and a
-# wasm-bindgen CLI at the version in apps/rune/Cargo.lock.
+# with the pinned Rune checkout's scripts/web-build.sh, then prints its size (web-size.mjs).
+# Every workflow that ships the bundle calls this script, so they all build it the same way.
+# Needs the wasm32 target and a wasm-bindgen CLI at the version in apps/rune/Cargo.lock.
 #   scripts/rune/web-bundle.sh <out dir>
 set -euo pipefail
 
@@ -18,3 +19,4 @@ rune_root=$(node -e "
 ")
 bash "$rune_root/scripts/web-build.sh" troupe-web --out "$out" --no-html
 cp crates/web/index.html "$out/"
+node "$here/web-size.mjs" "$out"

@@ -290,20 +290,11 @@ jobs:
           version=$(node -e "const t = require('node:fs').readFileSync('Cargo.lock', 'utf8'); console.log(t.match(/name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"/)[1])")
           cargo install wasm-bindgen-cli --version "$version" --locked
 
-      # Rune's build script lives in the git checkout Cargo made of the pinned
-      # rev; `cargo metadata` reports it.
+      # The same build as rune.yml's wasm job and the Rune web archive.
       - name: Build the Troupe web bundle (apps/rune/target/web-troupe)
-        working-directory: apps/rune
         run: |
-          rune_root=$(node -e "
-            const m = JSON.parse(require('node:child_process').execSync('cargo metadata --format-version 1 --filter-platform wasm32-unknown-unknown', { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }));
-            const p = m.packages.find((p) => p.name === 'rune');
-            const path = require('node:path');
-            console.log(path.dirname(path.dirname(path.dirname(p.manifest_path))));
-          ")
-          bash "$rune_root/scripts/web-build.sh" troupe-web --out target/web-troupe --no-html
-          cp crates/web/index.html target/web-troupe/
-          test -s target/web-troupe/index.html && test -s target/web-troupe/app_bg.wasm
+          bash scripts/rune/web-bundle.sh apps/rune/target/web-troupe
+          test -s apps/rune/target/web-troupe/index.html && test -s apps/rune/target/web-troupe/app_bg.wasm
 
       # Not named nightly-*: publish downloads that pattern as release inputs.
       - name: Upload the Rune web bundle
