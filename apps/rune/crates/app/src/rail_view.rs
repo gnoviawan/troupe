@@ -3,6 +3,7 @@
 //! actions. Rows open their context menus on a secondary press; the overlays themselves live in
 //! `rail_menus`, `rail_forms`, `theme_picker` and `keys`.
 
+use client::link::Status;
 use model::chats::Chat;
 use model::projects::{Event as ProjectEvent, Group, GroupUpdates, Project};
 use model::rail_peek::Target;
@@ -42,7 +43,6 @@ pub fn body(
     lights: f32,
     layer: &mut Vec<El>,
 ) -> El {
-    let ix = &RailIndex::new(s);
     let active = s.active_project();
     let has_project = active.is_some();
     let can_canvas = active.is_some_and(|p| p.path.is_some());
@@ -85,6 +85,96 @@ pub fn body(
             .on_press(|s: &mut State| s.open_automations()),
         );
 
+    // The overlays the rail opens go on the layer every build; only the lists below are cached.
+    crate::worktree_switcher::layer(s, t, collapsed, layer);
+    crate::rail_peek_view::layer(s, t, layer);
+    let add = (!collapsed).then(|| {
+        let add = shell::rail_button(
+            t,
+            &i::PLUS,
+            "Add project or folder group",
+            20.0,
+            12.0,
+            s.overlays.is_open(crate::rail::ADD_MENU),
+        )
+        .key("rail-add-project");
+        rail_menus::add_menu(s, t, layer, add)
+    });
+    // A commit that changes nothing the lists read (typing, a streamed reply, a toast) reuses
+    // them whole; `rail_stamp::inputs` names everything they read.
+    let cached = rune::region_with(LISTS, crate::rail_stamp::inputs(s, t, collapsed, still), move || lists(s, t, collapsed, still, add));
+    let mut body = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(nav)
+        .child(cached);
+    if !collapsed {
+        body = body.children(crate::ssh_view::rail_section(s, t));
+    }
+    let footer_items = [
+        shell::rail_button(t, &i::SLIDERS, "Settings", 28.0, 14.0, false)
+            .key("rail-settings")
+            .on_press(|s: &mut State| s.open_settings(None)),
+        shell::rail_button(t, &i::BUG, "Report a bug", 28.0, 14.0, false)
+            .key("rail-report-bug")
+            .on_press(|s: &mut State| s.open_bug_report()),
+        shell::rail_button(
+            t,
+            &i::PALETTE,
+            "Color themes",
+            28.0,
+            14.0,
+            s.overlays.is_open(theme_picker::KEY),
+        )
+        .key("rail-color-themes")
+        .on_press(|s: &mut State| s.open_theme_picker()),
+        shell::rail_button(
+            t,
+            &i::KEYBOARD,
+            "Open keyboard shortcuts menu",
+            28.0,
+            14.0,
+            s.overlays.is_open(keys::MENU),
+        )
+        .key("rail-shortcuts")
+        .on_press(|s: &mut State| s.overlays.open(keys::MENU)),
+    ];
+    let footer = if collapsed {
+        // `flex-col-reverse` (`RailFooter`): Settings sits in the bottom corner, the shortcuts
+        // menu on top.
+        col()
+            .w_full()
+            .items_center()
+            .gap(6.0)
+            .pb(10.0)
+            .children(footer_items.into_iter().rev())
+    } else {
+        row()
+            .w_full()
+            .px(14.0)
+            .gap(6.0)
+            .pb(10.0)
+            .children(footer_items)
+    };
+    col()
+        .w_full()
+        .h_full()
+        .child(shell::rail_header(t, collapsed, toggle, lights))
+        .child(body.scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        }).on_layout_tx(crate::rail_project_drag::watch_rail))
+        .child(footer)
+}
+
+/// The region key of the rail's cached lists.
+const LISTS: &str = "rail-lists";
+
+/// The rail's lists under the navigation: the Groups, Projects and Quick chats sections with
+/// their headers, or the collapsed rail's project icons. `add` is the Projects header's `+`
+/// with its menu, which the caller builds (the menu goes on the layer).
+fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Option<El>) -> El {
+    let ix = &RailIndex::new(s);
     let mut projects = col()
         .w_full()
         .px(if collapsed { 0.0 } else { 8.0 })
@@ -145,13 +235,7 @@ pub fn body(
         projects = projects.child(crate::rail_archive::projects_tail(s, t));
     }
 
-    let mut body = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(nav);
-    crate::worktree_switcher::layer(s, t, collapsed, layer);
-    crate::rail_peek_view::layer(s, t, layer);
+    let mut body = col().w_full();
     if collapsed {
         // The Projects header becomes `RailSectionDivider`, whose 12 px top pad stands in for
         // 12 of the 22 px over the expanded header, so the project rows keep their y.
@@ -162,16 +246,6 @@ pub fn body(
             .child(projects);
     } else {
         body = body.child(el().h(22.0));
-        let add = shell::rail_button(
-            t,
-            &i::PLUS,
-            "Add project or folder group",
-            20.0,
-            12.0,
-            s.overlays.is_open(crate::rail::ADD_MENU),
-        )
-        .key("rail-add-project");
-        let add = rail_menus::add_menu(s, t, layer, add);
         let quick = col()
             .w_full()
             .px(8.0)
@@ -197,7 +271,7 @@ pub fn body(
                 .child(el().h(14.0));
         }
         body = body
-            .child(shell::section_header(t, "Projects", Some(add)))
+            .child(shell::section_header(t, "Projects", add))
             .child(el().h(2.0))
             .child(projects)
             .child(el().h(12.0))
@@ -210,62 +284,9 @@ pub fn body(
                         .on_press(|s: &mut State| s.open_new_quick_chat("quick-chats-header")),
                 ),
             ))
-            .child(quick)
-            .children(crate::ssh_view::rail_section(s, t));
+            .child(quick);
     }
-    let footer_items = [
-        shell::rail_button(t, &i::SLIDERS, "Settings", 28.0, 14.0, false)
-            .key("rail-settings")
-            .on_press(|s: &mut State| s.open_settings(None)),
-        shell::rail_button(t, &i::BUG, "Report a bug", 28.0, 14.0, false)
-            .key("rail-report-bug")
-            .on_press(|s: &mut State| s.open_bug_report()),
-        shell::rail_button(
-            t,
-            &i::PALETTE,
-            "Color themes",
-            28.0,
-            14.0,
-            s.overlays.is_open(theme_picker::KEY),
-        )
-        .key("rail-color-themes")
-        .on_press(|s: &mut State| s.open_theme_picker()),
-        shell::rail_button(
-            t,
-            &i::KEYBOARD,
-            "Open keyboard shortcuts menu",
-            28.0,
-            14.0,
-            s.overlays.is_open(keys::MENU),
-        )
-        .key("rail-shortcuts")
-        .on_press(|s: &mut State| s.overlays.open(keys::MENU)),
-    ];
-    let footer = if collapsed {
-        // `flex-col-reverse` (`RailFooter`): Settings sits in the bottom corner, the shortcuts
-        // menu on top.
-        col()
-            .w_full()
-            .items_center()
-            .gap(6.0)
-            .pb(10.0)
-            .children(footer_items.into_iter().rev())
-    } else {
-        row()
-            .w_full()
-            .px(14.0)
-            .gap(6.0)
-            .pb(10.0)
-            .children(footer_items)
-    };
-    col()
-        .w_full()
-        .h_full()
-        .child(shell::rail_header(t, collapsed, toggle, lights))
-        .child(body.scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        }).on_layout_tx(crate::rail_project_drag::watch_rail))
-        .child(footer)
+    body
 }
 
 /// `layoutRailProjects`: groups in group order with their open projects, then the open
@@ -291,6 +312,23 @@ pub fn layout<'a>(
         .filter(|p| !groups.iter().any(|g| g.project_ids.contains(&p.id)))
         .collect();
     (laid, ungrouped)
+}
+
+/// The projects the lists draw a row (and a logo) for: every open project on the collapsed
+/// rail; expanded, those outside a folded group, and the archived ones while the Archived
+/// section is open.
+pub(crate) fn drawn_projects(s: &State, collapsed: bool) -> Vec<&Project> {
+    let store = &s.projects.store;
+    let (groups, mut drawn) = layout(&store.projects, &store.groups);
+    for (group, members) in groups {
+        if collapsed || group.is_collapsed != Some(true) {
+            drawn.extend(members);
+        }
+    }
+    if !collapsed && s.rail.show_archived && s.status == Status::Live && store.is_loaded {
+        drawn.extend(store.projects.iter().filter(|p| p.is_archived == Some(true)));
+    }
+    drawn
 }
 
 fn renaming<'a>(s: &'a State, target: &Paint) -> Option<&'a Rename> {
