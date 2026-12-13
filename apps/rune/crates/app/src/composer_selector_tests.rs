@@ -562,7 +562,7 @@ fn a_typed_api_key_is_never_drawn() {
     rt.frame(0.05);
     let elements = rt.elements();
     assert!(
-        elements.iter().any(|e| e.label.as_deref() == Some("API key")),
+        elements.iter().any(|e| e.key.as_deref().is_some_and(|k| k.ends_with("-apikey-gemini-key"))),
         "the sign-in screen shows its API key field"
     );
     for e in &elements {

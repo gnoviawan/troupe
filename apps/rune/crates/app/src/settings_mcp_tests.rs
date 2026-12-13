@@ -373,9 +373,8 @@ fn credential_rows_show_their_values_masked() {
     );
     edit(&mut rt, |s| s.open_mcp_edit("lin"));
     let shown = |label: &str| rt.elements().into_iter().find(|e| e.label.as_deref() == Some(label)).and_then(|e| e.text).unwrap_or_default();
-    assert!(rt.elements().iter().any(|e| e.label.as_deref() == Some("Header 1 value")), "the token row is on screen");
-    let token = shown("Header 1 value");
-    assert!(!token.contains("s3cr3t"), "the token is masked: {token:?}");
+    let token = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("headers-0-value")).expect("the token row is on screen");
+    assert!(!token.text.as_deref().unwrap_or_default().contains("s3cr3t"), "the token is masked: {:?}", token.text);
     assert_eq!(shown("Header 2 value"), "core-team", "a plain header shows as it is");
 }
 
