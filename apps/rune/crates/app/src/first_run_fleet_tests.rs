@@ -43,7 +43,7 @@ fn a_signed_in_token_screen_lists_the_fleet_and_opens_a_computer_in_place_of_the
         ConnectControlAsk::MintHostGrant { seq, host_id: "host-remote-3".into(), generation },
         Ok(json!({ "grant": "connect_grant_jwt" })),
     );
-    assert_eq!(s.remote_host.as_ref().map(|h| h.id.as_str()), Some("host-remote-3"));
+    assert_eq!(s.session.remote_host.as_ref().map(|h| h.id.as_str()), Some("host-remote-3"));
     assert_eq!(s.first_run.auth, AuthGate::Ok, "the opened computer replaces the token screen");
     draw(&mut rt, 1.0);
     assert!(!present(&rt, "token-gate"));

@@ -78,7 +78,7 @@ impl State {
     /// "Check again" (`recheck` and `signIn.reload`).
     pub(crate) fn onboarding_check_agents(&mut self) {
         self.refresh_acp_catalog();
-        self.first_run.agents_step.checking = self.composer.selector.acp_catalog_asked;
+        self.first_run.agents_step.checking = self.session.composer.selector.acp_catalog_asked;
         for p in Provider::ALL {
             let unread = self.account_group(p).snapshot.is_none();
             self.account_group_mut(p).loading = unread;
@@ -175,7 +175,7 @@ impl State {
         if self.first_run.agents_step.saving.contains(&config.id) {
             return Saved::Pending;
         }
-        if self.composer.agents.iter().any(|a| a.id == config.id) {
+        if self.session.composer.agents.iter().any(|a| a.id == config.id) {
             return Saved::Already;
         }
         let next = crate::settings_agents::upsert_for_dialog(&self.raw_agents(), config.to_save_value());
@@ -302,7 +302,7 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool
         .border(1.0, if chosen { c.foreground.alpha(0.12) } else { c.border })
         .child(row().w_full().min_h(56.0).flex_wrap().px(12.0).py(10.0).gap(12.0).items_center().child(lead).child(end));
     if s.first_run.agents_step.guides.contains(&entry.id) && status == rules::Status::ManualInstall {
-        let command = rules::manual_command(entry, s.composer.selector.acp_catalog.as_ref());
+        let command = rules::manual_command(entry, s.session.composer.selector.acp_catalog.as_ref());
         card = card.child(
             text(rules::manual_guide(entry, command.as_deref()))
                 .key("guide")
@@ -329,7 +329,7 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
     let ui = &s.first_run.agents_step;
     let entries = s.onboarding_entries();
-    let saved: Vec<String> = s.composer.agents.iter().map(|a| a.id.clone()).collect();
+    let saved: Vec<String> = s.session.composer.agents.iter().map(|a| a.id.clone()).collect();
     let (featured, rest) = rules::featured(&entries, &saved);
     let ready: Vec<&SupportedEntry> = entries.iter().filter(|e| s.onboarding_status(e) == rules::Status::Ready).collect();
     let chosen = rules::chosen(&ready, s.first_run.agent.as_deref());
