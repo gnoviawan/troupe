@@ -97,7 +97,8 @@ export interface HostRemoteWritesControl {
   error: string | null
   /** Set when this client cannot change the setting; the switch is disabled with it. */
   unavailableReason: string | null
-  setAllowWrites: (allow: boolean) => Promise<void>
+  /** Resolves `true` once the host has the new value, `false` when it failed (see `error`). */
+  setAllowWrites: (allow: boolean) => Promise<boolean>
 }
 
 /**
@@ -123,6 +124,57 @@ async function postHostRemoteWrites(
   return result.data ?? {}
 }
 
+/** Named when a failed change also failed to bring the previous listener back. */
+export const DESKTOP_WRITES_RESTORE_FAILED =
+  "The change didn't start ({error}), and the previous settings couldn't start again ({restore}). Remote access is off."
+
+/**
+ * Desktop: apply "Let my devices make changes" to running remote access by
+ * restarting it with the same bind (Same Wi-Fi stays on) and the saved web
+ * address. When the new start fails, the previous level is started again; a
+ * failed restore is named and remote access is reported off. While remote
+ * access is stopped, only the level the next start asks for changes.
+ */
+export function applyDesktopRemoteWrites(allow: boolean): Promise<void> {
+  return withDesktopRemoteLock(async () => {
+    const store = useRemoteStatusStore.getState()
+    store.setAllowWritesChoice(allow)
+    const current = store.status
+    if (!current?.running) return
+    const bindMode = current.bindMode ?? undefined
+    const stopped = await remoteServerApi.stop()
+    if (!stopped.success) throw new Error(stopped.error)
+    store.setStatus(stopped.data)
+    const started = await remoteServerApi.start({ bindMode, allowWrites: allow })
+    if (started.success) {
+      store.setStatus(started.data)
+      return
+    }
+    void logFrontendError({
+      level: 'warn',
+      source: 'HostRemoteWrites',
+      message: 'new write level failed to start; restoring the previous listener'
+    })
+    store.setAllowWritesChoice(current.allowWrites)
+    const restored = await remoteServerApi.start({ bindMode, allowWrites: current.allowWrites })
+    if (restored.success) {
+      store.setStatus(restored.data)
+      throw new Error(started.error)
+    }
+    void logFrontendError({
+      level: 'warn',
+      source: 'HostRemoteWrites',
+      message: 'restoring the previous remote access listener failed; remote access is off'
+    })
+    throw new Error(
+      DESKTOP_WRITES_RESTORE_FAILED.replace('{error}', started.error).replace(
+        '{restore}',
+        restored.error
+      )
+    )
+  })
+}
+
 /**
  * Change "Allow full control" in one step. Web asks the host to change it live
  * (`POST /server/remote-writes`). Desktop restarts running remote access at
@@ -135,14 +187,14 @@ export function useSetHostRemoteWrites(): HostRemoteWritesControl {
   const [credential] = useState(() => (isTauriContext() ? undefined : hostLocalCredential()))
   const unavailableReason = isTauriContext() || credential ? null : HOST_REMOTE_WRITES_HOST_ONLY
   const setAllowWrites = useCallback(
-    async (allow: boolean): Promise<void> => {
+    async (allow: boolean): Promise<boolean> => {
       if (!isTauriContext() && !credential) {
         void logFrontendError({
           level: 'info',
           source: 'HostRemoteWrites',
           message: 'Allow full control not changed: this browser has no host-local credential'
         })
-        return
+        return false
       }
       setSaving(true)
       setError(null)
@@ -153,19 +205,7 @@ export function useSetHostRemoteWrites(): HostRemoteWritesControl {
       })
       try {
         if (isTauriContext()) {
-          await withDesktopRemoteLock(async () => {
-            const store = useRemoteStatusStore.getState()
-            store.setAllowWritesChoice(allow)
-            if (!store.status?.running) return
-            const stopped = await remoteServerApi.stop()
-            if (!stopped.success) throw new Error(stopped.error)
-            const started = await remoteServerApi.start({ allowWrites: allow })
-            if (!started.success) {
-              store.setStatus(stopped.data)
-              throw new Error(started.error)
-            }
-            store.setStatus(started.data)
-          })
+          await applyDesktopRemoteWrites(allow)
         } else {
           const data = await postHostRemoteWrites(allow, credential ?? '')
           window.dispatchEvent(
@@ -174,6 +214,7 @@ export function useSetHostRemoteWrites(): HostRemoteWritesControl {
             })
           )
         }
+        return true
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         setError(message)
@@ -182,6 +223,7 @@ export function useSetHostRemoteWrites(): HostRemoteWritesControl {
           source: 'HostRemoteWrites',
           message: 'changing Allow full control failed'
         })
+        return false
       } finally {
         setSaving(false)
       }

@@ -4229,8 +4229,13 @@ describe('Device trust parity (desktop, web, shared-live, standalone server)', (
       join(LIB_DIR, '..', 'components', 'RemoteAccessPopover.tsx'),
       'utf-8'
     )
-    expect(remotePopover).toContain('<ServerQrPanel')
+    // #2840 R2: the popover is the compact status popover. Pairing codes are
+    // made only by Add a device; the setup flow's QR is the Connect host link.
+    expect(remotePopover).not.toContain('<ServerQrPanel')
     expect(remotePopover).not.toContain('QRCodeSVG')
+    const steps = readFileSync(join(remoteAccess, 'setup-steps.tsx'), 'utf-8')
+    expect(steps).toContain('<QRCodeSVG value={props.hostLink}')
+    expect(steps).not.toContain('<ServerQrPanel')
     const sheet = readFileSync(join(remoteAccess, 'AddDeviceSheet.tsx'), 'utf-8')
     expect(sheet).toContain('<ServerQrPanel')
     expect(readFileSync(join(remoteAccess, 'DevicesGroup.tsx'), 'utf-8')).toContain('useDeviceList')

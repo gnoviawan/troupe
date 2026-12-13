@@ -5,8 +5,12 @@ import {
   type HostReachability,
   HostSwitcherRow
 } from '@/components/HostSwitcherRow'
-import { ChevronDown, Monitor, Plus, Server } from '@/components/icons'
+import { ChevronDown, Monitor, Plus, Server, Settings } from '@/components/icons'
 import { OfflineHostChats } from '@/components/OfflineHostChats'
+import {
+  REMOTE_ACCESS_COPY,
+  REMOTE_ACCESS_PAGE_ID
+} from '@/components/settings/remote-access/remote-access-copy'
 import { ToolStrip } from '@/components/shell/tool-strip/ToolStrip'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -32,6 +36,7 @@ import {
 } from '@/lib/saved-hosts'
 import { openerApi } from '@/lib/tauri-opener-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import type { FleetHostRecord } from '@/lib/troupe-connect/client'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { cn } from '@/lib/utils'
 import {
@@ -90,6 +95,56 @@ function currentOriginLabel(): string {
   }
 }
 
+/** How often an open picker re-reads the Troupe Connect fleet. */
+export const PICKER_FLEET_REFRESH_MS = 30_000
+
+/** Online and connecting computers sort before offline ones (spec section 6). */
+function reachabilityRank(status: HostReachability): number {
+  return status === 'online' || status === 'reconnecting' ? 0 : 1
+}
+
+/** Picker order: online A–Z, then offline A–Z. The local row stays first. */
+export function sortPickerHosts(hosts: readonly DisplayHost[]): DisplayHost[] {
+  return [...hosts].sort(
+    (a, b) =>
+      reachabilityRank(a.status) - reachabilityRank(b.status) ||
+      a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' })
+  )
+}
+
+/**
+ * Drop saved copies of this computer (#2840 spec section 6, D11): delete them
+ * from the saved hosts so they stop routing this PC to itself, and return the
+ * rest.
+ */
+export async function dropSavedSelf(
+  hosts: readonly SavedHost[],
+  thisHostId: string | null,
+  store: Pick<SavedHostsStore, 'removeHost'>
+): Promise<SavedHost[]> {
+  if (!thisHostId) return [...hosts]
+  for (const host of hosts) {
+    if (host.id !== thisHostId) continue
+    try {
+      await store.removeHost(host.id)
+      void logFrontendError({
+        level: 'info',
+        source: 'HostSwitcher',
+        message: `[host-switcher] dropped saved host ${host.id}: it is this computer`
+      })
+    } catch (error) {
+      void logFrontendError({
+        level: 'warn',
+        source: 'HostSwitcher',
+        message: `[host-switcher] could not drop saved host ${host.id}: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      })
+    }
+  }
+  return hosts.filter((host) => host.id !== thisHostId)
+}
+
 /**
  * Host switcher popover mounted in both renderer roots.
  * Lists saved hosts (with "This computer" first on desktop), marks the active
@@ -117,8 +172,12 @@ export function HostSwitcher({
 }: HostSwitcherProps): React.JSX.Element {
   const desktop = injectedIsDesktop ?? isTauriContext()
   const activeId = injectedActiveHostId ?? getActiveHostId()
-  const connectThisHostId = useTroupeConnectStore((state) => state.hostStatus?.hostId ?? null)
+  const connectThisHostId = useTroupeConnectStore((state) => state.hostStatus?.hostId || null)
   const thisHostId = injectedThisHostId !== undefined ? injectedThisHostId : connectThisHostId
+  // The one name (spec section 5.1) and the lock for this computer.
+  const thisName = useTroupeConnectStore((state) => state.hostStatus?.displayName?.trim() || null)
+  const thisE2eeOnly = useTroupeConnectStore((state) => Boolean(state.hostStatus?.e2eeOnly))
+  const fleetHosts = useTroupeConnectStore((state) => state.fleetHosts)
   const controlChannel = useShownConnectionStore((state) => state.controlChannel)
   const store = injectedHostsStore ?? savedHostsStore()
   const cache = injectedChatCache ?? offlineChatCache
@@ -154,7 +213,7 @@ export function HostSwitcher({
   const refreshHosts = useCallback(async () => {
     try {
       const list = await store.listHosts(now)
-      setHosts(list)
+      setHosts(desktop ? await dropSavedSelf(list, thisHostId, store) : list)
     } catch (error) {
       void logFrontendError({
         level: 'warn',
@@ -164,13 +223,14 @@ export function HostSwitcher({
         }`
       })
     }
-  }, [store, now])
+  }, [store, now, desktop, thisHostId])
 
   useEffect(() => {
     if (!open && activeId === LOCAL_HOST_ID) return
     let cancelled = false
     void store
       .listHosts(now)
+      .then((list) => (desktop ? dropSavedSelf(list, thisHostId, store) : list))
       .then((list) => {
         if (!cancelled) setHosts(list)
       })
@@ -187,7 +247,7 @@ export function HostSwitcher({
     return () => {
       cancelled = true
     }
-  }, [open, activeId, store, now])
+  }, [open, activeId, store, now, desktop, thisHostId])
 
   useEffect(() => {
     if (!open) {
@@ -200,60 +260,94 @@ export function HostSwitcher({
     }
   }, [open])
 
+  // Fleet status goes stale after boot: re-read it when the picker opens and
+  // every 30 s while it stays open, so a stopped computer turns Offline.
+  useEffect(() => {
+    if (!open) return
+    const refresh = (): void => {
+      const connect = useTroupeConnectStore.getState()
+      if (connect.session) void connect.refresh()
+    }
+    refresh()
+    const id = window.setInterval(refresh, PICKER_FLEET_REFRESH_MS)
+    return () => window.clearInterval(id)
+  }, [open])
+
+  const fleetById = useMemo(() => {
+    const map = new Map<string, FleetHostRecord>()
+    for (const record of fleetHosts) map.set(record.hostId, record)
+    return map
+  }, [fleetHosts])
+
   const resolveStatus = useCallback(
     (hostId: string, isLocal: boolean): HostReachability => {
       if (hostStatuses && hostId in hostStatuses) return hostStatuses[hostId]
       if (isLocal && desktop) return 'online'
       if (hostId === activeId) return channelToReachability(controlChannel)
+      // Troupe Connect knows whether the account's computers are online.
+      const fleet = fleetById.get(hostId)
+      if (fleet) return fleet.online ? 'online' : 'offline'
       return 'unknown'
     },
-    [hostStatuses, desktop, activeId, controlChannel]
+    [hostStatuses, desktop, activeId, controlChannel, fleetById]
   )
 
   const { visibleHosts, archivedHosts } = useMemo(() => {
+    const local: DisplayHost[] = []
     const visible: DisplayHost[] = []
     const archived: DisplayHost[] = []
 
     if (desktop) {
-      visible.push({
+      // This computer, once, under its one name with a "This computer" tag.
+      local.push({
         id: LOCAL_HOST_ID,
-        displayName: LOCAL_HOST_LABEL,
+        displayName: thisName ?? LOCAL_HOST_LABEL,
         isLocal: true,
         archived: false,
         lastSeenAt: null,
-        status: resolveStatus(LOCAL_HOST_ID, true)
+        status: resolveStatus(LOCAL_HOST_ID, true),
+        tag: thisName ? 'this-computer' : null,
+        e2eeOnly: thisE2eeOnly
+      })
+    } else if (activeId === LOCAL_HOST_ID) {
+      // Web: the host serving this page carries the "This window" tag.
+      local.push({
+        id: LOCAL_HOST_ID,
+        displayName: thisName ?? currentOriginLabel(),
+        isLocal: true,
+        archived: false,
+        lastSeenAt: null,
+        status: resolveStatus(LOCAL_HOST_ID, false),
+        tag: 'this-window',
+        e2eeOnly: thisE2eeOnly
       })
     }
 
     for (const host of hosts) {
-      // Desktop lists this PC once, as "This computer": a saved copy of its own
-      // Connect record would route it to itself through the relay (#2840).
-      if (desktop && thisHostId && host.id === thisHostId) continue
+      // This PC is listed once: a saved copy of its own Connect record would
+      // route it to itself through the relay (#2840). On web the same id is
+      // the host serving the page, already listed as "This window".
+      if (thisHostId && host.id === thisHostId && local.length > 0) continue
+      const fleet = fleetById.get(host.id)
+      const savedSeen = savedHostLastSeenAt(host)
       const item: DisplayHost = {
         id: host.id,
         displayName: host.displayName,
         isLocal: false,
         archived: host.archived,
-        lastSeenAt: savedHostLastSeenAt(host),
-        status: resolveStatus(host.id, false)
+        lastSeenAt:
+          fleet && fleet.lastSeenAtMs > 0
+            ? Math.max(savedSeen ?? 0, fleet.lastSeenAtMs)
+            : savedSeen,
+        status: resolveStatus(host.id, false),
+        e2eeOnly: fleet?.e2eeOnly ?? false
       }
       if (host.archived) archived.push(item)
       else visible.push(item)
     }
 
-    if (!desktop && visible.length === 0 && activeId === LOCAL_HOST_ID) {
-      visible.push({
-        id: LOCAL_HOST_ID,
-        displayName: currentOriginLabel(),
-        isLocal: true,
-        archived: false,
-        lastSeenAt: null,
-        status: resolveStatus(LOCAL_HOST_ID, false)
-      })
-    }
-
-    return { visibleHosts: visible, archivedHosts: archived }
-  }, [desktop, hosts, activeId, resolveStatus, thisHostId])
+    return { visibleHosts: [...local, ...sortPickerHosts(visible)], archivedHosts: archived }
+  }, [desktop, hosts, activeId, resolveStatus, thisHostId, thisName, thisE2eeOnly, fleetById])
 
   const allDisplayHosts = useMemo(
     () => [...visibleHosts, ...archivedHosts],
@@ -569,7 +663,9 @@ export function HostSwitcher({
         >
           <div className="space-y-2">
             <div className="flex items-center justify-between px-1.5 pt-0.5">
-              <h4 className="text-xs font-medium text-muted-foreground">Hosts</h4>
+              <h4 className="text-xs font-medium text-muted-foreground">
+                {REMOTE_ACCESS_COPY['picker.title']}
+              </h4>
               <span className="truncate text-xs text-muted-foreground">{activeHostLabel}</span>
             </div>
 
@@ -632,7 +728,7 @@ export function HostSwitcher({
               <button
                 type="button"
                 onClick={handleAddHostClick}
-                className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06] focus-visible:outline-none"
+                className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06] focus-visible:outline-none pointer-coarse:h-11"
               >
                 <Plus size={14} aria-hidden className="text-muted-foreground" />
                 Add host
@@ -678,6 +774,18 @@ export function HostSwitcher({
                   </div>
                 </form>
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false)
+                  useSettingsModalStore.getState().openApp(REMOTE_ACCESS_PAGE_ID)
+                }}
+                className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06] focus-visible:outline-none pointer-coarse:h-11"
+              >
+                <Settings size={14} aria-hidden className="text-muted-foreground" />
+                {REMOTE_ACCESS_COPY['popover.settings']}
+              </button>
             </div>
           </div>
         </PopoverContent>

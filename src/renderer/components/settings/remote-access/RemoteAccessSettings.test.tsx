@@ -11,6 +11,7 @@ import {
   restartDesktopRemote
 } from './RemoteAccessSettings'
 import { statusCardState } from './StatusCard'
+import { requestRemoteAccessPageIntent, useRemoteAccessSetupStore } from './setup-store'
 
 const {
   tauriRef,
@@ -243,8 +244,30 @@ describe('Remote access page', () => {
     const card = document.getElementById('remote-access-status')!
     expect(within(card).getByText('Remote access is off')).toBeInTheDocument()
     fireEvent.click(within(card).getByRole('button', { name: 'Set up remote access' }))
+    // The guided flow opens (#2840 spec 3.1); it signs in and links from there.
+    expect(useRemoteAccessSetupStore.getState()).toMatchObject({
+      open: true,
+      source: 'status-card'
+    })
     expect(actions.signInDevOrToken).not.toHaveBeenCalled()
+    expect(actions.signInViaSystemBrowser).not.toHaveBeenCalled()
     expect(screen.queryByText('Your computers')).toBeNull()
+  })
+
+  it('opens Add a device when the popover asked for it, once (#2859 review)', () => {
+    requestRemoteAccessPageIntent({ kind: 'add-device' })
+    render(<RemoteAccessSettings />)
+    expect(screen.getByRole('dialog', { name: 'Add a device' })).toBeInTheDocument()
+    expect(useRemoteAccessSetupStore.getState().pageIntent).toBeNull()
+  })
+
+  it('focuses Your computers when the popover asked for it', () => {
+    signedInLinked()
+    requestRemoteAccessPageIntent({ kind: 'focus', anchor: 'remote-access-computers' })
+    render(<RemoteAccessSettings />)
+    const computers = document.getElementById('remote-access-computers')!
+    expect(computers.className).toContain('ring-foreground/[0.12]')
+    expect(useRemoteAccessSetupStore.getState().pageIntent).toBeNull()
   })
 
   it('signed out: Reachable and End-to-end encrypted only are disabled, with Sign in', () => {

@@ -29,6 +29,10 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
+import {
+  SETUP_FRAGMENT_KEY,
+  SETUP_FRAGMENT_VALUE
+} from '@/components/settings/remote-access/setup-store'
 import { Spinner } from '@/components/ui/spinner'
 
 export interface RestartingScreenProps {
@@ -38,6 +42,8 @@ export interface RestartingScreenProps {
   port: number
   /** Present when the restart bind is non-loopback and the server issued a token. */
   webAuthToken?: string
+  /** Land with `#setup=remote-access` so "Set up remote access" opens (first run). */
+  openRemoteAccessSetup?: boolean
 }
 
 /** First poll delay — the server re-execs ~400ms after replying to apply. */
@@ -81,17 +87,31 @@ export function restartHealthUrl(host: string, port: number): string {
  * rides the `#token=` fragment convention (stripped into localStorage on
  * load — never in the query string, so it can't leak via logs or Referer).
  */
-export function restartLandingUrl(host: string, port: number, webAuthToken?: string): string {
+export function restartLandingUrl(
+  host: string,
+  port: number,
+  webAuthToken?: string,
+  openRemoteAccessSetup = false
+): string {
   const origin = restartTargetOrigin(host, port)
-  return webAuthToken ? `${origin}/#token=${encodeURIComponent(webAuthToken)}` : `${origin}/`
+  const parts: string[] = []
+  if (webAuthToken) parts.push(`token=${encodeURIComponent(webAuthToken)}`)
+  // First run's "Set up": the new origin opens "Set up remote access" (#2840).
+  if (openRemoteAccessSetup) parts.push(`${SETUP_FRAGMENT_KEY}=${SETUP_FRAGMENT_VALUE}`)
+  return parts.length > 0 ? `${origin}/#${parts.join('&')}` : `${origin}/`
 }
 
-export function RestartingScreen({ host, port, webAuthToken }: RestartingScreenProps) {
+export function RestartingScreen({
+  host,
+  port,
+  webAuthToken,
+  openRemoteAccessSetup = false
+}: RestartingScreenProps) {
   const [slow, setSlow] = useState(false)
   const healthUrl = useMemo(() => restartHealthUrl(host, port), [host, port])
   const landingUrl = useMemo(
-    () => restartLandingUrl(host, port, webAuthToken),
-    [host, port, webAuthToken]
+    () => restartLandingUrl(host, port, webAuthToken, openRemoteAccessSetup),
+    [host, port, webAuthToken, openRemoteAccessSetup]
   )
   const targetOrigin = useMemo(() => restartTargetOrigin(host, port), [host, port])
 

@@ -172,9 +172,10 @@ export function ShellToolStrip({
         {/* Host switcher is available in both renderer roots; desktop keeps
             "This computer" first above saved remote hosts. */}
         <HostSwitcher />
-        {/* The shared-live host is desktop only; a web client shows the
-            standalone server QR popover (when applicable) and its connection
-            health in that slot. */}
+        {/* The shared-live host is desktop only: its Remote access popover
+            shows the status line and starts "Set up remote access" while it
+            is off (#2840). A web client shows the standalone server QR popover
+            (when applicable) and its connection health in that slot. */}
         {desktop ? (
           <RemoteAccessPopover />
         ) : (

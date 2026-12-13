@@ -16,10 +16,14 @@
  *   runs `validate` then `applyServerConfig`. The Server page is web-only —
  *   a desktop app has no `termul-server` to reconfigure.
  *
- * Mirroring the CLI `onboard` wizard: `allowRemoteWrites` is only asked when
+ * Mirroring the CLI `onboard` wizard: `allowRemoteWrites` applies only when
  * the bind is `0.0.0.0` (a documented no-op on loopback — switching back
  * resets it to false), and the update-check interval is only asked when an
- * update channel is picked. The collapsed "Advanced options" section holds
+ * update channel is picked. First run no longer asks for it with a switch
+ * (#2840 D15): its last card, "Open Troupe from your phone", decides it.
+ * **Set up** keeps devices able to make changes (each new device is still
+ * approved once) and opens "Set up remote access" after the restart;
+ * **Not now** leaves devices view only. The collapsed "Advanced options" section holds
  * `sessionsDir` / `projectsFile` / `updateIntervalSecs`.
  *
  * A successful apply replies `{host, port, webAuthToken?}` and the server
@@ -35,7 +39,8 @@ import type {
   SetupFieldErrors
 } from '@shared/types/server-setup.types'
 import { type FormEvent, useEffect, useState } from 'react'
-import { AlertTriangle, ChevronDown } from '@/components/icons'
+import { AlertTriangle, ChevronDown, Smartphone } from '@/components/icons'
+import { REMOTE_ACCESS_COPY } from '@/components/settings/remote-access/remote-access-copy'
 import { SettingsDisclosure } from '@/components/settings/SettingsDisclosure'
 import { SettingsCard } from '@/components/settings/SettingsGroup'
 import { SettingsRow, settingsDescriptionId } from '@/components/settings/SettingsRow'
@@ -155,6 +160,9 @@ export function ServerSetupWizard({
   const [configError, setConfigError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [applied, setApplied] = useState<SetupApplyResponse | null>(null)
+  // First run: the answers passed the dry run and the last card is showing.
+  const [phoneCard, setPhoneCard] = useState(false)
+  const [openRemoteSetup, setOpenRemoteSetup] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
 
   // Setup mode does not mount the app's boot effects, so prime the capability
@@ -262,6 +270,45 @@ export function ServerSetupWizard({
     update('updateChannel', value === 'none' ? null : (value as ServerUpdateChannel))
   }
 
+  /** The answers as submitted: the administrator policy wins over the form. */
+  const submittable = (base: ServerSetupAnswers): ServerSetupAnswers => ({
+    ...base,
+    ...(remoteAccessOff ? { host: '127.0.0.1' as const } : {}),
+    ...(remoteWritesLocked ? { allowRemoteWrites: false } : {})
+  })
+
+  const applyAnswers = async (submittedAnswers: ServerSetupAnswers): Promise<boolean> => {
+    const result =
+      mode === 'setup'
+        ? await webSetupApi.apply(submittedAnswers)
+        : await webSetupApi.applyServerConfig(submittedAnswers)
+    if (!result.success) {
+      void logFrontendError({
+        level: 'warn',
+        source: LOG_SOURCE,
+        message: `${mode} apply failed (code ${result.code})`
+      })
+      setFormError(result.error || 'The server rejected these settings. Try again.')
+      return false
+    }
+    // The server can still refuse at apply time (e.g. a field turned
+    // invalid between the dry-run and the submit) — it answers the same
+    // `{ok:false, fieldErrors}` verdict, surfaced inline per field.
+    if (result.data.ok === false) {
+      setFieldErrors(result.data.fieldErrors ?? {})
+      return false
+    }
+    // Boundary log (AGENTS.md): host/port + whether a token was issued —
+    // never the token itself.
+    void logFrontendError({
+      level: 'info',
+      source: LOG_SOURCE,
+      message: `server setup applied; restarting on ${result.data.host}:${result.data.port} (web auth token ${result.data.webAuthToken ? 'issued' : 'not issued'})`
+    })
+    setApplied(result.data)
+    return true
+  }
+
   const handleSubmit = async (event: FormEvent): Promise<void> => {
     event.preventDefault()
     if (!answers || submitting) return
@@ -272,11 +319,10 @@ export function ServerSetupWizard({
     }
     setSubmitting(true)
     try {
-      const submittedAnswers = {
-        ...answers,
-        ...(remoteAccessOff ? { host: '127.0.0.1' as const } : {}),
-        ...(remoteWritesLocked ? { allowRemoteWrites: false } : {})
-      }
+      // First run decides writes on its last card; until then devices view only.
+      const submittedAnswers = submittable(
+        mode === 'setup' ? { ...answers, allowRemoteWrites: false } : answers
+      )
       // The server's dry run reuses the CLI validators — its per-field
       // errors land inline under each control.
       const check = await webSetupApi.validate(submittedAnswers)
@@ -288,34 +334,38 @@ export function ServerSetupWizard({
         setFieldErrors(check.data.fieldErrors ?? {})
         return
       }
-      const result =
-        mode === 'setup'
-          ? await webSetupApi.apply(submittedAnswers)
-          : await webSetupApi.applyServerConfig(submittedAnswers)
-      if (!result.success) {
-        void logFrontendError({
-          level: 'warn',
-          source: LOG_SOURCE,
-          message: `${mode} apply failed (code ${result.code})`
-        })
-        setFormError(result.error || 'The server rejected these settings. Try again.')
+      // First run ends on "Open Troupe from your phone" unless the
+      // administrator turned remote access off.
+      if (mode === 'setup' && !remoteAccessOff) {
+        setPhoneCard(true)
         return
       }
-      // The server can still refuse at apply time (e.g. a field turned
-      // invalid between the dry-run and the submit) — it answers the same
-      // `{ok:false, fieldErrors}` verdict, surfaced inline per field.
-      if (result.data.ok === false) {
-        setFieldErrors(result.data.fieldErrors ?? {})
-        return
-      }
-      // Boundary log (AGENTS.md): host/port + whether a token was issued —
-      // never the token itself.
-      void logFrontendError({
-        level: 'info',
-        source: LOG_SOURCE,
-        message: `server setup applied; restarting on ${result.data.host}:${result.data.port} (web auth token ${result.data.webAuthToken ? 'issued' : 'not issued'})`
+      await applyAnswers(submittedAnswers)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  /** The last first-run card: Set up (open the flow after restart) or Not now. */
+  const finishFirstRun = async (setUp: boolean): Promise<void> => {
+    if (!answers || submitting) return
+    setSubmitting(true)
+    setFormError(null)
+    void logFrontendError({
+      level: 'info',
+      source: LOG_SOURCE,
+      message: `first run: Open Troupe from your phone -> ${setUp ? 'Set up' : 'Not now'}`
+    })
+    try {
+      // Set up: devices may make changes once approved (the flow's default,
+      // changeable in its step 2). CLI parity: never on a loopback bind.
+      const submittedAnswers = submittable({
+        ...answers,
+        allowRemoteWrites: setUp && answers.host === '0.0.0.0'
       })
-      setApplied(result.data)
+      setOpenRemoteSetup(setUp)
+      const ok = await applyAnswers(submittedAnswers)
+      if (!ok) setPhoneCard(false)
     } finally {
       setSubmitting(false)
     }
@@ -327,6 +377,7 @@ export function ServerSetupWizard({
         host={applied.host}
         port={applied.port}
         webAuthToken={applied.webAuthToken}
+        openRemoteAccessSetup={openRemoteSetup}
       />
     )
   }
@@ -410,41 +461,6 @@ export function ServerSetupWizard({
           </p>
           <FieldError id={fieldErrorId('server-setup-port')} message={fieldErrors.port} />
         </div>
-
-        {answers.host === '0.0.0.0' ? (
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <Label id="server-setup-remote-writes-label" htmlFor="server-setup-remote-writes">
-                Let other devices make changes
-              </Label>
-              <p id="server-setup-remote-writes-hint" className="text-xs text-muted-foreground">
-                When off, other devices can watch terminals and browse files but can't type or edit.
-              </p>
-              {remotePolicyText ? (
-                <p id="server-setup-remote-writes-policy" className="text-xs text-muted-foreground">
-                  {remotePolicyText}
-                </p>
-              ) : null}
-              <FieldError
-                id={fieldErrorId('server-setup-remote-writes')}
-                message={fieldErrors.allowRemoteWrites}
-              />
-            </div>
-            <Switch
-              id="server-setup-remote-writes"
-              aria-labelledby="server-setup-remote-writes-label"
-              checked={remoteWritesLocked ? false : answers.allowRemoteWrites}
-              onCheckedChange={(checked) => update('allowRemoteWrites', checked)}
-              disabled={submitting || remoteWritesLocked || remotePolicyUnresolved}
-              aria-describedby={describedBy(
-                'server-setup-remote-writes-hint',
-                remotePolicyText ? 'server-setup-remote-writes-policy' : false,
-                fieldErrors.allowRemoteWrites && fieldErrorId('server-setup-remote-writes')
-              )}
-              aria-invalid={fieldErrors.allowRemoteWrites ? true : undefined}
-            />
-          </div>
-        ) : null}
 
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="server-setup-channel">Updates</Label>
@@ -598,6 +614,13 @@ export function ServerSetupWizard({
             loadingBody
           ) : loadError ? (
             errorBody
+          ) : phoneCard ? (
+            <PhoneCard
+              submitting={submitting}
+              error={formError}
+              onSetUp={() => void finishFirstRun(true)}
+              onNotNow={() => void finishFirstRun(false)}
+            />
           ) : (
             <form
               className="flex w-full max-w-md flex-col gap-5"
@@ -872,5 +895,69 @@ function RowHelp({
         </span>
       ) : null}
     </>
+  )
+}
+
+/**
+ * The last first-run card (#2840 spec section 3.1, D15): "Open Troupe from
+ * your phone", with **Set up** and **Not now**. It replaces the "Let other
+ * devices make changes" switch, so access is decided in one place.
+ */
+function PhoneCard({
+  submitting,
+  error,
+  onSetUp,
+  onNotNow
+}: {
+  submitting: boolean
+  error: string | null
+  onSetUp: () => void
+  onNotNow: () => void
+}): React.JSX.Element {
+  return (
+    <section
+      aria-labelledby="first-run-phone-title"
+      data-testid="first-run-phone-card"
+      className="flex w-full max-w-md flex-col gap-4 rounded-xl bg-card p-5 ring-[0.5px] ring-border"
+    >
+      <div className="flex items-start gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.05] text-muted-foreground">
+          <Smartphone size={16} aria-hidden="true" />
+        </span>
+        <div className="flex min-w-0 flex-col gap-1">
+          <h1 id="first-run-phone-title" className="text-base font-semibold text-foreground">
+            {REMOTE_ACCESS_COPY['firstRun.phone.title']}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {REMOTE_ACCESS_COPY['firstRun.phone.body']}
+          </p>
+        </div>
+      </div>
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Button
+          type="button"
+          variant="ghost"
+          className="pointer-coarse:min-h-11"
+          disabled={submitting}
+          onClick={onNotNow}
+        >
+          {REMOTE_ACCESS_COPY['firstRun.phone.notNow']}
+        </Button>
+        <Button
+          type="button"
+          className="pointer-coarse:min-h-11"
+          disabled={submitting}
+          onClick={onSetUp}
+        >
+          {submitting ? <Spinner size={14} decorative /> : null}
+          {REMOTE_ACCESS_COPY['firstRun.phone.setUp']}
+        </Button>
+      </div>
+    </section>
   )
 }

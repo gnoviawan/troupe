@@ -107,7 +107,7 @@ export const CHROME: Surface[] = [
   {
     id: 'remote.access',
     area: 'remote',
-    title: 'Remote agent access popover',
+    title: 'Remote access popover (status, share, Let my devices make changes)',
     source: { overlay: ['components/RemoteAccessPopover.tsx'] },
     reference: 'tauri',
     blocked:
@@ -119,7 +119,9 @@ export const CHROME: Surface[] = [
     area: 'remote',
     title: 'Saved host switcher popover',
     source: { overlay: ['components/HostSwitcher.tsx'] },
-    steps: [DASHBOARD, step('b-switcher', [click(label('Switch host'))], see('Hosts', 'Add host'))]
+    // "Add host" is drawn by both clients today; the "Computers" title and the
+    // "Remote access settings" row join this check with the Rune port (#2840 N2).
+    steps: [DASHBOARD, step('b-switcher', [click(label('Switch host'))], see('Add host'))]
   },
   {
     id: 'remote.host-remove',
@@ -128,7 +130,7 @@ export const CHROME: Surface[] = [
     source: { overlay: ['components/HostSwitcher.tsx'] },
     steps: [
       DASHBOARD,
-      step('b-switcher', [click(label('Switch host'))], see('Hosts', 'Add host')),
+      step('b-switcher', [click(label('Switch host'))], see('Add host')),
       step(
         'c-confirm',
         [click(label('Remove Troupe'))],

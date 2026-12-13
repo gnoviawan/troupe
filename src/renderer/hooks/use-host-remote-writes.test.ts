@@ -1,6 +1,9 @@
+import type { RemoteStatus } from '@shared/types/ipc.types'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useRemoteStatusStore } from '@/stores/remote-status-store'
 import {
+  applyDesktopRemoteWrites,
   HOST_REMOTE_WRITES_HOST_ONLY,
   useHostRemoteWrites,
   useSetHostRemoteWrites
@@ -18,6 +21,10 @@ vi.mock('@/lib/ipc/http', async () => {
   return { ...actual, postJson, serverBase: () => '' }
 })
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
+const { remoteServerApi } = vi.hoisted(() => ({
+  remoteServerApi: { start: vi.fn(), stop: vi.fn(), status: vi.fn() }
+}))
+vi.mock('@/lib/tauri-remote-api', () => ({ remoteServerApi }))
 
 describe('host remote writes (web)', () => {
   beforeEach(() => {
@@ -61,9 +68,86 @@ describe('host remote writes (web)', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     const { result } = renderHook(() => useSetHostRemoteWrites())
     expect(result.current.unavailableReason).toBe(HOST_REMOTE_WRITES_HOST_ONLY)
+    let ok = true
     await act(async () => {
-      await result.current.setAllowWrites(true)
+      ok = await result.current.setAllowWrites(true)
     })
+    expect(ok).toBe(false)
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('resolves true once the host has the new value, false when the host refuses', async () => {
+    window.sessionStorage.setItem('troupe.hostLocalToken', 'host-local-proof')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: false, error: 'refused', code: 'FORBIDDEN' }), {
+        headers: { 'content-type': 'application/json' }
+      })
+    )
+    const { result } = renderHook(() => useSetHostRemoteWrites())
+    let ok = true
+    await act(async () => {
+      ok = await result.current.setAllowWrites(false)
+    })
+    expect(ok).toBe(false)
+    expect(result.current.error).toBe('refused')
+  })
+})
+
+describe('applyDesktopRemoteWrites (desktop, #2859 review)', () => {
+  const RUNNING: RemoteStatus = {
+    running: true,
+    url: 'http://0.0.0.0:5123',
+    port: 5123,
+    bindMode: 'all',
+    bindHost: '0.0.0.0',
+    tunnelUrl: 'https://a.trycloudflare.com',
+    allowWrites: false,
+    remotePolicy: 'unrestricted'
+  }
+  const ok = (data: RemoteStatus) => ({ success: true as const, data })
+  const fail = (error: string) => ({ success: false as const, error, code: 'X' })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useRemoteStatusStore.setState({ status: RUNNING, allowWritesChoice: false })
+    remoteServerApi.stop.mockResolvedValue(ok({ ...RUNNING, running: false }))
+  })
+
+  it('keeps Same Wi-Fi: the restart passes the running bind mode', async () => {
+    remoteServerApi.start.mockResolvedValueOnce(ok({ ...RUNNING, allowWrites: true }))
+    await applyDesktopRemoteWrites(true)
+    expect(remoteServerApi.start).toHaveBeenCalledWith({ bindMode: 'all', allowWrites: true })
+    expect(useRemoteStatusStore.getState().status?.allowWrites).toBe(true)
+  })
+
+  it('a failed start brings the previous listener back and reports the failure', async () => {
+    remoteServerApi.start
+      .mockResolvedValueOnce(fail('port busy'))
+      .mockResolvedValueOnce(ok(RUNNING))
+    await expect(applyDesktopRemoteWrites(true)).rejects.toThrow('port busy')
+    expect(remoteServerApi.start).toHaveBeenNthCalledWith(2, {
+      bindMode: 'all',
+      allowWrites: false
+    })
+    expect(useRemoteStatusStore.getState().status?.running).toBe(true)
+    expect(useRemoteStatusStore.getState().allowWritesChoice).toBe(false)
+  })
+
+  it('names a failed restore and says remote access is off', async () => {
+    remoteServerApi.start
+      .mockResolvedValueOnce(fail('port busy'))
+      .mockResolvedValueOnce(fail('still busy'))
+    await expect(applyDesktopRemoteWrites(true)).rejects.toThrow(
+      "The change didn't start (port busy), and the previous settings couldn't start again (still busy). Remote access is off."
+    )
+    expect(useRemoteStatusStore.getState().status?.running).toBe(false)
+  })
+
+  it('stopped: only the next start level changes', async () => {
+    useRemoteStatusStore.setState({ status: { ...RUNNING, running: false } })
+    await applyDesktopRemoteWrites(true)
+    expect(remoteServerApi.stop).not.toHaveBeenCalled()
+    expect(remoteServerApi.start).not.toHaveBeenCalled()
+    expect(useRemoteStatusStore.getState().allowWritesChoice).toBe(true)
   })
 })

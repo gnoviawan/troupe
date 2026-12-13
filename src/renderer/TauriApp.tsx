@@ -18,6 +18,7 @@ import { ExternalLinkConfirmHost } from '@/components/external-link/ExternalLink
 import { GlobalContextMenu } from '@/components/GlobalContextMenu'
 import { useRuneReadyToast } from '@/components/rune-ready-toast'
 import { McpOAuthPasteDialogHost } from '@/components/settings/McpOAuthPasteDialog'
+import { RemoteAccessSetupHost } from '@/components/settings/remote-access/SetupRemoteAccessDialog'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useAcpUpdateChecks } from '@/hooks/use-acp-update-checks'
@@ -248,6 +249,9 @@ export default function TauriApp(): React.JSX.Element {
                 dialog (spec-acp-terminal-auth) — auth can be triggered from a
                 chat panel or warm pool, not just the launcher. */}
               <BrowserAuthDialogHost />
+              {/* "Set up remote access" (#2840): opened from the Remote access
+                status card, the tool-strip popover or first run. */}
+              <RemoteAccessSetupHost />
               {/* MCP OAuth paste-back: only the web flow sets its state, so this
                 renders nothing on desktop. Mounted on both roots for parity. */}
               <McpOAuthPasteDialogHost />

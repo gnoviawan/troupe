@@ -16,7 +16,8 @@
  *
  * Placeholders are `{name}` (this computer's one name), `{login}` (GitHub
  * login without `@`), `{url}`, `{lanUrl}`, `{n}`, `{max}`, `{device}`,
- * `{code}`, `{platform}`, `{rel}`, `{server}` and `{hostId}`. Fill them with
+ * `{code}`, `{platform}`, `{rel}`, `{server}`, `{hostId}` and `{app}` (the
+ * Troupe Connect app address without its scheme). Fill them with
  * {@link fillCopy}. A `{code}` is rendered bold by the client.
  */
 
@@ -224,7 +225,49 @@ export const REMOTE_ACCESS_COPY = {
 
   // Spec section 8: the link row left in About > Server (web)
   'about.whoCanConnect': 'Who can connect',
-  'about.whoCanConnect.description': 'Devices and access are in Remote access.'
+  'about.whoCanConnect.description': 'Devices and access are in Remote access.',
+
+  // Spec section 3.2: the guided flow "Set up remote access" (a modal)
+  'setup.stepLine': 'Step {n} of 3',
+  'setup.notNow': 'Not now',
+  'setup.signIn.title': 'Open {name} from anywhere',
+  'setup.signIn.body':
+    'Sign in with GitHub to reach this computer from your phone or another computer. Traffic between them is end-to-end encrypted.',
+  'setup.signIn.action': 'Sign in with GitHub',
+  'setup.signIn.ownServer': 'I run my own Troupe Connect server',
+  'setup.signIn.linking': 'Linking {name}…',
+  'setup.signIn.linkError': "Couldn't link {name}. Try again.",
+  'setup.signIn.limit': 'Disconnect one to link {name}, or upgrade to Pro.',
+  'setup.signIn.disconnect': 'Disconnect',
+  'setup.access.title': 'What can your devices do?',
+  'setup.access.name': 'Computer name',
+  'setup.access.changes.description':
+    'Prompt agents, run commands and edit files. You approve each new device once.',
+  'setup.access.viewOnly.description': 'Watch chats and terminals, and browse files.',
+  'setup.access.continue': 'Continue',
+  'setup.open.title': 'Open {name} on your phone',
+  'setup.open.step1': 'Scan the code, or go to {app}.',
+  'setup.open.step2': 'Sign in as @{login}.',
+  'setup.open.step3': 'Tap {name}.',
+  'setup.open.waiting': 'Waiting for a device…',
+  'setup.open.connecting': 'The code shows once Troupe Connect reaches this computer.',
+  'setup.open.connected': '{device} connected',
+  'setup.open.approve': 'Does {device} show {code}?',
+  'setup.open.later': "I'll do this later",
+
+  // Spec section 7: the compact tool-strip popover (React desktop)
+  'popover.writes.description': 'Applies right away.',
+  'popover.settings': 'Remote access settings',
+
+  // Spec section 3.1: the last first-run card (replaces the writes switch)
+  'firstRun.phone.title': 'Open Troupe from your phone',
+  'firstRun.phone.body': 'Takes a minute. You can do it later in Settings.',
+  'firstRun.phone.setUp': 'Set up',
+  'firstRun.phone.notNow': 'Not now',
+
+  // Spec section 6: the host picker
+  'picker.title': 'Computers',
+  'picker.thisWindow': 'This window'
 } as const
 
 export type RemoteAccessCopyKey = keyof typeof REMOTE_ACCESS_COPY

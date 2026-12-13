@@ -1,13 +1,24 @@
+import {
+  type RemoteAccessLamp,
+  remoteAccessStatusLamp,
+  remoteAccessStatusWord
+} from '@shared/remote-access/status'
 import type { FormEvent } from 'react'
 import {
   Archive,
   ArchiveRestore,
   Edit,
   ExternalLink,
+  Lock,
   Monitor,
   Server,
   Trash2
 } from '@/components/icons'
+import { Lamp, Tag } from '@/components/settings/remote-access/parts'
+import {
+  fillCopy,
+  REMOTE_ACCESS_COPY
+} from '@/components/settings/remote-access/remote-access-copy'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { formatRelativeTimeFromMs } from '@/lib/relative-time'
@@ -23,28 +34,42 @@ export interface DisplayHost {
   archived: boolean
   lastSeenAt: number | null
   status: HostReachability
+  /** "This computer" (desktop local row) or "This window" (the host serving a web page). */
+  tag?: 'this-computer' | 'this-window' | null
+  /** The host is end-to-end encrypted only (lock icon, spec section 6). */
+  e2eeOnly?: boolean
 }
 
+/**
+ * The status word and lamp for a picker row, from the one vocabulary (#2840
+ * spec section 5.2). The route ("Cloud", "Encrypted relay") is never part of
+ * it. A saved host nothing has checked yet shows only when it was last seen.
+ */
 export function statusMeta(
   status: HostReachability,
   lastSeenAt: number | null,
   now?: number
-): { dotClass: string; label: string } {
+): { lamp: RemoteAccessLamp; label: string } {
   const seen = lastSeenAt !== null ? formatRelativeTimeFromMs(lastSeenAt, now) : ''
   switch (status) {
     case 'online':
-      return { dotClass: 'bg-connection', label: 'Online' }
+      return { lamp: remoteAccessStatusLamp('online'), label: remoteAccessStatusWord('online') }
     case 'reconnecting':
-      return { dotClass: 'bg-warning', label: 'Reconnecting…' }
-    case 'offline':
       return {
-        dotClass: 'bg-muted-foreground',
-        label: seen ? `Offline · Last seen ${seen}` : 'Offline'
+        lamp: remoteAccessStatusLamp('connecting'),
+        label: remoteAccessStatusWord('connecting')
       }
+    case 'offline': {
+      const word = remoteAccessStatusWord('offline')
+      return {
+        lamp: remoteAccessStatusLamp('offline'),
+        label: seen ? `${word} · ${fillCopy('devices.lastSeen', { rel: seen })}` : word
+      }
+    }
     case 'unknown':
       return {
-        dotClass: 'bg-muted-foreground/60',
-        label: seen ? `Last seen ${seen}` : 'Saved'
+        lamp: 'muted',
+        label: seen ? fillCopy('devices.lastSeen', { rel: seen }) : 'Saved'
       }
   }
 }
@@ -141,7 +166,7 @@ export function HostSwitcherRow({
         aria-current={isActive ? 'true' : undefined}
         disabled={isOpening}
         onClick={() => onSelect(host)}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left pointer-coarse:min-h-11 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
       >
         {host.isLocal ? (
           <Monitor size={14} aria-hidden className="shrink-0 text-muted-foreground" />
@@ -151,17 +176,26 @@ export function HostSwitcherRow({
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <span className="truncate text-xs font-medium text-foreground">{host.displayName}</span>
-            {isActive && (
-              <span className="shrink-0 rounded bg-foreground/10 px-1 py-0.5 text-4xs font-medium text-foreground">
-                Active
-              </span>
+            {host.tag && (
+              <Tag>
+                {host.tag === 'this-computer'
+                  ? REMOTE_ACCESS_COPY['thisComputer.tag']
+                  : REMOTE_ACCESS_COPY['picker.thisWindow']}
+              </Tag>
+            )}
+            {host.e2eeOnly && (
+              <Lock
+                size={10}
+                aria-label={REMOTE_ACCESS_COPY['computers.lock']}
+                className="shrink-0 text-muted-foreground"
+              />
             )}
             {desktopRemoteBrowserAction && (savedRecord?.routes.length ?? 0) > 0 && (
               <ExternalLink size={10} aria-hidden className="shrink-0 text-muted-foreground" />
             )}
           </span>
           <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', meta.dotClass)} />
+            <Lamp lamp={meta.lamp} />
             <span className="truncate">
               {isOpening
                 ? 'Checking routes…'

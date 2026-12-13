@@ -18,6 +18,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { ExternalLinkConfirmHost } from '@/components/external-link/ExternalLinkConfirm'
 import { GlobalContextMenu } from '@/components/GlobalContextMenu'
 import { McpOAuthPasteDialogHost } from '@/components/settings/McpOAuthPasteDialog'
+import { RemoteAccessSetupHost } from '@/components/settings/remote-access/SetupRemoteAccessDialog'
 import { ServerSetupGate } from '@/components/setup/ServerSetupGate'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Toaster } from '@/components/ui/sonner'
@@ -343,6 +344,9 @@ const App = () => {
                   dialog (spec-acp-terminal-auth) — auth can be triggered from a
                   chat panel or warm pool, not just the launcher. */}
                 <BrowserAuthDialogHost />
+                {/* "Set up remote access" (#2840): opened from the Remote access
+                  status card, the tool-strip popover or first run. */}
+                <RemoteAccessSetupHost />
                 <CodexCliAuthSync />
                 {/* Web MCP OAuth paste-back (spec-mcp-oauth-web-paste-back): the
                   loopback redirect the host registered is unreachable from a

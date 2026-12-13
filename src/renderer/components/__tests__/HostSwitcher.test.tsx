@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { hostKey } from '@/lib/host-context'
@@ -9,8 +9,11 @@ import {
   type OfflineChatBackend
 } from '@/lib/offline-chat-cache'
 import { createSavedHostStore, type SavedHost, type SavedHostsBackend } from '@/lib/saved-hosts'
+import type { FleetHostRecord } from '@/lib/troupe-connect/client'
+import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { useConnectionStatusStore, useShownConnectionStore } from '@/stores/connection-status-store'
-import { HostSwitcher, type HostSwitcherProps } from '../HostSwitcher'
+import { useSettingsModalStore } from '@/stores/settings-modal-store'
+import { HostSwitcher, type HostSwitcherProps, PICKER_FLEET_REFRESH_MS } from '../HostSwitcher'
 
 const { mockSwitchHost, mockRetryHostOffline, mockLog, mockOpenExternal } = vi.hoisted(() => ({
   mockSwitchHost: vi.fn(),
@@ -133,6 +136,150 @@ beforeEach(() => {
 afterEach(() => {
   localStorage.clear()
   sessionStorage.clear()
+  useTroupeConnectStore.setState({ hostStatus: null, fleetHosts: [] })
+})
+
+const fleet = (over: Partial<FleetHostRecord>): FleetHostRecord => ({
+  hostId: 'h',
+  displayName: 'h',
+  publicSpki: 'spki',
+  e2eeOnly: false,
+  online: true,
+  relayConnected: true,
+  lastSeenAtMs: NOW - 3 * 3_600_000,
+  managedHostname: null,
+  routes: [],
+  repos: [],
+  ...over
+})
+
+/** Troupe Connect's view of this computer and the account's computers. */
+function connectKnows(
+  thisHost: { hostId: string; displayName: string; e2eeOnly?: boolean },
+  hosts: FleetHostRecord[]
+): void {
+  useTroupeConnectStore.setState({
+    hostStatus: {
+      connectUrl: 'https://connect.usetroupe.dev',
+      linked: true,
+      relayConnected: true,
+      workspaceRoot: '/w',
+      e2eeOnly: false,
+      ...thisHost
+    },
+    fleetHosts: hosts
+  })
+}
+
+describe('HostSwitcher: one name, one status word (#2840 spec section 6)', () => {
+  it('desktop: this computer once, under its name with a This computer tag, and drops the saved copy', async () => {
+    const { hostsStore, hostsBackend, chatCache } = await seedTwoHosts()
+    connectKnows({ hostId: 'host-alpha', displayName: 'HOME' }, [])
+    renderSwitcher({ hostsStore, chatCache, activeHostId: 'local', isDesktop: true })
+
+    const list = await openPopover()
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(2))
+    const items = within(list).getAllByRole('listitem')
+    expect(items[0]).toHaveAttribute('data-host-id', 'local')
+    expect(within(items[0]).getByText('HOME')).toBeInTheDocument()
+    expect(within(items[0]).getByText('This computer')).toBeInTheDocument()
+    expect(items[1]).toHaveAttribute('data-host-id', 'host-beta')
+    // The saved copy of this computer is deleted at the source, with a log line.
+    await waitFor(() => expect(hostsBackend.map.has('host-alpha')).toBe(false))
+    expect(mockLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: '[host-switcher] dropped saved host host-alpha: it is this computer'
+      })
+    )
+  })
+
+  it('orders online A–Z then offline A–Z with the vocabulary words and a lock for E2EE only', async () => {
+    const { hostsStore, chatCache } = await seedTwoHosts()
+    await hostsStore.upsertHost(
+      { id: 'host-gamma', displayName: 'build-box', publicSpki: 'spki-g', generation: 1 },
+      [],
+      NOW - 60_000
+    )
+    await hostsStore.upsertHost(
+      { id: 'host-delta', displayName: 'studio-mac', publicSpki: 'spki-d', generation: 1 },
+      [],
+      NOW - 60_000
+    )
+    connectKnows({ hostId: 'host-local', displayName: 'HOME' }, [
+      fleet({ hostId: 'host-alpha', online: false, lastSeenAtMs: NOW - 3 * 3_600_000 }),
+      fleet({ hostId: 'host-beta', online: false }),
+      fleet({ hostId: 'host-gamma', online: true }),
+      fleet({ hostId: 'host-delta', online: true, e2eeOnly: true })
+    ])
+    renderSwitcher({ hostsStore, chatCache, activeHostId: 'local', isDesktop: true })
+
+    const list = await openPopover()
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(5))
+    const items = within(list).getAllByRole('listitem')
+    expect(items.map((item) => item.getAttribute('data-host-id'))).toEqual([
+      'local',
+      'host-gamma',
+      'host-delta',
+      'host-beta',
+      'host-alpha'
+    ])
+    expect(within(items[1]).getByText(/^Online/)).toBeInTheDocument()
+    expect(within(items[2]).getByLabelText('End-to-end encrypted only')).toBeInTheDocument()
+    expect(within(items[4]).getByText(/^Offline · Last seen 2m/)).toBeInTheDocument()
+    // The route never leaks into the status word.
+    expect(list.textContent).not.toMatch(/Online · Cloud|Encrypted relay|Active/)
+  })
+
+  it('web: the host serving the page carries This window, and its saved copy is hidden', async () => {
+    const { hostsStore, chatCache } = await seedTwoHosts()
+    connectKnows({ hostId: 'host-alpha', displayName: 'HOME' }, [])
+    renderSwitcher({ hostsStore, chatCache, activeHostId: 'local', isDesktop: false })
+
+    const list = await openPopover()
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(2))
+    const items = within(list).getAllByRole('listitem')
+    expect(within(items[0]).getByText('HOME')).toBeInTheDocument()
+    expect(within(items[0]).getByText('This window')).toBeInTheDocument()
+    expect(items[1]).toHaveAttribute('data-host-id', 'host-beta')
+  })
+
+  it('re-reads the fleet when it opens and every 30 s while open (#2859 review)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const refresh = vi.fn(async () => {})
+      const { hostsStore, chatCache } = await seedTwoHosts()
+      useTroupeConnectStore.setState({
+        refresh,
+        session: {
+          connectUrl: 'https://connect.usetroupe.dev',
+          sessionToken: 't',
+          issuerPublicSpki: 's',
+          user: { githubUserId: 1, githubLogin: 'ana-dev', avatarUrl: null }
+        }
+      })
+      renderSwitcher({ hostsStore, chatCache, activeHostId: 'local', isDesktop: true })
+      expect(refresh).not.toHaveBeenCalled()
+      await openPopover()
+      expect(refresh).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        vi.advanceTimersByTime(PICKER_FLEET_REFRESH_MS)
+      })
+      expect(refresh).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+      useTroupeConnectStore.setState({ session: null })
+    }
+  })
+
+  it('titles the list Computers and links to Remote access settings', async () => {
+    const { hostsStore, chatCache } = await seedTwoHosts()
+    renderSwitcher({ hostsStore, chatCache, activeHostId: 'local', isDesktop: true })
+
+    await openPopover()
+    expect(screen.getByText('Computers')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Remote access settings' }))
+    expect(useSettingsModalStore.getState().view).toBe('app')
+  })
 })
 
 describe('HostSwitcher', () => {
@@ -154,7 +301,9 @@ describe('HostSwitcher', () => {
     expect(alphaItem).toHaveAttribute('data-host-id', 'host-alpha')
     expect(alphaItem).toHaveAttribute('data-active', 'true')
     expect(within(alphaItem).getByText('Home Studio')).toBeInTheDocument()
-    expect(within(alphaItem).getByText('Active')).toBeInTheDocument()
+    // The picked row is neutral (bg-foreground/10): no "Active" tag, no tick.
+    expect(within(alphaItem).queryByText('Active')).toBeNull()
+    expect(alphaItem.className).toContain('bg-foreground/10')
     expect(within(alphaItem).getByText('Online')).toBeInTheDocument()
     expect(within(alphaItem).getByRole('button', { name: /^Home Studio/ })).toHaveAttribute(
       'aria-current',
@@ -220,11 +369,12 @@ describe('HostSwitcher', () => {
     expect(within(items[0]).queryByRole('button', { name: /Remove/ })).toBeNull()
     expect(within(items[0]).queryByRole('button', { name: /Rename/ })).toBeNull()
 
-    expect(within(items[1]).getByText('Home Studio')).toBeInTheDocument()
-    expect(within(items[2]).getByText('Cloud Box')).toBeInTheDocument()
+    // Neither saved host has a known status, so they sort A–Z.
+    expect(within(items[1]).getByText('Cloud Box')).toBeInTheDocument()
+    expect(within(items[2]).getByText('Home Studio')).toBeInTheDocument()
 
     // Selecting a saved remote host on desktop races routes and opens the winning URL in browser.
-    fireEvent.click(within(items[2]).getByRole('button', { name: /^Cloud Box/ }))
+    fireEvent.click(within(items[1]).getByRole('button', { name: /^Cloud Box/ }))
     await waitFor(() => expect(mockOpenExternal).toHaveBeenCalledTimes(1))
     expect(selectDesktopRoute).toHaveBeenCalledTimes(1)
     expect(mockOpenExternal).toHaveBeenCalledWith('https://beta.example.com')

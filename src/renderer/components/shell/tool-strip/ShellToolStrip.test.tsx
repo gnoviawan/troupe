@@ -29,7 +29,7 @@ vi.mock('@/components/HostSwitcher', () => ({
   HostSwitcher: () => <button type="button">Switch host</button>
 }))
 vi.mock('@/components/RemoteAccessPopover', () => ({
-  RemoteAccessPopover: () => <button type="button">Remote terminal access</button>
+  RemoteAccessPopover: () => <button type="button">Remote access</button>
 }))
 vi.mock('@/components/ServerQrPopover', () => ({
   ServerQrPopover: () => <button type="button">Show server QR code</button>
@@ -120,7 +120,7 @@ describe('ShellToolStrip', () => {
       within(bottom)
         .getAllByRole('button')
         .map((b) => b.textContent || b.getAttribute('aria-label'))
-    ).toEqual(['New terminal', 'New browser tab', 'Switch host', 'Remote terminal access'])
+    ).toEqual(['New terminal', 'New browser tab', 'Switch host', 'Remote access'])
   })
 
   it('opens the right panel on a view and raises its button; the same click closes it', () => {
@@ -203,7 +203,7 @@ describe('ShellToolStrip', () => {
     tauriRef.current = false
     renderStrip()
     expect(within(strip()).queryByRole('button', { name: 'New browser tab' })).toBeNull()
-    expect(within(strip()).queryByText('Remote terminal access')).toBeNull()
+    expect(within(strip()).queryByText('Remote access')).toBeNull()
     expect(within(strip()).getByRole('button', { name: 'Switch host' })).toBeInTheDocument()
     expect(within(strip()).getByRole('button', { name: 'Show server QR code' })).toBeInTheDocument()
     expect(within(strip()).getByRole('status', { name: 'Connected' })).toBeInTheDocument()
