@@ -257,6 +257,6 @@ pub fn bubble_reactions(t: &Tokens, label: impl Into<String>) -> El {
         .radius(PILL)
         .border(1.0, c.border)
         .fill(c.background)
-        .child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.foreground));
+        .child(text(label.into()).font(sans(12.0, 400.0, 16.0)).color(c.foreground));
     shadows(e, &t.shadows.elevation_sm)
 }

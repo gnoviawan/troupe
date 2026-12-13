@@ -46,7 +46,7 @@ does nothing and passes.
 
 ### 0002: the web mirror drops a terminal grid's text
 
-At `067b993`, `runtime/web/a11y/tree.rs` `web_a11y_items` has no case for an element with
+At `413bddc`, `runtime/web/a11y/tree.rs` `web_a11y_items` has no case for an element with
 `vis.grid`. A `grid` has no `TextSpec` of its own, so the mirror emits nothing for it: a
 terminal's screen never reaches a screen reader or the browser's Find on the web, while the
 native tree reads each row as a `TextRun` (`a11y/text.rs` `a11y_grid_rows`). Repro: a
@@ -57,15 +57,18 @@ the test `mirrors_a_terminal_grids_rows_as_lines_of_text`.
 
 ### 0003: a single-line text field draws its line at the top of its box
 
-At `067b993`, a `text_input(...).single_line()` with a fixed height taller than its line draws
-the line at the top of its content box. `Measurement::place` (`runtime/anchor.rs`) copies the
+At `413bddc`, a `text_input(...).single_line()` with a fixed height taller than its line draws
+the line at the top of its content box. `Measurement::place` (`runtime/anchor/layout.rs`) copies the
 padding-plus-border insets from layout, and the caret (`selection/caret.rs`), selection, hit
 testing and paint all place the line at `top + inset[1]`. A web `<input>` centres its line, so
 every app has to pad each field by hand for each height it uses. Repro: a 200x32 single-line
 field in a 12/16 style; when it is focused, `Runtime::elements()` gives its caret at the field's
 top (0 pt above, 16 pt below). Suggested fix, which Troupe carries as a patch: in `place`, give a
 single-line input's spare height (`h - inset[1] - inset[3] - style.line_px()`, when positive)
-half to `inset[1]` and half to `inset[3]`. A field whose line fills its box and a multi-line
+half to `inset[1]` and half to `inset[3]`. The incremental placement paths that also copy insets
+(`commit/inline.rs`, `commit/retained/solve.rs`, `commit/remount/boundary/solve.rs`,
+`commit/live_size/reflow.rs`) need the same step in an upstream fix; the patch covers the full
+`place` only. A field whose line fills its box and a multi-line
 field (a textarea fills from the top) keep their insets. Tests:
 `runtime/single_line_centre_tests.rs` (`a_tall_single_line_field_centres_its_line`,
 `a_single_line_field_its_line_fills_is_unchanged`, `a_multi_line_field_keeps_its_line_at_the_top`).

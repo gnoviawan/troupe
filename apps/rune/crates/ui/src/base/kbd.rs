@@ -13,7 +13,7 @@ pub fn kbd(t: &Tokens, keys: impl Into<String>) -> El {
         .radius(4.0)
         .border(1.0, t.colors.border)
         .child(
-            text(keys)
+            text(keys.into())
                 .font(sans(MICRO, 500.0, 18.0))
                 .color(t.colors.muted_foreground),
         )
