@@ -25,6 +25,9 @@ struct S {
     flash: Option<(String, NoteColor)>,
     ticks: usize,
     views: Cell<usize>,
+    /// The pane the transcript is drawn in, which the table full view's handler captures.
+    pane: String,
+    zoomed_from: Option<String>,
 }
 
 fn view(s: &S, _cx: &mut Cx<S>) -> El {
@@ -59,7 +62,10 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
     };
     let copied = s.copied.clone();
     let picture = s.picture.clone();
+    let pane = s.pane.clone();
     let hooks = Hooks::<S> {
+        on_table_zoom: Rc::new(move |s: &mut S, _table: crate::markdown::ZoomedTable| s.zoomed_from = Some(pane.clone())),
+        scope: Rc::from(s.pane.as_str()),
         copied: Some(Rc::new(move |key: &str| copied.as_deref() == Some(key))),
         on_copy: Some(Rc::new(|s: &mut S, key: &str, _text: String, _tx: &mut rune::Tx| s.copied = Some(key.to_owned()))),
         images: Rc::new(move |_src: &str| picture.clone()),
@@ -176,6 +182,16 @@ fn a_picture_landing_in_a_settled_segment_of_a_paused_stream_builds_its_row_agai
     assert!(texts(&rt).contains(&"shot".to_owned()));
     assert_eq!(builds_after(&mut rt, |s| s.picture = Some(picture())), 2, "the row and its picture's segment build again");
     assert!(!texts(&rt).contains(&"shot".to_owned()), "the picture replaced the alt text");
+    no_stale_rows();
+}
+
+#[test]
+fn a_row_drawn_in_another_pane_builds_again_so_its_handlers_name_that_pane() {
+    let table = "| a | b |\n|---|---|\n| 1 | 2 |";
+    let mut rt = open(S { pane: "left".to_owned(), ..S::default() }, vec![message("u1", "user", "Tabulate", 1.0), message("a1", "agent", table, 2.0)], Vec::new());
+    assert_eq!(builds_after(&mut rt, |s| s.pane = "right".to_owned()), 2, "both message rows build for the new pane");
+    tap(&mut rt, "table-fullscreen");
+    assert_eq!(rt.state.zoomed_from.as_deref(), Some("right"));
     no_stale_rows();
 }
 

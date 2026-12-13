@@ -162,6 +162,9 @@ pub struct Hooks<S> {
     /// A configured MCP server's icon, by the name a tool call parsed.
     /// None when that server has no resolved icon.
     pub mcp_icon: std::rc::Rc<dyn Fn(&str) -> Option<rune::Image>>,
+    /// What the hooks' handlers capture besides the session and message (the chat's session,
+    /// workspace and pane), so a cached subtree whose handlers would name another builds again.
+    pub scope: Rc<str>,
 }
 
 /// How a chat reply's images resolve and open.
@@ -214,6 +217,7 @@ impl<S> Clone for Hooks<S> {
             chips: self.chips.clone(),
             diagrams: self.diagrams.clone(),
             mcp_icon: self.mcp_icon.clone(),
+            scope: self.scope.clone(),
         }
     }
 }
@@ -237,6 +241,7 @@ impl<S> Default for Hooks<S> {
             chips: None,
             diagrams: None,
             mcp_icon: Rc::new(|_| None),
+            scope: Rc::from(""),
         }
     }
 }

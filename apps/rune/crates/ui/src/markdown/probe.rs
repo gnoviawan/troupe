@@ -171,7 +171,9 @@ fn answer<S>(hooks: &Hooks<S>, query: &Query) -> Option<u64> {
 }
 
 /// What a subtree reads from `hooks` besides their answers: which hooks are set, the folders
-/// media resolve in, and whether the clip picture is ready.
+/// media resolve in, whether the clip picture is ready, and what the handlers capture. The
+/// debug region check compares elements without their handlers, so `scope` is the only guard
+/// against a reused handler naming an old pane.
 fn hooks_inputs<S>(hooks: &Hooks<S>) -> u64 {
     let media = hooks.chat_media.as_ref().map(|m| {
         (&m.cwd, &m.workspace, &m.message_id, m.clips.is_some(), m.mark.as_ref().map(|i| (i.id(), i.is_ready())))
@@ -187,7 +189,7 @@ fn hooks_inputs<S>(hooks: &Hooks<S>) -> u64 {
         hooks.chips.is_some(),
         hooks.diagrams.is_some(),
     ];
-    hash_of(&(media, set))
+    hash_of(&(media, set, &*hooks.scope))
 }
 
 /// The subtree `build` returns, reused while `inputs` hold and `hooks` still answer as they did
