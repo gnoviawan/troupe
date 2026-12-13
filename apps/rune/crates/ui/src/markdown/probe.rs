@@ -160,12 +160,12 @@ pub(crate) fn recording<S: 'static>(hooks: &Hooks<S>) -> Hooks<S> {
 /// What the hooks answer to `query` now, or None when it has no digest to compare.
 fn answer<S>(hooks: &Hooks<S>, query: &Query) -> Option<u64> {
     match query {
-        Query::Image(src) => Some(image_answer((hooks.images)(src).as_ref())),
-        Query::Chip(url, resolve) => hooks.link_chips.as_ref().map(|chips| chip_answer(chips(url, *resolve).as_ref())),
-        Query::Copied(key) => hooks.copied.as_ref().map(|copied| u64::from(copied(key))),
-        Query::Skill(name) => hooks.chips.as_ref().map(|chips| hash_of(&(chips.skill_file)(name))),
-        Query::Note(id) => hooks.chips.as_ref().map(|chips| note_answer((chips.note_color)(id))),
-        Query::Diagram(key) => hooks.diagrams.as_ref().map(|diagrams| diagram_answer(&(diagrams.view)(key))),
+        Query::Image(src) => Some(image_answer((hooks.images)(src.as_str()).as_ref())),
+        Query::Chip(url, resolve) => hooks.link_chips.as_ref().map(|chips| chip_answer(chips(url.as_str(), *resolve).as_ref())),
+        Query::Copied(key) => hooks.copied.as_ref().map(|copied| u64::from(copied(key.as_str()))),
+        Query::Skill(name) => hooks.chips.as_ref().map(|chips| hash_of(&(chips.skill_file)(name.as_str()))),
+        Query::Note(id) => hooks.chips.as_ref().map(|chips| note_answer((chips.note_color)(id.as_str()))),
+        Query::Diagram(key) => hooks.diagrams.as_ref().map(|diagrams| diagram_answer(&(diagrams.view)(key.as_str()))),
         Query::Clip => None,
     }
 }
