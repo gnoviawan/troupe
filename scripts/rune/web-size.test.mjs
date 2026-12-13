@@ -14,6 +14,8 @@ function bundle() {
   writeFileSync(join(dir, 'app_bg.wasm'), Buffer.alloc(100_000, 7))
   writeFileSync(join(dir, 'app.js'), 'export default 1;\n'.repeat(50))
   writeFileSync(join(dir, 'app.js.gz'), 'stale')
+  writeFileSync(join(dir, 'mermaid.wasm'), Buffer.alloc(5_000, 3))
+  writeFileSync(join(dir, 'index.html'), '<!doctype html>')
   return dir
 }
 
@@ -25,15 +27,16 @@ test('compress returns Brotli and gzip that decode to the input', async () => {
   assert.ok(br.length < 100 && gz.length < 100)
 })
 
-test('measure writes .br copies that decode to app_bg.wasm and app.js, and drops old .gz copies', async () => {
+test('measure writes .br copies of app.js and every wasm module, and drops old .gz copies', async () => {
   const dir = bundle()
   try {
     const rows = await measure(dir)
     assert.deepEqual(
       rows.map((r) => [r.name, r.raw]),
       [
+        ['app.js', 900],
         ['app_bg.wasm', 100_000],
-        ['app.js', 900]
+        ['mermaid.wasm', 5_000]
       ]
     )
     for (const r of rows) {
