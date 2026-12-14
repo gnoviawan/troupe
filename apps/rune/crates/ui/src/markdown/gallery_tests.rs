@@ -7,18 +7,8 @@ use theme::Tokens;
 use super::super::{ChatMedia, Hooks, prose};
 use super::{Piece, split};
 
-/// A 1×1 PNG, the same fixture the attachment tiles decode.
-const PNG: [u8; 70] = [
-    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
-    0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 100, 248, 207, 80, 15, 0, 3,
-    134, 1, 128, 90, 52, 125, 107, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
-];
-
 fn picture() -> Image {
-    let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
-    let image = cache.load(PNG.to_vec());
-    image.wait().expect("the fixture decodes");
-    image
+    crate::test_image::png()
 }
 
 fn alts(src: &str) -> Vec<Vec<String>> {
