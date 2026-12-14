@@ -68,7 +68,7 @@ fn a_cycle_keeps_each_member_on_its_own() {
 #[test]
 fn a_live_switch_target_whose_edge_has_not_landed_is_deleted_too() {
     let mut state = State {
-        session_index: rows(&[("a", None, 1.0), ("b", Some("a"), 2.0), ("z", None, 5.0)]),
+        session_index: rows(&[("a", None, 1.0), ("b", Some("a"), 2.0), ("z", None, 5.0)]).into(),
         ..State::default()
     };
     let link = |source: &str, target: &str| (source.to_owned(), json!({ "newSessionId": target }));
@@ -117,7 +117,7 @@ fn a_listed_chat_maps_like_from_persisted_session_summary() {
 fn listed_rows_fill_the_index_so_an_unopened_chain_is_deleted_whole() {
     // `b` was opened here: its row has no edge. `a` was never opened.
     let mut state = State {
-        session_index: vec![row(json!({ "id": "b", "projectId": "p", "agentConfigId": "claude" }))],
+        session_index: vec![row(json!({ "id": "b", "projectId": "p", "agentConfigId": "claude" }))].into(),
         ..State::default()
     };
     assert_eq!(state.conversation_delete_ids("b"), ["b"]);

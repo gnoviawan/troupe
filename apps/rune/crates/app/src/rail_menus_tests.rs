@@ -216,7 +216,7 @@ fn deleting_a_switched_chat_deletes_every_session_of_the_conversation() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
         // chat-1 continues chat-0 after an agent switch; chat-1's agent can delete sessions.
-        s.session.chat.acp.session_index = vec![index_row("chat-0", None, 1.0), index_row("chat-1", Some("chat-0"), 2.0)];
+        *s.session.chat.acp.session_index = vec![index_row("chat-0", None, 1.0), index_row("chat-1", Some("chat-0"), 2.0)];
         s.session.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": { "delete": {} } } }));
         true
     });

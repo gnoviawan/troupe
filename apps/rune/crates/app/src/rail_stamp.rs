@@ -4,7 +4,7 @@
 //! small values are hashed whole. An input missing here is a stale rail, so every read the
 //! lists make must have a line below.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -18,10 +18,14 @@ use crate::State;
 /// title, the agent config an icon resolves through, and a needs-you chat's project.
 const INDEX_FIELDS: [&str; 7] = ["continuedFrom", "agents", "agentConfigId", "agentId", "startedBy", "title", "projectId"];
 
-/// The projects store the rail last saw, with a revision that moves when it changes.
+/// What the stamp keeps between commits: the projects store it last saw with a revision that
+/// moves when it changes, and the index fingerprint with the revisions it was taken at.
 #[derive(Default)]
 pub struct Stamps {
     projects: RefCell<(model::projects::State, u64)>,
+    index: Cell<(u64, u64, u64)>,
+    /// The parts the last commit's stamp had, to name the ones that moved.
+    last: Cell<Option<[u64; PARTS]>>,
 }
 
 /// Revisions are unique across `Stamps`, so a reset rail never reuses one for other data.
@@ -38,102 +42,158 @@ impl Stamps {
         }
         seen.1
     }
+
+    /// The index rows' fingerprint, walked again only when either list's revision moved.
+    fn index(&self, s: &State) -> u64 {
+        let revs = (s.session.chat.acp.session_index.rev(), s.rail.listed.rev());
+        let (index, listed, print) = self.index.get();
+        if (index, listed) == revs {
+            return print;
+        }
+        let print = part(|h| {
+            for rows in [&*s.session.chat.acp.session_index, &*s.rail.listed] {
+                rows.len().hash(h);
+                for entry in rows {
+                    index_row(entry, h);
+                }
+            }
+        });
+        self.index.set((revs.0, revs.1, print));
+        print
+    }
 }
+
+fn part(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
+    let mut h = DefaultHasher::new();
+    f(&mut h);
+    h.finish()
+}
+
+/// How many named parts the stamp has.
+const PARTS: usize = 18;
 
 /// The lists' inputs: the window and theme they draw in, the rail's own state, and every
 /// model value a project row, chat row or status mark reads.
 pub(crate) fn inputs(s: &State, t: &'static Tokens, collapsed: bool, still: bool) -> u64 {
-    inputs_at(s, t, collapsed, still, crate::ids::now_ms())
+    let parts = parts(s, t, collapsed, still, crate::ids::now_ms());
+    let values = parts.map(|(_, value)| value);
+    if let Some(last) = s.rail.stamps.last.replace(Some(values))
+        && last != values
+    {
+        let moved: Vec<&str> = parts.iter().zip(last).filter(|((_, now), was)| now != was).map(|((name, _), _)| *name).collect();
+        log::debug!("[rail] lists stamp moved: {}", moved.join(", "));
+    }
+    fold(&parts)
 }
 
+fn fold(parts: &[(&'static str, u64); PARTS]) -> u64 {
+    part(|h| parts.iter().for_each(|(_, value)| value.hash(h)))
+}
+
+#[cfg(test)]
 /// [`inputs`] with the age labels read at `now` (epoch milliseconds).
 pub(crate) fn inputs_at(s: &State, t: &'static Tokens, collapsed: bool, still: bool, now: f64) -> u64 {
-    let mut h = DefaultHasher::new();
-    (std::ptr::from_ref(t) as usize, collapsed, still, crate::thread_window::supported()).hash(&mut h);
-    rail(s, &mut h);
-    s.rail.stamps.projects(&s.session.projects.store).hash(&mut h);
-    (&s.layout.record.chats_hidden_by_project, &s.layout.record.worktree_pick_by_project, s.session.status == Status::Live).hash(&mut h);
-    chats(s, now, &mut h);
-    live(s, &mut h);
-    agents(s, &mut h);
-    project_icons(s, collapsed, &mut h);
-    h.finish()
+    fold(&parts(s, t, collapsed, still, now))
 }
 
-/// The rail's own state: open menus, rename, focus and hover, expanded lists and drags.
-fn rail(s: &State, h: &mut DefaultHasher) {
+/// The stamp by part, named so a test can say which one moved between two commits.
+pub(crate) fn parts(s: &State, t: &'static Tokens, collapsed: bool, still: bool, now: f64) -> [(&'static str, u64); PARTS] {
     let r = &s.rail;
-    s.overlays.keys().hash(h);
-    r.rename.as_ref().map(|r| (&r.target, &r.edit)).hash(h);
-    (&r.project, &r.chat, r.at.is_none(), &r.hovered_chat, &r.focused_chat, &r.focused_project, &r.shown_all, r.show_archived).hash(h);
-    (r.drag.desktop.get(), r.drag.still.get(), s.session.workspace.dragged_chat()).hash(h);
-    // A project drag moves rows every pointer move; it is rare, so it is hashed whole.
-    if let Some(drag) = &r.project_drag {
-        format!("{drag:?}{:?}", r.project_drag_geometry).hash(h);
-    }
+    let acp = &s.session.chat.acp;
+    [
+        ("window", part(|h| (std::ptr::from_ref(t) as usize, collapsed, still, crate::thread_window::supported()).hash(h))),
+        ("overlays", part(|h| s.overlays.keys().hash(h))),
+        ("rename", part(|h| r.rename.as_ref().map(|r| (&r.target, &r.edit)).hash(h))),
+        (
+            "rail",
+            part(|h| (&r.project, &r.chat, r.at.is_none(), &r.hovered_chat, &r.focused_chat, &r.focused_project, &r.shown_all, r.show_archived).hash(h)),
+        ),
+        (
+            "drag",
+            part(|h| {
+                (r.drag.desktop.get(), r.drag.still.get(), s.session.workspace.dragged_chat()).hash(h);
+                // A project drag moves rows every pointer move; it is rare, so it is hashed whole.
+                if let Some(drag) = &r.project_drag {
+                    format!("{drag:?}{:?}", r.project_drag_geometry).hash(h);
+                }
+            }),
+        ),
+        ("projects", r.stamps.projects(&s.session.projects.store)),
+        (
+            "layout",
+            part(|h| (&s.layout.record.chats_hidden_by_project, &s.layout.record.worktree_pick_by_project, s.session.status == Status::Live).hash(h)),
+        ),
+        ("chats", s.session.chats.rev()),
+        ("ages", part(|h| s.session.chats.list().iter().for_each(|chat| crate::ids::age_parts(now, chat.last_activity_at).hash(h)))),
+        ("index", r.stamps.index(s)),
+        (
+            "activity",
+            part(|h| {
+                for (id, record) in &r.live.activity.sessions {
+                    (id, record.busy, record.needs_you, record.unread, &record.project_id, acp.is_ephemeral_session(id)).hash(h);
+                }
+            }),
+        ),
+        (
+            "sessions",
+            part(|h| {
+                for (id, session) in &acp.sessions {
+                    let project = session.rest.get("projectId").and_then(Value::as_str);
+                    (id, std::mem::discriminant(&session.status), session.turn_busy(), &session.agent_id, project, &session.last_error).hash(h);
+                    acp.is_ephemeral_session(id).hash(h);
+                }
+                for (agent, status) in &acp.agent_status {
+                    (agent, status.as_str()).hash(h);
+                }
+            }),
+        ),
+        ("needs_you", part(|h| s.needs_you_chats().hash(h))),
+        ("viewing", part(|h| (s.viewing(), crate::view::active_chat_session(s)).hash(h))),
+        (
+            "terminals",
+            part(|h| {
+                for terminal in s.session.terms.sessions.sessions.values() {
+                    let live = terminal.status == model::terminal::Status::Live;
+                    (&terminal.id, &terminal.project_id, live, r.live.output_at.contains_key(&terminal.id)).hash(h);
+                }
+            }),
+        ),
+        (
+            "agents",
+            part(|h| {
+                for config in &s.session.composer.agents {
+                    let text = |key: &str| config.raw.get(key).and_then(Value::as_str);
+                    (&config.id, &config.name, text("templateId"), text("icon")).hash(h);
+                }
+                s.session.composer.namespaces.hash(h);
+                for (key, live) in &acp.config_to_live_agent {
+                    (key, live.as_str()).hash(h);
+                }
+            }),
+        ),
+        ("agent_icons", s.agent_icons.revision()),
+        ("project_icons", part(|h| project_icons(s, collapsed, h))),
+    ]
 }
 
-/// The chat list, its index rows, and each row's age label.
-fn chats(s: &State, now: f64, h: &mut DefaultHasher) {
-    s.session.chats.rev().hash(h);
-    for chat in s.session.chats.list() {
-        crate::ids::age_parts(now, chat.last_activity_at).hash(h);
-    }
-    for entry in s.session.chat.acp.session_index.iter().chain(&s.rail.listed) {
-        entry.get("id").and_then(Value::as_str).hash(h);
-        for field in INDEX_FIELDS {
-            match entry.get(field) {
-                Some(Value::Array(items)) => {
-                    items.len().hash(h);
-                    for item in items {
-                        item.as_str().hash(h);
-                    }
+/// One index row: its id and the fields the rail reads, as the code reads them (strings, and
+/// `agents` as a list of strings).
+fn index_row(entry: &serde_json::Map<String, Value>, h: &mut DefaultHasher) {
+    entry.get("id").and_then(Value::as_str).hash(h);
+    for field in INDEX_FIELDS {
+        match entry.get(field) {
+            Some(Value::Array(items)) => {
+                items.len().hash(h);
+                for item in items {
+                    item.as_str().hash(h);
                 }
-                other => {
-                    usize::MAX.hash(h);
-                    other.and_then(Value::as_str).hash(h);
-                }
+            }
+            other => {
+                usize::MAX.hash(h);
+                other.and_then(Value::as_str).hash(h);
             }
         }
     }
-}
-
-/// Live work: the host's chat records, this client's sessions and agents, the chats on screen
-/// and open in tabs, and the terminals.
-fn live(s: &State, h: &mut DefaultHasher) {
-    let acp = &s.session.chat.acp;
-    for (id, record) in &s.rail.live.activity.sessions {
-        (id, record.busy, record.needs_you, record.unread, &record.project_id, acp.is_ephemeral_session(id)).hash(h);
-    }
-    for (id, session) in &acp.sessions {
-        let project = session.rest.get("projectId").and_then(Value::as_str);
-        (id, std::mem::discriminant(&session.status), session.turn_busy(), &session.agent_id, project, &session.last_error).hash(h);
-        acp.is_ephemeral_session(id).hash(h);
-    }
-    for (agent, status) in &acp.agent_status {
-        (agent, status.as_str()).hash(h);
-    }
-    s.needs_you_chats().hash(h);
-    s.viewing().hash(h);
-    crate::view::active_chat_session(s).hash(h);
-    for terminal in s.session.terms.sessions.sessions.values() {
-        let live = terminal.status == model::terminal::Status::Live;
-        (&terminal.id, &terminal.project_id, live, s.rail.live.output_at.contains_key(&terminal.id)).hash(h);
-    }
-}
-
-/// What a chat's agent icon resolves through: the agent configs, the chats' config
-/// namespaces, the live agents' configs, and the icons' own overlay and decodes.
-fn agents(s: &State, h: &mut DefaultHasher) {
-    for config in &s.session.composer.agents {
-        let text = |key: &str| config.raw.get(key).and_then(Value::as_str);
-        (&config.id, &config.name, text("templateId"), text("icon")).hash(h);
-    }
-    s.session.composer.namespaces.hash(h);
-    for (key, live) in &s.session.chat.acp.config_to_live_agent {
-        (key, live.as_str()).hash(h);
-    }
-    s.agent_icons.revision().hash(h);
 }
 
 /// Whether each drawn project's logo has decoded. Asking keeps the pictures the rail shows in

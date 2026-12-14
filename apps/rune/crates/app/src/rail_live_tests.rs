@@ -162,7 +162,7 @@ fn terminal_output_spins_its_project_for_two_seconds() {
 #[test]
 fn a_multi_agent_chat_shows_its_stack_and_count() {
     let mut s = seeded(2, json!({}));
-    s.session.chat.acp.session_index = vec![
+    *s.session.chat.acp.session_index = vec![
         json!({ "id": "chat-0", "title": "Chat 0", "agents": ["a", "a", "b", "c"], "startedBy": "chat-1" }),
         json!({ "id": "chat-1", "title": "Planner" }),
     ]

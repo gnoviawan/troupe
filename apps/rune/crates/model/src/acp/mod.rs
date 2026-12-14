@@ -173,7 +173,7 @@ pub struct State {
     pub commands_seq: BTreeMap<String, LogPoint>,
     pub session_usage: BTreeMap<String, Usage>,
     /// The persisted chat index; the model reads which sessions it holds.
-    pub session_index: Vec<Object>,
+    pub session_index: revised::Revised<Vec<Object>>,
     /// Waiting on the user, keyed by request id.
     pub pending_permissions: BTreeMap<String, PendingPermission>,
     /// Waiting on the user, keyed by question id.

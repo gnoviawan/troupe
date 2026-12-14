@@ -11,7 +11,7 @@ use super::{Effect, Env, Event, State, step};
 use crate::Ids;
 
 fn state_with_index(ids: &[(&str, &str)]) -> State {
-    let session_index = ids
+    let session_index: Vec<_> = ids
         .iter()
         .map(|(id, project)| {
             let Value::Object(row) = json!({ "id": id, "projectId": project }) else {
@@ -21,7 +21,7 @@ fn state_with_index(ids: &[(&str, &str)]) -> State {
         })
         .collect();
     State {
-        session_index,
+        session_index: session_index.into(),
         ..State::default()
     }
 }

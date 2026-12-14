@@ -236,6 +236,9 @@ impl State {
                 });
             }
         }
-        self.session_index = merged;
+        // An unchanged reload keeps the index's revision, so views keyed by it stay cached.
+        if *self.session_index != merged {
+            *self.session_index = merged;
+        }
     }
 }

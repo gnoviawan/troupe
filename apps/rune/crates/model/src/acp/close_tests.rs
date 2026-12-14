@@ -38,7 +38,7 @@ fn state(delete_advertised: bool) -> State {
         let Value::Object(row) = json!({ "id": id, "agentId": "agent-1", "projectId": "p" }) else { unreachable!() };
         row
     };
-    let mut state = State { session_index: vec![row("s1"), row("s2")], ..State::default() };
+    let mut state = State { session_index: vec![row("s1"), row("s2")].into(), ..State::default() };
     state.agents.insert("agent-1".into(), json!({ "capabilities": caps }));
     state
 }
