@@ -651,8 +651,8 @@ fn commit_diff(s: &State, t: &'static Tokens, id: &str, path: &str, commit: &str
         .child(text(path.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
         .child(text(commit[..commit.len().min(7)].to_owned()).font(mono(MICRO, 400.0, 16.0)).color(c.muted_foreground));
     let body = match s.session.history.diffs.get(id) {
-        Some(Read::Ready((_, true))) => center_note(t, "This diff is too large to show."),
-        Some(Read::Ready((patch, _))) if patch.trim().is_empty() => center_note(t, "No changes to show"),
+        Some(Read::Ready((_, true))) => crate::git_diff_pane::empty(t, "This diff is too large to show.", None),
+        Some(Read::Ready((patch, _))) if patch.trim().is_empty() => crate::git_diff_pane::empty(t, "No diff available", Some(crate::git_diff_pane::EMPTY_DETAIL)),
         Some(Read::Ready(_)) => {
             let (get, get_mut) = (id.to_owned(), id.to_owned());
             DiffView::new(
@@ -664,7 +664,13 @@ fn commit_diff(s: &State, t: &'static Tokens, id: &str, path: &str, commit: &str
             .grow(1.0)
             .min_h(0.0)
         }
-        Some(Read::Failed(error)) => center_note(t, &format!("Couldn't load the diff: {error}")),
+        Some(Read::Failed(error)) => {
+            // Retry reads the patch again: a tab with no stored read asks the host on the next frame.
+            let retry = id.to_owned();
+            crate::git_diff_pane::failure(t, format!("diff-retry-{id}"), error, move |s: &mut State| {
+                s.session.history.diffs.remove(&retry);
+            })
+        }
         _ => center_note(t, "Loading diff..."),
     };
     col().key(format!("tab-body-{id}")).w_full().grow(1.0).min_h(0.0).child(header).child(body)

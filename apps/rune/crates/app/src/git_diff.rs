@@ -9,11 +9,10 @@ use theme::Tokens;
 use troupe_protocol::ws::WsRequestType;
 use ui::git::{glyph, hunk, split_path};
 use ui::type_::{MICRO, sans};
-use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
-use crate::git_gate::gated;
 use crate::git::WorkingDiffView;
+use crate::git_gate::gated;
 use crate::sync::{CLOSED, Pending};
 
 /// This device's diff layout (`termul.gitDiffViewMode` in React's localStorage): `inline` or
@@ -98,17 +97,18 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab) -> Option<El> {
     let Tab::Diff { id, cwd, path, staged } = tab else {
         return None;
     };
-    let header = header(t, id, path, *staged);
+    let header = header(s, t, id, path, *staged);
     let body = diff_body(s, t, id, cwd, path, *staged);
     Some(col().key(format!("tab-body-{id}")).w_full().grow(1.0).min_h(0.0).child(header).child(body))
 }
 
 /// The diff's header: the file, its folder and the side shown.
-pub fn header(t: &Tokens, id: &str, path: &str, staged: bool) -> El {
+pub fn header(s: &State, t: &Tokens, id: &str, path: &str, staged: bool) -> El {
     let c = &t.colors;
     let (name, dir) = split_path(path);
-    let side = if staged { "Staged" } else { "Unstaged" };
-    row()
+    // `sideLabel ?? (selectedStaged ? 'Staged' : 'Working tree')`.
+    let side = if staged { "Staged" } else { "Working tree" };
+    let mut head = row()
         .key(format!("diff-header-{id}"))
         .w_full()
         .h(36.0)
@@ -119,24 +119,36 @@ pub fn header(t: &Tokens, id: &str, path: &str, staged: bool) -> El {
         .child(icon(glyph("FileDiff"), 13.0).color(c.muted_foreground))
         .child(text(name.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line())
         .child(text(dir.to_owned()).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0))
-        .child(text(side).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground))
+        .child(
+            row()
+                .h(20.0)
+                .px(6.0)
+                .items_center()
+                .radius(6.0)
+                .border(1.0, c.border)
+                .child(text(side).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground).single_line()),
+        );
+    // `+{added} −{removed}` once the diff is read.
+    if let Some(diff) = s.session.git.diff_views.get(id).filter(|diff| !diff.text.trim().is_empty()) {
+        let (added, removed) = diff.view.files().iter().fold((0, 0), |(a, r), file| (a + file.additions(), r + file.deletions()));
+        head = head.child(
+            text(format!("+{added} \u{2212}{removed}"))
+                .font(sans(MICRO, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .label(format!("{added} added, {removed} removed"))
+                .single_line(),
+        );
+    }
+    head.child(crate::git_diff_pane::mode_track(s, t, id))
 }
 
 /// The diff of one file side under view key `id`: the view, its read failure, or a note.
 pub fn diff_body(s: &State, t: &'static Tokens, id: &str, cwd: &str, path: &str, staged: bool) -> El {
-    let c = &t.colors;
     match (s.session.git.diff_views.get(id), s.session.git.cache.diff_error(cwd, path, staged)) {
-        (Some(diff), _) if diff.text.trim().is_empty() => note(t, "No changes to show"),
+        (Some(diff), _) if diff.text.trim().is_empty() => crate::git_diff_pane::empty(t, "No diff available", Some(crate::git_diff_pane::EMPTY_DETAIL)),
         (Some(_), _) => {
             let (get, get_mut, select_id) = (id.to_owned(), id.to_owned(), id.to_owned());
             let (ann_id, ann_cwd, ann_path) = (id.to_owned(), cwd.to_owned(), path.to_owned());
-            let split = s.session.git.diff_mode.mode == DiffMode::Split;
-            let toggle = Button::new(if split { "Inline" } else { "Side-by-side" })
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .build(t)
-                .key(format!("diff-mode-{id}"))
-                .on_press(move |s: &mut State| s.set_diff_mode(if split { DiffMode::Unified } else { DiffMode::Split }));
             let view = DiffView::new(
                 move |s: &State| view_of(s, &get),
                 move |s: &mut State| &mut s.session.git.diff_views.entry(get_mut.clone()).or_insert_with(WorkingDiffView::empty).view,
@@ -152,24 +164,11 @@ pub fn diff_body(s: &State, t: &'static Tokens, id: &str, cwd: &str, path: &str,
             .build(s, theme::kit(s.theme, s.dark))
             .grow(1.0)
             .min_h(0.0);
-            col().grow(1.0).min_h(0.0).child(toggle).child(view)
+            col().grow(1.0).min_h(0.0).child(view)
         }
         (None, Some(error)) => {
             let (cwd, path, staged) = (cwd.to_owned(), path.to_owned(), staged);
-            col()
-                .grow(1.0)
-                .w_full()
-                .center()
-                .gap(12.0)
-                .child(text(format!("Couldn't load the diff: {error}")).font(sans(12.0, 400.0, 16.0)).color(c.destructive).wrap())
-                .child(
-                    Button::new("Retry")
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
-                        .build(t)
-                        .key(format!("diff-retry-{id}"))
-                        .on_press(move |s: &mut State| s.read_diff(cwd.clone(), path.clone(), staged)),
-                )
+            crate::git_diff_pane::failure(t, format!("diff-retry-{id}"), &error, move |s: &mut State| s.read_diff(cwd.clone(), path.clone(), staged))
         }
         (None, None) => note(t, "Loading diff..."),
     }

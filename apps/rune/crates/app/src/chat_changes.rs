@@ -47,7 +47,7 @@ pub struct ChatChanges {
     /// The last discard's error, by chat.
     pub errors: BTreeMap<String, String>,
     /// The files each chat showed when its changes were last looked at (`changesFingerprint`).
-    pub seen: BTreeMap<String, String>,
+    pub seen: crate::chat_changes_seen::Seen,
     refreshed: BTreeMap<String, Refresh>,
     /// The chats holding a diff-stat watch, with the folder each watches.
     watched: BTreeMap<String, String>,
@@ -186,12 +186,13 @@ impl State {
 
     /// The segment's blue dot: changed files not looked at yet.
     pub(crate) fn chat_changes_new(&self, session: &str, changes: &ChatChangedFiles) -> bool {
-        !changes.files.is_empty() && self.session.chat.changes.seen.get(session).map(String::as_str) != Some(changed_files::fingerprint(&changes.files).as_str())
+        !changes.files.is_empty() && !self.session.chat.changes.seen.is_seen(session, &changed_files::fingerprint(&changes.files))
     }
 
     fn mark_changes_seen(&mut self, session: &str) {
         if let Some(view) = self.chat_changes(session) {
-            self.session.chat.changes.seen.insert(session.to_owned(), changed_files::fingerprint(&view.changes.files));
+            let fingerprint = changed_files::fingerprint(&view.changes.files);
+            self.mark_seen_files(session, &fingerprint);
         }
     }
 
@@ -202,6 +203,7 @@ impl State {
     /// full-window diagram closed, and when this tick wants to run next.
     pub(crate) fn chat_changes_tick(&mut self) -> (bool, Option<f64>) {
         let changed = self.table_zoom_tick() | self.diagram_zoom_tick();
+        self.read_changes_seen();
         self.skill_index_tick();
         let visible = crate::view::active_chat_session(self);
         // Shown means drawn last frame anywhere (a pane that isn't active, a quick chat), as

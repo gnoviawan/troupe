@@ -676,10 +676,12 @@ pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
             .gap(8.0)
             .items_center()
             .child(icon(glyph("ChevronLeft"), 16.0).color(c.muted_foreground))
-            .child(text(file.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0))
+            .child(text(file.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
             .on_press(|s: &mut State| {
                 s.git_step(model::git::Event::SetSelectedFile(None));
             });
+        // The phone header's Inline | Split track (`GitDiffPane variant="mobile"`).
+        let back = row().w_full().pr(8.0).items_center().child(back.grow(1.0).min_w(0.0)).child(crate::git_diff_pane::mode_track(s, t, GIT_SHEET));
         let body = crate::git_diff::diff_body(s, t, GIT_SHEET, &cwd, &file, s.session.git.selected_staged);
         return outer(col().key("git-sheet-diff").w_full().child(back).child(body));
     }
@@ -759,7 +761,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, layer: &mut Vec<El>) -
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(crate::git_diff::header(t, id, &file, s.session.git.selected_staged))
+            .child(crate::git_diff::header(s, t, id, &file, s.session.git.selected_staged))
             .child(crate::git_diff::diff_body(s, t, id, cwd, &file, s.session.git.selected_staged)),
         None => select_a_file(t),
     };
