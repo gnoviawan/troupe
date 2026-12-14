@@ -345,7 +345,8 @@ fn append_record_then(
     // with a shorter one (and a rollback `set_len(len)` against a stale,
     // larger offset would zero-extend it). One `fstat` validates the cache;
     // any mismatch (or unknown state) falls back to the full tail probe.
-    let current_len = file.metadata()?.len();
+    let file_metadata = file.metadata()?;
+    let current_len = file_metadata.len();
     let len = match *slot {
         Some(cached) if cached == current_len => current_len,
         _ => {
@@ -390,6 +391,13 @@ fn append_record_then(
     }
     file.flush()?;
     *tails.slot(tool_event) = Some(len + bytes.len() as u64);
+    super::cursor_replay::note_append(
+        &path,
+        &file_metadata,
+        len,
+        len + bytes.len() as u64,
+        record.seq,
+    );
     current.last_seq = record.seq;
     current.last_activity_at = record.recorded_at;
     if is_tool_event(&record.type_) {

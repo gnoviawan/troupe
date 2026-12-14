@@ -35,6 +35,7 @@ use crate::acp::session_persistence::{
 
 mod activity;
 mod fanout;
+mod ring_replay;
 mod session_log;
 mod tickets;
 mod watch_bridge;
@@ -737,5 +738,7 @@ impl std::error::Error for HostRecordError {}
 mod epoch_tests;
 #[cfg(test)]
 mod log_integrity_tests;
+#[cfg(test)]
+mod ring_replay_tests;
 #[cfg(test)]
 mod tests;

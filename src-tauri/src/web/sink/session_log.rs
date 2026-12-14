@@ -45,6 +45,7 @@ use crate::acp::session_persistence::{
 use crate::web::ws::{tier_of, ReliabilityTier, SequencedEvent};
 
 use super::fanout::Gaps;
+use super::ring_replay::completed_turn_ids;
 use super::{ClientId, EventStream, LogHead, ReplayResult, StreamItem, WsRelaySink};
 
 /// Per-session seq counter + append-only bounded ring (held under
@@ -160,6 +161,10 @@ impl SeqAuthority for RelaySeqAuthority {
 /// replay gate (and the WS read loop awaiting the handler inline) until the
 /// keepalive watchdog drops the connection.
 const REPLAY_MAX_PASSES: u32 = 4;
+
+/// A durable cursor replay at least this slow is logged: it is the cost a
+/// reconnecting client waits through before its subscribe answers.
+const SLOW_DURABLE_REPLAY: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// One contiguous run of sequence numbers missing from `cursor+1..=frontier`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -638,6 +643,14 @@ impl WsRelaySink {
 
         let gate = self.replay_gate(sid).await;
         let _replay_guard = gate.lock().await;
+        // The common reconnect misses a handful of events the ring still
+        // holds: answer from the ring with no disk read.
+        if let Some(subscribed) =
+            self.subscribe_from_ring(sid, cursor, log_epoch, client_id, &gaps, closing)
+        {
+            return subscribed;
+        }
+        let started = std::time::Instant::now();
         let mut by_seq = BTreeMap::new();
         // Issue #836 safety net: bound the durable re-read retry loop. A hole
         // that never fills (dropped-before-registration events) must terminate
@@ -663,19 +676,11 @@ impl WsRelaySink {
                 // turns. This replaces the eager full-scan restoration that
                 // was removed from `with_persistence`; it reuses records
                 // already loaded for replay instead of scanning JSONL again.
-                let mut restored_turn_ids: Vec<String> = Vec::new();
-                for record in &durable {
-                    if record.type_ == "prompt_complete" {
-                        if let Some(turn_id) = record
-                            .payload
-                            .get("turnId")
-                            .and_then(serde_json::Value::as_str)
-                            .filter(|t| !t.is_empty())
-                        {
-                            restored_turn_ids.push(turn_id.to_string());
-                        }
-                    }
-                }
+                let restored_turn_ids = completed_turn_ids(
+                    durable
+                        .iter()
+                        .map(|record| (record.type_.as_str(), &record.payload)),
+                );
                 if !restored_turn_ids.is_empty() {
                     self.turn_watermark
                         .restore_completed(sid, restored_turn_ids);
@@ -774,32 +779,29 @@ impl WsRelaySink {
                 }
             }
 
-            // Re-validate under the still-held `sessions` lock: the session may
-            // have been forgotten while the durable replay was in flight.
-            if !self.session_known_locked(&sessions, sid) {
-                return (client_id, no_stream(), ReplayResult::NotFound, None);
-            }
-            let head = self.session_head_locked(&mut sessions, sid);
-            if log_epoch.is_some_and(|epoch| epoch != head.log_epoch) || cursor > head.head_seq {
-                info!(
-                    "[ws] subscribe cursor {cursor} does not belong to the log of session {} \
-                     (head {})",
-                    crate::logging::redact_session_id(sid),
-                    head.head_seq
-                );
-                return (client_id, no_stream(), ReplayResult::Stale, None);
-            }
-            // The replay drains through the connection queue at the peer's
-            // pace while live events keep arriving: room for what a long replay
-            // can overlap, so a healthy phone catching up is not closed and
-            // then replayed again forever. Bounded by the log capacity.
-            let (tx, rx) = mpsc::channel::<StreamItem>(
-                self.client_queue_capacity + by_seq.len().min(self.event_log_capacity),
+            let replayed = by_seq.len();
+            let subscribed = self.register_cursor_replay(
+                &mut sessions,
+                sid,
+                cursor,
+                log_epoch,
+                by_seq,
+                client_id,
+                &gaps,
+                closing,
             );
-            self.register(client_id, sid, tx, Arc::clone(&gaps), closing);
-            let count = by_seq.len() as u64;
-            let stream = EventStream::new(by_seq.into_values().collect(), rx, gaps);
-            return (client_id, stream, ReplayResult::Ok(count), Some(head));
+            drop(sessions);
+            let elapsed = started.elapsed();
+            if elapsed >= SLOW_DURABLE_REPLAY {
+                info!(
+                    "[ws] subscribe cursor {cursor} of session {} replayed {replayed} events \
+                     from disk in {} ms ({} passes)",
+                    crate::logging::redact_session_id(sid),
+                    elapsed.as_millis(),
+                    passes + 1
+                );
+            }
+            return subscribed;
         }
     }
 

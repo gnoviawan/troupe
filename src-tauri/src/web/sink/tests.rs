@@ -490,7 +490,10 @@ async fn durable_replay_catches_more_than_ring_capacity_then_streams_live() {
         .unwrap();
     let relay = Arc::new(WsRelaySink::with_persistence(2, persistence.clone()));
     let sinks: Vec<Arc<dyn EventSink>> = vec![relay.clone()];
-    for index in 1..=2 {
+    // Three events into a ring of two: seq 1 is evicted, so the cursor-0
+    // subscribe below cannot be served from the ring and takes the durable
+    // path this test is about.
+    for index in 1..=3 {
         fan_out(
             &sinks,
             Some("sess-durable"),
@@ -509,8 +512,8 @@ async fn durable_replay_catches_more_than_ring_capacity_then_streams_live() {
         .await
         .unwrap();
     // The first disk snapshot is now blocked. Inject more than ring capacity,
-    // forcing the handoff to detect missing 3..8 and retry durable replay.
-    for index in 3..=8 {
+    // forcing the handoff to detect missing 4..8 and retry durable replay.
+    for index in 4..=8 {
         fan_out(
             &sinks,
             Some("sess-durable"),

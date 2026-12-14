@@ -61,6 +61,7 @@ const TAIL_DEEPEN_MAX_LINES: usize = 16_384;
 const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 mod controls;
+mod cursor_replay;
 mod cwd;
 mod diff_stat;
 mod imported;
@@ -1586,8 +1587,31 @@ impl SessionPersistence {
             });
         }
         let dir = self.session_dir(&metadata.storage_key)?;
-        let mut records = load_jsonl(&dir.join(MESSAGES_FILE), session_id, false)?;
-        records.extend(load_jsonl(&dir.join(TOOL_CALLS_FILE), session_id, false)?);
+        let messages = dir.join(MESSAGES_FILE);
+        let tool_calls = dir.join(TOOL_CALLS_FILE);
+        // A cursor read only needs the records after the cursor: read each
+        // log backward to it instead of parsing the whole file (a 100 MB
+        // session took 5-7 s per reconnect for a 13-event catch-up). Cursor 0
+        // is a full read either way; it keeps the forward full parse.
+        let mut records = if cursor == 0 {
+            let mut records = load_jsonl(&messages, session_id, false)?;
+            records.extend(load_jsonl(&tool_calls, session_id, false)?);
+            for path in [&messages, &tool_calls] {
+                cursor_replay::note_replay_read(
+                    session_id,
+                    fs::metadata(path).map_or(0, |meta| meta.len()),
+                );
+            }
+            records
+        } else {
+            let mut records = cursor_replay::load_jsonl_after(&messages, session_id, cursor)?;
+            records.extend(cursor_replay::load_jsonl_after(
+                &tool_calls,
+                session_id,
+                cursor,
+            )?);
+            records
+        };
         validate_and_sort(&mut records)?;
         Ok(records
             .into_iter()
@@ -2819,6 +2843,10 @@ fn continuation_in_scope(
 
 #[cfg(test)]
 mod continued_from_tests;
+#[cfg(test)]
+pub(crate) use cursor_replay::replay_reads;
+#[cfg(test)]
+mod cursor_replay_tests;
 #[cfg(test)]
 mod cwd_tests;
 #[cfg(test)]
