@@ -179,6 +179,7 @@ fn route_racing_turns_on_only_with_an_enrolled_device_credential() {
         device_id: "install-device".into(),
         client_instance_id: "tab".into(),
         seed: 1,
+        expected_host_id: None,
         host_local: None,
         device: Some(auth.clone()),
     };

@@ -387,10 +387,69 @@ pub fn http_send_with(
     request: &HttpRequest,
     extra: &[(String, String)],
 ) -> Result<Value, HttpError> {
+    with_session(config, extra, |session| send_once(config, request, extra, session.as_deref()))
+}
+
+/// The bearer a request carries: the legacy token, else the device session (`crate::session`).
+fn bearer_header(config: &Config, session: Option<&str>) -> Option<String> {
+    config.token.as_deref().or(session).map(|t| format!("Bearer {t}"))
+}
+
+/// The session exchange on native: blocking `POST`s to the config's own base URL, with the
+/// route's extra headers (the Connect edge's credential on a relay route).
+struct NativeExchange<'a> {
+    base_url: &'a str,
+    extra: &'a [(String, String)],
+}
+
+impl crate::session::Exchange for NativeExchange<'_> {
+    type Guard = crate::session::ThreadFlight;
+    fn guard(&self, key: &str) -> impl std::future::Future<Output = Self::Guard> {
+        std::future::ready(crate::session::ThreadFlight::acquire(key))
+    }
+    fn now_ms(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+    fn post(
+        &self,
+        path: &str,
+        body: Option<String>,
+    ) -> impl std::future::Future<Output = Result<(u16, Vec<u8>), String>> {
+        let url = format!("{}{path}", self.base_url.trim_end_matches('/'));
+        std::future::ready(http_send_raw(&url, Method::Post, self.extra, body.as_deref()))
+    }
+    fn sign_external(&self, _: &str, _: &str) -> impl std::future::Future<Output = Option<String>> {
+        std::future::ready(None)
+    }
+}
+
+/// Run one request with the device session a device-authenticated config needs.
+fn with_session<R>(
+    config: &Config,
+    extra: &[(String, String)],
+    mut attempt: impl FnMut(Option<String>) -> Result<R, HttpError>,
+) -> Result<R, HttpError> {
+    let exchange = NativeExchange { base_url: &config.base_url, extra };
+    crate::session::block_on(crate::session::send(
+        crate::session::global(),
+        config,
+        &exchange,
+        |session| std::future::ready(attempt(session)),
+    ))
+}
+
+fn send_once(
+    config: &Config,
+    request: &HttpRequest,
+    extra: &[(String, String)],
+    session: Option<&str>,
+) -> Result<Value, HttpError> {
     let agent = http_agent();
     let budget = Some(Duration::from_millis(request.budget_ms()));
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
-    let bearer = config.token.as_ref().map(|t| format!("Bearer {t}"));
+    let bearer = bearer_header(config, session);
     let network = |e: ureq::Error| HttpError::Network(e.to_string());
     let mut response = match request.method {
         Method::Get | Method::Delete => {
@@ -478,6 +537,18 @@ pub fn http_send_ndjson_with(
     extra: &[(String, String)],
     on_frame: &mut dyn FnMut(Value),
 ) -> Result<Value, HttpError> {
+    with_session(config, extra, |session| {
+        stream_once(config, request, extra, session.as_deref(), on_frame)
+    })
+}
+
+fn stream_once(
+    config: &Config,
+    request: &HttpRequest,
+    extra: &[(String, String)],
+    session: Option<&str>,
+    on_frame: &mut dyn FnMut(Value),
+) -> Result<Value, HttpError> {
     use std::io::Read;
 
     use crate::http::{NdjsonLines, is_ndjson, stream_result};
@@ -490,8 +561,8 @@ pub fn http_send_ndjson_with(
         .config()
         .timeout_global(Some(STREAM_BUDGET))
         .build();
-    if let Some(token) = &config.token {
-        builder = builder.header("Authorization", &format!("Bearer {token}"));
+    if let Some(bearer) = bearer_header(config, session) {
+        builder = builder.header("Authorization", &bearer);
     }
     for (name, value) in extra {
         builder = builder.header(name, value);
@@ -567,6 +638,19 @@ pub fn http_get_bytes_with(
     path: &str,
     extra: &[(String, String)],
 ) -> Result<Vec<u8>, HttpError> {
+    // `/health` is public, and a probe must not wait on a session exchange.
+    if path == "/health" {
+        return bytes_once(config, path, extra, None);
+    }
+    with_session(config, extra, |session| bytes_once(config, path, extra, session.as_deref()))
+}
+
+fn bytes_once(
+    config: &Config,
+    path: &str,
+    extra: &[(String, String)],
+    session: Option<&str>,
+) -> Result<Vec<u8>, HttpError> {
     let agent = http_agent();
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), path);
     let network = |e: ureq::Error| HttpError::Network(e.to_string());
@@ -575,8 +659,8 @@ pub fn http_get_bytes_with(
         .config()
         .timeout_global(Some(Duration::from_secs(if path == "/health" { 10 } else { 120 })))
         .build();
-    if let Some(token) = &config.token {
-        builder = builder.header("Authorization", &format!("Bearer {token}"));
+    if let Some(bearer) = bearer_header(config, session) {
+        builder = builder.header("Authorization", &bearer);
     }
     for (name, value) in extra {
         builder = builder.header(name, value);

@@ -155,6 +155,7 @@ mod page {
                 device_id: device_id(storage.as_ref()),
                 client_instance_id: format!("rune-web-{}", random_hex(2)),
                 seed,
+                expected_host_id: None,
                 host_local: host_token.map(|token| client::HostLocalCredential::new(move || Some(token.clone()))),
                 device: secure.then(|| {
                     let store = client::browser_device::BrowserDeviceStore::new();

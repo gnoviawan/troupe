@@ -136,6 +136,10 @@ pub struct Config {
     /// is part of every `commandId`, so a client rebuilt for the same window
     /// never reuses an earlier client's ids.
     pub seed: u64,
+    /// The host this config was built for, when the caller knows it (a saved host, a relay
+    /// pairing, a Connect launch). Device challenges naming any other host are not signed
+    /// ([`crate::host_pin`]). `None` signs for whichever host answers (first sign-in, launcher).
+    pub expected_host_id: Option<String>,
     /// The host-local credential, for the desktop app's own server only.
     pub host_local: Option<HostLocalCredential>,
     /// The signed-device credential layer. `None` keeps legacy bearer-token behaviour.

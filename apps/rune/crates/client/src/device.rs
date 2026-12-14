@@ -404,6 +404,16 @@ impl DeviceAuth {
         self.record(host_id).is_some_and(|record| record.credential.is_some())
     }
 
+    /// The enrolled record for `host_id`, once it holds a credential: the HTTP session
+    /// exchange (`crate::session`) signs its challenge with it.
+    #[must_use]
+    pub fn enrolled_record(&self, host_id: &str) -> Option<DeviceKeyRecord> {
+        if !self.restore(host_id) {
+            return None;
+        }
+        self.record(host_id)
+    }
+
     /// The host key this device enrolled against for `host_id`, once it holds a
     /// credential there. The terminal relay channel pins its E2EE handshake to it.
     #[must_use]

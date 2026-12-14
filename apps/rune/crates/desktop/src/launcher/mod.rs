@@ -201,6 +201,7 @@ fn config(paths: &Paths, base_url: String, token: Option<String>, own: bool) -> 
         device_id: env("TROUPE_DEVICE_ID").unwrap_or_else(|| record::device_id(&paths.device_id_file())),
         client_instance_id: format!("troupe-rune-{pid}-{nanos:x}"),
         seed: (u64::from(pid) << 32) | u64::from(nanos),
+        expected_host_id: None,
         host_local,
         // The host-local desktop credential is a separate, stronger trust boundary.
         // Signed remote-device enrollment would not inherit it, so the app's own

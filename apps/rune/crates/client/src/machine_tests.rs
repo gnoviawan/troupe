@@ -27,6 +27,7 @@ fn the_fragment_token_is_removed_from_the_hash_and_from_debug() {
         device_id: "device".into(),
         client_instance_id: "tab".into(),
         seed: 1,
+        expected_host_id: None,
         host_local: Some(HostLocalCredential::new(|| Some(secret.to_owned()))),
         device: None,
     };

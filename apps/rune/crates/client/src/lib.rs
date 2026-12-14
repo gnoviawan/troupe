@@ -14,12 +14,14 @@ pub mod cursor;
 pub mod device;
 pub mod device_trust;
 pub mod e2ee;
+pub mod host_pin;
 pub mod http;
 pub mod ledger;
 pub mod link;
 pub mod machine;
 pub mod raced_ws;
 pub mod route_probe;
+pub mod session;
 pub mod terminal;
 pub mod ws;
 
@@ -39,6 +41,8 @@ pub use rune_core::machine::{Attempt, Effects};
 
 #[cfg(test)]
 mod machine_tests;
+#[cfg(test)]
+mod host_pin_tests;
 #[cfg(test)]
 mod ledger_tests;
 #[cfg(test)]

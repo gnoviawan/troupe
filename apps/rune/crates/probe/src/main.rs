@@ -46,6 +46,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         device_id: "probe".into(),
         client_instance_id: format!("probe-{}", std::process::id()),
         seed: u64::from(std::process::id()),
+        expected_host_id: None,
         host_local: None,
         device: None,
     };

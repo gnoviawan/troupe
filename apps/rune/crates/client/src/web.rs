@@ -366,11 +366,84 @@ pub async fn http_get_bytes_with(
     path: &str,
     extra: &[(String, String)],
 ) -> Result<Vec<u8>, HttpError> {
+    // `/health` is public, and a probe must not wait on a session exchange.
+    if path == "/health" {
+        return bytes_once(config, path, extra, None).await;
+    }
+    with_session(config, extra, |session| bytes_once(config, path, extra, session)).await
+}
+
+/// The bearer a request carries: the legacy token, else the device session (`crate::session`).
+fn bearer_header(config: &Config, session: Option<&str>) -> Option<String> {
+    config.token.as_deref().or(session).map(|t| format!("Bearer {t}"))
+}
+
+/// The session exchange in the browser: `fetch` `POST`s to the config's own base URL, with the
+/// route's extra headers, signed by the page's non-extractable WebCrypto key.
+struct WebExchange<'a> {
+    base_url: &'a str,
+    extra: &'a [(String, String)],
+}
+
+impl crate::session::Exchange for WebExchange<'_> {
+    type Guard = crate::session::LocalFlight;
+    fn guard(&self, key: &str) -> impl std::future::Future<Output = Self::Guard> {
+        thread_local! {
+            static FLIGHTS: std::rc::Rc<crate::session::LocalFlights> = std::rc::Rc::default();
+        }
+        FLIGHTS.with(|flights| flights.acquire(key))
+    }
+    fn now_ms(&self) -> u64 {
+        js_sys::Date::now() as u64
+    }
+    fn post(
+        &self,
+        path: &str,
+        body: Option<String>,
+    ) -> impl std::future::Future<Output = Result<(u16, Vec<u8>), String>> {
+        let url = format!("{}{path}", self.base_url.trim_end_matches('/'));
+        let extra = self.extra;
+        async move { http_send_raw(&url, Method::Post, extra, body.as_deref()).await }
+    }
+    fn sign_external(
+        &self,
+        public_spki: &str,
+        transcript: &str,
+    ) -> impl std::future::Future<Output = Option<String>> {
+        let promise = browser_device::sign(public_spki, transcript);
+        async move {
+            let signed = JsFuture::from(promise?).await.ok()?.as_string()?;
+            let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&signed).ok()?;
+            (raw.len() == 64).then_some(signed)
+        }
+    }
+}
+
+/// Run one request with the device session a device-authenticated config needs.
+async fn with_session<R, F, Fut>(
+    config: &Config,
+    extra: &[(String, String)],
+    attempt: F,
+) -> Result<R, HttpError>
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<R, HttpError>>,
+{
+    let exchange = WebExchange { base_url: &config.base_url, extra };
+    crate::session::send(crate::session::global(), config, &exchange, attempt).await
+}
+
+async fn bytes_once(
+    config: &Config,
+    path: &str,
+    extra: &[(String, String)],
+    session: Option<String>,
+) -> Result<Vec<u8>, HttpError> {
     let js = |e: JsValue| HttpError::Network(format!("{e:?}"));
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), path);
     let headers = Headers::new().map_err(js)?;
-    if let Some(token) = &config.token {
-        headers.set("Authorization", &format!("Bearer {token}")).map_err(js)?;
+    if let Some(bearer) = bearer_header(config, session.as_deref()) {
+        headers.set("Authorization", &bearer).map_err(js)?;
     }
     for (name, value) in extra {
         headers.set(name, value).map_err(js)?;
@@ -402,14 +475,21 @@ pub async fn http_send_with(
     request: &HttpRequest,
     extra: &[(String, String)],
 ) -> Result<Value, HttpError> {
+    with_session(config, extra, |session| send_once(config, request, extra, session)).await
+}
+
+async fn send_once(
+    config: &Config,
+    request: &HttpRequest,
+    extra: &[(String, String)],
+    session: Option<String>,
+) -> Result<Value, HttpError> {
     let js = |e: JsValue| HttpError::Network(format!("{e:?}"));
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
     let headers = Headers::new().map_err(js)?;
     headers.set("Accept", "application/json").map_err(js)?;
-    if let Some(token) = &config.token {
-        headers
-            .set("Authorization", &format!("Bearer {token}"))
-            .map_err(js)?;
+    if let Some(bearer) = bearer_header(config, session.as_deref()) {
+        headers.set("Authorization", &bearer).map_err(js)?;
     }
     for (name, value) in extra {
         headers.set(name, value).map_err(js)?;
@@ -471,7 +551,19 @@ pub async fn http_send_ndjson_with(
     config: &Config,
     request: &HttpRequest,
     extra: &[(String, String)],
-    mut on_frame: impl FnMut(Value),
+    on_frame: impl FnMut(Value),
+) -> Result<Value, HttpError> {
+    // A refusal before the stream starts is plain JSON, so a retry never repeats a frame.
+    let on_frame = RefCell::new(on_frame);
+    with_session(config, extra, |session| stream_once(config, request, extra, session, &on_frame)).await
+}
+
+async fn stream_once(
+    config: &Config,
+    request: &HttpRequest,
+    extra: &[(String, String)],
+    session: Option<String>,
+    on_frame: &RefCell<impl FnMut(Value)>,
 ) -> Result<Value, HttpError> {
     use crate::http::{NdjsonLines, is_ndjson, stream_result};
 
@@ -480,8 +572,8 @@ pub async fn http_send_ndjson_with(
     let headers = Headers::new().map_err(js)?;
     headers.set("Accept", "application/x-ndjson, application/json").map_err(js)?;
     headers.set("Content-Type", "application/json").map_err(js)?;
-    if let Some(token) = &config.token {
-        headers.set("Authorization", &format!("Bearer {token}")).map_err(js)?;
+    if let Some(bearer) = bearer_header(config, session.as_deref()) {
+        headers.set("Authorization", &bearer).map_err(js)?;
     }
     for (name, value) in extra {
         headers.set(name, value).map_err(js)?;
@@ -548,7 +640,7 @@ pub async fn http_send_ndjson_with(
             if let Some(result) = stream_result(&frame) {
                 outcome = Some(result);
             } else {
-                on_frame(frame);
+                (on_frame.borrow_mut())(frame);
             }
         }
         // The result is the last frame: a later read error must not discard it.

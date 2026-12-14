@@ -385,3 +385,165 @@ mod relay {
         assert_eq!(client.pending_signature_for_test(), None);
     }
 }
+
+/// A direct `/terminal/ws` endpoint with an enrolled device credential signs the host's
+/// challenge like `/ws` does, instead of authenticating as a legacy-token compat device.
+mod direct {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+    use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
+    use rune_core::machine::Attempt;
+    use serde_json::{Value, json};
+    use troupe_protocol::ws::AuthChallenge;
+
+    use crate::device::{DeviceAuth, DeviceCredentialStore, MemoryDeviceStore, generate_device_key, transcript};
+    use crate::machine::{Effect, Event, Machine, SocketEvent};
+    use crate::terminal::TerminalClient;
+
+    const HOST: &str = "host-1";
+    const HOST_SPKI: &str = "host-key";
+
+    /// A direct config that still carries the legacy token, with `device`.
+    fn direct_config(device: DeviceAuth) -> crate::machine::Config {
+        let mut config = crate::reconnect_tests::config();
+        config.device = Some(device);
+        config
+    }
+
+    fn device(enrolled: bool) -> (DeviceAuth, String) {
+        let store = std::sync::Arc::new(MemoryDeviceStore::default());
+        let mut record = generate_device_key().unwrap();
+        let spki = record.public_spki.clone();
+        if enrolled {
+            record.host_public_spki = Some(HOST_SPKI.into());
+            record.credential = Some("device-credential".into());
+            record.device_id = Some("registry-device".into());
+            store.try_save(HOST, &record).unwrap();
+        }
+        (DeviceAuth::new(store), spki)
+    }
+
+    fn sends(fx: &[Effect<crate::terminal::Output>]) -> Vec<Value> {
+        fx.iter()
+            .filter_map(|e| match e {
+                Effect::Send { text, .. } => Some(serde_json::from_str(text).unwrap()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn open(client: &mut TerminalClient) -> (Attempt, Vec<Value>) {
+        let fx: Vec<_> = client.step(Event::Start, 0.0).into_iter().collect();
+        let Some(Effect::Open { socket, url }) = fx.into_iter().find(|e| matches!(e, Effect::Open { .. })) else {
+            panic!("no socket opened");
+        };
+        assert_eq!(url, "ws://127.0.0.1:8190/terminal/ws");
+        let fx: Vec<_> = client.step(Event::Socket(SocketEvent::Opened(socket)), 0.0).into_iter().collect();
+        (socket, sends(&fx))
+    }
+
+    fn challenge_frame() -> String {
+        json!({
+            "type": "authChallenge",
+            "payload": {
+                "version": 2,
+                "hostId": HOST,
+                "publicSpki": HOST_SPKI,
+                "nonce": "nonce-1",
+                "expiresAt": u64::MAX,
+                "carrier": "terminal/ws",
+            }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn a_direct_terminal_with_an_enrolled_device_sends_a_signed_authenticate() {
+        let (device, spki) = device(true);
+        let mut client = TerminalClient::new(direct_config(device));
+        let (socket, early) = open(&mut client);
+        assert!(early.is_empty(), "no token authenticate before the host's challenge: {early:?}");
+
+        let fx: Vec<_> =
+            client.step(Event::Socket(SocketEvent::Text(socket, challenge_frame())), 0.1).into_iter().collect();
+        let sent = sends(&fx);
+        assert_eq!(sent.len(), 1, "{fx:?}");
+        let auth = &sent[0];
+        assert_eq!(auth["type"], "authenticate");
+        let payload = &auth["payload"];
+        assert_eq!(payload["version"], 2);
+        assert_eq!(payload["credential"], "device-credential");
+        assert_eq!(payload["deviceId"], "registry-device");
+        assert!(payload.get("token").is_none(), "the legacy token rides along: {payload}");
+        let challenge = AuthChallenge {
+            version: 2,
+            host_id: HOST.into(),
+            public_spki: HOST_SPKI.into(),
+            nonce: "nonce-1".into(),
+            expires_at: u64::MAX,
+            carrier: "terminal/ws".into(),
+        };
+        let text = transcript(&challenge, "device-credential", &spki);
+        let der = B64.decode(payload["publicSpki"].as_str().unwrap()).unwrap();
+        let signature = B64.decode(payload["signature"].as_str().unwrap()).unwrap();
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &der[26..])
+            .verify(text.as_bytes(), &signature)
+            .expect("signed with the enrolled device key");
+    }
+
+    #[test]
+    fn a_direct_terminal_without_a_credential_for_the_host_keeps_the_token() {
+        let (device, _) = device(false);
+        let mut client = TerminalClient::new(direct_config(device));
+        let (socket, _) = open(&mut client);
+        let fx: Vec<_> =
+            client.step(Event::Socket(SocketEvent::Text(socket, challenge_frame())), 0.1).into_iter().collect();
+        let sent = sends(&fx);
+        assert_eq!(sent.len(), 1, "{fx:?}");
+        assert_eq!(sent[0]["payload"]["token"], "t0ken");
+        assert!(sent[0]["payload"].get("credential").is_none());
+    }
+
+    #[test]
+    fn a_direct_terminal_for_another_host_does_not_sign_the_challenge() {
+        let (device, _) = device(true);
+        // This config is for host-x; its server relays HOST's challenge.
+        let mut config = direct_config(device);
+        config.expected_host_id = Some("host-x".into());
+        let mut client = TerminalClient::new(config);
+        let (socket, _) = open(&mut client);
+        let fx: Vec<_> =
+            client.step(Event::Socket(SocketEvent::Text(socket, challenge_frame())), 0.1).into_iter().collect();
+        let sent = sends(&fx);
+        assert_eq!(sent.len(), 1, "{fx:?}");
+        let payload = &sent[0]["payload"];
+        assert!(payload.get("credential").is_none() && payload.get("signature").is_none(), "{payload}");
+        assert!(!fx.iter().any(|e| matches!(e, Effect::Sign { .. })), "no signature asked for");
+        assert_eq!(payload["token"], "t0ken", "only this route's own token goes");
+    }
+
+    #[test]
+    fn a_direct_terminal_for_the_challenging_host_signs() {
+        let (device, _) = device(true);
+        let mut config = direct_config(device);
+        config.expected_host_id = Some(HOST.into());
+        let mut client = TerminalClient::new(config);
+        let (socket, _) = open(&mut client);
+        let fx: Vec<_> =
+            client.step(Event::Socket(SocketEvent::Text(socket, challenge_frame())), 0.1).into_iter().collect();
+        let sent = sends(&fx);
+        assert_eq!(sent[0]["payload"]["credential"], "device-credential");
+    }
+
+    #[test]
+    fn a_direct_host_that_sends_no_challenge_gets_the_token_after_the_wait() {
+        let (device, _) = device(true);
+        let mut client = TerminalClient::new(direct_config(device));
+        let (_, early) = open(&mut client);
+        assert!(early.is_empty());
+        assert!(sends(&client.step(Event::Tick, 1.9).into_iter().collect::<Vec<_>>()).is_empty());
+        let sent = sends(&client.step(Event::Tick, 2.0).into_iter().collect::<Vec<_>>());
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["payload"]["token"], "t0ken");
+    }
+}

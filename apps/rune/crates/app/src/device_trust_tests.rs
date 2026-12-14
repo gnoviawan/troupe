@@ -92,6 +92,7 @@ pub(crate) fn host_config() -> client::Config {
         device_id: "d".into(),
         client_instance_id: "i".into(),
         seed: 0,
+        expected_host_id: None,
         host_local: Some(client::HostLocalCredential::new(|| Some("host-proof".into()))),
         device: None,
     }
@@ -1170,6 +1171,7 @@ fn standalone_web_state() -> State {
         device_id: "device".into(),
         client_instance_id: "client".into(),
         seed: 0,
+        expected_host_id: None,
         host_local: None,
         device: None,
     });
@@ -1675,6 +1677,7 @@ fn raced_reload_authenticated_reply() -> AuthenticatedReply {
         device_id: "d".into(),
         client_instance_id: "i".into(),
         seed: 0,
+        expected_host_id: None,
         host_local: None,
         device: Some(device),
     });

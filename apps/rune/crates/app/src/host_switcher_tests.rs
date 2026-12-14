@@ -1071,3 +1071,36 @@ fn remote_access_settings_row_opens_the_page() {
     assert!(rt.state.overlays.is_open(crate::settings_view::APP));
     assert_eq!(rt.state.settings_ui.page, Some(crate::settings_remote_access::PAGE));
 }
+
+/// What one saved host advertises never changes which host another config signs device
+/// challenges for (`client::host_pin`): host alpha listing beta's origin as its own route does
+/// not lock the launch config for that origin out of beta.
+#[test]
+fn a_host_advertising_another_hosts_origin_does_not_repin_other_configs() {
+    let (mut s, _) = seeded_state(true, "host-alpha");
+    s.remote_hosts
+        .upsert_host(
+            &auth_host("host-alpha", "Home Studio", "spki-alpha"),
+            &[tunnel_route("https://alpha.example.com"), tunnel_route("https://beta.example.com")],
+            NOW - 60_000,
+        )
+        .unwrap();
+    let alpha = s.config_for_host("host-alpha").expect("alpha config");
+    assert_eq!(alpha.expected_host_id.as_deref(), Some("host-alpha"));
+    // The launch or first-run config for beta's origin was not built for a saved host.
+    let launch = client::Config {
+        base_url: "https://beta.example.com".into(),
+        token: None,
+        device_id: "install".into(),
+        client_instance_id: "win".into(),
+        seed: 1,
+        expected_host_id: None,
+        host_local: None,
+        device: s.host_switcher.device_auth.clone(),
+    };
+    assert!(client::host_pin::admits(&launch, "host-beta", "test"), "beta's own origin still signs for beta");
+    let beta = s.config_for_host("host-beta").expect("beta config");
+    assert_eq!(beta.expected_host_id.as_deref(), Some("host-beta"));
+    assert!(client::host_pin::admits(&beta, "host-beta", "test"));
+    assert!(!client::host_pin::admits(&beta, "host-alpha", "test"), "beta's config refuses alpha");
+}

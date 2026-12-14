@@ -79,6 +79,7 @@ fn host_admin() -> State {
     s.first_run.config = Some(client::Config {
         base_url: "http://127.0.0.1:1".into(), token: None,
         device_id: "d".into(), client_instance_id: "i".into(), seed: 0,
+        expected_host_id: None,
         host_local: Some(client::HostLocalCredential::new(|| Some("host-proof".into()))),
         device: None,
     });

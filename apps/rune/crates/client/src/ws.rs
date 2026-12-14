@@ -157,7 +157,7 @@ type Fx = Effects<Effect<Output>>;
 
 /// How long a signed-device client waits for `authChallenge` before treating
 /// the host as a pre-credential server. Mirrors the React transport.
-const DEVICE_CHALLENGE_WAIT_S: f64 = 2.0;
+pub(crate) const DEVICE_CHALLENGE_WAIT_S: f64 = 2.0;
 /// Approval polling cadence while enrollment is pending.
 const DEVICE_APPROVAL_POLL_S: f64 = 1.0;
 #[derive(Default, serde::Deserialize)]
@@ -426,6 +426,19 @@ impl WsClient {
         let Some(device) = &self.config.device else {
             return self.send_legacy_authenticate(socket, fx);
         };
+        if !crate::host_pin::admits(&self.config, &challenge.host_id, "/ws") {
+            self.link_step(
+                LinkEvent::AuthRefused {
+                    socket,
+                    code: crate::host_pin::HOST_ID_MISMATCH.into(),
+                    message: crate::host_pin::MISMATCH_MESSAGE.into(),
+                    fatal: true,
+                },
+                now,
+                fx,
+            );
+            return;
+        }
         let _ = device.restore(&challenge.host_id);
         let mut payload = match device.payload(&challenge, self.config.token.as_deref(), false) {
             Ok(payload) => payload,

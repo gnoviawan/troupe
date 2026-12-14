@@ -29,6 +29,7 @@ fn config() -> Option<client::Config> {
         seed: (u64::from(pid) << 32) | u64::from(nanos),
         // `TROUPE_HOST_LOCAL_TOKEN` is the desktop server's credential, so this window can
         // draw SSH. Without it the shell stays a remote client.
+        expected_host_id: None,
         host_local: std::env::var("TROUPE_HOST_LOCAL_TOKEN").ok().filter(|v| !v.is_empty()).map(|token| {
             client::HostLocalCredential::new(move || Some(token.clone()))
         }),

@@ -130,6 +130,7 @@ fn paired_host() -> Host {
         device_id: "install-device".into(),
         client_instance_id: "tab".into(),
         seed: 7,
+        expected_host_id: None,
         host_local: None,
         device: Some(auth),
     };
@@ -197,6 +198,7 @@ fn a_challenge_that_cannot_be_signed_never_falls_back_to_legacy() {
         device_id: "install-device".into(),
         client_instance_id: "tab".into(),
         seed: 7,
+        expected_host_id: None,
         host_local: None,
         device: Some(auth),
     };
@@ -255,6 +257,7 @@ fn host_with_credential(read: impl Fn() -> Option<String> + Send + Sync + 'stati
         device_id: "install-device".into(),
         client_instance_id: "tab".into(),
         seed: 7,
+        expected_host_id: None,
         host_local: Some(HostLocalCredential::new(read)),
         device: Some(auth),
     };
@@ -313,6 +316,7 @@ fn pairing_enrollment_sends_the_pairing_code_and_stores_the_reply() {
         device_id: "install-device".into(),
         client_instance_id: "tab".into(),
         seed: 7,
+        expected_host_id: None,
         host_local: None,
         device: Some(auth),
     };
@@ -537,6 +541,7 @@ fn pairing_expired_refusal_clears_secret_and_halts_and_stored_credential_check_w
             device_id: "install-device".into(),
             client_instance_id: "tab".into(),
             seed: 7,
+            expected_host_id: None,
             host_local: None,
             device: Some(pairing_auth.clone()),
         }),
@@ -607,6 +612,7 @@ fn host_key_changed_from_a_pairing_fragment_discards_the_pairing_and_keeps_the_h
             device_id: "install-device".into(),
             client_instance_id: "tab".into(),
             seed: 7,
+            expected_host_id: None,
             host_local: None,
             device: Some(auth.clone()),
         }),
@@ -647,4 +653,50 @@ fn the_authenticate_reply_says_whether_this_device_may_ask_to_make_changes() {
     assert!(!open.can_request_changes);
     assert_eq!(open.changes_code.as_deref(), Some("482913"));
     assert!(!decode(json!({})).can_request_changes);
+}
+
+/// A `/ws` config built for one host never signs a challenge that names another: a server
+/// relaying that host's challenge gets no signed authenticate to replay.
+#[test]
+fn a_config_for_another_host_halts_before_signing() {
+    let mut host = paired_host();
+    // An enrolled credential for "host" that a relayed challenge could otherwise get signed.
+    let mut record = crate::device::generate_device_key().unwrap();
+    record.host_public_spki = Some(HOST_KEY.into());
+    record.credential = Some("host-credential".into());
+    record.device_id = Some("registry-device".into());
+    host.store.install("host", record);
+    host.client = WsClient::new(Config { expected_host_id: Some("host-x".into()), ..host.client.config().clone() });
+    host.open();
+    let out = host.frame(challenge());
+    assert!(host.requests("authenticate").is_empty(), "no authentication material leaves");
+    assert!(
+        out.iter().any(|output| matches!(
+            output,
+            Output::Status(Status::Halted { code, message })
+                if code == "HOST_ID_MISMATCH" && message.contains("pair it again or forget it")
+        )),
+        "{out:?}"
+    );
+    assert!(host.store.load("host").is_some(), "the other host's credential is kept");
+}
+
+/// Signing in on a URL pins nothing beyond that config: a host that later answers there with
+/// a new identity (reinstalled, tunnel repointed) is not halted for a config with no expected
+/// host.
+#[test]
+fn a_signed_in_url_does_not_lock_out_a_new_identity_there() {
+    let mut host = paired_host();
+    signed_connect(&mut host, false);
+    host.reply("authenticate", success("approved"));
+    let mut fresh = paired_host();
+    fresh.client = WsClient::new(host.client.config().clone());
+    fresh.open();
+    let mut reinstalled = challenge();
+    reinstalled["payload"]["hostId"] = json!("host-reinstalled");
+    let out = fresh.frame(reinstalled);
+    assert!(
+        !out.iter().any(|output| matches!(output, Output::Status(Status::Halted { code, .. }) if code == "HOST_ID_MISMATCH")),
+        "{out:?}"
+    );
 }

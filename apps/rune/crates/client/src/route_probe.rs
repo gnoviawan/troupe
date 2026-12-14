@@ -167,6 +167,7 @@ impl RouteProbe {
             device_id: String::new(),
             client_instance_id: String::new(),
             seed: 1,
+            expected_host_id: None,
             host_local: None,
             device: None,
         };

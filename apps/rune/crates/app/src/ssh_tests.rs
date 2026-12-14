@@ -48,6 +48,7 @@ fn ssh_workspace() -> Runtime<State> {
         device_id: "device".into(),
         client_instance_id: "client".into(),
         seed: 0,
+        expected_host_id: None,
         host_local: Some(HostLocalCredential::new(|| None)),
         device: None,
     });
@@ -676,6 +677,7 @@ fn the_desktop_launch_config_makes_ssh_available_only_with_its_host_local_creden
         device_id: "d".into(),
         client_instance_id: "i".into(),
         seed: 0,
+        expected_host_id: None,
         host_local: own.then(|| client::HostLocalCredential::new(|| Some("t".to_owned()))),
         device: None,
     };

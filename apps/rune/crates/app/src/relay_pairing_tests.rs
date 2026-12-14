@@ -120,6 +120,7 @@ fn a_relay_pairing_code_races_only_the_relay_route() {
         device_id: "install".to_owned(),
         client_instance_id: "rune-test".to_owned(),
         seed: 1,
+        expected_host_id: None,
         host_local: None,
         device: Some(device),
     };

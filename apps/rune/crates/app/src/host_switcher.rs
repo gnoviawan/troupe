@@ -411,7 +411,7 @@ impl State {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn config_for_host(&self, host_id: &str) -> Option<client::Config> {
+    pub(crate) fn config_for_host(&self, host_id: &str) -> Option<client::Config> {
         if host_id == LOCAL_HOST_ID {
             return crate::LAUNCH.get().and_then(|launch| launch.config.clone());
         }
@@ -429,6 +429,9 @@ impl State {
             device_id: self.session.device_id.clone(),
             client_instance_id: format!("rune-{}", crate::ids::uuid()),
             seed: crate::seed(),
+            // This config signs device challenges for this saved host only (`client::host_pin`):
+            // a route's server cannot relay another host's challenge.
+            expected_host_id: Some(saved.id.clone()),
             host_local: None,
             device,
         })
@@ -776,10 +779,8 @@ impl State {
             let pairing = url
                 .fragment()
                 .and_then(|frag| client::device::pairing_from_fragment(frag).ok().flatten());
-            let target_host_id = pairing
-                .as_ref()
-                .map(|p| p.host_id.clone())
-                .unwrap_or_else(|| LOCAL_HOST_ID.to_owned());
+            let paired_host_id = pairing.as_ref().map(|p| p.host_id.clone());
+            let target_host_id = paired_host_id.clone().unwrap_or_else(|| LOCAL_HOST_ID.to_owned());
             url.set_fragment(None);
             let base_url = url.as_str().trim_end_matches('/').to_owned();
             if let Some(wake) = self.waker.clone() {
@@ -791,6 +792,7 @@ impl State {
                     device_id: self.session.device_id.clone(),
                     client_instance_id: format!("rune-{}", crate::ids::uuid()),
                     seed: crate::seed(),
+                    expected_host_id: paired_host_id,
                     host_local: None,
                     device,
                 };

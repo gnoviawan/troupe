@@ -346,6 +346,7 @@ impl State {
             device_id,
             client_instance_id: crate::ids::uuid(),
             seed: crate::seed(),
+            expected_host_id: Some(host_id.to_owned()),
             host_local: None,
             device: Some(device),
         };

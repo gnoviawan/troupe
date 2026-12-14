@@ -39,6 +39,7 @@ fn config() -> Config {
         device_id: "dev-1".into(),
         client_instance_id: "tab-1".into(),
         seed: 7,
+        expected_host_id: None,
         host_local: None,
         device: None,
     }

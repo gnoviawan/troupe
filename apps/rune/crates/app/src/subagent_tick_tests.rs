@@ -196,6 +196,7 @@ fn the_ssh_workspace_over_a_quick_chat_stops_its_tick() {
             device_id: "device".into(),
             client_instance_id: "client".into(),
             seed: 0,
+            expected_host_id: None,
             host_local: Some(client::HostLocalCredential::new(|| None)),
             device: None,
         });

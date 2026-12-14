@@ -51,6 +51,7 @@ fn sftp_runtime() -> Runtime<State> {
         device_id: "device".into(),
         client_instance_id: "client".into(),
         seed: 0,
+        expected_host_id: None,
         host_local: Some(HostLocalCredential::new(|| None)),
         device: None,
     });
