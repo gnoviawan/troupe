@@ -42,6 +42,7 @@ impl State {
             }
         }
         self.overlays.open(EDITOR);
+        self.ssh_keys_editor_opened();
     }
 
     /// Saves the editor's host. `connect` opens a session once the save is stored.

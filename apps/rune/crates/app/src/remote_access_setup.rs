@@ -59,10 +59,12 @@ impl Step {
     }
 }
 
-/// Where the flow was started from, for the boundary log. Rune has no tool-strip popover.
+/// Where the flow was started from, for the boundary log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     StatusCard,
+    /// The desktop tool strip's Remote access popover (React `openRemoteAccessSetup('popover')`).
+    Popover,
     Resume,
 }
 
@@ -70,6 +72,7 @@ impl Source {
     const fn name(self) -> &'static str {
         match self {
             Source::StatusCard => "status-card",
+            Source::Popover => "popover",
             Source::Resume => "resume",
         }
     }

@@ -38,6 +38,10 @@ pub enum Call {
     Delete { id: String, name: String },
     Duplicate(String),
     Import,
+    /// The host editor's `ssh_list_keys`.
+    Keys,
+    /// The host editor's `ssh_inspect_key`, with the request it answers.
+    Inspect(u64),
     Open(String),
     Sessions,
     /// A reply that only needs a failure shown.
@@ -95,6 +99,11 @@ pub struct HostForm {
     pub tags: TextEdit,
     pub error: Option<String>,
     pub saving: bool,
+    /// The keys in `~/.ssh` and what the host says about the typed path (`ssh_keys`).
+    pub keys: crate::ssh_keys::KeyHelp,
+    /// The password and key passphrase fields show their text (`SecretInput`'s Show/Hide).
+    pub show_password: bool,
+    pub show_passphrase: bool,
 }
 
 /// The open host menu: the host id, the secondary-press point (none when it opened from More),
@@ -241,6 +250,12 @@ impl State {
     }
 
     pub(crate) fn ssh_replied(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
+        // The host editor's key help (`ssh_keys`) reads its own answers.
+        let call = match call {
+            Call::Keys => return self.ssh_keys_listed(result),
+            Call::Inspect(seq) => return self.ssh_key_inspected(seq, result),
+            call => call,
+        };
         let failed = failure(&result);
         let data = result.ok().flatten().unwrap_or(Value::Null);
         match call {
@@ -320,6 +335,7 @@ impl State {
                 let effects = self.ssh.model.opened(&attempt, answer);
                 self.ssh_run(effects);
             }
+            Call::Keys | Call::Inspect(_) => {}
             Call::Sessions => self.ssh_restore(&data),
             Call::Quiet(what) => {
                 if let Some((code, message)) = failed {

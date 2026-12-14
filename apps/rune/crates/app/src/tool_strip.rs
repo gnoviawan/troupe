@@ -257,6 +257,14 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
         );
     }
     strip = strip.child(crate::host_switcher_view::tool_strip_button(s, t));
+    // React mounts the Remote access popover in the desktop app only; the web client shows the
+    // server QR and the connection lamp in that slot.
+    // It is about THIS computer (React reads the Tauri host's own status), so it shows only
+    // while the active host is this desktop's own server, not a remote one.
+    #[cfg(not(target_arch = "wasm32"))]
+    if s.host_is_local() {
+        strip = strip.child(crate::remote_access_popover_view::strip_button(s, t));
+    }
     // React's connection lamp is the web client. The desktop app hides it.
     #[cfg(target_arch = "wasm32")]
     {

@@ -324,7 +324,7 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     crate::ssh_files_view::dialogs(s, t, layer);
 }
 
-fn field(t: &Tokens, label: &str, edit: &rune::TextEdit, key: &str, on_edit: fn(&mut State) -> &mut rune::TextEdit, secret: bool, placeholder: &str) -> El {
+pub(crate) fn field(t: &Tokens, label: &str, edit: &rune::TextEdit, key: &str, on_edit: fn(&mut State) -> &mut rune::TextEdit, secret: bool, placeholder: &str) -> El {
     let c = &t.colors;
     let mut input = text_input(edit, sans(14.0, 400.0, 20.0))
         .single_line()
@@ -388,11 +388,14 @@ fn host_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .gap(12.0)
         .child(col().gap(4.0).child(text("Sign in with").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground)).child(methods));
     sign_in = match form.auth.as_str() {
-        "key" => sign_in
-            .child(field(t, "Private key path", &form.key_path, "ssh-form-key", |s| &mut s.ssh.form.key_path, false, ""))
-            .child(field(t, "Key passphrase (optional, saved to the keychain)", &form.passphrase, "ssh-form-passphrase", |s| &mut s.ssh.form.passphrase, true, "")),
-        "password" => sign_in.child(field(t, "Password (optional, saved to the keychain)", &form.password, "ssh-form-password", |s| &mut s.ssh.form.password, true, "")),
-        _ => sign_in,
+        "key" => crate::ssh_keys_view::key_fields(s, t, layer).into_iter().fold(sign_in, |col, e| col.child(e)),
+        "password" => sign_in.child(crate::ssh_keys_view::password_field(s, t)),
+        _ => sign_in.child(
+            text("Uses the keys loaded in your SSH agent (ssh-agent, Pageant or the Windows OpenSSH agent). Nothing secret is stored by Troupe.")
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .wrap(),
+        ),
     };
     let organize = col()
         .w_full()
