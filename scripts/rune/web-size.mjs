@@ -50,8 +50,9 @@ export async function measure(dir) {
   )
 }
 
-// Placeholder while the opt-level 3 build's size is measured.
-export const BUDGET = { name: 'app_bg.wasm', raw: 60_000_000, br: 14_000_000 }
+// 10% over the 51,428,293 B raw and 12,112,399 B Brotli measured in #2880 at Rune 413bddc,
+// opt-level 3. Raise it in the PR that grows the bundle.
+export const BUDGET = { name: 'app_bg.wasm', raw: 56_600_000, br: 13_300_000 }
 
 export function overBudget(rows, budget = BUDGET) {
   const row = rows.find((r) => r.name === budget.name)
