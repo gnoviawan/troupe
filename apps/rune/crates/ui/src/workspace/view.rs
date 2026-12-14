@@ -73,6 +73,8 @@ pub struct Slots<'a> {
     pub glyph: &'a dyn Fn(&Tab) -> Option<El>,
     /// A chat tab's status slot, closed dimming and spoken status.
     pub chat_tab: &'a dyn Fn(&Tab) -> ChatTab,
+    /// A browser tab's Agent and Annotating marks and its Stop.
+    pub browser_tab: &'a dyn Fn(&Tab) -> super::BrowserTab,
     /// An editor path is saving or reloading: its Close items are disabled and it is left
     /// out of bulk-close targets (`busyEditorPathSet`).
     pub editor_busy: &'a dyn Fn(&str) -> bool,
@@ -101,6 +103,7 @@ pub(super) struct Ctx<'a, S> {
     pub(super) badge: &'a dyn Fn(&Tab) -> usize,
     pub(super) glyph: &'a dyn Fn(&Tab) -> Option<El>,
     pub(super) chat_tab: &'a dyn Fn(&Tab) -> ChatTab,
+    pub(super) browser_tab: &'a dyn Fn(&Tab) -> super::BrowserTab,
     pub(super) still: bool,
     pub(super) editor_busy: &'a dyn Fn(&str) -> bool,
     pub(super) editor_slot: &'a dyn Fn(&str) -> crate::editor::EditorSlot,
@@ -175,6 +178,7 @@ pub fn view<S: 'static>(
         badge: slots.badge,
         glyph: slots.glyph,
         chat_tab: slots.chat_tab,
+        browser_tab: slots.browser_tab,
         still: cx.is_reduced_motion(),
         editor_busy: slots.editor_busy,
         editor_slot: slots.editor_slot,

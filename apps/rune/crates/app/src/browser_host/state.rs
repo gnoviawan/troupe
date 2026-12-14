@@ -282,6 +282,9 @@ pub struct BrowserUi {
     /// Panes closed while their `browser_tab_open` was on its way, with the owner
     /// `(projectId, sessionId)` the host needs to close the tab its reply names.
     pub(crate) closed_opening: BTreeMap<String, (String, Option<String>)>,
+    /// The page each restored browser tab was saved at, by browser label, until its pane
+    /// exists and the tab is shown, when it opens the page (`createTab(id, tab.url)`).
+    pub(crate) restored: BTreeMap<String, String>,
 }
 
 impl BrowserUi {

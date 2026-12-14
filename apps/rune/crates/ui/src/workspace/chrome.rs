@@ -320,7 +320,8 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
                 .child(supplied_glyph.unwrap_or_else(|| icon(glyph, 12.0).color(ink).group_color(if active { ink } else { c.foreground }).a11y_hidden()))
                 .child(label_view)
                 .children(chat_status(ctx, tab))
-                .children(tab_badge(ctx, tab)),
+                .children(tab_badge(ctx, tab))
+                .children(super::browser_mark::marks(ctx, tab)),
         )
         .child(close_slot);
     chrome = if active {

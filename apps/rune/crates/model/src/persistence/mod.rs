@@ -11,7 +11,7 @@
 pub mod pane_tree;
 pub mod terminal_layout;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -195,6 +195,8 @@ pub fn filter_expanded_dirs(dirs: &[String], root: Option<&str>) -> Vec<String> 
 pub struct Hydrated {
     pub tree: ProjectWorkspace,
     pub files: Files,
+    /// The page each restored browser tab was saved at, by its browser label.
+    pub browser_urls: BTreeMap<String, String>,
     /// The device holds a record that did not decode: the tree is a fresh one, and writing
     /// it would replace the stored record.
     pub unreadable: bool,
@@ -214,6 +216,7 @@ pub fn hydrate(
     let mut fresh = |unreadable| Hydrated {
         tree: tree::create_project_workspace(ids),
         files: Files::default(),
+        browser_urls: BTreeMap::new(),
         unreadable,
     };
     let Some(raw) = raw.map(unwrap_stored).filter(|v| !v.is_null()) else {
@@ -235,9 +238,10 @@ pub fn hydrate(
         active: record.active_file_path.clone(),
         expanded_dirs: filter_expanded_dirs(&record.expanded_dirs, root_path),
     };
+    let mut browser_urls = BTreeMap::new();
     let tree = match &record.pane_layout {
         Some(layout) => {
-            let restored = pane_tree::deserialize(layout, ids, fx);
+            let restored = pane_tree::deserialize_with_urls(layout, ids, fx, &mut browser_urls);
             let open: BTreeSet<String> = files.open.iter().map(|f| f.file_path.clone()).collect();
             let clean = pane_tree::reconcile_terminal_tabs(
                 &restored,
@@ -253,6 +257,7 @@ pub fn hydrate(
     Hydrated {
         tree,
         files,
+        browser_urls,
         unreadable: false,
     }
 }

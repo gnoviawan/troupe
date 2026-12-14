@@ -46,6 +46,7 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
             badge: &|_| 0,
             glyph: &|_| None,
             chat_tab: &move |_| chat,
+            browser_tab: &|_| super::BrowserTab::default(),
             editor_busy: &move |_| busy,
             editor_slot: &move |_| slot,
             terminal_closing: &|_| false,

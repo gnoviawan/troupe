@@ -9,8 +9,10 @@ mod controls;
 mod debug_console;
 mod offline;
 mod replies;
+mod restore;
 mod start_page;
 mod state;
+mod tab_mark;
 mod view;
 
 use client::ws::Command;
@@ -114,6 +116,7 @@ impl State {
             now_u64(),
         );
         self.browser.reported_visible.remove(id);
+        self.browser.restored.remove(id);
         if self.browser.focused.as_deref() == Some(id) {
             self.browser.focused = None;
         }
@@ -206,17 +209,19 @@ impl State {
             .active_project()
             .map(|p| p.id.clone())
             .unwrap_or_default();
+        // A restored tab starts at the page it was saved at, which opens once it is shown.
+        let page = self.browser.restored.get(tab_id).cloned().unwrap_or_default();
         if !self.browser.session.tabs.contains_key(tab_id) {
             step_session(
                 &mut self.browser.session,
-                SessionEvent::CreateTab(tab_id.to_owned(), String::new()),
+                SessionEvent::CreateTab(tab_id.to_owned(), page.clone()),
                 now_u64(),
             );
         }
         self.browser
             .panes
             .entry(tab_id.to_owned())
-            .or_insert_with(|| PaneRuntime::new(project_id, ""));
+            .or_insert_with(|| PaneRuntime::new(project_id, &page));
     }
 
     /// Navigates `tab_id` to `raw_url` (normalizing shorthand inputs like `:3000`).
@@ -795,5 +800,7 @@ mod annotate_keys_tests;
 mod controls_tests;
 #[cfg(test)]
 mod offline_tests;
+#[cfg(test)]
+mod tab_mark_tests;
 #[cfg(test)]
 mod tests;

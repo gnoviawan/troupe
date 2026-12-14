@@ -8,6 +8,7 @@
 //! record (`model::persistence`) and drains [`Workspace::requests`] for what needs the server.
 //! [`view`] draws it for an app state `S` reached through a lens.
 
+mod browser_mark;
 mod bulk_close;
 mod chat_drag;
 mod chrome;
@@ -17,6 +18,8 @@ mod dnd;
 mod tab_scroll;
 mod view;
 
+#[cfg(test)]
+mod browser_mark_tests;
 #[cfg(test)]
 mod chat_drag_tests;
 #[cfg(test)]
@@ -35,6 +38,7 @@ use model::workspace::{self as store, Event, PaneNode, Position, ProjectWorkspac
 use model::{Effect, Ids};
 use rune::{PointerPress, TextEdit, Tx};
 
+pub use browser_mark::{BrowserTab, TabStop};
 pub use bulk_close::BulkClose;
 pub use chat_drag::ChatDrag;
 pub use dnd::{DropTarget, Geometry, Side, zone_at, zone_rect};
@@ -67,6 +71,9 @@ pub enum Request {
     KillTerminal { terminal_id: String },
     /// A chat tab's Reload this chat.
     ReloadChat { session_id: String },
+    /// A browser tab's Stop (`BrowserAgentTabStop`): end the agent's browsing for this chat
+    /// session until the user's next message.
+    StopBrowserAgent { session_id: String },
     /// The bulk-close dialog's Save & Close: save every dirty editor among these tabs, then
     /// close them all. Nothing closes when one save fails. The token ties this request to one
     /// pending dialog, so a late completion from another project cannot close its tabs.

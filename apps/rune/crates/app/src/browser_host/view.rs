@@ -295,6 +295,7 @@ impl State {
 
         // Sync screencast watches with visibility changes.
         let visible = self.browser.visible_now.borrow().clone();
+        changed |= self.open_restored_pages(&visible);
         if visible != self.browser.reported_visible {
             let prev = std::mem::replace(&mut self.browser.reported_visible, visible.clone());
             for id in prev.difference(&visible) {

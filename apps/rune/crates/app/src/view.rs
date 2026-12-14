@@ -553,6 +553,7 @@ fn main_area(
                 model::workspace::Tab::AgentChat { session_id, .. } => workspace_chat_tab(s, session_id),
                 _ => ui::workspace::ChatTab::default(),
             },
+            browser_tab: &|tab: &model::workspace::Tab| s.browser_tab_mark(tab),
             editor_busy: &|path: &str| {
                 s.session.editors.docs.docs.get(path).is_some_and(|doc| doc.saving.is_some() || doc.load == model::editor::Load::Loading)
             },
