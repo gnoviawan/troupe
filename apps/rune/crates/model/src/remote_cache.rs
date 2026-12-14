@@ -219,13 +219,19 @@ impl OfflineChatCache {
     /// Cached chats for `host_id`, newest `updated_at` first (ties broken by `chat_id`).
     #[must_use]
     pub fn list_host(&self, host_id: &str) -> Vec<OfflineCachedChat> {
+        self.host_chats(host_id).into_iter().cloned().collect()
+    }
+
+    /// The same chats as `list_host`, in the same order, borrowed rather than cloned.
+    #[must_use]
+    pub fn host_chats(&self, host_id: &str) -> Vec<&OfflineCachedChat> {
         if host_id.is_empty() || host_id == LOCAL_HOST_ID {
             return Vec::new();
         }
         let Some(chats) = self.hosts.get(host_id) else {
             return Vec::new();
         };
-        let mut out: Vec<OfflineCachedChat> = chats.values().cloned().collect();
+        let mut out: Vec<&OfflineCachedChat> = chats.values().collect();
         out.sort_by(|a, b| {
             b.updated_at
                 .unwrap_or(0)

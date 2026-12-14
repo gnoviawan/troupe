@@ -1,7 +1,9 @@
 //! The Projects section grouped by computer: one folding section per computer
 //! the window is connected to, This computer first. The shown computer keeps
 //! its full rows (chats, actions, drag). A parked computer lists its open
-//! projects, and pressing one shows that computer with the project open.
+//! projects, and pressing one shows that computer with the project open. An
+//! offline computer's section folds; open, it offers a Reconnect row and the
+//! chats saved on this device, read only.
 
 use client::link::Status;
 use model::projects::Project;
@@ -62,7 +64,7 @@ pub(crate) fn sections(s: &State, t: &'static Tokens, shown_rows: El, collapsed:
     let mut out = col().w_full().gap(if collapsed { 6.0 } else { 2.0 });
     for (index, (id, state)) in computers(s).into_iter().enumerate() {
         let shown = std::ptr::eq(state, s);
-        let folded = s.fleet.folded.contains(&id);
+        let folded = s.computer_folded(&id);
         let label = computer_label(s, &id);
         if collapsed {
             if index > 0 {
@@ -74,7 +76,11 @@ pub(crate) fn sections(s: &State, t: &'static Tokens, shown_rows: El, collapsed:
                 continue;
             }
         }
-        if !shown {
+        if !shown && crate::fleet::parked_offline(state) {
+            if !collapsed {
+                out = out.child(offline_rows(s, t, &id, &label, state));
+            }
+        } else if !shown {
             out = out.child(parked_rows(t, &id, &label, state, collapsed));
         } else if let Some(rows) = shown_rows.take() {
             out = out.child(rows);
@@ -160,4 +166,48 @@ fn parked_row(t: &'static Tokens, host_id: &str, parked: &State, project: &Proje
     shell::project_row(t, &project.name, lead, false, collapsed, None, None, |_: &mut State| {})
         .key(format!("computer-{host_id}-project-{}", project.id))
         .on_press(move |s: &mut State| s.show_project_on(&host, &id))
+}
+
+/// An offline computer's open section: Reconnect, then its saved chats.
+fn offline_rows(s: &State, t: &'static Tokens, host_id: &str, label: &str, parked: &State) -> El {
+    let reconnecting = matches!(parked.session.status, Status::Connecting | Status::Reconnecting { .. });
+    let host = host_id.to_owned();
+    let mut reconnect = shell::nav_row(
+        t,
+        glyph("RefreshCw"),
+        if reconnecting { "Reconnecting…" } else { "Reconnect" },
+        false,
+        reconnecting,
+    )
+    .key(format!("computer-{host_id}-reconnect"));
+    if !reconnecting {
+        reconnect = reconnect.on_press(move |s: &mut State| s.reconnect_parked(&host));
+    }
+    let chats = s.offline_chats.host_chats(host_id);
+    let mut rows = col()
+        .w_full()
+        .px(8.0)
+        .gap(1.0)
+        .role("list")
+        .label(format!("Saved chats from {label}"))
+        .child(reconnect);
+    if chats.is_empty() {
+        rows = rows.child(
+            text("No chats saved on this device.")
+                .key(format!("computer-{host_id}-no-saved"))
+                .font(sans(12.0, 400.0, 16.0))
+                .color(t.colors.muted_foreground)
+                .px(8.0)
+                .py(6.0)
+                .wrap(),
+        );
+    }
+    rows.children(chats.into_iter().map(|chat| {
+        let host = host_id.to_owned();
+        let chat_id = chat.chat_id.clone();
+        shell::nav_row(t, glyph("MessageSquare"), &chat.title, false, false)
+            .key(format!("computer-{host_id}-saved-{}", chat.chat_id))
+            .label(format!("{}, saved chat, read only", chat.title))
+            .on_press(move |s: &mut State| s.read_saved_chat(&host, &chat_id))
+    }))
 }

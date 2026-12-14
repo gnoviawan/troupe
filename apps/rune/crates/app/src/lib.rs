@@ -367,6 +367,7 @@ mod thread_window;
 mod relay_pairing;
 mod remote_hosts;
 mod remote_policy;
+mod saved_chat_view;
 #[cfg(test)]
 mod selected_agent_tests;
 mod session_effects;

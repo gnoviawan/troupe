@@ -310,7 +310,25 @@ fn offline_chat_reader(t: &Tokens, chat: &OfflineCachedChat) -> El {
                 .min_w(0.0),
         );
 
-    let messages = if chat.messages.is_empty() {
+    let messages = saved_messages(t, chat).max_h(192.0);
+
+    col()
+        .key("offline-chat-reader")
+        .w_full()
+        .padding(8.0)
+        .gap(8.0)
+        .radius(8.0)
+        .fill(c.card)
+        .border(1.0, c.border)
+        .child(header)
+        .child(messages)
+}
+
+/// A saved chat's messages, scrolling: the offline screen's reader and the
+/// saved chat dialog show them.
+pub(crate) fn saved_messages(t: &Tokens, chat: &OfflineCachedChat) -> El {
+    let c = &t.colors;
+    if chat.messages.is_empty() {
         text("No saved messages.")
             .font(sans(12.0, 400.0, 16.0))
             .color(c.muted_foreground)
@@ -320,7 +338,6 @@ fn offline_chat_reader(t: &Tokens, chat: &OfflineCachedChat) -> El {
         col()
             .key("offline-chat-messages")
             .w_full()
-            .max_h(192.0)
             .gap(6.0)
             .children(chat.messages.iter().enumerate().map(|(index, msg)| {
                 let is_user = msg.role == CachedMessageRole::User;
@@ -345,16 +362,5 @@ fn offline_chat_reader(t: &Tokens, chat: &OfflineCachedChat) -> El {
                     )
             }))
             .scroll(ScrollSpec { stick_bottom: false })
-    };
-
-    col()
-        .key("offline-chat-reader")
-        .w_full()
-        .padding(8.0)
-        .gap(8.0)
-        .radius(8.0)
-        .fill(c.card)
-        .border(1.0, c.border)
-        .child(header)
-        .child(messages)
+    }
 }
