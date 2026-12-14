@@ -51,6 +51,7 @@ pub fn resolve_catalog_entries(
             .pointer("/host/runtimes/unavailableReason")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let platform = crate::settings::agents::platform_arch(catalog);
         for agent in agents {
             let Some(id) = agent.get("id").and_then(Value::as_str) else {
                 continue;
@@ -133,7 +134,7 @@ pub fn resolve_catalog_entries(
                         .map(|_| "uvx".to_owned())
                 });
             let config = if status == AgentStatus::Ready {
-                derive_host_config(id, &agent_name, agent)
+                derive_host_config(id, &agent_name, agent, platform.as_deref())
             } else {
                 None
             };
@@ -214,7 +215,12 @@ fn env_map(v: Option<&Value>) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfig> {
+fn derive_host_config(
+    id: &str,
+    name: &str,
+    agent: &Value,
+    platform: Option<&str>,
+) -> Option<StoredConfig> {
     let reg_id = registry_config_id(id);
     if let Some(installed) = agent.get("installed").filter(|v| v.is_object())
         && let Some(command) = installed.get("command").and_then(Value::as_str)
@@ -228,6 +234,13 @@ fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfi
                     .collect()
             })
             .unwrap_or_default();
+        let mut env = env_map(installed.get("env"));
+        if env.is_empty()
+            && !crate::settings::agents::is_managed_npm(id)
+            && let Some(plat) = platform
+        {
+            env = env_map(agent.pointer(&format!("/distribution/binary/{plat}/env")));
+        }
         return Some(StoredConfig {
             id: reg_id.clone(),
             config_id: Some(reg_id),
@@ -235,7 +248,7 @@ fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfi
             template_id: Some(id.to_owned()),
             command: command.to_owned(),
             args,
-            env: env_map(installed.get("env")),
+            env,
             allow_terminal: false,
             icon: None,
             raw: Value::Null,
@@ -285,31 +298,5 @@ fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfi
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn derive_host_config_preserves_env() {
-        let npx_agent = serde_json::json!({
-            "distribution": { "npx": { "package": "pkg-a", "env": { "FOO": "1" } } }
-        });
-        assert_eq!(
-            derive_host_config("npx-agent", "Npx", &npx_agent).map(|c| c.env),
-            Some(BTreeMap::from([("FOO".to_owned(), "1".to_owned())]))
-        );
-        let uvx_agent = serde_json::json!({
-            "distribution": { "uvx": { "package": "pkg-b", "env": { "BAR": "2" } } }
-        });
-        assert_eq!(
-            derive_host_config("uvx-agent", "Uvx", &uvx_agent).map(|c| c.env),
-            Some(BTreeMap::from([("BAR".to_owned(), "2".to_owned())]))
-        );
-        let installed_agent = serde_json::json!({
-            "installed": { "command": "inst-cmd", "args": [], "env": { "BAZ": "3" } }
-        });
-        assert_eq!(
-            derive_host_config("inst-agent", "Inst", &installed_agent).map(|c| c.env),
-            Some(BTreeMap::from([("BAZ".to_owned(), "3".to_owned())]))
-        );
-    }
-}
+#[path = "entries_tests.rs"]
+mod tests;

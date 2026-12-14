@@ -7,7 +7,10 @@
 use client::http::{HttpError, HttpRequest, Method};
 use model::acp::{Event, PrepareOptions, PrepareRequest};
 use model::selector::{self as sel, PrepareError, SaveState, SetupPhase};
-use serde_json::{Value, json};
+use model::settings::agents::{
+    Derived, RegistryAgent, derive_agent_config, is_managed_npm, platform_arch,
+};
+use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::composer::selector::{AuthMethodView, SetupView, SignInView};
 use ui::overlay::ToastKind;
@@ -33,10 +36,59 @@ pub(crate) struct SelectorInstall {
     pub config_id: String,
     pub agent_id: String,
     pub name: String,
+    pub env: Map<String, Value>,
+}
+
+/// Archive target `env` for an archive install from `/acp/catalog`, matching
+/// `supported-acp-agents.ts` / `agent-setup.ts`. Managed-npm installs get `{}`.
+fn archive_install_env(catalog: Option<&Value>, agent_id: &str) -> Map<String, Value> {
+    if is_managed_npm(agent_id) {
+        return Map::new();
+    }
+    let Some(catalog) = catalog else {
+        return Map::new();
+    };
+    let Some(platform) = platform_arch(catalog) else {
+        return Map::new();
+    };
+    let Some(agent) = catalog
+        .get("agents")
+        .and_then(Value::as_array)
+        .and_then(|agents| {
+            agents
+                .iter()
+                .find(|a| a.get("id").and_then(Value::as_str) == Some(agent_id))
+        })
+    else {
+        return Map::new();
+    };
+    let Some(distribution) = agent.get("distribution").and_then(Value::as_object) else {
+        return Map::new();
+    };
+    let name = agent
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or(agent_id)
+        .to_owned();
+    let registry = RegistryAgent {
+        id: agent_id.to_owned(),
+        name,
+        version: String::new(),
+        description: String::new(),
+        distribution: distribution.clone(),
+    };
+    match derive_agent_config(&registry, &platform) {
+        Derived::NeedsInstall {
+            archive_url: Some(_),
+            env,
+            ..
+        } => env,
+        _ => Map::new(),
+    }
 }
 
 /// `installedBinaryConfig`: the launch config for an installed agent from the host's
-/// `{ command, args }`, or `None` when the reply carries no command.
+/// `{ command, args }`, preserving archive target `env` (plus any host `outcome.env`).
 pub(crate) fn installed_config(install: &SelectorInstall, outcome: Option<&Value>) -> Option<Value> {
     let command = outcome?
         .get("command")
@@ -48,11 +100,12 @@ pub(crate) fn installed_config(install: &SelectorInstall, outcome: Option<&Value
         .and_then(Value::as_array)
         .map(|a| a.iter().filter(|v| v.is_string()).cloned().collect())
         .unwrap_or_default();
-    let env: Value = outcome
-        .and_then(|o| o.get("env"))
-        .filter(|e| e.is_object())
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+    let mut env = install.env.clone();
+    if let Some(extra) = outcome.and_then(|o| o.get("env")).and_then(Value::as_object) {
+        for (k, v) in extra {
+            env.insert(k.clone(), v.clone());
+        }
+    }
     Some(json!({
         "id": install.config_id,
         "configId": install.config_id,
@@ -60,7 +113,7 @@ pub(crate) fn installed_config(install: &SelectorInstall, outcome: Option<&Value
         "templateId": install.agent_id,
         "command": command,
         "args": args,
-        "env": env,
+        "env": Value::Object(env),
         "allowTerminal": false,
     }))
 }
@@ -156,12 +209,14 @@ impl State {
             log::info!("[composer] the picked agent cannot be installed from the selector");
             return;
         };
+        let env = archive_install_env(self.session.composer.selector.acp_catalog.as_ref(), &entry.id);
         log::info!("[composer] installing an agent from the selector");
         self.session.composer.selector.installing = Some(SelectorInstall {
             host: host.clone(),
             config_id: config_id.to_owned(),
             agent_id: entry.id.clone(),
             name: entry.agent_name.clone(),
+            env,
         });
         self.command(
             WsRequestType::InstallAcpAgent,

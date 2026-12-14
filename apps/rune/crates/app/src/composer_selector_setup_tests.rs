@@ -175,3 +175,98 @@ fn env_var_and_unknown_types_are_guidance_and_blank_ids_are_dropped() {
     ]));
     assert_eq!(got, pairs(&[("env", "guidance"), ("future", "guidance")]));
 }
+
+#[test]
+fn archive_install_preserves_catalog_target_env_when_host_outcome_omits_env() {
+    let (mut s, host) = with_install_required();
+    s.session.composer.selector.acp_catalog = Some(json!({
+        "host": { "os": "linux", "arch": "x86_64" },
+        "agents": [
+            {
+                "id": "vtcode",
+                "name": "VT Code",
+                "status": "install-required",
+                "distribution": {
+                    "binary": {
+                        "linux-x86_64": {
+                            "cmd": "vtcode",
+                            "args": ["acp"],
+                            "archive": "https://example.com/vtcode-linux-x86_64.tar.gz",
+                            "env": {
+                                "VT_ACP_ENABLED": "1",
+                                "VT_ACP_ZED_ENABLED": "1"
+                            }
+                        }
+                    }
+                }
+            },
+            {
+                "id": "claude-acp",
+                "name": "Claude Agent",
+                "status": "install-required",
+                "distribution": {
+                    "npx": {
+                        "package": "@zed-industries/claude-agent-acp",
+                        "env": { "SHOULD_NOT_APPLY": "1" }
+                    },
+                    "binary": {
+                        "linux-x86_64": {
+                            "cmd": "claude-acp",
+                            "archive": "https://example.com/claude.tar.gz",
+                            "env": { "SHOULD_NOT_APPLY_ARCHIVE": "1" }
+                        }
+                    }
+                }
+            }
+        ]
+    }));
+
+    let mut tx = rune::Tx::default();
+    let vt_id = "acp-registry:vtcode";
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+    s.selector_act(&host, SelectorAct::Install(vt_id.into()), &mut tx);
+    let call = install_calls(&s)[0].0;
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(json!({ "command": "/bin/vtcode", "args": ["acp"] }))),
+    });
+
+    let writes = agents_writes(&s);
+    let saved = writes.last().unwrap().1["value"]["data"]
+        .as_array()
+        .cloned()
+        .unwrap();
+    let vt = saved
+        .iter()
+        .find(|c| c["id"] == vt_id)
+        .expect("vtcode saved");
+    assert_eq!(
+        vt["env"],
+        json!({
+            "VT_ACP_ENABLED": "1",
+            "VT_ACP_ZED_ENABLED": "1"
+        })
+    );
+
+    // Clear the previous in-flight setup save so a second install can run cleanly.
+    let write_call = writes.last().unwrap().0;
+    s.apply(Output::Reply { call: write_call, result: Ok(Some(json!({ "revision": 4 }))) });
+
+    let claude_id = "acp-registry:claude-acp";
+    s.selector_act(&host, SelectorAct::Install(claude_id.into()), &mut tx);
+    let claude_call = install_calls(&s).last().unwrap().0;
+    s.apply(Output::Reply {
+        call: claude_call,
+        result: Ok(Some(json!({ "command": "/bin/claude-acp", "args": [] }))),
+    });
+    let writes2 = agents_writes(&s);
+    let saved2 = writes2.last().unwrap().1["value"]["data"]
+        .as_array()
+        .cloned()
+        .unwrap();
+    let claude = saved2
+        .iter()
+        .find(|c| c["id"] == claude_id)
+        .expect("claude-acp saved");
+    assert_eq!(claude["env"], json!({}));
+}
