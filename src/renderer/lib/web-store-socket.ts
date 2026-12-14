@@ -28,6 +28,7 @@ import {
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from './host-context'
 import { ROUTE_CHANGED_CODE } from './ipc/http'
 import { logFrontendError } from './log-api'
+import { isActiveHostOnPage } from './page-host'
 import { normalizeRouteUrl, savedHostsStore } from './saved-hosts'
 import { isTauriContext } from './tauri-runtime'
 import { isHostedFleetLobbyActive, isHostedWebClient } from './troupe-connect/hosted-mode'
@@ -244,7 +245,7 @@ export class WebStoreSocket {
     const remote = getActiveRemoteRoute()
     if (remote) return remote.route.kind === 'relay'
     const activeId = getActiveHostId()
-    if (activeId === 'local') return false
+    if (isActiveHostOnPage()) return false
     const base = normalizeRouteUrl((await resolveActiveHostBaseUrl()) ?? '')
     if (!base) return false
     if (relayVerdict?.hostId === activeId && relayVerdict.base === base) {
@@ -323,7 +324,7 @@ export class WebStoreSocket {
       if (this.connecting) return this.connecting
     }
     const connectPromise =
-      this.explicitUrl || getActiveHostId() === 'local'
+      this.explicitUrl || isActiveHostOnPage()
         ? this.open(this.wsUrl)
         : resolveActiveHostWsUrl('/ws', this.wsUrl).then((targetUrl) => {
             if (!targetUrl) {

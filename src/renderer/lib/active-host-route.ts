@@ -5,6 +5,7 @@ import {
   setActiveHostBaseUrl
 } from './active-host-base'
 import { getActiveHostId } from './host-context'
+import { ensurePageHostKnown, isPageHost } from './page-host'
 import { ensureRelayPairingHost } from './relay-pairing'
 import { lastSuccessfulRouteUrl, planRouteRace } from './route-racer'
 import { normalizeRouteUrl, type SavedHost, savedHostsStore } from './saved-hosts'
@@ -20,8 +21,10 @@ export {
 /** Resolve the saved host that this web page should connect to. */
 export async function resolveSelectedSavedHost(): Promise<SavedHost | null> {
   if (isTauriContext()) return null
+  await ensurePageHostKnown()
   const activeId = getActiveHostId()
-  if (activeId !== 'local') {
+  // The host that served this page is reached like 'local': over the page origin.
+  if (activeId !== 'local' && !isPageHost(activeId)) {
     await ensureRelayPairingHost(activeId)
     return savedHostsStore().getHost(activeId)
   }
@@ -40,8 +43,9 @@ export async function resolveSelectedSavedHost(): Promise<SavedHost | null> {
 /** Pick the preferred permitted HTTP(S) base URL for the active remote host. */
 export async function resolveActiveHostBaseUrl(epoch?: number): Promise<string | null> {
   if (isTauriContext()) return null
+  await ensurePageHostKnown()
   const activeId = getActiveHostId()
-  if (activeId === 'local') return null
+  if (activeId === 'local' || isPageHost(activeId)) return null
   const cached = getActiveHostBaseUrl()
   if (cached) return cached
   await ensureRelayPairingHost(activeId)
@@ -101,7 +105,7 @@ export async function resolveActiveHostWsUrl(
   if (base) return wsUrlForBaseUrl(base, pathname) ?? fallbackUrl
   if (isTauriContext()) return fallbackUrl
   const activeId = getActiveHostId()
-  if (activeId === 'local') return fallbackUrl
+  if (activeId === 'local' || isPageHost(activeId)) return fallbackUrl
   const host = await savedHostsStore().getHost(activeId)
   if (!host) return fallbackUrl
   if (host.routes.length > 0) return null

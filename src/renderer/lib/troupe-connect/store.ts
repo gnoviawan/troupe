@@ -15,6 +15,7 @@ import { create, type StoreApi } from 'zustand'
 import type { ContentBlock } from '@/lib/acp-api'
 import { getActiveHostId } from '@/lib/host-context'
 import { logFrontendError } from '@/lib/log-api'
+import { getPageHostId } from '@/lib/page-host'
 import { savedHostsStore } from '@/lib/saved-hosts'
 import { openerApi } from '@/lib/tauri-opener-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
@@ -195,7 +196,9 @@ export interface TroupeConnectState {
  * The Connect computers to save as remote hosts. On desktop the host switcher
  * already lists this computer as "This computer", so this host's own Connect
  * record is never saved as a remote host: it would list this PC twice and
- * route it to itself through the relay (#2840).
+ * route it to itself through the relay (#2840). A web page served by a host
+ * skips that host too: the page reaches it over its own origin. The hosted
+ * web app has no page host and saves every computer.
  */
 export function fleetHostsToSave(
   hosts: readonly FleetHostRecord[],
@@ -493,7 +496,11 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
         savePersistedConnectSession(updatedSession)
         await syncFleetIntoSavedHosts(
           fleet.hosts,
-          isTauriContext() && getActiveHostId() === 'local' ? (hostStatus?.hostId ?? null) : null
+          isTauriContext()
+            ? getActiveHostId() === 'local'
+              ? (hostStatus?.hostId ?? null)
+              : null
+            : getPageHostId()
         )
         if (isStale()) return
       } catch (err) {

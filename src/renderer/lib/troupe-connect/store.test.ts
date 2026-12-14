@@ -47,6 +47,7 @@ vi.mock('./host-calls', async (importOriginal) => ({
   updateThisHostConnectSettings: mocks.updateThisHostConnectSettings
 }))
 
+import { __resetPageHostForTesting, notePageOriginHandshake } from '@/lib/page-host'
 import type { ConnectPersistedSession, FleetHostRecord } from './client'
 import { ConnectApiError, savePersistedConnectSession } from './client'
 import { useTroupeConnectStore } from './store'
@@ -126,6 +127,8 @@ beforeEach(() => {
 
 afterEach(() => {
   savePersistedConnectSession(null)
+  __resetPageHostForTesting()
+  vi.unstubAllEnvs()
 })
 
 describe('troupe connect store', () => {
@@ -142,6 +145,25 @@ describe('troupe connect store', () => {
   it('still saves every Connect computer in a browser, which has no This computer row', async () => {
     mocks.fetchHostConnectStatus.mockResolvedValue({ hostId: 'this-pc', linked: true })
     mocks.fetchConnectFleet.mockResolvedValue(fleet([host('this-pc'), host('other')]))
+    useTroupeConnectStore.setState({ session })
+    await useTroupeConnectStore.getState().refresh()
+    expect(mocks.upsertHost).toHaveBeenCalledTimes(2)
+  })
+
+  it('never saves the host that served this web page as a remote host', async () => {
+    const pageWs = `${window.location.origin.replace(/^http/, 'ws')}/ws`
+    notePageOriginHandshake(pageWs, 'this-host')
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([host('this-host'), host('other')]))
+    useTroupeConnectStore.setState({ session })
+    await useTroupeConnectStore.getState().refresh()
+    const saved = mocks.upsertHost.mock.calls.map((call) => (call as unknown[])[0])
+    expect(saved).toEqual([expect.objectContaining({ id: 'other' })])
+  })
+
+  it('the hosted web app has no page host and saves every Connect computer', async () => {
+    vi.stubEnv('VITE_TROUPE_HOSTED_WEB', 'true')
+    notePageOriginHandshake(`${window.location.origin.replace(/^http/, 'ws')}/ws`, 'this-host')
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([host('this-host'), host('other')]))
     useTroupeConnectStore.setState({ session })
     await useTroupeConnectStore.getState().refresh()
     expect(mocks.upsertHost).toHaveBeenCalledTimes(2)

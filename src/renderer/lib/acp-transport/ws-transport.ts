@@ -22,6 +22,7 @@ import {
   resolveKnownDeviceHostId
 } from '../device-session'
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from '../host-context'
+import { isActiveHostOnPage, notePageOriginHandshake } from '../page-host'
 import { isTauriContext } from '../tauri-runtime'
 import { hasConnectSession } from '../troupe-connect/client'
 import { isHostedFleetLobbyActive } from '../troupe-connect/hosted-mode'
@@ -2844,12 +2845,7 @@ export class WsAcpTransport implements AcpTransport {
     // Remember the selected host past authenticate: if it dies mid-session the
     // slow probes + manual Reconnect must still see every saved route.
     this.selectedSavedHost = savedHost
-    if (
-      !this.hasAuthenticatedOnce &&
-      savedHost &&
-      !this.explicitUrl &&
-      getActiveHostId() !== 'local'
-    ) {
+    if (!this.hasAuthenticatedOnce && savedHost && !this.explicitUrl && !isActiveHostOnPage()) {
       this.firstUnreachableAt ??= Date.now()
     }
     // Legacy bearer tokens must not be sent to alternate saved addresses: the
@@ -2955,7 +2951,7 @@ export class WsAcpTransport implements AcpTransport {
     this.clearStandbyMonitor()
     let directSocketUrl = this.wsUrl
     const directTargetHost =
-      savedHost && !this.explicitUrl && getActiveHostId() !== 'local' ? savedHost : null
+      savedHost && !this.explicitUrl && !isActiveHostOnPage() ? savedHost : null
     if (directTargetHost) {
       this.offlineTargetHost = directTargetHost
       if (directTargetHost.routes.length === 0) {
@@ -4145,6 +4141,9 @@ export class WsAcpTransport implements AcpTransport {
         })
         this.dispose()
         throw new AcpTransportError('closed', 'Host identity missing from authentication reply')
+      }
+      if (!this.explicitUrl && !this.activeSavedHost) {
+        notePageOriginHandshake(this.socket?.url ?? this.currentDirectSocketUrl, resolvedHostId)
       }
       this.activateHost(resolvedHostId ?? 'local')
     }

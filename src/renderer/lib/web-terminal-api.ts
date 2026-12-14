@@ -65,6 +65,7 @@ import {
 } from './host-context'
 import { entityKeyOf, runIpcCommand } from './ipc/http'
 import { logFrontendError } from './log-api'
+import { isActiveHostOnPage } from './page-host'
 import { isTauriContext } from './tauri-runtime'
 import { recoverLostRotation } from './terminal-claim-recovery'
 import { terminalCursorEpoch } from './terminal-cursor'
@@ -797,9 +798,9 @@ export class WebTerminalClient {
         }
       })
     const attemptGen = ++this.connectGeneration
-    const activeHostId = getActiveHostId()
+    const onPageHost = isActiveHostOnPage()
     const connectSessionPresent = !isTauriContext() && !this.explicitUrl && hasConnectSession()
-    if (this.explicitUrl || (activeHostId === 'local' && !connectSessionPresent)) {
+    if (this.explicitUrl || (onPageHost && !connectSessionPresent)) {
       this.connecting = openSocketWithUrl(this.url, false)
       return this.connecting
     }
@@ -812,9 +813,7 @@ export class WebTerminalClient {
         const activeRemoteWs = !this.explicitUrl ? getActiveRemoteWsUrl('/terminal/ws') : null
         const targetUrl =
           activeRemoteWs ??
-          (activeHostId === 'local'
-            ? this.url
-            : await resolveActiveHostWsUrl('/terminal/ws', this.url))
+          (onPageHost ? this.url : await resolveActiveHostWsUrl('/terminal/ws', this.url))
         if (!targetUrl) return { targetUrl: null, useDeviceChallengeAuth: false }
         const pageToken = this.explicitUrl || isSamePageOrigin(targetUrl) ? getWebAuthToken() : null
         if (pageToken || isTauriContext() || this.explicitUrl) {

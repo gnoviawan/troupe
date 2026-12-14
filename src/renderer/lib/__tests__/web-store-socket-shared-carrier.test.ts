@@ -61,7 +61,12 @@ describe('WebStoreSocket shared ACP carrier', () => {
     )
     vi.stubGlobal(
       'fetch',
-      vi.fn(() => new Promise(() => {}))
+      vi.fn((input: RequestInfo | URL) =>
+        // The page origin is not a Troupe host here: its /health lookup fails fast.
+        String(input) === `${window.location.origin}/health`
+          ? Promise.reject(new Error('not a host page'))
+          : new Promise(() => {})
+      )
     )
   })
 

@@ -1,5 +1,6 @@
 import { __resetActiveRemoteRouteForTesting } from './active-remote-route'
 import { getActiveHostId } from './host-context'
+import { isPageHost } from './page-host'
 import { isTauriContext } from './tauri-context'
 
 let activeHostBase: { hostId: string; url: string } | null = null
@@ -32,7 +33,7 @@ export function setActiveHostBaseUrl(hostId: string, baseUrl: string | null): vo
 export function getActiveHostBaseUrl(): string | null {
   if (isTauriContext()) return null
   const activeId = getActiveHostId()
-  if (activeId === 'local') return null
+  if (activeId === 'local' || isPageHost(activeId)) return null
   if (activeHostBase?.hostId === activeId) return activeHostBase.url
   return null
 }
