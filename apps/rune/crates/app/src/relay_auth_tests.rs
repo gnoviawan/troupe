@@ -60,3 +60,24 @@ fn the_live_relay_route_carries_the_header_and_other_routes_do_not() {
     s.connect(crate::host::Host::quiet());
     assert_eq!(s.session.host.as_ref().expect("host").relay_auth(), None);
 }
+
+#[test]
+fn the_pages_relay_sockets_offer_the_signed_in_session() {
+    let mut s = loaded();
+    s.troupe_connect.model.session = Some(sample_session());
+    let bearer = s.relay_socket_bearer().expect("signed in");
+    assert_eq!(
+        client::relay_bearer::subprotocols(&format!("{}/ws", RELAY.replacen("https://", "wss://", 1)), Some(&bearer)),
+        Some(["troupe-relay.v1".to_owned(), "troupe-connect-bearer.tok_1".to_owned()]),
+        "a relay socket on the issuer is admitted as the account's"
+    );
+    assert_eq!(
+        client::relay_bearer::subprotocols("wss://other.example.com/v1/relay/host-remote-3/ws", Some(&bearer)),
+        None
+    );
+
+    s.troupe_connect.model.session.as_mut().expect("session").session_token.clear();
+    assert!(s.relay_socket_bearer().is_none(), "an emptied session offers nothing");
+    s.troupe_connect.model.session = None;
+    assert!(s.relay_socket_bearer().is_none(), "signed out offers nothing");
+}
