@@ -416,6 +416,49 @@ fn a_parked_host_shown_again_takes_the_notification_preference_changed_meanwhile
     assert!(s.push.hide_content);
 }
 
+#[test]
+fn a_parked_computer_is_offline_once_its_link_gives_up_or_retries_before_loading() {
+    use client::link::Status;
+    let mut b = loaded();
+    let offline = |b: &State| crate::fleet::parked_offline(b);
+
+    b.session.status = Status::Connecting;
+    assert!(!offline(&b), "a first attempt is not offline yet");
+    b.session.status = Status::Reconnecting { tries: 2, delay_s: 1.0 };
+    assert!(!offline(&b), "a link that dropped after loading keeps its projects");
+    b.host_switcher.offline_reconnecting = true;
+    assert!(offline(&b), "retrying after Reconnect stays offline until it is live");
+    b.host_switcher.offline_reconnecting = false;
+    b.session.projects.store.is_loaded = false;
+    assert!(offline(&b), "retrying with nothing loaded");
+    for status in [Status::HostOffline, Status::Stopped, Status::Halted { code: "x".into(), message: "x".into() }] {
+        b.session.status = status;
+        assert!(offline(&b));
+    }
+}
+
+#[test]
+fn an_offline_computers_fold_is_kept_apart_from_its_live_fold() {
+    use client::link::Status;
+    let mut s = shown(LOCAL_HOST_ID);
+    let mut b = loaded();
+    b.session.status = Status::HostOffline;
+    s.fleet.parked.insert("host-b".into(), Box::new(b));
+    assert!(s.computer_folded("host-b"), "offline folds by default");
+
+    s.toggle_computer_fold("host-b");
+    assert!(!s.computer_folded("host-b"));
+    assert!(s.fleet.folded.is_empty(), "opening it offline leaves its live fold alone");
+
+    s.fleet.parked.get_mut("host-b").unwrap().session.status = Status::Live;
+    assert!(!s.computer_folded("host-b"));
+    s.toggle_computer_fold("host-b");
+    assert!(s.computer_folded("host-b"));
+
+    s.drop_parked("host-b");
+    assert!(s.fleet.opened.is_empty(), "a removed computer's opened section is forgotten");
+}
+
 /// This desktop with Connect id `host-self`, and its own record saved beside `host-b`.
 fn desktop_with_own_record() -> State {
     let mut s = shown(LOCAL_HOST_ID);

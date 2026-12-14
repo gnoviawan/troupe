@@ -14,6 +14,25 @@ pub(crate) struct Fleet {
     pub(crate) parked: std::collections::BTreeMap<String, Box<State>>,
     /// The computers whose Projects section is folded, by host id.
     pub(crate) folded: std::collections::BTreeSet<String>,
+    /// The offline computers whose section is open. An offline computer's
+    /// section folds unless it is here.
+    pub(crate) opened: std::collections::BTreeSet<String>,
+    /// The saved chat the read-only dialog shows: host id, chat id.
+    pub(crate) reading: Option<(String, String)>,
+}
+
+/// Whether a parked computer is out of reach, so the Projects list offers its
+/// saved chats instead of its projects: its link gave up, or it is retrying
+/// after Reconnect or before its projects ever loaded. A link that dropped by
+/// itself after loading keeps its rows while it reconnects.
+pub(crate) fn parked_offline(parked: &State) -> bool {
+    match parked.session.status {
+        client::link::Status::Live | client::link::Status::Connecting => false,
+        client::link::Status::Reconnecting { .. } => {
+            !parked.session.projects.store.is_loaded || parked.host_switcher.offline_reconnecting
+        }
+        client::link::Status::Halted { .. } | client::link::Status::HostOffline | client::link::Status::Stopped => true,
+    }
 }
 
 impl State {
@@ -128,11 +147,54 @@ impl State {
         self.fleet.parked.insert(host_id.to_owned(), Box::new(fresh));
     }
 
+    /// Whether `host_id` is a parked computer that is out of reach.
+    pub(crate) fn computer_offline(&self, host_id: &str) -> bool {
+        self.fleet.parked.get(host_id).is_some_and(|parked| parked_offline(parked))
+    }
+
+    /// Whether a computer's section in the Projects list is folded. An offline
+    /// computer's folds until it is opened.
+    pub(crate) fn computer_folded(&self, host_id: &str) -> bool {
+        if self.computer_offline(host_id) {
+            !self.fleet.opened.contains(host_id)
+        } else {
+            self.fleet.folded.contains(host_id)
+        }
+    }
+
     /// Folds or unfolds a computer's section in the Projects list.
     pub(crate) fn toggle_computer_fold(&mut self, host_id: &str) {
-        if !self.fleet.folded.remove(host_id) {
-            self.fleet.folded.insert(host_id.to_owned());
+        let set = if self.computer_offline(host_id) { &mut self.fleet.opened } else { &mut self.fleet.folded };
+        if !set.remove(host_id) {
+            set.insert(host_id.to_owned());
         }
+    }
+
+    /// Opens the saved chat `chat_id` of the offline computer `host_id`, read only.
+    pub(crate) fn read_saved_chat(&mut self, host_id: &str, chat_id: &str) {
+        if self.offline_chats.get_chat(host_id, chat_id).is_none() {
+            return;
+        }
+        self.offline_chats.touch(host_id, chat_id);
+        crate::remote_hosts::touch_offline_chat(host_id, chat_id);
+        self.fleet.reading = Some((host_id.to_owned(), chat_id.to_owned()));
+        self.overlays.open(crate::saved_chat_view::KEY);
+    }
+
+    /// Closes the saved chat dialog.
+    pub(crate) fn close_saved_chat(&mut self) {
+        self.fleet.reading = None;
+        self.overlays.close(crate::saved_chat_view::KEY);
+    }
+
+    /// Retries the link of the parked computer `host_id`. It reconnects as the
+    /// shown computer would, with the window's saved hosts lent for the route race.
+    pub(crate) fn reconnect_parked(&mut self, host_id: &str) {
+        let Some(mut parked) = self.fleet.parked.remove(host_id) else { return };
+        self.trade_window(&mut parked);
+        parked.reconnect_host(host_id);
+        self.trade_window(&mut parked);
+        self.fleet.parked.insert(host_id.to_owned(), parked);
     }
 
     /// Shows the computer `host_id` and opens `project_id` on it: a press on a
@@ -148,6 +210,10 @@ impl State {
     pub(crate) fn drop_parked(&mut self, host_id: &str) {
         if self.fleet.parked.remove(host_id).is_some() {
             log::info!("[fleet] dropped parked host {host_id}");
+        }
+        self.fleet.opened.remove(host_id);
+        if self.fleet.reading.as_ref().is_some_and(|(host, _)| host == host_id) {
+            self.close_saved_chat();
         }
     }
 

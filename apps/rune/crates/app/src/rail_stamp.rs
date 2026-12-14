@@ -225,6 +225,15 @@ fn computers(s: &State, h: &mut DefaultHasher) {
     for (id, parked) in &s.fleet.parked {
         (id, crate::rail_hosts_view::computer_label(s, id)).hash(h);
         crate::rail_hosts_view::status_words(&parked.session.status).hash(h);
+        // An offline computer folds unless opened, and lists its saved chats.
+        let offline = crate::fleet::parked_offline(parked);
+        (offline, s.computer_folded(id)).hash(h);
+        if offline {
+            for chat in s.offline_chats.host_chats(id) {
+                (&chat.chat_id, &chat.title).hash(h);
+            }
+            continue;
+        }
         let store = &parked.session.projects.store;
         parked.rail.stamps.projects(store).hash(h);
         let images = parked.session.chat.images.as_ref();

@@ -233,6 +233,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::remote_access_setup_view::dialog(s, t, phone, layer);
     // Above Project settings: a folder change saved there can come back busy.
     crate::project_busy::layer(s, t, layer);
+    crate::saved_chat_view::layer(s, t, layer);
     crate::new_project_view::build_picker(s, t, phone, window.1, layer);
     crate::agent_auth::dialog(s, t, layer);
     crate::snapshots_view::dialogs(s, t, phone, layer);

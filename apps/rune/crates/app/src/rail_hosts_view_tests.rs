@@ -1,5 +1,5 @@
 use client::link::Status;
-use model::remote_cache::LOCAL_HOST_ID;
+use model::remote_cache::{CachedChatMessage, CachedMessageRole, LOCAL_HOST_ID, OfflineCachedChat};
 
 use crate::State;
 use crate::rail_hosts_view::status_words;
@@ -114,8 +114,11 @@ fn a_parked_computers_status_and_projects_show_on_the_cached_rail() {
     let mut rt = runtime_with(two_computers(), SIZE);
     assert_eq!(label(&rt, "rail-computer-host-b").as_deref(), Some("host-b"));
 
-    commit(&mut rt, |s| s.fleet.parked.get_mut("host-b").unwrap().session.status = Status::HostOffline);
-    assert_eq!(label(&rt, "rail-computer-host-b").as_deref(), Some("host-b, offline"));
+    // Reconnecting after its projects loaded, so its rows stay.
+    commit(&mut rt, |s| {
+        s.fleet.parked.get_mut("host-b").unwrap().session.status = Status::Reconnecting { tries: 1, delay_s: 1.0 };
+    });
+    assert_eq!(label(&rt, "rail-computer-host-b").as_deref(), Some("host-b, reconnecting"));
 
     commit(&mut rt, |s| {
         let b = s.fleet.parked.get_mut("host-b").unwrap();
@@ -123,6 +126,122 @@ fn a_parked_computers_status_and_projects_show_on_the_cached_rail() {
     });
     assert!(!present(&rt, "computer-host-b-project-p-c"));
     assert!(present(&rt, "project-item-p-c"), "the shown computer keeps its own");
+
+    let stale: Vec<String> =
+        rune::memo::region_warnings().into_iter().filter(|w| w.contains("\"rail-lists\"")).collect();
+    assert!(stale.is_empty(), "{stale:?}");
+}
+
+fn saved_chat(id: &str, title: &str, updated_at: u64) -> OfflineCachedChat {
+    OfflineCachedChat {
+        chat_id: id.into(),
+        title: title.into(),
+        updated_at: Some(updated_at),
+        preview: String::new(),
+        messages: vec![CachedChatMessage { role: CachedMessageRole::User, content: format!("{title}?") }],
+    }
+}
+
+/// `two_computers` with `host-b` offline and two of its chats saved on this device.
+fn host_b_offline() -> State {
+    let mut s = two_computers();
+    s.fleet.parked.get_mut("host-b").unwrap().session.status = Status::HostOffline;
+    s.offline_chats.upsert("host-b", saved_chat("c-old", "Old plan", 1));
+    s.offline_chats.upsert("host-b", saved_chat("c-new", "New plan", 2));
+    s
+}
+
+#[test]
+fn an_offline_computer_folds_and_opens_on_its_saved_chats() {
+    let mut rt = runtime_with(host_b_offline(), SIZE);
+    assert_eq!(label(&rt, "rail-computer-host-b").as_deref(), Some("host-b, offline"));
+    assert!(!present(&rt, "computer-host-b-saved-c-new"), "folded until opened");
+    assert!(!present(&rt, "computer-host-b-project-p-a"));
+
+    tap(&mut rt, "rail-computer-host-b");
+
+    let new = y_of(&rt, "computer-host-b-saved-c-new");
+    let old = y_of(&rt, "computer-host-b-saved-c-old");
+    assert!(y_of(&rt, "computer-host-b-reconnect") < new && new < old, "Reconnect, then newest first");
+    assert!(!present(&rt, "computer-host-b-project-p-a"), "no projects from the last load");
+    assert!(present(&rt, "project-item-p-a"), "the shown computer keeps its rows");
+}
+
+#[test]
+fn an_offline_computer_without_saved_chats_says_so() {
+    let mut s = two_computers();
+    s.fleet.parked.get_mut("host-b").unwrap().session.status = Status::Halted { code: "gone".into(), message: "Gone".into() };
+    let mut rt = runtime_with(s, SIZE);
+
+    tap(&mut rt, "rail-computer-host-b");
+
+    assert!(present(&rt, "computer-host-b-no-saved"));
+    assert!(present(&rt, "computer-host-b-reconnect"));
+}
+
+#[test]
+fn pressing_reconnect_retries_the_parked_computer_and_keeps_this_one_shown() {
+    let mut rt = runtime_with(host_b_offline(), SIZE);
+    tap(&mut rt, "rail-computer-host-b");
+
+    tap(&mut rt, "computer-host-b-reconnect");
+
+    let b = &rt.state.fleet.parked["host-b"];
+    assert_eq!(b.host_switcher.reconnect_requests, vec!["host-b".to_owned()]);
+    assert!(matches!(b.session.status, Status::Reconnecting { .. }));
+    assert_eq!(rt.state.host_switcher.active_host_id, LOCAL_HOST_ID);
+    rt.frame(0.3);
+    assert_eq!(label(&rt, "computer-host-b-reconnect").as_deref(), Some("Reconnecting…"));
+}
+
+#[test]
+fn a_saved_chat_opens_read_only_and_closes() {
+    let mut rt = runtime_with(host_b_offline(), SIZE);
+    tap(&mut rt, "rail-computer-host-b");
+
+    tap(&mut rt, "computer-host-b-saved-c-old");
+
+    assert_eq!(rt.state.fleet.reading, Some(("host-b".to_owned(), "c-old".to_owned())));
+    assert!(present(&rt, "saved-chat-dialog"));
+    assert!(present(&rt, "offline-msg-0"));
+    assert_eq!(rt.state.host_switcher.active_host_id, LOCAL_HOST_ID, "reading does not show the computer");
+
+    tap(&mut rt, "saved-chat-close");
+
+    assert_eq!(rt.state.fleet.reading, None);
+    assert!(!present(&rt, "saved-chat-dialog"));
+}
+
+#[test]
+fn a_saved_chat_from_a_computer_that_is_removed_closes() {
+    let mut rt = runtime_with(host_b_offline(), SIZE);
+    tap(&mut rt, "rail-computer-host-b");
+    tap(&mut rt, "computer-host-b-saved-c-new");
+
+    rt.update_if(|s, _| {
+        s.drop_parked("host-b");
+        true
+    });
+    rt.frame(0.5);
+
+    assert_eq!(rt.state.fleet.reading, None);
+    assert!(!present(&rt, "saved-chat-dialog"));
+}
+
+#[test]
+fn a_computer_back_online_lists_its_projects_again_on_the_cached_rail() {
+    let mut rt = runtime_with(host_b_offline(), SIZE);
+    tap(&mut rt, "rail-computer-host-b");
+    assert!(present(&rt, "computer-host-b-saved-c-new"));
+
+    commit(&mut rt, |s| {
+        s.offline_chats.upsert("host-b", saved_chat("c-newest", "Newest plan", 3));
+    });
+    assert!(present(&rt, "computer-host-b-saved-c-newest"), "a chat saved meanwhile shows");
+
+    commit(&mut rt, |s| s.fleet.parked.get_mut("host-b").unwrap().session.status = Status::Live);
+    assert!(present(&rt, "computer-host-b-project-p-a"), "live, its section is open by its own fold");
+    assert!(!present(&rt, "computer-host-b-saved-c-new"));
 
     let stale: Vec<String> =
         rune::memo::region_warnings().into_iter().filter(|w| w.contains("\"rail-lists\"")).collect();
