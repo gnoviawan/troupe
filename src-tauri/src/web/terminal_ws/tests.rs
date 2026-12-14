@@ -1751,6 +1751,37 @@ async fn authenticate_carrier(peer: &mut Peer) {
     assert_eq!(reply["success"], true, "{reply}");
 }
 
+/// An idle terminal socket still emits the WebSocket keepalive a proxy needs
+/// to keep the connection open: one Ping every 20 seconds with the shared
+/// `keepalive` payload. Browsers answer protocol pings automatically, so no
+/// client request or terminal output has to keep the wire busy.
+#[tokio::test(start_paused = true)]
+async fn idle_terminal_socket_receives_keepalive_ping() {
+    use crate::web::keepalive::{PING_INTERVAL, PING_PAYLOAD};
+
+    let state = gate_test_state(None);
+    let (mut peer, task) = serve_carrier(&state);
+
+    let payload = tokio::time::timeout(PING_INTERVAL + Duration::from_secs(1), async {
+        loop {
+            match peer.next_frame().await {
+                Some(Message::Ping(payload)) => break payload,
+                Some(_) => {}
+                None => panic!("terminal socket closed before its keepalive ping"),
+            }
+        }
+    })
+    .await
+    .expect("an idle terminal socket did not emit its scheduled keepalive ping");
+    assert_eq!(&payload[..], PING_PAYLOAD);
+
+    drop(peer);
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("terminal socket task did not end after the peer disconnected")
+        .expect("terminal socket task did not panic");
+}
+
 /// Stopping the host closes an open terminal socket with `Close(1001)`, ends
 /// its task, and releases the live attachment exactly once (CAP-16): the
 /// cleanup after the interrupted read loop runs once, so the terminal reports

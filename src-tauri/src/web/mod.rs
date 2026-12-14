@@ -55,6 +55,7 @@ mod host_local_tests;
 pub mod host_secrets;
 pub mod html_preview_api;
 pub mod install_api;
+pub mod keepalive;
 pub mod log_api;
 pub mod mcp_catalog_api;
 #[cfg(test)]

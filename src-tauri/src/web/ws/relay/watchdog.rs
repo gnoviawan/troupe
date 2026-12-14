@@ -1,4 +1,4 @@
-//! Keepalive constants and the independent liveness watchdog (AD-19).
+//! Liveness watchdog constants and the independent liveness task (AD-19).
 //!
 //! The watchdog runs on its own timer task, never inside the write loop's
 //! ping arm: a peer that stopped reading stalls the write loop in a send, and
@@ -11,19 +11,6 @@ use std::time::Duration;
 use tracing::warn;
 
 use super::elapsed_ms;
-
-/// Keepalive Ping interval for the `/ws` relay.
-///
-/// Browser WebSockets never send their own pings (the WS API hides
-/// ping/pong control frames from JavaScript), so without a server-emitted
-/// Ping the socket goes silent during long agent turns — especially the
-/// "thinking"/reasoning phase, which can produce no `session/update` chunks
-/// for tens of seconds. Idle NAT/proxy hops and backgrounded mobile browser
-/// tabs then RST the TCP connection (surfacing in the log as
-/// "Connection reset without closing handshake" and in the chat UI as a
-/// mid-response disconnect). 20s is well under common idle timeouts
-/// (60–300s) yet light enough not to spam a recovering link.
-pub(in crate::web::ws) const PING_INTERVAL: Duration = Duration::from_secs(20);
 
 /// Host heartbeat interval: the write loop sends a `heartbeat` frame this
 /// often, straight to the socket, so a client can tell a live host from a dead
@@ -51,11 +38,6 @@ pub(in crate::web::ws) const BACKGROUND_TIMEOUT: Duration = Duration::from_secs(
 /// How often the watchdog re-checks the peer's last inbound frame. A stale
 /// peer is reaped at most one tick after its deadline.
 pub(in crate::web::ws) const WATCHDOG_TICK: Duration = Duration::from_secs(5);
-
-/// Reusable Ping payload (opaque; browsers must echo it back in the Pong, but
-/// the relay does not correlate — any inbound frame resets the watchdog).
-/// Must stay under 125 bytes per RFC 6455 control-frame limits.
-pub(in crate::web::ws) const PING_PAYLOAD: &[u8] = b"keepalive";
 
 /// Pure keepalive-watchdog decision: returns true when no inbound frame
 /// (text request, Pong, or client Ping) has arrived for longer than `ceiling`

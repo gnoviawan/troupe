@@ -14,7 +14,8 @@ use crate::web::connection_runtime::{send_close, send_going_away};
 use super::super::*;
 use crate::web::watch::WS_WATCH_TYPE;
 use super::outbound::OutboundReceiver;
-use super::watchdog::{HEARTBEAT_INTERVAL, PING_INTERVAL, PING_PAYLOAD};
+use crate::web::keepalive::{PING_INTERVAL, PING_PAYLOAD};
+use super::watchdog::HEARTBEAT_INTERVAL;
 
 /// A socket send that gave way to the host stopping or failed.
 enum SendEnd {

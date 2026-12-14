@@ -4,7 +4,7 @@ use std::time::Duration;
 use futures_util::sink;
 use tokio_util::sync::CancellationToken;
 
-use super::super::watchdog::PING_INTERVAL;
+use crate::web::keepalive::PING_INTERVAL;
 use super::super::writer::run_writer;
 use super::*;
 use axum::extract::ws::Message;

@@ -39,7 +39,8 @@ pub(crate) use outbound::{
 };
 #[cfg(test)]
 pub(crate) use outbound::{OutboundReceiver, FULL_QUEUE_ATTEMPT};
-pub(super) use watchdog::{PING_INTERVAL, PONG_TIMEOUT};
+pub(super) use crate::web::keepalive::PING_INTERVAL;
+pub(super) use watchdog::PONG_TIMEOUT;
 #[cfg(test)]
 pub(super) use writer::{events_text, gap_text, heartbeat_text};
 #[cfg(test)]
