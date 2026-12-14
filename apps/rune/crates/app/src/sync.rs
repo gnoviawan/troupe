@@ -988,15 +988,17 @@ impl State {
                         self.session.sync.revisions.insert(shared, revision);
                     }
                     self.session.sync.writing.remove(&shared);
-                    if shared == Shared::AcpAgents {
-                        self.selector_agents_saved(Ok(()));
-                    }
                     if let Some(next) = self.session.sync.queued.remove(&shared) {
                         self.write_shared(shared, next);
-                    } else if let Some(merged) = merged_value(reply.as_ref()) {
-                        // The host kept fields another device wrote since our read: show
-                        // what it holds now, as the web client's `notifyShared` does.
-                        self.shared_changed(shared, merged);
+                    } else {
+                        if shared == Shared::AcpAgents {
+                            self.selector_agents_saved(Ok(()));
+                        }
+                        if let Some(merged) = merged_value(reply.as_ref()) {
+                            // The host kept fields another device wrote since our read: show
+                            // what it holds now, as the web client's `notifyShared` does.
+                            self.shared_changed(shared, merged);
+                        }
                     }
                     if shared == Shared::AcpAgents {
                         self.agents_saved(Ok(()));
@@ -1004,9 +1006,12 @@ impl State {
                 }
                 Err(e) => {
                     self.session.sync.writing.remove(&shared);
-                    if let Some(next) = self.session.sync.queued.remove(&shared) {
+                    let has_queued = if let Some(next) = self.session.sync.queued.remove(&shared) {
                         self.write_shared(shared, next);
-                    }
+                        true
+                    } else {
+                        false
+                    };
                     log::warn!(
                         "[app] writing {} failed: {}: {}",
                         shared.host_key(),
@@ -1014,8 +1019,10 @@ impl State {
                         e.message
                     );
                     if shared == Shared::AcpAgents {
-                        // The selector's setup screen shows the failure itself.
-                        self.selector_agents_saved(Err(e.message.clone()));
+                        if !has_queued {
+                            // The selector's setup screen shows the failure itself.
+                            self.selector_agents_saved(Err(e.message.clone()));
+                        }
                         self.agents_saved(Err(e.message.clone()));
                     } else if shared != Shared::AcpAuthMethods {
                         self.toast_error("Failed to save the setting", &e.message);
