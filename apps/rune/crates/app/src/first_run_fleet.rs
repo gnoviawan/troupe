@@ -61,6 +61,22 @@ impl State {
         Some(due)
     }
 
+    /// "Sign in with GitHub" on the token screen (`handleConnectSignIn`): the token error goes,
+    /// and a failure of the sign-in shows on the screen from now on.
+    pub(crate) fn first_run_sign_in(&mut self) {
+        log::info!("[first-run] Sign in with GitHub pressed on the token screen");
+        self.first_run.token_error = None;
+        self.first_run.sign_in_pressed = true;
+        self.troupe_connect_sign_in_oauth();
+    }
+
+    /// The failure the token screen shows for a sign-in (`model::setup::sign_in`).
+    pub(crate) fn first_run_sign_in_error(&self) -> Option<String> {
+        // Signed in, the fleet card shows the error itself (`token-fleet-error`).
+        let pressed = self.first_run.sign_in_pressed && self.troupe_connect.model.session.is_none();
+        model::setup::sign_in::error_line(pressed, self.troupe_connect.model.error.as_deref())
+    }
+
     /// A computer opened from the token screen replaces the refused server, so the screen
     /// gives way to the shell; a refusal from the new computer brings it back.
     pub(crate) fn first_run_leave_token_gate(&mut self) {
@@ -68,6 +84,7 @@ impl State {
             log::info!("[first-run] a Troupe Connect computer was opened from the token screen");
             self.first_run.auth = AuthGate::Ok;
             self.first_run.token_error = None;
+            self.first_run.sign_in_pressed = false;
         }
     }
 }

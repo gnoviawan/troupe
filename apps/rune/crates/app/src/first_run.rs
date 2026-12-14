@@ -85,8 +85,12 @@ pub struct Wizard {
 pub struct FirstRun {
     pub gate: Gate,
     pub auth: AuthGate,
+    /// The "Turned off by your administrator" gate's Try again (`policy_off`).
+    pub policy_off: model::setup::policy_off::PolicyOff,
     pub token: TextEdit,
     pub token_error: Option<Submit>,
+    /// "Sign in with GitHub" was pressed on the token screen: its failure shows there.
+    pub sign_in_pressed: bool,
     pub submitting: bool,
     pub wizard: Wizard,
     pub writes: Writes,
@@ -127,8 +131,12 @@ pub struct FirstRun {
     pub(crate) token_fleet_refresh_at: Option<f64>,
     /// The config the startup link was opened with, so a policy retry does not replace it.
     pub(crate) connected_config: Option<Config>,
-    /// Startup timed out and opened the shell; later health replies are recovery probes.
-    recovering: bool,
+    /// Startup timed out and opened the shell, or a policy-off gate lifted; later health replies
+    /// are recovery probes that update write admission without routing the app.
+    pub(crate) recovering: bool,
+    /// The policy-off gate came up over a submitted token check: the retry checks that token,
+    /// so its UNAUTHORIZED is the entered token being wrong.
+    pub(crate) policy_token_held: bool,
     waker: Option<Waker>,
     inbox: Inbox,
     /// Every request sent, for the tests.
@@ -175,10 +183,11 @@ impl State {
         f.probes = 0;
         f.retry_at = None;
         f.recovering = false;
+        f.policy_token_held = false;
         self.first_run_send(Ask::Health, HttpRequest::get("/health"));
     }
 
-    fn first_run_send(&mut self, ask: Ask, request: HttpRequest) {
+    pub(crate) fn first_run_send(&mut self, ask: Ask, request: HttpRequest) {
         let token = match &ask {
             Ask::Status | Ask::Validate | Ask::Apply => self.first_run.setup_token.clone(),
             Ask::Projects { submitted: true } => self.first_run.pending_token.clone(),
@@ -253,6 +262,7 @@ impl State {
             log::warn!("[first-run] the server refused this client's credentials; showing the token screen");
             self.first_run.auth = AuthGate::Unauthorized;
         }
+        self.policy_off_halted();
         self.onboarding_latch();
         self.onboarding_pick_created();
         [self.first_run.retry_at, self.first_run.wizard.poll_at].into_iter().flatten().reduce(f64::min)
@@ -391,6 +401,9 @@ impl State {
     }
 
     fn projects_replied(&mut self, submitted: bool, result: Result<Value, HttpError>) {
+        if !submitted && self.first_run.policy_off.checking {
+            return self.policy_off_replied(result);
+        }
         let refused = match &result {
             Ok(_) => Ok(()),
             Err(HttpError::Refused { code, .. }) => Err(Some(code.as_str())),
@@ -414,12 +427,23 @@ impl State {
                     log::info!("[first-run] the server refused the entered token");
                     f.token_error = Some(Submit::Invalid);
                 }
+                AuthGate::PolicyOff => {
+                    // The policy refused before the token was judged: Try again probes with
+                    // it, so the user does not have to enter it again once access returns. A
+                    // wrong token then comes back to the token screen as UNAUTHORIZED.
+                    if let (Some(config), Some(token)) = (f.config.as_mut(), f.pending_token.take()) {
+                        config.token = Some(token);
+                        f.policy_token_held = true;
+                    }
+                    self.policy_off_flag("the token check");
+                }
                 _ => f.token_error = Some(Submit::Unreachable),
             }
             return;
         }
         f.auth = verdict;
         match verdict {
+            AuthGate::PolicyOff => self.policy_off_flag("the boot probe"),
             AuthGate::Unauthorized => {
                 log::info!("[first-run] the server refused the boot probe; showing the token screen");
                 self.first_run_token_gate_fleet();
@@ -478,6 +502,7 @@ impl State {
         page::save_token(&token);
         let f = &mut self.first_run;
         f.token_error = None;
+        f.sign_in_pressed = false;
         f.submitting = true;
         f.pending_token = Some(token);
         self.first_run_send(Ask::Projects { submitted: true }, HttpRequest::get("/projects"));

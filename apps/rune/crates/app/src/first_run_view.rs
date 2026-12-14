@@ -9,7 +9,7 @@ use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::Select;
 use ui::type_::{mono, sans};
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
 use crate::first_run::Gate;
@@ -35,6 +35,9 @@ pub fn screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     }
     if let Some(gate) = crate::device_trust_gate_view::gate_screen(s, t, phone) {
         return Some(gate);
+    }
+    if f.auth == AuthGate::PolicyOff {
+        return Some(crate::policy_off_view::screen(s, t, phone));
     }
     if f.auth == AuthGate::Unauthorized {
         return Some(token_gate(s, t, phone));
@@ -369,8 +372,9 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
                 ),
         )
         .child(input);
-    if let Some(problem) = f.token_error {
-        form = form.child(text(problem.message()).font(sans(14.0, 400.0, 20.0)).color(c.destructive).role("alert"));
+    // One line for either failure, as the React screen's single `error` state.
+    if let Some(problem) = f.token_error.map(|p| p.message().to_owned()).or_else(|| s.first_run_sign_in_error()) {
+        form = form.child(text(problem).key("token-error").font(sans(14.0, 400.0, 20.0)).color(c.destructive).role("alert").wrap().w_full());
     }
     let _ = Submit::Empty;
     form = form.child(
@@ -392,6 +396,10 @@ fn sign_in_card(s: &State, t: &'static Tokens, submitting: bool, phone: bool) ->
     // with "Continue to GitHub" (the tab was blocked) and Cancel.
     let polling = s.troupe_connect.oauth_poll.is_some();
     let status = polling.then(|| signing_in_status(s, t));
+    let mut sign_in = Button::new(if polling { "Signing in…" } else { "Sign in with GitHub" }).disabled(submitting || polling);
+    if polling {
+        sign_in = sign_in.leading(Spinner::new().size(16.0).decorative().build(c.primary_foreground, false));
+    }
     col()
         .key("token-connect-card")
         .w_full()
@@ -417,13 +425,12 @@ fn sign_in_card(s: &State, t: &'static Tokens, submitting: bool, phone: bool) ->
                 ),
         )
         .child(
-            Button::new(if polling { "Signing in…" } else { "Sign in with GitHub" })
-                .disabled(submitting || polling)
+            sign_in
                 .build(t)
                 .key("token-connect-signin")
                 .w_full()
                 .h(if phone { 44.0 } else { 36.0 })
-                .on_press(|s: &mut State| s.troupe_connect_sign_in_oauth()),
+                .on_press(|s: &mut State| s.first_run_sign_in()),
         )
         .children(status)
 }

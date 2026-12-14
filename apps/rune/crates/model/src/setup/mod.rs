@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 pub mod agents;
+pub mod policy_off;
+pub mod sign_in;
 pub mod share;
 
 /// The two bind hosts the server accepts.
@@ -154,6 +156,9 @@ pub enum AuthGate {
     Ok,
     Unauthorized,
     NetworkError,
+    /// Administrator policy turned remote access off (`REMOTE_POLICY_OFF`): the full-screen
+    /// "Turned off by your administrator" gate with its Try again.
+    PolicyOff,
 }
 
 /// How a boot probe of a gated route ended: the host's refusal code, if any.
@@ -162,6 +167,7 @@ pub fn auth_verdict(result: Result<(), Option<&str>>) -> AuthGate {
     match result {
         Ok(()) => AuthGate::Ok,
         Err(Some("UNAUTHORIZED")) => AuthGate::Unauthorized,
+        Err(Some(policy_off::CODE)) => AuthGate::PolicyOff,
         Err(_) => AuthGate::NetworkError,
     }
 }
