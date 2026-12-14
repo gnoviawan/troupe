@@ -49,7 +49,7 @@ fn showing_another_host_parks_the_one_shown_with_its_projects() {
     assert!(project_ids(&s).is_empty());
     let parked = &s.fleet.parked[LOCAL_HOST_ID];
     assert_eq!(project_ids(parked), local_projects);
-    assert_eq!(parked.session.chats.list.len(), 1);
+    assert_eq!(parked.session.chats.list().len(), 1);
 }
 
 #[test]
