@@ -22,10 +22,11 @@ rune_root=$(node -e "
 # wasm SIMD: Rune's glyph coverage takes its 128-bit lane path and LLVM vectorizes the CPU
 # canvas's pixel loops. Browsers without it (Safari before 16.4, Chrome before 91) can't load
 # the module. web-build.sh appends its own flags to RUSTFLAGS.
-# Size first: opt-level z and fat LTO, except the paint crates apps/rune/Cargo.toml keeps at 3.
-# web-build.sh defaults to s and thin LTO and keeps what the caller sets. Its --size preset would
-# also run wasm-opt (see below).
-CARGO_PROFILE_RELEASE_OPT_LEVEL=${CARGO_PROFILE_RELEASE_OPT_LEVEL:-z} \
+# Speed over size: opt-level 3 everywhere, since view build, layout and text run every frame.
+# opt-level z made frames 20 to 45% slower in the #2880 A/B. Fat LTO drops what the module never
+# calls. web-build.sh defaults to s and thin LTO and keeps what the caller sets; its --size preset
+# would also run wasm-opt (see below).
+CARGO_PROFILE_RELEASE_OPT_LEVEL=${CARGO_PROFILE_RELEASE_OPT_LEVEL:-3} \
 CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO:-fat} \
 RUSTFLAGS="-C target-feature=+simd128 ${RUSTFLAGS:-}" \
   bash "$rune_root/scripts/web-build.sh" troupe-web --out "$out" --no-html
