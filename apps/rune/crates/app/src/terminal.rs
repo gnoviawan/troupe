@@ -162,6 +162,11 @@ impl TerminalUi {
         self.request(kind, payload, false)
     }
 
+    /// A ledgered call: the host requires a `commandId` on it (a spawn), so a reconnect resends it.
+    pub(crate) fn ledgered_request(&mut self, kind: WebTerminalRequestType, payload: Value) -> CallId {
+        self.request(kind, payload, true)
+    }
+
     fn request(&mut self, kind: WebTerminalRequestType, payload: Value, ledgered: bool) -> CallId {
         let call = self.call();
         self.send(Command::Call { call, kind, payload, ledgered });
@@ -383,6 +388,7 @@ impl State {
         let Some((session, pane)) = self.session.terms.sessions.spawned(call, spawned) else { return };
         let (project, cols, rows) = (session.project_id.clone(), session.cols, session.rows);
         log::info!("[term] spawned {} (pid {}) for {project}", s.id, session.pid);
+        self.login_terminal_spawn_replied(call, &s.id);
         let switched = self.session.workspace.project() != Some(project.as_str());
         let orphaned = restarted.as_deref().is_some_and(|old| !self.shows_terminal(old));
         if switched || orphaned {

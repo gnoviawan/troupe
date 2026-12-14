@@ -189,9 +189,8 @@ pub(super) fn status_actions<S: 'static>(
     out
 }
 
-/// `SignInActions`: runnable agent buttons, terminal methods as guidance (no terminal opens
-/// from this client yet), API-key input (masked), gateway form,
-/// and guidance notes. Secrets are never logged.
+/// `SignInActions`: agent and terminal method buttons (agent-run methods first), API-key input
+/// (masked), gateway form, and guidance notes. Secrets are never logged.
 pub(super) fn sign_in_actions<S: 'static>(
     t: &'static Tokens,
     key: &str,
@@ -219,12 +218,14 @@ pub(super) fn sign_in_actions<S: 'static>(
     }
 
     let factory = sign.methods.iter().find(|m| m.id == "factory-api-key");
-    let runnable: Vec<_> = sign
+    let mut runnable: Vec<_> = sign
         .methods
         .iter()
-        .filter(|m| m.kind == "agent" && m.id != "factory-api-key")
+        .filter(|m| (m.kind == "agent" || m.kind == "terminal") && m.id != "factory-api-key")
         .collect();
-    let terminals: Vec<_> = sign.methods.iter().filter(|m| m.kind == "terminal").collect();
+    // `byInPlaceFirst`: agent-run methods finish in place, a terminal opens a tab; the sort is
+    // stable, so each group keeps the agent's order.
+    runnable.sort_by_key(|m| m.kind == "terminal");
     let api_keys: Vec<_> = sign.methods.iter().filter(|m| m.kind == "api-key" && m.id != "factory-api-key").collect();
     let gateway = sign.methods.iter().find(|m| m.kind == "gateway");
     let guidance: Vec<_> = sign.methods.iter().filter(|m| m.kind == "guidance").collect();
@@ -451,21 +452,16 @@ pub(super) fn sign_in_actions<S: 'static>(
             out = out.child(note(t, desc.to_owned()));
         }
     }
-    if !runnable.is_empty() {
-        let copy = format!(
-            "{} opens its sign-in page. Come back here when you are done.",
-            sign.agent_name
-        );
-        out = out.child(note(t, copy));
-    }
-    for method in terminals {
-        out = out.child(note(
-            t,
+    if let Some(first) = runnable.first() {
+        let copy = if first.kind == "terminal" {
+            "Opens a sign-in terminal on this server.".to_owned()
+        } else {
             format!(
-                "{} signs in from a terminal, which this client cannot open yet. Run the agent's sign-in in a terminal, then retry.",
-                method.name
-            ),
-        ));
+                "{} opens its sign-in page. Come back here when you are done.",
+                sign.agent_name
+            )
+        };
+        out = out.child(note(t, copy));
     }
     out
 }

@@ -218,7 +218,7 @@ fn a_saved_agent_starts_and_signs_in_with_a_typed_key_then_starts_again() {
     // The save starts the agent in the project folder.
     let spawn = store_calls_of(&s, WsRequestType::SpawnAgent).pop().expect("the saved agent starts");
     assert_eq!(spawn.1["config"]["configId"], GEMINI);
-    let methods = json!([{ "id": "gemini-key", "name": "Use an API key", "type": "env_var" }]);
+    let methods = json!([{ "id": "gemini-key", "name": "Use an API key", "type": "agent", "takesApiKey": true }]);
     s.apply(Output::Reply { call: spawn.0, result: Ok(Some(json!({ "agentId": "agent-g", "capabilities": {}, "authMethods": methods }))) });
     s.flush_chat();
     // Its session asks for a sign-in.
@@ -549,7 +549,7 @@ fn a_typed_api_key_is_never_drawn() {
     s.apply(Output::Reply { call: writes[0].0, result: Ok(Some(json!({ "revision": 4 }))) });
     s.flush_chat();
     let spawn = store_calls_of(&s, WsRequestType::SpawnAgent).pop().expect("the saved agent starts");
-    let methods = json!([{ "id": "gemini-key", "name": "Use an API key", "type": "env_var" }]);
+    let methods = json!([{ "id": "gemini-key", "name": "Use an API key", "type": "agent", "takesApiKey": true }]);
     s.apply(Output::Reply { call: spawn.0, result: Ok(Some(json!({ "agentId": "agent-g", "capabilities": {}, "authMethods": methods }))) });
     s.flush_chat();
     let key = model::acp::State::prepare_key(GEMINI, "/w/alpha");
@@ -585,7 +585,7 @@ fn picker_signing_in() -> (crate::State, Host, u64) {
     s.apply(Output::Reply { call: writes[0].0, result: Ok(Some(json!({ "revision": 4 }))) });
     s.flush_chat();
     let spawn = store_calls_of(&s, WsRequestType::SpawnAgent).pop().expect("the saved agent starts");
-    let methods = json!([{ "id": "gemini-key", "name": "Use an API key", "type": "env_var" }]);
+    let methods = json!([{ "id": "gemini-key", "name": "Use an API key", "type": "agent", "takesApiKey": true }]);
     s.apply(Output::Reply { call: spawn.0, result: Ok(Some(json!({ "agentId": "agent-g", "capabilities": {}, "authMethods": methods }))) });
     s.flush_chat();
     s.draft_mut(&host).selector_api_key = rune::TextEdit::new("sk-typed-key");

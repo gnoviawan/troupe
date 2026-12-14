@@ -126,3 +126,52 @@ fn set_up_on_an_agent_without_a_config_installs_it_first() {
     assert_eq!(installs.len(), 1, "Set up starts the host install");
     assert_eq!(installs[0].1["agentId"], "agy-test");
 }
+
+/// The sign-in methods a live agent advertises as the picker classifies them
+/// (`partitionAuthMethods`, `auth-methods.ts`).
+fn method_kinds(methods: Value) -> Vec<(String, String)> {
+    let mut s = loaded();
+    s.session.chat.acp.agents.insert("agent-live".into(), json!({ "id": "agent-live", "authMethods": methods }));
+    s.auth_methods("agent-live").into_iter().map(|m| (m.id, m.kind)).collect()
+}
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect()
+}
+
+#[test]
+fn agent_untyped_and_terminal_methods_run_from_a_button() {
+    let got = method_kinds(json!([
+        { "id": "browser", "name": "Browser", "type": "agent" },
+        { "id": "old", "name": "Old wire" },
+        { "id": "login", "name": "Terminal", "type": "terminal", "args": ["--login"] }
+    ]));
+    assert_eq!(got, pairs(&[("browser", "agent"), ("old", "agent"), ("login", "terminal")]));
+}
+
+#[test]
+fn only_an_agent_method_that_takes_a_key_shows_the_key_form() {
+    let got = method_kinds(json!([
+        { "id": "key", "name": "Key", "type": "agent", "takesApiKey": true },
+        { "id": "untyped-key", "name": "Key", "takesApiKey": true },
+        { "id": "login", "name": "Terminal", "type": "terminal", "takesApiKey": true },
+        { "id": "flagless", "name": "Plain", "type": "agent", "takesApiKey": false }
+    ]));
+    assert_eq!(got, pairs(&[("key", "api-key"), ("untyped-key", "api-key"), ("login", "terminal"), ("flagless", "agent")]));
+}
+
+#[test]
+fn the_gateway_method_needs_its_url_whatever_its_type() {
+    assert_eq!(method_kinds(json!([{ "id": "gateway", "name": "Gateway", "type": "agent" }])), pairs(&[("gateway", "gateway")]));
+    assert_eq!(method_kinds(json!([{ "id": "gateway", "name": "Gateway", "type": "env_var" }])), pairs(&[("gateway", "gateway")]));
+}
+
+#[test]
+fn env_var_and_unknown_types_are_guidance_and_blank_ids_are_dropped() {
+    let got = method_kinds(json!([
+        { "id": "env", "name": "Env", "type": "env_var", "description": "Set OPENAI_API_KEY" },
+        { "id": "future", "name": "Future", "type": "passkey" },
+        { "id": "  ", "name": "Blank", "type": "agent" }
+    ]));
+    assert_eq!(got, pairs(&[("env", "guidance"), ("future", "guidance")]));
+}

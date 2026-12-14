@@ -140,6 +140,7 @@ mod composer_selector_rejected;
 #[cfg(test)]
 mod composer_selector_rejected_tests;
 mod composer_selector_setup;
+mod login_terminal;
 #[cfg(test)]
 mod composer_selector_tests;
 mod composer_selector_view;

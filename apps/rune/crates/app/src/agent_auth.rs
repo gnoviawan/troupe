@@ -38,6 +38,8 @@ pub struct AgentAuthUi {
     /// The browser URL each agent's prompt already opened by itself, so a
     /// prompt auto-opens once, as React's `useEffect([autoOpen, url])` does.
     pub auto_opened: BTreeMap<String, String>,
+    /// The login terminals of terminal sign-in methods.
+    pub login: crate::login_terminal::LoginTerminalUi,
 }
 
 /// How one browser prompt behaves (`BrowserAuthDialogHost`'s props).
@@ -230,6 +232,7 @@ impl State {
     /// React's auto-open effect: a failed open keeps the visible Open and
     /// Copy as the fallback. Never logs the URL.
     pub(crate) fn agent_auth_tick(&mut self, tx: &mut Tx) {
+        self.login_terminal_tick();
         for url in self.agent_auth_due_opens() {
             if tx.open_url(&url).is_err() {
                 log::warn!("[agent-auth] the sign-in page did not auto-open");
