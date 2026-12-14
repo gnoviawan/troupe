@@ -352,6 +352,9 @@ mod rail_delete;
 mod rail_drag;
 mod rail_forms;
 mod rail_live;
+mod rail_hosts_view;
+#[cfg(test)]
+mod rail_hosts_view_tests;
 mod rail_live_view;
 mod rail_menus;
 mod rail_peek;
