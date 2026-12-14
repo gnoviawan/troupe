@@ -213,7 +213,8 @@ import {
   RECONNECT_STABLE_MS,
   RESUBSCRIBE_TIMEOUT_MS,
   RESUME_PROBE_TIMEOUT_MS,
-  requestTimeoutMs
+  requestTimeoutMs,
+  SUBSCRIBE_MAX_MS
 } from './ws-transport-timing'
 
 // ---------------------------------------------------------------------------
@@ -302,6 +303,8 @@ type Pending = {
   timer: ReturnType<typeof setTimeout> | null
   type: WsRequestType
   sessionId?: string
+  /** A `subscribe`'s session, whose replay events count as its progress. */
+  progressSid?: string
   /** Absolute deadline (epoch-ms) for send_prompt — the inactivity timer never
    * extends past it. `undefined` when the server imposes no hard cap
    * (unlimited) or for non-send_prompt requests. */
@@ -380,6 +383,13 @@ export class WsAcpTransport implements AcpTransport {
   /** Application-level heartbeat timer (`setInterval`) — cleared on close /
    * dispose / force-reconnect. `null` while no socket is live. */
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
+  /**
+   * For each session with a `subscribe` in flight: when its last replay event
+   * arrived. Frames for other sessions are not progress for this one.
+   */
+  private readonly subscribeProgressAt = new Map<string, number>()
+  /** Host frames received on this transport, for timeout logs. */
+  private inboundFrames = 0
   /** Judges host liveness from received frames (heartbeat included). */
   private readonly liveness = new HostLiveness({
     onSilent: (silentMs) => this.probeSilentHost(silentMs),
@@ -874,6 +884,7 @@ export class WsAcpTransport implements AcpTransport {
       p.reject(new AcpTransportError('closed', 'transport disposed'))
     }
     this.pending.clear()
+    this.subscribeProgressAt.clear()
     this.socket?.close()
     this.socket = null
     this.connectivityEpoch.dispose()
@@ -3102,6 +3113,7 @@ export class WsAcpTransport implements AcpTransport {
       p.reject(new AcpTransportError(code, message))
     }
     this.pending.clear()
+    this.subscribeProgressAt.clear()
   }
 
   /**
@@ -3256,7 +3268,7 @@ export class WsAcpTransport implements AcpTransport {
       }
       // Bounded probe: the ping request carries its own short timer, so a
       // silent half-open socket fails within RESUME_PROBE_TIMEOUT_MS.
-      await this.request<void>('ping', {}, RESUME_PROBE_TIMEOUT_MS)
+      await this.probeRoundTrip(reason)
     } catch (error) {
       void logFrontendError({
         level: 'warn',
@@ -3264,6 +3276,27 @@ export class WsAcpTransport implements AcpTransport {
         message: `${reason}: ACP round-trip validation failed: ${String(error)}`
       })
       this.forceReconnect(`${reason}: health validation failed`)
+    }
+  }
+
+  /**
+   * One bounded `ping`. The host answers frames in order, so behind a long
+   * replay the reply can miss its timer while frames keep arriving: a host
+   * frame received inside the probe window proves the link is alive, and only
+   * a silent window fails the probe.
+   */
+  private async probeRoundTrip(reason: string): Promise<void> {
+    const framesAtStart = this.inboundFrames
+    try {
+      await this.request<void>('ping', {}, RESUME_PROBE_TIMEOUT_MS)
+    } catch (error) {
+      const timedOut = error instanceof AcpTransportError && error.code === 'timeout'
+      if (!timedOut || this.inboundFrames === framesAtStart || !this.isSocketLive()) throw error
+      void logFrontendError({
+        level: 'info',
+        source: 'WsAcpTransport.liveness',
+        message: `${reason}: ping reply is queued, but ${this.inboundFrames - framesAtStart} host frames arrived in the ${RESUME_PROBE_TIMEOUT_MS / 1000}s probe window; the link is alive`
+      })
     }
   }
 
@@ -3666,7 +3699,7 @@ export class WsAcpTransport implements AcpTransport {
   private async probeAfterResubscribeTimeout(sid: string, error: unknown): Promise<void> {
     if (!(error instanceof AcpTransportError) || error.code !== 'timeout') return
     try {
-      await this.request<void>('ping', {}, RESUME_PROBE_TIMEOUT_MS)
+      await this.probeRoundTrip(`resubscribe of ${sid} timed out`)
     } catch (probeError) {
       void logFrontendError({
         level: 'warn',
@@ -3887,6 +3920,8 @@ export class WsAcpTransport implements AcpTransport {
 
   private async onMessage(raw: string): Promise<void> {
     this.liveness.touch()
+    const receivedAt = Date.now()
+    this.inboundFrames += 1
     let parsed: unknown
     try {
       parsed = JSON.parse(raw)
@@ -3895,6 +3930,7 @@ export class WsAcpTransport implements AcpTransport {
     }
     if (!parsed || typeof parsed !== 'object') return
     const obj = parsed as Record<string, unknown>
+    if (this.subscribeProgressAt.size > 0) this.noteSubscribeProgress(obj, receivedAt)
 
     if (!this.authed) {
       if (obj.type === 'authChallenge') {
@@ -4002,6 +4038,7 @@ export class WsAcpTransport implements AcpTransport {
     // `timer` is `number | null`; the guard narrows to a live handle.
     if (pending.timer) clearTimeout(pending.timer)
     this.pending.delete(reply.id)
+    if (pending.progressSid) this.subscribeProgressAt.delete(pending.progressSid)
     const visibleAt = parseVisibleAt(reply.visible_at)
     if (reply.ok) {
       // A command resend that finds the first run still going answers
@@ -4484,6 +4521,64 @@ export class WsAcpTransport implements AcpTransport {
     return 0
   }
 
+  /** Stamp replay progress for each subscribing session a frame (or `events` batch) carries. */
+  private noteSubscribeProgress(obj: Record<string, unknown>, receivedAt: number): void {
+    const frames = obj.type === 'events' && Array.isArray(obj.events) ? obj.events : [obj]
+    for (const frame of frames) {
+      const sid = (frame as { sid?: unknown } | null)?.sid
+      if (typeof sid === 'string' && this.subscribeProgressAt.has(sid)) {
+        this.subscribeProgressAt.set(sid, receivedAt)
+      }
+    }
+  }
+
+  /**
+   * A `subscribe` timer that measures no progress, not total time: the host
+   * streams the session's replay before the reply, so it re-arms while that
+   * session's events keep arriving and fires after `idleMs` without one, or at
+   * {@link SUBSCRIBE_MAX_MS} overall. Frames for other sessions (another chat
+   * streaming) and heartbeats are not progress: the reply settles the request.
+   */
+  private armProgressTimer(
+    id: string,
+    entry: Pending,
+    sessionId: unknown,
+    idleMs: number
+  ): ReturnType<typeof setTimeout> {
+    const startedAt = Date.now()
+    const framesAtStart = this.inboundFrames
+    const sid = typeof sessionId === 'string' ? sessionId : null
+    if (sid) {
+      this.subscribeProgressAt.set(sid, 0)
+      entry.progressSid = sid
+    }
+    const fire = (): void => {
+      if (this.pending.get(id) !== entry) {
+        if (sid) this.subscribeProgressAt.delete(sid)
+        return
+      }
+      const now = Date.now()
+      const progressAt = sid ? (this.subscribeProgressAt.get(sid) ?? 0) : 0
+      const capLeft = startedAt + SUBSCRIBE_MAX_MS - now
+      const idleLeft = progressAt + idleMs - now
+      if (progressAt > startedAt && idleLeft > 0 && capLeft > 0) {
+        entry.timer = setTimeout(fire, Math.min(idleLeft, capLeft))
+        return
+      }
+      this.pending.delete(id)
+      if (sid) this.subscribeProgressAt.delete(sid)
+      const elapsedS = Math.round((now - startedAt) / 1000)
+      const frames = this.inboundFrames - framesAtStart
+      void logFrontendError({
+        level: 'warn',
+        source: 'WsAcpTransport.subscribe',
+        message: `subscribe of ${String(sessionId)} timed out after ${elapsedS}s with ${frames} host frames received (${capLeft > 0 ? `no progress for ${idleMs / 1000}s` : `cap ${SUBSCRIBE_MAX_MS / 1000}s`})`
+      })
+      entry.reject(new AcpTransportError('timeout', 'Request subscribe timed out'))
+    }
+    return setTimeout(fire, idleMs)
+  }
+
   private request<T = unknown>(
     type: WsRequestType,
     payload: unknown,
@@ -4551,23 +4646,27 @@ export class WsAcpTransport implements AcpTransport {
         : isAuthenticateAgent
           ? 0
           : (timeoutOverrideMs ?? requestTimeoutMs(type))
-      const timer =
-        timerMs > 0
-          ? setTimeout(() => {
-              this.pending.delete(id)
-              reject(new AcpTransportError('timeout', `Request ${type} timed out`))
-            }, timerMs)
-          : null
-      this.pending.set(id, {
+      const entry: Pending = {
         resolve: (v) => resolve(v as T),
         reject,
-        timer,
+        timer: null,
         type,
         sessionId,
         deadline,
         commandId: command?.commandId,
         onVisibleAt: command?.onVisibleAt
-      })
+      }
+      if (timerMs > 0) {
+        entry.timer =
+          type === 'subscribe'
+            ? this.armProgressTimer(id, entry, payloadRecord?.sessionId, timerMs)
+            : setTimeout(() => {
+                this.pending.delete(id)
+                reject(new AcpTransportError('timeout', `Request ${type} timed out`))
+              }, timerMs)
+      }
+      const timer = entry.timer
+      this.pending.set(id, entry)
       if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
         if (timer) clearTimeout(timer)
         this.pending.delete(id)

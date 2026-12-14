@@ -18,6 +18,12 @@ pub const STABLE_S: f64 = 20.0;
 pub const SILENCE_S: f64 = 25.0;
 /// How long a probe `ping` may go unanswered before the socket is replaced.
 pub const PROBE_S: f64 = 5.0;
+/// Ticks on schedule are at most [`SILENCE_S`] apart while live. A longer gap
+/// since the machine last ran means the client itself was stalled (a blocked
+/// wasm main thread, a suspended process, a throttled hidden tab): frames may
+/// be queued behind the timer, so the gap alone does not fail the link. The
+/// late tick probes at once instead, and queued frames answer the probe.
+pub const STALL_S: f64 = SILENCE_S + PROBE_S;
 /// Keepalive `ping` cadence while live, under the host's 75 s idle timeout.
 pub const PING_EVERY_S: f64 = 30.0;
 /// WebSocket close code the host sends when it stops (`CLOSE_GOING_AWAY`).
@@ -64,7 +70,12 @@ pub enum Link {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Probe {
     Quiet,
-    Waiting { deadline: f64 },
+    /// `stalled`: a late tick started this probe. A later late tick honors its
+    /// deadline, so a throttled tab with a dead socket still fails the link.
+    Waiting {
+        deadline: f64,
+        stalled: bool,
+    },
 }
 
 /// What the app shows about the connection.
@@ -140,6 +151,8 @@ pub struct LinkMachine {
     liveness: Liveness,
     seq: Seq,
     rng: u64,
+    /// When the machine last ran a step, to tell a client stall from host silence.
+    stepped: f64,
 }
 
 impl LinkMachine {
@@ -150,6 +163,7 @@ impl LinkMachine {
             liveness,
             seq: Seq::default(),
             rng: seed | 1,
+            stepped: 0.0,
         }
     }
 
@@ -174,6 +188,7 @@ impl LinkMachine {
     }
 
     pub fn step(&mut self, event: LinkEvent, now: f64) -> Effects<LinkEffect> {
+        let previous = std::mem::replace(&mut self.stepped, now);
         if let LinkEvent::Closed(s) = event {
             return if self.socket() == Some(s) {
                 self.fail(now)
@@ -286,12 +301,12 @@ impl LinkMachine {
                     LinkEffect::Status(Status::Halted { code, message }),
                 )
             }
-            (_, LinkEvent::Tick) => self.tick(now),
+            (_, LinkEvent::Tick) => self.tick(now, previous),
             _ => Effects::none(),
         }
     }
 
-    fn tick(&mut self, now: f64) -> Effects<LinkEffect> {
+    fn tick(&mut self, now: f64, previous: f64) -> Effects<LinkEffect> {
         match &mut self.state {
             Link::Opening { deadline, .. } | Link::Authenticating { deadline, .. }
                 if now >= *deadline =>
@@ -312,8 +327,20 @@ impl LinkMachine {
             } if self.liveness == Liveness::Heartbeat => {
                 let socket = *socket;
                 let mut fx = Effects::none();
+                let stalled = now - previous;
+                if stalled > STALL_S && !matches!(*probe, Probe::Waiting { stalled: true, .. }) {
+                    log::info!(
+                        "[client] client did not run for {stalled:.0}s (stalled or throttled); probing the host now"
+                    );
+                    *probe = Probe::Waiting {
+                        deadline: now + PROBE_S,
+                        stalled: true,
+                    };
+                    fx.push(LinkEffect::Ping(socket));
+                    *next_ping = now + PING_EVERY_S;
+                }
                 match *probe {
-                    Probe::Waiting { deadline } if now >= deadline => {
+                    Probe::Waiting { deadline, .. } if now >= deadline => {
                         log::info!(
                             "[client] host silent for {:.0}s and the probe went unanswered",
                             now - *heard
@@ -323,6 +350,7 @@ impl LinkMachine {
                     Probe::Quiet if now - *heard >= SILENCE_S => {
                         *probe = Probe::Waiting {
                             deadline: now + PROBE_S,
+                            stalled: false,
                         };
                         fx.push(LinkEffect::Ping(socket));
                     }
@@ -333,7 +361,7 @@ impl LinkMachine {
                     fx.push(LinkEffect::Ping(socket));
                 }
                 let due = match *probe {
-                    Probe::Waiting { deadline } => deadline,
+                    Probe::Waiting { deadline, .. } => deadline,
                     Probe::Quiet => *heard + SILENCE_S,
                 };
                 fx.push(LinkEffect::WakeAt(due.min(*next_ping)));

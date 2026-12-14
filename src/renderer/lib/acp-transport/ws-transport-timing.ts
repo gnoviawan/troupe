@@ -36,8 +36,15 @@ export const RECONNECT_EXPEDITE_MIN_INTERVAL_MS = 1_000
 /** Bounded application round-trip probe used on every browser return signal. */
 export const RESUME_PROBE_TIMEOUT_MS = 5_000
 
-/** Bound for one session's `subscribe` during a reconnect resubscribe pass. */
+/**
+ * Bound for one session's `subscribe` during a reconnect resubscribe pass. It is
+ * a no-progress bound: while the host keeps delivering frames (a long replay)
+ * the timer re-arms, up to {@link SUBSCRIBE_MAX_MS}.
+ */
 export const RESUBSCRIBE_TIMEOUT_MS = 15_000
+
+/** Overall cap for one `subscribe` whose replay keeps making progress. */
+export const SUBSCRIBE_MAX_MS = 300_000
 
 /**
  * Exponential backoff `base * 2^attempt` capped at `maxMs`, then scaled by a

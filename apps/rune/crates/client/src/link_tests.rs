@@ -1,6 +1,8 @@
 use rune_core::machine::Attempt;
 
-use crate::link::{HANDSHAKE_S, LinkEffect, LinkEvent, LinkMachine, Liveness, Status};
+use crate::link::{
+    HANDSHAKE_S, Link, LinkEffect, LinkEvent, LinkMachine, Liveness, PROBE_S, Probe, Status,
+};
 
 fn reconnecting(fx: &[LinkEffect]) -> bool {
     fx.iter()
@@ -109,4 +111,104 @@ fn a_quiet_close_only_socket_stays_up() {
     }
     assert_eq!(fx, vec![]);
     assert_eq!(link.live(), Some(socket));
+}
+
+fn probe_quiet(link: &LinkMachine) -> bool {
+    matches!(
+        link.state,
+        Link::Live {
+            probe: Probe::Quiet,
+            ..
+        }
+    )
+}
+
+fn pinged(fx: &[LinkEffect]) -> bool {
+    fx.iter().any(|e| matches!(e, LinkEffect::Ping(_)))
+}
+
+/// Opening a 100 MB chat in Rune web blocks the main thread for minutes. The
+/// host kept talking; its frames wait in the browser queue behind the timer
+/// that fires first. The late tick probes at once, and the queued frames
+/// answer it.
+#[test]
+fn a_stall_then_frames_within_the_probe_keeps_the_link() {
+    let (mut link, socket) = live(Liveness::Heartbeat);
+    link.step(LinkEvent::Heard(socket), 1.0);
+
+    let fx: Vec<_> = link.step(LinkEvent::Tick, 61.0).into_iter().collect();
+    assert!(!reconnecting(&fx), "{fx:?}");
+    assert!(
+        !probe_quiet(&link),
+        "a stalled tick probes right away: {fx:?}"
+    );
+    link.step(LinkEvent::Heard(socket), 61.1);
+    assert!(probe_quiet(&link), "a queued frame answers the probe");
+    let fx: Vec<_> = link.step(LinkEvent::Tick, 66.2).into_iter().collect();
+
+    assert!(!reconnecting(&fx), "{fx:?}");
+    assert_eq!(link.live(), Some(socket));
+}
+
+/// A link that died during the stall is found within the probe window of the
+/// late tick, not after a fresh silence window.
+#[test]
+fn a_stall_then_silence_fails_within_the_probe_window() {
+    let (mut link, socket) = live(Liveness::Heartbeat);
+    link.step(LinkEvent::Heard(socket), 1.0);
+
+    let fx: Vec<_> = link.step(LinkEvent::Tick, 61.0).into_iter().collect();
+    assert!(!probe_quiet(&link), "{fx:?}");
+    let fx: Vec<_> = link
+        .step(LinkEvent::Tick, 61.0 + PROBE_S)
+        .into_iter()
+        .collect();
+
+    assert!(reconnecting(&fx), "{fx:?}");
+    assert_eq!(link.live(), None);
+}
+
+/// A hidden browser tab fires at most one timer a minute, so every tick is
+/// late. With a dead socket the link fails on the first late tick past the
+/// probe, not never.
+#[test]
+fn throttled_late_ticks_with_no_frames_fail_the_link() {
+    let (mut link, socket) = live(Liveness::Heartbeat);
+    link.step(LinkEvent::Heard(socket), 1.0);
+
+    let fx: Vec<_> = link.step(LinkEvent::Tick, 61.0).into_iter().collect();
+    assert!(!probe_quiet(&link), "{fx:?}");
+    assert!(!reconnecting(&fx), "{fx:?}");
+    let fx: Vec<_> = link.step(LinkEvent::Tick, 121.0).into_iter().collect();
+
+    assert!(reconnecting(&fx), "{fx:?}");
+    assert_eq!(link.live(), None);
+}
+
+/// A stall that lands while a probe waits does not fail the link either.
+#[test]
+fn a_stall_during_a_probe_does_not_fail_the_link() {
+    let (mut link, socket) = live(Liveness::Heartbeat);
+    let fx: Vec<_> = link.step(LinkEvent::Tick, 25.2).into_iter().collect();
+    assert!(pinged(&fx), "{fx:?}");
+
+    let fx: Vec<_> = link.step(LinkEvent::Tick, 90.0).into_iter().collect();
+    link.step(LinkEvent::Heard(socket), 90.1);
+
+    assert!(!reconnecting(&fx), "{fx:?}");
+    assert_eq!(link.live(), Some(socket));
+}
+
+/// Ticks on schedule with no frame: the probe goes out and the link fails.
+#[test]
+fn true_silence_still_fails_the_link() {
+    let (mut link, socket) = live(Liveness::Heartbeat);
+    link.step(LinkEvent::Heard(socket), 1.0);
+
+    let fx: Vec<_> = link.step(LinkEvent::Tick, 26.0).into_iter().collect();
+    assert!(pinged(&fx), "{fx:?}");
+    let fx: Vec<_> = link.step(LinkEvent::Tick, 31.0).into_iter().collect();
+
+    assert!(reconnecting(&fx), "{fx:?}");
+    assert_eq!(link.live(), None);
 }
