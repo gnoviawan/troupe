@@ -98,6 +98,23 @@ fn forged_and_expired_stateless_challenges_are_refused() {
 
 
 #[test]
+fn expired_session_is_still_expired_after_pruning() {
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = Sessions::default();
+    let session = issue(&sessions, dir.path(), "expiring", Approval::Approved).unwrap();
+    let token = session["session"].as_str().unwrap().to_owned();
+    {
+        let mut live = sessions.sessions.lock();
+        let entry = live.iter_mut().find(|entry| entry.bearer == token).unwrap();
+        entry.expires_at = now().saturating_sub(1);
+    }
+
+    assert_eq!(sessions.resolve(&token).unwrap_err(), "AUTH_EXPIRED");
+    issue(&sessions, dir.path(), "pruner", Approval::Approved).unwrap();
+    assert_eq!(sessions.resolve(&token).unwrap_err(), "AUTH_EXPIRED");
+}
+
+#[test]
 fn drop_device_invalidates_even_a_live_approved_session() {
     let dir = tempfile::tempdir().unwrap();
     let sessions = Sessions::default();

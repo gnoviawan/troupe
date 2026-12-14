@@ -1,5 +1,5 @@
 //! Memory-only HTTP challenge and device session authority.
-use std::{collections::HashMap, net::SocketAddr, sync::Arc};
+use std::{collections::{HashMap, HashSet, VecDeque}, net::SocketAddr, sync::Arc};
 use parking_lot::Mutex;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use subtle::ConstantTimeEq;
@@ -14,17 +14,60 @@ struct Session {
     auth: Arc<RemoteAuth>,
 }
 
+const EXPIRED_BEARER_RECORD_LIMIT: usize = 4096;
+
+#[derive(Default)]
+struct ExpiredBearers {
+    order: VecDeque<[u8; 32]>,
+    fingerprints: HashSet<[u8; 32]>,
+}
+
+impl ExpiredBearers {
+    fn remember(&mut self, fingerprint: [u8; 32]) {
+        if self.fingerprints.contains(&fingerprint) { return; }
+        while self.order.len() >= EXPIRED_BEARER_RECORD_LIMIT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.fingerprints.remove(&oldest);
+            }
+        }
+        self.order.push_back(fingerprint);
+        self.fingerprints.insert(fingerprint);
+    }
+
+    fn contains(&self, fingerprint: &[u8; 32]) -> bool {
+        self.fingerprints.contains(fingerprint)
+    }
+}
+
+fn bearer_fingerprint(bearer: &str) -> [u8; 32] {
+    let digest = ring::digest::digest(&ring::digest::SHA256, bearer.as_bytes());
+    digest.as_ref().try_into().expect("SHA-256 fingerprint length")
+}
+
+fn prune_expired(sessions: &mut Vec<Session>, expired: &mut ExpiredBearers, time: u64) {
+    let mut index = 0;
+    while index < sessions.len() {
+        if sessions[index].expires_at <= time {
+            let removed = sessions.swap_remove(index);
+            expired.remember(bearer_fingerprint(&removed.bearer));
+        } else {
+            index += 1;
+        }
+    }
+}
+
 pub struct Sessions {
     secret: ring::hmac::Key,
     dir: Mutex<Option<std::path::PathBuf>>,
     used: Mutex<HashMap<String, u64>>,
     sessions: Mutex<Vec<Session>>,
+    expired: Mutex<ExpiredBearers>,
 }
 impl Default for Sessions {
     fn default() -> Self {
         let mut secret = [0; 32];
         getrandom::getrandom(&mut secret).expect("session authentication entropy");
-        Self { secret: ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &secret), dir: Mutex::new(None), used: Mutex::new(HashMap::new()), sessions: Mutex::new(Vec::new()) }
+        Self { secret: ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &secret), dir: Mutex::new(None), used: Mutex::new(HashMap::new()), sessions: Mutex::new(Vec::new()), expired: Mutex::new(ExpiredBearers::default()) }
     }
 }
 impl Sessions {
@@ -94,7 +137,9 @@ impl Sessions {
         let token = B64.encode(bytes);
         let expires = now() + 300_000;
         let mut sessions = self.sessions.lock();
-        sessions.retain(|s| s.expires_at > now());
+        let mut expired = self.expired.lock();
+        prune_expired(&mut sessions, &mut expired, now());
+        drop(expired);
         if sessions.len() >= 4096 { return Err("AUTH_UNAVAILABLE"); }
         sessions.push(Session { bearer: token.clone(), device_id: device.id, expires_at: expires, auth });
         log::info!("Signed HTTP device session issued");
@@ -108,9 +153,13 @@ impl Sessions {
         self.resolve_at(token, now())
     }
     fn resolve_at(&self, token: &str, time: u64) -> Result<Device, &'static str> {
-        let sessions = self.sessions.lock();
+        let mut sessions = self.sessions.lock();
+        let mut expired = self.expired.lock();
+        prune_expired(&mut sessions, &mut expired, time);
+        let expired_session = expired.contains(&bearer_fingerprint(token));
+        drop(expired);
+        if expired_session { return Err("AUTH_EXPIRED"); }
         let entry = sessions.iter().find(|s| bool::from(s.bearer.as_bytes().ct_eq(token.as_bytes()))).ok_or("UNAUTHORIZED")?;
-        if time >= entry.expires_at { return Err("AUTH_EXPIRED"); }
         entry.auth.with_registry(|registry| {
             let device = registry.devices.iter().find(|d| d.id == entry.device_id).ok_or("DEVICE_REVOKED")?;
             if device.revoked { return Err("DEVICE_REVOKED"); }

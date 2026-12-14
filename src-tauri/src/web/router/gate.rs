@@ -134,6 +134,32 @@ fn presented_token(request: &Request) -> Option<String> {
     None
 }
 
+const CLIENT_INSTANCE_HEADERS: [&str; 2] = ["x-troupe-client-instance-id", "x-troupe-client-instance"];
+
+fn sanitized_client_hint(value: &str) -> Option<String> {
+    let hint = value
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(40)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    (!hint.is_empty()).then_some(hint)
+}
+
+fn client_hint(headers: &axum::http::HeaderMap) -> String {
+    for name in CLIENT_INSTANCE_HEADERS {
+        if let Some(hint) = headers.get(name).and_then(|value| value.to_str().ok()).and_then(sanitized_client_hint) {
+            return hint;
+        }
+    }
+    headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .and_then(sanitized_client_hint)
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
 /// Axum middleware enforcing the web auth gate on gated API routes. The 401
 /// body mirrors the `IpcBody` failure shape (`{success, error, code}`) the
 /// renderer's REST helpers parse; the token is never logged or echoed.
@@ -253,15 +279,21 @@ async fn web_auth_gate_with_policy(
         }
     }
     if !legacy_gate { return next.run(request).await; }
+    let credential = if presented.is_some() { "unknown_bearer" } else { "none" };
     match presented {
         Some(token) if legacy_gate && auth.accepts(&token) => {
             request.extensions_mut().insert(BearerVerified);
             next.run(request).await
         }
         _ => {
+            let client = client_hint(request.headers());
             tracing::warn!(
                 target: "termul::web::router",
                 path = %redact_canvas_path(request.uri().path()),
+                method = %request.method(),
+                credential = %credential,
+                proxied = proxied,
+                client = %client,
                 "web auth gate refused API request"
             );
             (

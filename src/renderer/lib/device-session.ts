@@ -749,7 +749,8 @@ export function getDeviceSession(options?: {
 async function fetchWithDeviceSession(
   url: string,
   buildInit: (auth: Record<string, string> | undefined) => RequestInit,
-  signal?: AbortSignal | null
+  signal?: AbortSignal | null,
+  options?: { refreshOn401?: boolean; trustRefusalSource?: string }
 ): Promise<Response> {
   const effectiveSignal = signal ?? buildInit(undefined).signal ?? null
   if (effectiveSignal?.aborted) {
@@ -783,7 +784,11 @@ async function fetchWithDeviceSession(
     if (res.status === 403) {
       const { code } = await readErrorBody(res)
       if (code === 'REMOTE_POLICY_OFF') {
-        await handleDeviceSessionRefusal(resolveKnownDeviceHostId(), code, 'http')
+        await handleDeviceSessionRefusal(
+          resolveKnownDeviceHostId(),
+          code,
+          options?.trustRefusalSource ?? 'http'
+        )
       }
     }
     return res
@@ -797,7 +802,11 @@ async function fetchWithDeviceSession(
   if (res.status === 403) {
     const { code } = await readErrorBody(res)
     if (code === 'REMOTE_POLICY_OFF') {
-      await handleDeviceSessionRefusal(resolveKnownDeviceHostId(), code, 'http')
+      await handleDeviceSessionRefusal(
+        resolveKnownDeviceHostId(),
+        code,
+        options?.trustRefusalSource ?? 'http'
+      )
     }
     return res
   }
@@ -805,9 +814,14 @@ async function fetchWithDeviceSession(
 
   const { code } = await readErrorBody(res)
   if (isDeviceTrustErrorCode(code)) {
-    await handleDeviceSessionRefusal(resolveKnownDeviceHostId(), code, 'http')
+    await handleDeviceSessionRefusal(
+      resolveKnownDeviceHostId(),
+      code,
+      options?.trustRefusalSource ?? 'http'
+    )
     return res
   }
+  if (options?.refreshOn401 === false) return res
 
   let refreshed: SessionBinding | null
   try {
@@ -831,7 +845,11 @@ async function fetchWithDeviceSession(
   if (retryRes.status === 401 || retryRes.status === 403) {
     const retryError = await readErrorBody(retryRes)
     if (isDeviceTrustErrorCode(retryError.code)) {
-      await handleDeviceSessionRefusal(resolveKnownDeviceHostId(), retryError.code, 'http')
+      await handleDeviceSessionRefusal(
+        resolveKnownDeviceHostId(),
+        retryError.code,
+        options?.trustRefusalSource ?? 'http'
+      )
     }
   }
   return retryRes
@@ -848,12 +866,13 @@ async function fetchWithDeviceSession(
 export function deviceFetch(
   url: string,
   buildInit: (auth: Record<string, string> | undefined) => RequestInit,
-  signal?: AbortSignal | null
+  signal?: AbortSignal | null,
+  options?: { refreshOn401?: boolean; trustRefusalSource?: string }
 ): Promise<Response> {
   if (!canUseDeviceSession() || handlingRefusal) {
     return fetch(url, buildInit(authHeader(normalizeHttpOrigin(url))))
   }
-  return fetchWithDeviceSession(url, buildInit, signal)
+  return fetchWithDeviceSession(url, buildInit, signal, options)
 }
 
 /**

@@ -430,7 +430,7 @@ export function flagDeviceRejected(source = 'DeviceApproval'): void {
   probeInFlight = false
   probeGeneration += 1
   setState({ status: 'rejected', submitting: false, approvalCode: null, reason: 'rejected' })
-  if (!alreadyRejected) {
+  if (!alreadyRejected && source !== 'frontend-log') {
     void logFrontendError({
       level: 'warn',
       source: 'web-auth-gate',
@@ -486,7 +486,7 @@ export function flagDeviceTrustRefusal(code: string, source: string): boolean {
   probeInFlight = false
   probeGeneration += 1
   setState({ status: 'unauthorized', submitting: false, approvalCode: null, reason: kind })
-  if (!alreadySameReason) {
+  if (!alreadySameReason && source !== 'frontend-log') {
     void logFrontendError({
       level: 'warn',
       source: 'web-auth-gate',

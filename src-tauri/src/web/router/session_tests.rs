@@ -129,6 +129,51 @@ async fn session_post_policy_off_returns_typed_refusal() {
 }
 
 #[tokio::test]
+async fn refusal_log_attributes_method_credential_proxy_and_client() {
+    let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy").unwrap()));
+    let router = maybe_gate_api(
+        Some(auth),
+        None,
+        capabilities::WriteFlags { allow_remote_writes: true, shared_live_writes_denied: false },
+        Router::new().route("/log/frontend-error", axum::routing::post(|| async { "unreachable" })),
+    );
+    let make_request = |authorization: Option<&str>| {
+        let mut builder = HttpRequest::builder()
+            .method("POST")
+            .uri("/log/frontend-error")
+            .header("user-agent", "TroupeTest/1.0 (attribution test)")
+            .header("cf-connecting-ip", "203.0.113.8");
+        if let Some(value) = authorization {
+            builder = builder.header("authorization", value);
+        }
+        let mut req = builder.body(Body::empty()).unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo("192.0.2.1:8080".parse::<SocketAddr>().unwrap()));
+        req
+    };
+
+    let (statuses, logs) = crate::web::log_capture::capture_tracing(async move {
+        let first = router.clone().oneshot(make_request(None)).await.unwrap().status();
+        let second = router
+            .oneshot(make_request(Some("Bearer secret-bearer")))
+            .await
+            .unwrap()
+            .status();
+        (first, second)
+    })
+    .await;
+
+    assert_eq!(statuses, (StatusCode::UNAUTHORIZED, StatusCode::UNAUTHORIZED));
+    assert!(logs.contains("web auth gate refused API request"), "{logs}");
+    assert!(logs.contains("method=POST"), "{logs}");
+    assert!(logs.contains("credential=none"), "{logs}");
+    assert!(logs.contains("credential=unknown_bearer"), "{logs}");
+    assert!(logs.contains("proxied=true"), "{logs}");
+    assert!(logs.contains("client=TroupeTest/1.0"), "{logs}");
+    assert!(!logs.contains("secret-bearer"), "{logs}");
+}
+
+#[tokio::test]
 async fn canvas_document_read_requires_full_control() {
     let dir = tempfile::tempdir().unwrap();
     let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy").unwrap()));

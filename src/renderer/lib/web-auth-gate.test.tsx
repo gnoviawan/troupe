@@ -29,6 +29,7 @@ import {
   checkWebAuthGate,
   flagDeviceAuthenticated,
   flagDeviceRejected,
+  flagDeviceTrustRefusal,
   flagDeviceWaiting,
   flagRemotePolicyOff,
   flagWebAuthUnauthorized,
@@ -298,6 +299,13 @@ describe('web auth gate (lib)', () => {
     checkWebAuthGate()
     expect(getWebAuthGateState().status).toBe('unauthorized')
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not repost a device-trust refusal raised by the frontend log endpoint', () => {
+    flagDeviceTrustRefusal('DEVICE_REVOKED', 'frontend-log')
+
+    expect(getWebAuthGateState()).toMatchObject({ status: 'unauthorized', reason: 'revoked' })
+    expect(vi.mocked(logFrontendError)).not.toHaveBeenCalled()
   })
 
   it('transitions to policy-off idempotently without remote log POSTs and recovers via retryWebAuthGate', async () => {
