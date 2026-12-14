@@ -4,6 +4,7 @@ use rune::{Env, Runtime};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsRequestType, WsWatchName};
 
+use crate::sync::Shared;
 use crate::{State, view};
 
 pub(crate) fn projects_frame() -> Output {
@@ -35,6 +36,16 @@ pub(crate) fn connected() -> State {
     let mut s = State::default();
     s.begin();
     s.apply(Output::Status(Status::Live));
+    s
+}
+
+/// A default state past its boot: `settings/app` and the shortcuts count as read (at the
+/// revision `read_reply` answers), so an edit to either is written at once. Tests that need
+/// an unread key start from `connected()` instead (`sync_unread_tests`).
+pub(crate) fn booted() -> State {
+    let mut s = State::default();
+    s.mark_shared_read(Shared::AppSettings, 3);
+    s.mark_shared_read(Shared::Shortcuts, 3);
     s
 }
 

@@ -15,7 +15,7 @@ fn typed(s: &mut State, text: &str) {
 
 /// `main.rs` loaded as "a", with auto save set to `delay_ms` (`None`: off).
 fn opened(delay_ms: Option<u64>) -> State {
-    let mut s = State::default();
+    let mut s = crate::tests::booted();
     if let Some(delay) = delay_ms {
         s.set_setting("editorAutoSaveDelayMs", json!(delay));
         s.set_setting("editorAutoSave", json!(true));

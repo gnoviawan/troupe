@@ -42,7 +42,7 @@ pub enum Shared {
 }
 
 impl Shared {
-    fn host_key(self) -> &'static str {
+    pub(crate) fn host_key(self) -> &'static str {
         match self {
             Shared::AppSettings => "shared/lww/settings/app",
             Shared::Shortcuts => "shared/lww/settings/keyboard-shortcuts",
@@ -247,6 +247,14 @@ pub struct Sync {
     writing: HashSet<Shared>,
     /// The newest value written while its key had a write on the wire; it goes next.
     queued: HashMap<Shared, Value>,
+    /// The newest write to each shared key not read yet, held until a read lands
+    /// (`sync_unread`).
+    pub(crate) unread: HashMap<Shared, crate::sync_unread::Unread>,
+    /// What each key's screen showed when the reads were reset, the view a first held write's
+    /// changes count against (`sync_unread`).
+    pub(crate) unread_screens: HashMap<Shared, Value>,
+    /// Keys whose next held write is a Reset all (`sync_unread`).
+    pub(crate) unread_resetting: HashSet<Shared>,
     /// `AcpAuthMethods` has a read on the wire.
     auth_methods_reading: bool,
     /// A read of `AcpAuthMethods` failed for a reason other than a dropped socket.
@@ -748,6 +756,7 @@ impl State {
                     self.canvas_reconnected();
                     self.browser_reconnected();
                     self.explorer_retry_root();
+                    self.unread_reconnected();
                 }
             }
             Output::WatchState {
@@ -961,10 +970,11 @@ impl State {
                         self.session.sync.auth_methods_reading = false;
                         self.session.sync.auth_methods_gave_up = false;
                     }
-                    self.shared_loaded(shared, stored_value(reply));
+                    self.shared_read_settled(shared, stored_value(reply));
                 }
                 Err(e) => {
                     log::warn!("[app] reading {} failed: {}", shared.host_key(), e.code);
+                    self.shared_read_failed(shared, &e.code);
                     match shared {
                         Shared::AppSettings => self.settings_loaded(Err(e.code.clone())),
                         Shared::PinnedCommands => self.pinned_commands_unread(&e.code),
@@ -976,6 +986,7 @@ impl State {
                         }
                         Shared::Shortcuts | Shared::AcpAgents => {}
                     }
+                    self.unread_rebase(shared);
                 }
             },
             Pending::WriteShared(shared) => match result {
@@ -1520,6 +1531,18 @@ impl State {
         self.session.sync.revisions.contains_key(&shared)
     }
 
+    /// The key has a write on the wire.
+    pub(crate) fn shared_write_in_flight(&self, shared: Shared) -> bool {
+        self.session.sync.writing.contains(&shared)
+    }
+
+    /// A test state past its boot reads: `shared` counts as read at `revision`, the way the
+    /// answer of the boot read leaves it.
+    #[cfg(test)]
+    pub(crate) fn mark_shared_read(&mut self, shared: Shared, revision: u64) {
+        self.session.sync.revisions.insert(shared, revision);
+    }
+
     /// A remember is waiting, or a newer write is queued behind one on the wire.
     pub(crate) fn auth_methods_held(&self) -> bool {
         self.session.sync.auth_methods_pending || self.session.sync.queued.contains_key(&Shared::AcpAuthMethods)
@@ -1542,8 +1565,9 @@ impl State {
         self.session.sync.revisions.insert(shared, revision);
     }
 
-    /// Writes a shared key over the revision this client read; a key never read stays
-    /// unwritten, so defaults cannot overwrite what another device saved.
+    /// Writes a shared key over the revision this client read; a key never read is not
+    /// written, so defaults cannot overwrite what another device saved. The settings and
+    /// shortcuts are held until the read lands instead (`write_unread_shared`).
     /// While the key has a write on the wire the value waits, and a newer one replaces it.
     pub(crate) fn write_shared(&mut self, shared: Shared, data: Value) {
         let Some(&base) = self.session.sync.revisions.get(&shared) else {
@@ -1553,7 +1577,7 @@ impl State {
                 self.session.sync.auth_methods_gave_up = false;
                 self.read_auth_methods();
             } else {
-                log::warn!("[app] not writing {}: it was never read", shared.host_key());
+                self.write_unread_shared(shared, data);
             }
             return;
         };

@@ -7,7 +7,7 @@ use crate::State;
 
 /// `files` open and loaded, each typed into so it holds unsaved edits, with their records.
 fn editing(files: &[&str]) -> State {
-    let mut s = State::default();
+    let mut s = crate::tests::booted();
     for path in files {
         s.session.workspace.files.open.push(OpenFile {
             file_path: (*path).into(),

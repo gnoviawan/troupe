@@ -286,6 +286,9 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
+/// The fields a Reset keeps instead of returning to their defaults.
+pub const RESET_KEEPS: [&str; 2] = ["terminalProfiles", "onboardingCompletedAt"];
+
 pub fn step(state: &mut State, event: Event) -> Vec<Effect> {
     let mut effects = Vec::new();
     match event {
@@ -385,8 +388,7 @@ pub fn step(state: &mut State, event: Event) -> Vec<Effect> {
             effects.push(state.write(true));
         }
         Event::Reset => {
-            let keep = ["terminalProfiles", "onboardingCompletedAt"]
-                .map(|key| (key, state.get(key).clone()));
+            let keep = RESET_KEEPS.map(|key| (key, state.get(key).clone()));
             state.settings = defaults();
             for (key, value) in keep {
                 state.set(key, value);

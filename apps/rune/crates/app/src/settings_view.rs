@@ -239,12 +239,19 @@ impl State {
     /// `handleResetConfirm`: the settings, then the shortcuts.
     fn reset_all_settings(&mut self) {
         log::info!("[settings] reset all settings");
+        self.unread_note_reset(crate::sync::Shared::AppSettings);
         self.settings_step(model::settings::Event::Reset);
         self.reset_all_shortcuts();
         self.close(RESET_ALL);
     }
 
+    #[cfg(test)]
+    pub(crate) fn reset_all_settings_for_test(&mut self) {
+        self.reset_all_settings();
+    }
+
     pub(crate) fn reset_all_shortcuts(&mut self) {
+        self.unread_note_reset(crate::sync::Shared::Shortcuts);
         model::shortcuts::step(&mut self.shortcuts, model::shortcuts::Event::ResetAllShortcuts);
         self.save_shortcuts();
         self.close(RESET_SHORTCUTS);
