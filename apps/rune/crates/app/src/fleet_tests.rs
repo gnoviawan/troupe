@@ -415,3 +415,43 @@ fn a_parked_host_shown_again_takes_the_notification_preference_changed_meanwhile
 
     assert!(s.push.hide_content);
 }
+
+/// This desktop with Connect id `host-self`, and its own record saved beside `host-b`.
+fn desktop_with_own_record() -> State {
+    let mut s = shown(LOCAL_HOST_ID);
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    s.host_switcher.now_override = Some(NOW);
+    s.host_switcher.is_desktop = true;
+    save_host_at(&mut s, "host-self", REFUSED);
+    save_host_at(&mut s, "host-b", REFUSED);
+    s
+}
+
+fn know_own_id(s: &mut State) {
+    let mut status = crate::settings_troupe_connect_tests::sample_host_status("https://connect.usetroupe.dev");
+    status.host_id = "host-self".into();
+    s.troupe_connect.model.host_status = Some(status);
+}
+
+#[test]
+fn a_desktops_own_saved_record_is_not_connected_as_a_second_computer() {
+    let mut s = desktop_with_own_record();
+    know_own_id(&mut s);
+
+    s.connect_saved_hosts();
+
+    assert_eq!(s.fleet.parked.keys().collect::<Vec<_>>(), vec!["host-b"]);
+}
+
+#[test]
+fn a_parked_copy_of_this_desktop_goes_once_its_own_id_is_known() {
+    let mut s = desktop_with_own_record();
+    s.connect_saved_hosts();
+    assert!(s.fleet.parked.contains_key("host-self"), "its id is not known at startup");
+
+    know_own_id(&mut s);
+    let (changed, _) = s.tick_parked(1.0);
+
+    assert!(changed);
+    assert_eq!(s.fleet.parked.keys().collect::<Vec<_>>(), vec!["host-b"]);
+}

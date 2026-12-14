@@ -271,7 +271,17 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             .role("list")
             .label("Quick chats")
             .children(chat_list(ix, t, QUICK_LIST, s.session.chats.quick().collect(), false, false));
-        if has_groups {
+        // With more than one computer, the shown computer's groups go in its own
+        // section, as a parked computer's projects do, so folding it hides them and
+        // switching computers does not move them. New folder group stays in the
+        // Projects `+` menu.
+        let groups_in_section = has_groups && !s.fleet.parked.is_empty();
+        let (grouped, shown_rows) = if groups_in_section {
+            (None, col().w_full().gap(4.0).child(grouped).child(projects))
+        } else {
+            (Some(grouped), projects)
+        };
+        if let Some(grouped) = grouped.filter(|_| has_groups) {
             let new_group = shell::rail_button(
                 t,
                 glyph("FolderPlus"),
@@ -291,7 +301,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
         body = body
             .child(shell::section_header(t, "Projects", add))
             .child(el().h(2.0))
-            .child(crate::rail_hosts_view::sections(s, t, projects, false))
+            .child(crate::rail_hosts_view::sections(s, t, shown_rows, false))
             .child(el().h(12.0))
             .child(shell::section_header(
                 t,

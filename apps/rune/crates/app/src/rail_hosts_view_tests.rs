@@ -128,3 +128,38 @@ fn a_parked_computers_status_and_projects_show_on_the_cached_rail() {
         rune::memo::region_warnings().into_iter().filter(|w| w.contains("\"rail-lists\"")).collect();
     assert!(stale.is_empty(), "{stale:?}");
 }
+
+fn with_group(mut s: State) -> State {
+    s.session.projects.store.groups.push(model::projects::Group {
+        id: "g-1".into(),
+        name: "Work".into(),
+        project_ids: vec!["p-a".into()],
+        is_collapsed: Some(false),
+        color: None,
+    });
+    s
+}
+
+#[test]
+fn the_shown_computers_groups_sit_in_its_section_and_fold_with_it() {
+    let mut rt = runtime_with(with_group(two_computers()), SIZE);
+    let local = y_of(&rt, &format!("rail-computer-{LOCAL_HOST_ID}"));
+    let group = y_of(&rt, "rail-group-block-g-1");
+    assert!(local < group && group < y_of(&rt, "rail-computer-host-b"), "{local} {group}");
+    assert!(group < y_of(&rt, "project-item-p-b"), "groups first, as on one computer");
+    assert!(!present(&rt, "rail-new-group"), "no Groups section of its own");
+
+    tap(&mut rt, &format!("rail-computer-{LOCAL_HOST_ID}"));
+
+    assert!(!present(&rt, "rail-group-block-g-1"));
+}
+
+#[test]
+fn one_computer_keeps_its_groups_section() {
+    let mut s = with_group(loaded());
+    s.host_switcher.active_host_id = LOCAL_HOST_ID.to_owned();
+    let rt = runtime_with(s, SIZE);
+
+    assert!(present(&rt, "rail-new-group"));
+    assert!(y_of(&rt, "rail-group-block-g-1") < y_of(&rt, "project-item-p-b"));
+}

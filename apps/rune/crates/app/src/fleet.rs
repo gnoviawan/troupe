@@ -80,11 +80,14 @@ impl State {
     /// parked, so its projects and chats load without it being shown.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn connect_saved_hosts(&mut self) {
+        // A desktop's saved hosts can hold its own record, saved when it signed in
+        // to itself. It is This computer, not a second one.
+        let this = self.this_desktop_host_id();
         let ids: Vec<String> = self
             .remote_hosts
             .hosts()
             .into_iter()
-            .filter(|host| !host.archived)
+            .filter(|host| !host.archived && Some(&host.id) != this.as_ref())
             .map(|host| host.id)
             .collect();
         for id in ids {
@@ -154,7 +157,8 @@ impl State {
         if self.fleet.parked.is_empty() {
             return (false, None);
         }
-        let mut changed = self.route_parked_repo_tokens();
+        let mut changed = self.drop_parked_self();
+        changed |= self.route_parked_repo_tokens();
         let mut parked = std::mem::take(&mut self.fleet.parked);
         let mut next: Option<f64> = None;
         for state in parked.values_mut() {
@@ -170,6 +174,18 @@ impl State {
         }
         self.fleet.parked = parked;
         (changed, next)
+    }
+
+    /// Drops a parked copy of this desktop computer. Its own saved record can be
+    /// connected at startup, before the local host has said which id is its own.
+    fn drop_parked_self(&mut self) -> bool {
+        let Some(id) = self.this_desktop_host_id() else { return false };
+        if id == self.host_switcher.active_host_id || !self.fleet.parked.contains_key(&id) {
+            return false;
+        }
+        log::info!("[fleet] {id} is this computer");
+        self.drop_parked(&id);
+        true
     }
 
     /// Hands each repository-token reply to the parked computer whose launch asked
