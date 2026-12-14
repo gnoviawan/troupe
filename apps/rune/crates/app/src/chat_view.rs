@@ -34,9 +34,17 @@ pub(crate) fn lenses() -> Lenses<State> {
             crate::agent_icons::view(s, t, &data, size)
         },
         edit_message: |s: &mut State, session_id, typed, tx| s.seed_composer(session_id, &typed, tx),
-        can_retry: |s: &State, session_id| s.can_offer_retry(session_id) || s.can_retry_stopped(session_id),
+        can_retry: |s: &State, session_id| {
+            s.can_retry_failed_launch(session_id) || (!s.session.chat.acp.is_failed_launch(session_id) && (s.can_offer_retry(session_id) || s.can_retry_stopped(session_id)))
+        },
         retry: |s: &mut State, session_id| {
-            if s.can_offer_retry(session_id) { s.retry_last_turn(session_id) } else { s.retry_stopped(session_id) }
+            if s.session.chat.acp.is_failed_launch(session_id) {
+                s.retry_failed_launch(session_id)
+            } else if s.can_offer_retry(session_id) {
+                s.retry_last_turn(session_id)
+            } else {
+                s.retry_stopped(session_id)
+            }
         },
         worktree_card: |s: &State, t, session_id| s.session_worktree_card(t, session_id),
         select: |s: &mut State, session_id, selected| s.transcript_selected(session_id, selected),
@@ -406,9 +414,18 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str) -> O
     let raw = active_error(s, session_id)?;
     use model::acp::types::SessionStatus;
     let closed = session.status == SessionStatus::Closed;
-    let stopped = matches!(session.status, SessionStatus::Closed | SessionStatus::Error);
+    // A failed launch has no agent to resume: its Retry starts the launch again
+    // (`isFailedLaunch`, and `retryLabel` reading `Retry` when `launchConfigId` is set).
+    let failed_launch = s.session.chat.acp.is_failed_launch(session_id);
+    let stopped = matches!(session.status, SessionStatus::Closed | SessionStatus::Error) && !failed_launch;
     let busy = session.turn_busy();
-    let can = if stopped { s.can_retry_stopped(session_id) } else { s.can_offer_retry(session_id) };
+    let can = if failed_launch {
+        true
+    } else if stopped {
+        s.can_retry_stopped(session_id)
+    } else {
+        s.can_offer_retry(session_id)
+    };
     let retry = (!busy && can).then_some(if stopped { "Resume chat" } else { "Retry" });
     let (details, retried, dismissed) = (session_id.to_owned(), session_id.to_owned(), session_id.to_owned());
     let error = raw.clone();
@@ -429,7 +446,13 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str) -> O
             }
         }),
         retry: Box::new(move |s: &mut State| {
-            if s.can_offer_retry(&retried) { s.retry_last_turn(&retried) } else { s.retry_stopped(&retried) }
+            if s.session.chat.acp.is_failed_launch(&retried) {
+                s.retry_failed_launch(&retried)
+            } else if s.can_offer_retry(&retried) {
+                s.retry_last_turn(&retried)
+            } else {
+                s.retry_stopped(&retried)
+            }
         }),
         dismiss: Box::new(move |s: &mut State| {
             s.session.chat.reader.dismissed_error.insert(dismissed.clone(), error.clone());

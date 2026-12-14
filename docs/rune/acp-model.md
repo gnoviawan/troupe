@@ -81,7 +81,7 @@ TypeScript lines are whole files, comments included. Every path below is under
 | `components/chat/terminal-output.ts` | 48 | `acp/tool_call.rs` | state | 1 |
 | `lib/github-handoff/read-only-guard.ts` `splitReadOnlyGuard` | 61 | `acp/transcript.rs` | state | 1 |
 | `components/chat/handoff-summary.ts` `stripHandoffPreamble` | 491 | `acp/transcript.rs` | state | 1 |
-| `lib/skills-wire-reverse.ts` `wireBlocksToDisplay` | 227 | `composer` (R6 composer unit) | state | composer unit |
+| `lib/skills-wire-reverse.ts` `wireBlocksToDisplay`, with the reverse halves of `lib/conversation-envelope.ts`, `composer/note-tokens.ts`, `composer/tool-tokens.ts` and `composer/selection-context.ts` | 227 | `acp/wire_display.rs` (skills, file links, selection quotes, the blocks), `acp/wire_labels.rs` (chat and note envelopes and labels, tool text) | state | WS6 |
 | `helpers.ts` | 2,523 | split by caller: transcript predicates to `transcript.rs`, turn-end helpers to `turn.rs`, prepared-slot and launch helpers to `launch.rs` | state | 1 to 8 |
 | `shared-state.ts` (seq counter, watermarks, replay floors) | 1,149 | `acp/book.rs` (`State::book`) | state | 1 |
 | `shared-state.ts` (`persistSession`, collectors, warm pool, spawn signatures, `ensureLiveAgent`) | (same file) | effects; the warm-pool and spawn maps go to `launch.rs` | effect | 7, 8 |
@@ -263,7 +263,8 @@ Each PR stays under 50 files, adds its vectors, and is green on its own.
      in flight. The open reads the full payload (`readSessionPayload`) and
      installs the chat closed: the controls the client lacks come from the
      payload, hidden turns and their tool cards are dropped, user bubbles
-     lose the read-only guard and a handoff preamble, the open turn comes
+     lose the read-only guard and a handoff preamble and read their wire
+     framing back as chips (`wire_display.rs`), the open turn comes
      from `turnActive` or a trailing unanswered prompt, the last turn's
      error (provider wording, stop-reason note) shows, a placeholder title
      gives way to the index's, the payload's commands apply, and the newest
@@ -694,10 +695,15 @@ so the replay drops `retryQueueAfter` before it compares.
 
 ## Not ported yet, on purpose
 
-- `wireBlocksToDisplay` on the `user_prompt` echo. It reverses the composer's
-  wire framing (skill paths, file tokens, conversation envelopes) and belongs
-  to the composer unit, which ports `lib/composer/`. The model keeps the
-  echo's blocks as sent; the vectors use prompts without framing.
+- `wireBlocksToDisplay` is ported (WS6): `turn::normalize_user_message` runs it
+  on every user bubble that history install, an older page or a finished
+  stream produces, and the `user_prompt` echo runs it before the dedup, as the
+  store does. A resumed chat or a prompt another client sent shows the user's
+  text and chips, not the `# Agent Skills` framing, file markers or chat, note
+  and canvas envelopes. Still not ported: the stale-recovery fold of
+  `index.ts` (Rune installs no recovery snapshot) and the `comu` (Computer
+  Use) tool pill, which the Rune composer has no pill for, so its instruction
+  text stays text.
 - On `prompt_complete`: the update of the in-memory payload cache (PR 6).
 - In sending: the warm-pool promotion
   wait and the launch's `skipUserAppend` and `leadsQueue` (PR 8), the
@@ -724,9 +730,9 @@ does its own way), or **missing** (a gap with no slice planned yet).
 | Action | Status | Why |
 |---|---|---|
 | `startChat`, `startQuickChat`, `finalizeChatLaunch` | deferred | The launch flow (PR 8, rest). It needs the placeholder (8a), `ensureLiveAgent`, `createSession`, the warm-pool claim and `applyPendingLauncherOptions`, all ported now. It is the largest slice left. |
-| `retryFailedLaunch` | deferred | Re-runs `finalizeChatLaunch`, so it follows that slice. |
-| `retryCrashedSession` | missing | Reopens on a fresh agent (`forceNewAgent`, ported) and resends the last own prompt (`queries::last_own_user_prompt_blocks`, ported). Small once the reload hand-off (`reloadInFlight`) is ported. |
-| `openDiscoveredSession` | missing | Continues a `session/list` result through load or resume. Discovery (10b) is ported, but this open is not. |
+| `retryFailedLaunch` | ported (WS6, the failure path) | `acp/launch_failed.rs` (the `finalizeChatLaunch` catch: the placeholder stays, stamped `error` with `${label}: ${detail}` and the record Retry needs; `Event::RetryFailedLaunch` and `RestampFailedLaunch`) and the app's `launch_failed.rs` (the spawn and `session/new` run again, the new chat takes the failed chat's tab). Not ported: the failed row in the rail (the rail reads the host's list, not the in-memory index), the cancellation tombstone for a delete mid-retry (`cancelledChatLaunches`), and the launch of a hand-off, which keeps its rollback. |
+| `retryCrashedSession` | ported | `Event::RetryCrashedSession` (`acp/restart.rs`: a fresh agent through `forceNewAgent`, the last own prompt resent through `queries::last_own_user_prompt_blocks`); the app starts it at `chat_lifecycle.rs` `retry_stopped`. The reload hand-off it checks first (`reloadInFlight`) is still missing, as listed below. |
+| `openDiscoveredSession` | missing | Continues a `session/list` result through load or resume. Discovery (10b) is ported, but this open is not, and with it the `discoveredReopenContexts` record and the "Failed to restore agent chat. Retry restore" bar of `AgentChatPanel` (it has no Rune trigger without the open). |
 | `loadAgentConfigs`, `saveAgentConfig`, `deleteAgentConfig` | deferred | The config slice (`slices/config.ts`). Until then the app sets `agentConfigs` through `agentConfigsChanged`. |
 | `detachAgentForNewCredentials` | deferred | `applyAgentUpdate` is ported (R15h: `settings::agents::Updates` and `acp/agent_update.rs`). |
 | `testConnection` | deferred | Spawns and kills a throwaway agent for the settings form; config slice. |
@@ -752,7 +758,8 @@ in that diff are fields of a nested type, not actions.
 | `index` | `initAcpEventListeners` | React-only | Event wiring. The app crate feeds `acp::step`. |
 | `index` | `switchBlockedReason`, `BACKGROUND_COMMANDS_BLOCK_REASON`, `BACKGROUND_SUBAGENTS_BLOCK_REASON`, `sessionTurnBusy`, `configIdForAgentId`, `agentReuseKey`, `prepareChatKey`, `runsCurrentLaunch`, `renewAgentCredentials`, `historyOpenInFlight`, `plainLastError`, `persistComposerOptions` | ported | `State::switch_blocked_reason`, `Session::turn_busy`, `State::config_id_for_agent`, `reuse_key.rs`, `warm::prepare_chat_key`, `State::runs_current_launch`, `Event::RenewAgentCredentials`, `HistoryBook::opening`, the `lastError` writes, `Effect::PersistComposerOptions`. |
 | `index` | `isBackgroundWorkBlock`, `hasModelRelevantOptionsCache`, `isEphemeralAcpSession`, `mcpServerDeletionCount`, `sessionProjectId`, `configIdFromReuseKey`, `lastOwnUserPromptBlocks` | ported (R6a-7) | `acp/queries.rs`: free functions for the pure predicates, `State` methods for the reads of the book, and `State::mcp_deletions`. Checked by `queries_tests.rs`. |
-| `index` | `ChatLaunchCancelledError` | deferred | The launch flow. |
+| `index` | `ChatLaunchCancelledError` | deferred | The launch flow; the failure path keeps its chat without the cancellation tombstone (see `retryFailedLaunch`). |
+| `lib/no-project-chat.ts` | `noProjectChatKind` (`older`) | ported (WS6) | `State::is_older_chat` (`acp/older_chat.rs`): an older chat is read-only, its composer disabled with "This older chat is read-only" (`AgentChatPanel`'s `olderReadOnly`). The model reads the chat's own project and kind, not the quick view's `readOnly` flag; Rune has no Older chats rail group yet, so an older chat opens only through its route or the chat list. |
 | `helpers` | `SWITCH_SPLICE_ID_PREFIX`, `prepareChatKey` | ported | `splice::SPLICE_PREFIX`, `warm::prepare_chat_key`. |
 | `helpers` | `isResumeFailureError`, `sessionProjectId` | ported (R6a-7) | `queries::is_resume_failure_error`, `State::session_project_id`. |
 | `composer-options` | `readComposerOptions`, `savedModelValues`, `savedAgentWideValues`, `modelValuesPatch`, `agentWideValues` | ported | `Effect::ReadComposerOptions`, `restore.rs`, `switch.rs`. |

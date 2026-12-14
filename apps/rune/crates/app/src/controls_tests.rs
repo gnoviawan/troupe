@@ -107,6 +107,68 @@ fn the_context_ring_shows_once_the_conversation_uses_the_window() {
     assert!(present(&rt, "composer-chat-chat-1-context-card"), "the ring opens the context card");
 }
 
+/// `RollingText`: the card's "N% used" and "N left" are rolling labels, so a new usage report
+/// changes the label the card shows and the digits roll to it instead of swapping.
+#[test]
+fn the_context_card_rolls_its_percent_and_tokens_left() {
+    let mut rt = chat_with_options();
+    let usage = |used: f64| json!({ "_onUsageUpdate": { "agentId": "agent-1", "sessionId": "chat-1", "used": used, "size": 200000.0 } });
+    rt.update_if(|s, _| {
+        s.acp_step(serde_json::from_value(json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "hi" }] }, 3] })).expect("prompt"));
+        s.acp_step(serde_json::from_value(usage(18000.0)).expect("usage"));
+        s.acp_step(serde_json::from_value(usage(66000.0)).expect("usage"));
+        true
+    });
+    rt.frame(0.2);
+    tap(&mut rt, "composer-chat-chat-1-context");
+    let label = |rt: &rune::Runtime<State>, key: &str| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting && e.role == "text").and_then(|e| e.label)
+    };
+    assert_eq!(label(&rt, "composer-chat-chat-1-context-percent").as_deref(), Some("33% used"));
+    assert_eq!(label(&rt, "composer-chat-chat-1-context-left").as_deref(), Some("134K left"));
+    rt.update_if(|s, _| {
+        s.acp_step(serde_json::from_value(usage(70000.0)).expect("usage"));
+        true
+    });
+    rt.frame(0.2);
+    assert_eq!(label(&rt, "composer-chat-chat-1-context-percent").as_deref(), Some("35% used"), "the label follows the report");
+    assert_eq!(label(&rt, "composer-chat-chat-1-context-left").as_deref(), Some("130K left"));
+}
+
+/// `motion-reduce:transition-none`: under reduced motion the card's digits land at once, where
+/// they otherwise roll on a spring and are still moving a frame after the report.
+#[test]
+fn the_context_card_digits_land_at_once_under_reduced_motion() {
+    // The reels of the percent label: where each is drawn against where it is headed.
+    fn in_flight(reduced: bool) -> bool {
+        let mut rt = chat_with_options();
+        let usage = |used: f64| json!({ "_onUsageUpdate": { "agentId": "agent-1", "sessionId": "chat-1", "used": used, "size": 200000.0 } });
+        rt.update_if(|s, _| {
+            s.acp_step(serde_json::from_value(json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "hi" }] }, 3] })).expect("prompt"));
+            s.acp_step(serde_json::from_value(usage(18000.0)).expect("usage"));
+            s.acp_step(serde_json::from_value(usage(66000.0)).expect("usage"));
+            true
+        });
+        rt.frame(0.2);
+        tap(&mut rt, "composer-chat-chat-1-context");
+        rt.frame(1.0);
+        rt.set_system_reduced_motion(reduced);
+        rt.update_if(|s, _| {
+            s.acp_step(serde_json::from_value(usage(110000.0)).expect("usage"));
+            true
+        });
+        rt.frame(0.016);
+        let moving = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("composer-chat-chat-1-context-percent.") && k.ends_with(".t")))
+            .any(|e| e.moving);
+        moving
+    }
+    assert!(in_flight(false), "the digits roll by default");
+    assert!(!in_flight(true), "reduced motion shows the new value at once");
+}
+
 /// `ContextUsageIndicator`: a meaningful reported cost adds "Reported cost" to the card, and the
 /// selector's Context row names it in its hover text (`ContextSummary`).
 #[test]
@@ -203,4 +265,32 @@ fn a_failed_read_writes_nothing_and_the_next_pick_reads_again() {
         json!({ "modelValues": { "matrix-large": { "effort": "high" } }, "modeId": "acceptEdits", "modelId": "matrix-fast" }),
         "both picks merge into the saved record, which keeps its model values"
     );
+}
+
+/// `AgentChatPanel`'s `olderReadOnly`: an older chat's composer is off and says why.
+#[test]
+fn an_older_chats_composer_is_disabled_and_reads_read_only() {
+    let mut rt = chat_with_options();
+    // Until a host is set every composer is disabled.
+    rt.update_if(|s, _| {
+        s.session.host = Some(crate::host::Host::quiet());
+        true
+    });
+    rt.frame(0.05);
+    let field = "composer-chat-chat-1-field";
+    let info = |rt: &Runtime<State>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(field) && !e.exiting).expect("the composer field");
+    assert!(info(&rt).focusable, "a project chat's field takes focus");
+    rt.update_if(|s, _| {
+        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        session.rest.insert("projectId".into(), json!("__unassigned__"));
+        true
+    });
+    rt.frame(0.1);
+    assert!(!info(&rt).focusable, "an older chat's field is disabled");
+    // The placeholder outranks a stopped chat's and the launcher's.
+    use ui::composer::view::Place;
+    for place in [Place::Chat, Place::Phone] {
+        assert_eq!(crate::composer_view::placeholder(true, true, Some(true), place), "This older chat is read-only");
+    }
+    assert_ne!(crate::composer_view::placeholder(false, false, None, Place::Chat), "This older chat is read-only");
 }

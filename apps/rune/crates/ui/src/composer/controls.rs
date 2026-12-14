@@ -284,6 +284,12 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
             .child(text(name.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).grow(1.0))
             .child(text(token_count(n)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
     };
+    // `RollingText`: the digits roll to their new value on the 400 ms curve of the ring and bar;
+    // reduced motion lands the value at once (`motion-reduce:transition-none`).
+    let kit = theme::kit(&t.family, t.dark);
+    let rolling = |name: String, label: String, ink: rune::Color| {
+        rune_kit::RollingText::new(name, label).font(sans(12.0, 400.0, 16.0)).color(ink).duration(0.4).reduced_motion(crate::base::shimmer_text::reduced_motion()).build(kit)
+    };
     let card = col()
         .key(format!("{key}-context-card"))
         .w_full()
@@ -293,7 +299,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
                 .w_full()
                 .items_center()
                 .child(text("Context window").font(sans(12.0, 500.0, 16.0)).color(c.foreground).grow(1.0))
-                .child(text(format!("{}% used", percent.round())).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                .child(rolling(format!("{key}-context-percent"), format!("{}% used", percent.round()), c.muted_foreground)),
         )
         .child(bar)
         .child(
@@ -348,11 +354,11 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         .w_full()
         .pt(8.0)
         .border_sides([0.5, 0.0, 0.0, 0.0], c.border.alpha(0.6))
-        .child(
-            text(if warning { format!("Nearing the limit · {left} left") } else { format!("{left} left") })
-                .font(sans(12.0, 400.0, 16.0))
-                .color(if warning { c.warning } else { c.muted_foreground }),
-        );
+        .child(rolling(
+            format!("{key}-context-left"),
+            if warning { format!("Nearing the limit · {left} left") } else { format!("{left} left") },
+            if warning { c.warning } else { c.muted_foreground },
+        ));
     if usage.compact.is_some_and(|k| k.phase == model::compact::CompactPhase::Failed) {
         foot = foot.child(
             text("Compact didn't finish")

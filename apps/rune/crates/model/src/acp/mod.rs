@@ -59,6 +59,9 @@ pub mod js;
 #[cfg(test)]
 mod js_tests;
 mod launch;
+#[cfg(test)]
+mod launch_failed_tests;
+pub mod launch_failed;
 mod launcher_options;
 pub mod limit_follow;
 pub mod mcp;
@@ -67,6 +70,9 @@ mod mcp_oauth;
 #[cfg(test)]
 mod mcp_tests;
 mod older;
+pub mod older_chat;
+#[cfg(test)]
+mod older_chat_tests;
 mod older_band;
 #[cfg(test)]
 mod older_tests;
@@ -821,6 +827,13 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::CreateLaunchPlaceholder(launch) => state.create_launch_placeholder(launch, env),
         Event::DiscardLaunchPlaceholder(session_id) => {
             state.discard_launch_placeholder(&session_id);
+        }
+        Event::FailChatLaunch(failed) => state.fail_chat_launch(failed, env, &mut fx),
+        Event::RetryFailedLaunch(session_id) => {
+            state.begin_launch_retry(&session_id);
+        }
+        Event::RestampFailedLaunch(session_id, message) => {
+            state.restamp_failed_launch(&session_id, &message);
         }
         Event::SeedLaunchUserMessage(session_id, blocks) => {
             state.seed_launch_user_message(&session_id, blocks, env);

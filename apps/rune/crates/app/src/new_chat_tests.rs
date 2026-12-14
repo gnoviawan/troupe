@@ -345,8 +345,12 @@ fn a_quick_launch_whose_session_fails_kills_its_agent_and_keeps_the_draft() {
     s.apply(client::ws::Output::Reply { call: create, result: Err(error) });
     assert_eq!(killed(&s), vec![json!("agent-q")], "the agent spawned for the chat is killed");
     assert!(s.session.composer.launching.is_none());
-    assert_eq!(s.new_chat.quick, Some(QuickView::Launcher), "the placeholder goes back to its launcher");
-    assert_eq!(s.draft(&Host::Launcher(QUICK.into())).map(|d| d.edit.text.clone()), Some("hi".into()), "the draft stays");
+    // The chat stays in the quick view with its prompt and a Retry (`finalizeChatLaunch`'s catch).
+    let failed = s.session.chat.acp.sessions.keys().find(|id| s.session.chat.acp.is_failed_launch(id)).cloned().expect("a failed launch");
+    assert_eq!(s.new_chat.quick, Some(QuickView::Chat(failed.clone())), "the failed chat shows in the quick view");
+    assert_eq!(s.draft(&Host::Launcher(QUICK.into())).map(|d| d.edit.text.clone()), Some(String::new()), "the draft went into the chat");
+    let shown: Vec<_> = s.session.chat.acp.messages[&failed].iter().flat_map(|m| m.blocks.iter()).filter_map(|b| b["text"].as_str()).collect();
+    assert_eq!(shown, ["hi"]);
     assert!(prompted(&s).is_empty());
 }
 
@@ -424,9 +428,10 @@ fn a_failed_quick_launch_goes_back_to_its_launcher_with_the_draft() {
         call: spawn,
         result: Err(troupe_protocol::ws::WsError { code: "SPAWN_FAILED".into(), message: "no".into(), details: None }),
     });
-    assert_eq!(s.new_chat.quick, Some(QuickView::Launcher));
     assert!(s.session.composer.launching.is_none());
-    assert_eq!(s.draft(&Host::Launcher(QUICK.into())).map(|d| d.edit.text.clone()), Some("hi".into()));
+    let failed = s.session.chat.acp.sessions.keys().find(|id| s.session.chat.acp.is_failed_launch(id)).cloned().expect("a failed launch");
+    assert_eq!(s.new_chat.quick, Some(QuickView::Chat(failed)), "the failed chat stays in the quick view with its Retry");
+    assert_eq!(s.draft(&Host::Launcher(QUICK.into())).map(|d| d.edit.text.clone()), Some(String::new()));
 }
 
 #[test]

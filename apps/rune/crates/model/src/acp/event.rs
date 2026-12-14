@@ -25,7 +25,7 @@ use super::transcript::{
 use super::turn::{AgentWorkingEvent, BackgroundCommandsEvent, PromptCompleteEvent, TurnEnd};
 use super::types::{LogPoint, Object};
 use super::window::PayloadReadOutcome;
-use super::{Effect, RunId, import, launch};
+use super::{Effect, RunId, import, launch, launch_failed};
 
 /// One store action. The variant names are the TypeScript action names; an
 /// optional trailing argument is the event's host seq or log point.
@@ -348,6 +348,15 @@ pub enum Event {
     CreateLaunchPlaceholder(launch::LaunchPlaceholder),
     #[serde(rename = "discardLaunchPlaceholder")]
     DiscardLaunchPlaceholder(String),
+    /// A launch failed to start its chat: the placeholder stays, stamped `error`.
+    #[serde(rename = "failChatLaunch")]
+    FailChatLaunch(launch_failed::FailedLaunch),
+    /// `retryFailedLaunch`'s first step; the app runs the launch.
+    #[serde(rename = "retryFailedLaunch")]
+    RetryFailedLaunch(String),
+    /// A retried launch ended with no verdict from the host: the chat is failed again.
+    #[serde(rename = "restampFailedLaunch")]
+    RestampFailedLaunch(String, String),
     #[serde(rename = "seedLaunchUserMessage")]
     SeedLaunchUserMessage(String, Vec<Value>),
     #[serde(rename = "clearLaunchingSession")]

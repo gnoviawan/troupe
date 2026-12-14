@@ -9,6 +9,22 @@ use ui::composer::view::{self, Place, Spec};
 use crate::State;
 use crate::composer::Host;
 
+/// The field's placeholder (`disabledPlaceholder`): an older chat says it is read-only, a stopped
+/// chat waits for Resume, a launcher says its chat is starting.
+pub(crate) fn placeholder(older: bool, stopped: bool, launching: Option<bool>, place: Place) -> &'static str {
+    if older {
+        model::acp::older_chat::OLDER_READ_ONLY
+    } else if stopped {
+        "Resume the chat to send a message"
+    } else if let Some(own) = launching {
+        if own { crate::launch::STARTING } else { crate::launch::STARTING_ELSEWHERE }
+    } else if place == Place::Phone {
+        view::PHONE_PLACEHOLDER
+    } else {
+        view::PLACEHOLDER
+    }
+}
+
 /// The composer of `host`.
 pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El {
     let draft = s.draft(host).unwrap_or(&s.session.composer.empty);
@@ -38,15 +54,9 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         Host::Launcher(id) => s.session.composer.launching.as_ref().map(|l| &l.project_id == id),
         Host::Chat(_) => None,
     };
-    let placeholder = if stopped.is_some() && !codex {
-        "Resume the chat to send a message"
-    } else if let Some(own) = launching {
-        if own { crate::launch::STARTING } else { crate::launch::STARTING_ELSEWHERE }
-    } else if place == Place::Phone {
-        view::PHONE_PLACEHOLDER
-    } else {
-        view::PLACEHOLDER
-    };
+    // An older chat opens read-only (`olderReadOnly`): its composer is off and says why.
+    let older = matches!(host, Host::Chat(id) if s.session.chat.acp.is_older_chat(id));
+    let placeholder = placeholder(older, stopped.is_some() && !codex, launching, place);
     // React drops the docked fold on a narrow pane (`toolbarMode === 'narrow'`): the field keeps
     // its own row, so the hint and Send cannot be squeezed into the chip row.
     let narrow = place != Place::Phone && s.composer_narrow(host);
@@ -73,7 +83,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                 // A clean stop keeps its field: the first keystroke resumes it.
                 // An empty chat starting again elsewhere keeps the draft it sent until the new chat
                 // takes its tab: edits made meanwhile would be lost.
-                Host::Chat(id) => !s.session.chat.loaded.contains(id) || (closed && !s.resumable_stop(id)) || s.restart_pending(id),
+                Host::Chat(id) => !s.session.chat.loaded.contains(id) || older || (closed && !s.resumable_stop(id)) || s.restart_pending(id),
             },
         placeholder: placeholder.to_owned(),
         agent: s.agent_label(host),

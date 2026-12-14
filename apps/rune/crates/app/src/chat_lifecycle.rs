@@ -90,7 +90,8 @@ impl State {
     /// user turn can go again on a new process (`canOfferRetry` with `retryCrashedSession`).
     pub(crate) fn can_retry_stopped(&self, session_id: &str) -> bool {
         let Some(session) = self.session.chat.acp.sessions.get(session_id) else { return false };
-        if session.turn_busy() || self.session.chat.acp.is_retrying_crashed(session_id) {
+        // A failed launch has no agent to reopen: its Retry starts the launch again.
+        if session.turn_busy() || self.session.chat.acp.is_retrying_crashed(session_id) || self.session.chat.acp.is_failed_launch(session_id) {
             return false;
         }
         match session.status {

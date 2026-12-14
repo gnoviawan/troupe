@@ -276,6 +276,10 @@ mod markdown_links;
 mod markdown_links_tests;
 mod link_previews;
 mod launch;
+mod launch_failed;
+#[cfg(test)]
+mod launch_failed_tests;
+mod launch_holds;
 #[cfg(test)]
 mod launch_claim_tests;
 #[cfg(test)]

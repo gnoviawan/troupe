@@ -4,7 +4,6 @@
 //! `model::acp` as a chat's composer does.
 
 use model::acp::Event;
-use model::acp::prompt::SendOptions;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::composer::Send;
@@ -15,12 +14,10 @@ use crate::composer::Host;
 use crate::new_chat::{QUICK, QuickView};
 use crate::sync::Pending;
 
-/// Request ids the launch holds take, apart from any other caller's.
-const LAUNCH_HOLD_BASE: u64 = 0x4C41_0000_0000;
+pub(crate) use crate::launch_holds::LaunchHold;
+
 /// The request id of a Send's claim of the launcher's warm session (`claimPreparedChat`).
 const LAUNCH_CLAIM: u64 = 0x4C43_0000_0000;
-/// How long a first prompt waits on the launcher's picks before it goes anyway.
-const LAUNCH_HOLD_TIMEOUT_S: f64 = 30.0;
 
 /// The launcher's placeholder while its chat starts.
 pub(crate) const STARTING: &str = "Starting the chat…";
@@ -28,18 +25,6 @@ pub(crate) const STARTING: &str = "Starting the chat…";
 pub(crate) const STARTING_ELSEWHERE: &str = "Another chat is starting…";
 /// What a Send says while a launch runs.
 pub(crate) const STILL_STARTING: &str = "A chat is still starting";
-
-/// A new chat's first prompt, held until the launcher's model and option picks are applied
-/// (`AgentLauncher` awaits `applyPendingLauncherOptions` before it sends).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct LaunchHold {
-    pub session_id: String,
-    /// The send, once the launch reached it.
-    pub send: Option<Send>,
-    pub since: f64,
-    /// The launcher's picks, while the agent's saved picks are still being read.
-    pub awaiting: Option<crate::launcher_saved_picks::AwaitingSaved>,
-}
 
 /// A launch in flight: the draft's send, waiting for its session.
 #[derive(Clone, Debug, PartialEq)]
@@ -366,6 +351,7 @@ impl State {
         // apply them.
         if let Some(old) = &launch.replaces {
             self.session.composer.restart_shown.remove(old);
+            self.restamp_retried_launch(old, None);
         }
         if let Some(c) = self.session.worktrees.launch.take() {
             self.session.worktrees.ops.remove(&c.progress);
@@ -412,6 +398,13 @@ impl State {
 
     fn launch_failed(&mut self, step: &str, e: &WsError) {
         log::warn!("[launch] {step} failed: {}: {}", e.code, e.message);
+        // The chat stays with a banner and Retry (`finalizeChatLaunch`'s catch); only a launch
+        // with nowhere to keep it (a hand-off, a chat started again in place) rolls back.
+        if let Some(launch) = self.session.composer.launching.clone()
+            && self.keeps_failed_launch(&launch)
+        {
+            return self.keep_failed_launch(launch, e);
+        }
         self.launch_ended();
         self.toast_error("Could not start the chat", &e.message);
     }
@@ -429,6 +422,8 @@ impl State {
         self.troupe_connect_clear_pending_launch();
         if let Some(old) = self.session.composer.launching.as_ref().and_then(|launch| launch.replaces.clone()) {
             self.session.composer.restart_shown.remove(&old);
+            // A retried launch that ends with no host verdict leaves its chat failed again.
+            self.restamp_retried_launch(&old, error);
         }
         self.session.composer.launching = None;
         self.session.composer.launch_chats = None;
@@ -589,6 +584,9 @@ impl State {
         if let Some(handoff) = launch.handoff.clone() {
             return self.handoff_opened(session_id, launch, *handoff);
         }
+        if let Some(old) = launch.replaces.clone().filter(|old| self.is_retried_launch(old)) {
+            return self.launch_retried(session_id, old, launch);
+        }
         if let Some(old) = launch.replaces.clone() {
             // An empty chat started again in its picked place: the new chat takes its tab.
             self.session.composer.namespaces.insert(session_id.clone(), format!("config:{}", launch.config_id));
@@ -671,64 +669,6 @@ impl State {
         self.send_launch(session_id, launch.send);
     }
 
-    /// Holds a new chat's first prompt while its picks are applied; returns the hold's request.
-    fn hold_launch(&mut self, session_id: &str) -> u64 {
-        let ui = &mut self.session.composer;
-        ui.launch_hold_seq += 1;
-        let request = LAUNCH_HOLD_BASE + ui.launch_hold_seq;
-        ui.launch_holds.insert(request, LaunchHold { session_id: session_id.to_owned(), send: None, since: self.now, awaiting: None });
-        request
-    }
-
-    /// Sends the first prompt, or holds it while the launcher's picks are still applied.
-    pub(crate) fn send_launch(&mut self, session_id: String, send: Send) {
-        if let Some(hold) = self.session.composer.launch_holds.values_mut().find(|h| h.session_id == session_id && h.send.is_none()) {
-            log::info!("[launch] the first prompt waits for the launcher's picks");
-            hold.send = Some(send);
-            return;
-        }
-        self.dispatch_launch(session_id, send);
-    }
-
-    /// The launcher's picks for a new chat were applied (`actionResolved`): its held prompt goes.
-    pub(crate) fn launch_hold_released(&mut self, request: u64) {
-        let Some(hold) = self.session.composer.launch_holds.remove(&request) else { return };
-        if let Some(send) = hold.send {
-            self.dispatch_launch(hold.session_id, send);
-        }
-    }
-
-    /// A held prompt whose picks never settle goes anyway. Returns when to look again.
-    pub(crate) fn launch_holds_tick(&mut self, now: f64) -> Option<f64> {
-        let late: Vec<u64> =
-            self.session.composer.launch_holds.iter().filter(|(_, h)| now - h.since >= LAUNCH_HOLD_TIMEOUT_S).map(|(r, _)| *r).collect();
-        for request in late {
-            log::warn!("[launch] the launcher's picks did not settle in time");
-            self.launch_hold_timed_out(request, now);
-        }
-        self.session.composer.launch_holds.values().map(|h| h.since + LAUNCH_HOLD_TIMEOUT_S).reduce(f64::min)
-    }
-
-    /// A hold that timed out while its agent's saved picks were still being read: the launcher's
-    /// own picks are applied over no saved record, so a read that never lands does not drop them
-    /// (its first prompt then goes). The hold's clock restarts so the sets can settle; if they
-    /// never do, its prompt goes at the next timeout. With nothing held, the prompt goes at once.
-    fn launch_hold_timed_out(&mut self, request: u64, now: f64) {
-        let Some(awaiting) = self.session.composer.launch_holds.get_mut(&request).and_then(|h| h.awaiting.take()) else {
-            return self.launch_hold_released(request);
-        };
-        if let Some(hold) = self.session.composer.launch_holds.get_mut(&request) {
-            hold.since = now;
-        }
-        log::warn!("[launch] the agent's saved picks did not land; the launcher's own picks apply");
-        self.apply_launch_picks(request, &awaiting.config_id, awaiting.pending);
-    }
-
-    /// Whether `request` is a launch hold's.
-    pub(crate) fn is_launch_hold(&self, request: u64) -> bool {
-        self.session.composer.launch_holds.contains_key(&request)
-    }
-
     /// The launch's send again, after the launcher's images were linked by path: None where
     /// nothing changed (the web), Err when a temp file could not be written.
     fn relink_launch_images(&mut self, launch: &Launch) -> Result<Option<Send>, ()> {
@@ -765,20 +705,6 @@ impl State {
         let chats = self.session.composer.launch_chats.as_ref();
         let skills = self.skill_paths(&host);
         Ok(ui::composer::compose(&doc, &skills, chats, &draft.attachments).ok().flatten())
-    }
-
-    fn dispatch_launch(&mut self, session_id: String, send: Send) {
-        let event = match send {
-            Send::Text { text } => Event::SendPrompt(session_id, text),
-            Send::Blocks { wire, display } => Event::SendPromptBlocks(
-                session_id,
-                wire,
-                Some(SendOptions {
-                    display_blocks: display,
-                }),
-            ),
-        };
-        self.acp_step(event);
     }
 }
 

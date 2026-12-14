@@ -1,0 +1,184 @@
+//! A launch that fails keeps its chat with a banner and Retry (`finalizeChatLaunch`'s catch,
+//! `retryFailedLaunch`), where it used to roll back to the launcher with a toast.
+
+use client::ws::Command;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsRequestType};
+
+use crate::State;
+use crate::composer::Host;
+use crate::new_chat::{QUICK, QuickView};
+use crate::tests::{read_reply, showing_alpha};
+
+fn ready() -> State {
+    let mut s = showing_alpha();
+    s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
+    s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A", "command": "a" }])));
+    s.last_agent_loaded(Some(json!({ "agentId": "cfg-a", "mode": "acp" })));
+    s.session.chat.acp.mcp_servers_loaded = true;
+    s
+}
+
+fn calls(s: &State, kind: WsRequestType) -> Vec<Value> {
+    s.session.sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { kind: k, payload, .. } if *k == kind => Some(payload.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn chat_tabs(s: &State) -> Vec<String> {
+    model::workspace::leaves(s.session.workspace.root())
+        .iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .filter_map(|tab| match tab {
+            model::workspace::Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn toast_titles(s: &State) -> Vec<String> {
+    s.toasts.visible().iter().map(|t| t.title.clone()).collect()
+}
+
+fn refused(message: &str, code: &str) -> WsError {
+    WsError { code: code.into(), message: message.into(), details: None }
+}
+
+/// Sends "go" from the launcher of `project` and answers the spawn with `error`.
+fn failed_launch(s: &mut State, project: &str, error: WsError) {
+    if project == QUICK {
+        s.open_new_quick_chat("test");
+    } else {
+        s.open_new_chat(None, None, "test");
+    }
+    let host = Host::Launcher(project.into());
+    s.draft_mut(&host).edit.insert("go");
+    s.composer_send(&host);
+    s.launch_spawned(Err(error));
+}
+
+fn failed_id(s: &State) -> String {
+    s.session.chat.acp.sessions.keys().find(|id| s.session.chat.acp.is_failed_launch(id)).cloned().expect("a failed launch")
+}
+
+#[test]
+fn a_failed_spawn_keeps_the_chat_with_its_prompt_and_no_rollback_toast() {
+    let mut s = ready();
+    failed_launch(&mut s, "p-a", refused("ACP_AUTH_REQUIRED: sign in first", "agent_auth_required"));
+    let id = failed_id(&s);
+    assert_eq!(chat_tabs(&s), [id.clone()], "the failed chat opens in a tab");
+    let session = &s.session.chat.acp.sessions[&id];
+    assert_eq!(session.last_error.clone().flatten().as_deref(), Some("Authentication required: ACP_AUTH_REQUIRED: sign in first"));
+    let shown: Vec<_> = s.session.chat.acp.messages[&id].iter().flat_map(|m| m.blocks.iter()).filter_map(|b| b["text"].as_str()).collect();
+    assert_eq!(shown, ["go"], "the prompt the user sent stays in the transcript");
+    assert_eq!(s.draft(&Host::Launcher("p-a".into())).map(|d| d.edit.text.as_str()).unwrap_or(""), "", "the draft went into the chat");
+    assert!(s.session.composer.launching.is_none());
+    assert!(!toast_titles(&s).iter().any(|t| t == "Could not start the chat"), "the banner is the surface, not a toast");
+    assert!(s.can_retry_failed_launch(&id), "the banner offers Retry");
+    assert!(!s.can_retry_stopped(&id), "it is not a crashed chat's Resume");
+    assert!(s.session.chat.loaded.contains(&id), "nothing is read from the host for it");
+}
+
+#[test]
+fn a_failed_session_create_keeps_the_chat_too() {
+    let mut s = ready();
+    s.open_new_chat(None, None, "test");
+    let host = Host::Launcher("p-a".into());
+    s.draft_mut(&host).edit.insert("go");
+    s.composer_send(&host);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    s.launch_created("agent-2".into(), Vec::new(), Err(refused("session/new timed out", "timeout")));
+    let id = failed_id(&s);
+    assert_eq!(s.session.chat.acp.sessions[&id].last_error.clone().flatten().as_deref(), Some("Session setup timed out: session/new timed out"));
+    assert!(calls(&s, WsRequestType::KillAgent).len() <= 1);
+}
+
+#[test]
+fn a_failed_quick_launch_keeps_its_chat_in_the_quick_view() {
+    let mut s = ready();
+    failed_launch(&mut s, QUICK, refused("boom", "failed"));
+    let id = failed_id(&s);
+    assert_eq!(s.new_chat.quick, Some(QuickView::Chat(id.clone())));
+    assert_eq!(s.session.chat.acp.sessions[&id].rest["kind"], json!("quick"));
+}
+
+#[test]
+fn retry_runs_the_launch_again_and_the_new_chat_takes_the_tab() {
+    let mut s = ready();
+    failed_launch(&mut s, "p-a", refused("boom", "failed"));
+    let id = failed_id(&s);
+    let spawns = calls(&s, WsRequestType::SpawnAgent).len();
+    s.retry_failed_launch(&id);
+    assert_eq!(calls(&s, WsRequestType::SpawnAgent).len(), spawns + 1, "the agent is spawned again");
+    assert!(s.session.chat.acp.sessions[&id].last_error == Some(None), "the banner is gone while it starts");
+    assert!(!s.can_retry_failed_launch(&id));
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    assert_eq!(chat_tabs(&s), ["chat-9"], "the new chat takes the failed chat's tab");
+    assert!(!s.session.chat.acp.sessions.contains_key(&id), "the failed chat is gone");
+    let prompts = calls(&s, WsRequestType::SendPrompt);
+    assert_eq!(prompts.len(), 1, "the first prompt goes once");
+    assert_eq!(prompts[0]["sessionId"], "chat-9");
+}
+
+#[test]
+fn a_retry_that_fails_again_keeps_the_same_chat_and_one_bubble() {
+    let mut s = ready();
+    failed_launch(&mut s, "p-a", refused("first", "failed"));
+    let id = failed_id(&s);
+    s.retry_failed_launch(&id);
+    s.launch_spawned(Err(refused("second", "failed")));
+    assert_eq!(failed_id(&s), id, "the same chat");
+    assert_eq!(s.session.chat.acp.sessions[&id].last_error.clone().flatten().as_deref(), Some("Setup failed: second"));
+    assert_eq!(s.session.chat.acp.messages[&id].len(), 1, "no second bubble");
+    assert!(s.can_retry_failed_launch(&id));
+    assert_eq!(chat_tabs(&s), [id], "still one tab");
+    assert!(s.session.composer.launching.is_none());
+}
+
+#[test]
+fn retry_waits_while_another_launch_runs() {
+    let mut s = ready();
+    failed_launch(&mut s, "p-a", refused("boom", "failed"));
+    let id = failed_id(&s);
+    s.open_new_chat(None, None, "test");
+    let host = Host::Launcher("p-a".into());
+    s.draft_mut(&host).edit.insert("another");
+    s.composer_send(&host);
+    assert!(s.session.composer.launching.is_some());
+    let spawns = calls(&s, WsRequestType::SpawnAgent).len();
+    s.retry_failed_launch(&id);
+    assert_eq!(calls(&s, WsRequestType::SpawnAgent).len(), spawns, "nothing starts");
+    assert!(toast_titles(&s).iter().any(|t| t == "A chat is still starting"));
+    assert!(s.can_retry_failed_launch(&id), "the chat keeps its Retry");
+}
+
+#[test]
+fn a_called_off_retry_leaves_the_chat_failed_with_its_retry() {
+    let mut s = ready();
+    failed_launch(&mut s, "p-a", refused("boom", "failed"));
+    let id = failed_id(&s);
+    s.retry_failed_launch(&id);
+    s.cancel_launch("test");
+    assert!(s.session.chat.acp.is_failed_launch(&id));
+    assert_eq!(s.session.chat.acp.sessions[&id].last_error.clone().flatten().as_deref(), Some("The chat did not start."));
+}
+
+#[test]
+fn text_typed_in_the_failed_chat_is_still_in_the_new_chats_composer() {
+    let mut s = ready();
+    failed_launch(&mut s, "p-a", refused("boom", "failed"));
+    let id = failed_id(&s);
+    s.draft_mut(&Host::Chat(id.clone())).edit.insert("also check the logs");
+    s.retry_failed_launch(&id);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    assert_eq!(s.draft(&Host::Chat("chat-9".into())).map(|d| d.edit.text.as_str()), Some("also check the logs"));
+    assert_eq!(s.draft(&Host::Chat(id)).map(|d| d.edit.text.as_str()).unwrap_or(""), "", "the failed chat's composer is empty");
+}

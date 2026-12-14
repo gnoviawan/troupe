@@ -43,6 +43,16 @@ impl State {
         env: &mut Env<'_>,
     ) {
         let session_id = env.new_id("launch");
+        self.insert_launch_placeholder(session_id, &launch, env);
+    }
+
+    /// The placeholder `create_launch_placeholder` makes, under an id the caller chose.
+    pub(crate) fn insert_launch_placeholder(
+        &mut self,
+        session_id: String,
+        launch: &LaunchPlaceholder,
+        env: &mut Env<'_>,
+    ) {
         let blocks: Vec<Value> = launch
             .get("initialUserBlocks")
             .and_then(Value::as_array)
