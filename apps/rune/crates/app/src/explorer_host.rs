@@ -39,6 +39,9 @@ pub struct ExplorerHost {
 
 /// The desktop shell's openers for the row menu: a file in its default app, and a row shown
 /// in the system file manager. Unset on the web, where React leaves those items out.
+/// Both open a path on this machine, so they are offered only while the active host is the
+/// local server ([`State::host_is_local`]); React gates them with `isTauriContext()`, where the
+/// server is always local.
 #[derive(Clone, Copy)]
 pub struct Openers {
     pub open_external: fn(&str) -> Result<(), String>,
@@ -52,8 +55,8 @@ pub fn set_openers(openers: Openers) {
     let _ = OPENERS.set(openers);
 }
 
-pub(crate) fn hooks() -> Hooks<State> {
-    let desktop = OPENERS.get().is_some();
+pub(crate) fn hooks(s: &State) -> Hooks<State> {
+    let desktop = openers_offered(OPENERS.get().is_some(), s.host_is_local());
     Hooks {
         file_drag,
         open_terminal,
@@ -61,6 +64,12 @@ pub(crate) fn hooks() -> Hooks<State> {
         reveal: desktop.then_some(reveal as fn(&mut State, &str)),
         open_match,
     }
+}
+
+/// Whether the row menu offers the desktop openers: the desktop shell set them, and the
+/// server's files are on this machine.
+pub(crate) fn openers_offered(set: bool, host_is_local: bool) -> bool {
+    set && host_is_local
 }
 
 /// `openMatch`: the file opens with the caret on the match's line; a Markdown file opens as
@@ -82,7 +91,11 @@ fn open_match(s: &mut State, path: &str, line: usize) {
 }
 
 /// `openWithExternal`.
-fn open_external(s: &mut State, path: &str) {
+pub(crate) fn open_external(s: &mut State, path: &str) {
+    if !s.host_is_local() {
+        log::warn!("[explorer] open with external app ignored: the active host is not this machine");
+        return;
+    }
     if let Some(o) = OPENERS.get()
         && let Err(e) = (o.open_external)(path)
     {
@@ -92,7 +105,11 @@ fn open_external(s: &mut State, path: &str) {
 }
 
 /// `showInFileManager`.
-fn reveal(s: &mut State, path: &str) {
+pub(crate) fn reveal(s: &mut State, path: &str) {
+    if !s.host_is_local() {
+        log::warn!("[explorer] reveal in file manager ignored: the active host is not this machine");
+        return;
+    }
     if let Some(o) = OPENERS.get()
         && let Err(e) = (o.reveal)(path)
     {

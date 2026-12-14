@@ -517,3 +517,47 @@ fn a_new_roots_status_read_waits_for_a_git_write_to_settle() {
     s.sync_explorer();
     assert_eq!(status(&s), 1, "and only once");
 }
+
+static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn count(_: &str) -> Result<(), String> {
+    OPENED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+
+fn install_openers() {
+    crate::explorer_host::set_openers(crate::explorer_host::Openers { open_external: count, reveal: count });
+}
+
+#[test]
+fn the_desktop_openers_are_offered_only_while_the_host_is_this_machine() {
+    assert!(crate::explorer_host::openers_offered(true, true));
+    assert!(!crate::explorer_host::openers_offered(true, false), "a remote host's paths are not on this machine");
+    assert!(!crate::explorer_host::openers_offered(false, true), "the web has no openers");
+    install_openers();
+    let mut s = State::default();
+    s.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.to_owned();
+    s.host_switcher.is_local_supervised = true;
+    let local = crate::explorer_host::hooks(&s);
+    assert!(local.open_external.is_some() && local.reveal.is_some(), "Open with External App and Show in File Manager");
+    s.host_switcher.is_local_supervised = false;
+    let remote = crate::explorer_host::hooks(&s);
+    assert!(remote.open_external.is_none() && remote.reveal.is_none(), "neither is offered for a remote host");
+}
+
+#[test]
+fn an_opener_press_on_a_remote_host_opens_nothing_and_on_the_local_host_opens_once() {
+    use std::sync::atomic::Ordering;
+    install_openers();
+    let mut s = State::default();
+    s.host_switcher.is_local_supervised = false;
+    let before = OPENED.load(Ordering::SeqCst);
+    crate::explorer_host::open_external(&mut s, "/w/alpha/a.txt");
+    crate::explorer_host::reveal(&mut s, "/w/alpha/a.txt");
+    assert_eq!(OPENED.load(Ordering::SeqCst), before, "a stale menu press reaches no opener");
+    assert!(s.toasts.visible().is_empty(), "ignored without an error toast");
+    s.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.to_owned();
+    s.host_switcher.is_local_supervised = true;
+    crate::explorer_host::open_external(&mut s, "/w/alpha/a.txt");
+    assert_eq!(OPENED.load(Ordering::SeqCst), before + 1);
+}

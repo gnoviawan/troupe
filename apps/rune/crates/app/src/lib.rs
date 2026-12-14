@@ -191,6 +191,9 @@ mod fleet;
 #[cfg(test)]
 mod fleet_tests;
 mod host_session;
+mod host_local;
+#[cfg(test)]
+mod host_local_tests;
 mod host_switcher;
 mod host_switcher_picker;
 #[cfg(test)]

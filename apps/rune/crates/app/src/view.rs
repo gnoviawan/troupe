@@ -662,8 +662,8 @@ fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) 
     let (mut actions, badge, body) = match tab {
         Tab::Explorer => {
             let actions = ui::explorer::header_actions(s, explorer_host::get, explorer_host::lens, t, layer);
-            ui::explorer::layer(s, explorer_host::get, explorer_host::lens, t, explorer_host::hooks(), layer);
-            (actions, None, ui::explorer::view(s, explorer_host::get, explorer_host::lens, t, explorer_host::hooks()))
+            ui::explorer::layer(s, explorer_host::get, explorer_host::lens, t, explorer_host::hooks(s), layer);
+            (actions, None, ui::explorer::view(s, explorer_host::get, explorer_host::lens, t, explorer_host::hooks(s)))
         }
         Tab::Changes => (crate::git_view::header_actions(s, t, layer), None, crate::git_view::changes_panel(s, t, false)),
         Tab::Github => (Vec::new(), None, crate::github_view::panel(s, t, false, layer)),

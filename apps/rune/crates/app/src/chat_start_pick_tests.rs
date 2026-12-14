@@ -370,6 +370,9 @@ fn a_pending_restart_takes_no_attachments() {
 #[test]
 fn a_relinked_restart_keeps_the_notes_the_send_carried() {
     let mut s = empty_chat("/w/alpha");
+    // The desktop on its own server: a temp file the local agent reads is what links the image.
+    s.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.to_owned();
+    s.host_switcher.is_local_supervised = true;
     s.session.chat.acp.agents.insert("agent-1".into(), json!({ "capabilities": { "promptCapabilities": { "image": true } } }));
     s.notes_loaded(
         "chat-1".into(),

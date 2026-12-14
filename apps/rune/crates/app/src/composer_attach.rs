@@ -118,8 +118,6 @@ pub struct AttachUi {
     pub pick_refocus: Option<Host>,
     /// Desktop drops read off the UI thread land here. The next poll stages them.
     reads: Arc<Mutex<Vec<DroppedRead>>>,
-    /// Tests stage as the web does: no temp files.
-    pub no_temp_files: bool,
 }
 
 /// Captures the composer and its mount epoch when a web `paste` event fires, before async file reads run.
@@ -133,12 +131,14 @@ const TEMP_PREFIX: &str = "faizui-";
 
 impl State {
     /// What the composer's agent takes. The launcher's agent starts on Send, so its images and
-    /// embeds are checked then; the desktop writes temp files its local server's agent reads.
+    /// embeds are checked then; the desktop writes temp files its local server's agent reads,
+    /// but only while the server is on this machine (`host_is_local`). Against a remote host
+    /// it stages as the web does: inline bytes, no path or temp file the server cannot read.
     pub(crate) fn attach_caps(&self, host: &Host) -> Caps {
         Caps {
             image: self.image_capable(host).unwrap_or(true),
             embed: self.embed_capable(host).unwrap_or(true),
-            temp_files: cfg!(not(target_arch = "wasm32")) && !self.session.composer.attach.no_temp_files,
+            temp_files: self.host_is_local(),
         }
     }
 
@@ -183,7 +183,10 @@ impl State {
     }
 
     fn toast_refusals(&mut self, refusals: &[&'static str]) {
+        let local = self.host_is_local();
         for title in attach::refusal_toasts(refusals) {
+            // A remote host cannot link by path, so its refusal drops that advice.
+            let title = if title == attach::NO_EMBED && !local { attach::NO_EMBED_REMOTE } else { title };
             self.toast_error(title, "");
         }
     }
@@ -309,9 +312,15 @@ impl State {
     }
 
     /// `pickFiles` on the desktop: picked paths link by path; an image is read inline when the
-    /// agent takes images, else linked with a thumbnail.
+    /// agent takes images, else linked with a thumbnail. A remote host cannot read this
+    /// machine's paths, so its picks are read as bytes and staged like a drop.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn attach_paths(&mut self, host: &Host, paths: &[PathBuf]) {
+        if !self.host_is_local() {
+            log::info!("[composer] attach: the host is not this machine; the picked files go as bytes");
+            self.attach_dropped(host, paths);
+            return;
+        }
         let host = &self.live_host(host);
         if self.refused_while_restarting(host) {
             return;

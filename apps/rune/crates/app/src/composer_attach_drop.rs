@@ -18,7 +18,9 @@ use crate::composer::Host;
 
 impl State {
     /// A desktop drop: files on this machine, by `addFiles`' rule, an image the agent can't
-    /// take linked where it lies. A file past [`BACKGROUND_READ`] is read off the UI thread.
+    /// take linked where it lies, but only when the server is on this machine too: a remote
+    /// host gets no path (inline bytes, or a refusal, as on the web). A file past
+    /// [`BACKGROUND_READ`] is read off the UI thread.
     pub(crate) fn attach_dropped(&mut self, host: &Host, paths: &[PathBuf]) {
         let host = self.live_host(host);
         if self.refused_while_restarting(&host) || self.composer_locked(&host) {
@@ -36,7 +38,7 @@ impl State {
                 refusals.push(attach::UNSUPPORTED);
                 continue;
             }
-            let shown = path.to_string_lossy().into_owned();
+            let shown = self.host_is_local().then(|| path.to_string_lossy().into_owned());
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -45,7 +47,7 @@ impl State {
                 name,
                 mime: None,
                 size: meta.len() as usize,
-                path: Some(shown),
+                path: shown,
             };
             let plan = attach::plan_file(&incoming, caps);
             // `stage` reads only when the plan needs bytes. A refusal, or a link past the

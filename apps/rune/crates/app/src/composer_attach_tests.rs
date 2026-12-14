@@ -24,6 +24,9 @@ fn a_paste_of_files_does_not_also_type_the_text_beside_them() {
 
 fn chat(image: bool, embed: bool) -> (State, Host) {
     let mut s = loaded();
+    // The desktop on its own server: picked files link by path and temp files are written.
+    s.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.to_owned();
+    s.host_switcher.is_local_supervised = true;
     s.install_new_chat("chat-1", "agent-1");
     s.session.chat.acp.agents.insert(
         "agent-1".into(),
@@ -272,7 +275,7 @@ fn files_read_by_bytes_follow_add_files_and_toast_each_refusal_once() {
 #[test]
 fn the_web_refuses_an_image_for_an_agent_without_images() {
     let (mut s, host) = chat(false, true);
-    s.session.composer.attach.no_temp_files = true;
+    s.host_switcher.is_local_supervised = false;
     s.attach_files(&host, vec![ReadFile { name: "a.png".into(), mime: Some("image/png".into()), size: 4, bytes: vec![1; 4] }]);
     assert!(staged(&s, &host).is_empty());
     assert_eq!(toasts(&s), [NO_IMAGES]);
@@ -529,6 +532,8 @@ fn a_picked_image_past_10_mb_links_without_reading_it_whole() {
 #[test]
 fn a_desktop_launch_for_an_agent_without_images_links_the_images_by_path() {
     let mut s = crate::tests::showing_alpha();
+    s.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.to_owned();
+    s.host_switcher.is_local_supervised = true;
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let host = Host::Launcher("p-a".into());
@@ -754,4 +759,66 @@ fn an_os_drop_on_the_launcher_stages_the_file_there() {
     let host = Host::Launcher("p-a".into());
     assert!(matches!(staged(&rt.state, &host).as_slice(), [Attachment::FileEmbed { .. }]), "the launcher takes the drop");
     assert!(staged(&rt.state, &Host::Chat("chat-1".into())).is_empty());
+}
+
+/// A desktop whose active host is a remote one: the paths and temp files of this machine mean
+/// nothing to its server, so files stage as the web stages them.
+fn remote_chat(image: bool, embed: bool) -> (State, Host) {
+    let (mut s, host) = chat(image, embed);
+    s.host_switcher.active_host_id = "host-remote".to_owned();
+    s.host_switcher.is_local_supervised = false;
+    (s, host)
+}
+
+#[test]
+fn temp_files_are_written_only_for_a_server_on_this_machine() {
+    let (s, host) = chat(false, true);
+    assert!(s.attach_caps(&host).temp_files, "the desktop on its own server");
+    let (s, host) = remote_chat(false, true);
+    assert!(!s.attach_caps(&host).temp_files, "a remote host cannot read this machine's temp folder");
+}
+
+#[test]
+fn a_picked_image_for_a_remote_host_goes_inline_or_is_refused_never_linked_by_path() {
+    let dir = Scratch::new("pick-remote-image");
+    let path = dir.file("shot.png", &png(64));
+    let (mut s, host) = remote_chat(true, true);
+    s.attach_paths(&host, std::slice::from_ref(&path));
+    let all = staged(&s, &host);
+    let [Attachment::Image { base64, .. }] = all.as_slice() else { panic!("inline bytes: {all:?}") };
+    assert_eq!(attach::base64_bytes(base64), 64);
+    let (mut s, host) = remote_chat(false, true);
+    s.attach_paths(&host, &[path]);
+    assert!(staged(&s, &host).is_empty(), "no path link, no temp file");
+    assert_eq!(toasts(&s), [NO_IMAGES]);
+}
+
+#[test]
+fn a_picked_text_file_for_a_remote_host_is_embedded_not_linked_by_path() {
+    let dir = Scratch::new("pick-remote-text");
+    let code = dir.file("main.rs", b"fn main() {}");
+    let (mut s, host) = remote_chat(true, true);
+    s.attach_paths(&host, &[code]);
+    let all = staged(&s, &host);
+    let [Attachment::FileEmbed { text, .. }] = all.as_slice() else { panic!("an embed: {all:?}") };
+    assert_eq!(text, "fn main() {}");
+    let (mut s, host) = remote_chat(true, false);
+    s.attach_paths(&host, &[dir.0.join("main.rs")]);
+    assert!(staged(&s, &host).is_empty());
+    assert_eq!(toasts(&s), [attach::NO_EMBED_REMOTE], "an agent that embeds nothing gets no path either, and no advice to link one");
+}
+
+#[test]
+fn a_dropped_image_for_a_remote_host_writes_no_temp_file() {
+    let dir = Scratch::new("drop-remote");
+    let shot = dir.file("shot.png", &png(64));
+    let (mut s, host) = remote_chat(false, true);
+    s.attach_dropped(&host, &[shot.clone()]);
+    assert!(staged(&s, &host).is_empty());
+    assert_eq!(toasts(&s), [NO_IMAGES]);
+    let (mut s, host) = chat(false, true);
+    s.attach_dropped(&host, &[shot.clone()]);
+    let all = staged(&s, &host);
+    let [Attachment::FileRef { path, app_owned_temp: false, .. }] = all.as_slice() else { panic!("a link: {all:?}") };
+    assert_eq!(path, &shot.to_string_lossy(), "the local server reads the file where it lies");
 }
