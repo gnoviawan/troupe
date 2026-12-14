@@ -181,7 +181,11 @@ fn an_offline_computer_without_saved_chats_says_so() {
 
 #[test]
 fn pressing_reconnect_retries_the_parked_computer_and_keeps_this_one_shown() {
-    let mut rt = runtime_with(host_b_offline(), SIZE);
+    let mut s = host_b_offline();
+    let host = troupe_protocol::ws::AuthHost { id: "host-b".into(), display_name: "host-b".into(), public_spki: "k".into(), generation: 1 };
+    let route = troupe_protocol::ws::Route { url: "https://b.example".into(), kind: troupe_protocol::ws::RouteKind::Tunnel, source: troupe_protocol::ws::RouteSource::Advertised };
+    s.remote_hosts.upsert_host(&host, &[route], crate::ids::now_ms() as u64).unwrap();
+    let mut rt = runtime_with(s, SIZE);
     tap(&mut rt, "rail-computer-host-b");
 
     tap(&mut rt, "computer-host-b-reconnect");
@@ -201,14 +205,14 @@ fn a_saved_chat_opens_read_only_and_closes() {
 
     tap(&mut rt, "computer-host-b-saved-c-old");
 
-    assert_eq!(rt.state.fleet.reading, Some(("host-b".to_owned(), "c-old".to_owned())));
+    assert_eq!(reading(&rt), Some(("host-b", "c-old")));
     assert!(present(&rt, "saved-chat-dialog"));
     assert!(present(&rt, "offline-msg-0"));
     assert_eq!(rt.state.host_switcher.active_host_id, LOCAL_HOST_ID, "reading does not show the computer");
 
     tap(&mut rt, "saved-chat-close");
 
-    assert_eq!(rt.state.fleet.reading, None);
+    assert_eq!(reading(&rt), None);
     assert!(!present(&rt, "saved-chat-dialog"));
 }
 
@@ -224,7 +228,7 @@ fn a_saved_chat_from_a_computer_that_is_removed_closes() {
     });
     rt.frame(0.5);
 
-    assert_eq!(rt.state.fleet.reading, None);
+    assert_eq!(reading(&rt), None);
     assert!(!present(&rt, "saved-chat-dialog"));
 }
 
@@ -281,4 +285,39 @@ fn one_computer_keeps_its_groups_section() {
 
     assert!(present(&rt, "rail-new-group"));
     assert!(y_of(&rt, "rail-group-block-g-1") < y_of(&rt, "project-item-p-b"));
+}
+
+fn reading(rt: &rune::Runtime<State>) -> Option<(&str, &str)> {
+    rt.state.fleet.reading.as_ref().map(|read| (read.host_id.as_str(), read.chat.chat_id.as_str()))
+}
+
+#[test]
+fn a_saved_chat_stays_readable_when_the_cache_evicts_it() {
+    let mut rt = runtime_with(host_b_offline(), SIZE);
+    tap(&mut rt, "rail-computer-host-b");
+    tap(&mut rt, "computer-host-b-saved-c-old");
+
+    rt.update_if(|s, _| s.offline_chats.delete_host("host-b"));
+    rt.frame(0.5);
+
+    assert!(present(&rt, "offline-msg-0"), "the dialog keeps the copy it opened with");
+    tap(&mut rt, "saved-chat-close");
+    assert!(!present(&rt, "saved-chat-dialog"));
+}
+
+#[test]
+fn reconnect_without_a_current_route_says_so_and_stays_pressable() {
+    let mut rt = runtime_with(host_b_offline(), SIZE);
+    tap(&mut rt, "rail-computer-host-b");
+
+    tap(&mut rt, "computer-host-b-reconnect");
+
+    let b = &rt.state.fleet.parked["host-b"];
+    assert!(b.host_switcher.reconnect_requests.is_empty(), "no retry started");
+    assert_eq!(b.session.status, Status::HostOffline);
+    assert!(!b.host_switcher.offline_reconnecting);
+    let titles: Vec<String> = rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert_eq!(titles, vec!["Could not reconnect to host-b: none of its saved routes is current".to_owned()]);
+    rt.frame(0.3);
+    assert_eq!(label(&rt, "computer-host-b-reconnect").as_deref(), Some("Reconnect"));
 }

@@ -17,8 +17,15 @@ pub(crate) struct Fleet {
     /// The offline computers whose section is open. An offline computer's
     /// section folds unless it is here.
     pub(crate) opened: std::collections::BTreeSet<String>,
-    /// The saved chat the read-only dialog shows: host id, chat id.
-    pub(crate) reading: Option<(String, String)>,
+    /// The saved chat the read-only dialog shows, copied when it opened, so the
+    /// cache evicting it meanwhile does not take the dialog away.
+    pub(crate) reading: Option<SavedChatRead>,
+}
+
+/// A saved chat open in the read-only dialog, and the computer it came from.
+pub(crate) struct SavedChatRead {
+    pub(crate) host_id: String,
+    pub(crate) chat: model::remote_cache::OfflineCachedChat,
 }
 
 /// Whether a parked computer is out of reach, so the Projects list offers its
@@ -172,12 +179,10 @@ impl State {
 
     /// Opens the saved chat `chat_id` of the offline computer `host_id`, read only.
     pub(crate) fn read_saved_chat(&mut self, host_id: &str, chat_id: &str) {
-        if self.offline_chats.get_chat(host_id, chat_id).is_none() {
-            return;
-        }
+        let Some(chat) = self.offline_chats.get_chat(host_id, chat_id) else { return };
         self.offline_chats.touch(host_id, chat_id);
         crate::remote_hosts::touch_offline_chat(host_id, chat_id);
-        self.fleet.reading = Some((host_id.to_owned(), chat_id.to_owned()));
+        self.fleet.reading = Some(SavedChatRead { host_id: host_id.to_owned(), chat });
         self.overlays.open(crate::saved_chat_view::KEY);
     }
 
@@ -189,7 +194,23 @@ impl State {
 
     /// Retries the link of the parked computer `host_id`. It reconnects as the
     /// shown computer would, with the window's saved hosts lent for the route race.
+    /// With no route left to try, it says so and leaves Reconnect pressable.
     pub(crate) fn reconnect_parked(&mut self, host_id: &str) {
+        if !self.fleet.parked.contains_key(host_id) {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.config_for_host(host_id).is_none() {
+            let label = crate::rail_hosts_view::computer_label(self, host_id);
+            log::warn!("[fleet] no route to reconnect {host_id}");
+            self.toasts.push(
+                self.now,
+                ui::overlay::ToastKind::Error,
+                format!("Could not reconnect to {label}: none of its saved routes is current"),
+                None,
+            );
+            return;
+        }
         let Some(mut parked) = self.fleet.parked.remove(host_id) else { return };
         self.trade_window(&mut parked);
         parked.reconnect_host(host_id);
@@ -212,7 +233,7 @@ impl State {
             log::info!("[fleet] dropped parked host {host_id}");
         }
         self.fleet.opened.remove(host_id);
-        if self.fleet.reading.as_ref().is_some_and(|(host, _)| host == host_id) {
+        if self.fleet.reading.as_ref().is_some_and(|read| read.host_id == host_id) {
             self.close_saved_chat();
         }
     }
