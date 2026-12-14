@@ -71,8 +71,8 @@ impl State {
         if self.fleet.parked.is_empty() {
             return (false, None);
         }
+        let mut changed = self.route_parked_repo_tokens();
         let mut parked = std::mem::take(&mut self.fleet.parked);
-        let mut changed = false;
         let mut next: Option<f64> = None;
         for state in parked.values_mut() {
             self.trade_window(state);
@@ -87,6 +87,49 @@ impl State {
         }
         self.fleet.parked = parked;
         (changed, next)
+    }
+
+    /// Hands each repository-token reply to the parked computer whose launch asked
+    /// for it. The Connect inbox travels with the window, so the shown computer's
+    /// `troupe_connect_tick` would drain it and drop a reply for another computer.
+    /// The shown computer keeps any reply its own launch matches: launch numbers
+    /// count per computer, so two computers can use the same one.
+    fn route_parked_repo_tokens(&mut self) -> bool {
+        use crate::settings_troupe_connect_api::{ConnectControlAsk, drain_inbox, push_inbox};
+        let replies = drain_inbox(&self.troupe_connect.inbox);
+        let mut routed = false;
+        for reply in replies {
+            let owner = match &reply.0 {
+                ConnectControlAsk::MintRepoToken { seq, repo_full_name, .. }
+                    if !self.awaits_repo_token(*seq, repo_full_name) =>
+                {
+                    self.fleet
+                        .parked
+                        .iter()
+                        .find(|(_, p)| p.awaits_repo_token(*seq, repo_full_name))
+                        .map(|(id, _)| id.clone())
+                }
+                _ => None,
+            };
+            let Some(id) = owner else {
+                push_inbox(&self.troupe_connect.inbox, None, reply);
+                continue;
+            };
+            let Some(mut parked) = self.fleet.parked.remove(&id) else { continue };
+            self.trade_window(&mut parked);
+            parked.troupe_connect_control_replied(reply.0, reply.1);
+            self.trade_window(&mut parked);
+            self.fleet.parked.insert(id, parked);
+            routed = true;
+        }
+        routed
+    }
+
+    fn awaits_repo_token(&self, seq: u64, repo: &str) -> bool {
+        self.troupe_connect
+            .pending_repo_prep
+            .as_ref()
+            .is_some_and(|p| p.seq == seq && p.repo_full_name == repo)
     }
 
     /// The part of `poll` a computer that is not shown still needs: its links,
@@ -114,8 +157,11 @@ impl State {
 /// Swaps back the parts of `troupe_connect` that describe one computer rather
 /// than the account, after `trade_window` swapped the whole value: its Remote
 /// access status and link, its repositories, the forms that link it, and its
-/// remote-writes setting with the reads in flight. A parked computer's reply to
-/// its own `/connect/status` then lands on its own status.
+/// remote-writes setting with the reads in flight, and the bookkeeping of a
+/// repository launch its composer runs. A parked computer's reply to its own
+/// `/connect/status` then lands on its own status, and its launch waits with it.
+/// A cross-computer launch intent is not here: it goes to the computer it names,
+/// so it follows the window.
 fn keep_host_connect(a: &mut TroupeConnectUi, b: &mut TroupeConnectUi) {
     std::mem::swap(&mut a.model.host_status, &mut b.model.host_status);
     std::mem::swap(&mut a.model.linking_host, &mut b.model.linking_host);
@@ -128,4 +174,10 @@ fn keep_host_connect(a: &mut TroupeConnectUi, b: &mut TroupeConnectUi) {
     std::mem::swap(&mut a.full_control_error, &mut b.full_control_error);
     std::mem::swap(&mut a.host_writes_reads, &mut b.host_writes_reads);
     std::mem::swap(&mut a.stale_host_writes_reads, &mut b.stale_host_writes_reads);
+    std::mem::swap(&mut a.pending_repo_prep, &mut b.pending_repo_prep);
+    std::mem::swap(&mut a.waiting_workspace_launch, &mut b.waiting_workspace_launch);
+    std::mem::swap(&mut a.launch_source_project_id, &mut b.launch_source_project_id);
+    std::mem::swap(&mut a.intent_launch_seq, &mut b.intent_launch_seq);
+    std::mem::swap(&mut a.intent_launch_repo_pending, &mut b.intent_launch_repo_pending);
+    std::mem::swap(&mut a.intent_launch_attachments, &mut b.intent_launch_attachments);
 }

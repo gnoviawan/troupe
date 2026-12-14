@@ -228,3 +228,58 @@ fn a_parked_relay_host_drops_its_connect_header_after_a_sign_out_elsewhere() {
     assert!(s.focus_parked("host-remote-3"));
     assert_eq!(s.session.host.as_ref().unwrap().relay_auth(), None);
 }
+
+/// This computer, ready to launch, with a Send to `acme/new-service` waiting for
+/// its repository token.
+fn launching_repo_prep() -> (State, u64) {
+    let mut s = crate::launch_claim_tests::ready();
+    s.host_switcher.active_host_id = LOCAL_HOST_ID.to_owned();
+    s.troupe_connect.model.session = Some(crate::settings_troupe_connect_tests::sample_session());
+    s.troupe_connect.model.composer_target_repo =
+        Some(crate::settings_troupe_connect_tests::sample_repo("acme/new-service"));
+    let launcher = crate::composer::Host::Launcher("p-a".into());
+    s.draft_mut(&launcher).edit.insert("scaffold the API endpoint");
+    s.composer_send(&launcher);
+    assert!(s.session.composer.launching.is_some() && s.troupe_connect.pending_repo_prep.is_some());
+    let seq = s.session.composer.launch_seq;
+    (s, seq)
+}
+
+#[test]
+fn a_repository_launch_stays_with_the_computer_that_started_it() {
+    let (mut s, seq) = launching_repo_prep();
+
+    s.focus(fresh("host-b"));
+
+    assert!(s.troupe_connect.pending_repo_prep.is_none(), "host-b has no launch");
+    let local = &s.fleet.parked[LOCAL_HOST_ID].troupe_connect;
+    assert_eq!(local.pending_repo_prep.as_ref().map(|p| p.seq), Some(seq));
+}
+
+#[test]
+fn a_repository_token_reaches_the_parked_computer_whose_launch_asked_for_it() {
+    use crate::settings_troupe_connect::ConnectFetch;
+    use crate::settings_troupe_connect_api::{ConnectControlAsk, push_inbox};
+    let (mut s, seq) = launching_repo_prep();
+    s.focus(fresh("host-b"));
+    let sent_before = s.troupe_connect.sent.len();
+
+    push_inbox(
+        &s.troupe_connect.inbox,
+        None,
+        (
+            ConnectControlAsk::MintRepoToken {
+                seq,
+                repo_full_name: "acme/new-service".into(),
+                base_branch: Some("main".into()),
+            },
+            Ok(serde_json::json!({ "token": "ghs_ephemeral_clone_1" })),
+        ),
+    );
+    s.tick_parked(1.0);
+
+    // Only the launching computer's handler sends ensure-repo: host-b has no launch.
+    let (tag, _) = s.troupe_connect.sent[sent_before..].last().expect("ensure-repo request");
+    assert_eq!(*tag, ConnectFetch::EnsureRepoLaunch { seq });
+    assert!(crate::settings_troupe_connect_api::drain_inbox(&s.troupe_connect.inbox).is_empty());
+}
