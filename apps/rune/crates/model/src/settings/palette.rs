@@ -235,6 +235,9 @@ pub enum Heading {
     Chats,
     /// Quick chats matching the query (`CommandPaletteQuickChats`).
     QuickChats,
+    /// Chats on the window's other computers matching the query: their own chats
+    /// while they are reachable, the chats saved on this device while they are not.
+    OtherComputers,
     Pinned,
     Recent,
     Category(Category),
@@ -246,6 +249,7 @@ impl Heading {
         match self {
             Heading::Chats => "Chats",
             Heading::QuickChats => "Quick chats",
+            Heading::OtherComputers => "On other computers",
             Heading::Pinned => "Pinned",
             Heading::Recent => "Recent",
             Heading::Category(c) => c.label(),

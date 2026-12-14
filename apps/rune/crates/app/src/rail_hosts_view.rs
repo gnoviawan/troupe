@@ -45,7 +45,7 @@ pub(crate) fn computer_label(s: &State, host_id: &str) -> String {
 }
 
 /// The computers in rail order: This computer, then the rest by name.
-fn computers(s: &State) -> Vec<(String, &State)> {
+pub(crate) fn computers(s: &State) -> Vec<(String, &State)> {
     let mut all: Vec<(String, &State)> = std::iter::once((s.host_switcher.active_host_id.clone(), s))
         .chain(s.fleet.parked.iter().map(|(id, parked)| (id.clone(), &**parked)))
         .collect();
