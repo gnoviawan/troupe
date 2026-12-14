@@ -186,3 +186,105 @@ fn a_cached_rows_menu_opens_on_the_chat_as_listed_now() {
     assert_eq!(rt.state.rail.chat_row.as_ref().map(|c| c.title.as_str()), Some("Renamed"));
     assert_eq!(stale(), Vec::<String>::new());
 }
+
+/// The stamp parts with the clock fixed, as `rail_view::body` reads them.
+fn named(s: &State) -> [(&'static str, u64); super::PARTS] {
+    super::parts(s, s.tokens(), !s.layout.record.rail_expanded, false, 5_000_000.0)
+}
+
+/// One frame of the app: its poll, then the view, as the window runs them.
+fn step(rt: &mut Runtime<State>, t: &mut f64) {
+    *t += 0.05;
+    let now = *t;
+    rt.update_if(move |s, tx| crate::poll(s, now, tx));
+    rt.frame(now);
+}
+
+/// Runs `act` then a frame, `times` times, and names every stamp part that moved between two
+/// frames, with how many times the lists' closure ran meanwhile.
+fn watch(rt: &mut Runtime<State>, t: &mut f64, times: usize, mut act: impl FnMut(&mut Runtime<State>, usize)) -> (Vec<&'static str>, usize) {
+    let builds = crate::rail_view::LIST_BUILDS.with(std::cell::Cell::get);
+    let mut last = named(&rt.state);
+    let mut moved = Vec::new();
+    for i in 0..times {
+        act(rt, i);
+        step(rt, t);
+        let now = named(&rt.state);
+        for ((name, a), (_, b)) in last.iter().zip(now.iter()) {
+            if a != b && !moved.contains(name) {
+                moved.push(*name);
+            }
+        }
+        last = now;
+    }
+    (moved, crate::rail_view::LIST_BUILDS.with(std::cell::Cell::get) - builds)
+}
+
+/// An open chat with a long transcript and a quiet host, its composer enabled, its lists keyed
+/// by a plain memo so a build count is exact.
+fn open_chat(t: &mut f64) -> Runtime<State> {
+    crate::rail_view::PLAIN_MEMO.with(|plain| plain.set(true));
+    let mut rt = crate::composer_accounts_tests::claude_chat();
+    rt.update_if(|s, _| {
+        if s.session.host.is_none() {
+            s.session.host = Some(crate::host::Host::quiet());
+        }
+        let rows = s.session.chat.acp.messages.entry("chat-1".to_owned()).or_default();
+        for i in 0..60 {
+            let text = format!("Line {i} of an earlier reply, long enough to wrap across the transcript once or twice.");
+            let message = json!({ "id": format!("m{i}"), "role": if i % 2 == 0 { "user" } else { "agent" }, "blocks": [{ "type": "text", "text": text }], "streaming": false, "timestamp": f64::from(i) });
+            rows.push(serde_json::from_value(message).expect("a message"));
+        }
+        true
+    });
+    for _ in 0..4 {
+        step(&mut rt, t);
+    }
+    rt
+}
+
+#[test]
+fn typing_into_an_open_chats_composer_builds_the_rail_lists_no_more() {
+    let mut t = 10.0;
+    let mut rt = open_chat(&mut t);
+    tap(&mut rt, "composer-chat-chat-1-field");
+    for _ in 0..3 {
+        step(&mut rt, &mut t);
+    }
+    let text = "hello rail";
+    let chars: Vec<char> = text.chars().collect();
+    let (moved, builds) = watch(&mut rt, &mut t, chars.len(), |rt, i| {
+        rt.key(KeyEvent { key: Key::Text(chars[i].to_string()), mods: Mods::default() });
+    });
+    let host = crate::composer::Host::Chat("chat-1".to_owned());
+    let typed = rt.state.draft(&host).map(|d| d.edit.text.clone()).unwrap_or_default();
+    assert!(typed.contains(text), "the keys reached the chat's composer: {typed:?}");
+    assert_eq!((moved, builds), (Vec::<&str>::new(), 0), "stamp parts that moved, and lists built, while typing");
+}
+
+#[test]
+fn scrolling_a_transcript_builds_the_rail_lists_no_more() {
+    let mut t = 10.0;
+    let mut rt = open_chat(&mut t);
+    let scroll = "chat-scroll-chat-1";
+    let (x, y) = rt.find(scroll).expect("the open chat's transcript");
+    assert_eq!(rt.scroll_at_bottom(scroll), Some(true), "a chat opens at its end");
+    let (moved, builds) = watch(&mut rt, &mut t, 6, |rt, _| {
+        rt.wheel(x, y, 120.0);
+    });
+    assert_eq!(rt.scroll_at_bottom(scroll), Some(false), "the wheel moved the transcript");
+    assert_eq!((moved, builds), (Vec::<&str>::new(), 0), "stamp parts that moved, and lists built, while scrolling");
+}
+
+#[test]
+fn a_plain_memo_counts_a_lists_build_when_an_input_moves() {
+    let mut t = 10.0;
+    let mut rt = open_chat(&mut t);
+    let (moved, builds) = watch(&mut rt, &mut t, 1, |rt, _| {
+        rt.update_if(|s, _| {
+            s.rail.shown_all.insert("p-a".to_owned());
+            true
+        });
+    });
+    assert_eq!((moved, builds), (vec!["rail"], 1), "one input moved, one build");
+}

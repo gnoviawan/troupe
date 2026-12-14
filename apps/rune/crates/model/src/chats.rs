@@ -156,9 +156,12 @@ impl Chats {
                 .total_cmp(&a.last_activity_at)
                 .then_with(|| a.session_id.cmp(&b.session_id))
         });
-        self.list = list;
+        // A reply equal to the list keeps the revision, so the rail's cache stamp holds.
+        if self.list != list {
+            self.list = list;
+            self.rev = next_rev();
+        }
         self.is_loaded = true;
-        self.rev = next_rev();
     }
 
     /// Every chat, newest first.

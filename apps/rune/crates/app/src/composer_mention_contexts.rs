@@ -148,7 +148,7 @@ impl State {
     /// React's index holds every listed chat; Rune's only the ones opened here. A mention
     /// resolves and assembles its chain over both, as `delete_chat` does; the caller puts the
     /// returned index back.
-    fn adopt_listed_chats(&mut self) -> Vec<Object> {
+    fn adopt_listed_chats(&mut self) -> model::acp::revised::Revised<Vec<Object>> {
         let saved = self.session.chat.acp.session_index.clone();
         let listed = std::mem::take(&mut self.rail.listed);
         self.session.chat.acp.adopt_listed_index(&listed);

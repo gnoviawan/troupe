@@ -44,7 +44,7 @@ fn switched_quick_chat() -> Runtime<State> {
     let mut rt = runtime_at((1280.0, 800.0));
     rt.update_if(|s, _| {
         s.session.chats.list_mut().push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Scratch", "lastActivityAt": 0.0 })));
-        s.session.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
+        *s.session.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
         s.session.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": {} } }));
         true
     });
@@ -76,7 +76,7 @@ fn switched_quick_rows() -> Runtime<State> {
     rt.update_if(|s, _| {
         s.session.chats.list_mut().push(chat(json!({ "sessionId": "q0", "projectId": "__unassigned__", "kind": "quick", "title": "switch test", "lastActivityAt": 0.0 })));
         s.session.chats.list_mut().push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Untitled Chat", "continuedFrom": "q0", "lastActivityAt": 1.0 })));
-        s.session.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
+        *s.session.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
         s.session.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": {} } }));
         true
     });

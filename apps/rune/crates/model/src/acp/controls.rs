@@ -449,15 +449,18 @@ impl State {
         else {
             return;
         };
-        for entry in &mut self.session_index {
-            let current = entry.get("id").and_then(Value::as_str) == Some(session_id);
-            if current
+        let stale = |entry: &Object| {
+            entry.get("id").and_then(Value::as_str) == Some(session_id)
                 && (entry.get("modelId").and_then(Value::as_str) != Some(&model_id)
                     || entry.get("modelName").and_then(Value::as_str) != Some(&model_name))
-            {
-                entry.insert("modelId".into(), json!(model_id));
-                entry.insert("modelName".into(), json!(model_name));
-            }
+        };
+        // Borrowed mutably only for a row that changes, so the index keeps its revision.
+        if !self.session_index.iter().any(stale) {
+            return;
+        }
+        for entry in self.session_index.iter_mut().filter(|entry| stale(entry)) {
+            entry.insert("modelId".into(), json!(model_id));
+            entry.insert("modelName".into(), json!(model_name));
         }
     }
 

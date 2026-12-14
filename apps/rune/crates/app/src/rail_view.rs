@@ -102,7 +102,12 @@ pub fn body(
     });
     // A commit that changes nothing the lists read (typing, a streamed reply, a toast) reuses
     // them whole; `rail_stamp::inputs` names everything they read.
-    let cached = rune::region_with(LISTS, crate::rail_stamp::inputs(s, t, collapsed, still), move || lists(s, t, collapsed, still, add));
+    let inputs = crate::rail_stamp::inputs(s, t, collapsed, still);
+    let build = move || lists(s, t, collapsed, still, add);
+    #[cfg(test)]
+    let cached = if PLAIN_MEMO.with(std::cell::Cell::get) { rune::memo_with_hash(LISTS, inputs, build) } else { rune::region_with(LISTS, inputs, build) };
+    #[cfg(not(test))]
+    let cached = rune::region_with(LISTS, inputs, build);
     let mut body = col()
         .w_full()
         .grow(1.0)
@@ -170,10 +175,22 @@ pub fn body(
 /// The region key of the rail's cached lists.
 const LISTS: &str = "rail-lists";
 
+#[cfg(test)]
+thread_local! {
+    /// How many times the lists' closure ran.
+    pub(crate) static LIST_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Key the lists by a plain memo with the same inputs. Debug builds build every reused
+    /// region again to check it, which a build count would read as a miss; a memo hits and
+    /// misses on the same inputs as the region (the app reads no `Tracked` state).
+    pub(crate) static PLAIN_MEMO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The rail's lists under the navigation: the Groups, Projects and Quick chats sections with
 /// their headers, or the collapsed rail's project icons. `add` is the Projects header's `+`
 /// with its menu, which the caller builds (the menu goes on the layer).
 fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Option<El>) -> El {
+    #[cfg(test)]
+    LIST_BUILDS.with(|n| n.set(n.get() + 1));
     let ix = &RailIndex::new(s);
     let mut projects = col()
         .w_full()

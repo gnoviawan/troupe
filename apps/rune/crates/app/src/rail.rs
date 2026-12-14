@@ -70,7 +70,7 @@ pub struct RailUi {
     pub rename: Option<Rename>,
     /// The host's chat list as session index rows (`fromPersistedSessionSummary`), which a
     /// delete adds to the chat index so it reaches a conversation never opened here.
-    pub listed: Vec<serde_json::Map<String, serde_json::Value>>,
+    pub listed: model::acp::revised::Revised<Vec<serde_json::Map<String, serde_json::Value>>>,
     /// Confirmed deletes in flight, counted per session (`pendingHistoryDeletes`): only these
     /// drop their row and GitHub links when the model closes their tab (an index reload
     /// closes tabs too), and one refused attempt leaves a retry still counted.

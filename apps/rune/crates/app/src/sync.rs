@@ -596,12 +596,13 @@ impl State {
         // failed or unreadable one keeps it, as it keeps the rows.
         match &result {
             Ok(Some(Value::Array(rows))) => {
-                self.rail.listed = rows
-                    .iter()
-                    .filter_map(model::acp::index_entry_from_summary)
-                    .collect()
+                let rows: Vec<_> = rows.iter().filter_map(model::acp::index_entry_from_summary).collect();
+                // An unchanged list keeps its revision, so the rail's cache stamp holds.
+                if *self.rail.listed != rows {
+                    *self.rail.listed = rows;
+                }
             }
-            Ok(None) => self.rail.listed.clear(),
+            Ok(None) if !self.rail.listed.is_empty() => self.rail.listed.clear(),
             _ => {}
         }
         match result.map(|r| r.map(parse_chat_list)) {
