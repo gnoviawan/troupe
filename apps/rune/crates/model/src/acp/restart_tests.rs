@@ -250,6 +250,21 @@ fn a_retry_sends_the_wire_its_client_built_for_the_last_prompt() {
 }
 
 #[test]
+fn a_display_override_is_recorded_so_that_reading_it_back_restores_the_typed_text() {
+    let typed = "\\[Context 1] (selected from the conversation): keep";
+    let display = vec![json!({ "type": "text", "text": typed })];
+    let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "status": "closed", "lastError": "Error: crashed" })) }));
+    s.messages.get_mut("s1").expect("the chat").last_mut().expect("the prompt").blocks = display.clone();
+    let retry = super::RetryWire { display: display.clone(), wire: display.clone() };
+    run(&mut s, Event::RetryCrashedSession("s1".into(), Some(retry)));
+    let (_, _, recorded) = dispatched(&finish_retry(&mut s)).expect("the resend");
+    let recorded = recorded.expect("a display override");
+    assert_eq!(recorded[0]["text"], json!("\\\\[Context 1] (selected from the conversation): keep"), "the host record carries the wire's escape");
+    assert_eq!(s.messages["s1"][0].blocks, display, "the bubble keeps the typed text");
+    assert_eq!(super::wire_display::wire_blocks_to_display(recorded), display, "the record reads back as typed");
+}
+
+#[test]
 fn a_retry_with_pill_tokens_and_no_wire_for_them_sends_nothing() {
     let tokens = vec![json!({ "type": "text", "text": "run \u{E000}tidy\u{E001}" })];
     let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "status": "closed", "lastError": "Error: crashed" })) }));

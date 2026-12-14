@@ -348,6 +348,9 @@ impl State {
                 }),
             ),
         };
+        // The host records this override as the prompt, and every reader reads a recorded prompt
+        // as wire text: encode it so that reading restores exactly what the user typed.
+        let display_blocks = display_blocks.map(super::wire_display::display_record_blocks);
         if switch.is_some() && turn.display.as_ref().is_some_and(Vec::is_empty) {
             self.book.handoff_only_turns.insert(turn_id.clone());
         }

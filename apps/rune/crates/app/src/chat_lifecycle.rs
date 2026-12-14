@@ -136,16 +136,7 @@ impl State {
         let Some(canvas) = self.retry_canvas(session_id, true, &display) else { return };
         // The wire is built now from the last prompt; the model uses it if that prompt is still
         // the last one once the chat reopens.
-        let wire = self
-            .session.chat
-            .acp
-            .messages
-            .get(session_id)
-            .and_then(|messages| model::acp::queries::last_own_user_prompt_blocks(messages))
-            .map(|display| model::acp::RetryWire {
-                display: display.to_vec(),
-                wire: ui::composer::retry_wire_blocks_with_notes(display, &[], self.notes_of(session_id), canvas.as_ref()),
-            });
+        let wire = self.stopped_retry_wire(session_id, canvas.as_ref());
         // A prompt that was only a deleted note's pill leaves nothing to send: say so and keep
         // the error notice, as the live Retry does.
         if wire.as_ref().is_some_and(|retry| retry.wire.is_empty()) {
@@ -157,6 +148,18 @@ impl State {
             self.session.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
         }
         self.acp_step(Event::RetryCrashedSession(session_id.to_owned(), wire));
+    }
+
+    /// The wire a stopped chat's Retry sends for its last prompt, beside the display blocks it
+    /// is built from. A restored prompt's skill chips carry no path, so its skills are framed
+    /// from the paths its original wire named.
+    pub(crate) fn stopped_retry_wire(&self, session_id: &str, canvas: Option<&ui::composer::CanvasRetry>) -> Option<model::acp::RetryWire> {
+        let last = model::acp::queries::last_own_user_prompt(self.session.chat.acp.messages.get(session_id)?)?;
+        let skills = model::acp::queries::wire_skills(last);
+        Some(model::acp::RetryWire {
+            display: last.blocks.clone(),
+            wire: ui::composer::retry_wire_blocks_with_notes(&last.blocks, &skills, self.notes_of(session_id), canvas),
+        })
     }
 
     /// The stopped dock's action: Sign in for a signed-out Codex chat opens the launcher;

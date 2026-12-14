@@ -281,3 +281,34 @@ fn retry_frames_a_skill_pill_with_its_path_or_stops_when_the_skill_is_gone() {
     let text = serde_json::to_string(sent.last().expect("the retry was sent")).expect("json");
     assert!(text.contains("/w/tidy/SKILL.md"), "the skill goes with its path: {text}");
 }
+
+/// A restored prompt: its skill chip has no path, the paths its framing named ride beside it.
+fn with_restored_skill_prompt(s: &mut State) {
+    let token = ui::composer::Pill::Skill { name: "git-worktree".into(), path: String::new() }.token();
+    let message = serde_json::from_value(json!({
+        "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": token }], "streaming": false, "timestamp": 1.0,
+        "wireSkills": [{ "name": "git-worktree", "path": "/w/git-worktree/SKILL.md" }]
+    }))
+    .expect("a message");
+    s.session.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
+}
+
+#[test]
+fn retrying_a_restored_skill_prompt_sends_its_original_skill_header() {
+    let mut rt = chat();
+    set(&mut rt, with_restored_skill_prompt);
+    // A crashed chat's Retry: the wire it builds frames the skill with the restored path.
+    let retry = rt.state.stopped_retry_wire("chat-1", None).expect("a prompt to retry");
+    let text = serde_json::to_string(&retry.wire).expect("json");
+    assert!(text.contains("# Agent Skills"), "{text}");
+    assert!(text.contains("git-worktree: /w/git-worktree/SKILL.md"), "{text}");
+    assert!(text.contains("(git-worktree)"), "{text}");
+    // A live chat's Retry needs no agent skills list for it, and sends the same header.
+    set(&mut rt, |s| s.retry_last_turn("chat-1"));
+    let sent = calls(&rt.state, WsRequestType::SendPrompt);
+    let text = serde_json::to_string(sent.last().expect("the retry was sent")).expect("json");
+    assert!(text.contains("git-worktree: /w/git-worktree/SKILL.md"), "{text}");
+    // The retry's own bubble keeps the path, so retrying it again frames the skill again.
+    let last = rt.state.session.chat.acp.messages["chat-1"].iter().rev().find(|m| model::acp::subagent_update::is_user_turn(m)).cloned().expect("a user turn");
+    assert_eq!(model::acp::queries::wire_skills(&last), [("git-worktree".to_owned(), "/w/git-worktree/SKILL.md".to_owned())]);
+}

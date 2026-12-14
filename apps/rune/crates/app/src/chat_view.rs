@@ -572,7 +572,17 @@ impl State {
         }
         // Skill paths are not kept with the message: frame the pills from the agent's skills
         // list as the composer's send does, and stop if one no longer resolves.
-        let skills = self.skill_paths(&crate::composer::Host::Chat(session_id.to_owned()));
+        // A restored prompt keeps the paths its original wire framed its skills with.
+        let kept = self
+            .session
+            .chat
+            .acp
+            .messages
+            .get(session_id)
+            .and_then(|messages| messages.iter().rev().find(|m| model::acp::subagent_update::is_user_turn(m)))
+            .map(model::acp::queries::wire_skills)
+            .unwrap_or_default();
+        let skills = [kept.clone(), self.skill_paths(&crate::composer::Host::Chat(session_id.to_owned()))].concat();
         let framed = match ui::composer::retry_skills(&display, &skills) {
             Ok(framed) => framed,
             Err(e) => {
@@ -592,6 +602,13 @@ impl State {
         }
         log::info!("[chat] retry the last turn of {session_id}");
         self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(model::acp::prompt::SendOptions { display_blocks: Some(display) })));
+        // The new bubble shows pathless chips: it keeps the restored paths for the next Retry.
+        let last = self.session.chat.acp.messages.get_mut(session_id).and_then(|messages| {
+            messages.iter_mut().rev().find(|m| model::acp::subagent_update::is_user_turn(m))
+        });
+        if let (false, Some(last)) = (kept.is_empty(), last) {
+            model::acp::turn::carry_wire_skills(last, kept);
+        }
     }
 }
 

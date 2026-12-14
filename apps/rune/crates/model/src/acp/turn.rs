@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::transcript::{split_read_only_guard, strip_handoff_preamble};
 use super::types::{ChatMessage, PlanEntry, Role};
+use super::wire_display::{SkillPaths, wire_blocks_to_display_with_skills};
 use super::{Effect, Env, State, js};
 
 /// `ENDED_PROMPT_TURN_LIMIT`.
@@ -146,8 +147,9 @@ fn append_plan_snapshot(messages: &mut [ChatMessage], plan: &[PlanEntry]) {
         .push(json!({ "type": "text", "text": format!("```termul-plan\n{plan}\n```") }));
 }
 
-/// `normalizeUserMessageBlocks` without the composer's wire reverse (ported
-/// with the composer): the read-only guard and a handoff preamble come off.
+/// `normalizeUserMessageBlocks`: the read-only guard and a handoff preamble come off, and the
+/// wire framing of the prompt (skill paths, file markers, chat envelopes) reads as the chips
+/// the sender's bubble showed.
 pub(crate) fn normalize_user_message(message: &mut ChatMessage) {
     if message.role != Role::User {
         return;
@@ -158,32 +160,56 @@ pub(crate) fn normalize_user_message(message: &mut ChatMessage) {
         message.read_only_guard = guard;
     }
     let boundary = message.rest.get("handoffBoundary") == Some(&Value::Bool(true));
-    let Some(first) = message
+    let first = message
         .blocks
         .first()
         .filter(|first| first.get("type").and_then(Value::as_str) == Some("text"))
         .and_then(|first| first.get("text"))
         .and_then(Value::as_str)
-        .map(str::to_owned)
-    else {
-        return;
-    };
-    match strip_handoff_preamble(&first) {
-        None if message.blocks.len() == 1 && boundary => {}
-        None => {
-            message.blocks.remove(0);
-            let boundary = message.blocks.is_empty();
-            message
-                .rest
-                .insert("handoffBoundary".into(), json!(boundary));
+        .map(str::to_owned);
+    if let Some(first) = first {
+        match strip_handoff_preamble(&first) {
+            None if message.blocks.len() == 1 && boundary => return,
+            None => {
+                message.blocks.remove(0);
+                let boundary = message.blocks.is_empty();
+                message
+                    .rest
+                    .insert("handoffBoundary".into(), json!(boundary));
+            }
+            Some(stripped) if stripped != first => {
+                message.blocks[0]["text"] = json!(stripped);
+                message
+                    .rest
+                    .insert("handoffBoundary".into(), json!(boundary));
+            }
+            Some(_) => {}
         }
-        Some(stripped) if stripped != first => {
-            message.blocks[0]["text"] = json!(stripped);
-            message
-                .rest
-                .insert("handoffBoundary".into(), json!(boundary));
-        }
-        Some(_) => {}
+    }
+    let (blocks, skills) = wire_blocks_to_display_with_skills(std::mem::take(&mut message.blocks));
+    message.blocks = blocks;
+    keep_wire_skills(&mut message.rest, skills);
+}
+
+/// The skills a restored prompt's framing named. Its skill chips carry no path, and a Retry
+/// frames the wire with them again (see `queries::wire_skills`).
+pub(crate) fn keep_wire_skills(rest: &mut super::types::Object, skills: SkillPaths) {
+    if !skills.is_empty() {
+        let skills = skills
+            .into_iter()
+            .map(|(name, path)| json!({ "name": name, "path": path }));
+        rest.insert(
+            super::queries::WIRE_SKILLS_KEY.into(),
+            Value::Array(skills.collect()),
+        );
+    }
+}
+
+/// A Retry's new bubble keeps the skill paths the retried prompt was framed with, so a later
+/// Retry of that bubble frames them again.
+pub fn carry_wire_skills(message: &mut ChatMessage, skills: Vec<(String, String)>) {
+    if !message.rest.contains_key(super::queries::WIRE_SKILLS_KEY) {
+        keep_wire_skills(&mut message.rest, skills);
     }
 }
 

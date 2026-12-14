@@ -120,6 +120,14 @@ mod transcript;
 pub mod turn;
 pub mod types;
 mod warm;
+#[cfg(test)]
+mod wire_display_tests;
+mod wire_display;
+#[cfg(test)]
+mod wire_echo_tests;
+#[cfg(test)]
+mod wire_labels_tests;
+mod wire_labels;
 pub mod window;
 #[cfg(test)]
 mod window_tests;

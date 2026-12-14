@@ -99,7 +99,8 @@ pub fn wire_text(
             Some(gaps) => gaps.get(id).copied(),
         };
         format!(
-            "(conversation: {title}{} [termul-chat:{id}])",
+            "(conversation: {}{} [termul-chat:{id}])",
+            escape_opening(title, "conversation"),
             gap.map_or("", Gap::note)
         )
     });
@@ -401,14 +402,16 @@ pub fn replace_conversations(value: &str, label: impl Fn(&str, &str) -> String) 
     out
 }
 
-
-fn escape_note_label(label: &str) -> String {
-    // One more backslash before every `(note\*: ` in the label; restore removes one.
+/// One more backslash before every `(<word>\*: ` in a label; the restore removes one, so any
+/// label round-trips exactly and a nested opening never reads as a label of its own (a chat title
+/// `Explain (conversation: Foo)` reads back whole).
+fn escape_opening(label: &str, word: &str) -> String {
+    let opening = format!("({word}");
     let mut out = String::new();
     let mut rest = label;
-    while let Some(at) = rest.find("(note") {
-        out.push_str(&rest[..at + 5]);
-        let after = &rest[at + 5..];
+    while let Some(at) = rest.find(&opening) {
+        out.push_str(&rest[..at + opening.len()]);
+        let after = &rest[at + opening.len()..];
         let slashes = after.chars().take_while(|c| *c == '\\').count();
         if after[slashes..].starts_with(": ") {
             out.push('\\');
@@ -422,7 +425,7 @@ fn escape_note_label(label: &str) -> String {
 
 /// `noteWireLabel`: `(note: <label> [troupe-note:<id>])`.
 pub fn note_wire_label(title: &str, id: &str) -> String {
-    format!("(note: {} [troupe-note:{id}])", escape_note_label(title))
+    format!("(note: {} [troupe-note:{id}])", escape_opening(title, "note"))
 }
 
 /// `replaceNoteTokensInline` for the wire: each note pill as its reference marker.
@@ -624,7 +627,7 @@ fn escape_markers_in(text: &str, out: &mut String) {
 }
 
 /// `escapeTypedMarkers`: markers outside any pill token.
-fn escape_markers(text: &str) -> String {
+pub(crate) fn escape_markers(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     let mut i = 0;
@@ -770,7 +773,7 @@ fn strip_blank_lead(text: &str) -> &str {
 }
 
 /// `parseFencedBlock`.
-fn fenced_block(text: &str) -> Option<Context> {
+pub(crate) fn fenced_block(text: &str) -> Option<Context> {
     let lines: Vec<&str> = text.split('\n').collect();
     if lines.len() < 3 {
         return None;

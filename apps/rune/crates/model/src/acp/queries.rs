@@ -49,14 +49,43 @@ pub fn config_id_from_reuse_key(key: &str) -> &str {
     parse_reuse_key(key).config_id
 }
 
-/// `lastOwnUserPromptBlocks`: the blocks of the chat's last user prompt that
-/// is neither a subagent wake nor spliced pre-switch history.
-pub fn last_own_user_prompt_blocks(messages: &[ChatMessage]) -> Option<&[Value]> {
+/// The `rest` key under which a restored or echoed prompt keeps the skills its wire framing
+/// named, as `[{ "name", "path" }]`.
+pub(crate) const WIRE_SKILLS_KEY: &str = "wireSkills";
+
+/// The skills (name, `SKILL.md` path) a restored or echoed user prompt was framed with. The
+/// display blocks show them as chips without a path, so a Retry takes the paths from here and
+/// sends the original skills header again.
+#[must_use]
+pub fn wire_skills(message: &ChatMessage) -> Vec<(String, String)> {
+    message
+        .rest
+        .get(WIRE_SKILLS_KEY)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|skill| {
+            Some((
+                skill.get("name")?.as_str()?.to_owned(),
+                skill.get("path")?.as_str()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+/// The chat's last user prompt that is neither a subagent wake nor spliced pre-switch history.
+#[must_use]
+pub fn last_own_user_prompt(messages: &[ChatMessage]) -> Option<&ChatMessage> {
     messages
         .iter()
         .rev()
         .find(|message| super::subagent_update::is_user_turn(message) && !message.id.starts_with(SPLICE_PREFIX))
-        .map(|message| message.blocks.as_slice())
+}
+
+/// `lastOwnUserPromptBlocks`: the blocks of the chat's last user prompt that
+/// is neither a subagent wake nor spliced pre-switch history.
+pub fn last_own_user_prompt_blocks(messages: &[ChatMessage]) -> Option<&[Value]> {
+    last_own_user_prompt(messages).map(|message| message.blocks.as_slice())
 }
 
 /// The id of the chat's last own user prompt (the turn a stopped chat's Retry sends again).
