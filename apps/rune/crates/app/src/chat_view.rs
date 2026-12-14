@@ -91,6 +91,9 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
     let cwd = workspace.map(str::to_owned).or_else(|| s.file_link_roots(session).0);
     let copy_ticks = s.session.chat.copy_ticks.clone();
     let copy_now = s.now;
+    // The table, diagram and menu handlers below capture these; a cached row built for another
+    // pane builds again rather than keep handlers naming that pane.
+    let scope: Rc<str> = Rc::from(format!("{}\n{}\n{}", session.unwrap_or(""), workspace.unwrap_or(""), pane.as_deref().unwrap_or("")));
     Hooks {
         chat_media: Some(ui::markdown::ChatMedia {
             open: crate::chat_lightbox::opener(),
@@ -238,6 +241,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
             Some(LinkChipView { label, icon })
         })),
         on_link_secondary: Some(Rc::new(|s, url, at, _tx| s.open_link_menu(url, at))),
+        scope,
     }
 }
 
