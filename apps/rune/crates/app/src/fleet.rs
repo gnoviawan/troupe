@@ -30,6 +30,16 @@ impl State {
         std::mem::swap(&mut self.whats_new, &mut other.whats_new);
     }
 
+    /// Drops the copies of the window's saved hosts and offline chat cache that
+    /// `State::default` loaded from disk. A parked state is lent the window's
+    /// own whenever it runs, so its copies are never read, and with many saved
+    /// computers they would each hold the whole offline cache.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn shed_window_copies(&mut self) {
+        self.remote_hosts = Default::default();
+        self.offline_chats = Default::default();
+    }
+
     /// Shows `incoming` in this window and parks the computer shown until now
     /// under its host id. Native only: the web client still reloads the page to
     /// switch host.
@@ -40,10 +50,16 @@ impl State {
         let outgoing = std::mem::replace(self, incoming);
         // The account may have changed while this computer was parked.
         self.troupe_connect_sync_relay_auth();
+        // So may the native "hide content" preference, which is kept once for the window.
+        if !self.push.env.is_web {
+            self.push_load_native_prefs();
+        }
         let id = outgoing.host_switcher.active_host_id.clone();
         // A new link to the host already shown replaces it rather than parking a
         // second link to the same computer.
         if !id.is_empty() && id != self.host_switcher.active_host_id {
+            let mut outgoing = outgoing;
+            outgoing.shed_window_copies();
             self.fleet.parked.insert(id, Box::new(outgoing));
         }
     }
@@ -56,6 +72,55 @@ impl State {
         };
         self.focus(*parked);
         true
+    }
+
+    /// Connects every saved computer that is not archived, shown or parked yet,
+    /// parked, so its projects and chats load without it being shown.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn connect_saved_hosts(&mut self) {
+        let ids: Vec<String> = self
+            .remote_hosts
+            .hosts()
+            .into_iter()
+            .filter(|host| !host.archived)
+            .map(|host| host.id)
+            .collect();
+        for id in ids {
+            self.connect_parked(&id);
+        }
+    }
+
+    /// Opens links to `host_id` in a new parked state.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn connect_parked(&mut self, host_id: &str) {
+        if host_id.is_empty()
+            || host_id == self.host_switcher.active_host_id
+            || self.fleet.parked.contains_key(host_id)
+        {
+            return;
+        }
+        let Some(wake) = self.waker.clone() else { return };
+        let Some(config) = self.config_for_host(host_id) else { return };
+        log::info!("[fleet] connect parked host {host_id}");
+        let mut fresh = State::default();
+        fresh.host_switcher.is_desktop = self.host_switcher.is_desktop;
+        fresh.host_switcher.active_host_id = host_id.to_owned();
+        fresh.host_switcher.is_local_supervised = host_id == model::remote_cache::LOCAL_HOST_ID
+            && config.host_local.is_some();
+        fresh.host_switcher.device_auth = config.device.clone();
+        fresh.session.server = config.base_url.clone();
+        fresh.session.device_id = config.device_id.clone();
+        // The window's storage, and the native notification preference `push_start` reads
+        // from it for the shown host.
+        fresh.push.store = self.push.store.clone();
+        fresh.push_load_native_prefs();
+        // The window fields are lent while the links start: the route race reads the
+        // saved hosts.
+        self.trade_window(&mut fresh);
+        crate::setup_host(&mut fresh, wake, config, Some(host_id));
+        self.trade_window(&mut fresh);
+        fresh.shed_window_copies();
+        self.fleet.parked.insert(host_id.to_owned(), Box::new(fresh));
     }
 
     /// Disconnects and forgets a parked computer.
