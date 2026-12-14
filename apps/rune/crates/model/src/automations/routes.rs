@@ -9,6 +9,7 @@ use super::types::{Layout, Op, Schedule};
 const AUTOMATIONS: &str = "/api/automations";
 const RUNS: &str = "/api/automation-runs";
 const SECRETS: &str = "/api/automation-secrets";
+const SUGGESTIONS: &str = "/api/automation-suggestions";
 
 /// One call of the automations facade.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +71,16 @@ pub enum Call {
         id: String,
     },
     ListAgents,
+    /// `listSuggestions`: the project's open suggestions, grouped by the user's IANA zone.
+    ListSuggestions {
+        project_id: String,
+        timezone: String,
+    },
+    /// `dismissSuggestion`: the host forgets the suggestion.
+    DismissSuggestion {
+        project_id: String,
+        fingerprint: String,
+    },
     ListSecrets {
         project_id: String,
     },
@@ -224,6 +235,21 @@ impl Call {
             Call::RunSteps { run_id } => get(format!("{RUNS}/{}/steps", encode(run_id))),
             Call::MarkSeen { id } => post(format!("{}/seen", one(id)), json!({})),
             Call::ListAgents => get("/api/automation-agents".to_owned()),
+            Call::ListSuggestions {
+                project_id,
+                timezone,
+            } => get(format!(
+                "{SUGGESTIONS}?project_id={}&timezone={}",
+                encode(project_id),
+                encode(timezone)
+            )),
+            Call::DismissSuggestion {
+                project_id,
+                fingerprint,
+            } => post(
+                format!("{SUGGESTIONS}/dismiss"),
+                json!({ "project_id": project_id, "fingerprint": fingerprint }),
+            ),
             Call::ListSecrets { project_id } => {
                 get(format!("{SECRETS}?project_id={}", encode(project_id)))
             }

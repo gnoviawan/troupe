@@ -75,7 +75,11 @@ fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El 
     if let Some(run) = ui.open_run() {
         return crate::automation_run_view::run_view(s, t, run, phone);
     }
-    let list = list_view(s, t, phone);
+    // `listView`: the Suggested section above the list or its loading and error words.
+    let list = col()
+        .w_full()
+        .children(crate::automation_suggestions::section(s, t, phone))
+        .child(list_view(s, t, phone));
     let detail = detail_view(s, t, phone);
     if phone {
         let mut page = col()
@@ -117,6 +121,11 @@ fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El 
             .fill(c.background)
             .items_center()
             .justify_center()
+            // `max-w-md`: the Suggested section above the empty state.
+            .children(
+                crate::automation_suggestions::section(s, t, phone)
+                    .map(|section| col().w_full().max_w(448.0).child(section)),
+            )
             .child(empty(t));
     }
     let aside = col()

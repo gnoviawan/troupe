@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 mod add_menu;
 mod add_step;
 mod canvas_keys;
+pub(crate) mod connect_banner;
 pub(crate) mod toolbar;
 
 pub(crate) use add_menu::add_menu;
@@ -278,8 +279,24 @@ impl State {
         }
     }
 
+    /// The connect banner's Cancel: an edge being drawn is dropped.
+    pub fn automation_cancel_connect(&mut self) {
+        if let Some(editor) = self.session.automations.editor.as_mut()
+            && editor.flow.cancel_connect()
+        {
+            log::info!("[automations] cancelled drawing an edge");
+        }
+    }
+
     pub fn automation_inspect(&mut self, card: Option<String>) {
         let id = card.as_deref().unwrap_or("");
+        // An agent step opening lists the agents again, as `AgentForm` mounting does.
+        let opening_agent = self.session.automations.editor.as_ref().filter(|editor| editor.inspected != card).and_then(|editor| {
+            match &editor.draft.doc.graph.node(id)?.spec {
+                NodeSpec::Agent { agent_id, .. } => Some(agent_id.clone()),
+                _ => None,
+            }
+        });
         let mcp = self.session.automations.editor.as_ref().and_then(|editor| {
             match &editor.draft.doc.graph.node(id)?.spec {
                 NodeSpec::McpTool {
@@ -312,6 +329,10 @@ impl State {
             fields_of(&editor.draft, id)
         };
         editor.inspected = card;
+        if let Some(agent_id) = opening_agent {
+            self.agents_load();
+            self.agent_models_read(&agent_id);
+        }
     }
 
     /// The inspector's text into the draft, as one `update_node` or `set_trigger`.

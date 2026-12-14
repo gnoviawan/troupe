@@ -52,6 +52,10 @@ pub enum AutoFetch {
     SchedulePreview {
         key: String,
     },
+    /// The "Suggested" section's list read or dismiss (`automation_suggestions`).
+    Suggest(crate::automation_suggestions::SuggestFetch),
+    /// The agent step's `list_agents` read (`automation_agents`).
+    Agents { request: u64 },
 }
 
 /// A button's call, as `AutomationDetail`'s `act` names it.
@@ -112,7 +116,7 @@ impl<T> Query<T> {
             .flatten()
     }
 
-    fn start(&mut self, key: &str, request: u64) {
+    pub(crate) fn start(&mut self, key: &str, request: u64) {
         if self.key.as_deref() != Some(key) {
             self.data = None;
             self.error = None;
@@ -123,7 +127,7 @@ impl<T> Query<T> {
     }
 
     /// Lands a reply; a failed refresh keeps the last good data on screen.
-    fn land(&mut self, request: u64, result: Result<T, String>) -> bool {
+    pub(crate) fn land(&mut self, request: u64, result: Result<T, String>) -> bool {
         if request != self.request {
             return false;
         }
@@ -169,6 +173,10 @@ pub struct AutomationsUi {
     /// The decision in flight: its run, and Approve (`true`) or Reject.
     pub deciding: Option<(String, bool)>,
     pub secrets: crate::automation_secrets::SecretsUi,
+    /// The "Suggested" section above the list.
+    pub suggested: crate::automation_suggestions::SuggestedUi,
+    /// The agent picker's list of agents the host can launch.
+    pub agents: crate::automation_agents::AgentsUi,
     /// Loop iterations the run view shows, by for_each id.
     pub picks: BTreeMap<String, u64>,
     /// The automation the editor is open on, and its draft.
@@ -199,13 +207,13 @@ impl AutomationsUi {
         self.runs.data.as_ref()?.iter().find(|r| r.id == id)
     }
 
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.requests += 1;
         self.requests
     }
 }
 
-fn message(error: HttpError) -> String {
+pub(crate) fn message(error: HttpError) -> String {
     match error {
         HttpError::Refused { message, .. } => message,
         HttpError::Network(detail) => detail,
@@ -341,12 +349,14 @@ impl State {
             ui.runs = Query::default();
             ui.steps = Query::default();
             ui.diagram = FlowState::default();
+            ui.suggested = Default::default();
             if let Some(project) = &project {
                 log::info!("[automations] reading the automations of {project}");
                 self.load_list(project);
             }
         }
         project.as_ref()?;
+        self.panel_suggestions_sync();
         let selected = self.session.automations.selected().map(str::to_owned);
         if selected != self.session.automations.detail.key {
             self.session.automations.run_id = None;
@@ -454,6 +464,7 @@ impl State {
             .is_none_or(|c| c.automation_id.is_some() && c.automation_id == ui.detail.key);
         if project_hit && let Some(project) = ui.project.clone() {
             self.load_list(&project);
+            self.panel_suggestions_reload();
         }
         if let (Some(change), Some(editor)) = (&change, &mut self.session.automations.editor)
             && change.automation_id.as_deref() == Some(editor.draft.base.id.as_str())
@@ -503,6 +514,8 @@ impl State {
             AutoFetch::Edit(id, edit) => self.automation_edit_replied(id, edit, result),
             AutoFetch::Vault(fetch) => self.secret_replied(fetch, result),
             AutoFetch::SchedulePreview { key } => self.schedule_preview_replied(key, result),
+            AutoFetch::Suggest(fetch) => self.suggest_replied(fetch, result),
+            AutoFetch::Agents { request } => self.agents_replied(request, result),
         }
     }
 

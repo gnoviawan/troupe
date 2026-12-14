@@ -453,9 +453,8 @@ pub(crate) fn inspector(
                     ed.saving,
                 ))
                 .child(area(t, "Body", &f.c, "automation-field-c", lens_c)),
-            NodeSpec::Agent { .. } => body
-                .child(field(t, "Agent", &f.a, "automation-field-a", lens_a))
-                .child(field(t, "Model", &f.c, "automation-field-c", lens_c))
+            NodeSpec::Agent { agent_id, model, .. } => body
+                .child(crate::automation_agents::pickers(s, t, ed, phone, layer, agent_id, model.as_deref()))
                 .child(area(t, "Prompt", &f.b, "automation-field-b", lens_b))
                 .child(crate::automation_templates::prompt_help(
                     t,

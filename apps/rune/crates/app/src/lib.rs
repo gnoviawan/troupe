@@ -30,6 +30,9 @@ mod agent_switch_tests;
 mod answers;
 #[cfg(test)]
 mod answers_tests;
+mod automation_agents;
+#[cfg(test)]
+mod automation_agents_tests;
 mod automation_canvas;
 mod automation_editor;
 mod automation_editor_view;
@@ -42,6 +45,9 @@ mod automation_run_view;
 mod automation_schedule;
 mod automation_secrets;
 mod automation_step_fields;
+mod automation_suggestions;
+#[cfg(test)]
+mod automation_suggestions_tests;
 mod automation_templates;
 mod automations;
 #[cfg(test)]

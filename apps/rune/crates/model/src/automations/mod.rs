@@ -5,6 +5,7 @@
 //! `lib/automation-api.ts`; `tests/vectors.rs` replays what `tools/parity/vectors/` recorded
 //! from them.
 
+pub mod agents;
 pub mod draft;
 pub mod format;
 pub mod gestures;
@@ -17,6 +18,7 @@ pub mod routes;
 pub mod template_scope;
 pub mod tool_arguments;
 pub mod run;
+pub mod suggestions;
 pub mod types;
 
 pub use types::*;

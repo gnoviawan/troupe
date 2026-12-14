@@ -89,7 +89,7 @@ fn post(path: &str, body: Value) -> HttpRequest {
 }
 
 /// The IANA time zone the host groups asks by (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
-fn user_timezone() -> String {
+pub(crate) fn user_timezone() -> String {
     #[cfg(target_arch = "wasm32")]
     {
         let options = js_sys::Intl::DateTimeFormat::new(&js_sys::Array::new(), &js_sys::Object::new()).resolved_options();
@@ -248,7 +248,7 @@ impl State {
         self.toast_error(message, "");
     }
 
-    fn suggestions_on(&self) -> bool {
+    pub(crate) fn suggestions_on(&self) -> bool {
         self.settings.get("suggestAutomations") != &Value::Bool(false)
     }
 
@@ -296,6 +296,13 @@ impl State {
     /// start, and the prompt is taken back out of the launcher.
     pub(crate) fn suggestion_create(&mut self, session_id: &str) {
         let Some((project, s)) = self.session.strips.offers.card(session_id).cloned() else { return };
+        self.suggestion_launch(session_id, &project, &s);
+    }
+
+    /// `suggestion_create` for any card: `session_id` is what the card's busy state and launch
+    /// wait are kept under, a chat's session id or the Automations panel's own key.
+    pub(crate) fn suggestion_launch(&mut self, session_id: &str, project: &str, s: &Suggestion) {
+        let (project, s) = (project.to_owned(), s.clone());
         let prompt = suggestion::prompt(&s);
         let host = Host::Launcher(project.clone());
         let untouched = self.launcher_holds_prompt(&host, &prompt)
@@ -343,8 +350,9 @@ impl State {
     }
 
     /// A launch that ended without a chat: take its prompt back when the card is still up.
-    fn retract_failed_launch(&mut self, session_id: &str, project: &str) {
+    fn retract_failed_launch(&mut self, session_id: &str, project: &str, fingerprint: &str) {
         let prompt = self.session.strips.offers.card(session_id).map(|(_, s)| suggestion::prompt(s));
+        let prompt = prompt.or_else(|| self.panel_suggestion(fingerprint).map(suggestion::prompt));
         let Some(prompt) = prompt else { return };
         self.retract_build_prompt(&Host::Launcher(project.to_owned()), &prompt);
     }
@@ -369,22 +377,27 @@ impl State {
         } else {
             log::warn!("[automations.suggestions] the build chat failed to start; the card stays");
             self.session.strips.offers.set_busy(&session_id, false);
-            self.retract_failed_launch(&session_id, &project);
+            self.retract_failed_launch(&session_id, &project, &fingerprint);
         }
     }
 
     /// Not now: hidden on this device for a day.
     pub(crate) fn suggestion_later(&mut self, session_id: &str) {
         let Some((project, s)) = self.session.strips.offers.card(session_id).cloned() else { return };
-        self.session.strips.snoozes.snooze(&project, &s.fingerprint, crate::ids::now_ms());
+        self.snooze_suggestion(&project, &s.fingerprint);
         self.session.strips.offers.answered(session_id);
+    }
+
+    /// `useSuggestionSnoozes.snooze`: this device keeps the suggestion hidden for a day.
+    pub(crate) fn snooze_suggestion(&mut self, project: &str, fingerprint: &str) {
+        self.session.strips.snoozes.snooze(project, fingerprint, crate::ids::now_ms());
         let key = suggestion::SNOOZES_STORAGE_KEY;
         self.write(key, self.session.strips.snoozes.to_value(), Pending::Write(key.to_owned()));
         log::info!("[automations.suggestions] snoozed a suggestion for a day");
     }
 
     /// The saved snoozes, read once before the first match is asked.
-    fn read_snoozes(&mut self) {
+    pub(crate) fn read_snoozes(&mut self) {
         let down = crate::connection::link_is_down(&self.session.status);
         if down || self.session.strips.snoozes_read != SnoozeRead::Unasked {
             return;
@@ -443,6 +456,8 @@ impl State {
                 if let Err(e) = result {
                     log::warn!("[automations.suggestions] launched but not recorded: {}", short(&e));
                 }
+                // `onAnswered` of the Automations panel: the host no longer lists it.
+                self.panel_suggestions_reload();
             }
             StripFetch::Dismiss { session } => match result {
                 Ok(_) => self.session.strips.offers.answered(&session),

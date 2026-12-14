@@ -273,7 +273,7 @@ pub fn cards_and_wires(
         selected: selected(TRIGGER),
         loop_: None,
         slots: Vec::new(),
-        dimmed: false,
+        dimmed: (marks.dimmed)(TRIGGER),
     };
     let mut cards = vec![Card {
         id: TRIGGER.to_owned(),
