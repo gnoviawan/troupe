@@ -105,7 +105,7 @@ pub fn body(
     let inputs = crate::rail_stamp::inputs(s, t, collapsed, still);
     let build = move || lists(s, t, collapsed, still, add);
     #[cfg(test)]
-    let cached = if PLAIN_MEMO.with(std::cell::Cell::get) { rune::memo_with_hash(LISTS, inputs, build) } else { rune::region_with(LISTS, inputs, build) };
+    let cached = if PLAIN_MEMO.with(std::cell::Cell::get) { rune::memo(LISTS, inputs, build) } else { rune::region_with(LISTS, inputs, build) };
     #[cfg(not(test))]
     let cached = rune::region_with(LISTS, inputs, build);
     let mut body = col()
