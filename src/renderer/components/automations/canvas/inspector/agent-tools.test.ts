@@ -127,10 +127,10 @@ describe('agentToolRules', () => {
     const all = withSpec(
       sample,
       'extract',
-      agent('Summarize {{nodes.fetch.output.items}}', ['read', 'execute', 'edit', 'fetch', 'other'])
+      agent('Summarize {{nodes.fetch.output.items}}', ['read', 'edit', 'fetch', 'other'])
     )
     expect(rulesOf(all, 'extract')).toMatchObject({
-      untrustedPrompt: ['execute', 'edit', 'fetch', 'other'],
+      untrustedPrompt: ['edit', 'fetch', 'other'],
       outboundFiles: { outbound: ['fetch', 'other'], files: ['read', 'edit'] }
     })
     const reading = withSpec(
@@ -141,24 +141,36 @@ describe('agentToolRules', () => {
     expect(rulesOf(reading, 'extract')).toMatchObject({ untrustedPrompt: [], outboundFiles: null })
   })
 
-  it('rule9: run commands may sit beside file tools; fetch may not', () => {
-    const commandLine = withSpec(
+  it('rule9: an agent that runs commands may use every tool kind; without execute, other excludes files', () => {
+    const full = withSpec(
       sample,
       'extract',
-      agent('Run the tests for {{trigger.kind}}', ['execute', 'read', 'search', 'edit'])
+      agent('Build the video for {{trigger.kind}}', ['read', 'search', 'edit', 'execute', 'other'])
     )
-    expect(rulesOf(commandLine, 'extract')).toMatchObject({
+    expect(rulesOf(full, 'extract')).toMatchObject({
       untrustedPrompt: [],
       outboundFiles: null
     })
-    const fetching = withSpec(
+    const withoutExecute = withSpec(
       sample,
       'extract',
-      agent('Look up {{trigger.kind}}', ['execute', 'fetch', 'read'])
+      agent('Look up {{trigger.kind}}', ['read', 'other'])
     )
-    expect(rulesOf(fetching, 'extract').outboundFiles).toEqual({
-      outbound: ['fetch'],
+    expect(rulesOf(withoutExecute, 'extract').outboundFiles).toEqual({
+      outbound: ['other'],
       files: ['read']
+    })
+  })
+
+  it('rule9: execute does not lift the untrusted prompt rule', () => {
+    const untrusted = withSpec(
+      sample,
+      'extract',
+      agent('Summarize {{nodes.fetch.output.items}}', ['execute', 'other', 'edit'])
+    )
+    expect(rulesOf(untrusted, 'extract')).toMatchObject({
+      untrustedPrompt: ['execute', 'other', 'edit'],
+      outboundFiles: null
     })
   })
 
