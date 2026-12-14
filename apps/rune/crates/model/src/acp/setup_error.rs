@@ -141,40 +141,109 @@ fn provider_label(code: &str) -> &'static str {
     }
 }
 
+/// The host appends the agent's stderr after this marker (`with_stderr_tail`).
+const STDERR_TAIL_MARKER: &str = "\nagent stderr:\n";
+
+/// `isNpxCommand`: `npx`, `npx.cmd` or `npx.exe`, by basename.
+fn is_npx(command: Option<&str>) -> bool {
+    command
+        .and_then(|command| base_name(command.trim()))
+        .is_some_and(|base| {
+            ["npx", "npx.cmd", "npx.exe"]
+                .iter()
+                .any(|name| base.eq_ignore_ascii_case(name))
+        })
+}
+
+/// `CMD_NOT_RECOGNIZED_PATTERN`: Windows `cmd`, npx's script shell there,
+/// writes `'<bin>' is not recognized as an internal or external command`.
+fn cmd_not_recognized(message: &str) -> Option<String> {
+    const TAIL: &str = "' is not recognized as an internal or external command";
+    let lower = message.to_ascii_lowercase();
+    lower.match_indices(TAIL).find_map(|(end, _)| {
+        let start = message[..end].rfind('\'')? + 1;
+        let bin = &message[start..end];
+        let ok = !bin.is_empty()
+            && bin != "."
+            && bin != ".."
+            && !bin
+                .chars()
+                .any(|c| c.is_whitespace() || matches!(c, '\\' | '/'));
+        ok.then(|| bin.to_owned())
+    })
+}
+
+/// `SH_NOT_FOUND_PATTERN`: `sh: 1: <bin>: not found` (dash), `sh: line 1:
+/// <bin>: command not found` (bash 4+ as sh), `sh: <bin>: command not
+/// found` (bash 3.2, macOS), also with a `bash:` / `dash:` or path shell name.
+fn sh_not_found(message: &str) -> Option<String> {
+    // The earliest match in the message wins, whichever shell wrote it, as
+    // the TypeScript regex does.
+    ["sh:", "bash:", "dash:"]
+        .iter()
+        .flat_map(|shell| {
+            message
+                .match_indices(shell)
+                .map(move |(at, _)| (at, *shell))
+        })
+        .collect::<std::collections::BTreeMap<usize, &str>>()
+        .into_iter()
+        .find_map(|(at, shell)| sh_not_found_at(message, at, shell))
+}
+
+fn sh_not_found_at(message: &str, at: usize, shell: &str) -> Option<String> {
+    let before = message[..at].chars().next_back();
+    if before.is_some_and(|c| !c.is_whitespace() && c != '/') {
+        return None;
+    }
+    let after_shell = &message[at + shell.len()..];
+    let mut rest = after_shell.trim_start_matches(char::is_whitespace);
+    if rest.len() == after_shell.len() {
+        return None;
+    }
+    let numbered = match rest.strip_prefix("line") {
+        Some(after) if after.starts_with(char::is_whitespace) => {
+            after.trim_start_matches(char::is_whitespace)
+        }
+        _ => rest,
+    };
+    let digits = numbered.chars().take_while(char::is_ascii_digit).count();
+    if digits > 0 && numbered[digits..].starts_with(':') {
+        let after = &numbered[digits + 1..];
+        let trimmed = after.trim_start_matches(char::is_whitespace);
+        if trimmed.len() == after.len() {
+            return None;
+        }
+        rest = trimmed;
+    }
+    let bin: String = rest
+        .chars()
+        .take_while(|c| !c.is_whitespace() && !matches!(c, ':' | '\'' | '"'))
+        .collect();
+    let after = rest[bin.len()..].strip_prefix(':')?.trim_start();
+    let after = after.strip_prefix("command ").unwrap_or(after);
+    let found = after
+        .strip_prefix("not found")
+        .is_some_and(|rest| rest.chars().next().is_none_or(|c| !word(c)));
+    (!bin.is_empty() && found).then_some(bin)
+}
+
 /// `npxDamagedCacheBin`: the package executable an npx child could not
-/// find (`exit status: 127` and a shell's `not found`).
+/// find. The Windows wording counts anywhere; a POSIX shell line counts
+/// after `exit status: 127` or inside the agent's stderr tail.
 fn npx_damaged_bin(message: &str) -> Option<String> {
+    if let Some(bin) = cmd_not_recognized(message) {
+        return Some(bin);
+    }
     let exited = find_with(message, "exit status:", |rest| {
         let rest = rest.trim_start();
         rest.starts_with("127") && rest[3..].chars().next().is_none_or(|c| !word(c))
     });
-    if !exited {
-        return None;
+    if exited && let Some(bin) = sh_not_found(message) {
+        return Some(bin);
     }
-    message.match_indices("sh:").find_map(|(at, _)| {
-        let before = message[..at].chars().next_back();
-        if before.is_some_and(word) {
-            return None;
-        }
-        let mut rest = message[at + 3..].trim_start_matches(char::is_whitespace);
-        if rest.len() == message[at + 3..].len() {
-            return None;
-        }
-        let digits = rest.chars().take_while(char::is_ascii_digit).count();
-        if digits > 0 && rest[digits..].starts_with(':') {
-            rest = rest[digits + 1..].trim_start_matches(char::is_whitespace);
-        }
-        let bin: String = rest
-            .chars()
-            .take_while(|c| !c.is_whitespace() && !matches!(c, ':' | '\'' | '"'))
-            .collect();
-        let after = rest[bin.len()..].strip_prefix(':')?.trim_start();
-        let after = after.strip_prefix("command ").unwrap_or(after);
-        let found = after
-            .strip_prefix("not found")
-            .is_some_and(|rest| rest.chars().next().is_none_or(|c| !word(c)));
-        (!bin.is_empty() && found).then_some(bin)
-    })
+    let at = message.find(STDERR_TAIL_MARKER)?;
+    sh_not_found(&message[at + STDERR_TAIL_MARKER.len()..])
 }
 
 /// `NPX_ENTRY_MANIFEST_PATTERN`: npm could not read an npx entry's
@@ -222,7 +291,7 @@ fn npm_missing_dep(lower: &str) -> bool {
 /// `isNpxCacheDamage`.
 fn npx_cache_damage(message: &str, command: Option<&str>) -> bool {
     let lower = message.to_ascii_lowercase();
-    command == Some("npx")
+    is_npx(command)
         && (npx_damaged_bin(message).is_some()
             || npx_entry_manifest(&lower)
             || npm_missing_dep(&lower))
@@ -365,7 +434,7 @@ fn spawn_error_text(message: &str, command: Option<&str>) -> String {
     if !enoent(&lower) && !damage {
         return message.to_owned();
     }
-    if command == Some("npx") {
+    if is_npx(command) {
         if npx_entry_manifest(&message.to_ascii_lowercase()) {
             return format!(
                 "npm could not read package.json in its npx cache entry for this agent. {NPX_CACHE_REPAIR_GUIDANCE}"
@@ -400,11 +469,11 @@ fn spawn_error_text(message: &str, command: Option<&str>) -> String {
     {
         return message.to_owned();
     }
+    if is_npx(command) {
+        return "Could not run npx. Install Node.js and ensure npx is on your PATH, then try again."
+            .into();
+    }
     match command {
-        Some("npx") => {
-            "Could not run npx. Install Node.js and ensure npx is on your PATH, then try again."
-                .into()
-        }
         Some("uvx") => {
             "Could not run uvx. Install uv and ensure uvx is on your PATH, then try again.".into()
         }

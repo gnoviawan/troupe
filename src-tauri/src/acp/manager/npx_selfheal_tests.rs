@@ -51,6 +51,7 @@ npm error errno -2";
         vec![NpxCandidate {
             entry_dir: PathBuf::from("/Users/dev/.npm/_npx/2226a678236ff29a"),
             reason: NpxCorruptionReason::MissingPackageJson,
+            missing_bin: None,
         }]
     );
 
@@ -62,6 +63,7 @@ npm error errno -2";
         vec![NpxCandidate {
             entry_dir: PathBuf::from("/Users/dev/.npm/_npx/2226a678236ff29a"),
             reason: NpxCorruptionReason::MissingPackageJson,
+            missing_bin: None,
         }]
     );
 
@@ -72,6 +74,7 @@ npm error errno -2";
         vec![NpxCandidate {
             entry_dir: PathBuf::from("/Users/Jane O'Brien/.npm/_npx/4a4ca55c38a52b9f"),
             reason: NpxCorruptionReason::MissingPackageJson,
+            missing_bin: None,
         }]
     );
 
@@ -82,6 +85,7 @@ npm error errno -2";
         vec![NpxCandidate {
             entry_dir: PathBuf::from("/home/ubuntu/.npm/_npx/4a4ca55c38a52b9f"),
             reason: NpxCorruptionReason::MissingPackageJson,
+            missing_bin: None,
         }]
     );
 
@@ -141,6 +145,7 @@ Error: Missing optional dependency @openai/codex-linux-x64. Reinstall Codex: npm
         vec![NpxCandidate {
             entry_dir: PathBuf::from("/root/.npm/_npx/c51fd8e4d04c136d"),
             reason: NpxCorruptionReason::BrokenNodeModules,
+            missing_bin: None,
         }]
     );
 
@@ -152,6 +157,7 @@ Error: Cannot find module 'foo/dist/index.js'";
         vec![NpxCandidate {
             entry_dir: PathBuf::from("/Users/Jane Doe/.npm/_npx/c51fd8e4d04c136d"),
             reason: NpxCorruptionReason::BrokenNodeModules,
+            missing_bin: None,
         }]
     );
 
@@ -161,6 +167,7 @@ Error: Cannot find module 'foo/dist/index.js'";
         vec![NpxCandidate {
             entry_dir: PathBuf::from("/home/u/.npm/_npx/abcdef1234567890"),
             reason: NpxCorruptionReason::BrokenNodeModules,
+            missing_bin: None,
         }]
     );
 
@@ -585,7 +592,7 @@ fn stale_broken_node_modules_failure_does_not_delete_repaired_entry() {
     let spawn_b_started = std::time::Instant::now();
 
     // Spawn A repairs the corrupt entry and repopulates it cleanly.
-    let first = heal_npx_cache_for_attempt(&config, &diag, spawn_a_started);
+    let first = heal_npx_cache_for_attempt(&config, &diag, spawn_a_started, None);
     assert!(matches!(first, Some(NpxHealDisposition::Removed(_))));
     assert!(!entry_dir.exists());
 
@@ -594,7 +601,7 @@ fn stale_broken_node_modules_failure_does_not_delete_repaired_entry() {
 
     // Spawn B arrives with its stale diagnostic from before Spawn A's repair:
     // it must NOT delete the freshly repaired entry, yet still signal a retry.
-    let second = heal_npx_cache_for_attempt(&config, &diag, spawn_b_started);
+    let second = heal_npx_cache_for_attempt(&config, &diag, spawn_b_started, None);
     assert!(matches!(
         second,
         Some(NpxHealDisposition::AlreadyRepaired(_))

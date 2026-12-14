@@ -282,6 +282,81 @@ fn classify_setup_error_matches_the_typescript_classifier() {
     }
 }
 
+/// A Windows report and its POSIX equivalents: npx's script shell (`cmd` on
+/// Windows, `sh` elsewhere) could not find the cached package executable,
+/// and the agent died before `initialize`. Expected values are the
+/// TypeScript classifier's answers, captured under bun.
+#[test]
+fn missing_npx_executable_matches_the_typescript_classifier_on_every_shell() {
+    let cases: Vec<(&str, Option<&str>, &str)> = vec![
+        (
+            "agent initialize failed: Incoming transport closed\nagent stderr:\nsh: line\t1: tool: command not found",
+            Some("npx"),
+            r#"{"category":"spawn","label":"Agent unavailable","detail":"npx started, but its package executable \"tool\" was not found. The npx cache may be incomplete. Run `npm config get cache`, rename the `_npx` directory there as a backup, then retry."}"#,
+        ),
+        (
+            "agent initialize failed: Incoming transport closed\nagent stderr:\n/bin/bash: line 1: alpha: command not found\nsh: 1: beta: not found",
+            Some("npx"),
+            r#"{"category":"spawn","label":"Agent unavailable","detail":"npx started, but its package executable \"alpha\" was not found. The npx cache may be incomplete. Run `npm config get cache`, rename the `_npx` directory there as a backup, then retry."}"#,
+        ),
+        (
+            "agent initialize failed: Incoming transport closed: {\n  \"reason\": \"incoming_transport_closed\",\n  \"method\": \"initialize\"\n}\nagent stderr:\n'codex-acp' is not recognized as an internal or external command,\noperable program or batch file.",
+            Some("npx"),
+            r#"{"category":"spawn","label":"Agent unavailable","detail":"npx started, but its package executable \"codex-acp\" was not found. The npx cache may be incomplete. Run `npm config get cache`, rename the `_npx` directory there as a backup, then retry."}"#,
+        ),
+        (
+            "agent initialize failed: Incoming transport closed: {\n  \"reason\": \"incoming_transport_closed\",\n  \"method\": \"initialize\"\n}\nagent stderr:\n'codex-acp' is not recognized as an internal or external command,\noperable program or batch file.",
+            Some("C:\\Program Files\\nodejs\\npx.cmd"),
+            r#"{"category":"spawn","label":"Agent unavailable","detail":"npx started, but its package executable \"codex-acp\" was not found. The npx cache may be incomplete. Run `npm config get cache`, rename the `_npx` directory there as a backup, then retry."}"#,
+        ),
+        (
+            "agent initialize failed: Incoming transport closed: {\n  \"reason\": \"incoming_transport_closed\",\n  \"method\": \"initialize\"\n}\nagent stderr:\n'codex-acp' is not recognized as an internal or external command,\noperable program or batch file.",
+            Some("codex-acp"),
+            r#"{"category":"transport","label":"Agent connection lost","detail":"agent initialize failed: Incoming transport closed: {\n  \"reason\": \"incoming_transport_closed\",\n  \"method\": \"initialize\"\n}\nagent stderr:\n'codex-acp' is not recognized as an internal or external command,\noperable program or batch file."}"#,
+        ),
+        (
+            "agent initialize failed: Incoming transport closed: {\n  \"reason\": \"incoming_transport_closed\",\n  \"method\": \"initialize\"\n}\nagent stderr:\nsh: 1: codex-acp: not found",
+            Some("npx"),
+            r#"{"category":"spawn","label":"Agent unavailable","detail":"npx started, but its package executable \"codex-acp\" was not found. The npx cache may be incomplete. Run `npm config get cache`, rename the `_npx` directory there as a backup, then retry."}"#,
+        ),
+        (
+            "agent initialize failed: Incoming transport closed: {\n  \"reason\": \"incoming_transport_closed\",\n  \"method\": \"initialize\"\n}\nagent stderr:\nsh: line 1: codex-acp: command not found",
+            Some("npx"),
+            r#"{"category":"spawn","label":"Agent unavailable","detail":"npx started, but its package executable \"codex-acp\" was not found. The npx cache may be incomplete. Run `npm config get cache`, rename the `_npx` directory there as a backup, then retry."}"#,
+        ),
+        (
+            "agent initialize failed: Incoming transport closed: {\n  \"reason\": \"incoming_transport_closed\",\n  \"method\": \"initialize\"\n}\nagent stderr:\nsh: codex-acp: command not found",
+            Some("npx"),
+            r#"{"category":"spawn","label":"Agent unavailable","detail":"npx started, but its package executable \"codex-acp\" was not found. The npx cache may be incomplete. Run `npm config get cache`, rename the `_npx` directory there as a backup, then retry."}"#,
+        ),
+        (
+            "agent initialize failed: Incoming transport closed: {\n  \"reason\": \"incoming_transport_closed\",\n  \"method\": \"initialize\"\n}\nagent stderr:\n/bin/bash: line 1: codex-acp: command not found",
+            Some("npx"),
+            r#"{"category":"spawn","label":"Agent unavailable","detail":"npx started, but its package executable \"codex-acp\" was not found. The npx cache may be incomplete. Run `npm config get cache`, rename the `_npx` directory there as a backup, then retry."}"#,
+        ),
+        (
+            "Process exited with exit status: 127: sh: line 1: codex-acp: command not found",
+            Some("npx"),
+            r#"{"category":"spawn","label":"Agent unavailable","detail":"npx started, but its package executable \"codex-acp\" was not found. The npx cache may be incomplete. Run `npm config get cache`, rename the `_npx` directory there as a backup, then retry."}"#,
+        ),
+        (
+            "Command failed: exit status: 1270\nsh: 1: x: not found",
+            Some("npx"),
+            r#"{"category":"unknown","label":"Setup failed","detail":"Command failed: exit status: 1270\nsh: 1: x: not found"}"#,
+        ),
+        (
+            "spawn npx.cmd ENOENT",
+            Some("npx.cmd"),
+            r#"{"category":"spawn","label":"Agent unavailable","detail":"Could not run npx. Install Node.js and ensure npx is on your PATH, then try again."}"#,
+        ),
+    ];
+    for (message, command, want) in cases {
+        let want: Value = serde_json::from_str(want).expect("captured JSON");
+        let got = classify_setup_error(&HostError::new(message.into(), None), command);
+        assert_eq!(got, want, "{message:?} {command:?}");
+    }
+}
+
 #[test]
 fn an_ambiguous_sign_in_reads_as_multi_auth() {
     let message = "This agent advertises multiple sign-in methods (A, B). Troupe does not choose one automatically; pick one of the methods below to sign in.";

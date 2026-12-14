@@ -23,6 +23,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use super::npx_missing_bin;
 use super::stderr_ring::command_basename;
 use crate::acp::config::AgentConfig;
 
@@ -65,13 +66,47 @@ fn repaired_since(canonical_entry: &Path, attempt_started: Instant) -> bool {
     guard.is_some_and(|repaired_at| repaired_at >= attempt_started)
 }
 
-fn record_repaired(canonical_entry: &Path, when: Instant) {
+/// Set the entry's repair marker and return the one it replaces.
+fn record_repaired(canonical_entry: &Path, when: Option<Instant>) -> Option<Instant> {
     let state = entry_repair_state(canonical_entry);
     let mut guard = state
         .last_repaired
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *guard = Some(when);
+    std::mem::replace(&mut *guard, when)
+}
+
+// Test hook run right after an entry is removed, to interleave another
+// spawn's heal at that point.
+#[cfg(test)]
+thread_local! {
+    pub(super) static AFTER_REMOVE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Every check a candidate must pass before removal: the location and
+/// on-disk rules, and for a missing bin, that the launch's package owns it.
+fn validate_removal(
+    candidate: &NpxCandidate,
+    allowed_roots: &[PathBuf],
+    packages: &[String],
+) -> Result<PathBuf, &'static str> {
+    let target = validate_candidate(candidate, allowed_roots)?;
+    match candidate.missing_bin.as_deref() {
+        Some(bin) if !npx_missing_bin::launch_owns_bin(&target, packages, bin) => {
+            Err("the missing bin is not one this launch's package declares")
+        }
+        _ => Ok(target),
+    }
+}
+
+/// Remove an entry after recording its repair marker, restoring the previous
+/// marker if the removal fails.
+fn remove_with_marker(canonical_entry: &Path) -> std::io::Result<()> {
+    let previous = record_repaired(canonical_entry, Some(Instant::now()));
+    std::fs::remove_dir_all(canonical_entry).inspect_err(|_| {
+        record_repaired(canonical_entry, previous);
+    })
 }
 
 /// Why a damaged `_npx/<hash>` cache entry was flagged for removal.
@@ -79,6 +114,9 @@ fn record_repaired(canonical_entry: &Path, when: Instant) {
 pub(super) enum NpxCorruptionReason {
     MissingPackageJson,
     BrokenNodeModules,
+    /// The shell npx runs the bin through reported it missing, and the
+    /// entry's `node_modules/.bin` shim is gone (see `npx_missing_bin`).
+    MissingBin,
 }
 
 impl NpxCorruptionReason {
@@ -86,6 +124,7 @@ impl NpxCorruptionReason {
         match self {
             Self::MissingPackageJson => "missing_package_json",
             Self::BrokenNodeModules => "broken_node_modules",
+            Self::MissingBin => "missing_bin",
         }
     }
 }
@@ -95,6 +134,8 @@ impl NpxCorruptionReason {
 pub(super) struct NpxCandidate {
     pub(super) entry_dir: PathBuf,
     pub(super) reason: NpxCorruptionReason,
+    /// The executable the shell could not find (`MissingBin` only).
+    pub(super) missing_bin: Option<String>,
 }
 
 /// Result of a successful self-heal removal.
@@ -120,39 +161,45 @@ pub(super) fn is_npx_command(command: &str) -> bool {
         || base.eq_ignore_ascii_case("npx.exe")
 }
 
-/// Find the first candidate's canonical `<allowed_root>/_npx/<hash>` gate key
-/// without requiring the entry to currently exist on disk.
+/// The canonical `<allowed_root>/_npx/<hash>` gate key to heal under: the
+/// first candidate that would be removed now, so a healthy first entry never
+/// hides a damaged later one; else the first valid location, which need not
+/// exist on disk, so a spawn racing another's repair still takes its gate.
 pub(super) fn find_valid_candidate_path(config: &AgentConfig, diagnostic: &str) -> Option<PathBuf> {
-    if !is_npx_command(&config.command) {
-        return None;
-    }
-    let candidates = extract_candidates(diagnostic);
-    if candidates.is_empty() {
+    if !is_npx_command(&config.command) || !has_any_signal(diagnostic) {
         return None;
     }
     let allowed_roots = canonical_allowed_npx_roots(config);
     if allowed_roots.is_empty() {
         return None;
     }
-    candidates.iter().find_map(|candidate| {
-        validate_candidate_location(&candidate.entry_dir, &allowed_roots).ok()
+    let candidates = all_candidates(config, diagnostic, &allowed_roots);
+    let packages = npx_missing_bin::npx_package_specs(&config.args);
+    let removable = candidates
+        .iter()
+        .find_map(|candidate| validate_removal(candidate, &allowed_roots, &packages).ok());
+    removable.or_else(|| {
+        candidates.iter().find_map(|candidate| {
+            validate_candidate_location(&candidate.entry_dir, &allowed_roots).ok()
+        })
     })
 }
 
 /// Inspect a failed `npx` spawn diagnostic under the per-entry repair gate,
 /// skipping deletion when another spawn already repaired the entry after
-/// `attempt_started`.
+/// `attempt_started`. With `gate_key`, only the entry whose gate the caller
+/// holds is checked or removed.
 pub(super) fn heal_npx_cache_for_attempt(
     config: &AgentConfig,
     diagnostic: &str,
     attempt_started: Instant,
+    gate_key: Option<&Path>,
 ) -> Option<NpxHealDisposition> {
     if !is_npx_command(&config.command) {
         return None;
     }
 
-    let candidates = extract_candidates(diagnostic);
-    if candidates.is_empty() {
+    if !has_any_signal(diagnostic) {
         return None;
     }
 
@@ -164,20 +211,50 @@ pub(super) fn heal_npx_cache_for_attempt(
         return None;
     }
 
-    for candidate in candidates {
-        if let Ok(gate_key) = validate_candidate_location(&candidate.entry_dir, &allowed_roots) {
-            if repaired_since(&gate_key, attempt_started) {
+    let candidates = all_candidates(config, diagnostic, &allowed_roots);
+    if candidates.is_empty() {
+        if let Some(bin) = npx_missing_bin::missing_bin_name(diagnostic) {
+            log::info!(
+                "[acp] npx self-heal: shell reported {bin} missing but no matching _npx entry exists for this launch"
+            );
+        }
+        return None;
+    }
+
+    // A repair by another spawn counts wherever it happened: with several
+    // cache roots, this spawn may hold a different root's gate than the one
+    // whose entry was removed, and must still retry instead of giving up.
+    for candidate in &candidates {
+        if let Ok(location) = validate_candidate_location(&candidate.entry_dir, &allowed_roots) {
+            if repaired_since(&location, attempt_started) {
                 log::info!(
                     "[acp] npx self-heal: cache entry {} was already repaired after this spawn started; retrying without deleting",
-                    gate_key.display()
+                    location.display()
                 );
-                return Some(NpxHealDisposition::AlreadyRepaired(gate_key));
+                return Some(NpxHealDisposition::AlreadyRepaired(location));
             }
         }
-        match validate_candidate(&candidate, &allowed_roots) {
-            Ok(canonical_target) => match std::fs::remove_dir_all(&canonical_target) {
+    }
+
+    let packages = npx_missing_bin::npx_package_specs(&config.args);
+    for candidate in candidates {
+        // Removal stays limited to the entry whose gate the caller holds.
+        if let Some(held) = gate_key {
+            let location = validate_candidate_location(&candidate.entry_dir, &allowed_roots);
+            if location.as_deref() != Ok(held) {
+                continue;
+            }
+        }
+        match validate_removal(&candidate, &allowed_roots, &packages) {
+            // The marker goes in before the entry leaves the disk: a spawn
+            // that probes once the entry is gone (possibly under another
+            // root's gate) then always finds this repair and retries.
+            Ok(canonical_target) => match remove_with_marker(&canonical_target) {
                 Ok(()) => {
-                    record_repaired(&canonical_target, Instant::now());
+                    #[cfg(test)]
+                    if let Some(hook) = AFTER_REMOVE_HOOK.with(|cell| cell.borrow_mut().take()) {
+                        hook();
+                    }
                     log::warn!(
                         "[acp] npx self-heal: removed corrupt cache entry {} (reason={}); retrying agent spawn once",
                         canonical_target.display(),
@@ -215,7 +292,7 @@ pub(super) fn heal_npx_cache_for_attempt(
 /// Returns `Some(NpxHealOutcome)` only when a directory was actually removed.
 #[cfg(test)]
 pub(super) fn heal_npx_cache(config: &AgentConfig, diagnostic: &str) -> Option<NpxHealOutcome> {
-    match heal_npx_cache_for_attempt(config, diagnostic, Instant::now()) {
+    match heal_npx_cache_for_attempt(config, diagnostic, Instant::now(), None) {
         Some(NpxHealDisposition::Removed(outcome)) => Some(outcome),
         Some(NpxHealDisposition::AlreadyRepaired(_)) | None => None,
     }
@@ -236,6 +313,30 @@ pub(super) fn preserve_first_stderr_tail(
         return retry_message;
     }
     format!("{retry_message}\nagent stderr:\n{first_stderr_tail}")
+}
+
+/// Path candidates named in the diagnostic, then the launch's own entry when
+/// the shell reported its package executable missing.
+fn all_candidates(
+    config: &AgentConfig,
+    diagnostic: &str,
+    allowed_roots: &[PathBuf],
+) -> Vec<NpxCandidate> {
+    let mut candidates = extract_candidates(diagnostic);
+    for candidate in npx_missing_bin::candidates(config, diagnostic, allowed_roots) {
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
+    candidates
+}
+
+/// Cheap pre-check before touching the disk for allowed roots.
+fn has_any_signal(diagnostic: &str) -> bool {
+    let lower = diagnostic.to_ascii_lowercase();
+    has_enoent_signal(&lower)
+        || has_broken_module_signal(&lower)
+        || npx_missing_bin::missing_bin_name(diagnostic).is_some()
 }
 
 /// Extract deduplicated `_npx/<hash>` candidates from raw or JSON-escaped
@@ -425,7 +526,11 @@ fn scan_line_for_candidates(
         };
 
         let entry_dir = PathBuf::from(&cache_root).join("_npx").join(hash);
-        let candidate = NpxCandidate { entry_dir, reason };
+        let candidate = NpxCandidate {
+            entry_dir,
+            reason,
+            missing_bin: None,
+        };
         if seen.insert(candidate.clone()) {
             out.push(candidate);
         }
@@ -850,6 +955,16 @@ fn validate_candidate(
         && !is_package_json_missing(&canon_target)
     {
         return Err("package.json exists on disk");
+    }
+
+    if candidate.reason == NpxCorruptionReason::MissingBin {
+        let bin = candidate
+            .missing_bin
+            .as_deref()
+            .ok_or("missing-bin candidate has no bin name")?;
+        if !npx_missing_bin::is_bin_shim_missing(&canon_target, bin) {
+            return Err("the package bin shim exists on disk");
+        }
     }
 
     Ok(canon_target)

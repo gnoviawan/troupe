@@ -105,6 +105,55 @@ describe('formatAcpSpawnError', () => {
     expect(result.detail).toContain('npx cache')
   })
 
+  it('explains the Windows report: cmd.exe cannot find the npx package executable', () => {
+    // Verbatim from a Windows user: the agent died before `initialize`, so the
+    // host reports a closed transport and the stderr names no _npx path.
+    const raw =
+      'agent initialize failed: Incoming transport closed: {\n' +
+      '  "reason": "incoming_transport_closed",\n' +
+      '  "method": "initialize"\n' +
+      '}\nagent stderr:\n' +
+      "'codex-acp' is not recognized as an internal or external command,\n" +
+      'operable program or batch file.'
+    for (const command of ['npx', 'npx.cmd', 'C:\\Program Files\\nodejs\\npx.cmd']) {
+      const result = classifySetupError(raw, { command })
+      expect(result).toMatchObject({ category: 'spawn', label: 'Agent unavailable' })
+      expect(result.detail).toBe(
+        'npx started, but its package executable "codex-acp" was not found. ' +
+          'The npx cache may be incomplete. Run `npm config get cache`, rename the `_npx` directory there as a backup, then retry.'
+      )
+    }
+    // Not npx: the same wording is not blamed on the npx cache.
+    expect(classifySetupError(raw, { command: 'codex-acp' }).detail).not.toContain('npx cache')
+  })
+
+  it.each([
+    ['dash (Debian, Ubuntu)', 'sh: 1: codex-acp: not found'],
+    ['bash 4+ as sh (Fedora, Arch)', 'sh: line 1: codex-acp: command not found'],
+    ['bash 3.2 as sh (macOS)', 'sh: codex-acp: command not found'],
+    ['an explicit bash script-shell', '/bin/bash: line 1: codex-acp: command not found']
+  ])('explains a missing npx executable from %s when the transport closed first', (_, line) => {
+    const raw =
+      'agent initialize failed: Incoming transport closed: {\n' +
+      '  "reason": "incoming_transport_closed",\n' +
+      '  "method": "initialize"\n' +
+      `}\nagent stderr:\n${line}`
+    const result = classifySetupError(raw, { command: 'npx' })
+    expect(result).toMatchObject({ category: 'spawn', label: 'Agent unavailable' })
+    expect(result.detail).toContain('"codex-acp" was not found')
+    expect(result.detail).not.toContain('Install Node.js')
+  })
+
+  it('reads the bash "line N" wording after an exit status of 127', () => {
+    const raw = 'Process exited with exit status: 127: sh: line 1: codex-acp: command not found'
+    expect(formatAcpSpawnError(raw, { command: 'npx' })).toContain('"codex-acp" was not found')
+  })
+
+  it('does not read a not-found line outside the stderr tail without exit 127', () => {
+    const raw = 'Command failed: exit status: 1270\nsh: 1: x: not found'
+    expect(classifySetupError(raw, { command: 'npx' }).category).toBe('unknown')
+  })
+
   it('explains an npx cache entry that lost its package.json (npm ENOENT, exit 254)', () => {
     const raw =
       'agent failed to start: Internal error: {\n' +

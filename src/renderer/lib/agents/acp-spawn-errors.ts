@@ -20,26 +20,55 @@ const ENOENT_PATTERN =
 const RESOLVER_FAILURE_PATTERN = /program not found(?: or not executable| on PATH)?: (.+)$/i
 
 // A damaged ~/.npm/_npx entry surfaces while npx itself still launches: the
-// cached package's child executable is missing (exit 127), or the tree lacks
-// files the package needs at runtime (a skipped optional/platform dependency
-// or an absent module). dash writes `sh: 1: <bin>: not found` where bash
-// writes "command not found"; both are the same corruption.
-const SH_NOT_FOUND_PATTERN = /\bsh:\s+(?:\d+:\s+)?([^\s:'"]+):\s*(?:command )?not found\b/
+// cached package's child executable is missing, or the tree lacks files the
+// package needs at runtime (a skipped optional/platform dependency or an
+// absent module). npx runs the bin through its script shell — `sh` on POSIX,
+// `cmd` on Windows (libnpmexec `scriptShell`) — so the same corruption reads
+// differently per shell:
+//   dash (Debian/Ubuntu /bin/sh)  `sh: 1: <bin>: not found`
+//   bash 4+ as sh (Fedora/Arch)   `sh: line 1: <bin>: command not found`
+//   bash 3.2 as sh (macOS)        `sh: <bin>: command not found`
+//   cmd.exe (Windows)             `'<bin>' is not recognized as an internal or external command,`
+const SH_NOT_FOUND_PATTERN =
+  /(?:^|[\s/])(?:sh|bash|dash):\s+(?:(?:line\s+)?\d+:\s+)?([^\s:'"]+):\s*(?:command )?not found\b/m
+const CMD_NOT_RECOGNIZED_PATTERN =
+  /'([^'\s\\/]+)' is not recognized as an internal or external command/i
+// The host appends the agent's stderr after this marker (`with_stderr_tail`).
+const STDERR_TAIL_MARKER = '\nagent stderr:\n'
 const NPX_ENTRY_MANIFEST_PATTERN =
   /enoent[\s\S]*?_npx[\\/]+[0-9a-f]+[\\/]+package\.json(?=$|[\s'"\\,:;)\]}])/i
 const NPM_MISSING_DEP_PATTERN =
   /missing optional dependency|cannot find module|err_module_not_found|module_not_found/i
 
-/** Name of the package executable an npx child could not find, if reported. */
+/** `npx`, `npx.cmd` or `npx.exe`, by basename. */
+function isNpxCommand(command?: string): boolean {
+  const base = command?.trim().split(/[\\/]/).pop()?.toLowerCase()
+  return base === 'npx' || base === 'npx.cmd' || base === 'npx.exe'
+}
+
+/**
+ * Name of the package executable an npx child could not find, if reported.
+ * The Windows wording is specific enough on its own. A POSIX shell line counts
+ * after an exit status of 127, or as a line of the agent's own stderr tail —
+ * the host reports a process that dies before `initialize` as a closed
+ * transport with no exit status.
+ */
 function npxDamagedCacheBin(message: string): string | null {
-  if (!/exit status:\s*127\b/.test(message)) return null
-  return SH_NOT_FOUND_PATTERN.exec(message)?.[1] ?? null
+  const windowsBin = CMD_NOT_RECOGNIZED_PATTERN.exec(message)?.[1]
+  if (windowsBin && windowsBin !== '.' && windowsBin !== '..') return windowsBin
+  if (/exit status:\s*127\b/.test(message)) {
+    const bin = SH_NOT_FOUND_PATTERN.exec(message)?.[1]
+    if (bin) return bin
+  }
+  const tailAt = message.indexOf(STDERR_TAIL_MARKER)
+  if (tailAt < 0) return null
+  return SH_NOT_FOUND_PATTERN.exec(message.slice(tailAt + STDERR_TAIL_MARKER.length))?.[1] ?? null
 }
 
 /** True when the error looks like a damaged npx cache rather than a dead npx. */
 function isNpxCacheDamage(message: string, command?: string): boolean {
   return (
-    command === 'npx' &&
+    isNpxCommand(command) &&
     (npxDamagedCacheBin(message) !== null ||
       NPX_ENTRY_MANIFEST_PATTERN.test(message) ||
       NPM_MISSING_DEP_PATTERN.test(message))
@@ -98,7 +127,7 @@ export function formatAcpSpawnError(raw: unknown, config?: Pick<AgentConfig, 'co
   // The same partial tree can instead fail inside the package — a missing
   // optional/platform dependency or an absent module — where the vendor's own
   // "npm install -g" advice would not repair the cache npx reuses.
-  if (config?.command === 'npx') {
+  if (isNpxCommand(config?.command)) {
     if (NPX_ENTRY_MANIFEST_PATTERN.test(message)) {
       return `npm could not read package.json in its npx cache entry for this agent. ${NPX_CACHE_REPAIR_GUIDANCE}`
     }
@@ -131,7 +160,7 @@ export function formatAcpSpawnError(raw: unknown, config?: Pick<AgentConfig, 'co
     }
   }
 
-  if (config?.command === 'npx') {
+  if (isNpxCommand(config?.command)) {
     return 'Could not run npx. Install Node.js and ensure npx is on your PATH, then try again.'
   }
   if (config?.command === 'uvx') {
