@@ -520,6 +520,24 @@ fn file_drag(s: &mut State, drag: &FileDrag, phase: Phase, cancelled: bool) {
     let Some(DropTarget::Zone { pane, position }) = target else { return };
     let path = drag.path.clone();
     log::info!("[explorer] dropped {path} on pane {pane} ({position:?})");
+    s.open_dropped_file(path, &pane, position);
+}
+
+impl State {
+    /// Opens a dropped file in `pane`, or in a new split at its edge. The tab limit may close
+    /// the drop pane's only file first, and its pane with it: the file then opens in the
+    /// active pane instead of being lost.
+    pub(crate) fn open_dropped_file(&mut self, path: String, pane: &str, position: Position) {
+        if !self.admit_editor_file(&path) {
+            return;
+        }
+        let alive = model::workspace::leaves(self.session.workspace.root()).iter().any(|leaf| leaf.id == pane);
+        let pane = if alive { pane.to_owned() } else { self.session.workspace.tree().active_pane_id.clone() };
+        open_in_pane(self, path, pane, position);
+    }
+}
+
+fn open_in_pane(s: &mut State, path: String, pane: String, position: Position) {
     if position == Position::Center {
         s.session.workspace.step(model::workspace::Event::AddEditorTab(path, Some(pane)));
     } else {

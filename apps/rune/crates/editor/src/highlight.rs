@@ -1,8 +1,10 @@
 //! Syntax tags for the editor: rune-highlights' lexers, each token named by the Lezer tag the
 //! React editor's grammar gives the same text, so the view colours it from the theme exactly as
 //! `codemirror-theme.ts`'s `HighlightStyle` does. Only the languages the React editor loads a
-//! grammar for are lexed (`use-codemirror.ts` `loadLanguage`); the rest draw plain, as they do
-//! there.
+//! grammar for are lexed (`use-codemirror.ts` `loadLanguage`): JavaScript, TypeScript, JSON,
+//! CSS, HTML, Astro, Markdown, Python, Rust and YAML. The rest draw plain, as they do there:
+//! `detectLanguage` names XML, SVG, shell, Go and TOML, but `loadLanguage` has no grammar for
+//! them (its TOML case says so), so React's editor shows those files uncoloured too.
 //!
 //! The view lexes only the chunks on screen. A chunk is lexed together with up to
 //! [`LOOKBACK`] lines before it, so a block comment or a long string that starts above the
@@ -77,17 +79,23 @@ impl Tag {
 pub fn language_for_path(path: &str) -> Option<&'static str> {
     match bracket_language(path) {
         Some("scss") => Some("css"),
+        None if extension(path).as_deref() == Some("astro") => Some("astro"),
         other => other,
     }
+}
+
+/// `path`'s lowercased extension, none for a dotfile (`extensionOf` in `editor-file-kind.ts`).
+fn extension(path: &str) -> Option<String> {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let dot = name.rfind('.').filter(|i| *i > 0)?;
+    Some(name[dot + 1..].to_ascii_lowercase())
 }
 
 /// The name [`crate::matching::Lex::for_language`] uses for `path`.
 /// SCSS stays `scss` here. [`language_for_path`] maps it to the CSS grammar.
 #[must_use]
 pub fn bracket_language(path: &str) -> Option<&'static str> {
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    let dot = name.rfind('.').filter(|i| *i > 0)?;
-    match name[dot + 1..].to_ascii_lowercase().as_str() {
+    match extension(path)?.as_str() {
         "ts" | "tsx" => Some("typescript"),
         "js" | "jsx" => Some("javascript"),
         "json" => Some("json"),

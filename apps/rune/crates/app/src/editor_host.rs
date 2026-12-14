@@ -103,6 +103,9 @@ impl State {
             self.open_canvas_for_active(path);
             return;
         }
+        if !self.admit_editor_file(path) {
+            return;
+        }
         self.session.workspace.step(model::workspace::Event::AddEditorTab(path.to_owned(), None));
         self.sync_editors();
     }

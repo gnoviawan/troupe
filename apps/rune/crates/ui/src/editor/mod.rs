@@ -11,6 +11,8 @@ mod keys;
 mod markdown;
 mod outline;
 mod outline_menu;
+pub mod outline_progress;
+mod toc;
 mod view;
 mod view_find;
 
@@ -18,6 +20,10 @@ mod view_find;
 mod fold_tests;
 #[cfg(test)]
 mod frontmatter_tests;
+#[cfg(test)]
+mod keymap_tests;
+#[cfg(test)]
+mod outline_progress_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -37,6 +43,7 @@ pub use keys::Outcome;
 pub use markdown::{is_markdown, is_svg, svg_points};
 pub use model::editor::html_preview::Mode as HtmlMode;
 pub use outline_menu::layer;
+pub use toc::{Toc, TocSettings};
 pub use view::{LINE, PreviewHost, surface_key, view, view_with};
 pub(crate) use view::unavailable;
 
@@ -101,30 +108,6 @@ type Version = (u64, u64);
 
 /// Markdown blocks keyed by the buffer version they were split at.
 type BlockCache = RefCell<Option<(Version, Vec<model::editor::markdown::Block>)>>;
-
-/// Table-of-contents settings shared by every Markdown editor, as the React
-/// `toc-settings-store` shares them. Persistence is the app's shell settings' job; collapse
-/// keys stay on the file's pane for the session.
-#[derive(Clone, Debug)]
-pub struct TocSettings {
-    pub open: bool,
-    pub width: f32,
-    pub depth: u8,
-}
-
-impl Default for TocSettings {
-    fn default() -> Self {
-        Self { open: true, width: outline::DEFAULT_WIDTH, depth: 3 }
-    }
-}
-
-/// One file's table-of-contents presentation state.
-#[derive(Clone, Debug, Default)]
-pub struct Toc {
-    pub collapsed: BTreeSet<String>,
-    pub resize_start: Option<f32>,
-    pub strip_open: bool,
-}
 
 /// One editor tab's view state.
 pub struct Pane {
@@ -504,49 +487,6 @@ impl Editors {
         self.step(Event::Close { path: path.to_owned() });
     }
 
-    /// Toggles the Markdown outline for every editor, as the shared React setting does.
-    pub fn toggle_toc(&mut self, _path: &str) {
-        self.toc.open = !self.toc.open;
-    }
-
-    /// Sets the shared outline depth (`onMaxHeadingLevelChange`), H1 to H6.
-    pub fn set_toc_depth(&mut self, level: u8) {
-        self.toc.depth = level.clamp(1, 6);
-    }
-
-    /// Opens or closes `path`'s outline depth menu.
-    pub fn toggle_toc_menu(&mut self, path: &str) {
-        self.toc_menu = match self.toc_menu.as_deref() {
-            Some(open) if open == path => None,
-            _ => Some(path.to_owned()),
-        };
-    }
-
-    pub fn close_toc_menu(&mut self) {
-        self.toc_menu = None;
-    }
-
-    /// "Collapse all" and "Expand all": `path`'s outline collapses exactly `keys`.
-    pub fn set_toc_collapsed(&mut self, path: &str, keys: impl IntoIterator<Item = String>) {
-        if let Some(pane) = self.panes.get_mut(path) {
-            pane.toc.collapsed = keys.into_iter().collect();
-        }
-    }
-
-    pub fn toggle_toc_collapsed(&mut self, path: &str, key: &str) {
-        if let Some(pane) = self.panes.get_mut(path)
-            && !pane.toc.collapsed.remove(key)
-        {
-            pane.toc.collapsed.insert(key.to_owned());
-        }
-    }
-
-    pub fn toggle_toc_strip(&mut self, path: &str) {
-        if let Some(pane) = self.panes.get_mut(path) {
-            pane.toc.strip_open = !pane.toc.strip_open;
-        }
-    }
-
     /// The file moved on disk (an explorer rename, or its folder's): the buffer, its unsaved
     /// edits and the keyboard follow it to `to` (`renameOpenFile`).
     pub fn rename(&mut self, from: &str, to: &str) {
@@ -570,7 +510,10 @@ impl Editors {
     /// anything changed.
     pub fn apply(&mut self, path: &str, command: Command) -> bool {
         let has_folds = self.panes.get(path).is_some_and(|p| !p.closed.is_empty());
-        let text_edit = !matches!(command, Command::Move { .. } | Command::Select(_) | Command::SelectAll);
+        let text_edit = !matches!(
+            command,
+            Command::Move { .. } | Command::Select(_) | Command::SelectAll | Command::SelectLine | Command::MatchBracket(_)
+        );
         let now = self.now / 1000.0;
         let (changed, fold_touch) = {
             let Some(doc) = self.docs.docs.get_mut(path) else {

@@ -1,0 +1,166 @@
+//! Line commands of CodeMirror's `defaultKeymap` (`@codemirror/commands` 6.10): move the
+//! selected lines up or down (Alt-Up, Alt-Down), copy them (Shift-Alt-Up, Shift-Alt-Down),
+//! delete them (Shift-Mod-k), select them (Alt-l), and jump to the matching bracket
+//! (Shift-Mod-\\). The editor has one selection, so the "selected line blocks" CodeMirror
+//! merges across selections are one block here. Each edit is one undo step.
+
+use std::ops::Range;
+
+use crate::matching::{self, Lex};
+use crate::{Editor, Selection, history::Kind, line_len};
+
+/// One edit in char offsets of the text before it: `range` becomes the string.
+pub(crate) type Change = (Range<usize>, String);
+
+/// Where `pos` lands once `changes` (sorted, not overlapping, in original offsets) apply:
+/// CodeMirror's `ChangeDesc.mapPos`. `after` is its `assoc > 0`: a position at an insertion
+/// point goes after the inserted text, a position inside a replaced range goes to its end.
+pub(crate) fn map_pos(changes: &[Change], pos: usize, after: bool) -> usize {
+    let mut delta = 0isize;
+    for (range, text) in changes {
+        let n = text.chars().count() as isize;
+        if pos < range.start {
+            break;
+        }
+        if range.is_empty() {
+            if pos == range.start && !after {
+                break;
+            }
+            delta += n;
+            continue;
+        }
+        if pos > range.end {
+            delta += n - range.len() as isize;
+            continue;
+        }
+        let side_after = if pos == range.start {
+            false
+        } else if pos == range.end {
+            true
+        } else {
+            after
+        };
+        let start = range.start.saturating_add_signed(delta);
+        return if side_after { start + n as usize } else { start };
+    }
+    pos.saturating_add_signed(delta)
+}
+
+impl Editor {
+    /// The first and last line of the selected block (`selectedLineBlocks`): a selection that
+    /// ends at the start of a line does not take that line.
+    fn line_block(&self) -> (usize, usize) {
+        let range = self.sel.range();
+        let first = self.text.char_to_line(range.start);
+        let mut last = self.text.char_to_line(range.end);
+        if !range.is_empty() && range.end == self.text.line_to_char(last) && last > first {
+            last -= 1;
+        }
+        (first, last)
+    }
+
+    fn line_end(&self, line: usize) -> usize {
+        self.text.line_to_char(line) + line_len(&self.text, line)
+    }
+
+    /// Applies `changes` as one undo step and leaves the selection at `sel`.
+    pub(crate) fn commit(&mut self, changes: &[Change], sel: Selection, now: f64) {
+        let snapshot = (self.text.clone(), self.sel);
+        for (range, text) in changes.iter().rev() {
+            self.splice(range.clone(), text);
+        }
+        self.sel = self.clamp(sel);
+        self.history.record(snapshot, Kind::Other, self.sel.head, now);
+    }
+
+    /// Alt-Up and Alt-Down: the selected lines swap places with the line above or below, and
+    /// the selection goes with them. Nothing moves past the first or last line.
+    pub(crate) fn move_lines(&mut self, down: bool, now: f64) {
+        let (first, last) = self.line_block();
+        let (from, to) = (self.text.line_to_char(first), self.line_end(first.max(last)));
+        let block = self.text.slice(from..to).to_string();
+        let (range, text, shift): (Range<usize>, String, isize) = if down {
+            if last + 1 >= self.text.len_lines() {
+                return;
+            }
+            let next = self.text.line_to_char(last + 1)..self.line_end(last + 1);
+            let size = next.len() + 1;
+            let moved = self.text.slice(next.clone()).to_string();
+            (from..next.end, format!("{moved}\n{block}"), size as isize)
+        } else {
+            if first == 0 {
+                return;
+            }
+            let prev = self.text.line_to_char(first - 1)..self.line_end(first - 1);
+            let size = prev.len() + 1;
+            let moved = self.text.slice(prev.clone()).to_string();
+            (prev.start..to, format!("{block}\n{moved}"), -(size as isize))
+        };
+        let len = self.text.len_chars();
+        let at = |p: usize| p.saturating_add_signed(shift).min(len);
+        let sel = Selection { anchor: at(self.sel.anchor), head: at(self.sel.head) };
+        self.commit(&[(range, text)], sel, now);
+    }
+
+    /// Shift-Alt-Up and Shift-Alt-Down: a copy of the selected lines above or below them. Up
+    /// keeps the selection on the top copy, down on the bottom one.
+    pub(crate) fn copy_lines(&mut self, down: bool, now: f64) {
+        let (first, last) = self.line_block();
+        let (from, to) = (self.text.line_to_char(first), self.line_end(last));
+        let block = self.text.slice(from..to).to_string();
+        let size = block.chars().count() + 1;
+        let (change, sel) = if down {
+            let sel = Selection { anchor: self.sel.anchor + size, head: self.sel.head + size };
+            ((from..from, format!("{block}\n")), sel)
+        } else {
+            ((to..to, format!("\n{block}")), self.sel)
+        };
+        self.commit(&[change], sel, now);
+    }
+
+    /// Shift-Mod-k: the selected lines go, with the line break before them (after them on the
+    /// first line). The caret lands on the line below, at its column, as the next line moves up.
+    pub(crate) fn delete_lines(&mut self, now: f64) {
+        let (first, last) = self.line_block();
+        let (mut from, mut to) = (self.text.line_to_char(first), self.line_end(last));
+        if from > 0 {
+            from -= 1;
+        } else if to < self.text.len_chars() {
+            to += 1;
+        }
+        let head_line = self.text.char_to_line(self.sel.head);
+        let col = self.sel.head - self.text.line_to_char(head_line);
+        let below = if head_line + 1 < self.text.len_lines() {
+            self.text.line_to_char(head_line + 1) + col.min(line_len(&self.text, head_line + 1))
+        } else {
+            self.text.len_chars()
+        };
+        let change = [(from..to, String::new())];
+        let head = map_pos(&change, below, false);
+        self.commit(&change, Selection::caret(head), now);
+    }
+
+    /// Alt-l: select the whole selected lines, with the line break after the last.
+    pub(crate) fn select_lines(&mut self) {
+        let (first, last) = self.line_block();
+        let end = (self.line_end(last) + 1).min(self.text.len_chars());
+        self.sel = Selection { anchor: self.text.line_to_char(first), head: end };
+    }
+
+    /// Shift-Mod-\\ (`cursorMatchingBracket`): the caret goes to the bracket that matches the
+    /// one before or after it, to the same side of it. Nothing moves without a mate.
+    pub(crate) fn match_bracket(&mut self, lex: Lex) {
+        let head = self.sel.head;
+        // From the file's start, so a block comment above the caret still hides its brackets;
+        // the scan stays within 10,000 characters of the caret.
+        let window = self.text.slice(0..(head + 10_000).min(self.text.len_chars())).to_string();
+        let Some(hit) = matching::bracket_with(&window, head, lex) else {
+            return;
+        };
+        let Some(mate) = hit.mate else {
+            return;
+        };
+        let to = if hit.at.start == head { mate.end } else { mate.start };
+        self.sel = Selection::caret(to);
+    }
+}

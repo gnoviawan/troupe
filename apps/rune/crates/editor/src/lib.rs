@@ -4,8 +4,10 @@
 //! [`ropey::Rope`], the selection, and the undo history. Every user action is a [`Command`] run
 //! through [`Editor::apply`], so a test replays recorded input the way the view sends it. The
 //! moves and edits follow CodeMirror's default keymap as `use-codemirror.ts` configures it:
-//! one caret (no `allowMultipleSelections`), Tab and Shift+Tab indent lines by two spaces
-//! (`indentWithTab`), Enter keeps the line's indent, and Home goes to the indent first.
+//! one caret (no `allowMultipleSelections`), Tab and Shift+Tab (Mod-] and Mod-[) indent lines
+//! by two spaces (`indentWithTab`), Enter keeps the line's indent, and Home goes to the indent
+//! first. [`comment`] and the line commands (move, copy, delete and select line, matching
+//! bracket) are the rest of `defaultKeymap`'s editing bindings.
 //!
 //! [`find`] holds find and replace and go to line, [`wrap`] the soft wrap of a line, and
 //! [`highlight`] the syntax tags. The crate has no UI and no I/O and compiles for wasm.
@@ -13,11 +15,14 @@
 
 #![forbid(unsafe_code)]
 
+pub mod comment;
 pub mod find;
 pub mod fold;
 pub mod highlight;
 pub mod matching;
 mod history;
+mod indent;
+mod lines;
 mod motion;
 mod recut;
 pub mod wrap;
@@ -25,11 +30,17 @@ pub mod wrap;
 #[cfg(test)]
 mod buffer_tests;
 #[cfg(test)]
+mod comment_tests;
+#[cfg(test)]
 mod find_tests;
 #[cfg(test)]
 mod fold_tests;
 #[cfg(test)]
 mod highlight_tests;
+#[cfg(test)]
+mod indent_tests;
+#[cfg(test)]
+mod lines_tests;
 #[cfg(test)]
 mod matching_tests;
 #[cfg(test)]
@@ -91,6 +102,26 @@ pub enum Command {
     Select(Selection),
     Undo,
     Redo,
+    /// Mod-/: line comments in the language (a [`highlight::language_for_path`] name), else
+    /// block comments around the selected lines. Nothing in a language without comments.
+    ToggleComment(Option<&'static str>),
+    /// Shift-Alt-a: block comment tokens around the selection.
+    ToggleBlockComment(Option<&'static str>),
+    /// Alt-Up, Alt-Down: the selected lines swap with the line above or below.
+    MoveLines { down: bool },
+    /// Shift-Alt-Up, Shift-Alt-Down: a copy of the selected lines above or below.
+    CopyLines { down: bool },
+    /// Shift-Mod-k: delete the selected lines.
+    DeleteLines,
+    /// Alt-l: select the whole selected lines.
+    SelectLine,
+    /// Mod-Alt-\\: auto-indent the selected lines by their brackets, in a language with brace
+    /// blocks (JS, TS, JSON, CSS, Rust); nothing in the others.
+    IndentSelection(Option<&'static str>),
+    /// Mod-Enter: a new indented line below the caret's line.
+    InsertBlankLine,
+    /// Shift-Mod-\\: the caret to the bracket matching the one beside it.
+    MatchBracket(matching::Lex),
 }
 
 /// One open file's text, selection and history.
@@ -192,6 +223,15 @@ impl Editor {
             Command::Move { motion, extend } => self.move_caret(motion, extend),
             Command::SelectAll => self.sel = Selection { anchor: 0, head: self.text.len_chars() },
             Command::Select(sel) => self.sel = self.clamp(sel),
+            Command::ToggleComment(lang) => self.toggle_comment(lang, now),
+            Command::ToggleBlockComment(lang) => self.toggle_block_comment(lang, now),
+            Command::MoveLines { down } => self.move_lines(down, now),
+            Command::CopyLines { down } => self.copy_lines(down, now),
+            Command::DeleteLines => self.delete_lines(now),
+            Command::SelectLine => self.select_lines(),
+            Command::IndentSelection(lang) => self.indent_selection(lang, now),
+            Command::InsertBlankLine => self.insert_blank_line(now),
+            Command::MatchBracket(lex) => self.match_bracket(lex),
             Command::Undo => {
                 if let Some((text, sel)) = self.history.undo(&self.text, self.sel) {
                     self.restore(text, sel);

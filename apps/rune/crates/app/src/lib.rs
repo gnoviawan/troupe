@@ -177,6 +177,9 @@ mod editor_host;
 #[cfg(test)]
 mod editor_host_tests;
 mod editor_images;
+mod editor_tab_limit;
+#[cfg(test)]
+mod editor_tab_limit_tests;
 #[cfg(test)]
 mod elicitation_tests;
 mod explorer_host;

@@ -31,7 +31,15 @@ impl Editors {
         let m = key.mods;
         let word = m.cmd || m.ctrl || m.alt;
         let page = self.panes.get(path).map_or(20, |p| p.page.max(1));
+        if let Some(command) = alt_command(path, key) {
+            self.apply(path, command);
+            return Outcome::Handled;
+        }
         if let Some(c) = command_char(key) {
+            if let Some(command) = chord_command(path, c, m) {
+                self.apply(path, command);
+                return Outcome::Handled;
+            }
             return self.chord(path, c, m);
         }
         let command = match &key.key {
@@ -39,6 +47,8 @@ impl Editors {
             // Settings shortcut instead of putting a comma in the buffer.
             Key::Text(_) if key.is_command_chord() => return Outcome::Ignored,
             Key::Text(t) if !(m.cmd || m.ctrl) => Command::Insert(t.clone()),
+            // Mod-Enter is `insertBlankLine`; Shift-Enter and Enter keep the line's indent.
+            Key::Enter if (m.cmd || m.ctrl) && !m.alt => Command::InsertBlankLine,
             Key::Enter => Command::Newline,
             Key::Backspace if word => Command::DeleteWordBackward,
             Key::Backspace => Command::Backspace,
@@ -158,6 +168,47 @@ impl Editors {
             }
             _ => false,
         }
+    }
+}
+
+/// The Alt bindings of `defaultKeymap`: Alt-Up and Alt-Down move the lines, with Shift copy
+/// them, Alt-l selects the line, Shift-Alt-a toggles a block comment. Option types text on
+/// macOS, so only the arrows work there (Ctrl-l selects the line, see [`chord_command`]).
+fn alt_command(path: &str, key: &KeyEvent) -> Option<Command> {
+    let m = key.mods;
+    if !m.alt || m.cmd || m.ctrl {
+        return None;
+    }
+    match &key.key {
+        Key::Up | Key::Down => {
+            let down = key.key == Key::Down;
+            Some(if m.shift { Command::CopyLines { down } } else { Command::MoveLines { down } })
+        }
+        Key::Text(t) if !cfg!(target_os = "macos") && !m.logo => match (t.as_str(), m.shift) {
+            ("l", false) => Some(Command::SelectLine),
+            ("a" | "A", true) => Some(Command::ToggleBlockComment(troupe_editor::highlight::language_for_path(path))),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The Mod bindings of `defaultKeymap` the buffer runs itself: Mod-/ toggles the line comment,
+/// Mod-[ and Mod-] indent less and more, Shift-Mod-k deletes the line, Mod-Alt-\\ auto-indents the selection, Shift-Mod-\ jumps to the
+/// matching bracket, and Ctrl-l selects the line on macOS. `Mod` is the chord's `cmd`.
+fn chord_command(path: &str, c: char, m: rune::Mods) -> Option<Command> {
+    match (c, m.shift, m.alt) {
+        ('/', false, false) => Some(Command::ToggleComment(troupe_editor::highlight::language_for_path(path))),
+        ('[', false, false) => Some(Command::Outdent),
+        (']', false, false) => Some(Command::Indent),
+        ('k', true, false) => Some(Command::DeleteLines),
+        ('\\', false, true) => Some(Command::IndentSelection(troupe_editor::highlight::language_for_path(path))),
+        ('\\' | '|', true, false) => {
+            let lang = troupe_editor::highlight::bracket_language(path);
+            Some(Command::MatchBracket(troupe_editor::matching::Lex::for_language(lang)))
+        }
+        ('l', false, false) if cfg!(target_os = "macos") && m.ctrl && !m.cmd => Some(Command::SelectLine),
+        _ => None,
     }
 }
 

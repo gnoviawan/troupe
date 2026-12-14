@@ -406,13 +406,15 @@ fn a_markdown_file_has_an_outline_panel_whose_rows_jump_and_whose_toggle_hides_i
 #[test]
 fn the_outline_footer_top_is_a_focusable_button_that_returns_to_the_first_line() {
     let path = "/p/top.md";
-    let mut rt = open(path, "# Guide\n\n## Install\n\nText\n");
+    // The footer shows once the document scrolls (`progress?.canScroll`), so the text is long.
+    let text = format!("# Guide\n\n## Install\n\n{}", "Text\n\n".repeat(400));
+    let mut rt = open(path, &text);
     tap(&mut rt, &format!("toc-row-{path}-2:Install:0"));
     assert_eq!(rt.state.docs.docs[path].editor.line_col(), (3, 1));
     let top = rt
         .elements()
         .iter()
-        .find(|e| e.key.as_deref() == Some(&format!("toc-top-{path}")))
+        .find(|e| !e.exiting && e.key.as_deref() == Some(&format!("toc-top-{path}")))
         .cloned()
         .expect("outline footer Top button");
     assert_eq!(top.role, "button");

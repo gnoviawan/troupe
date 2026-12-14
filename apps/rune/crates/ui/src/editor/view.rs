@@ -146,7 +146,7 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     } else if preview {
         super::markdown::preview(s, get, lens, t, path, host)
     } else {
-        code_viewport(get, lens, t, path, lines, gutter, fold_gen)
+        code_viewport(get, lens, t, path, lines, gutter, fold_gen, &pane.toc.progress)
     };
     let mut surface = col()
         .key(surface_key(path))
@@ -224,7 +224,8 @@ fn html_pane<S: 'static>(s: &S, t: &'static Tokens, path: &str, host: &PreviewHo
 }
 
 /// The code view's scroll viewport: the text in 32-line virtual rows beside the gutter.
-fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str, lines: usize, gutter: f32, fold_gen: u64) -> El {
+#[allow(clippy::too_many_arguments)]
+fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str, lines: usize, gutter: f32, fold_gen: u64, progress: &super::outline_progress::Progress) -> El {
     let chunks = lines.div_ceil(CHUNK);
     let rows_path = path.to_owned();
     let text_rows = col()
@@ -246,6 +247,7 @@ fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, pat
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
+        .on_scroll_offset(progress.hook(t.colors.muted_foreground))
         .child(text_rows)
 }
 

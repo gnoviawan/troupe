@@ -8,6 +8,7 @@ use rune::{Color, Cursor, Drag, El, Phase, ScrollSpec, col, el, icon, row, text}
 use theme::Tokens;
 
 use super::Editors;
+use super::outline_progress::{BAR_H, BAR_W};
 use super::view::Lens;
 use crate::type_::sans;
 
@@ -18,6 +19,14 @@ pub(super) const NARROW_PANE: f32 = 720.0;
 
 pub(super) fn all_headings(doc: &model::editor::Doc) -> Vec<Heading> {
     outline::headings(doc.editor.rope())
+}
+
+impl Editors {
+    /// `isLoading={!isReady}`: the source view's outline waits for the editor's first layout.
+    /// The document view (React's BlockNote outline) never loads.
+    pub(super) fn outline_loading(&self, path: &str) -> bool {
+        self.panes.get(path).is_some_and(|pane| !pane.preview && pane.columns == 0)
+    }
 }
 
 fn rows(doc: &model::editor::Doc, editors: &Editors, path: &str) -> (Vec<Row>, usize) {
@@ -241,6 +250,23 @@ fn heading_row<S: 'static>(
     e
 }
 
+/// `OutlineSkeleton`: six dim bars at fixed widths and indents, so the list does not jump when
+/// the headings parse. React pulses them; Rune draws them still.
+fn skeleton(t: &Tokens, path: &str) -> El {
+    const ROWS: [(f32, f32); 6] = [(0.0, 96.0), (12.0, 72.0), (24.0, 56.0), (24.0, 56.0), (12.0, 84.0), (24.0, 60.0)];
+    let mut list = col()
+        .key(format!("toc-loading-{path}"))
+        .role("status")
+        .label("Loading outline")
+        .w_full()
+        .px(8.0)
+        .pb(8.0);
+    for (indent, width) in ROWS {
+        list = list.child(row().w_full().h(28.0).items_center().pl(22.0 + indent).child(el().w(width).h(6.0).radius(3.0).fill(t.colors.muted)));
+    }
+    list
+}
+
 fn empty(t: &Tokens, hidden: usize, depth: u8) -> El {
     let c = &t.colors;
     if hidden == 0 {
@@ -376,7 +402,11 @@ pub(super) fn panel<S: 'static>(
             )
         })
         .collect();
-    let body = if list_rows.is_empty() {
+    let has_rows = !list_rows.is_empty();
+    let loading = editors.outline_loading(path);
+    let body = if loading {
+        col().key(format!("toc-skeleton-{path}")).w_full().grow(1.0).min_h(0.0).child(skeleton(t, path))
+    } else if list_rows.is_empty() {
         col()
             .key(format!("toc-empty-{path}"))
             .w_full()
@@ -407,12 +437,11 @@ pub(super) fn panel<S: 'static>(
                     .children(list_rows),
             )
     };
-    // The React footer follows the scroller. Rune's editor does not expose viewport scroll
-    // progress to this panel yet, so the caret position is the closest available progress.
-    let total = doc.editor.len_lines().max(1) as f32;
-    let percent = ((doc.editor.line_col().0 as f32 / total) * 100.0)
-        .round()
-        .clamp(0.0, 100.0) as u32;
+    // `TableOfContents` shows the footer once the outline has loaded, has headings, and the
+    // document scrolls; its percent follows the viewport's scroll (`use-scroll-progress.ts`).
+    let progress = &editors.panes[path].toc.progress;
+    progress.paint(c.muted_foreground);
+    let show_footer = !loading && has_rows && progress.shows();
     let footer = row()
         .key(format!("toc-footer-{path}"))
         .h(36.0)
@@ -427,15 +456,16 @@ pub(super) fn panel<S: 'static>(
                 .items_center()
                 .gap(8.0)
                 .child(
-                    el().w(56.0).h(3.0).radius(2.0).fill(c.border).child(
-                        el().w(56.0 * percent as f32 / 100.0)
-                            .h_full()
-                            .radius(2.0)
-                            .fill(c.muted_foreground),
-                    ),
+                    el().key(format!("toc-bar-{path}"))
+                        .w(BAR_W)
+                        .h(BAR_H)
+                        .radius(2.0)
+                        .fill(c.border)
+                        .live_shape(&progress.bar),
                 )
                 .child(
-                    text(format!("{percent}% read"))
+                    text(progress.label.get().to_string())
+                        .live_text(&progress.label)
                         .font(sans(12.0, 400.0, 16.0))
                         .color(c.muted_foreground),
                 ),
@@ -478,7 +508,7 @@ pub(super) fn panel<S: 'static>(
                 .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
                 .child(header)
                 .child(body)
-                .child(footer),
+                .children(show_footer.then_some(footer)),
         )
 }
 
