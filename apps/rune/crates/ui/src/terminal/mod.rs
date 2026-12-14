@@ -15,6 +15,8 @@ pub mod keys;
 mod rows;
 
 #[cfg(test)]
+mod keys_tests;
+#[cfg(test)]
 mod rows_tests;
 
 use std::cell::RefCell;

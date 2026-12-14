@@ -752,3 +752,101 @@ fn a_detected_shell_from_the_new_tab_menu_refused_at_the_cap_toasts_the_limit_me
     let toasts: Vec<(String, Option<String>)> = s.toasts.visible().iter().map(|t| (t.title.clone(), t.description.clone())).collect();
     assert_eq!(toasts, [(limit.to_owned(), None)]);
 }
+
+/// Alpha shown, with live terminal `pty-1` in its active pane.
+fn live_pty() -> crate::State {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(8, serde_json::Value::Null));
+    s.apply(crate::tests::read_reply(9, serde_json::Value::Null));
+    spawned(&mut s, 41, "pty-1");
+    s
+}
+
+/// Types `data` into live `pty-1` and returns the write call it sent.
+fn typed_write(s: &mut crate::State, data: &str) -> u64 {
+    s.terminal_write("pty-1", data);
+    s.session.terms
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            client::terminal::Command::Call { call, kind: troupe_protocol::terminal::WebTerminalRequestType::Write, .. } => Some(*call),
+            _ => None,
+        })
+        .expect("a write was sent")
+}
+
+fn write_failed(s: &mut crate::State, call: u64, code: &str, message: &str) {
+    let error = client::terminal::TermError { code: code.into(), message: message.into() };
+    s.terminal_output(client::terminal::Output::Reply { call, result: Err(error) });
+}
+
+fn toast_titles(s: &crate::State) -> Vec<String> {
+    s.toasts.visible().iter().map(|t| t.title.clone()).collect()
+}
+
+#[test]
+fn a_failed_write_toasts_once_per_error_code_until_a_write_lands() {
+    let mut s = live_pty();
+    let first = typed_write(&mut s, "a");
+    write_failed(&mut s, first, "WRITE_FAILED", "Terminal is not connected");
+    assert_eq!(toast_titles(&s), ["Terminal is not connected"], "the host's message is the toast, as `toast.error(message)`");
+
+    // A held key: the same code again does not stack another toast.
+    let held = typed_write(&mut s, "a");
+    write_failed(&mut s, held, "WRITE_FAILED", "Terminal is not connected");
+    assert_eq!(toast_titles(&s).len(), 1, "one toast per outage episode");
+
+    // A different code is a new episode.
+    let other = typed_write(&mut s, "a");
+    write_failed(&mut s, other, "SESSION_NOT_FOUND", "Session expired");
+    assert_eq!(toast_titles(&s), ["Terminal is not connected", "Session expired"]);
+
+    // A delivered write ends the episode: the next failure toasts again.
+    let ok = typed_write(&mut s, "a");
+    s.terminal_output(client::terminal::Output::Reply { call: ok, result: Ok(serde_json::Value::Null) });
+    let again = typed_write(&mut s, "a");
+    write_failed(&mut s, again, "SESSION_NOT_FOUND", "Session expired");
+    assert_eq!(toast_titles(&s).len(), 3, "a new episode toasts again");
+}
+
+#[test]
+fn the_channel_coming_back_starts_a_new_write_failure_episode() {
+    let mut s = live_pty();
+    let first = typed_write(&mut s, "a");
+    write_failed(&mut s, first, "WRITE_FAILED", "Terminal is not connected");
+    s.terminal_output(client::terminal::Output::Status(client::link::Status::Live));
+    let second = typed_write(&mut s, "a");
+    write_failed(&mut s, second, "WRITE_FAILED", "Terminal is not connected");
+    assert_eq!(toast_titles(&s).len(), 2, "recovery reset the dedupe");
+}
+
+#[test]
+fn other_failed_requests_do_not_toast() {
+    let mut s = live_pty();
+    write_failed(&mut s, 999, "RESIZE_FAILED", "nope");
+    assert!(toast_titles(&s).is_empty(), "only writes report to the user");
+}
+
+#[test]
+fn each_terminal_keeps_its_own_write_failure_episode() {
+    // React keeps `lastWriteFailureToastRef` per `ConnectedTerminal`, so one terminal's open
+    // episode never hides another terminal's first failure with the same code.
+    let mut s = live_pty();
+    s.session.terms.writes.insert(900, "pty-1".into());
+    write_failed(&mut s, 900, "WRITE_FAILED", "Terminal A is not connected");
+    s.session.terms.writes.insert(901, "pty-2".into());
+    write_failed(&mut s, 901, "WRITE_FAILED", "Terminal B is not connected");
+    assert_eq!(
+        toast_titles(&s),
+        ["Terminal A is not connected", "Terminal B is not connected"],
+        "the second terminal's first failure toasts"
+    );
+
+    // A delivered write to B ends only B's episode: A's next identical failure stays quiet.
+    s.session.terms.writes.insert(902, "pty-2".into());
+    s.terminal_output(client::terminal::Output::Reply { call: 902, result: Ok(serde_json::Value::Null) });
+    s.session.terms.writes.insert(903, "pty-1".into());
+    write_failed(&mut s, 903, "WRITE_FAILED", "Terminal A is not connected");
+    assert_eq!(toast_titles(&s).len(), 2, "A's episode is still open");
+}

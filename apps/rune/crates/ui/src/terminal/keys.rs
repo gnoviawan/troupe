@@ -63,6 +63,11 @@ pub fn encode(e: &KeyEvent, application_cursor: bool) -> Option<Vec<u8>> {
         // ⌘ chords on macOS are the app's (copy, paste); off macOS `cmd` comes with `ctrl`.
         Key::Text(_) if m.cmd && !m.alt => return None,
         Key::Text(t) => esc(t.as_bytes().to_vec()),
+        // Pure Shift+Enter is LF, the byte Ctrl+J sends, so a multiline TUI tells it from a submit
+        // (`ConnectedTerminal.tsx:812-830`). With Ctrl/Cmd/Alt/Super held it is Enter as xterm sends
+        // it, so ⌘/Ctrl+⇧+Enter stay the app's. React also skips it while an IME composes; Rune's
+        // `KeyEvent` carries no composition state, so that guard has nothing to test.
+        Key::Enter if m.shift && !m.ctrl && !m.cmd && !m.alt && !m.logo => vec![b'\n'],
         Key::Enter => esc(vec![b'\r']),
         Key::Backspace if m.ctrl => esc(vec![0x08]),
         Key::Backspace => esc(vec![0x7f]),
@@ -87,3 +92,4 @@ pub fn encode(e: &KeyEvent, application_cursor: bool) -> Option<Vec<u8>> {
         _ => return None,
     })
 }
+
