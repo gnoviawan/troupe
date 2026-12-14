@@ -4,6 +4,7 @@
 //! is a swap, not a reload.
 
 use super::*;
+use crate::settings_troupe_connect::TroupeConnectUi;
 
 #[derive(Default)]
 pub(crate) struct Fleet {
@@ -15,14 +16,15 @@ pub(crate) struct Fleet {
 
 impl State {
     /// Trades the fields that belong to the window rather than to a computer:
-    /// the saved computers, the offline chat cache, device keys and the updater.
-    /// One fresh copy travels with whichever `State` runs, so a parked computer
-    /// never writes back a stale one. `troupe_connect` is not traded: besides the
-    /// account it holds this computer's Remote access status, forms and writes.
-    /// Only its account follows the window, in `focus`.
+    /// the saved computers, the offline chat cache, the Troupe Connect account,
+    /// device keys and the updater. One fresh copy travels with whichever
+    /// `State` runs, so a parked computer never writes back a stale one, and a
+    /// sign-in started on one computer finishes on whichever is shown.
     pub(crate) fn trade_window(&mut self, other: &mut State) {
         std::mem::swap(&mut self.remote_hosts, &mut other.remote_hosts);
         std::mem::swap(&mut self.offline_chats, &mut other.offline_chats);
+        std::mem::swap(&mut self.troupe_connect, &mut other.troupe_connect);
+        keep_host_connect(&mut self.troupe_connect, &mut other.troupe_connect);
         std::mem::swap(&mut self.device_security, &mut other.device_security);
         std::mem::swap(&mut self.updater, &mut other.updater);
         std::mem::swap(&mut self.whats_new, &mut other.whats_new);
@@ -34,29 +36,16 @@ impl State {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn focus(&mut self, mut incoming: State) {
         self.trade_window(&mut incoming);
-        incoming.carry_connect_account(self);
         incoming.fleet = std::mem::take(&mut self.fleet);
         let outgoing = std::mem::replace(self, incoming);
+        // The account may have changed while this computer was parked.
+        self.troupe_connect_sync_relay_auth();
         let id = outgoing.host_switcher.active_host_id.clone();
         // A new link to the host already shown replaces it rather than parking a
         // second link to the same computer.
         if !id.is_empty() && id != self.host_switcher.active_host_id {
             self.fleet.parked.insert(id, Box::new(outgoing));
         }
-    }
-
-    /// Takes the Troupe Connect account (sign-in, plan, server) from the state
-    /// shown until now: one account serves the window, while each computer keeps
-    /// its own Remote access status and forms.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn carry_connect_account(&mut self, from: &State) {
-        let (to, from) = (&mut self.troupe_connect.model, &from.troupe_connect.model);
-        to.initialized = from.initialized;
-        to.connect_url = from.connect_url.clone();
-        to.meta = from.meta.clone();
-        to.session = from.session.clone();
-        to.entitlement = from.entitlement.clone();
-        to.sign_in_generation = from.sign_in_generation;
     }
 
     /// Shows the parked computer `host_id`, if there is one.
@@ -87,6 +76,7 @@ impl State {
         let mut next: Option<f64> = None;
         for state in parked.values_mut() {
             self.trade_window(state);
+            state.troupe_connect_sync_relay_auth();
             let (moved, due) = state.background_tick(now);
             self.trade_window(state);
             changed |= moved;
@@ -119,4 +109,23 @@ impl State {
             .reduce(f64::min);
         (changed, next)
     }
+}
+
+/// Swaps back the parts of `troupe_connect` that describe one computer rather
+/// than the account, after `trade_window` swapped the whole value: its Remote
+/// access status and link, its repositories, the forms that link it, and its
+/// remote-writes setting with the reads in flight. A parked computer's reply to
+/// its own `/connect/status` then lands on its own status.
+fn keep_host_connect(a: &mut TroupeConnectUi, b: &mut TroupeConnectUi) {
+    std::mem::swap(&mut a.model.host_status, &mut b.model.host_status);
+    std::mem::swap(&mut a.model.linking_host, &mut b.model.linking_host);
+    std::mem::swap(&mut a.local_host_repos, &mut b.local_host_repos);
+    std::mem::swap(&mut a.workspace_edit, &mut b.workspace_edit);
+    std::mem::swap(&mut a.name_edit, &mut b.name_edit);
+    std::mem::swap(&mut a.token_edit, &mut b.token_edit);
+    std::mem::swap(&mut a.notice_host_writes, &mut b.notice_host_writes);
+    std::mem::swap(&mut a.full_control_saving, &mut b.full_control_saving);
+    std::mem::swap(&mut a.full_control_error, &mut b.full_control_error);
+    std::mem::swap(&mut a.host_writes_reads, &mut b.host_writes_reads);
+    std::mem::swap(&mut a.stale_host_writes_reads, &mut b.stale_host_writes_reads);
 }

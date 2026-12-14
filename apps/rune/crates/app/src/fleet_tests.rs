@@ -140,19 +140,26 @@ fn switching_to_a_parked_host_shows_it_without_a_new_link() {
 fn the_connect_account_follows_the_window_and_remote_access_status_stays_with_its_host() {
     let mut s = shown(LOCAL_HOST_ID);
     s.troupe_connect.model.connect_url = "https://connect.example".into();
-    s.troupe_connect.model.sign_in_generation = 3;
-    s.troupe_connect.model.error = Some("local status".into());
+    s.troupe_connect.oauth_continue_url = Some("https://connect.example/continue".into());
+    s.troupe_connect.notice_host_writes = Some(true);
+    s.troupe_connect.model.linking_host = true;
     let mut b = fresh("host-b");
-    b.troupe_connect.model.error = Some("host-b status".into());
+    b.troupe_connect.notice_host_writes = Some(false);
 
     s.focus(b);
 
+    // The account, with a sign-in still in flight, follows the window.
     assert_eq!(s.troupe_connect.model.connect_url, "https://connect.example");
-    assert_eq!(s.troupe_connect.model.sign_in_generation, 3);
-    assert_eq!(s.troupe_connect.model.error.as_deref(), Some("host-b status"));
+    assert_eq!(s.troupe_connect.oauth_continue_url.as_deref(), Some("https://connect.example/continue"));
+    // Each computer keeps its own Remote access state.
+    assert_eq!(s.troupe_connect.notice_host_writes, Some(false));
+    assert!(!s.troupe_connect.model.linking_host);
     s.tick_parked(1.0);
-    assert_eq!(s.troupe_connect.model.error.as_deref(), Some("host-b status"));
-    assert_eq!(s.fleet.parked[LOCAL_HOST_ID].troupe_connect.model.error.as_deref(), Some("local status"));
+    assert_eq!(s.troupe_connect.notice_host_writes, Some(false));
+    let local = &s.fleet.parked[LOCAL_HOST_ID].troupe_connect;
+    assert_eq!(local.notice_host_writes, Some(true));
+    assert!(local.model.linking_host);
+    assert_eq!(local.oauth_continue_url, None, "the parked computer holds no account copy");
 }
 
 #[test]
@@ -182,4 +189,42 @@ fn removing_the_shown_host_drops_it_instead_of_parking_it() {
 
     assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID);
     assert!(s.fleet.parked.is_empty(), "{:?}", s.fleet.parked.keys().collect::<Vec<_>>());
+}
+
+#[test]
+fn a_sign_out_while_another_host_is_shown_leaves_no_account_cache_to_come_back() {
+    let mut s = shown(LOCAL_HOST_ID);
+    let host: model::connect::FleetHostRecord = serde_json::from_value(serde_json::json!({
+        "hostId": "host-b", "displayName": "Studio Mac", "publicSpki": "k"
+    }))
+    .unwrap();
+    s.troupe_connect.model.fleet_hosts = vec![host];
+    s.focus(fresh("host-b"));
+    assert_eq!(s.troupe_connect.model.fleet_hosts.len(), 1, "the account's fleet follows the window");
+
+    // A sign-out on host-b clears the account's caches.
+    s.troupe_connect.model.session = None;
+    s.troupe_connect.model.fleet_hosts.clear();
+    assert!(s.focus_parked(LOCAL_HOST_ID));
+
+    assert!(s.troupe_connect.model.fleet_hosts.is_empty());
+    assert!(s.fleet.parked["host-b"].troupe_connect.model.fleet_hosts.is_empty());
+}
+
+#[test]
+fn a_parked_relay_host_drops_its_connect_header_after_a_sign_out_elsewhere() {
+    let mut s = shown("host-remote-3");
+    crate::settings_troupe_connect_tests::on_relay_of(&mut s, false);
+    s.connect(crate::host::Host::quiet());
+    assert!(s.session.host.as_ref().unwrap().relay_auth().is_some());
+    s.focus(fresh(LOCAL_HOST_ID));
+
+    // A sign-out while This computer is shown.
+    s.troupe_connect.model.session = None;
+    s.tick_parked(1.0);
+    let parked = &s.fleet.parked["host-remote-3"];
+    assert_eq!(parked.session.host.as_ref().unwrap().relay_auth(), None, "a parked tick refreshes it");
+
+    assert!(s.focus_parked("host-remote-3"));
+    assert_eq!(s.session.host.as_ref().unwrap().relay_auth(), None);
 }
