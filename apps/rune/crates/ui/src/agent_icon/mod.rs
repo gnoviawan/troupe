@@ -521,6 +521,9 @@ pub struct AgentIcons {
     pending: RefCell<Vec<Image>>,
     /// Moves when the overlay changes or a pending glyph finishes decoding.
     revision: std::cell::Cell<u64>,
+    /// Glyphs drawn now are followed ([`AgentIcons::following`]): only the view that keeps
+    /// its glyphs asks, so another view's decodes never move the revision.
+    following: std::cell::Cell<bool>,
 }
 
 /// How many undecoded glyphs [`AgentIcons::revision`] follows before it moves on its own.
@@ -537,6 +540,7 @@ impl Default for AgentIcons {
             prepared: RefCell::new(HashMap::new()),
             pending: RefCell::new(Vec::new()),
             revision: std::cell::Cell::new(0),
+            following: std::cell::Cell::new(false),
         }
     }
 }
@@ -564,6 +568,15 @@ impl AgentIcons {
             self.revision.set(self.revision.get() + 1);
         }
         self.revision.get()
+    }
+
+    /// Runs `build` following the undecoded glyphs it draws, for a view that keeps them
+    /// across commits and builds again when [`AgentIcons::revision`] moves.
+    pub fn following<R>(&self, build: impl FnOnce() -> R) -> R {
+        let outer = self.following.replace(true);
+        let out = build();
+        self.following.set(outer);
+        out
     }
 
     fn track_pending(&self, image: &Image) {
@@ -658,7 +671,7 @@ impl AgentIcons {
                         .a11y_hidden()
                         .pixels_fit(image.pixels(), SurfaceFit::Fit);
                 }
-                if !ready {
+                if !ready && self.following.get() {
                     self.track_pending(&image);
                 }
                 return el()

@@ -24,6 +24,8 @@ const INDEX_FIELDS: [&str; 7] = ["continuedFrom", "agents", "agentConfigId", "ag
 pub struct Stamps {
     projects: RefCell<(model::projects::State, u64)>,
     index: Cell<(u64, u64, u64)>,
+    /// The parts the last commit's stamp had, to name the ones that moved.
+    last: Cell<Option<[u64; PARTS]>>,
 }
 
 /// Revisions are unique across `Stamps`, so a reset rail never reuses one for other data.
@@ -73,12 +75,25 @@ const PARTS: usize = 18;
 /// The lists' inputs: the window and theme they draw in, the rail's own state, and every
 /// model value a project row, chat row or status mark reads.
 pub(crate) fn inputs(s: &State, t: &'static Tokens, collapsed: bool, still: bool) -> u64 {
-    inputs_at(s, t, collapsed, still, crate::ids::now_ms())
+    let parts = parts(s, t, collapsed, still, crate::ids::now_ms());
+    let values = parts.map(|(_, value)| value);
+    if let Some(last) = s.rail.stamps.last.replace(Some(values))
+        && last != values
+    {
+        let moved: Vec<&str> = parts.iter().zip(last).filter(|((_, now), was)| now != was).map(|((name, _), _)| *name).collect();
+        log::debug!("[rail] lists stamp moved: {}", moved.join(", "));
+    }
+    fold(&parts)
 }
 
+fn fold(parts: &[(&'static str, u64); PARTS]) -> u64 {
+    part(|h| parts.iter().for_each(|(_, value)| value.hash(h)))
+}
+
+#[cfg(test)]
 /// [`inputs`] with the age labels read at `now` (epoch milliseconds).
 pub(crate) fn inputs_at(s: &State, t: &'static Tokens, collapsed: bool, still: bool, now: f64) -> u64 {
-    part(|h| parts(s, t, collapsed, still, now).iter().for_each(|(_, value)| value.hash(h)))
+    fold(&parts(s, t, collapsed, still, now))
 }
 
 /// The stamp by part, named so a test can say which one moved between two commits.

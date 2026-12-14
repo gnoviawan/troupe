@@ -103,7 +103,8 @@ pub fn body(
     // A commit that changes nothing the lists read (typing, a streamed reply, a toast) reuses
     // them whole; `rail_stamp::inputs` names everything they read.
     let inputs = crate::rail_stamp::inputs(s, t, collapsed, still);
-    let build = move || lists(s, t, collapsed, still, add);
+    // The lists follow their undecoded agent glyphs, so a decode builds them again.
+    let build = move || s.agent_icons.following(|| lists(s, t, collapsed, still, add));
     #[cfg(test)]
     let cached = if PLAIN_MEMO.with(std::cell::Cell::get) { rune::memo(LISTS, inputs, build) } else { rune::region_with(LISTS, inputs, build) };
     #[cfg(not(test))]
