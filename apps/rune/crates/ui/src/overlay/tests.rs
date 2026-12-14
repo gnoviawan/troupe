@@ -222,6 +222,25 @@ fn toasts_show_four_and_leave_after_their_time() {
 }
 
 #[test]
+fn a_loading_toast_is_updated_in_place_and_keeps_its_place_and_clock() {
+    let mut toasts = Toasts::default();
+    let first = toasts.push(0.0, ToastKind::Loading, "Downloading update 0.7.1...", Some("0% complete"));
+    toasts.stick(first);
+    let other = toasts.push(0.0, ToastKind::Success, "Saved", None);
+    toasts.update(first, "Downloading update 0.7.1...", Some("42% complete"));
+    let shown = toasts.visible();
+    assert_eq!(shown.iter().map(|t| t.id).collect::<Vec<_>>(), [first, other], "it keeps its place");
+    assert_eq!(shown[0].description.as_deref(), Some("42% complete"));
+    assert_eq!(shown[0].kind, ToastKind::Loading);
+    assert!(shown[0].sticky && shown[0].until.is_none(), "it has no timer");
+    // An unknown id changes nothing.
+    toasts.update(99, "x", None);
+    assert_eq!(toasts.visible().len(), 2);
+    assert!(toasts.expire(toast::DURATION + 0.1), "the other toast leaves on its clock");
+    assert!(toasts.contains(first), "a loading toast stays until it is dismissed");
+}
+
+#[test]
 fn a_sheet_drag_closes_past_the_threshold_or_on_a_flick_and_settles_otherwise() {
     use rune::Phase::{Down, Move, Up};
     let h = 600.0;

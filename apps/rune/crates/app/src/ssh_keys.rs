@@ -62,6 +62,14 @@ pub struct KeyHelp {
     pub picker_open: bool,
 }
 
+impl KeyHelp {
+    /// A fresh editor's key help that keeps counting from `before`, so an inspection still out
+    /// from an earlier opening never matches one this opening sends.
+    pub(crate) fn reopened(before: &KeyHelp) -> KeyHelp {
+        KeyHelp { seq: before.seq, ..KeyHelp::default() }
+    }
+}
+
 /// `keyProblem`: copy for a key file that cannot be used, or `None` when it is fine.
 pub fn key_problem(info: &KeyInfo) -> Option<&'static str> {
     match info.status {

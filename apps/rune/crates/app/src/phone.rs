@@ -832,7 +832,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .then(|| crate::device_trust_changes_view::this_device_changes_banner(s, t))
                 .flatten(),
         )
-        .children(toasts_in_drawer(s).then(|| crate::view::toaster_el(s, t)))
+        .children(toasts_in_drawer(s).then(|| crate::view::toaster_el(s, t, false)))
         .modal_surface(true, |s: &mut State| s.close(DRAWER))
 }
 

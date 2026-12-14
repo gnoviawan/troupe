@@ -98,7 +98,7 @@ pub fn init(log_dir: &Path) -> Startup {
         log::set_max_level(level);
     }
     let crash = crash_file(log_dir);
-    let first_panic = std::sync::atomic::AtomicBool::new(true);
+    let _ = CRASH_PATH.set(crash.clone());
     // A panic is only the app closing unexpectedly when it runs on the thread that runs the
     // app. A worker thread's panic (a socket reader, an agent's stderr pump) is contained by
     // that thread while the app keeps going, so it must record nothing and must not use up the
@@ -113,7 +113,7 @@ pub fn init(log_dir: &Path) -> Startup {
         let thread = std::thread::current().id();
         if thread != app_thread {
             log::error!("[panic] on a worker thread; the app keeps running and no crash is recorded");
-        } else if is_first_app_panic(thread, app_thread, &first_panic) {
+        } else if is_first_app_panic(thread, app_thread, &FIRST_PANIC) {
             // The first panic is the root cause: a later panic during the shutdown it causes
             // must not replace it.
             write_crash(&crash, &info.to_string(), &std::backtrace::Backtrace::force_capture().to_string());
@@ -123,6 +123,22 @@ pub fn init(log_dir: &Path) -> Startup {
         previous(info);
     }));
     Startup { file: path, rotated }
+}
+
+/// The first panic on the app's thread this run has not happened yet.
+static FIRST_PANIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Where the panic hook writes the crash report, for [`recovered_panic`].
+static CRASH_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The crash screen caught a panic on the app's thread and the window keeps running, so the
+/// crash report its hook just wrote ("Troupe closed unexpectedly" at the next start) is wrong:
+/// set it aside, and let a later panic that does end the app be the first again.
+pub fn recovered_panic() {
+    FIRST_PANIC.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some(path) = CRASH_PATH.get() {
+        clear_crash(path);
+    }
+    log::info!("[panic] recovered by the crash screen; the window keeps running and no crash report is kept");
 }
 
 /// Whether a panic on `thread` is the app's crash: it must run on the thread that runs the app

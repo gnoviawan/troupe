@@ -145,6 +145,8 @@ pub struct Updater {
     pub from_menu: bool,
     /// The version the last check found, for Try again after a failed download or install.
     pub found: Option<String>,
+    /// What the update toasts show for which version (`updater_toast`).
+    pub toasts: crate::updater_toast::ToastTrack,
 }
 
 /// The card's status dot (`StatusTone | 'primary'`).
@@ -278,14 +280,13 @@ pub fn percent(received: u64, total: u64) -> u8 {
 }
 
 /// What Help > Check for Updates says when its check ends on `channel`: the toast's title and
-/// detail. `managed` as in [`card`].
-pub fn menu_answer(phase: &Phase, channel: Channel, managed: bool) -> Option<(&'static str, String)> {
+/// detail.
+pub fn menu_answer(phase: &Phase, channel: Channel) -> Option<(&'static str, String)> {
     match phase {
         Phase::UpToDate => Some(("Troupe is up to date", format!("You have the newest {} build.", channel.row().label))),
-        Phase::Available { version } if managed => {
-            Some(("Update available", format!("Version {version} is available. {AUR_UPDATE_HINT} {AUR_UPDATE_COMMAND}")))
-        }
-        Phase::Available { version } => Some(("Update available", format!("Version {version} is available. Download it in Settings, About."))),
+        // A found update is answered by the update toast and its Download button
+        // (`updater_toast`), not by a line that points to Settings.
+        Phase::Available { .. } => None,
         Phase::Failed { step, .. } => Some((error_status(*step), error_copy(*step).to_owned())),
         _ => None,
     }

@@ -42,6 +42,11 @@ pub struct UpdaterHooks {
     pub install: fn(&mut State, &mut Tx),
     /// Drops a download from the channel the user just left, so it cannot be installed.
     pub abandon: fn(),
+    /// When "Remind me tomorrow" was last pressed on the update toast, epoch ms (it persists
+    /// in the install, like React's `update-reminder-timestamp`).
+    pub reminder: fn() -> Option<f64>,
+    /// Records that "Remind me tomorrow" was pressed at this epoch ms.
+    pub set_reminder: fn(f64),
     /// Set in Classic mode.
     pub shell: Option<ShellHooks>,
 }
@@ -219,9 +224,22 @@ impl State {
         if let Phase::Available { version } | Phase::Ready { version } = &phase {
             self.updater.found = Some(version.clone());
         }
+        // A found update is answered by the update toast (`updater_toast`); a check the user
+        // started from the menu is answered whatever a reminder says.
+        if check_ended && self.updater.from_menu && matches!(phase, Phase::Available { .. }) {
+            self.updater.toasts.asked = true;
+        }
+        if let Phase::Failed { step, message } = &phase {
+            self.updater_failed_toast(*step, message);
+        }
+        // The download the toast started has ended (ready, idle or failed): a later download
+        // the Settings card starts reports in the card only.
+        if !matches!(phase, Phase::Downloading { .. }) {
+            self.updater.toasts.download_from_toast = false;
+        }
         if check_ended
-            && (self.updater.from_menu || matches!(phase, Phase::Available { .. }))
-            && let Some((title, detail)) = updater::menu_answer(&phase, self.update_channel(), self.updates_managed())
+            && self.updater.from_menu
+            && let Some((title, detail)) = updater::menu_answer(&phase, self.update_channel())
         {
             let kind = match phase {
                 Phase::Failed { .. } => ToastKind::Error,

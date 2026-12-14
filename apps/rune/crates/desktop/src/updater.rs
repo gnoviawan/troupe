@@ -35,6 +35,8 @@ use crate::switch_back::{Classic, Pending};
 #[path = "updater_shell.rs"]
 mod shell;
 pub use shell::*;
+#[path = "updater_reminder.rs"]
+pub mod reminder;
 
 /// The updater key (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`); a test keeps the
 /// two equal.
@@ -184,7 +186,17 @@ pub fn install(data_dir: &Path, classic: Option<Classic>) {
         }
     };
     let _ = MODE.set(mode);
-    troupe_app::set_updater(UpdaterHooks { version: current_version, check, download, install: install_now, abandon, shell });
+    reminder::follow(data_dir);
+    troupe_app::set_updater(UpdaterHooks {
+        version: current_version,
+        check,
+        download,
+        install: install_now,
+        abandon,
+        reminder: reminder::read,
+        set_reminder: reminder::write,
+        shell,
+    });
 }
 
 /// How long to wait before the next automatic check. `jitter_ms` is any value; the wait is

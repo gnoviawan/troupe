@@ -85,11 +85,17 @@ fn a_check_answer_stamps_the_time_and_a_menu_check_toasts() {
     s.updater.phase = Phase::Checking;
     s.updater_report(Phase::UpToDate);
     assert_eq!(s.toasts.visible().len(), before + 1);
-    // A found update is always announced, and remembered for Try again.
+    // A found update is remembered for Try again, and the update toast (with Download) announces
+    // it, not a line that points to Settings (`updater_toast`).
     s.updater.phase = Phase::Checking;
     s.updater_report(Phase::Available { version: "9.9.9".into() });
-    assert_eq!(s.toasts.visible().len(), before + 2);
+    assert_eq!(s.toasts.visible().len(), before + 1, "the report itself raises no toast");
     assert_eq!(s.updater.found.as_deref(), Some("9.9.9"));
+    s.updater.toasts.reminder_loaded = true;
+    s.updater_toast_step(crate::ids::now_ms());
+    let toast = s.toasts.visible().last().unwrap();
+    // No channel is saved here, which reads as Nightly.
+    assert_eq!((toast.title.as_str(), toast.action.as_deref()), ("Nightly update available", Some("Download")));
 }
 
 #[test]

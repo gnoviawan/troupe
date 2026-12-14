@@ -1,15 +1,17 @@
 //! Toasts (`components/ui/sonner.tsx`): a bottom-right stack, 20 px from the window edges, at
 //! most four on screen, newest at the bottom, each 356 px wide on `bg-card` with a close
 //! button, dismissed after four seconds. The phone shell keeps the stack expanded, as here;
-//! the desktop's collapsed hover pile is not drawn yet. Like sonner, a toast's clock stops
-//! while the pointer rests on the stack and while the page or window is hidden.
+//! the desktop collapses a stack of toasts into sonner's pile (the newest toast whole, the
+//! older ones peeking out above it) and spreads it while the pointer rests on it
+//! ([`Toasts::build_stacked`]). Like sonner, a toast's clock stops while the pointer rests on
+//! the stack and while the page or window is hidden.
 
-use rune::{El, col, icon, row, text};
+use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 
 use crate::paint::shadows;
 use crate::type_::sans;
-use crate::{Button, ButtonSize, ButtonVariant};
+use crate::{Button, ButtonSize, ButtonVariant, Spinner};
 
 /// How long a toast stays, in seconds (`duration={4000}`).
 pub const DURATION: f64 = 4.0;
@@ -24,6 +26,8 @@ pub enum ToastKind {
     Error,
     Warning,
     Info,
+    /// `toast.loading`: a spinner in the icon slot, for work that is still running.
+    Loading,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,6 +49,32 @@ pub struct Toast {
     pub sticky: bool,
     /// Seconds it stays once shown (`duration`), [`DURATION`] unless set.
     pub duration: f64,
+}
+
+/// Older toasts that peek out above a collapsed pile (`visibleToasts` 4: the newest and three).
+pub const PEEKS: usize = 3;
+/// How far each older toast of a collapsed pile sits above the one in front of it (sonner's
+/// `--gap`), and the part of it that shows once its scale is counted.
+const GAP: f32 = 14.0;
+const PEEK_SHOWN: f32 = 10.0;
+const WIDTH: f32 = 356.0;
+
+/// The `k`th older toast of a collapsed pile: a card behind the newest, scaled down 5 % for each
+/// place and lifted so a sliver of it shows above. It carries none of the toast, as sonner hides
+/// its content while collapsed.
+fn peek(t: &Tokens, k: usize) -> El {
+    let c = &t.colors;
+    let scale = 1.0 - 0.05 * k as f32;
+    let width = WIDTH * scale;
+    let shown = PEEK_SHOWN * k as f32;
+    el().key(format!("toast-peek-{k}"))
+        .a11y_hidden()
+        .absolute((WIDTH - width) / 2.0, -shown)
+        .size(width, shown + GAP)
+        .radius(8.0)
+        .fill(c.card)
+        .border(1.0, c.border)
+        .paint_order(-(k as i16))
 }
 
 /// Why a toast's clock is stopped, as sonner's timer pauses: the pointer rests on the stack
@@ -149,6 +179,15 @@ impl Toasts {
         }
     }
 
+    /// Replaces toast `id`'s words in place (sonner's `toast(…, { id })` on a live id): it keeps
+    /// its place in the stack and its clock.
+    pub fn update(&mut self, id: u64, title: impl Into<String>, description: Option<&str>) {
+        if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {
+            t.title = title.into();
+            t.description = description.map(str::to_owned);
+        }
+    }
+
     /// Gives toast `id` an action button.
     pub fn action(&mut self, id: u64, label: impl Into<String>) {
         if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {
@@ -222,10 +261,31 @@ impl Toasts {
     }
 
     /// [`Toasts::build_with_action`], with `cancel` giving each cancel button's handler
-    /// (`cancel.onClick`).
+    /// (`cancel.onClick`). The stack stays spread, as on the phone shell (`expand`).
     pub fn build_with_actions<S: 'static>(
         &self,
         t: &Tokens,
+        close: impl Fn(u64) -> Box<dyn Fn(&mut S)>,
+        action: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
+        cancel: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
+    ) -> El {
+        self.build_stacked(t, false, close, action, cancel)
+    }
+
+    /// Whether the pointer rests on the stack: sonner's `expanded`.
+    pub fn expanded(&self) -> bool {
+        self.holds & Hold::Pointer as u8 != 0
+    }
+
+    /// [`Toasts::build_with_actions`]. With `collapse` (the desktop's sonner default, where the
+    /// phone shell sets `expand`), a stack of two or more shows only its newest toast, and up to
+    /// three older ones peek out above it, each narrower by 5 % and 14 px higher, until the
+    /// pointer rests on the stack and it spreads. The older toasts' buttons wait for that, as in
+    /// sonner.
+    pub fn build_stacked<S: 'static>(
+        &self,
+        t: &Tokens,
+        collapse: bool,
         close: impl Fn(u64) -> Box<dyn Fn(&mut S)>,
         action: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
         cancel: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
@@ -241,9 +301,18 @@ impl Toasts {
             .w(356.0)
             .gap(14.0)
             .on_hover_change_any(|_, tx| tx.request_poll());
-        for toast in self.visible() {
+        let visible = self.visible();
+        let piled = collapse && !self.expanded() && visible.len() > 1;
+        let shown = if piled { &visible[visible.len() - 1..] } else { visible };
+        if piled {
+            let behind = (visible.len() - 1).min(PEEKS);
+            for k in (1..=behind).rev() {
+                region = region.child(peek(t, k));
+            }
+        }
+        for toast in shown {
             let glyph = match toast.kind {
-                ToastKind::Message => None,
+                ToastKind::Message | ToastKind::Loading => None,
                 ToastKind::Success => Some(("CircleCheck", c.foreground)),
                 ToastKind::Error => Some(("XCircle", c.foreground)),
                 ToastKind::Warning => Some(("AlertTriangle", c.foreground)),
@@ -266,6 +335,8 @@ impl Toasts {
                 .border(1.0, c.border);
             if let Some((name, ink)) = glyph {
                 card = card.child(icon(theme::icons::named(name).expect("bundled icon"), 16.0).color(ink).a11y_hidden());
+            } else if toast.kind == ToastKind::Loading {
+                card = card.child(Spinner::new().size(16.0).decorative().build(c.muted_foreground, false));
             }
             card = card.child(body);
             if let Some(label) = &toast.cancel {

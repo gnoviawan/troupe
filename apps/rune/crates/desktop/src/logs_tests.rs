@@ -198,3 +198,23 @@ fn the_application_log_tail_keeps_its_last_whole_lines() {
     assert_eq!(tail(&dir.join("missing.log"), 32), None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_panic_the_crash_screen_recovered_leaves_no_crash_report_and_frees_the_first_slot() {
+    use std::sync::atomic::Ordering;
+    let dir = std::env::temp_dir().join(format!("troupe-recovered-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = crash_file(&dir);
+    super::CRASH_PATH.set(path.clone()).ok();
+    // Only when this test set the path (another test in the process may have set its own).
+    if super::CRASH_PATH.get() == Some(&path) {
+        write_crash(&path, "panicked at view", "backtrace");
+        assert!(read_crash(&dir).is_some(), "the hook wrote it");
+        super::FIRST_PANIC.store(false, Ordering::SeqCst);
+        super::recovered_panic();
+        assert!(read_crash(&dir).is_none(), "no 'closed unexpectedly' prompt at the next start");
+        assert!(super::FIRST_PANIC.load(Ordering::SeqCst), "a later fatal panic is the first again");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

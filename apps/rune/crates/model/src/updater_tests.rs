@@ -121,18 +121,13 @@ fn a_package_managed_classic_app_gets_the_aur_command_and_no_download() {
 #[test]
 fn the_menu_check_answers_in_a_toast() {
     assert_eq!(
-        menu_answer(&Phase::UpToDate, Channel::Stable, false).unwrap(),
+        menu_answer(&Phase::UpToDate, Channel::Stable).unwrap(),
         ("Troupe is up to date", "You have the newest Stable build.".to_owned())
     );
-    assert_eq!(menu_answer(&Phase::UpToDate, Channel::Nightly, false).unwrap().1, "You have the newest Nightly build.");
-    assert_eq!(
-        menu_answer(&Phase::Available { version: "1.2.3".into() }, Channel::Nightly, false).unwrap().1,
-        "Version 1.2.3 is available. Download it in Settings, About."
-    );
-    assert_eq!(
-        menu_answer(&Phase::Available { version: "1.2.3".into() }, Channel::Stable, true).unwrap().1,
-        "Version 1.2.3 is available. Update through the AUR with: yay -S termul-manager"
-    );
-    assert!(menu_answer(&Phase::Checking, Channel::Nightly, false).is_none());
+    assert_eq!(menu_answer(&Phase::UpToDate, Channel::Nightly).unwrap().1, "You have the newest Nightly build.");
+    // A found update is answered by the update toast and its Download button.
+    assert!(menu_answer(&Phase::Available { version: "1.2.3".into() }, Channel::Nightly).is_none());
+    assert!(menu_answer(&Phase::Available { version: "1.2.3".into() }, Channel::Stable).is_none());
+    assert!(menu_answer(&Phase::Checking, Channel::Nightly).is_none());
     assert_eq!(WEB_UPDATES, "Updates come with your Troupe server");
 }

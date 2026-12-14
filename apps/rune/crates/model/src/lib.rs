@@ -59,6 +59,7 @@ pub mod ssh;
 pub mod terminal;
 pub mod whats_new;
 pub mod updater;
+pub mod updater_toast;
 pub mod workspace;
 pub mod working_copies;
 pub mod worktrees;

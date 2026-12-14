@@ -498,8 +498,13 @@ mod link_open;
 mod tool_strip;
 mod strip_qr;
 mod remote_access_popover;
+#[cfg(test)]
+mod toast_pile_tests;
 mod remote_access_popover_view;
+mod project_switch;
+mod project_switch_view;
 mod shell_ticks;
+mod crash_screen;
 #[cfg(test)]
 mod connection_tests;
 #[cfg(test)]
@@ -516,6 +521,7 @@ mod theme_picker;
 #[cfg(test)]
 mod turn_motion_tests;
 mod updater;
+mod updater_toast;
 mod updater_view;
 mod view;
 mod viewer_host;
@@ -546,6 +552,7 @@ pub use model::notify as notifications;
 pub use notify::{Notifier, set_notifier};
 pub use push::{DeepLink, ValidatedPush, build_deep_link, parse_deep_link, parse_push_payload};
 pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
+pub use crash_screen::set_recovered_hook as set_panic_recovered_hook;
 pub use updater::{ShellHooks, UpdaterHooks, set_updater, updater_available};
 pub use view::view;
 
@@ -616,6 +623,8 @@ pub struct State {
     pub(crate) strip_qr: strip_qr::StripQr,
     /// The desktop strip's Remote access popover.
     pub(crate) remote_popover: remote_access_popover::RemoteAccessPopover,
+    /// The "Switching project…" pill's clock.
+    pub(crate) project_switch: project_switch::SwitchUi,
     pub layout: shell_layout::State,
     pub overlays: Overlays,
     pub route: Route,
@@ -789,6 +798,7 @@ impl Default for State {
             strip_menu: None,
             strip_qr: strip_qr::StripQr::default(),
             remote_popover: remote_access_popover::RemoteAccessPopover::default(),
+            project_switch: project_switch::SwitchUi::default(),
             layout: shell_layout::State::default(),
             overlays: Overlays::default(),
             route: launch.route,
@@ -1324,6 +1334,10 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
 pub fn app_with(spec: AppSpec<State>) -> rune::App<State> {
     // Chromium's text on Linux: the autohinted outline on whole-pixel pens.
     rune::App::new(spec)
+        // A panic while building a frame or running a handler shows the crash screen, not a
+        // closed window (React's `ErrorBoundary`).
+        .recover_panics_with(crash_screen::view)
+        .on_panic(crash_screen::caught)
         .font_smoothing(FontSmoothing::HintedGpu)
         .on_ime(editor_host::on_ime)
         .on_focus(notify::on_focus)

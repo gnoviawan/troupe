@@ -512,3 +512,29 @@ fn the_wizard_has_no_writes_switch_and_the_card_draws_in_its_place() {
     assert!(rt.state.first_run.wizard.open_remote_setup);
     assert_eq!(rt.state.first_run.sent.last().unwrap().0, Ask::Apply);
 }
+
+#[test]
+fn the_update_install_confirm_draws_over_onboarding() {
+    let mut s = connected();
+    for call in 1..=5 {
+        s.apply(crate::tests::read_reply(call, serde_json::Value::Null));
+    }
+    s.apply(client::ws::Output::WatchState {
+        watch: troupe_protocol::ws::WsWatchName::Projects,
+        scope: String::new(),
+        state: json!({ "projects": [], "defaultProjectId": null }),
+    });
+    s.first_run_tick(0.0);
+    assert!(s.onboarding_shown());
+    s.updater.phase = model::updater::Phase::Ready { version: "0.7.1".into() };
+    let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.update_if(|s, _| {
+        s.updater_install_ask();
+        true
+    });
+    rt.frame(0.016);
+    // The update toast draws over onboarding, so its Install's confirm does too.
+    crate::tests::tap(&mut rt, "confirm");
+    assert!(rt.state.updater.toasts.install_confirmed);
+}

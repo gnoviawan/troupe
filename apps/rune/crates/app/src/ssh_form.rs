@@ -18,7 +18,8 @@ impl State {
     pub(crate) fn ssh_edit_host(&mut self, profile_id: Option<&str>) {
         let profile = profile_id.and_then(|id| self.ssh.model.profile(id).cloned());
         let form = &mut self.ssh.form;
-        *form = crate::ssh::HostForm::default();
+        let keys = crate::ssh_keys::KeyHelp::reopened(&form.keys);
+        *form = crate::ssh::HostForm { keys, ..crate::ssh::HostForm::default() };
         match &profile {
             Some(p) => {
                 form.id = Some(p.id.clone());

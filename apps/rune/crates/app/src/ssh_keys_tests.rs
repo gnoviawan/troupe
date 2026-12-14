@@ -163,6 +163,23 @@ fn an_answer_for_an_earlier_path_is_dropped() {
 }
 
 #[test]
+fn an_answer_from_an_earlier_editor_opening_is_dropped() {
+    let mut s = desktop();
+    s.ssh_edit_host(None);
+    s.ssh.form.key_path = TextEdit::new("/a");
+    s.ssh_keys_tick(10.0);
+    s.ssh_keys_tick(10.0 + INSPECT_DELAY);
+    let (old_call, _) = sent(&s, WsRequestType::SshInspectKey).pop().unwrap();
+    // Reopen the editor for another host before /a's answer lands.
+    s.ssh_edit_host(None);
+    s.ssh.form.key_path = TextEdit::new("/b");
+    s.ssh_keys_tick(11.0);
+    s.ssh_keys_tick(11.0 + INSPECT_DELAY);
+    reply(&mut s, old_call, json!({ "path": "/a", "status": "ok", "encrypted": true, "keyType": "ssh-ed25519" }));
+    assert_eq!(s.ssh.form.keys.info, None, "/a's answer does not describe /b");
+}
+
+#[test]
 fn the_old_line_stays_until_the_new_answer_and_clears_with_the_path() {
     let mut s = desktop();
     s.ssh_edit_host(None);

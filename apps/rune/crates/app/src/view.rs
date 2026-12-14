@@ -165,7 +165,9 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         // `ComuConsentCardHost` mounts outside the router, so a consent stays answerable here.
         // No chat draws on this screen: every pending card goes to the corner.
         crate::consent_host::corner(s, t, phone, window, true, layer);
-        toaster(s, t, layer);
+        // The update toast draws here too, so its Install has its confirm here as well.
+        crate::updater_toast::confirm(s, t, layer);
+        toaster(s, t, phone, layer);
         return root.child(banded(screen, caption));
     }
     if let Route::ThreadWindow(id) = &s.route {
@@ -182,11 +184,13 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         crate::link_open::menu(s, t, layer);
         // The thread's composer and other fields have the text field menu too.
         ui::overlay::text_menu::build::<State>(t, layer);
-        toaster(s, t, layer);
+        toaster(s, t, phone, layer);
         return root.child(banded(screen, caption));
     }
     if let Some(screen) = crate::offline_host_view::offline_screen(s, t, phone, layer) {
         crate::settings_view::build(s, t, phone, window, caption.titlebar, layer);
+        // Settings opens here, and About's Install asks first.
+        crate::updater_toast::confirm(s, t, layer);
         return root.child(banded(screen, caption));
     }
     if let Route::NotFound(path) = &s.route {
@@ -232,6 +236,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::settings_view::build(s, t, phone, window, caption.titlebar, layer);
     // "Set up remote access" draws over Settings, where its status card opens it.
     crate::remote_access_setup_view::dialog(s, t, phone, layer);
+    // Settings About's Install asks first, so the confirm draws over Settings.
+    crate::updater_toast::confirm(s, t, layer);
     // Above Project settings: a folder change saved there can come back busy.
     crate::project_busy::layer(s, t, layer);
     crate::saved_chat_view::layer(s, t, layer);
@@ -258,29 +264,32 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     // The open phone drawer is a modal in the frame, and a modal leaves what is outside it
     // inert: the toasts draw inside it while it is on top (`phone::drawer`).
     if !(phone && crate::phone::toasts_in_drawer(s)) {
-        toaster(s, t, layer);
+        toaster(s, t, phone, layer);
     }
     root
 }
 
 /// The toasts, above every overlay. Like React's `<Toaster />`, which `App.tsx` mounts outside
 /// the setup gate and the router, they draw over the first-run screens too.
-fn toaster(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+fn toaster(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     // THIS device's "View only for now" line sits under the toasts.
     if let Some(banner) = crate::device_trust_changes_view::this_device_changes_banner(s, t) {
         layer.push(banner);
     }
-    layer.push(toaster_el(s, t));
+    // The desktop collapses a stack into sonner's hover pile; the phone shell keeps it spread
+    // (`expand={isMobileWebShell}`).
+    layer.push(toaster_el(s, t, !phone));
 }
 
 /// The toasts' region, pinned to the bottom-right of what holds it.
-pub(crate) fn toaster_el(s: &State, t: &'static Tokens) -> El {
+pub(crate) fn toaster_el(s: &State, t: &'static Tokens, collapse: bool) -> El {
     row()
             .key("toaster-layer")
             .paint_order(1)
             .pin(None, None, Some(16.0), Some(16.0))
-            .child(s.toasts.build_with_actions(
+            .child(s.toasts.build_stacked(
                 t,
+                collapse,
                 |id| {
                     Box::new(move |s: &mut State| {
                         s.forget_fs_reload(id);
@@ -298,12 +307,14 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens) -> El {
                         s.popout_toast_action(id);
                         s.run_copy_prompt_toast(id);
                         s.run_device_enrolled_revoke(id);
+                        s.updater_toast_action(id);
                     }) as Box<dyn Fn(&mut State)>)
                 },
                 |id| {
                     Some(Box::new(move |s: &mut State| {
                         s.fs_watch_cancel(id);
                         s.dismiss_device_enrolled(id);
+                        s.updater_toast_cancel(id);
                     }) as Box<dyn Fn(&mut State)>)
                 },
             ))
@@ -589,7 +600,8 @@ fn main_area(
                 .w_full()
                 .min_h(0.0)
                 .center()
-                .child(main_body(s, t)),
+                .child(main_body(s, t))
+                .children(crate::project_switch_view::indicator(s, t)),
         )
 }
 
@@ -848,7 +860,8 @@ fn workspace_main(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
             .grow(1.0)
             .w_full()
             .min_h(0.0)
-            .child(crate::composer_view::launcher_phone(s, t, &project.id, &project.name));
+            .child(crate::composer_view::launcher_phone(s, t, &project.id, &project.name))
+            .children(crate::project_switch_view::indicator(s, t));
     }
     col().key("workspace-main").grow(1.0).w_full().min_h(0.0).center().child(main_body(s, t))
 }
