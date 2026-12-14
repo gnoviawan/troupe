@@ -338,7 +338,7 @@ impl State {
             self.session.chat.acp.tool_calls.entry(chat_id.to_owned()).or_insert(payload.tool_calls);
         }
         if self.session.chats.get(chat_id).is_none() {
-            self.session.chats.list.push(Chat {
+            self.session.chats.list_mut().push(Chat {
                 session_id: chat_id.to_owned(),
                 project_id,
                 title: title_opt.unwrap_or_else(|| UNTITLED_HOST_TITLE.to_owned()),

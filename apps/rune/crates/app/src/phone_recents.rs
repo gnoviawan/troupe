@@ -338,7 +338,7 @@ impl State {
 
     /// Sets the listed chat's `titleSource` (`local_alias` marks the user's own title).
     fn set_title_source(&mut self, session_id: &str, source: Option<String>) {
-        if let Some(chat) = self.session.chats.list.iter_mut().find(|c| c.session_id == session_id) {
+        if let Some(chat) = self.session.chats.list_mut().iter_mut().find(|c| c.session_id == session_id) {
             chat.title_source = source;
         }
     }
@@ -349,7 +349,7 @@ impl State {
         if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
             session.title = Some(title.to_owned());
         }
-        if let Some(chat) = self.session.chats.list.iter_mut().find(|c| c.session_id == session_id) {
+        if let Some(chat) = self.session.chats.list_mut().iter_mut().find(|c| c.session_id == session_id) {
             chat.title = title.to_owned();
         }
         for entry in &mut self.session.chat.acp.session_index {

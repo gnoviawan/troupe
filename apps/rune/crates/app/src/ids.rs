@@ -51,14 +51,23 @@ pub fn now_ms() -> f64 {
 
 /// A chat row's age, as `formatRailRelativeTime` prints it: `now`, `5m`, `3h`, `2d`, `4mo`, `1y`.
 pub fn age(now_ms: f64, then_ms: f64) -> String {
+    match age_parts(now_ms, then_ms) {
+        (_, "") => "now".to_owned(),
+        (n, unit) => format!("{n}{unit}"),
+    }
+}
+
+/// The count and unit [`age`] prints (`""` for "now"): equal parts print the same label, so a
+/// view keyed by them rebuilds only when a label would change.
+pub fn age_parts(now_ms: f64, then_ms: f64) -> (u64, &'static str) {
     let minutes = ((now_ms - then_ms) / 60_000.0).max(0.0).floor() as u64;
     match minutes {
-        0 => "now".to_owned(),
-        m if m < 60 => format!("{m}m"),
-        m if m < 60 * 24 => format!("{}h", m / 60),
-        m if m < 60 * 24 * 30 => format!("{}d", m / (60 * 24)),
-        m if m < 60 * 24 * 360 => format!("{}mo", m / (60 * 24 * 30)),
-        m => format!("{}y", (m / (60 * 24 * 365)).max(1)),
+        0 => (0, ""),
+        m if m < 60 => (m, "m"),
+        m if m < 60 * 24 => (m / 60, "h"),
+        m if m < 60 * 24 * 30 => (m / (60 * 24), "d"),
+        m if m < 60 * 24 * 360 => (m / (60 * 24 * 30), "mo"),
+        m => ((m / (60 * 24 * 365)).max(1), "y"),
     }
 }
 

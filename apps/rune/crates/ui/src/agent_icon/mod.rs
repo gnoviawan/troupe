@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use rune::{Color, El, ImageCache, SurfaceFit, el, row, text};
+use rune::{Color, El, Image, ImageCache, SurfaceFit, el, row, text};
 use serde_json::Value;
 use theme::Tokens;
 
@@ -516,7 +516,15 @@ pub struct AgentIcons {
     catalog: AgentIconCatalog,
     valid: RefCell<HashMap<Box<str>, bool>>,
     prepared: RefCell<HashMap<Box<str>, Vec<PreparedEntry>>>,
+    /// Glyphs drawn before their decode finished: a view that keeps its drawn glyphs builds
+    /// again once [`AgentIcons::revision`] moves.
+    pending: RefCell<Vec<Image>>,
+    /// Moves when the overlay changes or a pending glyph finishes decoding.
+    revision: std::cell::Cell<u64>,
 }
+
+/// How many undecoded glyphs [`AgentIcons::revision`] follows before it moves on its own.
+const PENDING_CAP: usize = 64;
 
 impl Default for AgentIcons {
     fn default() -> Self {
@@ -527,6 +535,8 @@ impl Default for AgentIcons {
             overrides,
             valid: RefCell::new(HashMap::new()),
             prepared: RefCell::new(HashMap::new()),
+            pending: RefCell::new(Vec::new()),
+            revision: std::cell::Cell::new(0),
         }
     }
 }
@@ -541,6 +551,32 @@ impl AgentIcons {
     pub fn apply_overlay(&mut self, reply: &Value) {
         self.overrides = overlay_overrides(reply);
         self.catalog = AgentIconCatalog::new(&self.overrides);
+        self.revision.set(self.revision.get() + 1);
+    }
+
+    /// What the glyphs [`AgentIcons::view`] draws depend on beyond its arguments: moves when
+    /// the overlay changes or a glyph drawn before its decode finished has decoded since.
+    pub fn revision(&self) -> u64 {
+        let mut pending = self.pending.borrow_mut();
+        let before = pending.len();
+        pending.retain(|image| !image.is_ready());
+        if pending.len() != before {
+            self.revision.set(self.revision.get() + 1);
+        }
+        self.revision.get()
+    }
+
+    fn track_pending(&self, image: &Image) {
+        let mut pending = self.pending.borrow_mut();
+        if pending.iter().any(|seen| seen.id() == image.id()) {
+            return;
+        }
+        if pending.len() >= PENDING_CAP {
+            // Past the cap nothing is followed: move now so no kept glyph outlives its decode.
+            pending.clear();
+            self.revision.set(self.revision.get() + 1);
+        }
+        pending.push(image.clone());
     }
 
     pub fn catalog(&self) -> &AgentIconCatalog {
@@ -613,12 +649,17 @@ impl AgentIcons {
         if let Some((raw, cache)) = resolved.svg.as_ref().zip(self.cache.as_ref()) {
             if let Some(prepared) = self.prepared_bytes(raw, resolved.brand_color.as_ref(), fallback_colour, dark, scale) {
                 let image = cache.svg(prepared, size, scale);
-                if image.is_ready() && image.error().is_none() {
+                // One read: a decode finishing between two would leave a fallback nobody follows.
+                let ready = image.is_ready();
+                if ready && image.error().is_none() {
                     return el()
                         .size(size, size)
                         .shrink()
                         .a11y_hidden()
                         .pixels_fit(image.pixels(), SurfaceFit::Fit);
+                }
+                if !ready {
+                    self.track_pending(&image);
                 }
                 return el()
                     .size(size, size)
