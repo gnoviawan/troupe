@@ -553,8 +553,7 @@ jobs:
           ")
           bash "$rune_root/scripts/web-build.sh" hello --out target/web
           bash "$rune_root/scripts/web-build.sh" gallery --out target/web-gallery
-          bash "$rune_root/scripts/web-build.sh" troupe-web --out target/web-troupe --no-html
-          cp crates/web/index.html target/web-troupe/
+          bash ../../scripts/rune/web-bundle.sh target/web-troupe
 
       - name: Upload the Troupe web bundle
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0

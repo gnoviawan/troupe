@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Builds the troupe-web bundle (app.js, app_bg.wasm, index.html, Inter faces) into <out dir>
-# with the pinned Rune checkout's scripts/web-build.sh. Needs the wasm32 target and a
-# wasm-bindgen CLI at the version in apps/rune/Cargo.lock.
+# with the pinned Rune checkout's scripts/web-build.sh. web-size.mjs then writes Brotli copies
+# of app_bg.wasm and app.js beside them (for the server to send as they are), prints their
+# sizes and fails the build when app_bg.wasm is over its budget.
+# Every workflow that ships the bundle calls this script, so they all build it the same way.
+# Needs the wasm32 target and a wasm-bindgen CLI at the version in apps/rune/Cargo.lock.
 #   scripts/rune/web-bundle.sh <out dir>
 set -euo pipefail
 
@@ -16,5 +19,17 @@ rune_root=$(node -e "
   const path = require('node:path');
   console.log(path.dirname(path.dirname(path.dirname(p.manifest_path))));
 ")
-bash "$rune_root/scripts/web-build.sh" troupe-web --out "$out" --no-html
+# wasm SIMD: Rune's glyph coverage takes its 128-bit lane path and LLVM vectorizes the CPU
+# canvas's pixel loops. Browsers without it (Safari before 16.4, Chrome before 91) can't load
+# the module. web-build.sh appends its own flags to RUSTFLAGS.
+# Opt-level s (web-build.sh's default) with fat LTO, and the glyph and path raster crates
+# apps/rune/Cargo.toml keeps at 3. In the #2880 A/B, z made frames 20 to 45% slower and 3 grew the
+# Brotli download 18% for no gain beyond noise. web-build.sh keeps what the caller sets; its
+# --size preset would also run wasm-opt (see below).
+CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO:-fat} \
+RUSTFLAGS="-C target-feature=+simd128 ${RUSTFLAGS:-}" \
+  bash "$rune_root/scripts/web-build.sh" troupe-web --out "$out" --no-html
+# No wasm-opt pass: on this module -Oz cut the raw wasm by 11% but grew its Brotli copy by 4%,
+# and the Brotli copy is what a browser downloads.
 cp crates/web/index.html "$out/"
+node "$here/web-size.mjs" "$out"
