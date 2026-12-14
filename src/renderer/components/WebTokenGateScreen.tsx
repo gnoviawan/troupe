@@ -11,7 +11,10 @@
 
 import { type FormEvent, useRef, useState } from 'react'
 import { ContinueToGithub } from '@/components/settings/remote-access/parts'
-import { REMOTE_ACCESS_COPY } from '@/components/settings/remote-access/remote-access-copy'
+import {
+  fillCopy,
+  REMOTE_ACCESS_COPY
+} from '@/components/settings/remote-access/remote-access-copy'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
@@ -30,8 +33,21 @@ import {
 } from '@/lib/troupe-connect/web-oauth'
 import { satisfyWebAuthWithConnect, submitWebAuthToken, useWebAuthGate } from '@/lib/web-auth-gate'
 
+/**
+ * The name the direct-origin screen gives this computer: the page's host. A
+ * server opened through its own address (for example a cloudflared tunnel) is
+ * this page, so its name is the address the user typed.
+ */
+function thisComputerName(): string {
+  return typeof window === 'undefined' ? '' : window.location.host
+}
+
 export function WebTokenGateScreen(): React.JSX.Element {
   const gate = useWebAuthGate()
+  // The hosted app (app.usetroupe.dev) has no server of its own: its card
+  // signs in to reach the fleet. Any other page is the server itself, so the
+  // card names this computer and Connect sign-in opens it directly.
+  const hosted = isHostedWebClient()
   const [token, setToken] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [connectBusy, setConnectBusy] = useState(false)
@@ -146,12 +162,23 @@ export function WebTokenGateScreen(): React.JSX.Element {
     <div className="fixed inset-0 flex flex-col items-center overflow-y-auto overscroll-contain bg-background px-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
       <div className="my-auto flex w-full max-w-sm flex-col gap-5">
         <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
-          <div className="flex flex-col gap-1">
-            <span className="text-sm font-medium text-foreground">Sign in to Troupe Connect</span>
-            <span className="text-xs text-muted-foreground">
-              Open your linked computers and GitHub repositories without pasting a server token.
-            </span>
-          </div>
+          {hosted ? (
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-medium text-foreground">Sign in to Troupe Connect</span>
+              <span className="text-xs text-muted-foreground">
+                Open your linked computers and GitHub repositories without pasting a server token.
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1">
+              <h2 className="text-sm font-medium text-foreground">
+                {fillCopy('direct.title', { name: thisComputerName() })}
+              </h2>
+              <span className="text-xs text-muted-foreground">
+                {REMOTE_ACCESS_COPY['direct.body']}
+              </span>
+            </div>
+          )}
           <Button
             type="button"
             disabled={connectBusy || gate.submitting}
@@ -161,7 +188,13 @@ export function WebTokenGateScreen(): React.JSX.Element {
             className="w-full pointer-coarse:h-11"
           >
             {connectBusy ? <Spinner size={16} decorative className="mr-2" /> : null}
-            {connectBusy ? 'Signing in…' : 'Sign in with GitHub'}
+            {connectBusy
+              ? hosted
+                ? 'Signing in…'
+                : REMOTE_ACCESS_COPY['direct.signingIn']
+              : hosted
+                ? 'Sign in with GitHub'
+                : REMOTE_ACCESS_COPY['direct.signIn']}
           </Button>
           {polling ? (
             <div className="flex flex-wrap items-center justify-between gap-2" role="status">
@@ -176,14 +209,14 @@ export function WebTokenGateScreen(): React.JSX.Element {
               </span>
             </div>
           ) : null}
-          {isHostedWebClient() && error ? (
+          {hosted && error ? (
             <p role="alert" className="text-xs text-destructive">
               {error}
             </p>
           ) : null}
         </div>
 
-        {!isHostedWebClient() && (
+        {!hosted && (
           <>
             <div className="flex items-center gap-3" aria-hidden="true">
               <div className="h-[0.5px] flex-1 bg-border" />

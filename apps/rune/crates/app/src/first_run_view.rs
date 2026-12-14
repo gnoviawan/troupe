@@ -339,7 +339,10 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .autofocus()
         .on_edit_menu(|s: &mut State| &mut s.first_run.token)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.submit_token());
-    let connect_card = if s.troupe_connect.model.session.is_some() {
+    // A server opened directly gets a card for this computer, never the fleet lobby.
+    let connect_card = if s.first_run_is_direct() {
+        crate::first_run_direct::card(s, t, phone, f.submitting)
+    } else if s.troupe_connect.model.session.is_some() {
         crate::first_run_fleet::card(s, t, phone)
     } else {
         sign_in_card(s, t, f.submitting, phone)
@@ -388,32 +391,7 @@ fn sign_in_card(s: &State, t: &'static Tokens, submitting: bool, phone: bool) ->
     // A poll sign-in is out (React `WebTokenGateScreen`): "Signing in…", and a status line
     // with "Continue to GitHub" (the tab was blocked) and Cancel.
     let polling = s.troupe_connect.oauth_poll.is_some();
-    let status = polling.then(|| {
-        row()
-            .key("token-connect-signing-in")
-            .role("status")
-            .w_full()
-            .gap(8.0)
-            .items_center()
-            .flex_wrap()
-            .child(
-                text(model::remote_access::copy("account.signingIn"))
-                    .font(sans(12.0, 400.0, 16.0))
-                    .color(c.muted_foreground)
-                    .wrap()
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
-            .children(crate::settings_remote_access_view::continue_to_github(s, t, "token-connect-continue-to-github"))
-            .child(
-                Button::new(model::remote_access::copy("account.cancel"))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Xs)
-                    .build(t)
-                    .key("token-connect-cancel")
-                    .on_press(|s: &mut State| s.remote_access_cancel_sign_in()),
-            )
-    });
+    let status = polling.then(|| signing_in_status(s, t));
     col()
         .key("token-connect-card")
         .w_full()
@@ -448,6 +426,36 @@ fn sign_in_card(s: &State, t: &'static Tokens, submitting: bool, phone: bool) ->
                 .on_press(|s: &mut State| s.troupe_connect_sign_in_oauth()),
         )
         .children(status)
+}
+
+/// The poll sign-in's status line: "Finish signing in in your browser…", "Continue to GitHub"
+/// (the tab was blocked) and Cancel.
+pub(crate) fn signing_in_status(s: &State, t: &'static Tokens) -> El {
+    let c = &t.colors;
+    row()
+        .key("token-connect-signing-in")
+        .role("status")
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .flex_wrap()
+        .child(
+            text(model::remote_access::copy("account.signingIn"))
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .children(crate::settings_remote_access_view::continue_to_github(s, t, "token-connect-continue-to-github"))
+        .child(
+            Button::new(model::remote_access::copy("account.cancel"))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .build(t)
+                .key("token-connect-cancel")
+                .on_press(|s: &mut State| s.remote_access_cancel_sign_in()),
+        )
 }
 
 fn step_dots(t: &Tokens, index: usize) -> El {

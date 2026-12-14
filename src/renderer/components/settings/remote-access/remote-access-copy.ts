@@ -285,7 +285,16 @@ export const REMOTE_ACCESS_COPY = {
 
   // Spec section 6: the host picker
   'picker.title': 'Computers',
-  'picker.thisWindow': 'This window'
+  'picker.thisWindow': 'This window',
+  'direct.title': 'Open {name}',
+  'direct.body':
+    'This page is your Troupe server. Sign in with Troupe Connect to open it, or use its access token below.',
+  'direct.signIn': 'Sign in with Troupe Connect',
+  'direct.signingIn': 'Signing in…',
+  'direct.open': 'Open {name}',
+  'direct.checking': 'Checking Troupe Connect…',
+  'direct.notLinked':
+    '@{login} has no link to this computer. Sign in with the account that linked it, or use its access token.'
 } as const
 
 export type RemoteAccessCopyKey = keyof typeof REMOTE_ACCESS_COPY

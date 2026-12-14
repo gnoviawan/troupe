@@ -229,6 +229,13 @@ pub const REMOTE_ACCESS_COPY: &[(&str, &str)] = &[
     ("firstRun.phone.notNow", "Not now"),
     ("picker.title", "Computers"),
     ("picker.thisWindow", "This window"),
+    ("direct.title", "Open {name}"),
+    ("direct.body", "This page is your Troupe server. Sign in with Troupe Connect to open it, or use its access token below."),
+    ("direct.signIn", "Sign in with Troupe Connect"),
+    ("direct.signingIn", "Signing in…"),
+    ("direct.open", "Open {name}"),
+    ("direct.checking", "Checking Troupe Connect…"),
+    ("direct.notLinked", "@{login} has no link to this computer. Sign in with the account that linked it, or use its access token."),
 ];
 
 /// The string for `key`. Panics on an unknown key: a typo is a bug, caught by any test that

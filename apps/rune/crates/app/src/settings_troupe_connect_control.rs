@@ -104,6 +104,8 @@ impl State {
                             if let Some(session) = &self.troupe_connect.model.session {
                                 save_persisted_session(session);
                             }
+                            // A server opened directly opens once the fleet lists it.
+                            self.first_run_direct_open();
                         }
                     }
                     Err(err) if err.status == 401 => {

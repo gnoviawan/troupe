@@ -301,17 +301,17 @@ impl State {
         self.troupe_connect_mint_host_grant(seq, host_id, record);
     }
 
-    pub(crate) fn troupe_connect_finish_host_switch(
-        &mut self,
-        host_id: &str,
-        device: client::DeviceAuth,
-    ) {
+    /// Where a switch to `host_id` connects: the URL, and the saved host whose routes the
+    /// route racer may try (`None`: no race, this one URL only).
+    pub(crate) fn troupe_connect_switch_target(&self, host_id: &str) -> Option<SwitchTarget> {
+        // A page served by host X talks to X over the page origin. Its saved routes (the relay,
+        // the managed tunnel) would ride a detour to the server this page already is.
+        if self.first_run_is_direct() && self.first_run.health_host_id.as_deref() == Some(host_id) {
+            let base_url = self.first_run.config.as_ref()?.base_url.clone();
+            return Some(SwitchTarget { base_url, remote_host: None });
+        }
         let now_ms = crate::ids::now_ms() as u64;
-        let Some(saved) = self.remote_hosts.get(host_id, now_ms) else {
-            self.toast_error("Computer unavailable", "");
-            self.troupe_connect_abort_switch("the switch failed");
-            return;
-        };
+        let saved = self.remote_hosts.get(host_id, now_ms)?;
         let page_proto = crate::remote_hosts::page_protocol();
         let last_ok =
             model::remote::last_successful_route_url(&saved, self.session.remote_epoch.current());
@@ -322,19 +322,38 @@ impl State {
             .first()
             .map(|c| &c.route)
             .or_else(|| saved.routes.first());
-        let Some(base_url) = chosen_route.and_then(|r| {
+        let base_url = chosen_route.and_then(|r| {
             model::remote::route_endpoint_base(r, host_id).or_else(|| Some(r.url.clone()))
-        }) else {
-            self.toast_error("Computer has no reachable routes", "");
+        })?;
+        Some(SwitchTarget { base_url, remote_host: Some(saved) })
+    }
+
+    pub(crate) fn troupe_connect_finish_host_switch(
+        &mut self,
+        host_id: &str,
+        device: client::DeviceAuth,
+    ) {
+        let Some(SwitchTarget { base_url, remote_host }) = self.troupe_connect_switch_target(host_id) else {
+            let now_ms = crate::ids::now_ms() as u64;
+            let why = if self.remote_hosts.get(host_id, now_ms).is_none() {
+                "Computer unavailable"
+            } else {
+                "Computer has no reachable routes"
+            };
+            self.toast_error(why, "");
             self.troupe_connect_abort_switch("the switch failed");
             return;
         };
+        if remote_host.is_none() {
+            log::info!("[troupe-connect] {host_id} is this page's server; staying on the page origin, no route race");
+        }
 
         self.overlays.close(crate::settings_view::APP);
         self.route = Route::Workspace;
         self.reset_for_host_switch();
         self.session.server = base_url.clone();
-        self.session.remote_host = Some(saved);
+        let race_host = remote_host.as_ref().map(|h| h.id.clone());
+        self.session.remote_host = remote_host;
         let device_id = self
             .first_run
             .config
@@ -356,7 +375,7 @@ impl State {
                 config.clone(),
                 wake.clone(),
             ));
-            let race = self.route_race_config_for(Some(host_id), &config);
+            let race = race_host.and_then(|id| self.route_race_config_for(Some(&id), &config));
             self.connect(crate::Host::connect_with_race(config, wake, race));
         }
     }
@@ -778,4 +797,13 @@ fn blocked_tab_detectable() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn blocked_tab_detectable() -> bool {
     true
+}
+
+/// Where a host switch connects (`troupe_connect_switch_target`).
+#[derive(Clone, Debug)]
+pub(crate) struct SwitchTarget {
+    pub(crate) base_url: String,
+    /// The saved host the session talks to remotely, whose routes are raced. `None` when the
+    /// target is the page's own server: the page origin only.
+    pub(crate) remote_host: Option<model::remote::SavedHost>,
 }

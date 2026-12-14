@@ -113,6 +113,16 @@ pub struct FirstRun {
     /// A submitted token waiting for its check.
     pending_token: Option<String>,
     pub(crate) config: Option<Config>,
+    /// This page's origin on web (`location.origin`); `None` natively. A base URL equal to it
+    /// is a server opened directly, not a saved host switched to.
+    pub(crate) page_origin: Option<String>,
+    /// The host id the last `/health` reply named, if any.
+    pub(crate) health_host_id: Option<String>,
+    /// The direct-origin open already ran this boot (`first_run_direct`): a refusal from the
+    /// opened host shows the screen again instead of opening it in a loop.
+    pub(crate) direct_opened: bool,
+    /// The direct-origin screen's decision was logged once.
+    pub(crate) direct_logged: bool,
     /// When the token screen next re-reads the Troupe Connect fleet (`first_run_fleet`).
     pub(crate) token_fleet_refresh_at: Option<f64>,
     /// The config the startup link was opened with, so a policy retry does not replace it.
@@ -157,6 +167,7 @@ impl State {
         }
         let f = &mut self.first_run;
         f.setup_token = page::setup_token();
+        f.page_origin = crate::first_run_direct::page_origin();
         f.config = Some(config);
         f.waker = Some(wake);
         f.gate = Gate::Checking;
@@ -306,6 +317,8 @@ impl State {
     fn health_replied(&mut self, result: Result<Value, HttpError>) {
         match result {
             Ok(body) => {
+                self.first_run.health_host_id =
+                    body.get("hostId").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned);
                 if body["status"] == json!("ok") {
                     self.first_run.remote_policy = match body.get("remotePolicy").and_then(Value::as_str) {
                         Some("off") => Some("off".into()),
@@ -333,12 +346,19 @@ impl State {
                         self.load_wizard();
                     } else {
                         self.first_run.gate = Gate::Ok;
+                        // A credential counts only for the host `/health` named: one for another
+                        // host cannot sign this host's challenge (DEVICE_AUTH_UNAVAILABLE).
+                        let host_id = self.first_run.health_host_id.clone();
                         let has_device_auth = self
                             .first_run
                             .config
                             .as_ref()
                             .and_then(|c| c.device.as_ref())
-                            .is_some_and(|d| d.has_pairing() || d.has_stored_credential());
+                            .is_some_and(|d| {
+                                // No host id: no browser can hold a credential for an
+                                // identity that does not exist yet.
+                                d.has_pairing() || host_id.as_deref().is_some_and(|id| d.has_stored_credential_for(id))
+                            });
                         if has_device_auth {
                             self.first_run.auth = AuthGate::Ok;
                             self.first_run_connect();
@@ -403,6 +423,7 @@ impl State {
             AuthGate::Unauthorized => {
                 log::info!("[first-run] the server refused the boot probe; showing the token screen");
                 self.first_run_token_gate_fleet();
+                self.first_run_direct_open();
             }
             _ => {
                 if verdict == AuthGate::NetworkError {

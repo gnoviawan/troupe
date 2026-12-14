@@ -455,7 +455,7 @@ describe('WebTokenGateScreen (component)', () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ appPublicUrl: 'https://app.usetroupe.dev', devAuthEnabled: false })
     )
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Troupe Connect' }))
     // Opened in the click itself, before the meta request answered.
     expect(open).toHaveBeenCalledWith('about:blank', '_blank')
     await waitFor(() => expect(signInViaBrowserTab).toHaveBeenCalledWith(tab))
@@ -466,6 +466,45 @@ describe('WebTokenGateScreen (component)', () => {
     await act(async () => finish(true))
     await waitFor(() => expect(getWebAuthGateState().status).toBe('ok'))
     open.mockRestore()
+  })
+
+  it('a direct origin with a saved Connect session opens straight in, with no probe and no screen', () => {
+    window.localStorage.setItem(
+      'troupe.connect.session.v1',
+      JSON.stringify({ connectUrl: 'https://connect.usetroupe.dev', sessionToken: 'tok_1' })
+    )
+    checkWebAuthGate()
+    expect(getWebAuthGateState().status).toBe('ok')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('a direct origin without a session names this computer, Connect first, token second, no fleet', async () => {
+    bootUnauthorized()
+    render(<WebTokenGateScreen />)
+    expect(
+      await screen.findByRole('heading', { name: `Open ${window.location.host}` })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign in with Troupe Connect' })).toBeInTheDocument()
+    expect(screen.queryByText('Sign in to Troupe Connect')).not.toBeInTheDocument()
+    expect(screen.queryByText('Your computers')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Access token')).toBeInTheDocument()
+  })
+
+  it('the hosted app keeps its Troupe Connect card and has no token form', async () => {
+    vi.stubEnv('VITE_TROUPE_HOSTED_WEB', 'true')
+    try {
+      // The hosted lobby is refused without a probe.
+      checkWebAuthGate()
+      expect(getWebAuthGateState().status).toBe('unauthorized')
+      expect(fetchMock).not.toHaveBeenCalled()
+      render(<WebTokenGateScreen />)
+      expect(await screen.findByText('Sign in to Troupe Connect')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: /^Open / })).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Access token')).not.toBeInTheDocument()
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('requires a non-empty token', async () => {

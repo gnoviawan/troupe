@@ -547,3 +547,37 @@ fn only_an_enrolling_payload_waits_for_the_browser_key_commit() {
     assert!(enrolls_new_key(&json!({"token": "t"})));
     assert!(!enrolls_new_key(&json!({"publicSpki": "k"})));
 }
+
+#[test]
+fn a_stored_credential_counts_only_for_the_host_it_was_enrolled_with() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(Arc::clone(&store) as Arc<dyn DeviceCredentialStore>);
+    assert!(!auth.has_stored_credential_for("this-host"));
+    store.save(
+        "other-host",
+        &DeviceKeyRecord {
+            private_pkcs8: "other-private-key".into(),
+            public_spki: "other-public-spki".into(),
+            host_public_spki: None,
+            credential: Some("other-host-credential".into()),
+            device_id: Some("other-device-id".into()),
+        },
+    );
+    assert!(
+        !auth.has_stored_credential_for("this-host"),
+        "a credential for another host cannot sign this host's challenge"
+    );
+    assert!(auth.has_stored_credential_for("other-host"));
+    // A key with no enrolled credential yet is not a credential.
+    store.save(
+        "this-host",
+        &DeviceKeyRecord {
+            private_pkcs8: "this-private-key".into(),
+            public_spki: "this-public-spki".into(),
+            host_public_spki: None,
+            credential: None,
+            device_id: None,
+        },
+    );
+    assert!(!auth.has_stored_credential_for("this-host"));
+}
