@@ -382,6 +382,36 @@ jobs:
         working-directory: apps/rune
         run: cargo test --workspace --all-features
 
+      - name: Loop the picture tests (temporary, #2893)
+        if: ${{ always() && runner.os == 'Linux' }}
+        working-directory: apps/rune
+        shell: bash
+        run: |
+          set -uo pipefail
+          exe=$(cargo test --workspace --all-features --no-run --message-format=json 2>/dev/null | jq -r 'select(.reason == "compiler-artifact" and .target.name == "ui" and .profile.test == true and .executable != null) | .executable' | head -n1)
+          echo "ui test binary: $exe"
+          cd crates/ui
+          rounds=100; lanes=4; runs=0; fails=0
+          : > /tmp/loop-failed.txt
+          for i in $(seq 1 "$rounds"); do
+            pids=()
+            for j in $(seq 1 "$lanes"); do
+              "$exe" chat::attachments_tests chat::row_cache_tests markdown::gallery::tests > "/tmp/loop-$j.log" 2>&1 &
+              pids+=("$!")
+            done
+            for j in $(seq 1 "$lanes"); do
+              runs=$((runs + 1))
+              if ! wait "${pids[$((j - 1))]}"; then
+                fails=$((fails + 1))
+                grep -E '^test .* FAILED$' "/tmp/loop-$j.log" >> /tmp/loop-failed.txt
+                grep -A1 'panicked at' "/tmp/loop-$j.log" | head -n 4
+              fi
+            done
+          done
+          echo "Failing tests across all runs:"
+          sort /tmp/loop-failed.txt | uniq -c | sort -rn
+          echo "::notice title=picture test loop::$fails of $runs runs failed"
+
       # GitHub's Ubuntu image names lavapipe's ICD lvp_icd.<arch>.json.
       - name: Snapshot hello (Linux)
         if: runner.os == 'Linux'
