@@ -29,12 +29,13 @@ pub(crate) struct SavedChatRead {
 }
 
 /// Whether a parked computer is out of reach, so the Projects list offers its
-/// saved chats instead of its projects: its link gave up, or it is retrying
-/// after Reconnect or before its projects ever loaded. A link that dropped by
-/// itself after loading keeps its rows while it reconnects.
+/// saved chats instead of its projects: its link gave up, or it is trying again
+/// after Reconnect or retrying before its projects ever loaded. A first
+/// connection, and a link that dropped by itself after loading, keep its rows.
 pub(crate) fn parked_offline(parked: &State) -> bool {
     match parked.session.status {
-        client::link::Status::Live | client::link::Status::Connecting => false,
+        client::link::Status::Live => false,
+        client::link::Status::Connecting => parked.host_switcher.offline_reconnecting,
         client::link::Status::Reconnecting { .. } => {
             !parked.session.projects.store.is_loaded || parked.host_switcher.offline_reconnecting
         }
@@ -179,7 +180,11 @@ impl State {
 
     /// Opens the saved chat `chat_id` of the offline computer `host_id`, read only.
     pub(crate) fn read_saved_chat(&mut self, host_id: &str, chat_id: &str) {
-        let Some(chat) = self.offline_chats.get_chat(host_id, chat_id) else { return };
+        let Some(chat) = self.offline_chats.get_chat(host_id, chat_id) else {
+            log::warn!("[fleet] saved chat {chat_id} of {host_id} is no longer cached");
+            return;
+        };
+        log::info!("[fleet] read saved chat {chat_id} of {host_id}");
         self.offline_chats.touch(host_id, chat_id);
         crate::remote_hosts::touch_offline_chat(host_id, chat_id);
         self.fleet.reading = Some(SavedChatRead { host_id: host_id.to_owned(), chat });
@@ -188,7 +193,9 @@ impl State {
 
     /// Closes the saved chat dialog.
     pub(crate) fn close_saved_chat(&mut self) {
-        self.fleet.reading = None;
+        if let Some(read) = self.fleet.reading.take() {
+            log::info!("[fleet] closed saved chat {} of {}", read.chat.chat_id, read.host_id);
+        }
         self.overlays.close(crate::saved_chat_view::KEY);
     }
 
@@ -212,6 +219,7 @@ impl State {
             return;
         }
         let Some(mut parked) = self.fleet.parked.remove(host_id) else { return };
+        log::info!("[fleet] reconnect parked host {host_id}");
         self.trade_window(&mut parked);
         parked.reconnect_host(host_id);
         self.trade_window(&mut parked);

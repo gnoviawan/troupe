@@ -353,15 +353,15 @@ fn a_parked_host_holds_no_copy_of_the_windows_caches() {
     assert_eq!(saved, vec!["host-b"], "the window keeps its own copy");
 }
 
-#[test]
-fn a_parked_host_races_the_routes_of_the_host_it_was_asked_for() {
+/// This computer shown, with `host-a` and `host-b` saved at the same addresses, both
+/// with a credential.
+fn two_hosts_sharing_routes() -> State {
     use client::device::DeviceCredentialStore;
     let mut s = shown(LOCAL_HOST_ID);
     s.waker = Some(std::sync::Arc::new(|| {}));
     s.host_switcher.now_override = Some(NOW);
     let store = std::sync::Arc::new(client::device::MemoryDeviceStore::new());
     s.host_switcher.device_auth = Some(client::DeviceAuth::new(store.clone()));
-    // Two saved hosts reached at the same addresses, both with a credential.
     let routes = [REFUSED, "http://127.0.0.2:9"].map(|url| Route {
         url: url.into(),
         kind: RouteKind::Tunnel,
@@ -376,8 +376,27 @@ fn a_parked_host_races_the_routes_of_the_host_it_was_asked_for() {
         record.device_id = Some(format!("device-{id}"));
         store.save(id, &record);
     }
+    s
+}
+
+#[test]
+fn a_parked_host_races_the_routes_of_the_host_it_was_asked_for() {
+    let mut s = two_hosts_sharing_routes();
 
     s.connect_parked("host-b");
+
+    assert_eq!(s.fleet.parked["host-b"].session.race_host.as_deref(), Some("host-b"));
+}
+
+#[test]
+fn reconnecting_a_parked_host_races_its_own_routes() {
+    let mut s = two_hosts_sharing_routes();
+    s.connect_parked("host-b");
+    let b = s.fleet.parked.get_mut("host-b").unwrap();
+    b.session.status = client::link::Status::HostOffline;
+    b.session.race_host = None;
+
+    s.reconnect_parked("host-b");
 
     assert_eq!(s.fleet.parked["host-b"].session.race_host.as_deref(), Some("host-b"));
 }
@@ -428,6 +447,9 @@ fn a_parked_computer_is_offline_once_its_link_gives_up_or_retries_before_loading
     assert!(!offline(&b), "a link that dropped after loading keeps its projects");
     b.host_switcher.offline_reconnecting = true;
     assert!(offline(&b), "retrying after Reconnect stays offline until it is live");
+    b.session.status = Status::Connecting;
+    assert!(offline(&b), "so does the attempt Reconnect starts");
+    b.session.status = Status::Reconnecting { tries: 2, delay_s: 1.0 };
     b.host_switcher.offline_reconnecting = false;
     b.session.projects.store.is_loaded = false;
     assert!(offline(&b), "retrying with nothing loaded");

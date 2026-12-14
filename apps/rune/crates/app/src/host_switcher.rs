@@ -852,7 +852,13 @@ impl State {
         if let Some(wake) = self.waker.clone()
             && let Some(config) = self.config_for_host(host_id)
         {
-            let race = self.route_race_config(&config);
+            // By the host asked for: saved hosts can share a route URL, so a lookup by URL
+            // could race another host's routes.
+            let race = self.route_race_config_for(Some(host_id), &config);
+            #[cfg(test)]
+            {
+                self.session.race_host = race.as_ref().map(|r| r.host_id.clone());
+            }
             self.session.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
             self.connect(crate::Host::connect_with_race(config, wake, race));
         }
