@@ -43,6 +43,12 @@ impl ConnectionAccess {
         }
     }
 
+    /// Whether `host_credential` proves this socket is the direct desktop
+    /// channel ([`CapabilityPolicy::direct_desktop`]).
+    pub(super) fn direct_desktop(&self, host_credential: bool) -> bool {
+        self.policy.direct_desktop(host_credential)
+    }
+
     /// The connection's effective peer and whether its upgrade carried a
     /// proxy header: what an `http.invoke` replay presents to the router.
     pub(super) fn bridge_peer(&self) -> (std::net::SocketAddr, bool) {

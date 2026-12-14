@@ -75,6 +75,23 @@ impl Host {
     }
 }
 
+#[test]
+fn the_terminal_authenticate_carries_the_host_local_credential() {
+    let mut host = Host::new();
+    host.client = TerminalClient::new(crate::machine::Config {
+        host_local: Some(crate::machine::HostLocalCredential::new(|| Some("credential".into()))),
+        device: None,
+        ..config()
+    });
+    host.step(Event::Start);
+    host.step(Event::Socket(SocketEvent::Opened(host.socket.unwrap())));
+    assert_eq!(
+        host.request("authenticate")["payload"]["hostLocalToken"],
+        "credential",
+        "the desktop app proves itself on /terminal/ws as it does on /ws"
+    );
+}
+
 fn data(seq: u64) -> Value {
     json!({ "type": "data", "terminalId": "term-1", "seq": seq, "data": [104, 105] })
 }

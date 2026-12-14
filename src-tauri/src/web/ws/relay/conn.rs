@@ -524,8 +524,12 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
             );
         }
     }
+    // The desktop app proves itself with the host-local credential. It is the
+    // operator, not a remote device, so it gets no compat row and a revoked
+    // row under its device id cannot lock it out.
+    let host_credential = host_credential_accepted(request, env);
     let mut compat_credential = None;
-    if !v2 && env.web_auth.is_some() {
+    if !v2 && env.web_auth.is_some() && !conn.access.direct_desktop(host_credential) {
         let auth = conn
             .challenge
             .as_ref()
@@ -572,7 +576,6 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
     // + the host-local credential), and the device joins presence. A signed
     // v2 authenticate may carry the credential; it is not part of the device
     // signature. `grant` still admits it only for a direct loopback peer.
-    let host_credential = host_credential_accepted(request, env);
     conn.access.grant(host_credential);
     let pending_signed = signed.as_ref().is_some_and(|(device, _)| {
         matches!(device.approval, crate::web::auth::registry::Approval::Pending)

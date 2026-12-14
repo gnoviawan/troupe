@@ -9,7 +9,7 @@ use troupe_protocol::version::WS_PROTOCOL_VERSION;
 use troupe_protocol::ws::AcpAuthenticatePayload;
 
 use super::{Fx, Purpose, TerminalClient};
-use crate::machine::{Effect, Event, SocketEvent};
+use crate::machine::{Effect, Event, HostLocalCredential, SocketEvent};
 
 impl TerminalClient {
     /// Close a relay socket the client gave up on and let the link reconnect.
@@ -139,7 +139,7 @@ impl TerminalClient {
             protocol_version: WS_PROTOCOL_VERSION,
             device_id: self.config.device_id.clone(),
             client_instance_id: self.config.client_instance_id.clone(),
-            host_local_token: None,
+            host_local_token: self.config.host_local.as_ref().and_then(HostLocalCredential::read),
         };
         let payload = serde_json::to_value(payload).unwrap_or(Value::Null);
         self.send(socket, Purpose::Authenticate, WebTerminalRequestType::Authenticate, payload, None, fx);

@@ -198,3 +198,59 @@ async fn signed_and_legacy_paths_grant_host_local_only_to_a_direct_desktop_peer(
     assert!(!legacy_remote.access.capabilities().host_local);
     assert_eq!(legacy_remote.watch_code, "forbidden");
 }
+
+/// A challenge whose registry already holds a revoked compat row for `desk`,
+/// the legacy payload's device id: what the Rune desktop app meets after its
+/// own "Legacy device" row is revoked in Remote access.
+fn revoked_desk(dir: &std::path::Path) -> crate::web::auth::challenge::Challenge {
+    let open = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let challenge = crate::web::auth::challenge::Challenge::new(dir.to_path_buf(), "ws")
+        .unwrap()
+        .with_policy_for_test(open);
+    let auth = challenge.remote_auth();
+    auth.enroll_compat_device("desk", crate::web::auth::registry::Access::FullControl, 1, open)
+        .unwrap();
+    auth.revoke("desk").unwrap();
+    challenge
+}
+
+#[tokio::test]
+async fn a_revoked_compat_row_does_not_lock_out_the_direct_desktop() {
+    let open = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let dir = tempfile::tempdir().unwrap();
+
+    let desktop = authenticate(
+        [127, 0, 0, 1],
+        false,
+        false,
+        open,
+        legacy_payload(Some(CREDENTIAL)),
+        Some(revoked_desk(dir.path())),
+    )
+    .await;
+    assert!(desktop.reply.ok, "the desktop app was locked out: {:?}", desktop.reply);
+    assert!(desktop.access.capabilities().host_local);
+    let registry = crate::web::auth::registry::DeviceRegistry::load(dir.path()).unwrap();
+    assert!(
+        registry.devices.iter().all(|device| device.id != "desk" || device.revoked),
+        "the desktop's revoked row came back"
+    );
+
+    for (label, peer, host_local) in [
+        ("loopback without the credential", [127, 0, 0, 1], None),
+        ("remote with the credential", [192, 168, 1, 50], Some(CREDENTIAL)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let refused = authenticate(
+            peer,
+            false,
+            false,
+            open,
+            legacy_payload(host_local),
+            Some(revoked_desk(dir.path())),
+        )
+        .await;
+        assert!(!refused.reply.ok, "{label}: revocation no longer applies");
+        assert_eq!(refused.reply.err.unwrap().code, "unauthorized", "{label}");
+    }
+}
