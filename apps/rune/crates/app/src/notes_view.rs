@@ -336,6 +336,7 @@ fn note_markdown(t: &'static Tokens, chat: &str, id: &str, source: &str, phone: 
             NoteSegment::Prose(md) => {
                 let mut hooks = Hooks::default();
                 crate::link_open::bind(&mut hooks);
+                crate::markdown_links::bind_note_links(&mut hooks);
                 ui::markdown::prose::<State>(t, &format!("note-md-{id}-{n}"), &md, false, &hooks)
             },
             NoteSegment::Checklist(items) => col().w_full().children(items.into_iter().map(|item| check_row(t, chat, id, item, phone))),

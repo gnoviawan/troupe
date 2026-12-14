@@ -165,6 +165,10 @@ pub struct Hooks<S> {
     /// What the hooks' handlers capture besides the session and message (the chat's session,
     /// workspace and pane), so a cached subtree whose handlers would name another builds again.
     pub scope: Rc<str>,
+    /// `on_link` gets every link but a `#fragment` as [`LinkTarget::Url`] with its href as
+    /// written (query, fragment and scheme kept), for a confirm that shows what was pressed
+    /// (the document view's `createExternalLinkClickExtension`). Chat leaves it off.
+    pub href_as_written: bool,
 }
 
 /// How a chat reply's images resolve and open.
@@ -218,6 +222,7 @@ impl<S> Clone for Hooks<S> {
             diagrams: self.diagrams.clone(),
             mcp_icon: self.mcp_icon.clone(),
             scope: self.scope.clone(),
+            href_as_written: self.href_as_written,
         }
     }
 }
@@ -242,6 +247,7 @@ impl<S> Default for Hooks<S> {
             diagrams: None,
             mcp_icon: Rc::new(|_| None),
             scope: Rc::from(""),
+            href_as_written: false,
         }
     }
 }
@@ -352,15 +358,26 @@ pub(crate) fn stream_reveal(_t: &Tokens, md: Markdown, _live: Live) -> Markdown 
     md
 }
 
+/// What a pressed `url` gives `on_link`: [`classify`]'s target, or with `as_written` the href
+/// itself for anything but a fragment.
+pub(crate) fn link_target(url: &str, as_written: bool) -> LinkTarget {
+    match classify(url) {
+        LinkTarget::Fragment(f) => LinkTarget::Fragment(f),
+        _ if as_written => LinkTarget::Url(url.trim().strip_prefix(EXPLICIT_SCHEME).unwrap_or(url.trim()).to_owned()),
+        target => target,
+    }
+}
+
 /// The rune-kit `Markdown` for one prose run, with Troupe's hooks.
 pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: bool, hooks: &Hooks<S>) -> Markdown {
     let link = hooks.on_link.clone();
+    let as_written = hooks.href_as_written;
     let images = hooks.images.clone();
     let mut md = Markdown::new(src)
         .streaming(streaming)
         .on_link_tx(move |s: &mut S, url: &str, tx: &mut rune::Tx| {
             if tx.button() != rune::PointerButton::Middle {
-                link(s, classify(url), tx);
+                link(s, link_target(url, as_written), tx);
             }
         })
         .images(move |src| images(chips::image_source(src)))

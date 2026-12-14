@@ -78,7 +78,7 @@ pub(super) fn preview<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static
     for (n, piece) in pieces(&blocks, caret_line, editing).into_iter().enumerate() {
         page = page.child(match piece {
             Piece::Source(lines) => source(editors, lens, t, path, lines, n),
-            Piece::Rendered(i) => rendered(editors, t, lens, path, rope, &blocks[i], i, diagram_at[i], editors.images.as_ref(), host.diagrams.as_ref(), narrow),
+            Piece::Rendered(i) => rendered(editors, t, lens, path, rope, &blocks[i], i, diagram_at[i], host, narrow),
         });
     }
     let end = path.to_owned();
@@ -115,15 +115,15 @@ fn source<S: 'static>(editors: &Editors, lens: Lens<S>, t: &'static Tokens, path
 
 /// A block drawn as the reader sees it; a press puts the caret at its start.
 #[allow(clippy::too_many_arguments)]
-fn rendered<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, rope: &troupe_editor::Rope, block: &Block, i: usize, diagram: Option<usize>, images: Option<&super::Images>, diagrams: Option<&crate::markdown::DiagramHooks<S>>, narrow: bool) -> El {
+fn rendered<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, rope: &troupe_editor::Rope, block: &Block, i: usize, diagram: Option<usize>, host: &PreviewHost<'_, S>, narrow: bool) -> El {
     let src = md::source(rope, block);
     let start = rope.line_to_char(block.lines.start);
     let frontmatter = block.kind == Kind::Frontmatter;
     let body = if frontmatter {
         super::frontmatter::panel(editors, t, lens, path, &src)
     } else {
-        let mut markdown = crate::markdown::markdown::<S>(t, src, false, &hooks(path, images));
-        if let (Some(diagrams), Some(ordinal)) = (diagrams, diagram) {
+        let mut markdown = crate::markdown::markdown::<S>(t, src, false, &hooks(path, editors.images.as_ref(), host.on_link.as_ref()));
+        if let (Some(diagrams), Some(ordinal)) = (host.diagrams.as_ref(), diagram) {
             let key = format!("editor-diagram-{path}-{ordinal}");
             markdown = crate::markdown::diagram_controls(t, markdown, &key, diagrams);
         }
@@ -166,11 +166,17 @@ fn document_style(t: &'static Tokens, narrow: bool) -> MarkdownStyle {
         .strong_weight(700.0)
 }
 
-/// The preview's Markdown hooks: images resolve against `path` through the app's store. A
-/// Mermaid fence gets the document view's pan and zoom from [`crate::markdown::diagram_controls`],
-/// so `Hooks::diagrams` stays unset (that is chat's stage).
-fn hooks<S>(path: &str, images: Option<&super::Images>) -> crate::markdown::Hooks<S> {
+/// The preview's Markdown hooks: images resolve against `path` through the app's store, and a
+/// link press goes to the app's `on_link` (`createExternalLinkClickExtension`: the click is
+/// claimed so the link never opens itself). A Mermaid fence gets the document view's pan and
+/// zoom from [`crate::markdown::diagram_controls`], so `Hooks::diagrams` stays unset (that is
+/// chat's stage).
+pub(super) fn hooks<S>(path: &str, images: Option<&super::Images>, on_link: Option<&crate::markdown::OnLink<S>>) -> crate::markdown::Hooks<S> {
     let mut hooks = crate::markdown::Hooks::default();
+    if let Some(on_link) = on_link {
+        hooks.on_link = on_link.clone();
+        hooks.href_as_written = true;
+    }
     if let Some(images) = images.cloned() {
         let file = path.to_owned();
         hooks.images = std::rc::Rc::new(move |src: &str| images(&file, src));

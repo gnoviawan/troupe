@@ -13,6 +13,7 @@ import {
 } from '../host-context'
 import { selectBestRouteForDesktopBrowser } from '../host-management'
 import { getJson, serverBase } from '../ipc/http'
+import { __resetPageHostForTesting, notePageOriginHandshake } from '../page-host'
 import { ROUTE_FALLBACK_DELAY_MS } from '../route-racer'
 import {
   __resetSavedHostsForTesting,
@@ -105,7 +106,11 @@ beforeEach(() => {
   __resetActiveHostRouteForTesting()
   __resetHostAuthenticationForTesting()
   __resetSavedHostsForTesting()
+  __resetPageHostForTesting()
   stubOrigin('https://host-a.example.com/')
+  // Host A served this page: its socket on the page origin authenticated as host A. Without it,
+  // which tests ran first decided whether the page-origin /health lookup was still pending.
+  notePageOriginHandshake('wss://host-a.example.com/ws', 'host-a')
 })
 
 afterEach(() => {
@@ -116,6 +121,7 @@ afterEach(() => {
   __resetActiveHostRouteForTesting()
   __resetHostAuthenticationForTesting()
   __resetSavedHostsForTesting()
+  __resetPageHostForTesting()
   Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
 })
 

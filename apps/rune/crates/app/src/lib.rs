@@ -271,6 +271,9 @@ mod import_chats;
 mod import_chats_view;
 mod keys;
 mod keys_route;
+mod markdown_links;
+#[cfg(test)]
+mod markdown_links_tests;
 mod link_previews;
 mod launch;
 #[cfg(test)]

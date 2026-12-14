@@ -242,6 +242,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         })),
         on_link_secondary: Some(Rc::new(|s, url, at, _tx| s.open_link_menu(url, at))),
         scope,
+        href_as_written: false,
     }
 }
 

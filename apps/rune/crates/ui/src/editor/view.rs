@@ -72,12 +72,16 @@ pub struct PreviewHost<'a, S> {
     pub html: &'a dyn Fn(&S, &str) -> El,
     /// The document view's Mermaid pan and zoom views, as chat replies have them.
     pub diagrams: Option<crate::markdown::DiagramHooks<S>>,
+    /// A press on a link in the document view. React sends every link but a `#fragment`
+    /// through the app's external-link confirm (`MarkdownEditor.tsx`'s `openLinkWithConfirm`);
+    /// None leaves links inert.
+    pub on_link: Option<crate::markdown::OnLink<S>>,
 }
 
 /// One editor tab for `path`, or None while the app holds no such file; an HTML file's
 /// preview pane draws empty.
 pub fn view<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str) -> Option<El> {
-    view_with(s, get, lens, t, path, &PreviewHost { phone: false, html: &|_, _| el(), diagrams: None })
+    view_with(s, get, lens, t, path, &PreviewHost { phone: false, html: &|_, _| el(), diagrams: None, on_link: None })
 }
 
 /// [`view`], with the app's HTML preview pane.
