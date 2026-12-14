@@ -397,3 +397,21 @@ fn a_parked_host_starts_with_the_windows_notification_preference() {
     assert!(!s.fleet.parked["host-b"].push.hide_content);
 }
 
+
+#[test]
+fn a_parked_host_shown_again_takes_the_notification_preference_changed_meanwhile() {
+    let mut s = shown(LOCAL_HOST_ID);
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    s.host_switcher.now_override = Some(NOW);
+    let memory = std::sync::Arc::new(crate::push_tests::MemoryStore::default());
+    crate::push_storage::save_hide_content_for_host(memory.as_ref(), None, false).unwrap();
+    s.push.store = memory.clone();
+    save_host_at(&mut s, "host-b", REFUSED);
+    s.connect_saved_hosts();
+
+    // Hiding turned on while This computer is shown.
+    crate::push_storage::save_hide_content_for_host(memory.as_ref(), None, true).unwrap();
+    assert!(s.focus_parked("host-b"));
+
+    assert!(s.push.hide_content);
+}

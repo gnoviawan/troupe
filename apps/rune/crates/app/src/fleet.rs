@@ -50,6 +50,10 @@ impl State {
         let outgoing = std::mem::replace(self, incoming);
         // The account may have changed while this computer was parked.
         self.troupe_connect_sync_relay_auth();
+        // So may the native "hide content" preference, which is kept once for the window.
+        if !self.push.env.is_web {
+            self.push_load_native_prefs();
+        }
         let id = outgoing.host_switcher.active_host_id.clone();
         // A new link to the host already shown replaces it rather than parking a
         // second link to the same computer.
