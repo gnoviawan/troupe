@@ -14,6 +14,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 use crate::git::*;
+use crate::git_gate::{gated, menu_gated};
 
 /// The panel's body under the shared header, for the active project's working copy.
 pub fn changes_panel(s: &State, t: &'static Tokens, touch: bool) -> El {
@@ -236,7 +237,7 @@ fn commit_box(s: &State, t: &'static Tokens, cwd: &str, touch: bool, tab: Option
     let commit = Button::new(commit_label(s, cwd, context.and_then(|c| c.branch.as_deref())))
         .size(ButtonSize::Xs)
         .icon(glyph("GitCommit"))
-        .disabled(!s.git_can_commit_in(cwd))
+        .disabled(!s.git_can_commit_in(cwd) || !s.writes_admitted())
         .build(t)
         .key(format!("{kp}commit"))
         .help(commit_help(s, cwd))
@@ -247,12 +248,13 @@ fn commit_box(s: &State, t: &'static Tokens, cwd: &str, touch: bool, tab: Option
             let cwd = cwd.to_owned();
             move |s: &mut State| s.git_commit_in(&cwd, false)
         });
+    let commit = gated(s, t, commit).grow(1.0).min_w(0.0);
     let sync = push_state(s, cwd);
     let mut push = Button::new(sync.label)
         .variant(ButtonVariant::Secondary)
         .size(ButtonSize::Xs)
         .icon(glyph("ArrowUp"))
-        .disabled(!sync.can)
+        .disabled(!sync.can || !s.writes_admitted())
         .build(t)
         .key(format!("{kp}push"))
         .help(sync.help)
@@ -264,6 +266,7 @@ fn commit_box(s: &State, t: &'static Tokens, cwd: &str, touch: bool, tab: Option
     if sync.behind > 0 {
         push = push.child(text(format!("\u{2193}{}", sync.behind)).font(sans(MICRO, 400.0, 16.0)).color(c.warning));
     }
+    let push = gated(s, t, push);
     let boxed = col().key(format!("{kp}commit-box")).w_full().gap(8.0).padding(12.0);
     let boxed = if footer {
         boxed.fill(c.background.alpha(0.6)).border_sides([1.0, 0.0, 0.0, 0.0], c.border)
@@ -311,7 +314,7 @@ fn phone_commit_box(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El
     let commit = Button::new(commit_label(s, cwd, context.and_then(|c| c.branch.as_deref())))
         .size(ButtonSize::Touch)
         .icon(glyph("GitCommit"))
-        .disabled(!s.git_can_commit_in(cwd))
+        .disabled(!s.git_can_commit_in(cwd) || !s.writes_admitted())
         .build(t)
         .key("git-commit")
         .help(commit_help(s, cwd))
@@ -323,13 +326,14 @@ fn phone_commit_box(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El
             let cwd = cwd.to_owned();
             move |s: &mut State| s.git_commit_in(&cwd, false)
         });
+    let commit = gated(s, t, commit).grow(1.0).min_w(0.0);
     let sync = push_state(s, cwd);
     let push = if sync.upstream {
         let mut push = Button::new(sync.label)
             .variant(ButtonVariant::Outline)
             .size(ButtonSize::Touch)
             .icon(glyph("ArrowUp"))
-            .disabled(!sync.can)
+            .disabled(!sync.can || !s.writes_admitted())
             .build(t)
             .key("git-push")
             .help(sync.help)
@@ -342,7 +346,7 @@ fn phone_commit_box(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El
         if sync.behind > 0 {
             push = push.child(text(format!("\u{2193}{}", sync.behind)).font(sans(12.0, 400.0, 16.0)).color(c.warning));
         }
-        push
+        gated(s, t, push)
     } else {
         let trigger = Button::new("")
             .variant(ButtonVariant::Outline)
@@ -355,10 +359,13 @@ fn phone_commit_box(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El
             .size(44.0, 44.0)
             .on_press(|s: &mut State| s.overlays.open(PUSH_MENU));
         let cwd = cwd.to_owned();
-        let mut item = MenuItem::new(sync.label).icon(glyph("ArrowUp")).disabled(!sync.can).on_select(move |s: &mut State| {
-            s.close(PUSH_MENU);
-            s.git_push(cwd.clone());
-        });
+        let mut item = menu_gated(
+            s,
+            MenuItem::new(sync.label).icon(glyph("ArrowUp")).disabled(!sync.can).on_select(move |s: &mut State| {
+                s.close(PUSH_MENU);
+                s.git_push(cwd.clone());
+            }),
+        );
         if sync.behind > 0 {
             item = item.shortcut(format!("\u{2193}{}", sync.behind));
         }
@@ -423,10 +430,13 @@ fn branch_button(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, 
         .width(224.0)
         .open(s.overlays.is_open(id))
         .on_close(move |s: &mut State| s.close(id))
-        .item(MenuItem::new("Create new branch...").icon(glyph("Plus")).disabled(generating).on_select(move |s: &mut State| {
-            s.close(id);
-            s.git_open_dialog(create_cwd.clone(), CREATE_BRANCH);
-        }))
+        .item(menu_gated(
+            s,
+            MenuItem::new("Create new branch...").icon(glyph("Plus")).disabled(generating).on_select(move |s: &mut State| {
+                s.close(id);
+                s.git_open_dialog(create_cwd.clone(), CREATE_BRANCH);
+            }),
+        ))
         .separator();
     let branches = s.session.git.cache.branches(cwd);
     if branches.is_empty() {
@@ -436,13 +446,16 @@ fn branch_button(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, 
         let name = branch.clone();
         let here = current.as_deref() == Some(branch.as_str());
         let cwd = cwd.to_owned();
-        menu = menu.item(MenuItem::new(branch.clone()).checked(here).disabled(generating).on_select(move |s: &mut State| {
-            if here {
-                s.close(id);
-            } else {
-                s.git_switch_branch(cwd.clone(), name.clone());
-            }
-        }));
+        menu = menu.item(menu_gated(
+            s,
+            MenuItem::new(branch.clone()).checked(here).disabled(generating).on_select(move |s: &mut State| {
+                if here {
+                    s.close(id);
+                } else {
+                    s.git_switch_branch(cwd.clone(), name.clone());
+                }
+            }),
+        ));
     }
     menu.build(t, layer, trigger)
 }
@@ -455,19 +468,22 @@ fn stash_menu(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, in_
         .key(if in_tab { "git-tab-stash-button" } else { "git-stash-button" });
     let id = if in_tab { TAB_STASH_MENU } else { STASH_MENU };
     let trigger = trigger.on_press(move |s: &mut State| s.overlays.open(id));
-    let can_stash = !s.session.git.cache.statuses(cwd).is_empty() && !s.session.git.busy();
+    let can_stash = !s.session.git.cache.statuses(cwd).is_empty() && !s.git_busy_in(cwd);
     // `StashMenu`'s `writesOff`: a read-only server or a running git action; `git_stash` also
     // refuses while a commit message generates.
-    let writes_off = !s.writes_admitted() || s.session.git.mutating || s.session.git.generating;
+    let writes_off = !s.writes_admitted() || s.session.git.mutating || s.session.git.generating || s.git_write_blocked(cwd);
     let save_cwd = cwd.to_owned();
     let mut menu = Menu::new(id)
         .width(256.0)
         .open(s.overlays.is_open(id))
         .on_close(move |s: &mut State| s.close(id))
-        .item(MenuItem::new("Stash changes").icon(glyph("Archive")).disabled(!can_stash).on_select(move |s: &mut State| {
-            s.close(id);
-            s.git_open_dialog(save_cwd.clone(), STASH_DIALOG);
-        }));
+        .item(menu_gated(
+            s,
+            MenuItem::new("Stash changes").icon(glyph("Archive")).disabled(!can_stash).on_select(move |s: &mut State| {
+                s.close(id);
+                s.git_open_dialog(save_cwd.clone(), STASH_DIALOG);
+            }),
+        ));
     if !stashes.is_empty() {
         menu = menu.separator().label("Stashes");
     }
@@ -475,7 +491,7 @@ fn stash_menu(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, in_
         let index = stash.index;
         let op = |label: &str, glyph_name: &str, op: StashOp| {
             let cwd = cwd.to_owned();
-            MenuItem::new(label).icon(glyph(glyph_name)).disabled(writes_off).on_select(move |s: &mut State| s.git_stash(cwd.clone(), op, index))
+            menu_gated(s, MenuItem::new(label).icon(glyph(glyph_name)).disabled(writes_off).on_select(move |s: &mut State| s.git_stash(cwd.clone(), op, index)))
         };
         let sub = format!("{id}-{index}");
         let ops = Menu::new(sub.clone())

@@ -24,6 +24,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 use crate::github::{ITEM_MENU, MERGE_CONFIRM, MERGE_METHOD, PickerFor, STATE_BUTTON_MENU, Section, item_ref};
+use crate::git_gate::{gated, gated_if, menu_gated};
 use crate::github_logic as logic;
 
 fn hooks() -> Hooks<State> {
@@ -125,13 +126,13 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phon
                 conversation = conversation.child(merge);
             }
             if !phone {
-                conversation = conversation.child(composer(t, &at, None, &ui_state.comment, false, "Add a comment", "Comment", "Leave a comment (Markdown)"));
+                conversation = conversation.child(composer(s, t, &at, None, &ui_state.comment, false, "Add a comment", "Comment", "Leave a comment (Markdown)"));
             }
             conversation
         }
         Section::Checks => crate::github_checks_view::checks_list(t, &at, &shown_checks, &ui_state, s),
         Section::Threads => match &data.pr {
-            Some(pr) if !pr.review_threads.is_empty() => threads(t, &at, &pr.review_threads, &ui_state, phone),
+            Some(pr) if !pr.review_threads.is_empty() => threads(s, t, &at, &pr.review_threads, &ui_state, phone),
             _ => text("No review threads.").font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground),
         },
         Section::Linked => crate::github_handoff_view::linked_chats(t, &linked, phone, Some("No agent chats started from this issue yet. Start working or Ask opens one.")).unwrap_or_else(el),
@@ -142,7 +143,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phon
     if phone && ui_state.section == Section::Conversation {
         root = root.child(
             el().w_full().px(12.0).pt(8.0).pb(8.0).border_sides([0.5, 0.0, 0.0, 0.0], c.border)
-                .child(composer(t, &at, None, &ui_state.comment, true, "Add a comment", "Comment", "Comment (Markdown)")),
+                .child(composer(s, t, &at, None, &ui_state.comment, true, "Add a comment", "Comment", "Comment (Markdown)")),
         );
     }
     Some(root)
@@ -242,12 +243,15 @@ fn state_button(t: &'static Tokens, at: &ItemRef, data: &ItemDetail, ui_state: &
     let choices = logic::state_actions(data.item.kind, data.item.state);
     let Some(first) = choices.first().cloned() else { return el() };
     let label = if ui_state.busy { "Saving\u{2026}" } else { first.label };
+    // `disabled = actions.gated || actions.busy`, inside a `WriteGate`.
+    let refused = !s.writes_admitted();
     if choices.len() == 1 {
         let at = at.clone();
-        return Button::new(label).variant(ButtonVariant::Outline).size(ButtonSize::Xs).icon(glyph(first.icon)).disabled(ui_state.busy).build(t).key("github-state-button")
+        let button = Button::new(label).variant(ButtonVariant::Outline).size(ButtonSize::Xs).icon(glyph(first.icon)).disabled(ui_state.busy || refused).build(t).key("github-state-button")
             .on_press(move |s: &mut State| s.github_set_state(&at, first.action, first.label));
+        return gated_if(refused, t, button);
     }
-    let trigger = Button::new(format!("{label} \u{25be}")).variant(ButtonVariant::Outline).size(ButtonSize::Xs).icon(glyph(first.icon)).disabled(ui_state.busy).build(t).key("github-state-button")
+    let trigger = Button::new(format!("{label} \u{25be}")).variant(ButtonVariant::Outline).size(ButtonSize::Xs).icon(glyph(first.icon)).disabled(ui_state.busy || refused).build(t).key("github-state-button")
         .on_press({
             let at = at.clone();
             move |s: &mut State| s.github_open_for(STATE_BUTTON_MENU, &at)
@@ -261,7 +265,7 @@ fn state_button(t: &'static Tokens, at: &ItemRef, data: &ItemDetail, ui_state: &
         };
         menu = menu.item(MenuItem::new(label).icon(glyph(choice.icon)).on_select(move |s: &mut State| s.github_set_state(&at, choice.action, choice.label)));
     }
-    menu.build(t, layer, trigger)
+    gated_if(refused, t, menu.build(t, layer, trigger))
 }
 
 /// The viewer's self-assign action: `assign`, `unassign`, loading, or none when GitHub would
@@ -305,12 +309,13 @@ fn item_menu(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, ui_
         .item(MenuItem::new("Edit labels").icon(glyph("Tag")).on_select(move |s: &mut State| s.github_open_picker(PickerFor::Labels(labels_at.clone()), labels.clone())));
     if let Some((viewer, assigned, loading)) = self_action(s, at, data) {
         let at = at.clone();
-        menu = menu.item(
+        menu = menu.item(menu_gated(
+            s,
             MenuItem::new(if assigned { "Unassign me" } else { "Assign to me" })
                 .icon(glyph("User"))
                 .disabled(ui_state.busy || loading)
                 .on_select(move |s: &mut State| s.github_toggle_self(&at, &viewer, assigned)),
-        );
+        ));
     }
     let (url, copy) = (data.item.url.clone(), data.item.url.clone());
     menu = menu
@@ -335,7 +340,10 @@ fn item_menu(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, ui_
             Some(detail) => format!("{}  {detail}", choice.label),
             None => choice.label.to_owned(),
         };
-        menu = menu.item(MenuItem::new(label).icon(glyph(choice.icon)).disabled(ui_state.busy).on_select(move |s: &mut State| s.github_set_state(&at, choice.action, choice.label)));
+        menu = menu.item(menu_gated(
+            s,
+            MenuItem::new(label).icon(glyph(choice.icon)).disabled(ui_state.busy).on_select(move |s: &mut State| s.github_set_state(&at, choice.action, choice.label)),
+        ));
     }
     menu.build(t, layer, trigger)
 }
@@ -367,11 +375,12 @@ fn meta(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, ui_state
         let mut none = row().gap(6.0).items_center().child(small(t, "No one"));
         if let Some((viewer, false, false)) = self_action(s, at, data) {
             let at = at.clone();
-            none = none.child(small(t, "\u{b7}")).child(
-                row().key("github-assign-yourself").role("button").label("Assign yourself").opacity(if ui_state.busy { 0.6 } else { 1.0 })
-                    .child(small(t, "Assign yourself"))
-                    .on_press(move |s: &mut State| s.github_toggle_self(&at, &viewer, false)),
-            );
+            // `disabled={actions.gated || actions.busy}` inside a `WriteGate`.
+            let off = ui_state.busy || !s.writes_admitted();
+            let assign = row().key("github-assign-yourself").role("button").label("Assign yourself").disabled(off).opacity(if off { 0.6 } else { 1.0 })
+                .child(small(t, "Assign yourself"));
+            let assign = if off { assign } else { assign.on_press(move |s: &mut State| s.github_toggle_self(&at, &viewer, false)) };
+            none = none.child(small(t, "\u{b7}")).child(gated(s, t, assign));
         }
         none
     } else {
@@ -519,13 +528,16 @@ fn bot_comment(t: &'static Tokens, comment: &Comment, open: bool, last: bool, ke
 fn merge_box(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, pr: &PullDetail, ui_state: &crate::github::ItemUi, refreshing: bool, layer: &mut Vec<El>) -> Option<El> {
     let c = &t.colors;
     let rules = logic::merge_box(data.item.state, pr, ui_state.method)?;
+    let refused = !s.writes_admitted();
     let busy = ui_state.acting || refreshing;
+    // `disabled={gated || busy}`: every control sits in a `WriteGate`.
+    let off = busy || refused;
     let (method_label, verb) = logic::method_words(ui_state.method);
     let trigger = row().key("github-merge-method").role("combobox").label("Merge method").h(36.0).w(176.0).px(12.0).items_center().justify_between().radius(6.0).border(1.0, c.input)
-        .opacity(if busy { 0.5 } else { 1.0 })
+        .opacity(if off { 0.5 } else { 1.0 })
         .child(text(method_label).font(sans(12.0, 400.0, 16.0)).color(c.foreground))
         .child(icon(glyph("ChevronDown"), 14.0).color(c.muted_foreground));
-    let trigger = if busy { trigger } else { trigger.on_press({
+    let trigger = if off { trigger } else { trigger.on_press({
             let at = at.clone();
             move |s: &mut State| s.github_open_for(MERGE_METHOD, &at)
         }) };
@@ -537,17 +549,23 @@ fn merge_box(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, pr:
             s.github_item_ui(&at).method = method;
         }));
     }
-    let merge = Button::new(verb).size(ButtonSize::Sm).disabled(busy || !rules.can_merge).build(t).key("github-merge")
+    let merge = Button::new(verb).size(ButtonSize::Sm).disabled(off || !rules.can_merge).build(t).key("github-merge")
         .on_press({
             let at = at.clone();
             move |s: &mut State| s.github_open_for(MERGE_CONFIRM, &at)
         });
-    let mut controls = row().gap(8.0).items_center().flex_wrap().child(methods.build(t, layer, trigger)).child(merge);
+    let mut controls = row().gap(8.0).items_center().flex_wrap()
+        .child(gated_if(refused, t, methods.build(t, layer, trigger)))
+        .child(gated_if(refused, t, merge));
     if let Some(action) = rules.auto_merge {
         let label = if action == MergeAction::DisableAutoMerge { "Disable auto-merge" } else { "Enable auto-merge" };
         let at = at.clone();
-        controls = controls.child(Button::new(label).variant(ButtonVariant::Outline).size(ButtonSize::Sm).disabled(busy).build(t).key("github-auto-merge")
-            .on_press(move |s: &mut State| s.github_merge(&at, action)));
+        controls = controls.child(gated_if(
+            refused,
+            t,
+            Button::new(label).variant(ButtonVariant::Outline).size(ButtonSize::Sm).disabled(off).build(t).key("github-auto-merge")
+                .on_press(move |s: &mut State| s.github_merge(&at, action)),
+        ));
     }
     let mut section = col().key("github-merge-box").role("region").label("Merge").w_full().gap(8.0).padding(12.0).radius(8.0).border(1.0, c.border).fill(c.card)
         .child(text("Merge").font(sans(14.0, 500.0, 20.0)).color(c.foreground));
@@ -573,9 +591,11 @@ fn merge_box(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, pr:
 /// `GithubCommentComposer`: Markdown that posts to GitHub. Cmd/Ctrl+Enter posts; the text
 /// clears only once GitHub accepts it.
 #[allow(clippy::too_many_arguments)]
-fn composer(t: &Tokens, at: &ItemRef, thread: Option<&str>, draft: &crate::github::Draft, pinned: bool, label: &str, submit: &str, placeholder: &str) -> El {
+fn composer(s: &State, t: &Tokens, at: &ItemRef, thread: Option<&str>, draft: &crate::github::Draft, pinned: bool, label: &str, submit: &str, placeholder: &str) -> El {
     let c = &t.colors;
-    let can = !draft.posting && !draft.body.text.trim().is_empty();
+    // `canSubmit = !gated && !posting && body.trim().length > 0`; the field is `disabled={gated}`.
+    let refused = !s.writes_admitted();
+    let can = !refused && !draft.posting && !draft.body.text.trim().is_empty();
     let slot = thread.map_or_else(|| "conversation".to_owned(), str::to_owned);
     let edit_at = at.clone();
     let edit_thread = thread.map(str::to_owned);
@@ -593,7 +613,9 @@ fn composer(t: &Tokens, at: &ItemRef, thread: Option<&str>, draft: &crate::githu
         .focus_within_ring(1.0, -1.0, c.focus_ring);
     // Read-only while posting, as React's `readOnly={posting}`: text typed then would be
     // cleared with the sent text.
-    let field = if draft.posting {
+    let field = if refused {
+        field.disabled(true)
+    } else if draft.posting {
         field
     } else {
         field.on_edit_menu(move |s: &mut State| {
@@ -605,6 +627,21 @@ fn composer(t: &Tokens, at: &ItemRef, thread: Option<&str>, draft: &crate::githu
             &mut draft.body
         })
     };
+    // `onKeyDown`: Cmd/Ctrl+Enter posts; Escape closes a reply box that is not posting.
+    let (key_at, key_thread, posting) = (at.clone(), thread.map(str::to_owned), draft.posting);
+    let field = field.on_key(move |s: &mut State, key: &rune::KeyEvent, _tx: &mut Tx| match key.key {
+        rune::Key::Enter if key.mods.cmd || key.mods.ctrl => {
+            s.github_post_comment(&key_at, key_thread.clone());
+            true
+        }
+        rune::Key::Escape if !posting && key_thread.is_some() => {
+            if let Some(id) = &key_thread {
+                s.github_item_ui(&key_at).replies.remove(id);
+            }
+            true
+        }
+        _ => false,
+    });
     let post_at = at.clone();
     let post_thread = thread.map(str::to_owned);
     let post = move |s: &mut State| s.github_post_comment(&post_at, post_thread.clone());
@@ -615,7 +652,7 @@ fn composer(t: &Tokens, at: &ItemRef, thread: Option<&str>, draft: &crate::githu
     if pinned {
         let send = Button::icon_only(glyph("ArrowUp"), if draft.posting { "Posting\u{2026}" } else { submit }, ButtonSize::Icon).disabled(!can).build(t)
             .key(format!("github-post-{slot}")).w(44.0).h(44.0).radius(22.0).on_press(post);
-        return out.child(row().w_full().gap(8.0).items_end().child(el().grow(1.0).min_w(0.0).child(field)).child(send));
+        return out.child(row().w_full().gap(8.0).items_end().child(el().grow(1.0).min_w(0.0).child(field)).child(gated_if(refused, t, send)));
     }
     let mut buttons = row().w_full().justify_end().gap(8.0);
     if let Some(id) = thread {
@@ -625,14 +662,18 @@ fn composer(t: &Tokens, at: &ItemRef, thread: Option<&str>, draft: &crate::githu
                 s.github_item_ui(&at).replies.remove(&id);
             }));
     }
-    buttons = buttons.child(Button::new(if draft.posting { "Posting\u{2026}" } else { submit }).variant(ButtonVariant::Secondary).size(ButtonSize::Sm).disabled(!can).build(t)
-        .key(format!("github-post-{slot}")).on_press(post));
+    buttons = buttons.child(gated_if(
+        refused,
+        t,
+        Button::new(if draft.posting { "Posting\u{2026}" } else { submit }).variant(ButtonVariant::Secondary).size(ButtonSize::Sm).disabled(!can).build(t)
+            .key(format!("github-post-{slot}")).on_press(post),
+    ));
     out.child(field).child(buttons)
 }
 
 /// `GithubReviewThreads`: file and line, badges, comments and a Reply box. Resolved threads
 /// start folded; Troupe never resolves a thread.
-fn threads(t: &'static Tokens, at: &ItemRef, threads: &[ReviewThread], ui_state: &crate::github::ItemUi, phone: bool) -> El {
+fn threads(s: &State, t: &'static Tokens, at: &ItemRef, threads: &[ReviewThread], ui_state: &crate::github::ItemUi, phone: bool) -> El {
     let c = &t.colors;
     let unresolved = threads.iter().filter(|t| !t.is_resolved).count();
     let mut out = col().key("github-threads").role("region").label("Review threads").w_full().gap(8.0).child(
@@ -677,14 +718,19 @@ fn threads(t: &'static Tokens, at: &ItemRef, threads: &[ReviewThread], ui_state:
                 );
             }
             body = body.child(match ui_state.replies.get(&thread.id) {
-                Some(draft) => composer(t, at, Some(&thread.id), draft, false, "Reply to this thread", "Reply", "Write a reply"),
+                Some(draft) => composer(s, t, at, Some(&thread.id), draft, false, "Reply to this thread", "Reply", "Write a reply"),
                 None => {
                     let (at, id) = (at.clone(), thread.id.clone());
-                    row().w_full().child(Button::new("Reply").variant(ButtonVariant::Ghost).size(if phone { ButtonSize::Touch } else { ButtonSize::Xs }).build(t).key(format!("github-reply-{}", thread.id))
-                        .grow(1.0)
-                        .on_press(move |s: &mut State| {
-                            s.github_item_ui(&at).replies.insert(id.clone(), crate::github::Draft::default());
-                        }))
+                    // `disabled={gated}` inside a `WriteGate`.
+                    let refused = !s.writes_admitted();
+                    row().w_full().child(gated_if(
+                        refused,
+                        t,
+                        Button::new("Reply").variant(ButtonVariant::Ghost).size(if phone { ButtonSize::Touch } else { ButtonSize::Xs }).disabled(refused).build(t).key(format!("github-reply-{}", thread.id))
+                            .on_press(move |s: &mut State| {
+                                s.github_item_ui(&at).replies.insert(id.clone(), crate::github::Draft::default());
+                            }),
+                    ))
                 }
             });
             card = card.child(body);
@@ -711,8 +757,11 @@ pub fn item_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
     if let Some((viewer, assigned, loading)) = self_action(s, &at, &data) {
         let at = at.clone();
         let label = if assigned { "Unassign me" } else { "Assign to me" };
-        let r = row_of("User", label).key("github-sheet-self").opacity(if busy || loading { 0.5 } else { 1.0 });
-        rows.push(if busy || loading { r } else { r.on_press(move |s: &mut State| s.github_toggle_self(&at, &viewer, assigned)) });
+        let refused = !s.writes_admitted();
+        let off = busy || loading || refused;
+        let r = row_of("User", label).key("github-sheet-self").opacity(if off { 0.5 } else { 1.0 });
+        let r = if refused { r.help(ui::READ_ONLY_SERVER_REASON) } else { r };
+        rows.push(if off { r } else { r.on_press(move |s: &mut State| s.github_toggle_self(&at, &viewer, assigned)) });
     }
     let (url, copy) = (data.item.url.clone(), data.item.url.clone());
     rows.push(row_of("User", "Edit assignees").key("github-sheet-assignees").on_press(move |s: &mut State| s.github_open_picker(PickerFor::Assignees(assignees_at.clone()), assignees.clone())));
@@ -732,8 +781,11 @@ pub fn item_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
         let mut group = col().w_full().items_stretch();
         for choice in choices {
             let at = at.clone();
-            let r = row_of(choice.icon, choice.label).opacity(if busy { 0.5 } else { 1.0 });
-            group = group.child(if busy { r } else { r.on_press(move |s: &mut State| s.github_set_state(&at, choice.action, choice.label)) });
+            let refused = !s.writes_admitted();
+            let off = busy || refused;
+            let r = row_of(choice.icon, choice.label).opacity(if off { 0.5 } else { 1.0 });
+            let r = if refused { r.help(ui::READ_ONLY_SERVER_REASON) } else { r };
+            group = group.child(if off { r } else { r.on_press(move |s: &mut State| s.github_set_state(&at, choice.action, choice.label)) });
         }
         sheet = sheet.child(group);
     }

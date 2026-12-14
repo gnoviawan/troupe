@@ -12,6 +12,7 @@ use ui::type_::{MICRO, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
+use crate::git_gate::gated;
 use crate::git::WorkingDiffView;
 use crate::sync::{CLOSED, Pending};
 
@@ -188,7 +189,8 @@ fn hunk_annotation(s: &State, t: &'static Tokens, view_id: &str, cwd: &str, path
         return col();
     };
     let verb = if staged { "Unstage" } else { "Stage" };
-    let busy = s.session.git.busy();
+    // `HunkActionBar`: both buttons are off, with the read-only reason, on a read-only server.
+    let busy = s.git_busy_in(cwd) || !s.writes_admitted();
     let press = |patch: String| {
         let (view_id, cwd, path) = (view_id.to_owned(), cwd.to_owned(), path.to_owned());
         move |s: &mut State| {
@@ -204,15 +206,20 @@ fn hunk_annotation(s: &State, t: &'static Tokens, view_id: &str, cwd: &str, path
     };
     let label = format!("{verb} hunk");
     let whole = hunk::button(t, &label, &label, busy).key(format!("git-hunk-{view_id}-{index}")).on_press(press(action.patch.clone()));
+    let whole = gated(s, t, whole);
     let mut bar = row().w_full().h(24.0).items_center().gap(8.0).pl(64.0).child(whole);
     if let Some(selected) = hunk::selected(&diff.view, action, path, staged) {
         let label = format!("{verb} selected lines");
         let shown = format!("{verb} selected ({})", selected.count);
         let button = hunk::button(t, &label, &shown, busy || selected.patch.is_none()).key(format!("git-lines-{view_id}-{index}"));
-        bar = bar.child(match selected.patch {
-            Some(patch) => button.on_press(press(patch)),
-            None => button,
-        });
+        bar = bar.child(gated(
+            s,
+            t,
+            match selected.patch {
+                Some(patch) => button.on_press(press(patch)),
+                None => button,
+            },
+        ));
     }
     bar
 }

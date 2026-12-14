@@ -19,6 +19,7 @@ use crate::State;
 use crate::github::{
     ASSIGNEE_MENU, Blocker, PICKER, PickerFor, REPO_SELECT, SORT_MENU, STATE_MENU, blocker,
 };
+use crate::git_gate::gated_if;
 use crate::github_logic as logic;
 
 const STATES: [(StateFilter, &str); 5] = [
@@ -525,7 +526,6 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
         (None, Some(Status::Error)) => "error",
         _ => "loading",
     };
-    let labels = !matches!(picker.of, PickerFor::Assignees(_));
     let options: Vec<(String, Option<String>, El)> = match (&picker.of, data) {
         (PickerFor::Assignees(_), Some(m)) => m.assignable_users.iter().map(|u| (u.clone(), None, ui::github::avatar(t, u, true))).collect(),
         (_, Some(m)) => m.labels.iter().map(|l| (l.name.clone(), l.description.clone(), ui::github::label_dot(t, &l.color))).collect(),
@@ -635,8 +635,9 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
         }
         if offer_create {
             let name = picker.query.text.trim().to_owned();
-            list = list.child(
-                row()
+            // `disabled={props.gated}`: the Create label row is off on a read-only server.
+            let refused = !s.writes_admitted();
+            let create_row = row()
                     .key("github-picker-create")
                     .role("menuitem")
                     .label(format!("Create label \u{201c}{name}\u{201d}"))
@@ -648,13 +649,16 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
                     .radius(8.0)
                     .hover(c.accent)
                     .child(icon(glyph("Plus"), 14.0).color(c.foreground))
-                    .child(text(format!("Create label \u{201c}{name}\u{201d}")).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate())
-                    .on_press(move |s: &mut State| {
-                        if let Some(p) = s.session.github.picker.as_mut() {
-                            p.create = Some((rune::TextEdit::new(&name), LABEL_SWATCHES[0], rune::TextEdit::default()));
-                        }
-                    }),
-            );
+                    .child(text(format!("Create label \u{201c}{name}\u{201d}")).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate());
+            list = list.child(if refused {
+                create_row.disabled(true).opacity(0.5).help(ui::READ_ONLY_SERVER_REASON)
+            } else {
+                create_row.on_press(move |s: &mut State| {
+                    if let Some(p) = s.session.github.picker.as_mut() {
+                        p.create = Some((rune::TextEdit::new(&name), LABEL_SWATCHES[0], rune::TextEdit::default()));
+                    }
+                })
+            });
         }
         if visible.is_empty() && !offer_create && status == "ready" {
             list = list.child(note(t, "No matches.").py(16.0));
@@ -672,13 +676,16 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
             logic::done_label(&picker.selected, &now, "assignee")
         }
     };
-    let gated = labels && false;
+    // `gated`: a write picker (an item's labels or assignees) on a read-only server; the label
+    // filter only narrows the list.
+    let gated = !matches!(picker.of, PickerFor::LabelFilter(_)) && !s.writes_admitted();
     let apply = Button::new(if picker.applying { "Saving\u{2026}".to_owned() } else { apply_label })
         .size(if touch { ButtonSize::Touch } else { ButtonSize::Sm })
         .disabled(picker.applying || gated || status != "ready")
         .build(t)
         .key("github-picker-apply")
         .on_press(|s: &mut State| s.github_apply_picker());
+    let apply = gated_if(gated, t, apply);
     let cancel = Button::new("Cancel")
         .variant(if touch { ButtonVariant::Outline } else { ButtonVariant::Ghost })
         .size(if touch { ButtonSize::Touch } else { ButtonSize::Sm })
@@ -737,12 +744,15 @@ fn create_form(s: &State, t: &'static Tokens, touch: bool) -> El {
                 p.create = None;
             }
         });
+    // `canCreate = !gated && !creating && name.trim().length > 0`, inside a `WriteGate`.
+    let refused = !s.writes_admitted();
     let create = Button::new(if picker.creating { "Creating\u{2026}" } else { "Create label" })
         .size(if touch { ButtonSize::Touch } else { ButtonSize::Sm })
-        .disabled(picker.creating || name.text.trim().is_empty())
+        .disabled(refused || picker.creating || name.text.trim().is_empty())
         .build(t)
         .key("github-create-label")
         .on_press(|s: &mut State| s.github_create_label());
+    let create = gated_if(refused, t, create);
     let mut form = col().key("github-create-form").w_full().gap(12.0).padding(if touch { 0.0 } else { 12.0 });
     if !touch {
         form = form.child(text("New label").font(sans(12.0, 500.0, 16.0)).color(c.foreground));

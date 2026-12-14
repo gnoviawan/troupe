@@ -613,6 +613,9 @@ impl State {
     /// The merge confirm's Confirm, or an auto-merge button: the action runs on GitHub.
     pub fn github_merge(&mut self, at: &ItemRef, action: MergeAction) {
         self.overlays.close(MERGE_CONFIRM);
+        if self.write_refused("github merge") {
+            return;
+        }
         let key = github::item_key(&at.cwd, at.repo, at.number);
         self.github_item_ui(at).acting = true;
         log::info!("[github] merge action {action:?} on #{}", at.number);
@@ -622,6 +625,9 @@ impl State {
     /// Posts the conversation comment, or a reply into `thread`. The text clears only once
     /// GitHub accepts it.
     pub fn github_post_comment(&mut self, at: &ItemRef, thread: Option<String>) {
+        if self.write_refused(if thread.is_some() { "github thread reply" } else { "github comment" }) {
+            return;
+        }
         let key = github::item_key(&at.cwd, at.repo, at.number);
         let item = self.github_item_ui(at);
         let draft = match &thread {
@@ -646,6 +652,9 @@ impl State {
     pub fn github_set_state(&mut self, at: &ItemRef, action: ItemStateAction, label: &str) {
         self.overlays.close(ITEM_MENU);
         self.overlays.close(STATE_BUTTON_MENU);
+        if self.write_refused("github item state") {
+            return;
+        }
         let key = github::item_key(&at.cwd, at.repo, at.number);
         self.github_item_ui(at).busy = true;
         self.github_write(Event::SetItemState(at.clone(), action), Then::Busy { key, what: label.to_lowercase() });
@@ -654,6 +663,9 @@ impl State {
     /// Assign or unassign the signed-in account.
     pub fn github_toggle_self(&mut self, at: &ItemRef, viewer: &str, assigned: bool) {
         self.overlays.close(ITEM_MENU);
+        if self.write_refused("github assign yourself") {
+            return;
+        }
         let key = github::item_key(&at.cwd, at.repo, at.number);
         self.github_item_ui(at).busy = true;
         let me = Some(vec![viewer.to_owned()]);
@@ -715,6 +727,7 @@ impl State {
 
     /// The picker's apply button.
     pub fn github_apply_picker(&mut self) {
+        let admitted = self.writes_admitted();
         let Some(picker) = self.session.github.picker.as_mut() else { return };
         let added = |next: &[String], prev: &[String]| -> Vec<String> { next.iter().filter(|v| !prev.contains(v)).cloned().collect() };
         let (selected, opened) = (picker.selected.clone(), picker.opened.clone());
@@ -734,6 +747,10 @@ impl State {
                     self.github_close_picker();
                     return;
                 }
+                if !admitted {
+                    log::warn!("[write-gate] github item edit refused: the server is read-only for remote clients");
+                    return;
+                }
                 picker.applying = true;
                 let session = picker.session;
                 self.github_write(Event::EditItem(at, edit), Then::Edit { session, what });
@@ -743,10 +760,15 @@ impl State {
 
     /// The create form's Create label.
     pub fn github_create_label(&mut self) {
+        let admitted = self.writes_admitted();
         let Some(picker) = self.session.github.picker.as_mut() else { return };
         let (PickerFor::Labels(at), Some((name, color, description))) = (&picker.of, &picker.create) else { return };
         let name = name.text.trim().to_owned();
         if name.is_empty() || picker.creating {
+            return;
+        }
+        if !admitted {
+            log::warn!("[write-gate] github create label refused: the server is read-only for remote clients");
             return;
         }
         let description = description.text.trim();

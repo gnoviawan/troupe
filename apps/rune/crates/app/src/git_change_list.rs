@@ -13,6 +13,7 @@ use theme::Tokens;
 use ui::git::{self as parts, RowState};
 
 use crate::State;
+use crate::git_gate::gated;
 
 /// The side panel's (and the phone sheet's) selection key; a Git tab keys its own by tab id.
 pub(crate) const PANEL: &str = "panel";
@@ -116,7 +117,9 @@ impl State {
 
 pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool, tab: Option<&str>) -> El {
     let (staged, unstaged) = lists(s, cwd);
-    let busy = s.session.git.busy();
+    // `WriteGate`: on a read-only server every stage, unstage and discard control is off and
+    // says why (`GitChangeList.tsx`: `gated={!admitted}`); so is a working copy that refuses writes.
+    let busy = s.git_busy_in(cwd) || !s.writes_admitted();
     let surface = surface_of(tab);
     let active = |path: &str, staged: bool| row_state(s, &surface, cwd, path, staged);
     let size = if touch { 16.0 } else { 13.0 };
@@ -131,6 +134,7 @@ pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool,
                 let (cwd, all, surface) = (cwd.to_owned(), all.clone(), surface.clone());
                 move |s: &mut State| s.git_index(false, cwd.clone(), all.to_vec(), Some(surface.clone()))
             });
+        let unstage_all = gated(s, t, unstage_all);
         let header = parts::section_header(t, "Staged", staged.len(), s.git_selection_count(&surface, cwd, true), vec![unstage_all]);
         let mut section = col().w_full().child(header);
         for file in &staged {
@@ -141,6 +145,7 @@ pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool,
                     let (cwd, path, surface) = (cwd.to_owned(), path.clone(), surface.clone());
                     move |s: &mut State| s.git_index(false, cwd.clone(), s.git_targets(&surface, &cwd, &path, true), Some(surface.clone()))
                 });
+            let unstage = gated(s, t, unstage);
             let state = active(&path, true);
             section = section.child(
                 parts::file_row(t, &file.path, &file.status, state, touch, vec![unstage])
@@ -154,22 +159,26 @@ pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool,
     let all: Rc<[String]> = unstaged.iter().map(|f| f.path.clone()).collect();
     if !unstaged.is_empty() {
         let (discard, stage) = (all.clone(), all.clone());
-        actions.push(
+        actions.push(gated(
+            s,
+            t,
             parts::action(t, "RotateCcw", "Discard all changes", 13.0, busy, true)
                 .key(format!("{kp}discard-all"))
                 .on_press({
                     let (cwd, surface) = (cwd.to_owned(), surface.clone());
                     move |s: &mut State| s.git_request_discard_in(&surface, cwd.clone(), discard.to_vec())
                 }),
-        );
-        actions.push(
+        ));
+        actions.push(gated(
+            s,
+            t,
             parts::action(t, "Plus", "Stage all changes", 13.0, busy, false)
                 .key(format!("{kp}stage-all"))
                 .on_press({
                     let (cwd, surface) = (cwd.to_owned(), surface.clone());
                     move |s: &mut State| s.git_index(true, cwd.clone(), stage.to_vec(), Some(surface.clone()))
                 }),
-        );
+        ));
     }
     let header = parts::section_header(t, "Changes", unstaged.len(), s.git_selection_count(&surface, cwd, false), actions);
     let mut section = col().w_full().child(header);
@@ -194,6 +203,7 @@ pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool,
                 let (cwd, path, surface) = (cwd.to_owned(), path.clone(), surface.clone());
                 move |s: &mut State| s.git_index(true, cwd.clone(), s.git_targets(&surface, &cwd, &path, false), Some(surface.clone()))
             });
+        let (discard, stage) = (gated(s, t, discard), gated(s, t, stage));
         let state = active(&path, false);
         section = section.child(
             parts::file_row(t, &file.path, &file.status, state, touch, vec![discard, stage])

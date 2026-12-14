@@ -66,13 +66,13 @@ impl Task {
             ),
             E::BranchSwitch(cwd, name) => chain(
                 cwd.clone(),
-                [Link::write(Call::BranchSwitch { cwd: cwd.clone(), name }, None, OnError::Abort), Link::ClearSelection],
-                after_mutation(&cwd).into_iter().chain([Link::Reconcile]),
+                [Link::write(Call::BranchSwitch { cwd: cwd.clone(), name: name.clone() }, None, OnError::Abort), Link::ClearSelection],
+                after_mutation(&cwd).into_iter().chain([Link::SyncBranch(name), Link::Reconcile]),
             ),
             E::BranchCreate(cwd, name) => chain(
                 cwd.clone(),
-                [Link::write(Call::CreateBranch { cwd: cwd.clone(), name }, None, OnError::Abort), Link::ClearSelection],
-                after_mutation(&cwd),
+                [Link::write(Call::CreateBranch { cwd: cwd.clone(), name: name.clone() }, None, OnError::Abort), Link::ClearSelection],
+                after_mutation(&cwd).into_iter().chain([Link::SyncBranch(name)]),
             ),
             other => unreachable!("not an action: {other:?}"),
         }
@@ -138,6 +138,8 @@ enum Link {
     Sub(Spawn),
     ClearSelection,
     Reconcile,
+    /// `updateStoresWithBranch`.
+    SyncBranch(String),
 }
 
 impl Link {
@@ -218,7 +220,7 @@ impl Cx<'_> {
     }
 
     /// Runs a task to its first wait. `Some` when it ended without one.
-    fn launch(&mut self, kind: Kind, parent: Option<TaskId>) -> (TaskId, Option<Outcome>) {
+    pub(super) fn launch(&mut self, kind: Kind, parent: Option<TaskId>) -> (TaskId, Option<Outcome>) {
         let id = self.state.book.next_task;
         self.state.book.next_task += 1;
         match self.begin(id, kind) {
@@ -322,6 +324,7 @@ impl Cx<'_> {
                 Link::Finally => {}
                 Link::ClearSelection => self.state.selected_file = None,
                 Link::Reconcile => self.effects.push(Effect::ReconcileWorktree { cwd: chain.cwd.clone() }),
+                Link::SyncBranch(name) => self.effects.push(Effect::BranchSynced { cwd: chain.cwd.clone(), name: name.clone() }),
                 Link::Sub(spawn) => {
                     if self.launch(Kind::Spawn(spawn, chain.cwd.clone()), Some(id)).1.is_none() {
                         return Poll::Pending(Kind::Chain(chain));
@@ -402,7 +405,10 @@ impl Cx<'_> {
             }
             Poll::Ready(outcome) => match parent {
                 Some(parent) => self.resume(parent),
-                None => self.effects.push(Effect::Settled { task: id, outcome }),
+                None => {
+                    self.tracked_done(id);
+                    self.effects.push(Effect::Settled { task: id, outcome });
+                }
             },
         }
     }
