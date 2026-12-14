@@ -25,6 +25,18 @@ use crate::machine::{Config, Effect, Event, Machine, SocketEvent};
 
 type Queue = Rc<RefCell<VecDeque<SocketEvent>>>;
 
+thread_local! {
+    /// The Connect session this page is signed in with, offered on its relay sockets.
+    static RELAY_BEARER: RefCell<Option<crate::relay_bearer::RelayBearer>> = const { RefCell::new(None) };
+}
+
+/// Sets the Connect session every relay socket this page opens from now on offers the edge
+/// (`relay_bearer`). One per page: a browser page is signed in to one account, whichever
+/// computer a socket goes to.
+pub fn set_relay_bearer(bearer: Option<crate::relay_bearer::RelayBearer>) {
+    RELAY_BEARER.with(|b| *b.borrow_mut() = bearer);
+}
+
 /// One open browser socket and the callbacks that must live as long as it.
 struct Socket {
     ws: WebSocket,
@@ -40,7 +52,14 @@ impl Socket {
         queue: &Queue,
         notify: &Rc<dyn Fn()>,
     ) -> Result<Self, JsValue> {
-        let ws = WebSocket::new(url)?;
+        let protocols = RELAY_BEARER.with(|b| crate::relay_bearer::subprotocols(url, b.borrow().as_ref()));
+        let ws = match protocols {
+            Some([relay, bearer]) => {
+                let list = js_sys::Array::of2(&JsValue::from_str(&relay), &JsValue::from_str(&bearer));
+                WebSocket::new_with_str_sequence(url, &list)?
+            }
+            None => WebSocket::new(url)?,
+        };
         let push = |queue: &Queue, notify: &Rc<dyn Fn()>| {
             let (queue, notify) = (queue.clone(), notify.clone());
             move |event: SocketEvent| {
