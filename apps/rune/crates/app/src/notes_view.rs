@@ -133,7 +133,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
         let field = text_input(&edit, sans(if phone { 15.0 } else { 13.0 }, 400.0, 19.0))
             .key(format!("note-edit-{id}"))
             .label(if note.kind == NoteKind::Excerpt { "Your note on this excerpt" } else { "Note" })
-            .placeholder("Add a note…", c.muted_foreground)
+            .placeholder(edit_placeholder(note.kind), c.muted_foreground)
             .color(c.foreground)
             .w_full()
             .min_h(72.0)
@@ -189,6 +189,11 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
         card = card.hover_group();
     }
     card.child(body).child(footer)
+}
+
+/// The edit field's placeholder (`NoteCard.tsx:222`); the quick-add field's is "Add a note…".
+pub(crate) fn edit_placeholder(kind: NoteKind) -> &'static str {
+    if kind == NoteKind::Excerpt { "Add your note…" } else { "Write a note…" }
 }
 
 fn quick_add(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> El {

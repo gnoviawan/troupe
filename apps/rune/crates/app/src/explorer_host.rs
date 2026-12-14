@@ -21,6 +21,10 @@ use ui::workspace::{DropTarget, Geometry, TabDrag};
 use crate::State;
 use crate::host::Fetch;
 
+/// `toastExpandFailed` (`use-explorer-entry-flows.ts:46`).
+pub(crate) const TARGET_FAILED: &str = "Could not open the target directory";
+pub(crate) const TARGET_FAILED_BODY: &str = "The folder could not be expanded. Try again once the tree is loaded.";
+
 #[derive(Default)]
 pub struct ExplorerHost {
     /// The panes' rects from the last frame, for a file drag to test (the workspace view keeps
@@ -292,7 +296,7 @@ impl State {
                     let url = format!("/fs/ls?path={}", ui::composer::encode_query(&dir));
                     match &mut self.session.host {
                         Some(host) => host.fetch(url, Fetch::ExplorerList(dir)),
-                        None => self.session.explorer.step(Event::Listed { dir, result: Err("No server".into()) }),
+                        None => self.explorer_listed(dir, Err("No server".into())),
                     }
                 }
                 Effect::Run(op) => self.run_op(op),
@@ -439,13 +443,28 @@ impl State {
         }
     }
 
+    /// A folder's listing answered. A New File or New Folder waiting on a folder that never
+    /// listed gives up with a toast and no input row (`expandDirectoryChain` answers
+    /// `load-failed`, and `startHeaderCreate` and `startCreateIn` toast it).
+    pub(crate) fn explorer_listed(&mut self, dir: String, result: Result<Vec<Entry>, String>) {
+        let waiting = result.is_err()
+            && matches!(&self.session.explorer.tree.inline, Some(model::explorer::Inline::Create { parent, .. }) if *parent == dir)
+            && !matches!(self.session.explorer.tree.listings.get(&dir), Some(model::explorer::Listing::Ready(_)));
+        self.session.explorer.step(Event::Listed { dir: dir.clone(), result });
+        if waiting {
+            log::warn!("[explorer] the create target {dir} could not be opened");
+            self.session.explorer.step(Event::CancelInline);
+            self.toasts.push(self.now, ToastKind::Error, TARGET_FAILED, Some(TARGET_FAILED_BODY));
+        }
+    }
+
     pub(crate) fn explorer_fetched(&mut self, tag: Fetch, result: Result<Value, HttpError>) {
         match tag {
             Fetch::ExplorerList(dir) => {
                 let result = result
                     .map_err(|e| e.to_string())
                     .and_then(|v| Entry::parse_listing(&v).ok_or_else(|| "the listing was not a list".to_owned()));
-                self.session.explorer.step(Event::Listed { dir, result });
+                self.explorer_listed(dir, result);
             }
             Fetch::ExplorerSearch(request) => {
                 let error = |e: HttpError| match e {

@@ -181,6 +181,8 @@ mod editor_tab_limit;
 #[cfg(test)]
 mod editor_tab_limit_tests;
 #[cfg(test)]
+mod unsupported_reveal_tests;
+#[cfg(test)]
 mod elicitation_tests;
 mod explorer_host;
 #[cfg(test)]

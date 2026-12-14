@@ -307,3 +307,19 @@ fn a_released_editor_answers_its_local_calls_closed() {
     assert!(matches!(answers[0].2, super::bridge::Reply::Err { code: Code::Closed, .. }), "{:?}", answers[0].2);
     assert_eq!(c.local_calls_waiting(), 0);
 }
+
+#[test]
+fn a_refused_close_while_switching_documents_toasts_reacts_title_with_the_error() {
+    let mut c = Canvases::default();
+    open_to_ready(&mut c, "p1", "/proj/design.figcraft", 3);
+    c.open("p1", "/proj/other.figcraft", true, 2_000.0);
+    let _ = c.take_effects();
+    c.replied("p1", Then::Close { mount_seq: 3, discard: false }, Err(("HOST_BUSY".into(), "the host is busy".into())), 2_100.0);
+    let fx = c.take_effects();
+    // `canvas-store.ts:674`: the error is in the title, with no description.
+    assert!(
+        fx.iter().any(|e| matches!(e, Effect::Toast { error: true, title, detail: None } if title == "Could not close the open canvas: the host is busy")),
+        "{fx:?}"
+    );
+    assert!(c.session("p1").is_some_and(|s| !s.closing && s.reopen_after.is_none()), "the open canvas stays and nothing reopens");
+}

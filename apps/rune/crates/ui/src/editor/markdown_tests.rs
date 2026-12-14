@@ -38,7 +38,7 @@ fn view_with_diagrams(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
     let t = theme::tokens("termul", true);
     let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
     let pane = |_: &Editors, _: &str| rune::el();
-    let host = super::PreviewHost { phone: false, html: &pane, diagrams: Some(diagram_hooks()), on_link: None };
+    let host = super::PreviewHost { phone: false, html: &pane, diagrams: Some(diagram_hooks()), on_link: None, reveal: None };
     super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
 }
 
@@ -47,7 +47,7 @@ fn view_phone(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
     let t = theme::tokens("termul", true);
     let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
     let pane = |_: &Editors, _: &str| rune::el();
-    let host = super::PreviewHost { phone: true, html: &pane, diagrams: None, on_link: None };
+    let host = super::PreviewHost { phone: true, html: &pane, diagrams: None, on_link: None, reveal: None };
     super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
 }
 
@@ -289,7 +289,7 @@ fn html_view(s: &Editors, _cx: &mut rune::Cx<Editors>, phone: bool) -> El {
     let t = theme::tokens("termul", true);
     let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
     let pane = |_: &Editors, p: &str| rune::el().key(format!("app-preview-{p}"));
-    let host = super::PreviewHost { phone, html: &pane, diagrams: None, on_link: None };
+    let host = super::PreviewHost { phone, html: &pane, diagrams: None, on_link: None, reveal: None };
     super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
 }
 
@@ -584,4 +584,27 @@ fn the_document_view_hands_its_confirm_the_href_as_written() {
     assert_eq!(link_target("mailto:123@example.com", true), LinkTarget::Url("mailto:123@example.com".into()), "classify would call it a file");
     // Chat keeps classifying: a relative link names a file.
     assert_eq!(link_target("./report.html?view=print", false), LinkTarget::File("./report.html".into()));
+}
+
+/// The tooltip of segment `i` of `path`'s view-mode track.
+fn mode_help(rt: &Runtime<Editors>, path: &str, i: usize) -> Option<String> {
+    let key = format!("editor-view-mode-{path}/{i}");
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str())).and_then(|e| e.help)
+}
+
+#[test]
+fn the_view_mode_buttons_carry_reacts_titles() {
+    // `EditorToolbar.tsx` VIEW_MODE_SEGMENTS: Markdown has Preview and Source.
+    let md = open("/p/m.md", "# a\n");
+    assert_eq!(mode_help(&md, "/p/m.md", 0).as_deref(), Some("Switch to preview mode"));
+    assert_eq!(mode_help(&md, "/p/m.md", 1).as_deref(), Some("Switch to source mode"));
+    // HTML adds Split between them.
+    let html = open_html(false);
+    let path = "/p/site/index.html";
+    assert_eq!(mode_help(&html, path, 0).as_deref(), Some("Switch to preview mode"));
+    assert_eq!(mode_help(&html, path, 1).as_deref(), Some("Show source and preview side by side"));
+    assert_eq!(mode_help(&html, path, 2).as_deref(), Some("Switch to source mode"));
+    // A source file's only mode is Source.
+    let rs = open("/p/main.rs", "fn main() {}\n");
+    assert_eq!(mode_help(&rs, "/p/main.rs", 0).as_deref(), Some("Switch to source mode"));
 }

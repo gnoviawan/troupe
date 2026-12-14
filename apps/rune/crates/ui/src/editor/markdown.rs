@@ -199,12 +199,7 @@ pub(super) struct Shell {
 /// Preview / Source switch, the outline toggle, and the phone shell's Save button.
 pub(super) fn toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, preview: bool, shell: Shell, toc_open: bool, stats: Option<String>) -> El {
     let picked = path.to_owned();
-    let switch = crate::Segmented::new("View mode", &["Preview", "Source"], usize::from(!preview)).build(
-        t,
-        &format!("editor-view-mode-{path}"),
-        false,
-        move |s: &mut S, i| lens(s).set_preview(&picked, i == 0),
-    );
+    let switch = icon_switch(t, path, &[PREVIEW, SOURCE], usize::from(!preview), move |s: &mut S, i| lens(s).set_preview(&picked, i == 0));
     bar(t, lens, path, switch, shell, Some(toc_open), stats)
 }
 
@@ -212,11 +207,15 @@ pub(super) fn toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str,
 /// a split file shows its preview (`EditorToolbar`'s mobile shell).
 pub(super) fn html_toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, mode: HtmlMode, shell: Shell) -> El {
     let modes: Vec<HtmlMode> = HtmlMode::ALL.into_iter().filter(|m| !shell.phone || *m != HtmlMode::Split).collect();
-    let labels: Vec<&str> = modes.iter().map(|m| m.label()).collect();
+    let segments: Vec<Segment> = modes.iter().map(|m| match m {
+        HtmlMode::Preview => PREVIEW,
+        HtmlMode::Split => SPLIT,
+        HtmlMode::Source => SOURCE,
+    }).collect();
     let shown = mode.on_phone(shell.phone);
     let active = modes.iter().position(|m| *m == shown).unwrap_or(0);
     let picked = path.to_owned();
-    let switch = crate::Segmented::new("View mode", &labels, active).build(t, &format!("editor-view-mode-{path}"), false, move |s: &mut S, i| {
+    let switch = icon_switch(t, path, &segments, active, move |s: &mut S, i| {
         if let Some(mode) = modes.get(i) {
             lens(s).set_html_mode(&picked, *mode);
         }
@@ -227,7 +226,7 @@ pub(super) fn html_toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: 
 /// The toolbar of a source file: Source is its only view mode, so the switch
 /// is inert; the phone shell's Save button is the same (`EditorToolbar`).
 pub(super) fn source_toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, shell: Shell) -> El {
-    let switch = crate::Segmented::new("View mode", &["Source"], 0).build(t, &format!("editor-view-mode-{path}"), false, |_: &mut S, _| {});
+    let switch = icon_switch(t, path, &[SOURCE], 0, |_: &mut S, _| {});
     bar(t, lens, path, switch, shell, None, None)
 }
 
@@ -525,23 +524,34 @@ fn checkerboard(t: &'static Tokens, width: f32, height: f32) -> El {
 /// Preview / Source for an SVG, without the Markdown outline (`VIEW_MODES` `preview`, `code`).
 pub(super) fn svg_toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, preview: bool, shell: Shell) -> El {
     let picked = path.to_owned();
-    let switch = icon_switch(t, path, preview, move |s: &mut S, i| lens(s).set_preview(&picked, i == 0));
+    let switch = icon_switch(t, path, &[PREVIEW, SOURCE], usize::from(!preview), move |s: &mut S, i| lens(s).set_preview(&picked, i == 0));
     bar(t, lens, path, switch, shell, None, None)
 }
 
-/// Preview and Source with the Eye and Code2 icons, plus the words (`EditorToolbar`).
-fn icon_switch<S: 'static>(t: &'static Tokens, path: &str, preview: bool, on_pick: impl Fn(&mut S, usize) + Clone + 'static) -> El {
+/// One view mode of `EditorToolbar`'s `VIEW_MODE_SEGMENTS`: its word, its tooltip and its icon.
+#[derive(Clone, Copy)]
+struct Segment {
+    label: &'static str,
+    title: &'static str,
+    icon: &'static rune::Icon,
+}
+
+const PREVIEW: Segment = Segment { label: "Preview", title: "Switch to preview mode", icon: &theme::icons::EYE };
+const SPLIT: Segment = Segment { label: "Split", title: "Show source and preview side by side", icon: &theme::icons::COLUMNS2 };
+const SOURCE: Segment = Segment { label: "Source", title: "Switch to source mode", icon: &theme::icons::CODE2 };
+
+/// The view-mode track: each mode's icon, word and tooltip (`EditorToolbar`).
+fn icon_switch<S: 'static>(t: &'static Tokens, path: &str, items: &[Segment], active: usize, on_pick: impl Fn(&mut S, usize) + Clone + 'static) -> El {
     let c = &t.colors;
-    let items: [(&str, &rune::Icon); 2] = [("Preview", &theme::icons::EYE), ("Source", &theme::icons::CODE2)];
-    let active = usize::from(!preview);
     let mut track = row().role("tablist").label("View mode").gap(2.0).padding(3.0).radius(8.0).fill(c.card).border(1.0, c.border);
-    for (i, (name, glyph)) in items.iter().enumerate() {
+    for (i, Segment { label: name, title, icon: glyph }) in items.iter().enumerate() {
         let on = i == active;
         let ink = if on { c.foreground } else { c.muted_foreground };
         let mut seg = row()
             .key(crate::Segmented::segment_key(&format!("editor-view-mode-{path}"), i))
             .role("tab")
             .label((*name).to_owned())
+            .help(*title)
             .checked(on)
             .h(28.0)
             .px(8.0)

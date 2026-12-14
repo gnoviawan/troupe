@@ -265,3 +265,11 @@ fn a_narrow_notes_panel_hides_the_meta_and_keeps_the_actions() {
     assert!(crate::tests::present(&rt, "note-footer-n1"));
     assert!(crate::tests::present(&rt, "note-actions-n1"), "the actions stay");
 }
+
+#[test]
+fn the_edit_field_asks_for_the_note_in_reacts_words() {
+    use model::notes::NoteKind;
+    // `NoteCard.tsx:222`: an excerpt's note and a free note ask differently.
+    assert_eq!(crate::notes_view::edit_placeholder(NoteKind::Excerpt), "Add your note…");
+    assert_eq!(crate::notes_view::edit_placeholder(NoteKind::Freeform), "Write a note…");
+}

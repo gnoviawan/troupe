@@ -62,6 +62,9 @@ pub struct Canvases {
     pub(super) local_answers: Vec<(String, u64, Reply)>,
 }
 
+/// `openCanvas`'s toast when the document already open refuses to close (`canvas-store.ts:674`).
+pub(super) const CLOSE_OPEN_FAILED: &str = "Could not close the open canvas";
+
 impl Canvases {
     pub fn take_effects(&mut self) -> Vec<Effect> {
         self.sync_gateway();
@@ -360,9 +363,12 @@ impl Canvases {
             Err((code, message)) => {
                 log::warn!("[canvas] canvas unmount refused for project {project_id}: {code} {message}");
                 s.closing = false;
-                s.reopen_after = None;
+                let switching = s.reopen_after.take().is_some();
                 if code == "SAVE_FAILED" {
                     s.unsaved_close = Some(message);
+                } else if switching {
+                    // `openCanvas`: another document was asked for, and the open one would not close.
+                    self.toast(true, format!("{CLOSE_OPEN_FAILED}: {message}"), None);
                 } else {
                     self.toast(true, "Could not close the canvas", Some(message));
                 }

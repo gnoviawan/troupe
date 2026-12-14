@@ -85,6 +85,9 @@ pub fn panel<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, 
             .disabled(!ready || session.saving > 0)
             .build(t)
             .key("canvas-save")
+            // `CanvasPanel`: `aria-label` and `title` are both "Save canvas".
+            .label("Save canvas")
+            .help("Save canvas")
             .on_press(move |s: &mut S| lens(s).save(&save_project)),
     );
     let mut pane = col().key(format!("canvas-panel-{project_id}")).w_full().grow(1.0).min_h(0.0).fill(c.background).child(header);

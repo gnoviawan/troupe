@@ -124,3 +124,13 @@ fn desktop_panel_conflict_bar_crash_notice_and_unmount_confirm() {
     let fx = rt.state.canvases.take_effects();
     assert!(fx.iter().any(|e| matches!(e, Effect::Post { route: "/canvas/close", body, .. } if body["discard"] == true)));
 }
+
+#[test]
+fn the_save_button_is_named_and_titled_save_canvas() {
+    let mut rt = Runtime::new(Host { canvases: ready_canvases(), phone: false }, render, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(1.0 / 60.0);
+    // `CanvasPanel`: the button reads "Save", and its `aria-label` and `title` are "Save canvas".
+    let save = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("canvas-save")).expect("the Save button");
+    assert_eq!(save.label.as_deref(), Some("Save canvas"));
+    assert_eq!(save.help.as_deref(), Some("Save canvas"));
+}

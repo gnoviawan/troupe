@@ -114,7 +114,7 @@ fn durations_read_as_the_web_footer_writes_them() {
 fn draw(v: &Viewers, _cx: &mut rune::Cx<Viewers>) -> rune::El {
     let t = theme::tokens("termul", true);
     let path = v.files.keys().next().cloned().unwrap_or_default();
-    super::view(v, |v| v, |v| v, t, &path).unwrap_or_else(rune::el)
+    super::view(v, |v| v, |v| v, t, &path, None).unwrap_or_else(rune::el)
 }
 
 #[test]
@@ -267,4 +267,25 @@ mod video {
         v.close("/p/clip.mov");
         assert_eq!(staged(".mov"), before, "closing removes the staged clip");
     }
+}
+
+/// A 1 x 1 PNG.
+const PNG: [u8; 70] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44,
+    0x41, 0x54, 0x78, 0xda, 0x63, 0x64, 0x60, 0xf8, 0x5f, 0x0f, 0x00, 0x02, 0x87, 0x01, 0x80, 0xeb, 0x47, 0xba, 0x92, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+#[test]
+fn the_image_footers_one_to_one_and_fit_buttons_have_reacts_titles() {
+    // `ImageViewer.tsx`: `title="Actual size"` on 1:1 and `title="Fit to pane"` on Fit.
+    let mut v = Viewers { images: Some(rune::ImageCache::new(std::sync::Arc::new(|| {}))), ..Viewers::default() };
+    v.open("/p/a.png", MediaKind::Image);
+    v.loaded("/p/a.png", Ok(PNG.to_vec()));
+    settle(&mut v);
+    let mut rt = rune::Runtime::new(v, draw, (1000.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let help = |label: &str| rt.elements().into_iter().find(|e| !e.exiting && e.role == "button" && e.label.as_deref() == Some(label)).and_then(|e| e.help);
+    assert_eq!(help("1:1").as_deref(), Some("Actual size"));
+    assert_eq!(help("Fit").as_deref(), Some("Fit to pane"));
 }
