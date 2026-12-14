@@ -332,3 +332,68 @@ fn connecting_saved_hosts_skips_archived_shown_and_parked_ones() {
     assert_eq!(s.fleet.parked.keys().collect::<Vec<_>>(), vec!["host-c"]);
     assert_eq!(s.fleet.parked["host-c"].session.server, "kept");
 }
+
+#[test]
+fn a_parked_host_holds_no_copy_of_the_windows_caches() {
+    let mut s = shown(LOCAL_HOST_ID);
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    s.host_switcher.now_override = Some(NOW);
+    save_host_at(&mut s, "host-b", REFUSED);
+    let mut incoming = fresh("host-c");
+    save_host_at(&mut incoming, "host-stale", REFUSED);
+
+    s.connect_saved_hosts();
+    s.focus(incoming);
+
+    for (id, parked) in &s.fleet.parked {
+        assert!(parked.remote_hosts.hosts().is_empty(), "{id} keeps saved hosts");
+        assert!(parked.offline_chats == Default::default(), "{id} keeps an offline cache");
+    }
+    let saved: Vec<String> = s.remote_hosts.hosts().into_iter().map(|h| h.id).collect();
+    assert_eq!(saved, vec!["host-b"], "the window keeps its own copy");
+}
+
+#[test]
+fn a_parked_host_races_the_routes_of_the_host_it_was_asked_for() {
+    use client::device::DeviceCredentialStore;
+    let mut s = shown(LOCAL_HOST_ID);
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    s.host_switcher.now_override = Some(NOW);
+    let store = std::sync::Arc::new(client::device::MemoryDeviceStore::new());
+    s.host_switcher.device_auth = Some(client::DeviceAuth::new(store.clone()));
+    // Two saved hosts reached at the same addresses, both with a credential.
+    let routes = [REFUSED, "http://127.0.0.2:9"].map(|url| Route {
+        url: url.into(),
+        kind: RouteKind::Tunnel,
+        source: RouteSource::Advertised,
+    });
+    for id in ["host-a", "host-b"] {
+        let host = AuthHost { id: id.into(), display_name: id.into(), public_spki: format!("spki-{id}"), generation: 1 };
+        s.remote_hosts.upsert_host(&host, &routes, crate::ids::now_ms() as u64).unwrap();
+        let mut record = client::device::generate_device_key().unwrap();
+        record.host_public_spki = Some(format!("spki-{id}"));
+        record.credential = Some("credential".into());
+        record.device_id = Some(format!("device-{id}"));
+        store.save(id, &record);
+    }
+
+    s.connect_parked("host-b");
+
+    assert_eq!(s.fleet.parked["host-b"].session.race_host.as_deref(), Some("host-b"));
+}
+
+#[test]
+fn a_parked_host_starts_with_the_windows_notification_preference() {
+    let mut s = shown(LOCAL_HOST_ID);
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    s.host_switcher.now_override = Some(NOW);
+    let memory = std::sync::Arc::new(crate::push_tests::MemoryStore::default());
+    crate::push_storage::save_hide_content_for_host(memory.as_ref(), None, false).unwrap();
+    s.push.store = memory;
+    save_host_at(&mut s, "host-b", REFUSED);
+
+    s.connect_saved_hosts();
+
+    assert!(!s.fleet.parked["host-b"].push.hide_content);
+}
+

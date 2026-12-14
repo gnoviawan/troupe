@@ -44,17 +44,20 @@ impl State {
         self.push.status(self.first_run.remote_policy.as_deref())
     }
 
+    /// The native app's notification preference, kept once for the window.
+    pub(crate) fn push_load_native_prefs(&mut self) {
+        if let Some(hide) = push_storage::load_hide_content_for_host(self.push.store.as_ref(), None) {
+            self.push.hide_content = hide;
+        }
+    }
+
     pub(crate) fn current_host_id(&self) -> Option<String> {
         self.session.remote_host.as_ref().map(|h| h.id.clone())
     }
 
     pub(crate) fn push_start(&mut self, search: &str) {
         if !self.push.env.is_web {
-            if let Some(hide) =
-                push_storage::load_hide_content_for_host(self.push.store.as_ref(), None)
-            {
-                self.push.hide_content = hide;
-            }
+            self.push_load_native_prefs();
         } else {
             bridge::subscribe_navigate(self.push.inbox.clone(), self.waker.clone());
         }

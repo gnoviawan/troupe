@@ -62,4 +62,7 @@ pub struct HostSession {
     pub project_ui: project_settings::ProjectSettingsUi,
     /// The snapshots page, its dialogs and `model::snapshots`.
     pub snapshots: snapshots::SnapshotsUi,
+    /// The saved host `setup_host` built this host's route race from. Tests read it.
+    #[cfg(test)]
+    pub(crate) race_host: Option<String>,
 }

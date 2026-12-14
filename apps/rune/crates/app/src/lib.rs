@@ -725,6 +725,8 @@ impl Default for State {
                 secrets: project_secrets::Gate::default(),
                 project_ui: project_settings::ProjectSettingsUi::default(),
                 snapshots: snapshots::SnapshotsUi::default(),
+                #[cfg(test)]
+                race_host: None,
             },
             remote_hosts,
             offline_chats: remote_hosts::load_offline_chats(),
@@ -956,7 +958,7 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
             state.first_run_start(config, wake);
             return;
         }
-        setup_host(state, wake, config);
+        setup_host(state, wake, config, None);
     } else {
         setup_host_caches(state, &wake);
     }
@@ -965,11 +967,18 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
 /// The per-host half of `setup_with_config`: the image and clip caches that wake the
 /// window, then the terminal and `/ws` links. A parked host is set up with this alone,
 /// since the launch hash, push, What's New and back-press hooks belong to the window.
-pub(crate) fn setup_host(state: &mut State, wake: Waker, config: Config) {
+///
+/// `host_id` names the saved host the route race is built from. Without it the race finds
+/// the host by `config`'s URL, which is ambiguous when two saved hosts share a relay origin.
+pub(crate) fn setup_host(state: &mut State, wake: Waker, config: Config, host_id: Option<&str>) {
     setup_host_caches(state, &wake);
     state.remember_launch_config(&config);
     state.session.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
-    let race = state.route_race_config(&config);
+    let race = state.route_race_config_for(host_id, &config);
+    #[cfg(test)]
+    {
+        state.session.race_host = race.as_ref().map(|r| r.host_id.clone());
+    }
     state.connect(Host::connect_with_race(config, wake, race));
 }
 
