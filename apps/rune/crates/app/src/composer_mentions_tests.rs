@@ -346,7 +346,7 @@ fn escape_in_a_drilled_panel_closes_the_menu_and_reopens_at_the_root() {
 #[test]
 fn a_project_at_the_filesystem_root_keeps_explorer_and_lists_slash() {
     let (mut s, host) = chat();
-    let mut list = s.session.chats.list.clone();
+    let mut list = s.session.chats.list().to_vec();
     list[0].cwd = Some("/".into());
     s.session.chats.replace(list);
     s.draft_mut(&host).edit.insert("@");
@@ -421,7 +421,7 @@ fn a_project_at_slash_searches_file_names_under_slash() {
 fn a_recent_picked_from_another_roots_listing_is_stored_relative_to_this_composer() {
     let (mut s, host) = chat();
     s.session.device_id = "dev-1".into();
-    let mut list = s.session.chats.list.clone();
+    let mut list = s.session.chats.list().to_vec();
     list[0].cwd = Some("/w/alpha/src".into());
     s.session.chats.replace(list);
     let partition = mention_recents_partition("p-a", "/w/alpha/src");

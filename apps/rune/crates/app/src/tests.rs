@@ -468,11 +468,11 @@ fn an_untitled_chat_tab_falls_back_to_its_agent_name() {
     s.install_new_chat("chat-1", "agent-1");
     s.session.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude Code".into(), raw: Value::Null }];
     s.session.composer.namespaces.insert("chat-1".into(), "config:cfg-a".into());
-    s.session.chats.list.iter_mut().find(|chat| chat.session_id == "chat-1").expect("the chat").title.clear();
+    s.session.chats.list_mut().iter_mut().find(|chat| chat.session_id == "chat-1").expect("the chat").title.clear();
     let tab = model::workspace::Tab::AgentChat { id: "chat-chat-1".into(), session_id: "chat-1".into(), mount_key: None };
     assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Claude Code"));
     // A listed chat whose title is null reads as the placeholder; it is not a name either.
-    s.session.chats.list.iter_mut().find(|chat| chat.session_id == "chat-1").expect("the chat").title = model::chats::UNTITLED_HOST_TITLE.into();
+    s.session.chats.list_mut().iter_mut().find(|chat| chat.session_id == "chat-1").expect("the chat").title = model::chats::UNTITLED_HOST_TITLE.into();
     assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Claude Code"), "the untitled placeholder falls back to the agent");
     s.session.chat.acp.sessions.get_mut("chat-1").expect("the live session").title = Some("Named chat".into());
     assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Named chat"), "a live title still wins");

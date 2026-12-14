@@ -200,7 +200,7 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
         .unwrap_or_default();
     let quick: Vec<QuickChat> = s
         .session.chats
-        .list
+        .list()
         .iter()
         .filter(|c| c.is_quick())
         .map(|c| QuickChat {

@@ -38,7 +38,7 @@ pub const COLOURS: [&str; 9] = [
 ];
 
 /// What the colour picker recolours, or the rename field renames.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Paint {
     Project(String),
     Group(String),
@@ -121,6 +121,8 @@ pub struct RailUi {
     pub project_drag: Option<crate::rail_project_drag::ProjectDrag>,
     /// Last-layout rail row geometry for project/group drag hit testing.
     pub project_drag_geometry: crate::rail_project_drag::DragGeometry,
+    /// What the rail's cached lists were built from (`rail_stamp`).
+    pub stamps: crate::rail_stamp::Stamps,
 }
 
 impl State {

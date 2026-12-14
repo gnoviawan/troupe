@@ -9,21 +9,22 @@ use rune::{El, row};
 use theme::Tokens;
 use ui::shell;
 
-use crate::rail_live::ProjectStatus;
+use crate::rail_live::{ProjectStatus, RailIndex};
 use crate::{State, ids};
 
 /// A project row's status for the rail: the full count when its list is folded or it lists no
 /// chat, else only the requests its drawn rows do not show (`attentionOutsideRows`).
-pub(crate) fn row_status(s: &State, project: &Project, chats: &[&Chat], hidden: bool) -> ProjectStatus {
-    let mut status = s.project_status(&project.id);
+pub(crate) fn row_status(ix: &RailIndex, project: &Project, chats: &[&Chat], hidden: bool) -> ProjectStatus {
+    let mut status = ix.project_status(&project.id);
     if hidden || chats.is_empty() {
         return status;
     }
+    let s = ix.s;
     let open = crate::view::active_chat_session(s);
     let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     let all = s.rail.shown_all.contains(&project.id);
     let rows: Vec<&str> = chats.iter().map(|c| c.session_id.as_str()).collect();
-    let (count, first) = model::chat_activity::attention_outside_rows(&project.id, &s.needs_you_chats(), &rows, |i| {
+    let (count, first) = model::chat_activity::attention_outside_rows(&project.id, ix.needs_you(), &rows, |i| {
         crate::rail_view::row_shown(i, pinned, all)
     });
     status.attention = count;
@@ -70,12 +71,16 @@ pub(crate) fn project_label(project: &Project, active: bool, crashed: bool) -> S
 /// or the stack of a chat that ran with two or more. `cutout` is the row's surface; `phone`
 /// draws the stack's "+N" at the phone's 15 px.
 pub(crate) fn chat_icon(s: &State, t: &'static Tokens, chat: &Chat, cutout: impl Into<ui::shell::Cutout>, size: f32, phone: bool) -> El {
-    chat_icon_in(s, t, chat, cutout, size, phone, false)
+    icon_box(s, t, chat, &s.row_agents(chat), cutout, size, phone, false)
 }
 
-/// [`chat_icon`]; `collapsed` (the collapsed rail) drops a big stack's "+N".
-pub(crate) fn chat_icon_in(s: &State, t: &'static Tokens, chat: &Chat, cutout: impl Into<ui::shell::Cutout>, size: f32, phone: bool, collapsed: bool) -> El {
-    let agents = s.row_agents(chat);
+/// [`chat_icon`] in a rail build; `collapsed` (the collapsed rail) drops a big stack's "+N".
+pub(crate) fn chat_icon_in(ix: &RailIndex, t: &'static Tokens, chat: &Chat, cutout: impl Into<ui::shell::Cutout>, size: f32, collapsed: bool) -> El {
+    icon_box(ix.s, t, chat, &ix.row_agents(chat), cutout, size, false, collapsed)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn icon_box(s: &State, t: &'static Tokens, chat: &Chat, agents: &[String], cutout: impl Into<ui::shell::Cutout>, size: f32, phone: bool, collapsed: bool) -> El {
     if agents.len() < 2 {
         let data = crate::agent_icons::chat_data(s, &chat.session_id);
         // `RailChatIcon` is an `AgentGlyph`: lucide `Bot` when the agent has no icon, never a
@@ -101,6 +106,16 @@ pub(crate) fn chat_facts(s: &State, chat: &Chat) -> ChatFacts {
         state: s.chat_live_state(&chat.session_id),
         started_by: chat.absorbed.iter().chain([&chat.session_id]).find_map(|id| s.chat_started_by(id)),
         agents: s.row_agents(chat).len(),
+        age: ids::age(ids::now_ms(), chat.last_activity_at),
+    }
+}
+
+/// [`chat_facts`] in a rail build.
+pub(crate) fn chat_facts_in(ix: &RailIndex, chat: &Chat) -> ChatFacts {
+    ChatFacts {
+        state: ix.live_state(&chat.session_id),
+        started_by: chat.absorbed.iter().chain([&chat.session_id]).find_map(|id| ix.started_by(id)),
+        agents: ix.row_agents(chat).len(),
         age: ids::age(ids::now_ms(), chat.last_activity_at),
     }
 }

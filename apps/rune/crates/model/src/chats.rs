@@ -4,9 +4,11 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+
+use crate::acp::{ChainNode, fold_nodes};
 
 /// One persisted chat (`PersistedSessionSummary`, the fields the lists show).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -119,10 +121,30 @@ impl Chat {
 }
 
 /// The chats this client knows, newest first.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Chats {
-    pub list: Vec<Chat>,
+    list: Vec<Chat>,
     pub is_loaded: bool,
+    /// Moves on every write to `list` and never comes back to an old value, so equal
+    /// revisions mean the same list.
+    rev: u64,
+}
+
+fn next_rev() -> u64 {
+    static REV: AtomicU64 = AtomicU64::new(1);
+    REV.fetch_add(1, Ordering::Relaxed)
+}
+
+impl Default for Chats {
+    fn default() -> Self {
+        Self { list: Vec::new(), is_loaded: false, rev: next_rev() }
+    }
+}
+
+impl PartialEq for Chats {
+    fn eq(&self, other: &Self) -> bool {
+        self.list == other.list && self.is_loaded == other.is_loaded
+    }
 }
 
 impl Chats {
@@ -136,6 +158,25 @@ impl Chats {
         });
         self.list = list;
         self.is_loaded = true;
+        self.rev = next_rev();
+    }
+
+    /// Every chat, newest first.
+    #[must_use]
+    pub fn list(&self) -> &[Chat] {
+        &self.list
+    }
+
+    /// The list to edit in place; the revision moves.
+    pub fn list_mut(&mut self) -> &mut Vec<Chat> {
+        self.rev = next_rev();
+        &mut self.list
+    }
+
+    /// The list's revision: unchanged while the list is.
+    #[must_use]
+    pub fn rev(&self) -> u64 {
+        self.rev
     }
 
     /// The project's chats, newest first.
@@ -155,7 +196,7 @@ impl Chats {
 
     /// Drops a chat the host deleted, before the next list lands.
     pub fn remove(&mut self, session_id: &str) {
-        self.list.retain(|c| c.session_id != session_id);
+        self.list_mut().retain(|c| c.session_id != session_id);
     }
 }
 
@@ -172,19 +213,21 @@ fn untitled_title(title: &str) -> bool {
 /// naming the older sessions. `edge` is a chat's `continuedFrom`. Rows come newest activity
 /// first, the id breaking a tie.
 #[must_use]
-pub fn fold_chains<'a>(chats: Vec<&'a Chat>, edge: impl Fn(&Chat) -> Option<String>) -> Vec<Cow<'a, Chat>> {
-    let by_id: BTreeMap<&str, &Chat> = chats.iter().map(|c| (c.session_id.as_str(), *c)).collect();
-    let entries: Vec<crate::acp::types::Object> = chats
+pub fn fold_chains<'a, 'e>(chats: Vec<&'a Chat>, edge: impl Fn(&'a Chat) -> Option<&'e str>) -> Vec<Cow<'a, Chat>> {
+    let by_id: BTreeMap<&str, &Chat> = chats.iter().map(|&c| (c.session_id.as_str(), c)).collect();
+    // A createdAt that is not a finite number reads as missing, as it did through JSON.
+    let nodes: Vec<ChainNode<'_>> = chats
         .iter()
-        .filter_map(|c| match json!({ "id": c.session_id, "continuedFrom": edge(c), "createdAt": c.created_at }) {
-            Value::Object(entry) => Some(entry),
-            _ => None,
+        .map(|&c| ChainNode {
+            id: c.session_id.as_str(),
+            source: edge(c).filter(|from| !from.is_empty()),
+            created_at: Some(c.created_at).filter(|at| at.is_finite()),
         })
         .collect();
-    let mut rows: Vec<Cow<'a, Chat>> = crate::acp::fold_rows(&entries)
+    let mut rows: Vec<Cow<'a, Chat>> = fold_nodes(&nodes)
         .into_iter()
         .filter_map(|chain| {
-            let members: Vec<&Chat> = chain.iter().filter_map(|id| by_id.get(id.as_str()).copied()).collect();
+            let members: Vec<&Chat> = chain.iter().filter_map(|id| by_id.get(*id).copied()).collect();
             let (&newest, older) = members.split_last()?;
             if older.is_empty() {
                 return Some(Cow::Borrowed(newest));

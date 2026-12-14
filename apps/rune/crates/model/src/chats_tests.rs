@@ -82,7 +82,7 @@ fn a_switch_chain_folds_to_its_newest_session() {
         { "sessionId": "a", "projectId": "p", "title": "First", "createdAt": 2.0, "lastActivityAt": 40.0 }
     ]))
     .unwrap();
-    let rows = fold_chains(list.iter().collect(), |c| c.continued_from.clone());
+    let rows = fold_chains(list.iter().collect(), |c| c.continued_from.as_deref());
     let ids: Vec<&str> = rows.iter().map(|c| c.session_id.as_str()).collect();
     assert_eq!(ids, ["b", "c"]);
     assert_eq!(rows[0].title, "First", "the newest real title of the chain");
@@ -98,7 +98,7 @@ fn a_chosen_title_shows_even_when_it_reads_like_the_placeholder() {
         { "sessionId": "a", "projectId": "p", "title": "Plans", "lastActivityAt": 20.0 }
     ]))
     .unwrap();
-    let rows = fold_chains(list.iter().collect(), |c| c.continued_from.clone());
+    let rows = fold_chains(list.iter().collect(), |c| c.continued_from.as_deref());
     assert_eq!(rows[0].title, "Untitled Chat 2", "the user's own title (`localAlias`)");
 }
 
@@ -108,7 +108,7 @@ fn an_edge_to_an_unlisted_chat_leaves_the_row_alone() {
         { "sessionId": "b", "projectId": "p", "title": "B", "continuedFrom": "gone", "lastActivityAt": 3.0 }
     ]))
     .unwrap();
-    let rows = fold_chains(list.iter().collect(), |c| c.continued_from.clone());
+    let rows = fold_chains(list.iter().collect(), |c| c.continued_from.as_deref());
     assert!(matches!(rows[0], std::borrow::Cow::Borrowed(_)));
     assert!(rows[0].absorbed.is_empty());
 }
