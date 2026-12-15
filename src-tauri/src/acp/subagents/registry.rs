@@ -216,6 +216,30 @@ impl SubagentRecords {
         changed
     }
 
+    /// Move every record whose work has not ended to `next`, except those
+    /// `skip` names. Returns the records that changed, in first-seen order.
+    pub(crate) fn end_unsettled(
+        &mut self,
+        skip: impl Fn(&Subagent) -> bool,
+        next: &super::SubagentState,
+        now_ms: u64,
+    ) -> Vec<Subagent> {
+        let mut changed = Vec::new();
+        for key in &self.order {
+            let Some(Tracked::Dispatch(entry)) = self.tracked.get_mut(key) else {
+                continue;
+            };
+            if entry.record.state.is_idle() || skip(&entry.record) {
+                continue;
+            }
+            let before = entry.record.clone();
+            entry.record.set_state(next.clone(), now_ms);
+            log_transition(Some(&before), &entry.record);
+            changed.push(entry.record.clone());
+        }
+        changed
+    }
+
     pub(crate) fn codex_threads(&self, root: &str) -> Option<&HashMap<String, ThreadState>> {
         self.codex_threads.get(root)
     }

@@ -43,6 +43,13 @@ pub(crate) const SUBAGENT_META_KEY: &str = "termul/subagent";
 /// `_meta` key on a call that steers existing subagents ([`SubagentControl`]).
 pub(crate) const SUBAGENT_CONTROL_META_KEY: &str = "termul/subagentControl";
 
+/// The end error of a record a host restart left active: no run or agent
+/// outlives the host, so its outcome cannot be confirmed.
+pub(crate) const HOST_RESTARTED_ERROR: &str =
+    "Troupe restarted while this sub-agent was running; its outcome is unknown.";
+/// The end error of a record whose agent process exited while it was active.
+pub(crate) const AGENT_EXITED_ERROR: &str = "the agent process exited before finishing";
+
 /// The agent on a connection, for mappers whose wire form alone is too
 /// generic to claim a call. Read from `initialize` `agentInfo.name`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -264,6 +271,16 @@ impl SubagentState {
             end: SubagentEnd {
                 reason,
                 error: None,
+            },
+        }
+    }
+
+    /// An end with its error text.
+    pub(crate) fn ended_with(reason: SubagentEndReason, error: &str) -> Self {
+        Self::Idle {
+            end: SubagentEnd {
+                reason,
+                error: Some(error.to_string()),
             },
         }
     }

@@ -26,11 +26,12 @@ export interface CurrentTurnSubagents {
   counts: SubagentCounts
 }
 
-/** The pill's subagents and their statuses. */
+/** The pill's subagents and their statuses; none runs once the chat's agent is gone (`agentLive`). */
 export function useCurrentTurnSubagents(
   toolCalls: readonly ToolCall[],
   messages: readonly ChatMessage[],
-  turnActive: boolean
+  turnActive: boolean,
+  agentLive: boolean
 ): CurrentTurnSubagents {
   const lastUser = lastUserBoundary(messages)
   const lastUserSeq = lastUser?.seq
@@ -45,8 +46,8 @@ export function useCurrentTurnSubagents(
     [toolCalls, hasUser, lastUserSeq, lastUserTimestamp]
   )
   const background = useMemo(
-    () => runningBackgroundSubagents(toolCalls, messages),
-    [toolCalls, messages]
+    () => runningBackgroundSubagents(toolCalls, messages, agentLive),
+    [toolCalls, messages, agentLive]
   )
   const subagents = useMemo(() => withRunningBackground(current, background), [current, background])
   const statuses = useMemo(
@@ -58,10 +59,11 @@ export function useCurrentTurnSubagents(
             tc,
             hasUser ? { seq: lastUserSeq, timestamp: lastUserTimestamp } : null,
             turnActive
-          )
+          ),
+          agentLive
         )
       ),
-    [subagents, hasUser, lastUserSeq, lastUserTimestamp, turnActive]
+    [subagents, hasUser, lastUserSeq, lastUserTimestamp, turnActive, agentLive]
   )
   const counts = countSubagents(statuses)
 

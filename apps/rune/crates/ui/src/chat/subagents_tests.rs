@@ -272,13 +272,13 @@ fn a_background_launch_runs_until_a_newer_user_turn_supersedes_it() {
     let ended = with_turns(false);
     let d = dispatches(&ended.acp, "c1");
     assert_eq!(d.iter().map(|d| d.parent).collect::<Vec<_>>(), [ParentTurn::Ended]);
-    assert_eq!(status(d[0].tool, d[0].parent), Status::Running, "the latest turn ended: it still runs");
+    assert_eq!(status(d[0].tool, d[0].parent, true), Status::Running, "the latest turn ended: it still runs");
     assert!(clock(&ended.acp, "c1", 10_000.0).1.is_some(), "and its timer ticks");
 
     let superseded = with_turns(true);
     let d = dispatches(&superseded.acp, "c1");
     assert_eq!(d.iter().map(|d| d.parent).collect::<Vec<_>>(), [ParentTurn::Superseded]);
-    assert_eq!(status(d[0].tool, d[0].parent), Status::Done, "a newer user turn started: it reads Done");
+    assert_eq!(status(d[0].tool, d[0].parent, true), Status::Done, "a newer user turn started: it reads Done");
     assert_eq!(clock(&superseded.acp, "c1", 10_000.0), (Vec::new(), None), "and nothing ticks");
 
     let mut rt = Runtime::new(superseded, view, (800.0, 900.0), Env::new(true, 1.0));
@@ -286,6 +286,17 @@ fn a_background_launch_runs_until_a_newer_user_turn_supersedes_it() {
     let shown = texts(&rt);
     assert!(shown.iter().any(|t| t == "Done"), "the row reads Done: {shown:?}");
     assert!(!shown.iter().any(|t| t == "Working"), "not Working: {shown:?}");
+}
+
+#[test]
+fn nothing_runs_once_the_chats_agent_is_gone() {
+    let mut s = with_turns(false);
+    let session = json!({ "id": "c1", "agentId": "claude", "status": "error", "title": null, "activeTurn": false, "openTurnId": null });
+    s.acp.sessions.insert("c1".into(), serde_json::from_value(session).expect("a session"));
+    let d = dispatches(&s.acp, "c1");
+    assert_eq!(status(d[0].tool, d[0].parent, false), Status::Stopped, "a background launch of a dead agent reads Stopped, not Done");
+    assert_eq!(status(&dispatch("live", json!({})), ParentTurn::Active, false), Status::Stopped, "live progress does not outlive the agent");
+    assert_eq!(clock(&s.acp, "c1", 10_000.0), (Vec::new(), None), "and nothing ticks");
 }
 
 #[test]
@@ -327,7 +338,7 @@ fn a_settled_group_earlier_in_a_running_turn_adds_no_turnover() {
         ],
     );
     let d = dispatches(&s.acp, "c1");
-    assert_eq!(d.iter().map(|d| status(d.tool, d.parent)).collect::<Vec<_>>(), [Status::Done, Status::Done, Status::Running]);
+    assert_eq!(d.iter().map(|d| status(d.tool, d.parent, true)).collect::<Vec<_>>(), [Status::Done, Status::Done, Status::Running]);
     assert_eq!(clock(&s.acp, "c1", 10_000.0).0, [4], "only c's elapsed time ticks");
     assert_eq!(turnovers(&s.acp, 10_050.0), 1, "one turnover a second: the settled group adds none");
     assert_eq!(clock(&s.acp, "c1", 10_050.0).1, Some(950.0), "the wake follows c alone");

@@ -52,7 +52,8 @@ pub(super) fn record_str<'a>(tool: &'a model::acp::types::Object, path: &[&str])
 /// `isSubagentRunning` then `subagentStatus`, for a dispatch whose parent turn stands at
 /// `parent`. A live-progress source runs until it reports its end; a background launch whose
 /// call completed runs until a newer user turn starts; any other runs only while its turn does.
-pub fn status(tool: &model::acp::types::Object, parent: ParentTurn) -> Status {
+/// Nothing runs once the chat's agent is gone (`agent_live`).
+pub fn status(tool: &model::acp::types::Object, parent: ParentTurn, agent_live: bool) -> Status {
     let Some(rec) = record(tool) else { return Status::Stopped };
     let activity = rec.get("activity").and_then(Value::as_str).unwrap_or("unknown");
     let live = rec.pointer("/caps/liveProgress").and_then(Value::as_bool).unwrap_or(false);
@@ -65,7 +66,7 @@ pub fn status(tool: &model::acp::types::Object, parent: ParentTurn) -> Status {
     } else {
         parent == ParentTurn::Active
     };
-    if matches!(activity, "running" | "requires_action") && running {
+    if agent_live && matches!(activity, "running" | "requires_action") && running {
         return Status::Running;
     }
     match activity {
@@ -74,7 +75,7 @@ pub fn status(tool: &model::acp::types::Object, parent: ParentTurn) -> Status {
             Some("failed") => Status::Failed,
             _ => Status::Stopped,
         },
-        "running" | "requires_action" if background => Status::Done,
+        "running" | "requires_action" if background && agent_live => Status::Done,
         _ => Status::Stopped,
     }
 }
@@ -113,12 +114,13 @@ pub fn clock(state: &model::acp::State, session_id: &str, now: f64) -> (Vec<u64>
     // be `Status::Running`, so a session without one skips building its timeline.
     let may_run = tools.iter().any(|tool| matches!(record_str(tool, &["activity"]), Some("running" | "requires_action")));
     let rows = if may_run { super::timeline::rows(messages, tools, switches, super::turn_active(state, session_id)) } else { Vec::new() };
+    let agent_live = state.session_agent_live(session_id);
     let mut ticking: Vec<f64> = Vec::new();
     for row in &rows {
         let super::timeline::RowKind::Activity(a) = &row.kind else { continue };
         for slot in super::rows::layout(&a.items, |n| super::rows::is_dispatch(tools, n)) {
             let super::rows::Slot::Group(calls) = slot else { continue };
-            let members: Vec<_> = calls.iter().filter_map(|n| tools.get(*n)).map(|tool| (tool, status(tool, a.parent_turn))).collect();
+            let members: Vec<_> = calls.iter().filter_map(|n| tools.get(*n)).map(|tool| (tool, status(tool, a.parent_turn, agent_live))).collect();
             if !members.iter().any(|(_, st)| *st == Status::Running) {
                 continue;
             }
@@ -452,8 +454,8 @@ pub fn detail(tool: &model::acp::types::Object, status: Status, children: &[&mod
 /// `SubagentRow`: avatar, title with its chips over one detail line, status, elapsed time, and
 /// the chevron that opens the panel.
 #[allow(clippy::too_many_arguments)]
-fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, session: &str, tool: &model::acp::types::Object, parent: ParentTurn, lenses: Lenses<S>, now: f64, siblings: std::rc::Rc<[String]>) -> El {
-    row_view(t, state, session, tool, status(tool, parent), lenses, now, Opens { siblings, before: None, popover: false })
+fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, session: &str, tool: &model::acp::types::Object, parent: ParentTurn, agent_live: bool, lenses: Lenses<S>, now: f64, siblings: std::rc::Rc<[String]>) -> El {
+    row_view(t, state, session, tool, status(tool, parent, agent_live), lenses, now, Opens { siblings, before: None, popover: false })
 }
 
 /// What a row opening the panel runs first: the status pill closes its popover
@@ -575,12 +577,13 @@ pub fn group<S: 'static>(t: &'static Tokens, state: &S, session: &str, tools: &[
     let now = now_ms();
     // The group's rows step among themselves (`SubagentGroup`'s `siblings`).
     let siblings: std::rc::Rc<[String]> = tools.iter().map(|tool| tool_id(tool)).collect();
-    let rows: Vec<El> = tools.iter().map(|tool| subagent_row(t, state, session, tool, parent, lenses, now, siblings.clone())).collect();
+    let agent_live = (lenses.acp)(state).session_agent_live(session);
+    let rows: Vec<El> = tools.iter().map(|tool| subagent_row(t, state, session, tool, parent, agent_live, lenses, now, siblings.clone())).collect();
     let card = col().w_full().gap(2.0).padding(4.0).radius(12.0).border(1.0, c.border).fill(c.card).children(rows);
     if tools.len() < 2 {
         return col().w_full().my(6.0).child(card);
     }
-    let statuses: Vec<Status> = tools.iter().map(|tool| status(tool, parent)).collect();
+    let statuses: Vec<Status> = tools.iter().map(|tool| status(tool, parent, agent_live)).collect();
     let live = statuses.contains(&Status::Running);
     // Dispatch ids are per session, and the reader is shared across chats.
     let key = format!("subagent-group-{session}-{}", tools.first().map(|t| tool_id(t)).unwrap_or_default());

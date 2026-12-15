@@ -94,6 +94,7 @@ import { ephemeralSessionIds, stoppingAgentIds } from './ephemeral-ids'
 import { isIndexedRealSession } from './live-turn'
 import { modelCatalogFromOptions, persistModelCatalog } from './model-catalog'
 import { forgetRegistryMcpServers, mcpServersFingerprint } from './registry-mcp-fingerprints'
+import { isSessionAgentLive } from './subagent-lifecycle'
 
 // Re-export so the transcript/session slices can consult turn-busy state via
 // the shared helpers surface they already import (issue #838/#846 wiring).
@@ -2051,6 +2052,7 @@ export function switchBlockedReason(
     | 'pendingElicitations'
     | 'pendingSignIn'
     | 'launchingSessionIds'
+    | 'agentStatus'
   >,
   sessionId: SessionId
 ): string | null {
@@ -2082,7 +2084,11 @@ export function switchBlockedReason(
     return 'the agent is waiting for you to sign in before switching'
   }
   if (
-    runningBackgroundSubagents(state.toolCalls[sessionId], state.messages[sessionId]).length > 0
+    runningBackgroundSubagents(
+      state.toolCalls[sessionId],
+      state.messages[sessionId],
+      isSessionAgentLive(state, sessionId)
+    ).length > 0
   ) {
     return BACKGROUND_SUBAGENTS_BLOCK_REASON
   }

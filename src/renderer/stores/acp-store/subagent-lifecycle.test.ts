@@ -50,6 +50,7 @@ import {
 import {
   _resetSubagentRecordLogsForTesting,
   cancelRunningSubagents,
+  isSessionAgentLive,
   parseSubagent,
   parseSubagentControl
 } from './subagent-lifecycle'
@@ -212,7 +213,7 @@ describe('subagent record ingest', () => {
     ingest('update', { toolCallId: 'tc-1', status: 'completed', _meta: { claudeCode: {} } })
     expect(stored('tc-1').status).toBe('completed')
     expect(stored('tc-1').subagent).toEqual(record)
-    expect(subagentStatus(stored('tc-1'), 'ended')).toBe('running')
+    expect(subagentStatus(stored('tc-1'), 'ended', true)).toBe('running')
 
     ingest('update', { toolCallId: 'tc-1', _meta: { [SUBAGENT_META_KEY]: { activity: 'idle' } } })
     expect(stored('tc-1').subagent).toEqual(record)
@@ -237,6 +238,24 @@ describe('subagent record ingest', () => {
   })
 })
 
+describe('isSessionAgentLive', () => {
+  const state = (status: string, agent: string | undefined) =>
+    ({
+      sessions: { s1: { id: 's1', agentId: 'a1', status } },
+      agentStatus: agent ? { a1: agent } : {}
+    }) as unknown as Parameters<typeof isSessionAgentLive>[0]
+
+  it('is not live once the chat is closed or errored; an errored agent may still run children', () => {
+    expect(isSessionAgentLive(state('active', 'connected'), 's1')).toBe(true)
+    expect(isSessionAgentLive(state('initializing', 'spawning'), 's1')).toBe(true)
+    expect(isSessionAgentLive(state('closed', 'connected'), 's1')).toBe(false)
+    expect(isSessionAgentLive(state('error', 'connected'), 's1')).toBe(false)
+    expect(isSessionAgentLive(state('active', 'error'), 's1')).toBe(true)
+    expect(isSessionAgentLive(state('active', undefined), 's1')).toBe(true)
+    expect(isSessionAgentLive(state('active', 'connected'), 'missing')).toBe(true)
+  })
+})
+
 describe('cancelRunningSubagents', () => {
   const user = { id: 'u', role: 'user' as const, blocks: [], timestamp: 5, seq: 5 }
 
@@ -255,10 +274,10 @@ describe('cancelRunningSubagents', () => {
     expect(settled.s1[0]?.subagent).toEqual({
       ...running.subagent,
       activity: 'idle',
-      end: { reason: 'unexplained' },
+      end: { reason: 'failed', error: 'the agent process exited before finishing' },
       endedAt: 20
     })
-    expect(subagentStatus(settled.s1[0] as ToolCall, 'ended')).toBe('stopped')
+    expect(subagentStatus(settled.s1[0] as ToolCall, 'ended', true)).toBe('failed')
     expect(settled.s1[1]).toBe(done)
     expect(settled.s2).toBe(toolCalls.s2)
     expect(cancelRunningSubagents({ toolCalls: settled, messages: {} }, ['s1'], 30)).toBe(settled)
@@ -280,7 +299,7 @@ describe('cancelRunningSubagents', () => {
     expect(settled.s1[1]?.subagent).toMatchObject({
       background: true,
       activity: 'idle',
-      end: { reason: 'unexplained' },
+      end: { reason: 'failed', error: 'the agent process exited before finishing' },
       endedAt: 20
     })
   })
@@ -298,7 +317,7 @@ describe('cancelRunningSubagents', () => {
     const ended = cancelRunningSubagents({ toolCalls: { s1: [child] }, messages: {} }, ['s1'], 30)
     expect(ended.s1[0]?.subagent).toMatchObject({
       activity: 'idle',
-      end: { reason: 'unexplained' },
+      end: { reason: 'failed', error: 'the agent process exited before finishing' },
       endedAt: 30
     })
   })

@@ -68,6 +68,7 @@ mod imported;
 mod jsonl;
 mod model;
 mod normalize;
+mod open_work;
 mod session_cache;
 mod sweep;
 mod before_page;
@@ -508,6 +509,7 @@ impl SessionPersistence {
             log_epoch: Some(mint_log_epoch()),
             head_ahead_of_durable: false,
             sweep_checkpoint: None,
+            open_work_checkpoint: None,
             continued_from: None,
             kind,
             quick_chat_id,
@@ -621,6 +623,7 @@ impl SessionPersistence {
             log_epoch: Some(mint_log_epoch()),
             head_ahead_of_durable: false,
             sweep_checkpoint: None,
+            open_work_checkpoint: None,
             continued_from: None,
             kind: SessionKind::Project,
             quick_chat_id: None,
@@ -699,6 +702,7 @@ impl SessionPersistence {
             log_epoch: Some(mint_log_epoch()),
             head_ahead_of_durable: false,
             sweep_checkpoint: None,
+            open_work_checkpoint: None,
             continued_from: None,
             kind: SessionKind::Project,
             quick_chat_id: None,
@@ -1941,6 +1945,7 @@ impl SessionPersistence {
         // The rewrite removed lines from the prefix a sweep checkpoint vouches
         // for; the next host start rescans and restamps.
         current.sweep_checkpoint = None;
+        current.open_work_checkpoint = None;
         self.persist_metadata(current)?;
         log::warn!(
             "[acp-history] salvaged seq-intruder records session_id={} \
@@ -2416,6 +2421,7 @@ impl SessionPersistence {
                 // The full load may have rewritten the log; the sweep below
                 // rescans it from the head and restamps.
                 metadata.sweep_checkpoint = None;
+                metadata.open_work_checkpoint = None;
                 dirty = true;
             }
 
@@ -2447,6 +2453,13 @@ impl SessionPersistence {
             if sweep.swept {
                 dirty = true;
             }
+            // #2205: no run or agent outlives the host, so end the sub-agent
+            // records and tool calls this session left open.
+            let open_work =
+                open_work::reconcile_open_work(&self.inner.root, &mut metadata, now_millis());
+            if open_work.appended() {
+                dirty = true;
+            }
             if migrate_unassigned
                 && metadata
                     .project_id
@@ -2465,12 +2478,12 @@ impl SessionPersistence {
                     );
                     return Err(e);
                 }
-            } else if sweep.checkpoint_changed {
-                // Only the sweep memo changed: an optimization, so a failed
+            } else if sweep.checkpoint_changed || open_work.checkpoint_changed {
+                // Only a scan memo changed: an optimization, so a failed
                 // write is logged and the next launch simply rescans.
                 if let Err(error) = self.persist_metadata(&metadata) {
                     log::warn!(
-                        "[acp-history] recover() could not persist the sweep checkpoint \
+                        "[acp-history] recover() could not persist a scan checkpoint \
                          session_id={} error={error}",
                         crate::logging::redact_session_id(&metadata.session_id)
                     );
@@ -2861,6 +2874,8 @@ mod unassigned_tests;
 mod worktree_branch_tests;
 #[cfg(test)]
 mod sweep_tests;
+#[cfg(test)]
+mod open_work_tests;
 #[cfg(test)]
 mod jsonl_tests;
 #[cfg(test)]

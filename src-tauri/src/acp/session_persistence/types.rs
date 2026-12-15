@@ -161,6 +161,12 @@ pub struct SessionMetadata {
     /// loads with `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sweep_checkpoint: Option<SweepCheckpoint>,
+    /// `tool-calls.jsonl` length at which the host-start open-work reconcile
+    /// (see `open_work.rs`) left no sub-agent record or tool call open.
+    /// Host-internal: never on `SessionIndexEntry` or any wire type.
+    /// Additive: old metadata loads with `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_work_checkpoint: Option<u64>,
     /// The previous session id this session continues from, when it was
     /// created by an in-chat agent switch (the `agent_switch` marker's
     /// `newSessionId` target). Stamped by `record_agent_switch` on the NEW

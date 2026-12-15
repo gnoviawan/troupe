@@ -124,6 +124,13 @@ pub(super) fn run_agent(
         &sinks,
         &agent_id,
     );
+    subagent_settle::settle_native_work(
+        &runtime,
+        &driver_state,
+        persistence.as_ref(),
+        &sinks,
+        &agent_id,
+    );
 
     // Self-reap: remove our own registry entry so a crashed/EOFed agent does
     // not linger in `list_agents` with a dead command channel. We do NOT join

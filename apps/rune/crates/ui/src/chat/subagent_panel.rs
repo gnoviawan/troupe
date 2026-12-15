@@ -31,6 +31,8 @@ pub struct PanelSpec<'a> {
     pub next: Option<String>,
     /// Where the dispatch's turn stands.
     pub parent: ParentTurn,
+    /// `isSessionAgentLive` for the chat.
+    pub agent_live: bool,
     pub stopping: bool,
     pub agent_name: &'a str,
     /// The subagent agent's glyph, resolved by the host.
@@ -230,10 +232,10 @@ fn diff_summary(t: &Tokens, stat: &str, branch: Option<&str>) -> El {
 
 /// `Steps`: the subagent's messages with its tool calls between them, in arrival order; a
 /// muted line says why when the agent reports nothing.
-fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn, agent_name: &str) -> Vec<El> {
+fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn, agent_live: bool, agent_name: &str) -> Vec<El> {
     let id = tool_id(tool);
     let lenses = ctx.lenses;
-    let running = status(tool, parent_turn) == Status::Running;
+    let running = status(tool, parent_turn, agent_live) == Status::Running;
     let tools = ctx.tools(s);
     // `buildTimeline` drops plan calls: the plan lives in the plan panel, not as a step.
     let children: Vec<&Object> = child_calls(tools, &id).into_iter().filter(|c| !model::acp::is_plan_tool(c)).collect();
@@ -271,7 +273,7 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn
             let (session, parent) = (ctx.session.clone(), id.clone());
             let nest: super::subagents::BeforeOpen<S> = std::rc::Rc::new(move |s: &mut S| (lenses.reader_mut)(s).nest_subagent(&session, &parent));
             let opens = super::subagents::Opens { siblings: nested.clone(), before: Some(nest), popover: false };
-            super::subagents::row_view(ctx.t, s, &ctx.session, child, status(child, parent_turn), ctx.lenses, now_ms(), opens)
+            super::subagents::row_view(ctx.t, s, &ctx.session, child, status(child, parent_turn, agent_live), ctx.lenses, now_ms(), opens)
         } else {
             super::rows::tool_card(ctx, s, child)
         };
@@ -339,7 +341,7 @@ fn in_chrome(focused: Option<&str>) -> bool {
 /// `SubagentPanel`.
 pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hooks<S>, lenses: Lenses<S>) -> El {
     let c = &t.colors;
-    let st = status(p.tool, p.parent);
+    let st = status(p.tool, p.parent, p.agent_live);
     let wait = waiting(p.tool, st);
     let id = tool_id(p.tool);
     let ctx = Ctx { t, session: p.session.to_owned(), rows: std::rc::Rc::default(), lenses, hooks, phone: p.phone, marks: Default::default() };
@@ -437,7 +439,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         .w_full()
         .min_w(0.0)
         .child(task)
-        .children(steps(&ctx, state, p.tool, p.parent, p.agent_name))
+        .children(steps(&ctx, state, p.tool, p.parent, p.agent_live, p.agent_name))
         // The column's width is the prompts' room: the clamp counts their wrapped lines in it.
         .on_layout(move |s: &mut S, [_, _, w, _]: [f32; 4]| {
             (lenses.reader_mut)(s).set_subagent_prompt_width(w);

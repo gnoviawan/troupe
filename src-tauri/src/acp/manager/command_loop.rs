@@ -1091,6 +1091,30 @@ pub(super) async fn run_command_loop(
                         cancel_elicitation(elicitation);
                     }
 
+                    // #2205: before the run settles, close the tool calls an
+                    // orchestrated child left open (empty for a chat session).
+                    let child_calls = super::subagent_settle::settle_child_turn_calls(
+                        &mut turn_state.lock(),
+                        &session_id.0,
+                        &outcome,
+                    );
+                    if !child_calls.is_empty() {
+                        if let Err(error) = super::native_subagents::deliver_routed(
+                            &turn_state,
+                            turn_persistence.as_ref(),
+                            &turn_sinks,
+                            &turn_agent_id,
+                            child_calls,
+                        )
+                        .await
+                        {
+                            log::warn!(
+                                "[acp] session {}: closing a subagent's open tool calls failed: {error}",
+                                crate::logging::redact_session_id(&log_session.0)
+                            );
+                        }
+                    }
+
                     let is_ephemeral = turn_state.lock().is_ephemeral(&session_id.0);
                     // Exactly one session-scoped terminator per accepted turn
                     // (AD-5): the ACP stop reason, or `error`/`timeout` for a

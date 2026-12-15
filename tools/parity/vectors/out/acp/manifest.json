@@ -3,7 +3,7 @@
     "acp": {
       "sources": {
         "src/renderer/stores/acp-store/slices/transcript.ts": "3abc185b6270169a21aeaf9a57b74370e1e9b4e2",
-        "src/renderer/stores/acp-store/helpers.ts": "df5ca2dc278c53fc8c6e26365a9e8aacc806e645",
+        "src/renderer/stores/acp-store/helpers.ts": "3a1209bb77881d6e48576c5466aa365ed72f5e50",
         "src/renderer/stores/acp-store/shared-state.ts": "1d235b78a289e36dd62974f3ee69ecc8b1d1f471",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
         "src/renderer/stores/prompt-queue-orchestration.ts": "d186f309a8c1bcb68d89f21c4cd2ebb6fd296e3d",
@@ -12,7 +12,7 @@
         "src/renderer/lib/github-handoff/read-only-guard.ts": "5e4942c488bb8851c893e9c02e25161f9e094e06",
         "src/renderer/components/chat/terminal-output.ts": "f56f716d789cac981a1988ca541127a9910635db",
         "src/renderer/components/chat/handoff-summary.ts": "4cd9cf9efe800cc401e5f5a48f27e844633d2fb6",
-        "src/renderer/stores/acp-store/subagent-lifecycle.ts": "3c384a68d9c9cf5078d7128733265e07dcf6b453",
+        "src/renderer/stores/acp-store/subagent-lifecycle.ts": "8aa743c4830592d827fa349b2e1eddf72982769a",
         "src/renderer/stores/acp-store/subagent-transcript.ts": "b5669f195d70dca628699e3b966557a4d26a1bfe",
         "src/renderer/stores/acp-store/child-approvals.ts": "c0f312dcbacdca1535eac1450397a2b6f0410bda",
         "src/renderer/stores/acp-store/slices/prompt.ts": "8a6b96246f144e2c64f6fa30e8839b3e42e58197",
@@ -28,8 +28,8 @@
         "src/renderer/lib/command-engine.ts": "5d24fa3171ec8494bb1c48193f2d87568b13bf29",
         "src/renderer/stores/acp-store/slices/session.ts": "96d6c8f5bd65fe5c503f71b200f711699e4452fa",
         "src/renderer/stores/acp-store/slices/import-sessions.ts": "154ca3fb722c5a7edd86d883b335f2d530e963c7",
-        "src/renderer/components/chat/subagent-strip.ts": "7967ca6dbe626c7bbc2fb68ed4baaa9047c4e77a",
-        "src/renderer/components/chat/tool-call-summary.ts": "a942d7b89d4b6a7899be90450e4be53547d3b1fa",
+        "src/renderer/components/chat/subagent-strip.ts": "05121ae470565b8dc082df6476f64aa6cd458812",
+        "src/renderer/components/chat/tool-call-summary.ts": "285bb168f1d46d156b165a69e77e1c8e767b35a2",
         "src/renderer/lib/agents/acp-spawn-errors.ts": "2be11badb570f9d4d3e106fe8a391e937d37845f",
         "src/renderer/lib/acp-api.ts": "ce0b4c120b89a031f071b1444f03bade73bc412d",
         "src/shared/types/web-protocol.types.ts": "9dc36466ea1145ca89bc194b73dd9d3a45d5f333",

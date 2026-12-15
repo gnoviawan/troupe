@@ -22,7 +22,7 @@ import {
 import { ephemeralSessionIds } from '@/stores/acp-store/ephemeral-ids'
 import { recordRegistryMcpServers } from '@/stores/acp-store/registry-mcp-fingerprints'
 import { liveSiblingCount, reloadInFlight } from '@/stores/acp-store/reload-guard'
-import { cancelRunningSubagents } from '@/stores/acp-store/subagent-lifecycle'
+import { cancelRunningSubagents, isSessionAgentLive } from '@/stores/acp-store/subagent-lifecycle'
 import { sessionAgentConfigId } from '@/stores/claude-account-switch'
 
 const CANNOT_REOPEN = 'This agent cannot reload a chat. Open a new chat to use the new settings.'
@@ -54,15 +54,19 @@ export function reloadChatBlockedReason(state: AcpState, sessionId: SessionId): 
       pendingQuestions: state.pendingQuestions ?? {},
       pendingElicitations: state.pendingElicitations ?? {},
       pendingSignIn: state.pendingSignIn ?? {},
-      launchingSessionIds: state.launchingSessionIds ?? {}
+      launchingSessionIds: state.launchingSessionIds ?? {},
+      agentStatus: state.agentStatus ?? {}
     },
     sessionId
   )
   // Background agents and commands alone do not block: the reload asks to
   // stop them first.
   if (blocked && !isBackgroundWorkBlock(blocked)) {
-    return runningBackgroundSubagents(state.toolCalls?.[sessionId], state.messages?.[sessionId])
-      .length > 0
+    return runningBackgroundSubagents(
+      state.toolCalls?.[sessionId],
+      state.messages?.[sessionId],
+      isSessionAgentLive(state, sessionId)
+    ).length > 0
       ? BACKGROUND_AGENTS_RUNNING
       : 'Wait until this reply finishes.'
   }

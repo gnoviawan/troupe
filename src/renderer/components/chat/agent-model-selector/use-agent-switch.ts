@@ -13,6 +13,7 @@ import {
   readComposerOptions,
   savedModelValues
 } from '@/stores/acp-store/composer-options'
+import { isSessionAgentLive } from '@/stores/acp-store/subagent-lifecycle'
 import { sessionTurnBusy, waitForTurnClear } from '@/stores/prompt-queue-orchestration'
 import { runningBackgroundCommands } from '../background-commands'
 import { runningBackgroundSubagents } from '../subagent-strip'
@@ -87,8 +88,11 @@ export function useCurrentAgentConfigId(sessionId: string): string | null {
 
 function hasBackgroundWork(state: AcpState, sessionId: string): boolean {
   return (
-    runningBackgroundSubagents(state.toolCalls?.[sessionId], state.messages?.[sessionId]).length >
-      0 || runningBackgroundCommands(state.sessions?.[sessionId]) > 0
+    runningBackgroundSubagents(
+      state.toolCalls?.[sessionId],
+      state.messages?.[sessionId],
+      isSessionAgentLive(state, sessionId)
+    ).length > 0 || runningBackgroundCommands(state.sessions?.[sessionId]) > 0
   )
 }
 

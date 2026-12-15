@@ -485,51 +485,62 @@ describe('isSubagentRunning', () => {
     dispatch({ status: 'completed', ...partial }, { background: true, ...record })
 
   it('is false without a record', () => {
-    expect(isSubagentRunning(call({ status: 'in_progress' }), 'active')).toBe(false)
+    expect(isSubagentRunning(call({ status: 'in_progress' }), 'active', true)).toBe(false)
   })
 
   it('runs a foreground dispatch only while its turn is active', () => {
-    expect(isSubagentRunning(dispatch({ status: 'pending' }), 'active')).toBe(true)
-    expect(isSubagentRunning(dispatch({ status: undefined }), 'active')).toBe(true)
+    expect(isSubagentRunning(dispatch({ status: 'pending' }), 'active', true)).toBe(true)
+    expect(isSubagentRunning(dispatch({ status: undefined }), 'active', true)).toBe(true)
     // A cancelled or crashed turn can leave the dispatch in flight forever.
-    expect(isSubagentRunning(dispatch({ status: 'in_progress' }), 'ended')).toBe(false)
-    expect(isSubagentRunning(dispatch({ status: 'in_progress' }), 'superseded')).toBe(false)
+    expect(isSubagentRunning(dispatch({ status: 'in_progress' }), 'ended', true)).toBe(false)
+    expect(isSubagentRunning(dispatch({ status: 'in_progress' }), 'superseded', true)).toBe(false)
   })
 
   it('is not running once idle or unknown, even in an active turn', () => {
     for (const reason of ['completed', 'failed', 'cancelled', 'unexplained'] as const) {
-      expect(isSubagentRunning(dispatch({}, { state: endedState(reason) }), 'active')).toBe(false)
+      expect(isSubagentRunning(dispatch({}, { state: endedState(reason) }), 'active', true)).toBe(
+        false
+      )
     }
-    expect(isSubagentRunning(dispatch({}, { state: { activity: 'unknown' } }), 'active')).toBe(
-      false
-    )
+    expect(
+      isSubagentRunning(dispatch({}, { state: { activity: 'unknown' } }), 'active', true)
+    ).toBe(false)
   })
 
   it('counts waiting for input as running', () => {
     const waiting = dispatch({}, { state: { activity: 'requires_action' } })
-    expect(isSubagentRunning(waiting, 'active')).toBe(true)
+    expect(isSubagentRunning(waiting, 'active', true)).toBe(true)
   })
 
   it('keeps a background launch running after its turn ends, until a newer turn starts', () => {
-    expect(isSubagentRunning(background(), 'active')).toBe(true)
-    expect(isSubagentRunning(background(), 'ended')).toBe(true)
-    expect(isSubagentRunning(background(), 'superseded')).toBe(false)
+    expect(isSubagentRunning(background(), 'active', true)).toBe(true)
+    expect(isSubagentRunning(background(), 'ended', true)).toBe(true)
+    expect(isSubagentRunning(background(), 'superseded', true)).toBe(false)
   })
 
   it('treats a background launch without a launch receipt as foreground', () => {
     // Stop before the receipt leaves the launch pending with nothing to outlive the turn.
     for (const status of ['pending', 'in_progress', undefined] as const) {
-      expect(isSubagentRunning(background({ status }), 'active')).toBe(true)
-      expect(isSubagentRunning(background({ status }), 'ended')).toBe(false)
-      expect(isSubagentRunning(background({ status }), 'superseded')).toBe(false)
+      expect(isSubagentRunning(background({ status }), 'active', true)).toBe(true)
+      expect(isSubagentRunning(background({ status }), 'ended', true)).toBe(false)
+      expect(isSubagentRunning(background({ status }), 'superseded', true)).toBe(false)
     }
   })
 
   it('stays running in any turn while a live source reports running', () => {
     const live = dispatch({ status: 'in_progress' }, { caps: { liveProgress: true } })
-    expect(isSubagentRunning(live, 'ended')).toBe(true)
-    expect(isSubagentRunning(live, 'superseded')).toBe(true)
+    expect(isSubagentRunning(live, 'ended', true)).toBe(true)
+    expect(isSubagentRunning(live, 'superseded', true)).toBe(true)
     const ended = dispatch({}, { caps: { liveProgress: true }, state: endedState('completed') })
-    expect(isSubagentRunning(ended, 'active')).toBe(false)
+    expect(isSubagentRunning(ended, 'active', true)).toBe(false)
+  })
+
+  it('never runs once the chat has no live agent, even for a live source', () => {
+    const live = dispatch({ status: 'in_progress' }, { caps: { liveProgress: true } })
+    for (const turn of ['active', 'ended', 'superseded'] as const) {
+      expect(isSubagentRunning(live, turn, false)).toBe(false)
+      expect(isSubagentRunning(background(), turn, false)).toBe(false)
+      expect(isSubagentRunning(dispatch({ status: 'pending' }), turn, false)).toBe(false)
+    }
   })
 })

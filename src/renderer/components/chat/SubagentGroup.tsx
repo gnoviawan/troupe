@@ -14,6 +14,7 @@ import {
   subagentCountSummary
 } from './SubagentRow'
 import { countSubagents, subagentStatus } from './subagent-strip'
+import { useSessionAgentLive, useSubagentSurface } from './subagent-surface-context'
 import { SubagentSpanElapsed } from './subagent-time'
 import type { ParentTurn } from './tool-call-summary'
 
@@ -41,9 +42,14 @@ function SubagentGroupComponent({
   nested = false
 }: SubagentGroupProps): React.JSX.Element {
   const reduced = useReducedMotion() ?? false
+  const agentLive = useSessionAgentLive(useSubagentSurface().sessionId)
   const members = useMemo(
-    () => calls.map((toolCall) => ({ toolCall, status: subagentStatus(toolCall, parentTurn) })),
-    [calls, parentTurn]
+    () =>
+      calls.map((toolCall) => ({
+        toolCall,
+        status: subagentStatus(toolCall, parentTurn, agentLive)
+      })),
+    [calls, parentTurn, agentLive]
   )
   const siblings = useMemo(() => calls.map((tc) => tc.toolCallId), [calls])
   const counts = countSubagents(members.map((member) => member.status))

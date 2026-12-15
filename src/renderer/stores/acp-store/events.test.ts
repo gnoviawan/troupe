@@ -168,7 +168,10 @@ import { agentReuseKey } from '../acp-reuse-keys'
 import { selectAgentIdentity } from './helpers'
 import { FRESH, flushTurnEnd, seedSession } from './testkit'
 
-const UNEXPLAINED_END = { activity: 'idle', end: { reason: 'unexplained' } }
+const AGENT_EXITED_END = {
+  activity: 'idle',
+  end: { reason: 'failed', error: 'the agent process exited before finishing' }
+}
 
 describe('acp-store', () => {
   beforeEach(() => {
@@ -469,7 +472,7 @@ describe('acp-store', () => {
       }
     })
     useAcpStore.getState()._onAgentDisconnected({ agentId: 'agent-1', reason: 'crashed' })
-    expect(useAcpStore.getState().toolCalls.s1?.[0]?.subagent).toMatchObject(UNEXPLAINED_END)
+    expect(useAcpStore.getState().toolCalls.s1?.[0]?.subagent).toMatchObject(AGENT_EXITED_END)
   })
 
   it('agent_disconnected cancels a background launch that never reported its end', () => {
@@ -488,7 +491,7 @@ describe('acp-store', () => {
       }
     })
     useAcpStore.getState()._onAgentDisconnected({ agentId: 'agent-1', reason: 'crashed' })
-    expect(useAcpStore.getState().toolCalls.s1?.[0]?.subagent).toMatchObject(UNEXPLAINED_END)
+    expect(useAcpStore.getState().toolCalls.s1?.[0]?.subagent).toMatchObject(AGENT_EXITED_END)
   })
 
   it('session close applies a buffered tool update before cancelling running subagents', () => {
@@ -532,7 +535,7 @@ describe('acp-store', () => {
     useAcpStore
       .getState()
       ._onSessionClosed({ agentId: 'agent-1', sessionId: 's1', reason: 'closed' })
-    expect(useAcpStore.getState().toolCalls.s1?.[0]?.subagent).toMatchObject(UNEXPLAINED_END)
+    expect(useAcpStore.getState().toolCalls.s1?.[0]?.subagent).toMatchObject(AGENT_EXITED_END)
   })
 
   it.each([

@@ -40839,7 +40839,8 @@
          },
          "activity": "idle",
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          },
          "endedAt": 1700000001000
         }
@@ -40867,7 +40868,8 @@
          },
          "activity": "idle",
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          },
          "endedAt": 1700000001000
         }
@@ -40944,7 +40946,8 @@
          "activity": "idle",
          "endedAt": 4,
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          }
         }
        },
@@ -41293,7 +41296,8 @@
          },
          "activity": "idle",
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          },
          "endedAt": 1700000001000
         },
@@ -41344,7 +41348,8 @@
          },
          "activity": "idle",
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          },
          "endedAt": 1700000001000
         },
@@ -41619,7 +41624,8 @@
          },
          "activity": "idle",
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          },
          "endedAt": 1700000001000
         },
@@ -51410,7 +51416,8 @@
          },
          "activity": "idle",
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          },
          "endedAt": 1700000001000
         }
@@ -51959,7 +51966,8 @@
          },
          "activity": "idle",
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          },
          "endedAt": 1700000001000
         }
@@ -52500,7 +52508,8 @@
          },
          "activity": "idle",
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          },
          "endedAt": 1700000001000
         }
@@ -53049,7 +53058,8 @@
          },
          "activity": "idle",
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          },
          "endedAt": 1700000001000
         }
@@ -53281,7 +53291,8 @@
          },
          "activity": "idle",
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          },
          "endedAt": 1700000001000
         }
@@ -53784,7 +53795,8 @@
          },
          "activity": "idle",
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          },
          "endedAt": 1700000001000
         }
@@ -54065,7 +54077,8 @@
          },
          "activity": "idle",
          "end": {
-          "reason": "unexplained"
+          "reason": "failed",
+          "error": "the agent process exited before finishing"
          },
          "endedAt": 1700000001000
         }

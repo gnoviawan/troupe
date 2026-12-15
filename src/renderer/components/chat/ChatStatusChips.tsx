@@ -26,6 +26,7 @@ import {
 import { SubagentRow, subagentCountSummary } from './SubagentRow'
 import { SubagentRowStop } from './SubagentRowStop'
 import type { SubagentCounts, SubagentStatus } from './subagent-strip'
+import { useSessionAgentLive } from './subagent-surface-context'
 import { useChangesSeen } from './use-changes-seen'
 import { type ChatChangedFiles, useChatChangedFiles } from './use-chat-changed-files'
 import { useBackgroundWait, useCurrentTurnSubagents } from './use-current-turn-subagents'
@@ -414,10 +415,12 @@ export function ChatStatusChips({
     hideChanges ? [] : toolCalls,
     turnActive
   )
+  const agentLive = useSessionAgentLive(sessionId)
   const { subagents, backgroundRunning, statuses, counts } = useCurrentTurnSubagents(
     toolCalls,
     messages,
-    turnActive
+    turnActive,
+    agentLive
   )
   const waiting = useBackgroundWait(sessionId, backgroundRunning, turnActive)
   const waitingLabel = waiting > 0 ? `Waiting on ${plural(waiting, 'background subagent')}` : null

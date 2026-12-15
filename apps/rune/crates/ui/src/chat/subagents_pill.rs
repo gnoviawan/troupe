@@ -96,6 +96,7 @@ pub fn pill<'a>(state: &'a model::acp::State, session_id: &str) -> Pill<'a> {
     let messages = state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
     let tools = state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
     let turn_active = super::turn_active(state, session_id);
+    let agent_live = state.session_agent_live(session_id);
     let boundary = last_user_boundary(messages);
     let latest = |tool: &Object| boundary.is_none_or(|b| after(tool, b));
     let parent = |tool: &Object| match (latest(tool), turn_active) {
@@ -113,7 +114,7 @@ pub fn pill<'a>(state: &'a model::acp::State, session_id: &str) -> Pill<'a> {
             let active = matches!(rec.get("activity").and_then(Value::as_str), Some("running" | "requires_action"));
             let live = rec.pointer("/caps/liveProgress").and_then(Value::as_bool).unwrap_or(false);
             let launch = rec.get("background").and_then(Value::as_bool).unwrap_or(false) || (live && active);
-            launch && !restored(t) && status(t, if latest(t) { ParentTurn::Ended } else { ParentTurn::Superseded }) == Status::Running
+            launch && !restored(t) && status(t, if latest(t) { ParentTurn::Ended } else { ParentTurn::Superseded }, agent_live) == Status::Running
         })
         .collect();
     let ids: Vec<String> = current.iter().map(|t| tool_id(t)).collect();
@@ -124,7 +125,7 @@ pub fn pill<'a>(state: &'a model::acp::State, session_id: &str) -> Pill<'a> {
         .chain(earlier)
         .map(|tool| {
             let parent = parent(tool);
-            PillRow { tool, parent, status: status(tool, parent) }
+            PillRow { tool, parent, status: status(tool, parent, agent_live) }
         })
         .collect();
     Pill { rows, background_running: background.len(), turn_active }

@@ -82,29 +82,35 @@ describe('selectCurrentTurnSubagents', () => {
 
 describe('subagentStatus and counts', () => {
   it('maps a running record by the turn and an idle record by its end', () => {
-    expect(subagentStatus(sub({ status: 'pending' }), 'active')).toBe('running')
-    expect(subagentStatus(sub({ status: undefined }), 'active')).toBe('running')
-    expect(subagentStatus(settled('completed'), 'active')).toBe('done')
-    expect(subagentStatus(settled('failed'), 'active')).toBe('failed')
-    expect(subagentStatus(sub({}, { state: endedState('cancelled') }), 'active')).toBe('stopped')
-    expect(subagentStatus(sub({}, { state: endedState('unexplained') }), 'active')).toBe('stopped')
-  })
-
-  it('shows an unknown record as stopped, not failed', () => {
-    expect(subagentStatus(sub({}, { state: { activity: 'unknown' } }), 'active')).toBe('stopped')
-  })
-
-  it('counts waiting for input as running', () => {
-    expect(subagentStatus(sub({}, { state: { activity: 'requires_action' } }), 'active')).toBe(
-      'running'
+    expect(subagentStatus(sub({ status: 'pending' }), 'active', true)).toBe('running')
+    expect(subagentStatus(sub({ status: undefined }), 'active', true)).toBe('running')
+    expect(subagentStatus(settled('completed'), 'active', true)).toBe('done')
+    expect(subagentStatus(settled('failed'), 'active', true)).toBe('failed')
+    expect(subagentStatus(sub({}, { state: endedState('cancelled') }), 'active', true)).toBe(
+      'stopped'
+    )
+    expect(subagentStatus(sub({}, { state: endedState('unexplained') }), 'active', true)).toBe(
+      'stopped'
     )
   })
 
+  it('shows an unknown record as stopped, not failed', () => {
+    expect(subagentStatus(sub({}, { state: { activity: 'unknown' } }), 'active', true)).toBe(
+      'stopped'
+    )
+  })
+
+  it('counts waiting for input as running', () => {
+    expect(
+      subagentStatus(sub({}, { state: { activity: 'requires_action' } }), 'active', true)
+    ).toBe('running')
+  })
+
   it('classifies in-flight calls as stopped after the turn ended, apart from failed', () => {
-    expect(subagentStatus(sub({ status: 'pending' }), 'ended')).toBe('stopped')
-    expect(subagentStatus(sub({ status: 'in_progress' }), 'ended')).toBe('stopped')
+    expect(subagentStatus(sub({ status: 'pending' }), 'ended', true)).toBe('stopped')
+    expect(subagentStatus(sub({ status: 'in_progress' }), 'ended', true)).toBe('stopped')
     const list = [sub({ toolCallId: '1' }), settled('failed', { toolCallId: '2' })]
-    expect(countSubagents(list.map((tc) => subagentStatus(tc, 'ended')))).toEqual({
+    expect(countSubagents(list.map((tc) => subagentStatus(tc, 'ended', true)))).toEqual({
       running: 0,
       done: 0,
       failed: 1,
@@ -119,7 +125,7 @@ describe('subagentStatus and counts', () => {
       settled('completed', { toolCallId: '3' }),
       settled('failed', { toolCallId: '4' })
     ]
-    expect(countSubagents(list.map((tc) => subagentStatus(tc, 'active')))).toEqual({
+    expect(countSubagents(list.map((tc) => subagentStatus(tc, 'active', true)))).toEqual({
       running: 1,
       done: 2,
       failed: 1,
@@ -165,12 +171,12 @@ describe('background subagents', () => {
     sub({ status: 'completed', ...partial }, { background: true, ...record })
 
   it('keeps running after the turn ends even though the launch call completed', () => {
-    expect(subagentStatus(background(), 'active')).toBe('running')
-    expect(subagentStatus(background(), 'ended')).toBe('running')
+    expect(subagentStatus(background(), 'active', true)).toBe('running')
+    expect(subagentStatus(background(), 'ended', true)).toBe('running')
     expect(
       countSubagents(
         [background(), settled('completed', { toolCallId: 'f' })].map((tc) =>
-          subagentStatus(tc, 'ended')
+          subagentStatus(tc, 'ended', true)
         )
       )
     ).toEqual({ running: 1, done: 1, failed: 0, stopped: 0 })
@@ -179,19 +185,26 @@ describe('background subagents', () => {
   it('lets a known end state win over an active turn', () => {
     const ended = (reason: 'completed' | 'failed' | 'cancelled') =>
       background({}, { state: endedState(reason) })
-    expect(subagentStatus(ended('completed'), 'active')).toBe('done')
-    expect(subagentStatus(ended('failed'), 'active')).toBe('failed')
-    expect(subagentStatus(ended('cancelled'), 'active')).toBe('stopped')
+    expect(subagentStatus(ended('completed'), 'active', true)).toBe('done')
+    expect(subagentStatus(ended('failed'), 'active', true)).toBe('failed')
+    expect(subagentStatus(ended('cancelled'), 'active', true)).toBe('stopped')
   })
 
   it('reads a background launch that lost its end as done, a foreground one as stopped', () => {
-    expect(subagentStatus(background({ status: 'in_progress' }), 'ended')).toBe('done')
-    expect(subagentStatus(sub({ status: 'in_progress' }), 'ended')).toBe('stopped')
+    expect(subagentStatus(background({ status: 'in_progress' }), 'ended', true)).toBe('done')
+    expect(subagentStatus(sub({ status: 'in_progress' }), 'ended', true)).toBe('stopped')
   })
 
   it('stays running after the turn when the source reports progress live', () => {
     const live = sub({ status: 'in_progress' }, { source: 'acp-rfd', caps: { liveProgress: true } })
-    expect(subagentStatus(live, 'ended')).toBe('running')
+    expect(subagentStatus(live, 'ended', true)).toBe('running')
+  })
+
+  it('reads a live record of a chat whose agent is gone as lost, never running', () => {
+    const live = sub({ status: 'in_progress' }, { source: 'acp-rfd', caps: { liveProgress: true } })
+    expect(subagentStatus(live, 'active', false)).toBe('stopped')
+    expect(subagentStatus(live, 'ended', false)).toBe('stopped')
+    expect(subagentStatus(background(), 'ended', false)).toBe('stopped')
   })
 
   it('times a background row from the host start stamp to its end, not by the launch duration', () => {
@@ -243,7 +256,7 @@ describe('runningBackgroundSubagents', () => {
       sub({ toolCallId: 'launch-failed', seq: 7, status: 'failed' }, { background: true }),
       sub({ toolCallId: 'foreground', seq: 8, status: 'in_progress' })
     ]
-    expect(ids(runningBackgroundSubagents(calls, [user(1), user(5), agentReply]))).toEqual([
+    expect(ids(runningBackgroundSubagents(calls, [user(1), user(5), agentReply], true))).toEqual([
       'earlier-live',
       'launch',
       'live',
@@ -253,13 +266,21 @@ describe('runningBackgroundSubagents', () => {
 
   it('counts every launch when the chat has no user message', () => {
     const calls = [launch('a', 2, { background: true })]
-    expect(ids(runningBackgroundSubagents(calls, []))).toEqual(['a'])
+    expect(ids(runningBackgroundSubagents(calls, [], true))).toEqual(['a'])
+  })
+
+  it('is empty when the chat has no live agent', () => {
+    const calls = [
+      launch('a', 2, { background: true }),
+      launch('live', 2, { caps: { liveProgress: true } })
+    ]
+    expect(runningBackgroundSubagents(calls, [user(1)], false)).toEqual([])
   })
 
   it('is empty without tool calls', () => {
-    expect(runningBackgroundSubagents(undefined, [user(1)])).toEqual([])
+    expect(runningBackgroundSubagents(undefined, [user(1)], true)).toEqual([])
     expect(
-      ids(runningBackgroundSubagents([launch('a', 2, { background: true })], [user(1)]))
+      ids(runningBackgroundSubagents([launch('a', 2, { background: true })], [user(1)], true))
     ).toEqual(['a'])
   })
 })

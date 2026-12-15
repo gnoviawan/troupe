@@ -260,6 +260,12 @@ pub(super) fn route_session_update(
                 if !CHILD_HISTORY_KINDS.contains(&kind) {
                     return SessionRoute::Claimed(Vec::new());
                 }
+                if let Some(call) = bounded_id(update.get("toolCallId"))
+                    .filter(|_| matches!(kind, "tool_call" | "tool_call_update"))
+                {
+                    let status = update.get("status").and_then(Value::as_str);
+                    state.note_subagent_tool_event(session_id, call, status, kind == "tool_call");
+                }
                 return SessionRoute::Claimed(vec![rerouted(params, &route)]);
             }
             if !matches!(kind, "tool_call" | "tool_call_update") {
@@ -324,7 +330,7 @@ fn meta_object(update: &mut Value) -> &mut Map<String, Value> {
 
 /// A `tool_call_update` on the record's dispatch that carries the record,
 /// and the dispatch `status` and `title` when they changed.
-fn record_update(record: &Subagent, status: Option<&str>, title: Option<&str>) -> Value {
+pub(super) fn record_update(record: &Subagent, status: Option<&str>, title: Option<&str>) -> Value {
     let mut update = json!({
         "sessionUpdate": "tool_call_update",
         "toolCallId": record.dispatch_tool_call_id,
@@ -342,7 +348,7 @@ fn record_update(record: &Subagent, status: Option<&str>, title: Option<&str>) -
 /// The dispatch card status for a subagent state. A cancelled subagent is not
 /// an error, so its card does not show as failed; the record carries the real
 /// end. An unobservable child leaves the status as it was.
-fn card_status(state: &SubagentState) -> Option<&'static str> {
+pub(super) fn card_status(state: &SubagentState) -> Option<&'static str> {
     match state {
         SubagentState::Running | SubagentState::RequiresAction => Some("in_progress"),
         SubagentState::Idle { end } if end.reason == SubagentEndReason::Failed => Some("failed"),
@@ -604,7 +610,16 @@ fn change(state: &mut DriverState, child: &str, edit: impl FnOnce(&mut Subagent)
         .then(|| card_status(&after.state))
         .flatten();
     let title = (before.title != after.title).then_some(after.title.as_str());
-    SessionRoute::Claimed(vec![record_update(&after, status, title)])
+    let mut updates = vec![record_update(&after, status, title)];
+    if after.state.is_idle() && !before.state.is_idle() {
+        updates.extend(super::subagent_settle::close_open_calls(
+            state,
+            child,
+            &route,
+            super::subagent_settle::settled_call_status(&after.state),
+        ));
+    }
+    SessionRoute::Claimed(updates)
 }
 
 /// Upsert the orchestrated `record` into its chat's records and build the

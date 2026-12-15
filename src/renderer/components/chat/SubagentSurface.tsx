@@ -18,7 +18,11 @@ import type { ChatMessage } from '@/stores/acp-store/types'
 import { useOverlayRegistration } from '@/stores/overlay-stack-store'
 import { SUBAGENT_TITLE_CLASS, SubagentPanel } from './SubagentPanel'
 import { lastUserBoundary, subagentParentTurn, subagentStatus } from './subagent-strip'
-import { type SubagentSurface, SubagentSurfaceContext } from './subagent-surface-context'
+import {
+  type SubagentSurface,
+  SubagentSurfaceContext,
+  useSessionAgentLive
+} from './subagent-surface-context'
 
 /** Chat width from which the panel docks beside the chat instead of sliding over it. */
 const DOCK_MIN_PX = 720
@@ -202,6 +206,7 @@ export function SubagentSurfaceProvider({
   }, [isVisible])
 
   const toolCall = top ? toolCalls.find((tc) => tc.toolCallId === top.id) : undefined
+  const agentLive = useSessionAgentLive(sessionId)
   const missing = top !== null && toolCall === undefined
   useEffect(() => {
     if (!missing) return
@@ -237,7 +242,7 @@ export function SubagentSurfaceProvider({
       <SubagentPanel
         key={toolCall.toolCallId}
         toolCall={toolCall}
-        status={subagentStatus(toolCall, parentTurn)}
+        status={subagentStatus(toolCall, parentTurn, agentLive)}
         parentTurn={parentTurn}
         position={{ index: Math.max(0, index), total: Math.max(1, top.siblings.length) }}
         onBack={back}

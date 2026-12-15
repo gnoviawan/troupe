@@ -3,7 +3,7 @@
   "src/renderer/components/chat/tool-call-format.ts": "850834bffea7ec77af75ace7f3cd9a042e37648e",
   "src/renderer/components/chat/tool-call-names.ts": "21454816c5d567a2daedf9f5b52ca064b0988b10",
   "src/renderer/components/chat/tool-call-results.ts": "b0da7d8c66a56603c5d4425eafa7a26fb437ab83",
-  "src/renderer/components/chat/tool-call-summary.ts": "a942d7b89d4b6a7899be90450e4be53547d3b1fa"
+  "src/renderer/components/chat/tool-call-summary.ts": "285bb168f1d46d156b165a69e77e1c8e767b35a2"
  },
  "calls": [
   {

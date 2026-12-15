@@ -32,6 +32,9 @@ pub(super) struct SubagentRoutes {
     children: HashMap<String, ChildRoute>,
     /// Registration order, for eviction.
     order: Vec<String>,
+    /// Each child's tool calls that have no terminal status yet, in arrival
+    /// order, so its settle can close them.
+    open_calls: HashMap<String, Vec<String>>,
 }
 
 /// The dispatch tool call id for a child session.
@@ -135,6 +138,54 @@ impl SubagentRoutes {
             .retain(|_, route| route.root_session_id != root);
         let children = &self.children;
         self.order.retain(|id| children.contains_key(id));
+        self.open_calls.retain(|id, _| children.contains_key(id));
+    }
+
+    /// Track a tool event of `child`: a call without a terminal status is
+    /// open; `completed` or `failed` closes it.
+    pub(super) fn note_tool_event(
+        &mut self,
+        child: &str,
+        call: &str,
+        status: Option<&str>,
+        created: bool,
+    ) {
+        if !self.children.contains_key(child) {
+            return;
+        }
+        let open = match status {
+            Some("completed" | "failed") => false,
+            Some(_) => true,
+            None if created => true,
+            None => return,
+        };
+        let calls = self.open_calls.entry(child.to_string()).or_default();
+        let known = calls.iter().position(|id| id == call);
+        match (open, known) {
+            (true, None) => calls.push(call.to_string()),
+            (false, Some(index)) => {
+                calls.remove(index);
+            }
+            _ => {}
+        }
+        if calls.is_empty() {
+            self.open_calls.remove(child);
+        }
+    }
+
+    /// The children with open tool calls and their routes, in registration
+    /// order.
+    pub(super) fn with_open_calls(&self) -> Vec<(String, ChildRoute)> {
+        self.order
+            .iter()
+            .filter(|id| self.open_calls.contains_key(*id))
+            .filter_map(|id| Some((id.clone(), self.children.get(id)?.clone())))
+            .collect()
+    }
+
+    /// Take `child`'s open tool calls, in arrival order.
+    pub(super) fn take_open_calls(&mut self, child: &str) -> Vec<String> {
+        self.open_calls.remove(child).unwrap_or_default()
     }
 
     fn evict_if_full(&mut self) {
@@ -148,6 +199,7 @@ impl SubagentRoutes {
             .unwrap_or(0);
         let id = self.order.remove(victim);
         self.children.remove(&id);
+        self.open_calls.remove(&id);
         log::warn!(
             "[acp] native subagent routes full ({MAX_CHILD_ROUTES}); dropped the oldest route"
         );
@@ -178,6 +230,28 @@ impl super::DriverState {
     /// Mark a running native subagent session ended.
     pub(crate) fn end_subagent(&mut self, child: &str) -> Option<ChildRoute> {
         self.subagents.mark_ended(child)
+    }
+
+    /// Track a tool event a subagent session sent (see
+    /// [`SubagentRoutes::note_tool_event`]).
+    pub(crate) fn note_subagent_tool_event(
+        &mut self,
+        child: &str,
+        call: &str,
+        status: Option<&str>,
+        created: bool,
+    ) {
+        self.subagents.note_tool_event(child, call, status, created);
+    }
+
+    /// The subagent sessions with open tool calls and their routes.
+    pub(crate) fn subagent_routes_with_open_calls(&self) -> Vec<(String, ChildRoute)> {
+        self.subagents.with_open_calls()
+    }
+
+    /// Take the tool calls subagent session `child` left open.
+    pub(crate) fn take_subagent_open_calls(&mut self, child: &str) -> Vec<String> {
+        self.subagents.take_open_calls(child)
     }
 
     /// Mark an ended native subagent session running again.

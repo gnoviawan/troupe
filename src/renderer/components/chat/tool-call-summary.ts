@@ -242,17 +242,23 @@ export function isToolCallRunning(toolCall: ToolCall): boolean {
 export type ParentTurn = 'active' | 'ended' | 'superseded'
 
 /**
- * Whether a subagent is still running. Only a running or waiting record can
- * be. A source that reports progress live holds `running` across turns until
- * it reports the end. Otherwise the record mirrors the dispatch call, whose
- * completion a cancelled or crashed turn can lose, so a foreground dispatch
- * runs only while its turn is active. A background launch completes its call
- * at once and outlives its turn, but nothing reports its end, so it counts as
- * running until a newer user turn starts.
+ * Whether a subagent is still running. Only a running or waiting record of a
+ * chat whose agent process is live (`agentLive`) can be: once the process is
+ * gone nothing can report the end. A source that reports progress live holds
+ * `running` across turns until it reports the end. Otherwise the record
+ * mirrors the dispatch call, whose completion a cancelled or crashed turn can
+ * lose, so a foreground dispatch runs only while its turn is active. A
+ * background launch completes its call at once and outlives its turn, but
+ * nothing reports its end, so it counts as running until a newer user turn
+ * starts.
  */
-export function isSubagentRunning(toolCall: ToolCall, parentTurn: ParentTurn): boolean {
+export function isSubagentRunning(
+  toolCall: ToolCall,
+  parentTurn: ParentTurn,
+  agentLive: boolean
+): boolean {
   const record = toolCall.subagent
-  if (!record) return false
+  if (!record || !agentLive) return false
   if (record.activity === 'idle' || record.activity === 'unknown') return false
   if (record.caps.liveProgress) return true
   if (record.background && toolCall.status === 'completed') return parentTurn !== 'superseded'
