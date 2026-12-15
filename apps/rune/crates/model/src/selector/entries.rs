@@ -51,6 +51,7 @@ pub fn resolve_catalog_entries(
             .pointer("/host/runtimes/unavailableReason")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let platform = crate::settings::agents::platform_arch(catalog);
         for agent in agents {
             let Some(id) = agent.get("id").and_then(Value::as_str) else {
                 continue;
@@ -133,7 +134,7 @@ pub fn resolve_catalog_entries(
                         .map(|_| "uvx".to_owned())
                 });
             let config = if status == AgentStatus::Ready {
-                derive_host_config(id, &agent_name, agent)
+                derive_host_config(id, &agent_name, agent, platform.as_deref())
             } else {
                 None
             };
@@ -204,7 +205,22 @@ pub fn resolve_catalog_entries(
     entries
 }
 
-fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfig> {
+fn env_map(v: Option<&Value>) -> BTreeMap<String, String> {
+    v.and_then(Value::as_object)
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, val)| val.as_str().map(|s| (k.clone(), s.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn derive_host_config(
+    id: &str,
+    name: &str,
+    agent: &Value,
+    platform: Option<&str>,
+) -> Option<StoredConfig> {
     let reg_id = registry_config_id(id);
     if let Some(installed) = agent.get("installed").filter(|v| v.is_object())
         && let Some(command) = installed.get("command").and_then(Value::as_str)
@@ -218,6 +234,13 @@ fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfi
                     .collect()
             })
             .unwrap_or_default();
+        let mut env = env_map(installed.get("env"));
+        if env.is_empty()
+            && !crate::settings::agents::is_managed_npm(id)
+            && let Some(plat) = platform
+        {
+            env = env_map(agent.pointer(&format!("/distribution/binary/{plat}/env")));
+        }
         return Some(StoredConfig {
             id: reg_id.clone(),
             config_id: Some(reg_id),
@@ -225,7 +248,7 @@ fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfi
             template_id: Some(id.to_owned()),
             command: command.to_owned(),
             args,
-            env: BTreeMap::new(),
+            env,
             allow_terminal: false,
             icon: None,
             raw: Value::Null,
@@ -245,7 +268,7 @@ fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfi
             template_id: Some(id.to_owned()),
             command: "npx".to_owned(),
             args,
-            env: BTreeMap::new(),
+            env: env_map(npx.get("env")),
             allow_terminal: false,
             icon: None,
             raw: Value::Null,
@@ -265,7 +288,7 @@ fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfi
             template_id: Some(id.to_owned()),
             command: "uvx".to_owned(),
             args,
-            env: BTreeMap::new(),
+            env: env_map(uvx.get("env")),
             allow_terminal: false,
             icon: None,
             raw: Value::Null,
@@ -273,3 +296,7 @@ fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfi
     }
     None
 }
+
+#[cfg(test)]
+#[path = "entries_tests.rs"]
+mod tests;
