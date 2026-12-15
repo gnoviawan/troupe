@@ -6,6 +6,11 @@
 use super::*;
 use crate::settings_troupe_connect::TroupeConnectUi;
 
+/// Where this device keeps the background sync setting, and its two values.
+const BACKGROUND_SYNC_KEY: &str = "troupe.rune.backgroundSync";
+const FULL: &str = "full";
+const LIGHT: &str = "light";
+
 #[derive(Default)]
 pub(crate) struct Fleet {
     /// Parked computers by host id. A whole `State` each, so the host-scoped
@@ -17,6 +22,10 @@ pub(crate) struct Fleet {
     /// The offline computers whose section is open. An offline computer's
     /// section folds unless it is here.
     pub(crate) opened: std::collections::BTreeSet<String>,
+    /// Light background sync: a computer connected in the background starts only
+    /// its main link (projects, chats, statuses). Its terminal link starts when it is
+    /// shown. Off (Full) by default.
+    pub(crate) light_sync: bool,
     /// While Settings edits a computer it switched to: the computer shown before,
     /// shown again when Back or Escape closes Settings, and the one Settings switched to.
     pub(crate) settings_return: Option<(String, String)>,
@@ -96,14 +105,68 @@ impl State {
         }
     }
 
-    /// Shows the parked computer `host_id`, if there is one.
+    /// Shows the parked computer `host_id`, if there is one. One connected under Light
+    /// sync starts its terminal link now.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn focus_parked(&mut self, host_id: &str) -> bool {
         let Some(parked) = self.fleet.parked.remove(host_id) else {
             return false;
         };
         self.focus(*parked);
+        if self.session.terms.host.is_none() {
+            self.connect_terminals();
+        }
         true
+    }
+
+    /// Starts the terminal link of the computer shown, which has none.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn connect_terminals(&mut self) {
+        let host_id = self.host_switcher.active_host_id.clone();
+        let (Some(wake), Some(config)) = (self.waker.clone(), self.config_for_host(&host_id)) else {
+            log::warn!("[fleet] no terminal link for {host_id}: no waker or route");
+            return;
+        };
+        log::info!("[fleet] connect terminals of {host_id}");
+        self.session.terms.host = Some(crate::term_host::TermHost::connect(config, wake));
+    }
+
+    /// Reads the background sync setting this device saved. Desktop only, as the setting is.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn load_background_sync(&mut self) {
+        self.fleet.light_sync = self.push.store.get_item(BACKGROUND_SYNC_KEY).as_deref() == Some(LIGHT);
+    }
+
+    /// Sets background sync to Light or Full and saves it on this device. Full starts
+    /// the terminal links the parked computers connected under Light left out. Light
+    /// leaves the links already open, so no open terminal is cut off; it applies to the
+    /// computers connected from then on.
+    pub(crate) fn set_background_sync(&mut self, light: bool) {
+        if self.fleet.light_sync == light {
+            return;
+        }
+        log::info!("[fleet] background sync {}", if light { "light" } else { "full" });
+        self.fleet.light_sync = light;
+        if let Err(err) = self.push.store.set_item(BACKGROUND_SYNC_KEY, if light { LIGHT } else { FULL }) {
+            log::warn!("[fleet] could not save background sync: {err}");
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !light {
+            let ids: Vec<String> = self
+                .fleet
+                .parked
+                .iter()
+                .filter(|(_, p)| p.session.terms.host.is_none())
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in ids {
+                let Some(mut parked) = self.fleet.parked.remove(&id) else { continue };
+                self.trade_window(&mut parked);
+                parked.connect_terminals();
+                self.trade_window(&mut parked);
+                self.fleet.parked.insert(id, parked);
+            }
+        }
     }
 
     /// Connects every saved computer that is not archived, shown or parked yet,
@@ -152,7 +215,7 @@ impl State {
         // The window fields are lent while the links start: the route race reads the
         // saved hosts.
         self.trade_window(&mut fresh);
-        crate::setup_host(&mut fresh, wake, config, Some(host_id));
+        crate::setup_host(&mut fresh, wake, config, Some(host_id), !self.fleet.light_sync);
         self.trade_window(&mut fresh);
         fresh.shed_window_copies();
         self.fleet.parked.insert(host_id.to_owned(), Box::new(fresh));

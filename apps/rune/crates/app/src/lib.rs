@@ -997,7 +997,10 @@ fn setup(state: &mut State, wake: Waker) {
     // Every saved computer connects in the background, so the Projects list can show its
     // projects without switching to it.
     #[cfg(not(target_arch = "wasm32"))]
-    state.connect_saved_hosts();
+    {
+        state.load_background_sync();
+        state.connect_saved_hosts();
+    }
 }
 
 fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
@@ -1023,7 +1026,7 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
             state.first_run_start(config, wake);
             return;
         }
-        setup_host(state, wake, config, None);
+        setup_host(state, wake, config, None, true);
     } else {
         setup_host_caches(state, &wake);
     }
@@ -1035,10 +1038,15 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
 ///
 /// `host_id` names the saved host the route race is built from. Without it the race finds
 /// the host by `config`'s URL, which is ambiguous when two saved hosts share a relay origin.
-pub(crate) fn setup_host(state: &mut State, wake: Waker, config: Config, host_id: Option<&str>) {
+///
+/// `terminals` false skips the terminal link: a computer connected in the background under
+/// Light sync, whose terminals connect when it is shown.
+pub(crate) fn setup_host(state: &mut State, wake: Waker, config: Config, host_id: Option<&str>, terminals: bool) {
     setup_host_caches(state, &wake);
     state.remember_launch_config(&config);
-    state.session.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
+    if terminals {
+        state.session.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
+    }
     let race = state.route_race_config_for(host_id, &config);
     #[cfg(test)]
     {

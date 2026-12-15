@@ -110,6 +110,38 @@ fn number(s: &State, key: &str) -> Option<f64> {
     s.settings.get(key).as_f64()
 }
 
+/// Full or Light sync of the computers you are not working in. Desktop only: the browser
+/// connects one computer at a time.
+fn background_sync(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
+    described(
+        t,
+        "background-sync",
+        "Other computers",
+        "How computers you are not working in stay connected.",
+        vec![],
+        vec![card(
+            t,
+            "background-sync-card",
+            vec![setting(
+                t,
+                "background-sync",
+                "Background sync",
+                "Full keeps each computer's projects, chats and terminals connected. Light connects their projects and chats, and a computer's terminals when you open it.",
+                Some(select(
+                    s,
+                    t,
+                    phone,
+                    layer,
+                    ("background-sync", "Background sync"),
+                    &["Full", "Light"],
+                    Some(usize::from(s.fleet.light_sync)),
+                    |s, i| s.set_background_sync(i == 1),
+                )),
+            )],
+        )],
+    )
+}
+
 fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let theme_name = s.tokens().name.clone();
     let change = Button::new("Change theme")
@@ -305,6 +337,9 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
     page.extend(links);
     page.push(editor);
     page.push(new_projects);
+    if !cfg!(target_arch = "wasm32") {
+        page.push(background_sync(s, t, phone, layer));
+    }
     page
 }
 

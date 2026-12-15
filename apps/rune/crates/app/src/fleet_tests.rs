@@ -520,3 +520,87 @@ fn a_parked_copy_of_this_desktop_goes_once_its_own_id_is_known() {
     assert!(changed);
     assert_eq!(s.fleet.parked.keys().collect::<Vec<_>>(), vec!["host-b"]);
 }
+
+/// This computer shown, with `host-b` saved at the refused route as of now: the parked state
+/// reads routes by the real clock once shown.
+fn light_window(light: bool) -> State {
+    let mut s = shown(LOCAL_HOST_ID);
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    let host = AuthHost { id: "host-b".into(), display_name: "host-b".into(), public_spki: "spki-host-b".into(), generation: 1 };
+    let route = Route { url: REFUSED.into(), kind: RouteKind::Tunnel, source: RouteSource::Advertised };
+    s.remote_hosts.upsert_host(&host, &[route], crate::ids::now_ms() as u64).unwrap();
+    s.push.store = std::sync::Arc::new(crate::push_tests::MemoryStore::default());
+    s.set_background_sync(light);
+    s
+}
+
+#[test]
+fn light_sync_connects_a_saved_host_without_its_terminals() {
+    let mut s = light_window(true);
+
+    s.connect_saved_hosts();
+
+    let b = &s.fleet.parked["host-b"];
+    assert!(b.session.host.is_some(), "its main link starts");
+    assert!(b.session.terms.host.is_none(), "its terminal link waits");
+}
+
+#[test]
+fn full_sync_connects_a_saved_hosts_terminals_too() {
+    let mut s = light_window(false);
+
+    s.connect_saved_hosts();
+
+    assert!(s.fleet.parked["host-b"].session.terms.host.is_some());
+}
+
+#[test]
+fn a_host_connected_under_light_sync_starts_its_terminals_when_shown() {
+    let mut s = light_window(true);
+    s.connect_saved_hosts();
+
+    assert!(s.focus_parked("host-b"));
+
+    assert_eq!(s.host_switcher.active_host_id, "host-b");
+    assert!(s.session.terms.host.is_some());
+}
+
+#[test]
+fn switching_to_full_sync_starts_the_terminals_light_left_out() {
+    let mut s = light_window(true);
+    s.connect_saved_hosts();
+
+    s.set_background_sync(false);
+
+    assert!(s.fleet.parked["host-b"].session.terms.host.is_some());
+    assert!(s.fleet.parked["host-b"].remote_hosts.hosts().is_empty(), "the saved hosts went back to the window");
+}
+
+#[test]
+fn the_background_sync_setting_is_kept_on_this_device() {
+    let s = light_window(true);
+    assert_eq!(s.push.store.get_item("troupe.rune.backgroundSync").as_deref(), Some("light"));
+
+    let mut next = fresh(LOCAL_HOST_ID);
+    next.push.store = s.push.store.clone();
+    next.load_background_sync();
+    assert!(next.fleet.light_sync);
+
+    let mut first = fresh(LOCAL_HOST_ID);
+    first.push.store = std::sync::Arc::new(crate::push_tests::MemoryStore::default());
+    first.load_background_sync();
+    assert!(!first.fleet.light_sync, "Full by default");
+}
+
+#[test]
+fn preferences_offer_background_sync_on_the_desktop() {
+    let mut rt = crate::tests::runtime_with(shown(LOCAL_HOST_ID), (1280.0, 800.0));
+    rt.update_if(|s, _| {
+        s.open_settings(Some("preferences"));
+        true
+    });
+    rt.frame(0.1);
+    rt.frame(0.2);
+
+    assert!(crate::tests::present(&rt, "select-background-sync-trigger"));
+}
