@@ -307,3 +307,28 @@ fn installed_config_filters_non_string_host_outcome_env_values() {
         })
     );
 }
+
+#[test]
+fn installed_config_filters_non_string_install_env_before_overrides() {
+    let mut env = serde_json::Map::new();
+    env.insert("GOOD".to_owned(), json!("1"));
+    env.insert("BAD".to_owned(), json!(42));
+    let install = super::SelectorInstall {
+        host: Host::Launcher("p-a".into()),
+        config_id: "acp-registry:vtcode".to_owned(),
+        agent_id: "vtcode".to_owned(),
+        name: "VT Code".to_owned(),
+        env,
+    };
+    let outcome = json!({
+        "command": "/bin/vtcode",
+        "args": ["acp"],
+        "env": {
+            "GOOD": "override",
+            "ALSO_BAD": true
+        }
+    });
+
+    let config = super::installed_config(&install, Some(&outcome)).expect("installed config");
+    assert_eq!(config["env"], json!({ "GOOD": "override" }));
+}
