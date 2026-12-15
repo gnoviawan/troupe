@@ -663,7 +663,9 @@ jobs:
     name: Rune archive (${{ matrix.target }})
     needs: [archive-version, archive-web]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # Builds are cold (restore-only cache): on macOS the two release builds
+    # side by side take 82-88 min, so 90 cut off signing (2026-12-14).
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -828,12 +830,12 @@ jobs:
       - name: Wait for the troupe-rune build
         shell: bash
         run: |
-          # 80 minutes after the build started, inside the job's 90, so a build
+          # 135 minutes after the build started, inside the job's 150, so a build
           # that never reports a status still prints its log before the job is killed.
-          deadline=$(( $(cat "$RUNNER_TEMP/desktop-build.start") + 80 * 60 ))
+          deadline=$(( $(cat "$RUNNER_TEMP/desktop-build.start") + 135 * 60 ))
           while [[ ! -s "$RUNNER_TEMP/desktop-build.exit" ]]; do
             if (( $(date +%s) >= deadline )); then
-              echo "::error::the troupe-rune build wrote no exit status within 80 minutes"
+              echo "::error::the troupe-rune build wrote no exit status within 135 minutes"
               tail -n 80 "$RUNNER_TEMP/desktop-build.log" || true
               exit 1
             fi
