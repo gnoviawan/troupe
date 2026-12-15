@@ -371,6 +371,7 @@ fn a_timeout_advises_by_tool_and_only_reads_are_retried_as_is() {
         ("run_command", "read the current state"),
         ("get_node", "retry once"),
         ("inspect_document", "retry once"),
+        ("design_context", "retry once"),
         ("list_issues", "retry once"),
         ("wait_for_changes", "retry once"),
     ];

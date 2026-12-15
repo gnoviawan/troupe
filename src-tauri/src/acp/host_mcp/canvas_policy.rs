@@ -195,6 +195,7 @@ const COMMANDS: &[(&str, CommandPolicy)] = &[
     ("collab.serverInfo", LIVE_SESSIONS),
     ("collab.spotlight", LIVE_SESSIONS),
     ("collab.stop", LIVE_SESSIONS),
+    ("collab.reconnect", LIVE_SESSIONS),
     (
         "collab.registerLinks",
         outside("makes this app the opener of figcraft:// invite links on this machine"),

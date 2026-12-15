@@ -10,7 +10,7 @@ fn every_figcraft_dependency_uses_the_pinned_tag() {
     for dep in deps {
         assert!(dep.contains(&format!("tag = \"{}\"", crate::PIN_TAG)), "{dep} is not on {}", crate::PIN_TAG);
     }
-    assert_eq!(crate::PIN_TAG, "termul-v0.6.0");
+    assert_eq!(crate::PIN_TAG, "termul-v0.7.0");
 }
 
 #[test]
