@@ -103,7 +103,9 @@ pub(crate) fn installed_config(install: &SelectorInstall, outcome: Option<&Value
     let mut env = install.env.clone();
     if let Some(extra) = outcome.and_then(|o| o.get("env")).and_then(Value::as_object) {
         for (k, v) in extra {
-            env.insert(k.clone(), v.clone());
+            if v.is_string() {
+                env.insert(k.clone(), v.clone());
+            }
         }
     }
     Some(json!({

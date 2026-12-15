@@ -270,3 +270,40 @@ fn archive_install_preserves_catalog_target_env_when_host_outcome_omits_env() {
         .expect("claude-acp saved");
     assert_eq!(claude["env"], json!({}));
 }
+
+#[test]
+fn installed_config_filters_non_string_host_outcome_env_values() {
+    let mut env = serde_json::Map::new();
+    env.insert("VT_ACP_ENABLED".to_owned(), json!("1"));
+    env.insert("VT_ACP_ZED_ENABLED".to_owned(), json!("1"));
+    let install = super::SelectorInstall {
+        host: Host::Launcher("p-a".into()),
+        config_id: "acp-registry:vtcode".to_owned(),
+        agent_id: "vtcode".to_owned(),
+        name: "VT Code".to_owned(),
+        env,
+    };
+    let outcome = json!({
+        "command": "/bin/vtcode",
+        "args": ["acp"],
+        "env": {
+            "VT_ACP_ENABLED": "2",
+            "EXTRA": "ok",
+            "NUM": 42,
+            "FLAG": true,
+            "NULL": null,
+            "OBJ": {},
+            "VT_ACP_ZED_ENABLED": 123
+        }
+    });
+
+    let config = super::installed_config(&install, Some(&outcome)).expect("installed config");
+    assert_eq!(
+        config["env"],
+        json!({
+            "VT_ACP_ENABLED": "2",
+            "VT_ACP_ZED_ENABLED": "1",
+            "EXTRA": "ok"
+        })
+    );
+}
