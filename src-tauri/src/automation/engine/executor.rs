@@ -21,6 +21,7 @@ use crate::automation::model::{
     wire_name, EdgeSource, MergeMode, Node, NodeId, NodeKind, NodeSpec, Port, Run, SettledStatus,
     Step, StepStatus,
 };
+use crate::automation::store::HOST_STOPPED_REASON;
 use crate::automation::template::LoopFrame;
 
 pub(super) const CANCELLED: &str = "cancelled";
@@ -31,6 +32,17 @@ pub(super) struct RunScope<'a> {
     pub project_id: &'a str,
     pub cwd: &'a Path,
     pub cancel: &'a CancellationToken,
+}
+
+impl RunScope<'_> {
+    /// Why `cancel` fired: the host shutting down, or a person's cancel.
+    fn stop_reason(&self) -> &'static str {
+        if self.engine.host_stopped(self.run) {
+            HOST_STOPPED_REASON
+        } else {
+            CANCELLED
+        }
+    }
 }
 
 pub(super) struct Outcome {
@@ -54,11 +66,12 @@ impl Outcome {
     }
 }
 
-/// How a walk ends: the run settles, or it parks on a `wait` or `approval`
-/// and resumes once the park ends.
+/// How a walk ends: the run settles, parks on a `wait` or `approval` and
+/// resumes once the park ends, or stops because the host is shutting down.
 pub(super) enum WalkResult {
     Settled(Outcome),
     Parked { wait_until: i64 },
+    HostStopped,
 }
 
 /// Why a region stopped before its last node.
@@ -137,6 +150,9 @@ pub(super) async fn walk(scope: &RunScope<'_>) -> WalkResult {
         },
         Err(Stop::Failed { node, message }) => Outcome::failed(format!("{node}: {message}")),
         Err(Stop::Halt(message)) => Outcome::failed(message),
+        Err(Stop::Cancelled) if scope.stop_reason() == HOST_STOPPED_REASON => {
+            return WalkResult::HostStopped;
+        }
         Err(Stop::Cancelled) => Outcome::cancelled(),
         Err(Stop::Parked { wait_until }) => return WalkResult::Parked { wait_until },
     })
@@ -284,7 +300,11 @@ impl<'a> Walk<'a> {
                 (StepStatus::Failed, output.clone(), Some(message.clone()))
             }
             Err(NodeError::Halt(message)) => (StepStatus::Failed, None, Some(message.clone())),
-            Err(NodeError::Cancelled) => (StepStatus::Failed, None, Some(CANCELLED.to_string())),
+            Err(NodeError::Cancelled) => (
+                StepStatus::Failed,
+                None,
+                Some(self.scope.stop_reason().to_string()),
+            ),
             Err(NodeError::Parked { .. }) => return result,
         };
         let mut row = self.row(id, iteration, status);

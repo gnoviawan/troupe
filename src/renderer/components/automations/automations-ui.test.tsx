@@ -136,6 +136,27 @@ describe('RunPolicyCard', () => {
     expect(screen.getByText(/Fetched pages can carry instructions/)).toBeInTheDocument()
   })
 
+  it('marks an agent that may run over 15 minutes long-running', () => {
+    render(
+      <RunPolicyCard
+        automation={automationWith({ revision: 2, approved_revision: 1 })}
+        policy={{
+          ...fixturePolicy,
+          agents: [{ ...fixturePolicy.agents[0], timeout_ms: 6 * 60 * 60 * 1000 }]
+        }}
+        issues={[]}
+        approving={false}
+        onApprove={() => {}}
+      />
+    )
+
+    expect(
+      screen.getByText(
+        /claude \(sonnet\) · long-running, times out after 6 h · tools: read files, search$/
+      )
+    ).toBeInTheDocument()
+  })
+
   it('says when an agent gets no tools', () => {
     render(
       <RunPolicyCard

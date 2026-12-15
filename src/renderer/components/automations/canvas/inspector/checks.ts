@@ -5,6 +5,7 @@
  */
 
 import type { NamedTemplate } from '@shared/types/automation.types'
+import { formatDuration } from '../../automation-format'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -13,7 +14,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
  * `AGENT_MAX_TIMEOUT_MS`, `AGENT_MAX_ATTEMPTS` and `MCP_MAX_TIMEOUT_MS` in `model.rs`.
  */
 export const LIMITS = {
-  agentMaxTimeoutMs: 900_000,
+  agentMaxTimeoutMs: 6 * 60 * 60 * 1000,
   agentMaxAttempts: 3,
   mcpMaxTimeoutMs: 300_000,
   forEachMaxIterations: 100,
@@ -41,7 +42,9 @@ export function maxIterationsError(n: number): string | null {
 
 /** `timeout_ms` must be 1..=`maxMs`; the field counts seconds. */
 export function timeoutError(ms: number, maxMs: number): string | null {
-  return ms < 1 || ms > maxMs ? `Between 1 and ${maxMs / 1000} seconds` : null
+  return ms < 1 || ms > maxMs
+    ? `Between 1 and ${maxMs / 1000} seconds (${formatDuration(maxMs)})`
+    : null
 }
 
 export function maxAttemptsError(n: number): string | null {

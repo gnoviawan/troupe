@@ -232,22 +232,22 @@ describe('AgentForm', () => {
     const panel = inspect('extract', 'Extract')
     const timeout = within(panel).getByLabelText('Timeout')
     expect(timeout).toHaveValue('120')
-    enter(timeout, '1000')
-    expect(within(panel).getByText('Between 1 and 900 seconds')).toBeVisible()
+    enter(timeout, '21601')
+    expect(within(panel).getByText('Between 1 and 21600 seconds (6 h)')).toBeVisible()
     enter(within(panel).getByLabelText('Max attempts'), '4')
     expect(within(panel).getByText('Between 1 and 3')).toBeVisible()
     enter(within(panel).getByLabelText('Max attempts'), 'two')
     expect(within(panel).getByText('Enter a whole number')).toBeVisible()
 
     await expectPending([
-      updated('extract', { ...extractSpec, timeout_ms: 1_000_000 }),
-      updated('extract', { ...extractSpec, timeout_ms: 1_000_000, max_attempts: 4 })
+      updated('extract', { ...extractSpec, timeout_ms: 21_601_000 }),
+      updated('extract', { ...extractSpec, timeout_ms: 21_601_000, max_attempts: 4 })
     ])
 
     enter(timeout, '1e300')
     expect(within(panel).getByText('That is too long')).toBeVisible()
     expect(fireEvent.keyDown(timeout, { key: 'Escape' })).toBe(false)
-    expect(timeout).toHaveValue('1000')
+    expect(timeout).toHaveValue('21601')
     expect(within(panel).queryByText('That is too long')).toBeNull()
   })
 

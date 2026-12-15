@@ -276,7 +276,7 @@ fn rule7_agent_schema_and_bounds() {
         &sample_automation(),
         "extract",
         json!({ "kind": "agent", "agent_id": "claude", "prompt": "{{nodes.fetch.output}}",
-                "output_schema": { "type": "object", "format": "x" }, "timeout_ms": 900001, "max_attempts": 4 }),
+                "output_schema": { "type": "object", "format": "x" }, "timeout_ms": 21_600_001, "max_attempts": 4 }),
     );
     assert_eq!(
         codes(&a),
@@ -285,6 +285,23 @@ fn rule7_agent_schema_and_bounds() {
             at(IssueCode::AgentTimeoutOutOfRange, "extract"),
             at(IssueCode::AgentMaxAttemptsOutOfRange, "extract"),
         ]
+    );
+}
+
+#[test]
+fn rule7_an_agent_may_run_for_up_to_six_hours() {
+    let with_timeout = |timeout_ms: u64| {
+        set_spec(
+            &sample_automation(),
+            "extract",
+            json!({ "kind": "agent", "agent_id": "claude", "prompt": "{{trigger.kind}}",
+                    "output_schema": { "type": "object" }, "timeout_ms": timeout_ms, "max_attempts": 1 }),
+        )
+    };
+    assert_eq!(codes(&with_timeout(21_600_000)), vec![]);
+    assert_eq!(
+        codes(&with_timeout(21_600_001)),
+        vec![at(IssueCode::AgentTimeoutOutOfRange, "extract")]
     );
 }
 

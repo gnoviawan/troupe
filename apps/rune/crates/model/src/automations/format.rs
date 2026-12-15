@@ -207,6 +207,29 @@ pub fn agent_tool_label(tool: AgentTool) -> &'static str {
     }
 }
 
+/// Above this an agent node is marked long-running on the approval card.
+const LONG_RUNNING_MS: u64 = 15 * 60_000;
+
+/// An agent node's time limit on the approval card (`agentTimeoutLabel`).
+pub fn agent_timeout_label(timeout_ms: u64) -> String {
+    let limit = format!("times out after {}", format_duration(timeout_ms as f64));
+    if timeout_ms > LONG_RUNNING_MS {
+        format!("long-running, {limit}")
+    } else {
+        limit
+    }
+}
+
+/// A run's stop reason or a step's error as the run view shows it
+/// (`stopReasonText`): host codes in words, anything else as it is.
+pub fn stop_reason_text(reason: &str) -> &str {
+    match reason {
+        "host_stopped" => "Troupe stopped during this run",
+        "stranded" => "Troupe quit unexpectedly during this run",
+        other => other,
+    }
+}
+
 /// The run policy's tool allowlist of one agent node, in words.
 pub fn agent_tools_label(tools: &[AgentTool]) -> String {
     if tools.is_empty() {

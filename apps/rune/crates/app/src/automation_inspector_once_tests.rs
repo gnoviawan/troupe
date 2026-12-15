@@ -69,8 +69,9 @@ fn once_is_an_hour_after_the_current_minute() {
 #[test]
 fn timeout_and_attempts_use_the_react_limits() {
     assert_eq!(timeout_problem(""), Some("Enter a number of seconds"));
-    assert_eq!(timeout_problem("0"), Some("Between 1 and 900 seconds"));
-    assert_eq!(timeout_problem("901"), Some("Between 1 and 900 seconds"));
+    assert_eq!(timeout_problem("0"), Some("Between 1 and 21600 seconds (6 h)"));
+    assert_eq!(timeout_problem("21601"), Some("Between 1 and 21600 seconds (6 h)"));
+    assert_eq!(timeout_problem("21600"), None);
     assert_eq!(timeout_problem("120"), None);
     assert_eq!(attempts_problem("1.5"), Some("Enter a whole number"));
     assert_eq!(attempts_problem("0"), Some("Between 1 and 3"));
@@ -234,12 +235,12 @@ fn an_agent_step_edits_timeout_and_max_attempts() {
     );
 
     rt.update_if(|s, _| {
-        s.session.automations.editor.as_mut().unwrap().step.timeout = TextEdit::new("1000");
+        s.session.automations.editor.as_mut().unwrap().step.timeout = TextEdit::new("21601");
         s.session.automations.editor.as_mut().unwrap().step.attempts = TextEdit::new("4");
         true
     });
     rt.frame(0.05);
-    assert!(has(&rt, "Between 1 and 900 seconds"));
+    assert!(has(&rt, "Between 1 and 21600 seconds (6 h)"));
     assert!(has(&rt, "Between 1 and 3"));
     tap(&mut rt, "automation-inspector-apply");
     match spec_of(&rt, "extract") {
@@ -261,7 +262,7 @@ fn an_agent_step_edits_timeout_and_max_attempts() {
         true
     });
     rt.frame(0.05);
-    assert!(!has(&rt, "Between 1 and 900 seconds"));
+    assert!(!has(&rt, "Between 1 and 21600 seconds (6 h)"));
     assert!(!has(&rt, "Between 1 and 3"));
     tap(&mut rt, "automation-inspector-apply");
     match spec_of(&rt, "extract") {

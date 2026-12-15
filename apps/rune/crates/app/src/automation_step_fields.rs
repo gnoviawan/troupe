@@ -15,7 +15,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Input};
 use crate::State;
 
 /// `AGENT_MAX_TIMEOUT_MS`, `mcpMaxTimeoutMs` and `AGENT_MAX_ATTEMPTS` (`checks.ts` `LIMITS`).
-const AGENT_MAX_TIMEOUT_MS: u64 = 900_000;
+const AGENT_MAX_TIMEOUT_MS: u64 = 6 * 60 * 60 * 1000;
 const MCP_MAX_TIMEOUT_MS: u64 = 300_000;
 const AGENT_MAX_ATTEMPTS: u64 = 3;
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
@@ -54,12 +54,12 @@ fn seconds_text(ms: u64) -> String {
 
 /// Why an agent Timeout field cannot be saved (`timeoutError` with the agent max).
 pub fn timeout_problem(text: &str) -> Option<&'static str> {
-    timeout_limit(text, AGENT_MAX_TIMEOUT_MS, "Between 1 and 900 seconds")
+    timeout_limit(text, AGENT_MAX_TIMEOUT_MS, "Between 1 and 21600 seconds (6 h)")
 }
 
 /// Why an MCP Timeout field cannot be saved (`timeoutError` with `mcpMaxTimeoutMs`).
 pub fn mcp_timeout_problem(text: &str) -> Option<&'static str> {
-    timeout_limit(text, MCP_MAX_TIMEOUT_MS, "Between 1 and 300 seconds")
+    timeout_limit(text, MCP_MAX_TIMEOUT_MS, "Between 1 and 300 seconds (5 min)")
 }
 
 fn timeout_limit(text: &str, max_ms: u64, range: &'static str) -> Option<&'static str> {

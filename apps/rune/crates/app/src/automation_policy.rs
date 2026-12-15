@@ -2,7 +2,7 @@
 //! host derived it, and the approve footer.
 
 use model::automations::Detail;
-use model::automations::format::{self, State as AState, format_date_time, format_duration};
+use model::automations::format::{self, State as AState, format_date_time};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use ui::automations::glyph;
@@ -58,10 +58,7 @@ pub(crate) fn policy_card(t: &Tokens, detail: &Detail, approving: bool) -> El {
             if let Some(model) = &agent.model {
                 words.push_str(&format!(" ({model})"));
             }
-            words.push_str(&format!(
-                " · times out after {}",
-                format_duration(agent.timeout_ms as f64)
-            ));
+            words.push_str(&format!(" · {}", format::agent_timeout_label(agent.timeout_ms)));
             words.push_str(&format!(" · {}", format::agent_tools_label(&agent.tools)));
             if agent.tools.contains(&model::automations::AgentTool::Other) {
                 let servers: Vec<&str> =

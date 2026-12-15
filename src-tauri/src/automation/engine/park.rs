@@ -133,6 +133,7 @@ impl Engine {
             ActiveRun {
                 run_id: run.id.clone(),
                 cancel: cancel.clone(),
+                host_stopped: false,
             },
         );
         drop(active);

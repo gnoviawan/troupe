@@ -1,9 +1,11 @@
 import {
+  agentTimeoutLabel,
   agentToolsLabel,
   automationState,
   formatDuration,
   nodeKeyDetail,
   runStatusPresentation,
+  stopReasonText,
   triggerSummary
 } from '../../../../src/renderer/components/automations/automation-format'
 import { refuseConnect } from '../../../../src/renderer/components/automations/canvas/draft/apply-op'
@@ -347,6 +349,10 @@ export const automationRunRecorder: StoreRecorder = {
         return nodeKeyDetail(args[0] as AutomationNode['spec'])
       case 'agentToolsLabel':
         return agentToolsLabel(args[0] as Parameters<typeof agentToolsLabel>[0])
+      case 'agentTimeoutLabel':
+        return agentTimeoutLabel(args[0] as number)
+      case 'stopReasonText':
+        return stopReasonText(args[0] as string)
       case 'runStatusLabel':
         return runStatusPresentation(runs[args[0] as number]).label
       case 'newNode':
@@ -406,7 +412,11 @@ export const automationRunScenarios: Scenario[] = [
       ...base.graph.nodes.map((node) => q('nodeKeyDetail', node.spec)),
       ...runs[0].graph.nodes.map((node) => q('nodeKeyDetail', node.spec)),
       q('agentToolsLabel', []),
-      q('agentToolsLabel', ['read', 'execute', 'other'])
+      q('agentToolsLabel', ['read', 'execute', 'other']),
+      ...[120_000, 900_000, 900_001, 21_600_000].map((ms) => q('agentTimeoutLabel', ms)),
+      ...['host_stopped', 'stranded', 'cancelled', 'fetch: http 500', '__proto__'].map((reason) =>
+        q('stopReasonText', reason)
+      )
     ]
   },
   {

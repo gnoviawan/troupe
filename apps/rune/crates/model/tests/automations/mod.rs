@@ -246,6 +246,8 @@ impl Store for RunStore {
             "triggerSummary" => json!(format::trigger_summary(&arg(event, 0)?, 0.0, 0)),
             "nodeKeyDetail" => json!(format::node_key_detail(&arg(event, 0)?)),
             "agentToolsLabel" => json!(format::agent_tools_label(&arg::<Vec<_>>(event, 0)?)),
+            "agentTimeoutLabel" => json!(format::agent_timeout_label(arg(event, 0)?)),
+            "stopReasonText" => json!(format::stop_reason_text(&arg::<String>(event, 0)?)),
             "runStatusLabel" => json!(format::run_presentation(run_at(arg(event, 0)?)?.0).0),
             "newNode" => to_value(&new_node(arg(event, 0)?, &arg(event, 1)?)),
             "chainPort" => to_value(&chain_port(arg(event, 0)?)),

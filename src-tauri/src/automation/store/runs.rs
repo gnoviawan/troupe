@@ -10,6 +10,7 @@ use crate::automation::model::{
 use crate::automation::schedule::backoff_ms;
 
 pub const STRANDED_REASON: &str = "stranded";
+pub const HOST_STOPPED_REASON: &str = "host_stopped";
 pub const CANCELLED_REASON: &str = "cancelled";
 const REJECTED_REASON: &str = "rejected";
 const APPROVAL_TIMED_OUT_REASON: &str = "approval_timed_out";
@@ -155,6 +156,21 @@ impl AutomationStore {
     ) -> StoreResult<SettleOutcome> {
         let db = self.conn()?;
         settle_locked(&db, id, status, stop_reason, summary, now_ms, Cadence::Follow)
+    }
+
+    /// Settles a run the host's own shutdown interrupted: `failed`, like a
+    /// stranded run, and for the same reason the cadence is left alone.
+    pub fn settle_host_stopped(&self, id: &RunId, now_ms: i64) -> StoreResult<SettleOutcome> {
+        let db = self.conn()?;
+        settle_locked(
+            &db,
+            id,
+            SettledStatus::Failed,
+            Some(HOST_STOPPED_REASON),
+            None,
+            now_ms,
+            Cadence::Keep,
+        )
     }
 
     /// Records a step, keyed by node and iteration. Only `running` and

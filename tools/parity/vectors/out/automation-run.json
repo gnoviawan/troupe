@@ -1863,6 +1863,123 @@
     "effects": [],
     "result": "tools: read files, run commands (full access), MCP and other tools",
     "state": null
+   },
+   {
+    "event": {
+     "action": "agentTimeoutLabel",
+     "args": [
+      120000
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "times out after 2 min",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "agentTimeoutLabel",
+     "args": [
+      900000
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "times out after 15 min",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "agentTimeoutLabel",
+     "args": [
+      900001
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "long-running, times out after 15 min",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "agentTimeoutLabel",
+     "args": [
+      21600000
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "long-running, times out after 6 h",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "stopReasonText",
+     "args": [
+      "host_stopped"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Troupe stopped during this run",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "stopReasonText",
+     "args": [
+      "stranded"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "Troupe quit unexpectedly during this run",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "stopReasonText",
+     "args": [
+      "cancelled"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "cancelled",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "stopReasonText",
+     "args": [
+      "fetch: http 500"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "fetch: http 500",
+    "state": null
+   },
+   {
+    "event": {
+     "action": "stopReasonText",
+     "args": [
+      "__proto__"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "__proto__",
+    "state": null
    }
   ]
  },

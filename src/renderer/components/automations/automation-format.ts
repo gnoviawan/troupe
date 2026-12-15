@@ -196,6 +196,26 @@ export function agentToolsLabel(tools: AgentTool[]): string {
     : `tools: ${tools.map((tool) => AGENT_TOOL_LABELS[tool]).join(', ')}`
 }
 
+/** Above this an agent node is marked long-running on the approval card. */
+const LONG_RUNNING_MS = 15 * 60_000
+
+/** An agent node's time limit on the approval card. */
+export function agentTimeoutLabel(timeoutMs: number): string {
+  const limit = `times out after ${formatDuration(timeoutMs)}`
+  return timeoutMs > LONG_RUNNING_MS ? `long-running, ${limit}` : limit
+}
+
+/** Host stop reasons that are codes rather than messages, in words. */
+const STOP_REASON_TEXT = new Map([
+  ['host_stopped', 'Troupe stopped during this run'],
+  ['stranded', 'Troupe quit unexpectedly during this run']
+])
+
+/** A run's stop reason or a step's error as the run view shows it. */
+export function stopReasonText(reason: string): string {
+  return STOP_REASON_TEXT.get(reason) ?? reason
+}
+
 /** What started a run; a run keeps no copy of the trigger's settings, only this and when it was due. */
 export type FiredBy = { by: RunTrigger; at: number }
 

@@ -18,7 +18,7 @@ use super::graph;
 use super::model::{wire_name, Automation, AutomationId, Issue, LastRun, Layout, Schedule};
 use super::schedule::{compute_next_run, ScheduleError};
 
-pub use runs::{ParkEnd, SettleOutcome};
+pub use runs::{ParkEnd, SettleOutcome, HOST_STOPPED_REASON};
 
 pub const DB_FILE_NAME: &str = "automations.sqlite";
 

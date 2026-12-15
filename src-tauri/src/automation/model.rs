@@ -404,7 +404,7 @@ impl AgentTool {
     }
 }
 
-pub const AGENT_MAX_TIMEOUT_MS: u64 = 900_000;
+pub const AGENT_MAX_TIMEOUT_MS: u64 = 6 * 60 * 60 * 1000;
 pub const AGENT_MAX_ATTEMPTS: u8 = 3;
 pub const FOR_EACH_MAX_ITERATIONS: u32 = 100;
 pub const WAIT_MAX_MS: u64 = 7 * 24 * 60 * 60 * 1000;

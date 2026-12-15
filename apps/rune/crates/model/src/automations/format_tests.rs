@@ -21,6 +21,26 @@ fn durations_read_like_the_web_client() {
 }
 
 #[test]
+fn an_agent_over_fifteen_minutes_reads_long_running() {
+    assert_eq!(agent_timeout_label(900_000), "times out after 15 min");
+    assert_eq!(
+        agent_timeout_label(21_600_000),
+        "long-running, times out after 6 h"
+    );
+}
+
+#[test]
+fn host_stop_codes_read_as_words_and_messages_stay() {
+    assert_eq!(stop_reason_text("host_stopped"), "Troupe stopped during this run");
+    assert_eq!(
+        stop_reason_text("stranded"),
+        "Troupe quit unexpectedly during this run"
+    );
+    assert_eq!(stop_reason_text("cancelled"), "cancelled");
+    assert_eq!(stop_reason_text("fetch: http 500"), "fetch: http 500");
+}
+
+#[test]
 fn a_local_minute_round_trips_through_the_datetime_field() {
     // 2026-10-30T09:00:00Z, and one second later still shows that minute.
     let at = 1_793_350_800_000;

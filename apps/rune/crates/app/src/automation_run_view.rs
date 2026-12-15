@@ -2,7 +2,7 @@
 //! each step's status on the run's own graph, and the step list.
 
 use model::automations::format::{
-    format_date_time, format_duration, run_presentation, trigger_label,
+    format_date_time, format_duration, run_presentation, stop_reason_text, trigger_label,
 };
 use model::automations::layout::step_order;
 use model::automations::run::{self as arun, StepView};
@@ -106,7 +106,11 @@ pub(crate) fn run_view(s: &State, t: &'static Tokens, run: &Run, phone: bool) ->
         );
     }
     if let Some(reason) = &run.stop_reason {
-        notes.push(text(reason.clone()).font(TEXT_XS).color(c.destructive));
+        notes.push(
+            text(stop_reason_text(reason).to_owned())
+                .font(TEXT_XS)
+                .color(c.destructive),
+        );
     }
     if let Some(summary) = &run.summary {
         notes.push(text(summary.clone()).font(TEXT_XS).color(c.foreground));

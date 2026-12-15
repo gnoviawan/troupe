@@ -92,6 +92,8 @@ pub struct EngineDeps {
 struct ActiveRun {
     run_id: RunId,
     cancel: CancellationToken,
+    /// The host's shutdown, not a person, cancelled the run first.
+    host_stopped: bool,
 }
 
 pub struct Engine {
@@ -308,6 +310,7 @@ impl Engine {
             ActiveRun {
                 run_id: run.id.clone(),
                 cancel: cancel.clone(),
+                host_stopped: false,
             },
         );
         drop(active);
@@ -382,7 +385,7 @@ impl Engine {
                 };
                 let result = executor::walk(&scope).await;
                 // A parked run keeps its worktree; the resume reuses it.
-                if matches!(result, WalkResult::Settled(_)) {
+                if !matches!(result, WalkResult::Parked { .. }) {
                     dir.release().await;
                 }
                 result
@@ -400,6 +403,13 @@ impl Engine {
                 ) {
                     log::error!("[Automation] settle of run {} failed: {error}", run.id);
                 }
+                self.release_active(&run);
+            }
+            WalkResult::HostStopped => {
+                if let Err(error) = self.store.settle_host_stopped(&run.id, self.now_ms()) {
+                    log::error!("[Automation] settle of run {} failed: {error}", run.id);
+                }
+                log::info!("[Automation] run {} failed: the host stopped mid-run", run.id);
                 self.release_active(&run);
             }
             WalkResult::Parked { wait_until } => {
@@ -425,6 +435,14 @@ impl Engine {
     #[cfg(test)]
     pub(crate) fn is_executing(&self, automation_id: &AutomationId) -> bool {
         self.active.lock().contains_key(automation_id)
+    }
+
+    /// Whether the host's shutdown, rather than a person, cancelled `run`.
+    fn host_stopped(&self, run: &Run) -> bool {
+        self.active
+            .lock()
+            .get(&run.automation_id)
+            .is_some_and(|entry| entry.run_id == run.id && entry.host_stopped)
     }
 
     fn release_active(&self, run: &Run) {
@@ -457,8 +475,13 @@ impl Engine {
     /// Parked runs stay parked and resume at the next boot.
     async fn shutdown(&self) {
         self.shutdown.cancel();
-        for entry in self.active.lock().values() {
-            entry.cancel.cancel();
+        // Under the lock `cancel_run` takes, so a person's earlier cancel
+        // keeps its cause.
+        for entry in self.active.lock().values_mut() {
+            if !entry.cancel.is_cancelled() {
+                entry.host_stopped = true;
+                entry.cancel.cancel();
+            }
         }
         self.tasks.close();
         if tokio::time::timeout(SHUTDOWN_GRACE, self.tasks.wait())

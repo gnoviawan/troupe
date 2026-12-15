@@ -757,6 +757,93 @@ async fn cancelling_mid_agent_cancels_the_run() {
     assert!(!f.te.engine.cancel_run(&run.id));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_shutdown_mid_agent_fails_the_run_host_stopped_and_keeps_the_cadence() {
+    let f = fixture().await;
+    let Some(mock) = MockAgent::install(&f.te).await else {
+        return;
+    };
+    let a = every_10s(
+        &f.te,
+        json!({
+            "nodes": [node("extract", agent("MODE=hang", 1)), node("after", transform(json!([])))],
+            "edges": [edge("trigger", "out", "extract"), edge("extract", "out", "after")]
+        }),
+    );
+    let before = f.te.store.get(&a.id).unwrap().unwrap();
+    let run =
+        f.te.engine
+            .start_run(&a, RunTrigger::Scheduled, 10_000)
+            .unwrap();
+    for _ in 0..1500 {
+        if !mock.prompts().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    f.te.engine.shutdown().await;
+    let run = settled(&f.te.store, &run.id).await;
+
+    assert_eq!(
+        (run.status, run.stop_reason.as_deref()),
+        (RunStatus::Failed, Some("host_stopped"))
+    );
+    assert_eq!(
+        steps(&f.te.store, &run.id),
+        BTreeMap::from([
+            ("extract".to_string(), ok(Some("host_stopped"))),
+            ("after".to_string(), SKIPPED),
+        ])
+    );
+    let after = f.te.store.get(&a.id).unwrap().unwrap();
+    assert_eq!(
+        (after.consecutive_errors, after.next_run_at),
+        (0, before.next_run_at)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shutdown_after_a_persons_cancel_keeps_the_run_cancelled() {
+    let f = fixture().await;
+    let Some(mock) = MockAgent::install(&f.te).await else {
+        return;
+    };
+    let a = every_10s(
+        &f.te,
+        json!({
+            "nodes": [node("extract", agent("MODE=hang", 1)), node("after", transform(json!([])))],
+            "edges": [edge("trigger", "out", "extract"), edge("extract", "out", "after")]
+        }),
+    );
+    let run =
+        f.te.engine
+            .start_run(&a, RunTrigger::Scheduled, 10_000)
+            .unwrap();
+    for _ in 0..1500 {
+        if !mock.prompts().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    assert!(f.te.engine.cancel_run(&run.id));
+    f.te.engine.shutdown().await;
+    let run = settled(&f.te.store, &run.id).await;
+
+    assert_eq!(
+        (run.status, run.stop_reason.as_deref()),
+        (RunStatus::Cancelled, Some("cancelled"))
+    );
+    assert_eq!(
+        steps(&f.te.store, &run.id),
+        BTreeMap::from([
+            ("extract".to_string(), ok(Some("cancelled"))),
+            ("after".to_string(), SKIPPED),
+        ])
+    );
+}
+
 fn every_10s(te: &TestEngine, graph: Value) -> Automation {
     approved(
         te,

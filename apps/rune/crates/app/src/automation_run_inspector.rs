@@ -3,7 +3,7 @@
 //! for_each or a step in its body, timing, the decide actions while the run is parked on the
 //! step, the decision or the error, and the output, which folds away and copies.
 
-use model::automations::format::{format_date_time, trigger_label};
+use model::automations::format::{format_date_time, stop_reason_text, trigger_label};
 use model::automations::inspect::{
     OUTPUT_PREVIEW_BYTES, approval_message, output_preview, parked_here, step_decision, step_facts,
 };
@@ -374,7 +374,7 @@ fn step_body(s: &State, t: &'static Tokens, step: &Step, kind: NodeKind, phone: 
         .filter(|e| !e.is_empty() && decision.is_none())
     {
         out.push(
-            text(error.clone())
+            text(stop_reason_text(error).to_owned())
                 .key("automation-step-error")
                 .font(MONO_XS)
                 .color(c.destructive)
