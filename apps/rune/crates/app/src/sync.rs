@@ -193,6 +193,9 @@ pub(crate) enum Pending {
     AgentAuthRedirect(String),
     /// The empty list the history's Clear wrote for a project.
     ClearHistory(String),
+    /// `store_migrate_legacy_device`: the copy of this browser's claimed-id device keys to the
+    /// id the host gave the signed device.
+    MigrateLegacyDevice,
     Snapshots(crate::snapshots::Call),
     Ssh(crate::ssh::Call),
     Canvas(crate::canvas_host::CanvasWsPending),
@@ -235,6 +238,9 @@ pub struct Sync {
     /// Device-key requests sent since `begin` and before the socket authenticated, kept so
     /// they can go again under the id a signed authenticate gives (`adopt_host_device_id`).
     pre_auth_device: Option<Vec<(CallId, WsRequestType, Value, bool)>>,
+    /// Device-key requests held while `store_migrate_legacy_device` runs (`Some` until its
+    /// reply): a read sent first would see the empty partition the host gave a new device.
+    pub(crate) legacy_migration: Option<Vec<(CallId, WsRequestType, Value, bool)>>,
     next_call: CallId,
     saved_active: Read<Option<String>>,
     prefs: Read<()>,
@@ -374,6 +380,8 @@ impl State {
     pub(crate) fn begin(&mut self) {
         self.session.status = Status::Connecting;
         self.session.sync.pre_auth_device = Some(Vec::new());
+        // The held requests belong to the link that dropped: their calls fail as it closes.
+        self.session.sync.legacy_migration = None;
         self.session.composer.agents_asked = false;
         self.session.sync.auth_methods_reading = false;
         self.session.sync.auth_methods_gave_up = false;
@@ -545,12 +553,24 @@ impl State {
         log::info!("[app] device keys use the id the host gave this device");
         let old = format!("device/{}/", self.session.device_id);
         self.session.device_id = device.id.clone();
+        let legacy_token = self.legacy_migration_token(device);
+        if legacy_token.is_some() {
+            self.session.sync.legacy_migration = Some(Vec::new());
+        }
         for (call, kind, mut payload, ledgered) in early {
             let Some(pending) = self.session.sync.pending.remove(&call) else { continue };
             if let Some(rest) = payload["key"].as_str().and_then(|k| k.strip_prefix(&old)) {
                 payload["key"] = Value::from(self.device_key(rest));
             }
             self.request(kind, payload, pending, ledgered);
+        }
+        if let Some(legacy_token) = legacy_token {
+            log::info!("[app] copying this browser's earlier device keys to the host's id");
+            self.call(
+                WsRequestType::StoreMigrateLegacyDevice,
+                json!({ "legacyToken": legacy_token }),
+                Pending::MigrateLegacyDevice,
+            );
         }
     }
 
@@ -600,6 +620,12 @@ impl State {
             && payload["key"].as_str().is_some_and(|k| k.starts_with("device/"))
         {
             early.push((call, kind, payload.clone(), ledgered));
+        }
+        if let Some(held) = &mut self.session.sync.legacy_migration
+            && payload["key"].as_str().is_some_and(|k| k.starts_with("device/"))
+        {
+            held.push((call, kind, payload, ledgered));
+            return;
         }
         self.send(Command::Call {
             call,
@@ -1106,6 +1132,7 @@ impl State {
             Pending::LaunchSession(agent_id, ..) => {
                 self.cancelled_launch_replied(Some(agent_id), result)
             }
+            Pending::MigrateLegacyDevice => self.legacy_device_migrated(result),
             Pending::ReadHistory(project) => self.history_read(project, result),
             Pending::ClearHistory(project) => self.history_cleared(project, result),
             Pending::Snapshots(call) => self.snapshots_replied(call, result),
