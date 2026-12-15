@@ -5,7 +5,8 @@
 //! disposed. The host allows the tools on the node's list when the agent asks
 //! for them, and refuses the rest. A node that lists `other` also starts with
 //! the enabled MCP servers its `mcp_servers` scope names (all of them when
-//! unset), as a chat session does.
+//! unset), as a chat session does. A node that lists `agents` may start
+//! sub-agents; their tool calls meet the same allowlist.
 
 use std::time::Duration;
 
@@ -97,7 +98,7 @@ pub(super) async fn run(scope: &NodeScope<'_>, spec: AgentSpec<'_>) -> Result<Va
 }
 
 fn allowlist(tools: &[AgentTool]) -> ToolAllowlist {
-    ToolAllowlist::new(tools.iter().flat_map(|tool| {
+    let allowlist = ToolAllowlist::new(tools.iter().flat_map(|tool| {
         match tool {
             AgentTool::Read => &[ToolKind::Read][..],
             AgentTool::Search => &[ToolKind::Search],
@@ -105,10 +106,16 @@ fn allowlist(tools: &[AgentTool]) -> ToolAllowlist {
             AgentTool::Execute => &[ToolKind::Execute],
             AgentTool::Fetch => &[ToolKind::Fetch],
             AgentTool::Other => &[ToolKind::Other, ToolKind::Think],
+            AgentTool::Agents => &[],
         }
         .iter()
         .copied()
-    }))
+    }));
+    if tools.contains(&AgentTool::Agents) {
+        allowlist.with_subagents()
+    } else {
+        allowlist
+    }
 }
 
 pub(super) fn tool_rule(tools: &[AgentTool]) -> String {
@@ -124,11 +131,25 @@ pub(super) fn tool_rule(tools: &[AgentTool]) -> String {
             AgentTool::Execute => "running commands",
             AgentTool::Fetch => "fetching from the network",
             AgentTool::Other => "other tools such as MCP tools",
+            AgentTool::Agents => "starting sub-agents",
         })
         .collect();
-    format!(
+    let rule = format!(
         "You may use only these kinds of tools: {}. Any other tool is refused.",
         names.join(", ")
+    );
+    if !tools.contains(&AgentTool::Agents) {
+        return rule;
+    }
+    // The host refuses an isolated or `fork` sub-agent, and defines `reviewer`
+    // only when the node can read (`gates::with_headless_options`).
+    let reviewer = if tools.contains(&AgentTool::Read) || tools.contains(&AgentTool::Search) {
+        " For an independent review start the `reviewer` sub-agent."
+    } else {
+        ""
+    };
+    format!(
+        "{rule} Sub-agents get only these tools.{reviewer} Never start a `fork` sub-agent and do not set isolation. Wait for every sub-agent to finish before you answer."
     )
 }
 

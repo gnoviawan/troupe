@@ -72,7 +72,8 @@ mod close;
 mod discard_empty;
 mod exit;
 pub(crate) use gates::{
-    gate_mcp_servers, ApiKey, AuthCredential, ConfigOptionValue, GatewayAuthInput,
+    gate_mcp_servers, is_claude_agent_acp, ApiKey, AuthCredential, ConfigOptionValue,
+    GatewayAuthInput, SubagentSessions,
 };
 mod history;
 mod import_session_history;
@@ -909,8 +910,14 @@ impl AcpManager {
         self.antigravity_agent
             .prepare_sign_in_config(&mut config, account_id)
             .await?;
-        self.spawn_with_sinks(config, false, self.sinks.clone(), command_id)
-            .await
+        self.spawn_with_sinks(
+            config,
+            false,
+            self.sinks.clone(),
+            command_id,
+            SubagentSessions::Advertise,
+        )
+        .await
     }
 
     /// Spawn the Codex ACP agent against one Account's home without the
@@ -934,8 +941,14 @@ impl AcpManager {
         self.codex_agent
             .prepare_sign_in_config(&mut config, account_id)
             .await?;
-        self.spawn_with_sinks(config, false, self.sinks.clone(), command_id)
-            .await
+        self.spawn_with_sinks(
+            config,
+            false,
+            self.sinks.clone(),
+            command_id,
+            SubagentSessions::Advertise,
+        )
+        .await
     }
 
     /// Spawn an ACP agent: launch the subprocess, complete `initialize`, and
@@ -967,7 +980,13 @@ impl AcpManager {
             .prepare_spawn_config(&mut config, scope.project_id.as_deref(), &scope.chat)
             .await?;
         let outcome = self
-            .spawn_with_sinks(config, host_auth_ready, self.sinks.clone(), command_id)
+            .spawn_with_sinks(
+                config,
+                host_auth_ready,
+                self.sinks.clone(),
+                command_id,
+                SubagentSessions::Advertise,
+            )
             .await?;
         self.record_agent_launch(
             &outcome.agent_id,
@@ -1066,11 +1085,12 @@ impl AcpManager {
         project_id: Option<&str>,
         chat: &crate::acp::claude_agent::LaunchChat,
         sinks: Vec<Arc<dyn EventSink>>,
+        sessions: SubagentSessions,
     ) -> Result<SpawnOutcome, String> {
         let (host_auth_ready, _, _, _) = self
             .prepare_spawn_config(&mut config, project_id, chat)
             .await?;
-        self.spawn_with_sinks(config, host_auth_ready, sinks, None)
+        self.spawn_with_sinks(config, host_auth_ready, sinks, None, sessions)
             .await
     }
 
@@ -1134,7 +1154,8 @@ impl AcpManager {
         mut config: AgentConfig,
     ) -> Result<SpawnOutcome, String> {
         crate::acp::factory_key::normalize_launch_args(&mut config);
-        self.spawn_with_sinks(config, false, vec![], None).await
+        self.spawn_with_sinks(config, false, vec![], None, SubagentSessions::Advertise)
+            .await
     }
 
     /// Same as [`spawn`](Self::spawn) but lets the caller supply the sink list
@@ -1152,6 +1173,7 @@ impl AcpManager {
         host_auth_ready: bool,
         sinks: Vec<Arc<dyn EventSink>>,
         command_id: Option<String>,
+        sessions: SubagentSessions,
     ) -> Result<SpawnOutcome, String> {
         let first_attempt_started = std::time::Instant::now();
         let first_err = match self
@@ -1160,6 +1182,7 @@ impl AcpManager {
                 host_auth_ready,
                 sinks.clone(),
                 command_id.clone(),
+                sessions,
             )
             .await
         {
@@ -1209,7 +1232,7 @@ impl AcpManager {
 
                 if disposition.is_some() {
                     return match self
-                        .spawn_attempt(config, host_auth_ready, sinks, command_id)
+                        .spawn_attempt(config, host_auth_ready, sinks, command_id, sessions)
                         .await
                     {
                         Ok(outcome) => Ok(outcome),
@@ -1232,6 +1255,7 @@ impl AcpManager {
         host_auth_ready: bool,
         sinks: Vec<Arc<dyn EventSink>>,
         command_id: Option<String>,
+        sessions: SubagentSessions,
     ) -> Result<SpawnOutcome, SpawnAttemptError> {
         // Fail fast once process shutdown began: the agent would register
         // (or worse, miss registration ordering) after `kill_all_checked`
@@ -1297,6 +1321,7 @@ impl AcpManager {
                     thread_start_error,
                     thread_stderr_ring,
                     thread_persistence,
+                    sessions,
                 );
             })
             .map_err(|e| SpawnAttemptError::plain(format!("failed to spawn agent thread: {e}")))?;

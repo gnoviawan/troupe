@@ -25,6 +25,7 @@ pub(super) fn run_agent(
     start_error: Arc<Mutex<Option<String>>>,
     stderr_ring: Arc<StderrRing>,
     persistence: Option<Arc<SessionPersistence>>,
+    sessions: SubagentSessions,
 ) {
     warn_if_pidfd_reaper();
     // True once `initialize` succeeded and the agent was surfaced to the
@@ -49,7 +50,7 @@ pub(super) fn run_agent(
         }
     };
 
-    let profile = AgentRuntimeProfile::resolve(&config);
+    let profile = AgentRuntimeProfile::for_spawn(&config, sessions);
     let agent_kind = agent_kind(&config).to_string();
     let agent_command = config.command.clone();
     let result = runtime.block_on(drive_connection(
@@ -363,11 +364,13 @@ pub(super) async fn handle_session_notification(
             tool_call.tool_call_id.0.to_string(),
             Some(tool_call.kind),
             Some(paths(&tool_call.locations)),
+            crate::acp::session::claude_tool_name(tool_call.meta.as_ref()),
         )),
         agent_client_protocol::schema::v1::SessionUpdate::ToolCallUpdate(update) => Some((
             update.tool_call_id.0.to_string(),
             update.fields.kind,
             update.fields.locations.as_deref().map(paths),
+            crate::acp::session::claude_tool_name(update.meta.as_ref()),
         )),
         _ => None,
     };
@@ -381,7 +384,7 @@ pub(super) async fn handle_session_notification(
         let mut state = state.lock();
         let is_dispatch = tool_call
             .as_ref()
-            .is_some_and(|(call, _, _)| state.subagent_records().get(&session_id, call).is_some());
+            .is_some_and(|(call, ..)| state.subagent_records().get(&session_id, call).is_some());
         let tracked = !is_dispatch && state.session_root(&session_id).is_some();
         let started_working = tracked
             && !state.is_turn_active(&session_id)
@@ -407,9 +410,9 @@ pub(super) async fn handle_session_notification(
     if let Some(commands) = background_commands {
         crate::acp::events::emit_background_commands(sinks, agent_id, &session_id, commands);
     }
-    if let Some((tool_call_id, kind, paths)) = tool_call {
+    if let Some((tool_call_id, kind, paths, name)) = tool_call {
         let mut state = state.lock();
-        state.note_tool_call(&session_id, &tool_call_id, kind, paths);
+        state.note_tool_call(&session_id, &tool_call_id, kind, paths, name);
         state.bind_tool_call(tool_call_id, session_id.clone());
     }
     // AD-8: gate native `session_info_update` fan-out. When the host already

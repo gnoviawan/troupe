@@ -204,6 +204,7 @@ pub fn agent_tool_label(tool: AgentTool) -> &'static str {
         AgentTool::Execute => "run commands (full access)",
         AgentTool::Fetch => "fetch from the network",
         AgentTool::Other => "MCP and other tools",
+        AgentTool::Agents => "start sub-agents (same tools)",
     }
 }
 

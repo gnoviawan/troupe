@@ -389,6 +389,8 @@ pub enum AgentTool {
     Fetch,
     /// Any other tool, such as an MCP tool.
     Other,
+    /// Start sub-agents that get this node's other tools and no more.
+    Agents,
 }
 
 impl AgentTool {
@@ -642,6 +644,9 @@ pub enum IssueCode {
     ApprovalTimeoutOutOfRange,
     /// Added by the service, which owns the agent registry.
     UnknownAgent,
+    /// Added by the service: only Claude Agent ACP runs sub-agents the host
+    /// bounds by the node's tools.
+    AgentSubagentsUnsupported,
     McpTimeoutOutOfRange,
     InvalidMcpArguments,
     /// The rest are added by the service from the live `tools/list`.

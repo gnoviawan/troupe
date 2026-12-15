@@ -413,6 +413,7 @@ export const automationRunScenarios: Scenario[] = [
       ...runs[0].graph.nodes.map((node) => q('nodeKeyDetail', node.spec)),
       q('agentToolsLabel', []),
       q('agentToolsLabel', ['read', 'execute', 'other']),
+      q('agentToolsLabel', ['read', 'agents']),
       ...[120_000, 900_000, 900_001, 21_600_000].map((ms) => q('agentTimeoutLabel', ms)),
       ...['host_stopped', 'stranded', 'cancelled', 'fetch: http 500', '__proto__'].map((reason) =>
         q('stopReasonText', reason)

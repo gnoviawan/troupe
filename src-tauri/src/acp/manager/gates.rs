@@ -537,7 +537,7 @@ pub(super) struct AgentRuntimeProfile {
 
 /// True for the managed Claude ACP agent and for a process launched from the
 /// `claude-agent-acp` package.
-pub(super) fn requests_summarized_thinking(config: &AgentConfig) -> bool {
+pub(crate) fn is_claude_agent_acp(config: &AgentConfig) -> bool {
     config.config_id.as_deref() == Some("acp-registry:claude-acp")
         || config.command.contains("claude-agent-acp")
         || config
@@ -569,6 +569,10 @@ pub(super) fn summarized_thinking_meta() -> Meta {
 /// settings files, so no saved allow rule, hook or sandbox auto-allow runs a
 /// tool without asking the host, and it offers no bypass mode. Other agents
 /// ignore `claudeCode`.
+///
+/// An allowlist with sub-agents adds the `Agent` tool, makes Claude ask the
+/// host before each spawn (it would not otherwise), and defines a `reviewer`
+/// sub-agent with the node's read-only tools.
 pub(super) fn with_headless_options(
     mut meta: Meta,
     allowlist: &crate::acp::session::ToolAllowlist,
@@ -581,11 +585,20 @@ pub(super) fn with_headless_options(
         (ToolKind::Execute, &["Bash", "BashOutput", "KillShell"]),
         (ToolKind::Fetch, &["WebFetch", "WebSearch"]),
     ];
-    let tools: Vec<&str> = CLAUDE_TOOLS
+    use crate::acp::session::SUBAGENT_TOOL;
+    let mut tools: Vec<&str> = CLAUDE_TOOLS
         .iter()
         .filter(|(kind, _)| allowlist.allows(*kind))
         .flat_map(|(_, names)| names.iter().copied())
         .collect();
+    let reviewer_tools: Vec<&str> = tools
+        .iter()
+        .copied()
+        .filter(|tool| matches!(*tool, "Read" | "Grep" | "Glob"))
+        .collect();
+    if allowlist.subagents() {
+        tools.push(SUBAGENT_TOOL);
+    }
     let deny: Vec<String> = crate::acp::session::PROTECTED_DIRS
         .iter()
         .map(|dir| format!("**/{dir}/**"))
@@ -613,22 +626,52 @@ pub(super) fn with_headless_options(
             serde_json::json!(false),
         );
         options.insert("tools".to_string(), serde_json::json!(tools));
+        let mut permissions = serde_json::json!({ "deny": deny });
+        if allowlist.subagents() {
+            permissions["ask"] = serde_json::json!([SUBAGENT_TOOL]);
+            if !reviewer_tools.is_empty() {
+                options.insert(
+                    "agents".to_string(),
+                    serde_json::json!({ "reviewer": {
+                        "description": "Independent reviewer: reads the work it is given and reports problems without changing anything.",
+                        "prompt": "Review the work described in your task. Report each problem you find with its file:line and why it is wrong. Do not fix anything.",
+                        "tools": reviewer_tools,
+                    }}),
+                );
+            }
+        }
         options.insert(
             "settings".to_string(),
-            serde_json::json!({ "permissions": { "deny": deny } }),
+            serde_json::json!({ "permissions": permissions }),
         );
     }
     meta
 }
 
+/// Whether a spawned agent may advertise the `subagents` client capability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SubagentSessions {
+    Advertise,
+    /// A headless one-shot session: without the capability Claude ends the
+    /// parent's turn only after its sub-agents end, so the reply the host
+    /// reads is the final one.
+    Withhold,
+}
+
 impl AgentRuntimeProfile {
+    pub(super) fn for_spawn(config: &AgentConfig, sessions: SubagentSessions) -> Self {
+        let mut profile = Self::resolve(config);
+        profile.native_subagents &= sessions == SubagentSessions::Advertise;
+        profile
+    }
+
     pub(super) fn resolve(config: &AgentConfig) -> Self {
         let factory_droid = crate::acp::factory_key::is_factory_droid(config);
         Self {
             redact_output: factory_droid,
             lenient_config_option_ack: factory_droid,
             mask_failure_details: factory_droid,
-            summarize_thinking: requests_summarized_thinking(config),
+            summarize_thinking: is_claude_agent_acp(config),
             native_subagents: super::native_subagents::uses_native_subagents(config),
             init_timeout: super::initialize_timeout(config),
             exit_grace: super::agent_exit_grace(config),

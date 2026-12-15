@@ -368,7 +368,7 @@ describe('AgentForm', () => {
         within(panel)
           .getAllByRole('switch')
           .map((s) => s.getAttribute('aria-checked'))
-      ).toEqual(['true', 'true', 'false', 'false', 'false', 'false'])
+      ).toEqual(['true', 'true', 'false', 'false', 'false', 'false', 'false'])
       fireEvent.click(switchOf(panel, 'search'))
       await expectPending([updated('extract', { ...extractSpec, tools: ['read'] })])
       undo()

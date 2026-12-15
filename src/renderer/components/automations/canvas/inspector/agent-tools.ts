@@ -7,16 +7,6 @@
 import type { AgentTool, AutomationNode, Graph, NodeSpec } from '@shared/types/automation.types'
 import { loopBodies, templateError } from './template-scope'
 
-/** The switches, in the host's `AgentTool` order. */
-export const AGENT_TOOLS: readonly AgentTool[] = [
-  'read',
-  'search',
-  'edit',
-  'execute',
-  'fetch',
-  'other'
-]
-
 /** `AgentTool::reaches_out`: can send data out and bring untrusted data in. */
 const reachesOut = (tool: AgentTool): boolean =>
   tool === 'execute' || tool === 'fetch' || tool === 'other'

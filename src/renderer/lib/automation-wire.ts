@@ -40,6 +40,7 @@ import type {
   StepStatus,
   Trigger
 } from '@shared/types/automation.types'
+import { AGENT_TOOLS } from '@shared/types/automation.types'
 
 /** Thrown inside a parser; the facade turns it into a failed `IpcResult`. */
 export class WireShapeError extends Error {}
@@ -93,7 +94,6 @@ const RUN_TRIGGERS = ['scheduled', 'catch_up', 'manual'] as const
 const PORTS = ['out', 'error', 'true', 'false', 'item'] as const
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 const CONDITION_OPS = ['eq', 'ne', 'contains', 'gt', 'lt', 'exists'] as const
-const AGENT_TOOLS: readonly AgentTool[] = ['read', 'search', 'edit', 'execute', 'fetch', 'other']
 
 function agentTools(v: unknown, p: string): AgentTool[] {
   return arr(v, p, (tool, tp) => oneOf(tool, tp, AGENT_TOOLS))

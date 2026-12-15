@@ -28,6 +28,7 @@ use super::secrets::{self, SecretError, Secrets};
 use super::store::{armed_next_run, AutomationStore, StoreError, DB_FILE_NAME};
 use super::suggest::{self, Candidate, Prompt, PromptHistory, SessionHistory, Suggestion};
 use crate::acp::config::AgentConfig;
+use crate::acp::manager::is_claude_agent_acp;
 use crate::acp::AcpManager;
 
 const MAX_RUNS_LISTED: usize = 200;
@@ -636,6 +637,24 @@ impl AutomationService {
                     _ => None,
                 }),
         );
+        for node in &automation.graph.nodes {
+            let NodeSpec::Agent {
+                agent_id, tools, ..
+            } = &node.spec
+            else {
+                continue;
+            };
+            let claude = agents.resolve(agent_id).map(|c| is_claude_agent_acp(&c));
+            if tools.contains(&AgentTool::Agents) && claude == Some(false) {
+                issues.push(Issue {
+                    node_id: Some(node.id.clone()),
+                    code: IssueCode::AgentSubagentsUnsupported,
+                    message: format!(
+                        "agent {agent_id:?} cannot start sub-agents; only Claude Agent can"
+                    ),
+                });
+            }
+        }
         for node in &automation.graph.nodes {
             if let NodeSpec::Agent {
                 tools,

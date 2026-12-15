@@ -154,6 +154,7 @@ fn problem(code: &str) -> Option<&'static str> {
         "unknown_mcp_server" => Some("Server not configured"),
         "mcp_servers_without_other" => Some("MCP servers need MCP tools"),
         "unknown_mcp_tool" => Some("Tool not found"),
+        "agent_subagents_unsupported" => Some("Sub-agents need Claude"),
         _ => None,
     }
 }

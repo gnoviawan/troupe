@@ -405,6 +405,7 @@ impl OrchestratorEngine {
                 project_id.as_deref(),
                 &crate::acp::claude_agent::LaunchChat::Existing(SessionId(meta.root.clone())),
                 sinks,
+                crate::acp::manager::SubagentSessions::Advertise,
             )
             .await
             .map_err(|error| {

@@ -125,6 +125,69 @@ fn headless_options_limit_claude_tools_and_deny_protected_paths() {
     );
 }
 
+#[test]
+fn headless_options_with_sub_agents_ask_before_each_spawn_and_define_a_read_only_reviewer() {
+    use agent_client_protocol::schema::v1::ToolKind;
+    let allowlist =
+        crate::acp::session::ToolAllowlist::new([ToolKind::Read, ToolKind::Search, ToolKind::Edit])
+            .with_subagents();
+    let meta = Value::Object(with_headless_options(Meta::new(), &allowlist));
+    let options = &meta["claudeCode"]["options"];
+    assert_eq!(
+        options["tools"],
+        serde_json::json!([
+            "Read",
+            "Grep",
+            "Glob",
+            "Edit",
+            "Write",
+            "NotebookEdit",
+            "Agent"
+        ])
+    );
+    assert_eq!(
+        options["settings"]["permissions"]["ask"],
+        serde_json::json!(["Agent"])
+    );
+    assert_eq!(
+        options["agents"]["reviewer"]["tools"],
+        serde_json::json!(["Read", "Grep", "Glob"])
+    );
+
+    let no_reader = Value::Object(with_headless_options(
+        Meta::new(),
+        &crate::acp::session::ToolAllowlist::new([ToolKind::Edit]).with_subagents(),
+    ));
+    assert_eq!(
+        no_reader["claudeCode"]["options"]["tools"],
+        serde_json::json!(["Edit", "Write", "NotebookEdit", "Agent"])
+    );
+    assert_eq!(no_reader["claudeCode"]["options"].get("agents"), None);
+
+    let without = Value::Object(with_headless_options(
+        Meta::new(),
+        &crate::acp::session::ToolAllowlist::new([ToolKind::Read, ToolKind::Search]),
+    ));
+    let options = &without["claudeCode"]["options"];
+    assert_eq!(
+        options["tools"],
+        serde_json::json!(["Read", "Grep", "Glob"])
+    );
+    assert_eq!(options["settings"]["permissions"].get("ask"), None);
+    assert_eq!(options.get("agents"), None);
+}
+
+#[test]
+fn a_headless_claude_agent_does_not_advertise_sub_agent_sessions() {
+    let claude = sample_config(
+        "custom",
+        "npx",
+        &["-y", "@agentclientprotocol/claude-agent-acp@0.90.0"],
+    );
+    assert!(AgentRuntimeProfile::for_spawn(&claude, SubagentSessions::Advertise).native_subagents);
+    assert!(!AgentRuntimeProfile::for_spawn(&claude, SubagentSessions::Withhold).native_subagents);
+}
+
 #[tokio::test]
 async fn owns_session_queries_authoritative_agent_driver_state() {
     let manager = AcpManager::new(vec![]);
@@ -2627,6 +2690,7 @@ async fn spawn_refused_after_kill_all_checked_starts_shutdown() {
             false,
             vec![],
             None,
+            SubagentSessions::Advertise,
         )
         .await
         .expect_err("spawn must be refused once process shutdown began");

@@ -186,7 +186,8 @@ export const AGENT_TOOL_LABELS: Record<AgentTool, string> = {
   edit: 'edit files',
   execute: 'run commands (full access)',
   fetch: 'fetch from the network',
-  other: 'MCP and other tools'
+  other: 'MCP and other tools',
+  agents: 'start sub-agents (same tools)'
 }
 
 /** The run policy's tool allowlist of one agent node, in words. */

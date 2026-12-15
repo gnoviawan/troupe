@@ -45,7 +45,9 @@ pub(crate) use background_commands::{BackgroundCommands, TurnEnd};
 pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
 pub(crate) use subagents::ChildRoute;
 pub use tool_policy::ToolAllowlist;
-pub(crate) use tool_policy::{ToolDecision, PROTECTED_DIRS, PROTECTED_FILES};
+pub(crate) use tool_policy::{
+    claude_tool_name, ToolDecision, PROTECTED_DIRS, PROTECTED_FILES, SUBAGENT_TOOL,
+};
 pub(crate) use unprompted::UnpromptedWork;
 #[cfg(test)]
 pub(crate) use unprompted::UNPROMPTED_QUIET;
@@ -577,20 +579,21 @@ impl DriverState {
             .auto_approval(session_id, tool_call, options)
     }
 
-    /// Remember a tool call's kind and paths for a later permission request
-    /// that omits them.
+    /// Remember a tool call's kind, paths and tool name for a later
+    /// permission request that omits them.
     pub(crate) fn note_tool_call(
         &mut self,
         session_id: &str,
         tool_call_id: &str,
         kind: Option<agent_client_protocol::schema::v1::ToolKind>,
         paths: Option<Vec<PathBuf>>,
+        name: Option<&str>,
     ) {
         self.tool_policies
             .note_auto_call(session_id, tool_call_id, kind);
         let root = self.subagents.root_of(session_id).to_string();
         self.tool_policies
-            .note_call(&root, tool_call_id, kind, paths);
+            .note_call(&root, tool_call_id, kind, paths, name);
     }
 
     /// The host's answer to a permission request, or `None` when the session

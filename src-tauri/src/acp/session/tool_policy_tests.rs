@@ -5,7 +5,7 @@ use agent_client_protocol::schema::v1::{
 };
 use serde_json::json;
 
-use super::{ToolAllowlist, ToolPolicies};
+use super::{claude_tool_name, ToolAllowlist, ToolPolicies};
 
 fn tool_call(id: &str, kind: Option<&str>, paths: &[&Path]) -> ToolCallUpdate {
     let mut value = json!({ "toolCallId": id });
@@ -46,8 +46,12 @@ struct Fixture {
 
 impl Fixture {
     fn new(kinds: &[ToolKind]) -> Self {
+        Self::with(ToolAllowlist::new(kinds.iter().copied()))
+    }
+
+    fn with(allowlist: ToolAllowlist) -> Self {
         let mut policies = ToolPolicies::default();
-        policies.set("s1".into(), ToolAllowlist::new(kinds.iter().copied()));
+        policies.set("s1".into(), allowlist);
         Self {
             dir: tempfile::tempdir().unwrap(),
             policies,
@@ -93,7 +97,7 @@ fn a_request_without_a_kind_uses_its_earlier_tool_call_and_an_unknown_one_is_ref
     let mut f = Fixture::new(&[ToolKind::Edit, ToolKind::Other]);
     let inside = f.root().join("out.md");
     f.policies
-        .note_call("s1", "t1", Some(ToolKind::Edit), Some(vec![inside]));
+        .note_call("s1", "t1", Some(ToolKind::Edit), Some(vec![inside]), None);
     assert_eq!(
         f.answer(&tool_call("t1", None, &[]), &all_options()),
         Some("once".into())
@@ -264,5 +268,91 @@ fn a_session_without_an_allowlist_gets_no_answer() {
     assert_eq!(
         f.answer(&tool_call("t1", Some("fetch"), &[]), &all_options()),
         None
+    );
+}
+
+/// The `tool_call` update Claude Agent ACP 0.114 sends before it asks to
+/// start a sub-agent: the tool name is only in `_meta`.
+fn note_agent_spawn(f: &mut Fixture, id: &str) {
+    let update: ToolCallUpdate = serde_json::from_value(json!({
+        "_meta": { "claudeCode": { "toolName": "Agent" } },
+        "toolCallId": id, "kind": "think", "title": "Task", "rawInput": {}
+    }))
+    .unwrap();
+    f.policies.note_call(
+        "s1",
+        id,
+        update.fields.kind,
+        None,
+        claude_tool_name(update.meta.as_ref()),
+    );
+}
+
+/// The permission request that follows, as Claude Agent ACP 0.114 sent it.
+/// Its `name` is not an ACP field and does not survive parsing.
+fn agent_request(id: &str, raw_input: serde_json::Value) -> ToolCallUpdate {
+    serde_json::from_value(json!({
+        "toolCallId": id, "name": "Agent", "status": "pending", "kind": "think",
+        "title": "Review the diff", "rawInput": raw_input
+    }))
+    .unwrap()
+}
+
+fn agent_options() -> Vec<PermissionOption> {
+    options(&[
+        ("allow-once", "allow_once"),
+        ("allow-with-updates", "allow_always"),
+        ("reject", "reject_once"),
+    ])
+}
+
+#[test]
+fn a_sub_agent_in_the_session_folder_is_allowed_once_when_the_node_lists_agents() {
+    let mut f = Fixture::with(ToolAllowlist::new([ToolKind::Read]).with_subagents());
+    note_agent_spawn(&mut f, "a1");
+    let request = agent_request(
+        "a1",
+        json!({ "description": "Review", "prompt": "Review the diff",
+                "subagent_type": "reviewer", "run_in_background": false }),
+    );
+    assert_eq!(
+        f.answer(&request, &agent_options()),
+        Some("allow-once".into())
+    );
+}
+
+#[test]
+fn an_isolated_or_fork_sub_agent_is_refused() {
+    let mut f = Fixture::with(ToolAllowlist::new([ToolKind::Read]).with_subagents());
+    for (id, input) in [
+        (
+            "w",
+            json!({ "prompt": "p", "subagent_type": "general-purpose", "isolation": "worktree" }),
+        ),
+        (
+            "r",
+            json!({ "prompt": "p", "subagent_type": "general-purpose", "isolation": "remote" }),
+        ),
+        ("f", json!({ "prompt": "p", "subagent_type": "fork" })),
+        ("n", json!(null)),
+    ] {
+        note_agent_spawn(&mut f, id);
+        assert_eq!(
+            f.answer(&agent_request(id, input), &agent_options()),
+            Some("reject".into()),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn a_sub_agent_is_refused_without_agents_even_when_think_is_allowed() {
+    let mut f = Fixture::new(&[ToolKind::Other, ToolKind::Think]);
+    note_agent_spawn(&mut f, "a1");
+    let request = agent_request("a1", json!({ "prompt": "p", "subagent_type": "reviewer" }));
+    assert_eq!(f.answer(&request, &agent_options()), Some("reject".into()));
+    assert_eq!(
+        f.answer(&tool_call("t1", Some("think"), &[]), &agent_options()),
+        Some("allow-once".into())
     );
 }

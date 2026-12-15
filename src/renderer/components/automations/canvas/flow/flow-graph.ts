@@ -119,7 +119,8 @@ function issueCounts(issues: readonly Issue[]): Map<CanvasNodeId, number> {
 const CARD_PROBLEMS: Partial<Record<IssueCode, string>> = {
   unknown_mcp_server: 'Server not configured',
   mcp_servers_without_other: 'MCP servers need MCP tools',
-  unknown_mcp_tool: 'Tool not found'
+  unknown_mcp_tool: 'Tool not found',
+  agent_subagents_unsupported: 'Sub-agents need Claude'
 }
 
 function cardProblems(issues: readonly Issue[]): Map<string, string> {

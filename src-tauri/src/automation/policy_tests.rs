@@ -192,3 +192,34 @@ fn an_agent_scoped_to_mcp_servers_reaches_only_those_in_scope_order() {
         ]
     );
 }
+
+#[test]
+fn the_approval_card_lists_an_agent_that_starts_sub_agents() {
+    let a = apply(
+        &sample_automation(),
+        json!([
+            { "op": "add_node", "node": { "id": "review", "label": "Review", "spec": {
+                "kind": "agent", "agent_id": "claude", "prompt": "Review",
+                "output_schema": { "type": "object" }, "timeout_ms": 60000,
+                "max_attempts": 1, "tools": ["agents", "read"] } } }
+        ]),
+    );
+    let tools: Vec<(String, Vec<AgentTool>)> = run_policy(&a, 0, &[])
+        .agents
+        .into_iter()
+        .map(|agent| (agent.node_id.to_string(), agent.tools))
+        .collect();
+    assert_eq!(
+        tools,
+        vec![
+            (
+                "extract".to_string(),
+                vec![AgentTool::Read, AgentTool::Search]
+            ),
+            (
+                "review".to_string(),
+                vec![AgentTool::Read, AgentTool::Agents]
+            ),
+        ]
+    );
+}

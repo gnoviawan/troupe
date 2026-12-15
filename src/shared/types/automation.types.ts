@@ -36,8 +36,19 @@ export type NamedTemplate = { name: string; value: Template }
 
 export type ConditionOp = 'eq' | 'ne' | 'contains' | 'gt' | 'lt' | 'exists'
 
-/** A class of tool an agent node may use; the host refuses the rest. */
-export type AgentTool = 'read' | 'search' | 'edit' | 'execute' | 'fetch' | 'other'
+/** The classes of tool an agent node may use, in the host's `AgentTool` order; the host refuses the rest. */
+export const AGENT_TOOLS = [
+  'read',
+  'search',
+  'edit',
+  'execute',
+  'fetch',
+  'other',
+  'agents'
+] as const
+
+/** `agents` starts sub-agents that get the node's other tools and no more. */
+export type AgentTool = (typeof AGENT_TOOLS)[number]
 
 export type MergeMode = 'any' | 'all'
 
@@ -164,6 +175,7 @@ export type IssueCode =
   | 'merge_needs_two_inputs'
   | 'approval_timeout_out_of_range'
   | 'unknown_agent'
+  | 'agent_subagents_unsupported'
   | 'mcp_timeout_out_of_range'
   | 'invalid_mcp_arguments'
   | 'unknown_mcp_server'

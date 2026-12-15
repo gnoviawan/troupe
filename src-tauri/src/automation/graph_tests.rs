@@ -466,6 +466,32 @@ fn rule9_an_agent_that_reaches_out_taints_the_agents_that_read_its_output() {
 }
 
 #[test]
+fn rule9_sub_agents_hold_only_the_nodes_tools_so_they_neither_need_trust_nor_taint() {
+    let untrusted_prompt = set_spec(
+        &sample_automation(),
+        "extract",
+        agent_spec(
+            "Summarize {{nodes.fetch.output.items}}",
+            json!(["read", "agents"]),
+        ),
+    );
+    assert_eq!(codes(&untrusted_prompt), vec![]);
+    let reader = apply(
+        &set_spec(
+            &sample_automation(),
+            "extract",
+            agent_spec("Review {{trigger.kind}}", json!(["read", "agents"])),
+        ),
+        json!([
+            { "op": "add_node", "node": { "id": "writer", "label": "Write", "spec":
+                agent_spec("Save {{nodes.extract.output.summary}}", json!(["edit"])) } },
+            { "op": "connect", "edge": { "from": "check", "port": "false", "to": "writer" } }
+        ]),
+    );
+    assert_eq!(codes(&reader), vec![]);
+}
+
+#[test]
 fn rule8_an_mcp_tool_result_is_untrusted_and_an_mcp_tool_is_a_sink() {
     let tool = json!({ "kind": "mcp_tool", "server_id": "srv", "tool": "t" });
     let base = sample_automation();

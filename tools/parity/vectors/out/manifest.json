@@ -365,7 +365,7 @@
       "sources": {
         "src/renderer/components/automations/canvas/run/run-overlay.ts": "bf0154c60f85338d779d65a91e5d15405ef26282",
         "src/renderer/components/automations/canvas/inspector/template-scope.ts": "4ebf1a09cdae69ba7a130db7fa4d7167af52124b",
-        "src/renderer/components/automations/automation-format.ts": "0c62e81c24aaa20245f7d4548864e0d630f5bb2f"
+        "src/renderer/components/automations/automation-format.ts": "84a7703f01259d2a79969928656add978892f1be"
       },
       "vectors": [
         "the fixture runs on their own graphs",

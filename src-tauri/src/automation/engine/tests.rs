@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 
-use super::agent::extract_json;
+use super::agent::{extract_json, tool_rule};
 use super::{HttpConfig, OVERLAP_REASON};
 use crate::acp::config::AgentConfig;
 use crate::acp::manager::real_loop_tests::{find_python, SKIP_ENV, TIMEOUT_TEST_LOCK};
@@ -1023,4 +1023,17 @@ async fn a_worktree_per_run_runs_in_a_fresh_worktree_that_is_removed_after() {
     assert_eq!(name, format!("automation-{}", &run.id.as_str()[..8]));
     assert!(!repo.join(".termul/worktrees").join(&name).exists());
     assert_eq!(git(&["branch", "--list", "automation/*"]), "");
+}
+
+#[test]
+fn the_tool_rule_tells_a_sub_agent_starter_how_the_host_bounds_them() {
+    use crate::automation::model::AgentTool;
+    assert_eq!(
+        tool_rule(&[AgentTool::Read, AgentTool::Agents]),
+        "You may use only these kinds of tools: reading files, starting sub-agents. Any other tool is refused. Sub-agents get only these tools. For an independent review start the `reviewer` sub-agent. Never start a `fork` sub-agent and do not set isolation. Wait for every sub-agent to finish before you answer."
+    );
+    assert_eq!(
+        tool_rule(&[AgentTool::Edit, AgentTool::Agents]),
+        "You may use only these kinds of tools: editing files, starting sub-agents. Any other tool is refused. Sub-agents get only these tools. Never start a `fork` sub-agent and do not set isolation. Wait for every sub-agent to finish before you answer."
+    );
 }

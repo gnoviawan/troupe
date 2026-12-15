@@ -1,4 +1,4 @@
-import type { AgentTool, JsonSchemaSubset } from '@shared/types/automation.types'
+import { AGENT_TOOLS, type AgentTool, type JsonSchemaSubset } from '@shared/types/automation.types'
 import { useState } from 'react'
 import { AlertCircle, AlertTriangle, ChevronRight, Plus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -8,7 +8,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { AGENT_TOOL_LABELS } from '../../automation-format'
 import { SAVING_MESSAGE } from '../draft/use-draft'
-import { AGENT_TOOLS, agentToolRules } from './agent-tools'
+import { agentToolRules } from './agent-tools'
 import { LIMITS, maxAttemptsError, timeoutError } from './checks'
 import {
   ChoiceField,

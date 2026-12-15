@@ -132,6 +132,7 @@ impl OneShotSession {
                 project_id.as_deref(),
                 &crate::acp::claude_agent::LaunchChat::None,
                 vec![collector.clone()],
+                crate::acp::manager::SubagentSessions::Withhold,
             )
             .await
             .map_err(|error| {

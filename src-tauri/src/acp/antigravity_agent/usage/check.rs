@@ -172,6 +172,7 @@ async fn run_usage_command(
                 account_id: account_id.to_string(),
             },
             vec![reader.clone()],
+            crate::acp::manager::SubagentSessions::Advertise,
         )
         .await
         .map_err(Failure::from_error)?;

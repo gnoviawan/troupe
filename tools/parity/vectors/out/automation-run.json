@@ -1866,6 +1866,22 @@
    },
    {
     "event": {
+     "action": "agentToolsLabel",
+     "args": [
+      [
+       "read",
+       "agents"
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": "tools: read files, start sub-agents (same tools)",
+    "state": null
+   },
+   {
+    "event": {
      "action": "agentTimeoutLabel",
      "args": [
       120000

@@ -21,6 +21,12 @@
 //! update that precedes the request, so both are kept here per tool call. A
 //! request whose kind the host never saw is refused.
 //!
+//! Claude's sub-agent tool (`Agent`) reports the `think` kind, so it is told
+//! apart by the tool name the adapter puts in the update's
+//! `_meta.claudeCode.toolName`, and allowed only when the allowlist lets the
+//! session start sub-agents. A sub-agent's own tool calls arrive on the same
+//! session and meet the same allowlist.
+//!
 //! An orchestrated child whose sub-agent profile allows every tool is
 //! answered here too: its requests get their allow-once option before they
 //! would reach the chat. A mode switch (Claude asks `ExitPlanMode` as a
@@ -32,14 +38,19 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use agent_client_protocol::schema::v1::{
-    PermissionOption, PermissionOptionKind, RequestPermissionOutcome, SelectedPermissionOutcome,
-    ToolCallUpdate, ToolKind,
+    Meta, PermissionOption, PermissionOptionKind, RequestPermissionOutcome,
+    SelectedPermissionOutcome, ToolCallUpdate, ToolKind,
 };
 
-/// The tool kinds a headless session may use without asking anyone.
+/// Claude's tool that starts a sub-agent.
+pub(crate) const SUBAGENT_TOOL: &str = "Agent";
+
+/// The tool kinds a headless session may use without asking anyone, and
+/// whether it may start sub-agents.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolAllowlist {
     kinds: Vec<ToolKind>,
+    subagents: bool,
 }
 
 impl ToolAllowlist {
@@ -51,12 +62,31 @@ impl ToolAllowlist {
                 allowed.push(kind);
             }
         }
-        Self { kinds: allowed }
+        Self {
+            kinds: allowed,
+            subagents: false,
+        }
+    }
+
+    #[must_use]
+    pub fn with_subagents(mut self) -> Self {
+        self.subagents = true;
+        self
     }
 
     pub fn allows(&self, kind: ToolKind) -> bool {
         self.kinds.contains(&kind)
     }
+
+    pub fn subagents(&self) -> bool {
+        self.subagents
+    }
+}
+
+/// The tool name Claude Agent ACP puts in a tool call's
+/// `_meta.claudeCode.toolName`.
+pub(crate) fn claude_tool_name(meta: Option<&Meta>) -> Option<&str> {
+    meta?.get("claudeCode")?.get("toolName")?.as_str()
 }
 
 /// Directory names a headless agent may not touch at any depth: version
@@ -96,6 +126,7 @@ struct SessionPolicy {
 struct SeenCall {
     kind: Option<ToolKind>,
     paths: Vec<PathBuf>,
+    name: Option<String>,
 }
 
 impl ToolPolicies {
@@ -164,6 +195,7 @@ impl ToolPolicies {
         tool_call_id: &str,
         kind: Option<ToolKind>,
         paths: Option<Vec<PathBuf>>,
+        name: Option<&str>,
     ) {
         let Some(policy) = self.sessions.get_mut(session_id) else {
             return;
@@ -174,6 +206,9 @@ impl ToolPolicies {
         }
         if let Some(paths) = paths {
             seen.paths = paths;
+        }
+        if let Some(name) = name {
+            seen.name = Some(name.to_string());
         }
     }
 
@@ -197,9 +232,17 @@ impl ToolPolicies {
                 .map(|s| s.paths.iter().map(PathBuf::as_path).collect())
                 .unwrap_or_default(),
         };
-        let permitted = kind.is_some_and(|kind| {
-            policy.allowlist.allows(kind) && (!is_file_kind(kind) || paths_permitted(root, &paths))
-        });
+        let name = claude_tool_name(tool_call.meta.as_ref())
+            .or_else(|| seen.and_then(|s| s.name.as_deref()));
+        let permitted = if name == Some(SUBAGENT_TOOL) {
+            policy.allowlist.subagents
+                && subagent_input_permitted(tool_call.fields.raw_input.as_ref())
+        } else {
+            kind.is_some_and(|kind| {
+                policy.allowlist.allows(kind)
+                    && (!is_file_kind(kind) || paths_permitted(root, &paths))
+            })
+        };
         let allow_once = options
             .iter()
             .find(|o| o.kind == PermissionOptionKind::AllowOnce);
@@ -219,6 +262,20 @@ impl ToolPolicies {
             outcome,
         })
     }
+}
+
+/// A sub-agent in the session's own folder. `isolation` would give it a
+/// worktree under `.claude/` that the protected-path rules cannot see into,
+/// and a `fork` sub-agent inherits the parent's whole context.
+fn subagent_input_permitted(raw_input: Option<&serde_json::Value>) -> bool {
+    let Some(input) = raw_input.and_then(serde_json::Value::as_object) else {
+        return false;
+    };
+    !input.contains_key("isolation")
+        && input
+            .get("subagent_type")
+            .and_then(serde_json::Value::as_str)
+            != Some("fork")
 }
 
 fn is_file_kind(kind: ToolKind) -> bool {
