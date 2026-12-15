@@ -178,7 +178,13 @@ const PHONE_OVERLAYS: Surface[] = [
     'git-sheet',
     'git',
     'Git changes sheet',
-    { overlay: ['layouts/workspace-layout/MobileWorkspaceShell.tsx'] },
+    {
+      // The shell's own full-screen frame and its sheet are two mount sites.
+      overlay: [
+        'layouts/workspace-layout/MobileWorkspaceShell.tsx',
+        'layouts/workspace-layout/MobileWorkspaceShell.tsx'
+      ]
+    },
     [MORE, GIT_SHEET],
     { prepare: resetAlpha }
   ),
@@ -304,6 +310,11 @@ const JOURNEYS: Surface[] = [
     step('b-sheet', [openProjectSheet], see('Projects', 'Add project'))
   ]),
   journey('terminal-key-bar', 'terminal', 'Terminal key bar', [MORE, TERMINAL]),
+  // The e2e spec models Chrome Android's collapsing toolbar at 412x915; the matrix window is
+  // 390x844, so this frame checks the full-viewport roots stay flush with the composer visible.
+  journey('viewport-cutoff', 'rail', 'Full-viewport roots flush with the window', [
+    step('b-flush', [])
+  ]),
   journey(
     'text-field-zoom',
     'terminal',

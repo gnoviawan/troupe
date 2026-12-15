@@ -1,5 +1,5 @@
 import type { Surface } from '../types'
-import { AUTOMATION_NAME, seedAutomation } from '../world'
+import { AUTOMATION_NAME, MCP_AUTOMATION_NAME, seedAutomation, seedMcpAutomation } from '../world'
 import { click, css, DASHBOARD, label, press, see, step, txt, type } from './dsl'
 
 const LIST = step(
@@ -117,9 +117,23 @@ export const AUTOMATIONS: Surface[] = [
     area: 'automations',
     title: 'Inspector picker field',
     source: { overlay: ['components/automations/canvas/inspector/fields.tsx'] },
-    blocked:
-      'the picker is the tool field of an MCP tool step, enabled only when its MCP server lists tools; the seeded world has no MCP server',
-    steps: []
+    prepare: seedMcpAutomation,
+    steps: [
+      DASHBOARD,
+      step(
+        'b-list',
+        [click(label('Open automations'))],
+        see(MCP_AUTOMATION_NAME, 'Needs approval')
+      ),
+      step('c-detail', [click(txt(MCP_AUTOMATION_NAME))], see('Approve and arm', 'Secrets')),
+      EDITOR,
+      step(
+        'e-inspector',
+        [click(css('[data-testid="rf__node-lookup"]'))],
+        see('Tool', 'Pick a tool')
+      ),
+      step('f-picker', [click(txt('Pick a tool'))], see('search_docs', 'Search the matrix docs.'))
+    ]
   },
   automation(
     'add-node',

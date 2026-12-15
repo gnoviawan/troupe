@@ -1,9 +1,13 @@
-import type { Surface } from '../types'
+import { FORM_MESSAGE, MATRIX_PROMPTS, QUESTION } from '../agent/matrix-agent'
+import type { Action, Surface } from '../types'
+import { ATTACH_IMAGE, useOptionsAgent } from '../world'
 import {
   CHAT_SETTLED,
+  choose,
   click,
   css,
   DASHBOARD,
+  hover,
   id,
   label,
   openChat,
@@ -16,15 +20,39 @@ import {
   wheel
 } from './dsl'
 
-const NO_OPTIONS =
-  'needs an agent that offers models and config options; the scripted agent offers none'
-const NO_SUBAGENT = 'needs a running sub-agent, which the scripted agent never starts'
-const NO_IMAGE = 'needs an image in the chat, and the scripted agent sends none'
 const LAUNCHER_FALLBACK =
   'the launcher overlay opens only as a fallback (no agent set up, or a sign-in); New chat opens an empty chat'
 const NO_CLAUDE =
-  'needs a Claude agent signed in with accounts, which the seeded world does not hold'
-const NO_CODEX = 'needs a Codex agent signed in with accounts, which the seeded world does not hold'
+  'the chip shows only in a chat on the Claude agent signed in through the claude CLI (the host probes it with `claude auth status`); the scripted agent is not Claude and the matrix host has no claude CLI'
+const NO_CODEX =
+  'the chip shows only in a chat on the Codex agent signed in through the codex CLI; the scripted agent is not Codex and the matrix host has no codex CLI'
+const NO_ANTIGRAVITY =
+  'needs an Antigravity agent signed in with accounts, which the seeded world does not hold'
+/** The dashboard on the options agent: its launcher pill reads the model, not the agent. */
+const OPTIONS_DASHBOARD = step(
+  'a-dashboard',
+  [],
+  see('What should we do in alpha?', 'Matrix Large')
+)
+const MODEL_PANEL = step(
+  'b-panel',
+  [click(id('agent-model-selector-trigger'))],
+  see('Matrix Large', 'Matrix Fast', 'Medium')
+)
+/** The image in the composer, from the add menu's file chooser. */
+const ATTACHED = step(
+  'b-attach',
+  [click(label('Add to chat')), choose(txt('Add files or photos'), ATTACH_IMAGE)],
+  see('matrix.png')
+)
+const composerField = click(css('[contenteditable="true"], textarea'))
+/** Send `prompt` from the launcher composer: the scripted agent's reply takes `settleMs` to land. */
+const ask = (prompt: string, settleMs = 4000): Action[] => [
+  composerField,
+  type(prompt),
+  press('Enter'),
+  wait(settleMs)
+]
 const chatMenu = click(css('button[aria-label^="More actions for How does"]'))
 
 const THREAD_WINDOW = {
@@ -155,8 +183,11 @@ export const CHAT: Surface[] = [
     area: 'chat',
     title: 'Chat image lightbox',
     source: { overlay: ['components/chat/ChatMedia.tsx'] },
-    blocked: NO_IMAGE,
-    steps: []
+    steps: [
+      DASHBOARD,
+      step('b-media', ask(MATRIX_PROMPTS.media, 12000), see('Media samples')),
+      step('c-open', [click(css('img[alt="red"]'))], see('1 of 2'))
+    ]
   },
   {
     id: 'chat.image-gallery',
@@ -205,7 +236,10 @@ export const CHAT: Surface[] = [
     area: 'chat',
     title: 'Full-screen attachment image viewer',
     source: { overlay: ['components/chat/AttachmentImageViewer.tsx'] },
-    blocked: 'needs an image attached in the composer; the seeded world has no image file',
+    // A tap on the chip opens the viewer; a mouse keeps the hover card (chat.attachment-hover).
+    profile: 'phone',
+    blocked:
+      'opens only on a tap, so it is a phone surface, and the phone composer\'s add sheet has no "Add files or photos" row to choose a file from (the 15 s wait for it timed out in the React phone run); the fixture image is ready (`ATTACH_IMAGE`), the phone steps are not written',
     steps: []
   },
   {
@@ -213,8 +247,8 @@ export const CHAT: Surface[] = [
     area: 'chat',
     title: 'Attachment hover card',
     source: { overlay: ['components/ai-elements/attachments.tsx'] },
-    blocked: 'needs an image attached in the composer; the seeded world has no image file',
-    steps: []
+    // The card holds the image alone, so its frame is the check.
+    steps: [DASHBOARD, ATTACHED, step('c-hover', [hover(label('matrix.png')), wait(800)])]
   },
   {
     id: 'chat.context-usage',
@@ -226,23 +260,43 @@ export const CHAT: Surface[] = [
         'components/chat/ContextUsageIndicator.tsx'
       ]
     },
-    blocked: 'needs an agent that reports context usage; the scripted agent reports none',
-    steps: []
+    prepare: useOptionsAgent,
+    steps: [
+      OPTIONS_DASHBOARD,
+      // The ring shows from the second report: the first is the agent's bootstrap.
+      step('b-first', ask(MATRIX_PROMPTS.plan), see('Here is the plan for the router work.')),
+      step('c-second', ask(MATRIX_PROMPTS.plan, 3000)),
+      step('d-menu', [click(css('button[aria-label^="Context "]'))], see('Context window'))
+    ]
   },
   {
     id: 'chat.status-chip',
     area: 'chat',
     title: 'Status rail segment panel',
     source: { overlay: ['components/chat/StatusChip.tsx', 'components/chat/StatusChip.tsx'] },
-    blocked: 'needs sub-agents, background work or changed files in the chat',
-    steps: []
+    steps: [
+      DASHBOARD,
+      step(
+        'b-running',
+        ask(MATRIX_PROMPTS.subagent, 5000),
+        see('Explore the router', 'Write the router tests')
+      ),
+      step(
+        'c-segment',
+        [click(css('[role="group"][aria-label="Session status"] button'))],
+        see('Explore the router')
+      )
+    ]
   },
   {
     id: 'chat.subagent-stop',
     area: 'chat',
     title: 'Stop sub-agent confirm',
     source: { overlay: ['components/chat/SubagentRowStop.tsx'] },
-    blocked: NO_SUBAGENT,
+    // The stop control beside a sub-agent row is the phone list's.
+    profile: 'phone',
+    blocked:
+      '`matrix subagent` runs two sub-agents on the phone, but the rows of the running turn carry no "Stop Explore the router" button in the React phone run (15 s wait timed out); the phone list that mounts SubagentRowStop is not located yet',
     steps: []
   },
   {
@@ -250,24 +304,38 @@ export const CHAT: Surface[] = [
     area: 'chat',
     title: 'Sub-agent panel sheet',
     source: { overlay: ['components/chat/SubagentSurface.tsx'] },
-    blocked: NO_SUBAGENT,
-    steps: []
+    steps: [
+      DASHBOARD,
+      step(
+        'b-running',
+        ask(MATRIX_PROMPTS.subagent, 5000),
+        see('Explore the router', 'Write the router tests')
+      ),
+      step('c-panel', [click(txt('Explore the router'))], see('Subagent of this chat'))
+    ]
   },
   {
     id: 'chat.ask-user',
     area: 'chat',
     title: 'Ask-user question card',
     source: { overlay: ['components/chat/AskUserQuestion.tsx'] },
-    blocked: 'needs an agent question; the scripted agent asks none',
-    steps: []
+    steps: [
+      DASHBOARD,
+      step('b-question', ask(MATRIX_PROMPTS.question), see(QUESTION, 'feature/router')),
+      step('c-picked', [click(txt('feature/router', false))], see('Submit'))
+    ]
   },
   {
     id: 'chat.elicitation',
     area: 'chat',
     title: 'Elicitation prompt',
     source: { overlay: ['components/chat/ElicitationPrompt.tsx'] },
-    blocked: 'needs an MCP elicitation; the scripted agent sends none',
-    steps: []
+    steps: [
+      DASHBOARD,
+      step('b-form', ask(MATRIX_PROMPTS.form), see(FORM_MESSAGE, 'Runs')),
+      // The required whole number is empty, so Submit stops at the field.
+      step('c-required', [click(txt('Submit'))], see('Runs'))
+    ]
   },
   {
     id: 'chat.mcp-install',
@@ -283,7 +351,8 @@ export const CHAT: Surface[] = [
     title: 'Chat header selector (phone modal)',
     source: { overlay: ['components/chat/AgentHeader.tsx'] },
     profile: 'phone',
-    blocked: NO_OPTIONS,
+    blocked:
+      'the options agent gives the phone launcher a model pill ("Matrix Large Medium") and no mode chip, so the SelectorModal that holds a mode or config option list never opens (the "Ask first" wait timed out in the React phone run)',
     steps: []
   },
   {
@@ -291,7 +360,8 @@ export const CHAT: Surface[] = [
     area: 'chat',
     title: 'Chat header model menu',
     source: { overlay: ['components/chat/AgentHeader.tsx'] },
-    blocked: NO_OPTIONS,
+    blocked:
+      'AgentHeader.ConfigChip has no caller outside its tests: the model and Thinking options open in the agent-model-selector panel (chat.selector-*), so this menu never opens in the app',
     steps: []
   },
   {
@@ -299,8 +369,11 @@ export const CHAT: Surface[] = [
     area: 'chat',
     title: 'Chat header config option menu',
     source: { overlay: ['components/chat/AgentHeader.tsx'] },
-    blocked: NO_OPTIONS,
-    steps: []
+    prepare: useOptionsAgent,
+    steps: [
+      OPTIONS_DASHBOARD,
+      step('b-mode', [click(txt('Ask first'))], see('Accept edits', 'Plan'))
+    ]
   },
   {
     id: 'chat.selector-option-rows',
@@ -312,8 +385,12 @@ export const CHAT: Surface[] = [
         'components/chat/agent-model-selector/SelectorOptionRows.tsx'
       ]
     },
-    blocked: NO_OPTIONS,
-    steps: []
+    prepare: useOptionsAgent,
+    steps: [
+      OPTIONS_DASHBOARD,
+      MODEL_PANEL,
+      step('c-flyout', [click(txt('Style', false))], see('Terse', 'Detailed'))
+    ]
   },
   {
     id: 'chat.selector-effort-rows',
@@ -325,8 +402,16 @@ export const CHAT: Surface[] = [
         'components/chat/agent-model-selector/SelectorOptionRows.tsx'
       ]
     },
-    blocked: NO_OPTIONS,
-    steps: []
+    prepare: useOptionsAgent,
+    steps: [
+      OPTIONS_DASHBOARD,
+      MODEL_PANEL,
+      step(
+        'c-flyout',
+        [click(label('Edit Matrix Large, thinking Medium'))],
+        see('Low', 'Medium', 'High')
+      )
+    ]
   },
   {
     id: 'chat.claude-account-choice',
@@ -358,6 +443,22 @@ export const CHAT: Surface[] = [
     title: 'Codex limit notice menu',
     source: { overlay: ['components/chat/codex-account/CodexLimitNotice.tsx'] },
     blocked: NO_CODEX,
+    steps: []
+  },
+  {
+    id: 'chat.antigravity-account-chip',
+    area: 'chat',
+    title: 'Antigravity account chip menu',
+    source: { overlay: ['components/chat/antigravity-account/AntigravityAccountChip.tsx'] },
+    blocked: NO_ANTIGRAVITY,
+    steps: []
+  },
+  {
+    id: 'chat.antigravity-limit-notice',
+    area: 'chat',
+    title: 'Antigravity limit notice menu',
+    source: { overlay: ['components/chat/antigravity-account/AntigravityLimitNotice.tsx'] },
+    blocked: NO_ANTIGRAVITY,
     steps: []
   },
   {

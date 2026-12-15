@@ -2,7 +2,7 @@
 
 Defines the Rune ↔ React parity surfaces for device trust:
 
-- `device-trust.paired-devices` — Settings → About → Paired devices (`Paired devices`, empty/loading/error/policy-off states, pending short-code approve/reject, approved revoke, `This device` badge), scrolled into view in `d-paired-devices-visible`.
+- `device-trust.paired-devices` — Settings → Remote access → Devices (the `Devices` group: `Let my devices make changes`, `Add a device`, empty/loading/error/policy-off states, pending short-code approve/reject, approved revoke, `This device` badge), scrolled into view in `d-devices-visible`. It moved out of About with the Remote access page (#2840); the steps open `Remote access`, not `About`.
 - `device-trust.device-approval` / `device-trust.device-approval-on` — Settings → Remote access → Devices with the `Require approval for new devices` row, the host setting set off or on through `troupe-server devices approval off|on` before each client starts.
 - `device-trust.new-device-notice` and `device-trust.view-only-banner` — `blocked`: both need a device that signed in through a linked Troupe Connect issuer, which the seeded world does not have.
 - `device-trust.pairing-qr` — `pairing.create` QR panel (`Full control` / `View only` segmented access selector, `Expires in M:SS` countdown, auto-regenerate on expiry, `New code`, `Turned off by your administrator`, `SecureContextRequired` notice).
@@ -22,6 +22,8 @@ TROUPE_REMOTE_POLICY=off bun run parity:matrix --only device-trust.paired-device
 ```
 
 ## Recorded Rune vs React proof (`--client rune-web --against react`)
+
+The table and differences below were measured when the list sat under Settings → About, before it moved to Remote access; rerun the matrix before relying on them.
 
 Measured after merging React device-trust PR `#2527` (`dfe090bff`) from `origin/dev`, with freshly built React `dist-web` (`bun run build:web`) and Rune wasm (`scripts/rune/web-bundle.sh`):
 

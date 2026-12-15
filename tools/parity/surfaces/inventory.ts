@@ -29,7 +29,24 @@ export const NOT_SURFACES: Record<string, string> = {
   'components/ResizeEdges.tsx': 'the window resize edges, not an overlay',
   'lib/smooth-wheel.ts': 'a scroll helper',
   'components/setup/RestartingScreen.tsx': 'a full-screen gate, counted as a screen',
-  'components/AiPromptDialog.tsx': 'no production importer'
+  'components/AiPromptDialog.tsx': 'no production importer',
+  'components/chat/ChatInputBar.tsx': 'a `[role="dialog"]` selector in a string, not a modal',
+  'components/chat/composer/use-composer-fold.ts':
+    'a `[role="dialog"]` selector in a string, not a modal',
+  'components/WebTokenGateScreen.tsx': 'a full-screen gate, counted as a screen',
+  'components/RemotePolicyOffScreen.tsx': 'a full-screen gate, counted as a screen',
+  'components/DevicePendingScreen.tsx':
+    'a full-screen gate: device-trust.pending-approval and device-trust.rejected cover its two states',
+  'components/setup/ServerSetupWizard.tsx': 'a full-screen gate, counted as a screen',
+  'components/setup/ServerSetupGate.tsx':
+    'the setup-mode gate: it swaps in the ServerSetupWizard (a counted screen) or a loading splash',
+  'components/onboarding/OnboardingFrame.tsx': 'the full-screen frame of the Onboarding gate',
+  'components/settings/troupe-connect/HostedFleetLobby.tsx':
+    'the hosted web client full-screen fleet lobby, shown in place of the workspace; the matrix runs a self-hosted server',
+  'components/settings/troupe-connect/HostedLinkConfirm.tsx':
+    'the hosted web client full-screen page a `troupe-server connect` link opens; the matrix runs a self-hosted server',
+  'layouts/workspace-layout/WorkspaceLoadingScreen.tsx':
+    'the placeholder shown while the workspace loads, not a surface'
 }
 
 const TEST_FILE = /(__tests__|\.test\.|\.spec\.|test-utils\/|\/vitest\.d\.ts$)/
@@ -69,6 +86,7 @@ export const GATES = [
   'WebTokenGateScreen',
   'ServerSetupWizard',
   'RestartingScreen',
+  'RemotePolicyOffScreen',
   'ErrorFallback',
   'Onboarding'
 ]

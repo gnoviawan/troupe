@@ -1,5 +1,5 @@
 import type { Surface } from '../types'
-import { ensureProject } from '../world'
+import { ensureProject, seedQuickChat } from '../world'
 import {
   AGENT_PICKED,
   CHAT_TITLE,
@@ -260,16 +260,32 @@ export const RAIL: Surface[] = [
     area: 'rail',
     title: 'Quick chats peek',
     source: { overlay: ['components/shell/rail/rail-unassigned-chats.tsx'] },
-    blocked: 'needs a quick chat (a chat with no project), which the seeded world does not hold',
-    steps: []
+    prepare: seedQuickChat,
+    steps: [
+      DASHBOARD,
+      step('b-collapsed', [collapse], [gone('Automations')]),
+      step(
+        'c-peek',
+        [hover(css('ul[aria-label="Quick chats"] button'))],
+        [{ text: 'How does the web client', within: 'quick-chats-group-peek' }]
+      )
+    ]
   },
   {
     id: 'rail.quick-chat-delete',
     area: 'rail',
     title: 'Delete quick chat confirm',
     source: { overlay: ['components/shell/rail/rail-unassigned-chats.tsx'] },
-    blocked: 'needs a quick chat (a chat with no project), which the seeded world does not hold',
-    steps: []
+    prepare: seedQuickChat,
+    steps: [
+      DASHBOARD,
+      step(
+        'b-menu',
+        [click(css('ul[aria-label="Quick chats"] button[aria-label^="More actions for"]'))],
+        see('Delete chat')
+      ),
+      step('c-confirm', [click(txt('Delete chat'))], see('Delete quick chat', 'Cancel'))
+    ]
   },
   {
     id: 'rail.worktree-switcher',

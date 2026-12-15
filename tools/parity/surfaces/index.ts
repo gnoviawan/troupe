@@ -1,5 +1,6 @@
 import type { Surface } from '../types'
 import { AUTOMATIONS } from './automations'
+import { BROWSER } from './browser'
 import { CHAT } from './chat'
 import { CHROME } from './chrome'
 import { COMPOSER } from './composer'
@@ -27,6 +28,7 @@ export const SURFACES: Surface[] = [
   ...GIT,
   ...TERMINAL,
   ...CHROME,
+  ...BROWSER,
   ...SETTINGS,
   ...DEVICE_TRUST_SURFACES,
   ...SSH,

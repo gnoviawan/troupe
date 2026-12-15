@@ -116,7 +116,7 @@ export const TERMINAL: Surface[] = [
     id: 'terminal.session-interrupted',
     area: 'terminal',
     title: 'Session Interrupted overlay after the shell exits',
-    source: { overlay: ['components/terminal/ConnectedTerminal.tsx'] },
+    source: { journey: 'terminal-session-interrupted' },
     steps: [
       DASHBOARD,
       OPEN_TERMINAL,
@@ -131,7 +131,7 @@ export const TERMINAL: Surface[] = [
     id: 'terminal.command-separators',
     area: 'terminal',
     title: 'Lines between commands in the scrollback',
-    source: { screen: 'pane', name: 'terminal' },
+    source: { journey: 'terminal-command-separators' },
     steps: [
       DASHBOARD,
       OPEN_TERMINAL,

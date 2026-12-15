@@ -162,7 +162,7 @@ export const GIT: Surface[] = [
     id: 'git.history-filter',
     area: 'git',
     title: 'History filter matches a ref name',
-    source: { overlay: ['components/git/history/commit-filter.ts'] },
+    source: { journey: 'git-history' },
     prepare: resetAlpha,
     steps: [
       DASHBOARD,
@@ -176,7 +176,7 @@ export const GIT: Surface[] = [
     id: 'git.history-empty',
     area: 'git',
     title: 'Empty history copy',
-    source: { overlay: ['components/git/history/history-empty-state.tsx'] },
+    source: { journey: 'git-history' },
     steps: [
       DASHBOARD,
       step('b-beta', [click(id('project-item-matrix-beta'))], see('What should we do in beta?')),

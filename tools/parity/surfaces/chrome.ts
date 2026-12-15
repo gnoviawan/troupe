@@ -115,6 +115,23 @@ export const CHROME: Surface[] = [
     steps: []
   },
   {
+    id: 'remote.server-qr-popover',
+    area: 'remote',
+    title: 'Connect another device popover (server QR code)',
+    source: { overlay: ['components/ServerQrPopover.tsx'] },
+    steps: [
+      DASHBOARD,
+      step(
+        'b-popover',
+        [click(label('Show server QR code'))],
+        see(
+          'Connect another device',
+          'Scan the QR code to pair a phone or tablet with this Troupe server.'
+        )
+      )
+    ]
+  },
+  {
     id: 'remote.host-switcher',
     area: 'remote',
     title: 'Saved host switcher popover',

@@ -1,5 +1,5 @@
 /**
- * Parity surfaces for device trust (unit d9 / #2381): paired devices list,
+ * Parity surfaces for device trust (unit d9 / #2381): paired devices list (Settings → Remote access → Devices),
  * pairing QR/code panel, revoke confirmation dialog, and full-screen pending
  * approval / rejected gates.
  *
@@ -13,7 +13,7 @@ import type { World } from '../../world'
 import { click, DASHBOARD, label, see, step, txt, wait, wheel } from '../dsl'
 
 const openPreferences = click(label('Settings'))
-const openAbout = click(label('About'))
+const openRemoteAccess = click(label('Remote access'))
 const PREFERENCES = step('b-preferences', [openPreferences], see('Preferences', 'Interface zoom'))
 
 /** Settings → Remote access → Devices: the approval switch (#2869 Rune, #2870 React). */
@@ -61,28 +61,37 @@ export const DEVICE_TRUST_COPY_PARITY = {
   secureContextTitle: 'Secure connection required for device pairing'
 } as const
 
+/** Copy of the Remote access page's Devices group (React `remote-access-copy.ts`, Rune `settings_remote_access_devices_view.rs`). */
+const REMOTE_ACCESS_COPY = {
+  devicesWrites: 'Let my devices make changes',
+  devicesAdminOff: 'Your administrator turned off remote access.',
+  devicesAdminViewOnly: 'Set to view only by your administrator.'
+} as const
+
 export const DEVICE_TRUST_SURFACES: Surface[] = [
   {
     id: 'device-trust.paired-devices',
     area: 'settings',
-    title: 'Paired devices list in Settings → About',
+    title: 'Paired devices list in Settings → Remote access → Devices',
     source: { journey: 'device-trust' },
     steps: [
       DASHBOARD,
       PREFERENCES,
       step(
-        'c-paired-devices',
-        [openAbout],
+        'c-remote-access',
+        [openRemoteAccess],
         process.env.TROUPE_REMOTE_POLICY === 'off'
-          ? see('Paired devices', DEVICE_TRUST_COPY_PARITY.adminOff)
-          : see('Paired devices', 'Manage devices that can connect to this Troupe host.')
+          ? see('Devices', REMOTE_ACCESS_COPY.devicesAdminOff)
+          : see('Devices', REMOTE_ACCESS_COPY.devicesWrites)
       ),
       step(
-        'd-paired-devices-visible',
-        [wheel(txt('Tunnel address'), 1200), wait(200)],
+        'd-devices-visible',
+        [wheel(txt('Devices'), 1200), wait(200)],
         process.env.TROUPE_REMOTE_POLICY === 'off'
-          ? see('Paired devices', DEVICE_TRUST_COPY_PARITY.adminOff)
-          : see('Paired devices', 'Manage devices that can connect to this Troupe host.', 'Refresh')
+          ? see('Devices', REMOTE_ACCESS_COPY.devicesAdminOff)
+          : process.env.TROUPE_REMOTE_POLICY === 'view-only'
+            ? see('Devices', REMOTE_ACCESS_COPY.devicesAdminViewOnly)
+            : see('Devices', 'Add a device')
       )
     ]
   },

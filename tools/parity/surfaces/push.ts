@@ -34,6 +34,15 @@ const pushChecks = (): Check[] => {
 
 export const PUSH: Surface[] = [
   {
+    id: 'notifications.push-move-confirm',
+    area: 'notifications',
+    title: 'Move push notifications here confirm',
+    source: { overlay: ['pages/app-preferences/push-notifications-card.tsx'] },
+    blocked:
+      'opens only when push notifications are already registered with another saved host; the seeded device has no push registration',
+    steps: []
+  },
+  {
     id: 'notifications.push',
     area: 'notifications',
     title: 'App preferences: Notifications & Web Push',

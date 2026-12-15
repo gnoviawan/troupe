@@ -17,7 +17,7 @@ test('the list holds the measured inventory plus the starter and phone journeys'
     journeys: count('journey'),
     phone: SURFACES.filter((s) => s.profile === 'phone').length,
     total: SURFACES.length
-  }).toEqual({ overlays: 156, screens: 43, journeys: 52, phone: 38, total: 251 })
+  }).toEqual({ overlays: 165, screens: 46, journeys: 59, phone: 41, total: 270 })
 })
 
 test('the surfaces claim every overlay mount site of the renderer, once', () => {
@@ -47,7 +47,8 @@ test('every phone journey names a spec under tests/e2e', async () => {
   const journeys = SURFACES.flatMap((s) =>
     s.profile === 'phone' && 'journey' in s.source ? [s.source.journey] : []
   )
-  expect(journeys.sort()).toEqual(specs.sort())
+  // phone.drawer-editors is a second surface of the drawer-home spec, so a spec may repeat.
+  expect([...new Set(journeys)].sort()).toEqual(specs.sort())
 })
 
 test('every surface is driven or says why not, with unique step names and a weighted area', () => {

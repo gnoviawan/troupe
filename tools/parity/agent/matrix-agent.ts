@@ -27,6 +27,12 @@
  * growing context usage (the context ring). Off by default, so the matrix's
  * other surfaces keep their reference frames.
  *
+ * With `MATRIX_AGENT_EFFORT=1` as well, the model option gains a `thought_level` companion
+ * (Thinking: Low, Medium, High) and a plain `Style` option (Terse, Detailed), so the model panel
+ * shows its effort row and flyout and a footer row.
+ * `matrix image` replies with one image content block (`agent_message_chunk` of type `image`),
+ * the way an agent returns a screenshot, so the chat holds an image to open.
+ *
  * Every other frame passes through to the scenario agent unchanged. With
  * `PARITY_PROMPT_LOG` set, each prompt's blocks are appended to that file as
  * one JSON line, so two clients' sends can be compared byte for byte.
@@ -59,7 +65,8 @@ export const MATRIX_PROMPTS = {
   tools: 'matrix tools',
   error: 'matrix error',
   form: 'matrix form',
-  media: 'matrix media'
+  media: 'matrix media',
+  image: 'matrix image'
 } as const
 export const FORM_MESSAGE = 'How many test runs should I do?'
 export const TOOLS_REPLY = 'The tool calls are done.'
@@ -312,6 +319,19 @@ let turnSession = ''
 
 export const OPTIONS_ENV = 'MATRIX_AGENT_OPTIONS'
 const OPTIONS = process.env[OPTIONS_ENV] === '1'
+export const EFFORT_ENV = 'MATRIX_AGENT_EFFORT'
+const EFFORT = OPTIONS && process.env[EFFORT_ENV] === '1'
+export const EFFORTS = [
+  { value: 'low', name: 'Low' },
+  { value: 'medium', name: 'Medium' },
+  { value: 'high', name: 'High' }
+]
+export const STYLES = [
+  { value: 'terse', name: 'Terse' },
+  { value: 'detailed', name: 'Detailed' }
+]
+const sessionEfforts = new Map<string, string>()
+const sessionStyles = new Map<string, string>()
 export const MODES = [
   { id: 'default', name: 'Default', description: 'Ask before edits and commands' },
   { id: 'acceptEdits', name: 'Accept edits', description: 'Edit files without asking' },
@@ -335,6 +355,33 @@ function modelOption(sessionId: string): object {
     options: MODELS
   }
 }
+
+function effortOption(sessionId: string): object {
+  return {
+    id: 'effort',
+    name: 'Thinking',
+    category: 'thought_level',
+    type: 'select',
+    currentValue: sessionEfforts.get(sessionId) ?? EFFORTS[1].value,
+    options: EFFORTS
+  }
+}
+
+/** An option of no promoted category: the model panel lists it as a footer row. */
+function styleOption(sessionId: string): object {
+  return {
+    id: 'style',
+    name: 'Style',
+    type: 'select',
+    currentValue: sessionStyles.get(sessionId) ?? STYLES[0].value,
+    options: STYLES
+  }
+}
+
+const configOptions = (sessionId: string): object[] =>
+  EFFORT
+    ? [modelOption(sessionId), effortOption(sessionId), styleOption(sessionId)]
+    : [modelOption(sessionId)]
 
 /** A context report that grows by a turn's worth each time. */
 function reportUsage(sessionId: string): void {
@@ -361,7 +408,7 @@ function withOptions(line: string, newSessionIds: Set<Id>): string {
     result: {
       ...frame.result,
       modes: { currentModeId: MODES[0].id, availableModes: MODES },
-      configOptions: [modelOption(sessionId)]
+      configOptions: configOptions(sessionId)
     }
   })
 }
@@ -377,13 +424,23 @@ function setOption(frame: Frame & { params?: Record<string, unknown> }): boolean
   }
   if (frame.method === 'session/set_config_option' && frame.params?.configId === 'model') {
     sessionModels.set(sessionId, String(frame.params?.value))
-    send({ id: frame.id, result: { configOptions: [modelOption(sessionId)] } })
+    send({ id: frame.id, result: { configOptions: configOptions(sessionId) } })
+    return true
+  }
+  if (
+    EFFORT &&
+    frame.method === 'session/set_config_option' &&
+    frame.params?.configId === 'effort'
+  ) {
+    sessionEfforts.set(sessionId, String(frame.params?.value))
+    send({ id: frame.id, result: { configOptions: configOptions(sessionId) } })
     return true
   }
   return false
 }
 
-const RED_PNG =
+/** An 8x8 red square. */
+export const RED_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YqCAFTEMLQkAH11FAfSMNwwAAAAASUVORK5CYII='
 const BLUE_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGNQ8FiBFTEMLQkAcE5EAdgIHIIAAAAASUVORK5CYII='
@@ -410,6 +467,16 @@ async function media(sessionId: string): Promise<void> {
   )
 }
 
+/** One image content block, as an agent returns a screenshot. */
+async function image(sessionId: string): Promise<void> {
+  update(sessionId, {
+    sessionUpdate: 'agent_message_chunk',
+    content: { type: 'image', data: RED_PNG, mimeType: 'image/png' }
+  })
+  await sleep(100)
+  say(sessionId, 'Here is the screenshot.')
+}
+
 const HANDLERS: Record<string, (sessionId: string) => Promise<void>> = {
   [MATRIX_PROMPTS.plan]: plan,
   [MATRIX_PROMPTS.permission]: permission,
@@ -419,7 +486,8 @@ const HANDLERS: Record<string, (sessionId: string) => Promise<void>> = {
   [MATRIX_PROMPTS.tools]: tools,
   [MATRIX_PROMPTS.error]: failTurn,
   [MATRIX_PROMPTS.form]: form,
-  [MATRIX_PROMPTS.media]: media
+  [MATRIX_PROMPTS.media]: media,
+  [MATRIX_PROMPTS.image]: image
 }
 
 async function answer(

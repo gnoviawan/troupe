@@ -18,6 +18,7 @@
  * canvas is the default. Every session records which renderer drew.
  */
 
+import path from 'node:path'
 import type { Browser, Page } from 'playwright'
 import type { PartRects, Rect } from '../diff'
 import type { ActionLog, Target } from '../types'
@@ -58,6 +59,8 @@ const HANDOVER_TIMEOUT_MS = 4_000
 const SETTLE_BEFORE_GRAB_MS = 300
 /** How long a hover takes to repaint before a named click target is found again. */
 const HOVER_SETTLE_MS = 120
+/** The add menu scales in over this long; a click on its row before it rests can miss. */
+const CHOOSE_SETTLE_MS = 400
 /** How long a CSS target's name is looked for before the hover retry and the recorded point. */
 const CSS_NAME_TIMEOUT_MS = 5_000
 const HOVER_FIND_TIMEOUT_MS = 2_000
@@ -249,7 +252,13 @@ async function scrollIntoView(
 }
 
 /** A driver over a Rune page. `touch`: a plain click is a tap and no pointer is parked. */
-export function runeWebDriver(page: Page, points: Points, touch = false): Driver {
+export function runeWebDriver(
+  page: Page,
+  points: Points,
+  touch = false,
+  /** Where a `choose` action's file is read from: the world's root. */
+  filesDir = ''
+): Driver {
   const pointOf = async (
     key: string,
     target: Target
@@ -390,8 +399,30 @@ export function runeWebDriver(page: Page, points: Points, touch = false): Driver
           case 'wait':
             await page.waitForTimeout(action.ms)
             break
-          case 'choose':
-            throw new Error('Rune has no file dialog on the web')
+          case 'choose': {
+            // Rune's Attach row clicks a transient hidden <input type=file>: the browser raises its chooser.
+            const first = await pointOf(key, action.target)
+            log.via = first.via
+            // The menu that holds the row is still scaling in: find the row again once it rests.
+            await page.waitForTimeout(CHOOSE_SETTLE_MS)
+            const { point } = await pointOf(`${key}/settled`, action.target)
+            const file = path.join(filesDir, action.file)
+            const chooser = page
+              .waitForEvent('filechooser', { timeout: PRESENT_TIMEOUT_MS })
+              .catch(() => null)
+            await page.mouse.click(point.x, point.y)
+            // Chromium raises the chooser only for an input clicked inside a user gesture; Rune clicks
+            // its input a frame after the press, so a slow frame can lose the gesture. The input is
+            // still in the page, so give it the file directly then.
+            const input = page.locator('#troupe-attach-input')
+            const raised = await Promise.race([
+              chooser,
+              input.waitFor({ state: 'attached', timeout: PRESENT_TIMEOUT_MS }).then(() => null)
+            ])
+            if (raised) await raised.setFiles(file)
+            else await input.setInputFiles(file)
+            break
+          }
         }
         if (!touch && PARKS_POINTER.has(action.do))
           await page.mouse.move(PARK_POINT.x, PARK_POINT.y)
@@ -456,6 +487,8 @@ export interface RuneWebOptions {
   viewport?: { width: number; height: number }
   touch?: boolean
   points?: Points
+  /** Where a `choose` action's file is read from (the world's root). */
+  filesDir?: string
   /** Fixed page clock, as the reference capture sets it. */
   clock?: number
   /** localStorage entries written before the page loads. */
@@ -511,7 +544,7 @@ export async function openRuneWeb(opts: RuneWebOptions): Promise<RuneWebSession>
     return {
       page,
       renderer,
-      driver: runeWebDriver(page, opts.points ?? new Map(), touch),
+      driver: runeWebDriver(page, opts.points ?? new Map(), touch, opts.filesDir),
       close: () => context.close()
     }
   } catch (error) {
@@ -549,6 +582,7 @@ export function runeWebClient(opts: { browser: Browser }): ClientLauncher {
         viewport: phone ? PHONE_VIEWPORT : VIEWPORT,
         touch: phone,
         points,
+        filesDir: world.root,
         clock: world.clock,
         storage: { 'termul.webAuthToken': TOKEN, 'termul.deviceId': deviceId }
       })

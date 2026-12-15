@@ -16,6 +16,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { scopedKey } from '../../src/shared/types/persistence.types'
+import { RED_PNG } from './agent/matrix-agent'
 import { SCRIPT_PROMPTS } from './agent/script'
 import { addProject, serverFetch, startTestServer, type TestServer } from './server'
 import { commandId, connectWs, type WsClient } from './ws'
@@ -206,11 +207,27 @@ export const SECOND_AGENT: AgentConfig = {
   name: 'Second Agent'
 }
 
+/**
+ * The scripted agent again, started with the options the matrix agent offers on request
+ * (`agent/matrix-agent.ts`): modes, a model option, a Thinking level and a context report. It
+ * keeps `AGENT`'s name, so the launcher still reads "Chat Scenario Agent", but a surface that
+ * needs a header model menu or a context ring opts in with `useOptionsAgent`.
+ */
+export const OPTIONS_AGENT: AgentConfig = {
+  ...AGENT,
+  configId: 'custom-chat-scenario-options',
+  env: { MATRIX_AGENT_OPTIONS: '1', MATRIX_AGENT_EFFORT: '1' }
+}
+
 /** Save `AGENT` (and `SECOND_AGENT` when asked) as the device's custom agents, `AGENT` its launcher pick. */
-async function registerAgent(ws: WsClient, deviceId: string): Promise<void> {
+async function registerAgent(ws: WsClient, deviceId: string, only?: AgentConfig): Promise<void> {
   const agentsKey = scopedKey('acp/agents', deviceId)
   const current = await ws.request<{ revision?: number }>('store_read', { key: agentsKey })
-  const agents = process.env[SECOND_AGENT_ENV] === '1' ? [AGENT, SECOND_AGENT] : [AGENT]
+  const agents = only
+    ? [only]
+    : process.env[SECOND_AGENT_ENV] === '1'
+      ? [AGENT, SECOND_AGENT]
+      : [AGENT]
   await ws.request('store_write', {
     key: agentsKey,
     value: { _version: 1, data: agents.map((agent) => ({ id: agent.configId, ...agent })) },
@@ -218,7 +235,7 @@ async function registerAgent(ws: WsClient, deviceId: string): Promise<void> {
   })
   await ws.request('store_write', {
     key: scopedKey('agents/last-selected', deviceId),
-    value: { _version: 1, data: { mode: 'acp', agentId: AGENT.configId } }
+    value: { _version: 1, data: { mode: 'acp', agentId: agents[0].configId } }
   })
 }
 
@@ -268,6 +285,9 @@ export async function createWorld(opts: {
     write(dirs.gamma, 'todo.md', '# gamma\n')
     write(dirs.delta, 'todo.md', '# delta\n')
     write(server.home, '.claude/skills/matrix-review/SKILL.md', MATRIX_SKILL)
+    // Outside every project, so attaching it adds nothing to a project's files or git changes.
+    mkdirSync(path.join(opts.root, 'assets'), { recursive: true })
+    writeFileSync(path.join(opts.root, ATTACH_IMAGE), Buffer.from(RED_PNG, 'base64'))
 
     const ws = await connectWs({
       baseUrl: server.baseUrl,
@@ -320,6 +340,81 @@ export async function prepareDevice(world: World, deviceId: string): Promise<voi
   } finally {
     ws.close()
   }
+}
+
+/**
+ * Make `OPTIONS_AGENT` the device's only agent and launcher pick. Every client run starts from
+ * `prepareDevice`, which puts the plain agent back, so only a surface that calls this sees it.
+ */
+export async function useOptionsAgent(world: World, deviceId: string): Promise<void> {
+  const ws = await connectWs({
+    baseUrl: world.server.baseUrl,
+    token: TOKEN,
+    deviceId,
+    clientInstanceId: `${deviceId}-options`
+  })
+  try {
+    await registerAgent(ws, deviceId, OPTIONS_AGENT)
+  } finally {
+    ws.close()
+  }
+}
+
+/** The image a surface attaches in the composer: `choose(…, ATTACH_IMAGE)` resolves it against the world root. */
+export const ATTACH_IMAGE = 'assets/matrix.png'
+
+/** The second Claude and Codex accounts `seedAccounts` adds beside each provider's built-in Default. */
+export const CLAUDE_ACCOUNT = 'Work'
+export const CODEX_ACCOUNT = 'Side project'
+
+/**
+ * Give Settings → Accounts a second Claude and a second Codex account (signed out: the host
+ * probes the real `claude` and `codex` CLIs for a login, and the matrix host has neither), so a
+ * row has Remove and the "Switch accounts automatically" switch shows. Repeats add nothing.
+ */
+export async function seedAccounts(world: World): Promise<void> {
+  const rows = [
+    ['list_claude_accounts', 'add_claude_account', CLAUDE_ACCOUNT],
+    ['list_codex_accounts', 'add_codex_account', CODEX_ACCOUNT]
+  ] as const
+  for (const [list, add, name] of rows) {
+    const snapshot = await world.ws.request<{ accounts: { name: string }[] }>(list, {})
+    if (snapshot.accounts.some((row) => row.name === name)) continue
+    await world.ws.request(add, { name }, { commandId: commandId('account') })
+  }
+}
+
+/** The MCP server `seedMcpServer` registers: a stdio server with one tool (`agent/mcp-server.ts`). */
+export const MCP_SERVER = { id: 'matrix-docs', name: 'matrix-docs', tool: 'search_docs' } as const
+
+/** Register `MCP_SERVER` in the host-wide MCP registry (the Settings → MCP servers list). */
+export async function seedMcpServer(world: World): Promise<void> {
+  await writeShared(world, 'acp/mcp-servers', [
+    {
+      id: MCP_SERVER.id,
+      name: MCP_SERVER.name,
+      type: 'stdio',
+      command: 'bun',
+      args: [path.join(import.meta.dir, 'agent/mcp-server.ts')],
+      env: []
+    }
+  ])
+}
+
+const quickChatWorlds = new WeakSet<World>()
+
+/** Start one quick chat (a chat with no project) unless an earlier surface of this run already did. */
+export async function seedQuickChat(world: World): Promise<void> {
+  if (quickChatWorlds.has(world)) return
+  quickChatWorlds.add(world)
+  const { ws } = world
+  const { sessionId } = await ws.request<{ sessionId: string }>(
+    'create_session',
+    { agentId: world.chat.agentId, cwd: '', kind: 'quick' },
+    { commandId: commandId('quick-session') }
+  )
+  await sendPrompt(ws, { agentId: world.chat.agentId, sessionId }, SCRIPT_PROMPTS[0])
+  await ws.request('mark_chat_read', { sessionId, seq: Number.MAX_SAFE_INTEGER })
 }
 
 /** Open `filePath` in one editor tab of alpha's only pane on `deviceId` (the workspace record). */
@@ -459,6 +554,49 @@ export async function seedAutomation(world: World): Promise<void> {
       ops: [
         { op: 'add_node', node: fetchStep },
         { op: 'connect', edge: { from: 'trigger', port: 'out', to: 'fetch' } }
+      ]
+    })
+  })
+}
+
+/** The automation `seedMcpAutomation` saves in alpha: a manual trigger and one MCP tool step. */
+export const MCP_AUTOMATION_NAME = 'Docs lookup'
+
+/** Save `MCP_AUTOMATION_NAME` (a step on `MCP_SERVER`, tool not yet picked) and register the server. */
+export async function seedMcpAutomation(world: World): Promise<void> {
+  await seedMcpServer(world)
+  const route = '/api/automations'
+  const json = async (res: Response) => ((await res.json()) as { data: unknown }).data
+  const list = (await json(
+    await serverFetch(world.server, `${route}?project_id=${PROJECTS.alpha.id}`)
+  )) as { id: string; name: string; graph: { nodes: { id: string }[] } }[]
+  const existing = list.find((row) => row.name === MCP_AUTOMATION_NAME)
+  if (existing?.graph.nodes.some((node) => node.id === 'lookup')) return
+  if (existing) await serverFetch(world.server, `${route}/${existing.id}`, { method: 'DELETE' })
+  const created = (await json(
+    await serverFetch(world.server, route, {
+      method: 'POST',
+      body: JSON.stringify({ project_id: PROJECTS.alpha.id, name: MCP_AUTOMATION_NAME })
+    })
+  )) as { id: string; revision: number }
+  const lookup = {
+    id: 'lookup',
+    label: 'Look up the docs',
+    spec: {
+      kind: 'mcp_tool',
+      server_id: MCP_SERVER.id,
+      tool: '',
+      arguments: [],
+      timeout_ms: 30_000
+    }
+  }
+  await serverFetch(world.server, `${route}/${created.id}/ops`, {
+    method: 'POST',
+    body: JSON.stringify({
+      base_revision: created.revision,
+      ops: [
+        { op: 'add_node', node: lookup },
+        { op: 'connect', edge: { from: 'trigger', port: 'out', to: 'lookup' } }
       ]
     })
   })
