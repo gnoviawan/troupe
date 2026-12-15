@@ -175,10 +175,14 @@ impl State {
             self.import_stop();
             return true;
         }
+        let back = self.settings_back_to().filter(|_| self.overlays.top() == Some(crate::settings_view::APP));
         let Some(top) = self.overlays.pop() else {
             return false;
         };
         self.forget(&top);
+        if let Some(back) = back {
+            self.switch_host(&back);
+        }
         true
     }
 
@@ -243,6 +247,7 @@ impl State {
             crate::settings_view::APP => {
                 self.keys.recording = None;
                 self.device_trust_close_settings();
+                self.fleet.settings_return = None;
             }
             crate::settings_view::SELECT => self.settings_ui.select = None,
             crate::project_settings::PROJECT => self.session.project_ui.import_request += 1,

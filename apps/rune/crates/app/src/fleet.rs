@@ -17,6 +17,9 @@ pub(crate) struct Fleet {
     /// The offline computers whose section is open. An offline computer's
     /// section folds unless it is here.
     pub(crate) opened: std::collections::BTreeSet<String>,
+    /// While Settings edits a computer it switched to: the computer shown before,
+    /// shown again when Back or Escape closes Settings, and the one Settings switched to.
+    pub(crate) settings_return: Option<(String, String)>,
     /// The saved chat the read-only dialog shows, copied when it opened, so the
     /// cache evicting it meanwhile does not take the dialog away.
     pub(crate) reading: Option<SavedChatRead>,
@@ -233,6 +236,42 @@ impl State {
         if self.host_switcher.active_host_id == host_id {
             self.select_project(project_id);
         }
+    }
+
+    /// Edits the computer `host_id` in Settings. Settings covers the window, so the
+    /// computer is shown behind it, with Settings open on the same page. Back or Escape
+    /// shows again the computer that was shown before (`settings_back_to`).
+    pub(crate) fn settings_edit_computer(&mut self, host_id: &str) {
+        if host_id == self.host_switcher.active_host_id || !self.fleet.parked.contains_key(host_id) {
+            return;
+        }
+        let open = self.overlays.is_open(crate::settings_view::APP);
+        let page = self.settings_ui.page.filter(|_| open);
+        let back = match self.fleet.settings_return.take().filter(|_| open) {
+            Some((back, _)) => back,
+            None => self.host_switcher.active_host_id.clone(),
+        };
+        log::info!("[fleet] settings edit {host_id}");
+        if open {
+            self.close_settings();
+        }
+        self.switch_host(host_id);
+        if self.host_switcher.active_host_id != host_id {
+            log::warn!("[fleet] settings could not show {host_id}");
+            return;
+        }
+        self.open_settings_here(page);
+        if back != host_id {
+            self.fleet.settings_return = Some((back, host_id.to_owned()));
+        }
+    }
+
+    /// The computer Back or Escape on Settings shows again: the one shown before Settings
+    /// switched, unless something else has shown another computer since. Any other close,
+    /// such as a launch from Settings onto the computer edited, stays on that computer.
+    pub(crate) fn settings_back_to(&self) -> Option<String> {
+        let (back, edited) = self.fleet.settings_return.as_ref()?;
+        (self.host_switcher.active_host_id == *edited).then(|| back.clone())
     }
 
     /// Shows the computer `host_id` and opens its chat `chat_id`: a press on another

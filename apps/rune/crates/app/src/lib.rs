@@ -392,6 +392,8 @@ mod settings;
 mod settings_about;
 #[cfg(test)]
 mod settings_about_tests;
+#[cfg(test)]
+mod settings_computers_tests;
 mod settings_accounts;
 mod settings_accounts_dialogs;
 #[cfg(target_arch = "wasm32")]

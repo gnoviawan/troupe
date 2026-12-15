@@ -131,13 +131,35 @@ impl State {
 
     fn close_window(&mut self, w: Window) {
         match w {
-            Window::App => self.close_settings(),
+            Window::App => {
+                let back = self.settings_back_to();
+                self.close_settings();
+                if let Some(back) = back {
+                    self.switch_host(&back);
+                }
+            }
             Window::Project => self.close_project_settings(),
         }
     }
 
     /// `openApp(page)`: the window on `page` (old ids follow their alias), else the first page.
+    /// Opened with no page (the rail's Settings, its shortcut, the palette), it edits This
+    /// computer, as Settings does with more than one computer connected. A page asked for from
+    /// somewhere (an agent's sign-in, Remote access) opens on the computer in front.
     pub fn open_settings(&mut self, page: Option<&str>) {
+        if page.is_none()
+            && !self.overlays.is_open(APP)
+            && self.host_switcher.active_host_id != model::remote_cache::LOCAL_HOST_ID
+            && self.fleet.parked.contains_key(model::remote_cache::LOCAL_HOST_ID)
+        {
+            self.settings_edit_computer(model::remote_cache::LOCAL_HOST_ID);
+            return;
+        }
+        self.open_settings_here(page);
+    }
+
+    /// [`Self::open_settings`] on the computer shown now.
+    pub(crate) fn open_settings_here(&mut self, page: Option<&str>) {
         let id = page.map(pages::resolve_app_page);
         let here = crate::settings_remote_access::PAGE;
         if self.settings_ui.page == Some(here) && id != Some(here) && self.overlays.is_open(APP) {
@@ -156,6 +178,8 @@ impl State {
         self.drawer_end_rename(true);
         self.close_drawer_raw();
         if !self.overlays.is_open(APP) {
+            // A close that skipped `forget` (Troupe Connect's switch) can leave one behind.
+            self.fleet.settings_return = None;
             self.overlays.open(APP);
         }
     }
@@ -368,6 +392,9 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
     let mut back = col().key("back-band").px(12.0).gap(4.0).child(
         rail_row(t, "settings-back".into(), "Back to app", "ArrowLeft", false).on_press(move |s: &mut State| s.close_window(w)),
     );
+    if w == Window::App {
+        back = back.children(computer_picker(s, t, false));
+    }
     if let Some(subtitle) = subtitle(s, w) {
         back = back.child(
             col()
@@ -390,6 +417,56 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
         .child(back)
         .child(search)
         .child(ui::scroll_area(t, "settings-nav-scroll", nav))
+}
+
+/// With more than one computer connected, the computers Settings can edit, This computer
+/// first. The one it edits is marked; pressing another edits that one. `compact`: the narrow
+/// layout's scrolling strip under the title, instead of the rail's list.
+fn computer_picker(s: &State, t: &'static Tokens, compact: bool) -> Option<El> {
+    if s.fleet.parked.is_empty() {
+        return None;
+    }
+    let c = &t.colors;
+    let shown = s.host_switcher.active_host_id.clone();
+    let rows = crate::rail_hosts_view::computers(s).into_iter().map(|(id, _)| {
+        let name = crate::rail_hosts_view::computer_label(s, &id);
+        let glyph_name = if id == model::remote_cache::LOCAL_HOST_ID { "Monitor" } else { "Server" };
+        let editing = id == shown;
+        let item = rail_item(t, format!("settings-computer-{id}"), &name, glyph_name, editing);
+        let mut r = if compact { item.h(44.0) } else { item.w_full() }.role("radio").checked(editing);
+        if !editing {
+            r = r.on_press(move |s: &mut State| s.settings_edit_computer(&id));
+        }
+        r
+    });
+    if compact {
+        let strip = row()
+            .key("settings-computers")
+            .role("radiogroup")
+            .label("Computer to edit")
+            .gap(1.0)
+            .px(12.0)
+            .pb(8.0)
+            .children(rows);
+        return Some(row().key("computers-scroll").w_full().scroll_x().child(strip));
+    }
+    let list = col()
+        .key("settings-computers")
+        .role("radiogroup")
+        .label("Computer to edit")
+        .w_full()
+        .gap(1.0)
+        .child(
+            row()
+                .key("settings-computers-title")
+                .w_full()
+                .px(8.0)
+                .pt(8.0)
+                .pb(4.0)
+                .child(text("Computer").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+        )
+        .children(rows);
+    Some(list)
 }
 
 /// The line under the window's title: the project's name.
@@ -447,6 +524,7 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
                         .on_press(move |s: &mut State| s.close_window(w)),
                 ),
         )
+        .children(if w == Window::App { computer_picker(s, t, true) } else { None })
         .child(crate::settings_search::field(s, t, true))
         .child(row().key("strip-scroll").w_full().scroll_x().child(strip))
 }
