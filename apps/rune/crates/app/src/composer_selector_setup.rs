@@ -223,7 +223,9 @@ impl State {
         }
     }
 
-    /// The `acp/agents` write settled.
+    /// The `acp/agents` write settled; `sync.rs` waits until the `AcpAgents` write queue
+    /// drains before calling this, so a later unrelated write queued behind a selector save
+    /// also delays clearing `setup_save` and showing the install toast.
     pub(crate) fn selector_agents_saved(&mut self, result: Result<(), String>) {
         let Some(save) = self.session.composer.selector.setup_save.take() else {
             return;
