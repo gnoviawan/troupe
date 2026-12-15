@@ -3,6 +3,7 @@
 //! config; a failure toasts and saves nothing.
 
 use client::ws::{Command, Output};
+use model::selector::SaveState;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::composer::selector::SelectorAct;
@@ -90,12 +91,157 @@ fn an_answered_install_saves_the_launch_config_and_toasts() {
     assert!(s.session.composer.selector.installing.is_none(), "the install settled");
     let writes = agents_writes(&s);
     assert_eq!(writes.len(), writes_before + 1, "the launch config is saved");
+    let write_call = writes.last().unwrap().0;
     let saved = writes.last().unwrap().1["value"]["data"].as_array().cloned().unwrap();
     let agy = saved.iter().find(|c| c["id"] == AGY).expect("the installed agent is saved");
     assert_eq!(agy["command"], "/data/acp-registry-binaries/agy-test/agy");
     assert_eq!(agy["args"], json!(["--acp"]));
     assert_eq!(agy["name"], "Agy Test");
+    assert!(
+        !s.toasts.visible().iter().any(|t| t.title == "Agy Test installed"),
+        "toast waits until the launch config write settles"
+    );
+
+    s.apply(Output::Reply {
+        call: write_call,
+        result: Ok(Some(json!({ "revision": 2 }))),
+    });
     assert!(s.toasts.visible().iter().any(|t| t.title == "Agy Test installed"));
+}
+
+#[test]
+fn a_failed_config_save_after_install_does_not_toast_installed() {
+    let (mut s, host) = with_install_required();
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+    s.selector_act(&host, SelectorAct::Install(AGY.into()), &mut tx);
+    let call = install_calls(&s)[0].0;
+
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(json!({ "command": "/data/acp-registry-binaries/agy-test/agy", "args": ["--acp"] }))),
+    });
+    let write_call = agents_writes(&s).last().unwrap().0;
+    let error = WsError { code: "write_failed".into(), message: "disk full".into(), details: None };
+    s.apply(Output::Reply { call: write_call, result: Err(error) });
+
+    assert!(
+        !s.toasts.visible().iter().any(|t| t.title == "Agy Test installed"),
+        "no installed toast when saving the launch config fails"
+    );
+}
+
+#[test]
+fn a_queued_install_save_waits_for_its_own_write_before_toasting() {
+    let (mut s, host) = with_install_required();
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+
+    // Put an earlier AcpAgents write on the wire so the install config waits in sync.queued.
+    s.write_shared(crate::sync::Shared::AcpAgents, json!([]));
+    let earlier_write = agents_writes(&s).last().unwrap().0;
+
+    s.selector_act(&host, SelectorAct::Install(AGY.into()), &mut tx);
+    let install_call = install_calls(&s)[0].0;
+    s.apply(Output::Reply {
+        call: install_call,
+        result: Ok(Some(json!({ "command": "/data/acp-registry-binaries/agy-test/agy", "args": ["--acp"] }))),
+    });
+
+    // The earlier write settles and flushes the queued install config; toast must not fire yet.
+    s.apply(Output::Reply {
+        call: earlier_write,
+        result: Ok(Some(json!({ "revision": 2 }))),
+    });
+    assert!(
+        !s.toasts.visible().iter().any(|t| t.title == "Agy Test installed"),
+        "toast must wait for the queued install config write"
+    );
+    assert!(
+        s.session.composer.selector.setup_save.is_some(),
+        "pending setup_save remains active while queued write is in flight"
+    );
+
+    let queued_write = agents_writes(&s).last().unwrap().0;
+    assert_ne!(queued_write, earlier_write, "queued install config write was flushed");
+    s.apply(Output::Reply {
+        call: queued_write,
+        result: Ok(Some(json!({ "revision": 3 }))),
+    });
+    assert!(
+        s.toasts.visible().iter().any(|t| t.title == "Agy Test installed"),
+        "toast fires once the queued install config write settles"
+    );
+}
+
+#[test]
+fn a_queued_install_save_toasts_when_earlier_write_fails_and_queued_write_lands() {
+    let (mut s, host) = with_install_required();
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+
+    // Put an earlier AcpAgents write on the wire so the install config waits in sync.queued.
+    s.write_shared(crate::sync::Shared::AcpAgents, json!([]));
+    let earlier_write = agents_writes(&s).last().unwrap().0;
+
+    s.selector_act(&host, SelectorAct::Install(AGY.into()), &mut tx);
+    let install_call = install_calls(&s)[0].0;
+    s.apply(Output::Reply {
+        call: install_call,
+        result: Ok(Some(
+            json!({ "command": "/data/acp-registry-binaries/agy-test/agy", "args": ["--acp"] }),
+        )),
+    });
+
+    // The earlier write fails and flushes the queued install config; failure must not abort the pending save.
+    let error = WsError {
+        code: "write_failed".into(),
+        message: "stale revision".into(),
+        details: None,
+    };
+    s.apply(Output::Reply {
+        call: earlier_write,
+        result: Err(error),
+    });
+    assert!(
+        !s.toasts
+            .visible()
+            .iter()
+            .any(|t| t.title == "Agy Test installed"),
+        "toast waits for the queued install config write"
+    );
+    assert!(
+        s.session.composer.selector.setup_save.is_some(),
+        "pending setup_save remains active while queued write is in flight"
+    );
+    assert!(
+        !matches!(
+            s.session.composer.drafts[&host].selector.setup_save,
+            SaveState::Failed { .. }
+        ),
+        "earlier write failure must not mark the queued selector save failed"
+    );
+
+    let queued_write = agents_writes(&s).last().unwrap().0;
+    assert_ne!(
+        queued_write, earlier_write,
+        "queued install config write was flushed"
+    );
+    s.apply(Output::Reply {
+        call: queued_write,
+        result: Ok(Some(json!({ "revision": 3 }))),
+    });
+    assert!(
+        s.toasts
+            .visible()
+            .iter()
+            .any(|t| t.title == "Agy Test installed"),
+        "toast fires once the queued install config write lands"
+    );
+    assert!(
+        s.session.composer.selector.setup_save.is_none(),
+        "setup_save clears after queued write lands"
+    );
 }
 
 #[test]

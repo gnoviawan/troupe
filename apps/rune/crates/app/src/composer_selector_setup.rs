@@ -129,6 +129,7 @@ pub(crate) struct SetupSave {
     host: Host,
     config_id: String,
     previous: Vec<Value>,
+    installed_name: Option<String>,
 }
 
 impl State {
@@ -163,12 +164,18 @@ impl State {
             serde_json::to_value(config).unwrap_or(Value::Null)
         };
         let config_id = config.id.clone();
-        self.selector_save_config(host, config_id, value);
+        self.selector_save_config(host, config_id, value, None);
     }
 
     /// Saves one agent config into `acp/agents` (append or replace by id); once the write
     /// lands the agent starts in the composer's folder to read its models.
-    fn selector_save_config(&mut self, host: &Host, config_id: String, value: Value) {
+    fn selector_save_config(
+        &mut self,
+        host: &Host,
+        config_id: String,
+        value: Value,
+        installed_name: Option<String>,
+    ) {
         if !value.is_object()
             || self.session.composer.selector.setup_save.is_some()
             || self
@@ -192,6 +199,7 @@ impl State {
             host: host.clone(),
             config_id,
             previous,
+            installed_name,
         });
         self.agents_edited(Some(Value::Array(next.clone())));
         self.write_shared(Shared::AcpAgents, Value::Array(next));
@@ -270,19 +278,20 @@ impl State {
             return;
         };
         log::info!("[composer] an agent installed from the selector");
-        self.toasts.push(
-            self.now,
-            ToastKind::Success,
-            format!("{} installed", install.name),
-            None,
-        );
         self.refresh_acp_catalog();
         if self.session.composer.drafts.contains_key(&install.host) {
-            self.selector_save_config(&install.host, install.config_id.clone(), config);
+            self.selector_save_config(
+                &install.host,
+                install.config_id.clone(),
+                config,
+                Some(install.name.clone()),
+            );
         }
     }
 
-    /// The `acp/agents` write settled.
+    /// The `acp/agents` write settled; `sync.rs` waits until the `AcpAgents` write queue
+    /// drains before calling this, so a later unrelated write queued behind a selector save
+    /// also delays clearing `setup_save` and showing the install toast.
     pub(crate) fn selector_agents_saved(&mut self, result: Result<(), String>) {
         let Some(save) = self.session.composer.selector.setup_save.take() else {
             return;
@@ -293,6 +302,14 @@ impl State {
                     draft.selector.setup_save = SaveState::Idle;
                 }
                 self.selector_setup_prepare(&save.host, &save.config_id, false);
+                if let Some(name) = save.installed_name {
+                    self.toasts.push(
+                        self.now,
+                        ToastKind::Success,
+                        format!("{} installed", name),
+                        None,
+                    );
+                }
             }
             Err(message) => {
                 log::warn!("[composer] saving an agent config failed");
