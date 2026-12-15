@@ -76,6 +76,14 @@ In the browser version, the agents run on the computer with the server. Install 
 
 For more about agents, see [Agent setup](/docs/agent-setup).
 
+## An agent fails with "initialize timed out"
+
+Troupe waits 30 seconds for an agent to start, and 2 minutes for Google Antigravity. If the agent does not answer in time, the error says `initialize timed out after` and the time.
+
+On Windows, Antigravity unpacks its whole runtime each time it starts, so a start can take up to a minute. While you add an account or sign in to one, the dialog says **Starting Antigravity… this can take up to a minute on Windows.** Wait for it to finish.
+
+If an agent still times out on a slow computer, set `TROUPE_ACP_INIT_TIMEOUT_SECS` to a longer time in seconds, then quit Troupe completely and open it again. For the browser version, set it on the server before you start `troupe-server`. The browser version stops waiting after 2.5 minutes, so a longer value does not help there. The value applies to every agent. See [Timeouts and idle chats](/docs/agent-setup/timeouts).
+
 ## The browser version asks for an access token
 
 <Callout type="info">This works in the browser version only.</Callout>
