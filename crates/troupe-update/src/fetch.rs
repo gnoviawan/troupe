@@ -174,10 +174,59 @@ fn download_paths(dir: &Path) -> (PathBuf, PathBuf) {
     (dir.join(format!("{stem}.part")), dir.join(stem))
 }
 
+/// Whether the process with `pid` may still be running. When unsure, answer `true`, so a live
+/// download is never deleted. On Windows the answer is `false`: a partial file that another
+/// live process holds open cannot be deleted there, so `remove_file` alone protects it.
+fn owner_alive(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if !Path::new("/proc/self").exists() {
+            return true;
+        }
+        Path::new("/proc").join(pid.to_string()).exists()
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        std::process::Command::new("kill")
+            .arg("-0")
+            .arg(pid.to_string())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(true)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// Removes partial downloads whose owning process is gone, left behind after a crash or a
+/// quit. A partial file of a live process is kept: its download may still be writing it.
+fn sweep_stale_parts(dir: &Path) {
+    const PREFIX: &str = ".rune-update-";
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name.strip_prefix(PREFIX).and_then(|r| r.strip_suffix(".part")) else {
+            continue;
+        };
+        let Some(pid) = rest.split('-').next().and_then(|p| p.parse::<u32>().ok()) else {
+            continue;
+        };
+        if pid != std::process::id() && !owner_alive(pid) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Streams `url` into a temp file in `dir`, at most `cap` bytes, reporting `(received, total)`
 /// as it goes. `expected` is the size the caller already knows, so progress has a total when
 /// the server sends no `Content-Length`. The file is renamed atomically once complete and is
-/// removed if the transfer fails.
+/// removed if the transfer fails. Partial files left by other processes are swept first.
 pub fn download(
     url: &str,
     expected: u64,
@@ -187,6 +236,7 @@ pub fn download(
     mut progress: impl FnMut(u64, u64),
 ) -> Result<Download> {
     fs::create_dir_all(dir).context("cannot create the download folder")?;
+    sweep_stale_parts(dir);
     let response = agent(timeouts)
         .get(url)
         .call()

@@ -183,6 +183,48 @@ fn a_downloaded_archive_verifies_from_the_file() {
 }
 
 #[test]
+fn a_download_sweeps_partial_files_left_by_other_processes() {
+    let dir = tempfile::tempdir().unwrap();
+    // A `.part` from a process that crashed mid-download, and one from this process, which a
+    // download in flight may still be writing and so must be left alone. The crashed pid is
+    // above any pid_max, so no live process can own it.
+    const CRASHED_PID: u32 = 4_000_000_000;
+    let stale = dir.path().join(format!(".rune-update-{CRASHED_PID}-1.part"));
+    let own = dir.path().join(format!(".rune-update-{}-1.part", std::process::id()));
+    fs::write(&stale, b"partial").unwrap();
+    fs::write(&own, b"partial").unwrap();
+
+    // An unparseable URL fails inside the client, before any connection, so no network is used.
+    let _ = download(
+        "not a url",
+        1,
+        1024,
+        dir.path(),
+        timeouts(),
+        |_, _| {},
+    );
+
+    assert!(!stale.exists(), "stale download file was left behind: {}", stale.display());
+    assert!(own.exists(), "a partial file of this process is kept");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_download_keeps_partial_files_of_a_live_process() {
+    let dir = tempfile::tempdir().unwrap();
+    // Another Rune instance is still running: its in-flight partial file must survive.
+    let mut other = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let live = dir.path().join(format!(".rune-update-{}-1.part", other.id()));
+    fs::write(&live, b"partial").unwrap();
+
+    let _ = download("not a url", 1, 1024, dir.path(), timeouts(), |_, _| {});
+
+    let _ = other.kill();
+    let _ = other.wait();
+    assert!(live.exists(), "a partial file of a live process was deleted: {}", live.display());
+}
+
+#[test]
 fn a_bad_signature_is_rejected_and_the_temp_file_removed() {
     let (bytes, _, ext) = archive_fixture();
     let asset = asset_for("9.9.1", bytes, other_signature(), ext);
