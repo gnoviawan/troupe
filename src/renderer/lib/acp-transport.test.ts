@@ -1469,6 +1469,41 @@ describe('WsAcpTransport', () => {
     }
   })
 
+  it('waits for a slow Antigravity usage check the host may run for up to 180 s', async () => {
+    vi.useFakeTimers()
+    try {
+      const transport = new WsAcpTransport({
+        url: 'ws://test/ws',
+        WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+      })
+      await transport.connect()
+      const sock = (transport as unknown as { socket: FakeWebSocket }).socket
+      const held: string[] = []
+      const send = sock.send.bind(sock)
+      sock.send = (data: string) => {
+        const req = JSON.parse(data) as { id: string; type: string }
+        if (req.type === 'check_antigravity_usage') held.push(req.id)
+        else send(data)
+      }
+      let settled: unknown = 'pending'
+      void transport
+        .checkAntigravityUsage('ab12', { configId: 'acp-registry:antigravity-acp' } as never)
+        .then(
+          (usage) => (settled = usage),
+          (err: unknown) => (settled = err)
+        )
+      await vi.advanceTimersByTimeAsync(179_000)
+      expect(settled).toBe('pending')
+      const usage = { accountId: 'ab12', status: 'ok', checkedAt: 1, windows: [] }
+      sock.emit({ id: held[0], ok: true, payload: { usage } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(settled).toEqual(usage)
+      transport.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('delivers live events only when contiguous after the subscribe head', async () => {
     const transport = new WsAcpTransport({
       url: 'ws://test/ws',

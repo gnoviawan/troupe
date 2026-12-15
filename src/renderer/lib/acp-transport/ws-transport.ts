@@ -292,7 +292,6 @@ const FALLBACK_SEND_PROMPT_INACTIVITY_MS = 3_600_000
  */
 const HEARTBEAT_INTERVAL_MS = 30_000
 
-const ANTIGRAVITY_USAGE_CHECK_TIMEOUT_MS = 90_000
 /** Maximum time to wait for a v2 server's `authChallenge` before legacy fallback. */
 
 type Pending = {
@@ -1662,7 +1661,7 @@ export class WsAcpTransport implements AcpTransport {
     const reply = await this.request<{ usage: AntigravityAccountUsage }>(
       'check_antigravity_usage',
       { accountId, config },
-      ANTIGRAVITY_USAGE_CHECK_TIMEOUT_MS,
+      undefined,
       options
     )
     return reply.usage
