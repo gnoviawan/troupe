@@ -393,6 +393,7 @@ fn append_record_then(
     *tails.slot(tool_event) = Some(len + bytes.len() as u64);
     super::cursor_replay::note_append(
         &path,
+        &file,
         &file_metadata,
         len,
         len + bytes.len() as u64,

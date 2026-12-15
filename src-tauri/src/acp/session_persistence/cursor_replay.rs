@@ -36,7 +36,8 @@ pub(super) fn load_jsonl_after(
     let mut file = fs::File::open(path)?;
     let metadata = file.metadata()?;
     let end = metadata.len();
-    let (ordered, scanned) = log_is_ordered(&mut file, path, end, file_identity(&metadata))?;
+    let identity = file_identity(&file, &metadata);
+    let (ordered, scanned) = log_is_ordered(&mut file, path, end, identity)?;
     note_replay_read(session_id, scanned);
     if !ordered {
         return load_full(path, session_id, "log out of seq order");
@@ -119,19 +120,37 @@ struct OrderVerdict {
 static ORDER_VERDICTS: std::sync::LazyLock<parking_lot::Mutex<HashMap<PathBuf, OrderVerdict>>> =
     std::sync::LazyLock::new(Default::default);
 
-/// Device and inode of the open file. Off Unix there is no stable file id
-/// on stable Rust, so no verdict is cached there and every cursor read
-/// checks the whole log (a seq-only scan, still cheaper than the full read).
+/// Device and inode of the open file (volume serial and file index on
+/// Windows). `None` caches no verdict, so every cursor read checks the
+/// whole log (a seq-only scan, still cheaper than the full read).
 type FileIdentity = Option<(u64, u64)>;
 
 #[cfg(unix)]
-fn file_identity(metadata: &fs::Metadata) -> FileIdentity {
+fn file_identity(_file: &fs::File, metadata: &fs::Metadata) -> FileIdentity {
     use std::os::unix::fs::MetadataExt;
     Some((metadata.dev(), metadata.ino()))
 }
 
-#[cfg(not(unix))]
-fn file_identity(_metadata: &fs::Metadata) -> FileIdentity {
+#[cfg(windows)]
+fn file_identity(file: &fs::File, _metadata: &fs::Metadata) -> FileIdentity {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    // SAFETY: plain-data struct the call fills in; all-zero is valid.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is open for the life of `file`, and `info` is a
+    // valid out pointer.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return None;
+    }
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Some((u64::from(info.dwVolumeSerialNumber), index))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_identity(_file: &fs::File, _metadata: &fs::Metadata) -> FileIdentity {
     None
 }
 
@@ -214,8 +233,15 @@ fn log_is_ordered(
 /// that ends exactly at `start` (or a log that was empty) is extended, so a
 /// log written by this process never needs the order scan; any other state
 /// is left for the next cursor read to check.
-pub(super) fn note_append(path: &Path, metadata: &fs::Metadata, start: u64, end: u64, seq: u64) {
-    let identity = file_identity(metadata);
+pub(super) fn note_append(
+    path: &Path,
+    file: &fs::File,
+    metadata: &fs::Metadata,
+    start: u64,
+    end: u64,
+    seq: u64,
+) {
+    let identity = file_identity(file, metadata);
     if identity.is_none() {
         return;
     }
