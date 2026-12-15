@@ -2,7 +2,7 @@
 //! (the chat window and time limits), Keyboard shortcuts and About. Every control writes
 //! `settings/app` through `model::settings`, as `useUpdateAppSetting` does.
 
-use model::settings::{Event, IdleNote, project};
+use model::settings::{Event, IdleNote, Timeout, project};
 use rune::{El, col, el, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -741,14 +741,61 @@ fn position(options: &[(Option<u64>, &str)], value: Option<u64>) -> Option<usize
     options.iter().position(|(v, _)| *v == value)
 }
 
-fn limit_label(options: &[(Option<u64>, &str)], value: Option<u64>, none: &str) -> String {
-    match value {
-        None => none.to_owned(),
-        Some(v) => options
-            .iter()
-            .find(|(o, _)| *o == Some(v))
-            .map_or_else(|| format!("{v} seconds"), |(_, l)| (*l).to_owned()),
+/// `formatLimit`: the plain words for a saved limit, `none` when nothing is saved.
+fn limit_label(value: Option<u64>, none: &str) -> String {
+    value.map_or_else(|| none.to_owned(), |v| model::settings::format_idle_window(v as f64))
+}
+
+/// The saved choice a limit's select shows: the 60-second host default is the "1 minute" row
+/// (`acpSessionNewTimeoutSecs === 60 ? null : …`).
+fn saved_limit(s: &State, timeout: Timeout) -> Option<u64> {
+    let session = matches!(timeout, Timeout::SessionNewTimeout | Timeout::SessionReopenTimeout);
+    secs(s, timeout.key()).filter(|v| !(session && *v == 60))
+}
+
+/// The options of a time limit and the row id it keeps in the search index.
+fn limit_options(timeout: Timeout) -> &'static [(Option<u64>, &'static str)] {
+    match timeout {
+        Timeout::TurnIdleTimeout => &TURN_IDLE,
+        Timeout::TurnTimeout => &TURN,
+        Timeout::SessionNewTimeout | Timeout::SessionReopenTimeout => &SESSION,
     }
+}
+
+fn pinned_key(timeout: Timeout) -> &'static str {
+    match timeout {
+        Timeout::TurnIdleTimeout => "acp-turn-idle-note",
+        Timeout::TurnTimeout => "acp-turn-note",
+        Timeout::SessionNewTimeout => "acp-session-new-note",
+        Timeout::SessionReopenTimeout => "acp-session-reopen-note",
+    }
+}
+
+/// One time-limit row (`TimeoutRow`): the select for the saved choice. A pick writes
+/// `settings/app` and sends the limit to the host.
+fn limit_row(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>, timeout: Timeout, help: &str) -> El {
+    let key = timeout.key();
+    let options = limit_options(timeout);
+    let pick: Pick = match timeout {
+        Timeout::TurnIdleTimeout => |s, i| pick_limit(s, Timeout::TurnIdleTimeout, i),
+        Timeout::TurnTimeout => |s, i| pick_limit(s, Timeout::TurnTimeout, i),
+        Timeout::SessionNewTimeout => |s, i| pick_limit(s, Timeout::SessionNewTimeout, i),
+        Timeout::SessionReopenTimeout => |s, i| pick_limit(s, Timeout::SessionReopenTimeout, i),
+    };
+    let labels: Vec<&str> = options.iter().map(|(_, l)| *l).collect();
+    let control = select(s, t, phone, layer, (key, timeout.label()), &labels, position(options, saved_limit(s, timeout)), pick);
+    setting(t, key, timeout.label(), help, Some(control))
+}
+
+#[cfg(test)]
+pub(crate) fn pick_limit_for_tests(s: &mut State, timeout: Timeout, index: usize) {
+    pick_limit(s, timeout, index);
+}
+
+fn pick_limit(s: &mut State, timeout: Timeout, index: usize) {
+    let secs = limit_options(timeout)[index].0.map_or(Value::Null, |v| json!(v));
+    log::info!("[settings] {} changed", timeout.key());
+    s.settings_step(Event::SetTimeout(timeout, secs));
 }
 
 fn agents(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
@@ -813,41 +860,33 @@ fn agents(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Ve
         vec![],
         chat_rows,
     );
-    // Troupe's own clients always run on a server, where these limits are the server's: React's
-    // web client shows them read-only under "Set on the server." (#2484). Rune has no desktop
-    // host to push them to (`PushTimeout` is a no-op), so its selects did nothing.
-    let rows = vec![
-        setting(
-            t,
-            "acpTurnLimits",
-            "While an answer is running",
-            &format!(
-                "Goes quiet: {} · Still writing: {}",
-                limit_label(&TURN_IDLE, secs(s, "acpTurnIdleTimeoutSecs"), "No limit"),
-                limit_label(&TURN, secs(s, "acpTurnTimeoutSecs"), "No limit")
-            ),
-            None,
-        ),
-        setting(
-            t,
-            "acpSessionLimits",
-            "Starting a chat",
-            &format!(
-                "New chat: {} · Saved chat: {}",
-                limit_label(&SESSION, secs(s, "acpSessionNewTimeoutSecs"), "1 minute"),
-                limit_label(&SESSION, secs(s, "acpSessionReopenTimeoutSecs"), "1 minute")
-            ),
-            None,
-        ),
+    // The four limits are the host's: each pick is saved in `settings/app` and sent to the host
+    // (`POST /host/acp-time-limits`), where a `TROUPE_ACP_*` variable on the host still wins.
+    let mut rows = vec![
+        limit_row(s, t, phone, layer, Timeout::TurnIdleTimeout, "Cancel the answer after this long with no update."),
+        limit_row(s, t, phone, layer, Timeout::TurnTimeout, "Stop an answer that is still writing."),
+        limit_row(s, t, phone, layer, Timeout::SessionNewTimeout, "How long to wait for the agent to start."),
+        limit_row(s, t, phone, layer, Timeout::SessionReopenTimeout, "How long to wait. A long chat can need more time."),
     ];
-    let summary = "Set on the server.";
+    if let Some(limits) = &s.settings_ui.time_limits {
+        for (timeout, words) in limits.pinned_notes() {
+            rows.push(notice(t, pinned_key(timeout), &words));
+        }
+    }
+    let summary = format!(
+        "Quiet answer {} · longest answer {} · new chat {} · saved chat {}",
+        limit_label(secs(s, "acpTurnIdleTimeoutSecs"), "no limit"),
+        limit_label(secs(s, "acpTurnTimeoutSecs"), "no limit"),
+        limit_label(secs(s, "acpSessionNewTimeoutSecs"), "1 minute"),
+        limit_label(secs(s, "acpSessionReopenTimeoutSecs"), "1 minute"),
+    );
     let limits = disclosure(
         s,
         t,
         "agents-limits",
         "Advanced: time limits",
         "Response and startup timeouts for agent chats.",
-        summary,
+        &summary,
         rows,
     );
     vec![available, chats, limits]

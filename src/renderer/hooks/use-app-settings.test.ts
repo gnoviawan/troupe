@@ -437,6 +437,28 @@ describe('use-app-settings', () => {
       expect(useAppSettingsStore.getState().isLoaded).toBe(true)
       expect(useAppSettingsStore.getState().settings).toEqual(DEFAULT_APP_SETTINGS)
     })
+
+    it('leaves the host time limits alone when the read fails', async () => {
+      mockPersistenceRead.mockResolvedValueOnce({ success: false, code: 'WS_ERROR', error: 'down' })
+
+      renderHook(() => useAppSettingsLoader())
+
+      await waitFor(() => expect(useAppSettingsStore.getState().isLoaded).toBe(true))
+      // The defaults are a guess, not the saved choice: pushing them would clear another client's limits.
+      expect(mockSetTurnTimeout).not.toHaveBeenCalled()
+      expect(mockSetTurnIdleTimeout).not.toHaveBeenCalled()
+      expect(mockSetSessionNewTimeout).not.toHaveBeenCalled()
+      expect(mockSetSessionReopenTimeout).not.toHaveBeenCalled()
+    })
+
+    it('still pushes the time limits when no settings were saved yet', async () => {
+      mockPersistenceRead.mockResolvedValueOnce({ success: false, code: 'KEY_NOT_FOUND' })
+
+      renderHook(() => useAppSettingsLoader())
+
+      await waitFor(() => expect(mockSetSessionReopenTimeout).toHaveBeenCalled())
+      expect(mockSetTurnTimeout).toHaveBeenCalledWith(DEFAULT_APP_SETTINGS.acpTurnTimeoutSecs)
+    })
   })
 
   it('writeAppSettingsNow applies the update and writes the whole record at once', async () => {

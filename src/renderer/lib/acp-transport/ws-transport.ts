@@ -190,6 +190,8 @@ import {
 } from './pending-permissions'
 import {
   type AcpConnectionState,
+  type AcpTimeLimitName,
+  type AcpTimeLimitsStatus,
   type AcpTransport,
   AcpTransportError,
   type AgentIdleWindowStatus,
@@ -1299,24 +1301,46 @@ export class WsAcpTransport implements AcpTransport {
     return res.data as ProbeResult
   }
 
-  async setTurnTimeout(_secs: number | null): Promise<void> {
-    // Desktop-only: the standalone server has no settings surface and
-    // configures the turn timeout via TERMUL_ACP_TURN_TIMEOUT_SECS.
+  async setTurnTimeout(secs: number | null): Promise<void> {
+    await this.postTimeLimit('turn', secs)
   }
 
-  async setTurnIdleTimeout(_secs: number | null): Promise<void> {
-    // Desktop-only: the standalone server has no settings surface and
-    // configures the turn idle timeout via TERMUL_ACP_TURN_IDLE_TIMEOUT_SECS.
+  async setTurnIdleTimeout(secs: number | null): Promise<void> {
+    await this.postTimeLimit('turnIdle', secs)
   }
 
-  async setSessionNewTimeout(_secs: number | null): Promise<void> {
-    // Desktop-only: the standalone server has no settings surface and configures
-    // the session/new timeout via TERMUL_ACP_SESSION_NEW_TIMEOUT_SECS.
+  async setSessionNewTimeout(secs: number | null): Promise<void> {
+    await this.postTimeLimit('sessionNew', secs)
   }
 
-  async setSessionReopenTimeout(_secs: number | null): Promise<void> {
-    // Desktop-only: the standalone server has no settings surface and configures
-    // the session reopen timeout via TERMUL_ACP_SESSION_REOPEN_TIMEOUT_SECS.
+  async setSessionReopenTimeout(secs: number | null): Promise<void> {
+    await this.postTimeLimit('sessionReopen', secs)
+  }
+
+  /**
+   * Save one ACP time limit on the host (`POST /host/acp-time-limits`), where
+   * it applies to the next turn or chat start. A `TROUPE_ACP_*` environment
+   * variable on the host still wins; the host keeps it and reports
+   * `source: 'env'`. A view-only connection cannot change host settings, so its
+   * `FORBIDDEN` leaves the limits as they are instead of failing every page
+   * load that re-sends the saved choice.
+   */
+  private async postTimeLimit(limit: AcpTimeLimitName, secs: number | null): Promise<void> {
+    const res = await postJson<AcpTimeLimitsStatus>('/host/acp-time-limits', { limit, secs })
+    if (!res.success && res.code !== 'FORBIDDEN') {
+      throw new AcpTransportError(res.code, res.error)
+    }
+  }
+
+  async getTimeLimits(): Promise<AcpTimeLimitsStatus> {
+    const res = await getJson<AcpTimeLimitsStatus>('/host/acp-time-limits')
+    if (!res.success || res.data == null) {
+      throw new AcpTransportError(
+        res.success ? 'NETWORK_ERROR' : res.code,
+        res.success ? 'ACP time limits response had no data' : res.error
+      )
+    }
+    return res.data
   }
 
   async setAgentIdleWindow(secs: number | null): Promise<void> {

@@ -22,7 +22,7 @@ If the server was started with its own idle time, the page shows **Using** follo
 
 These limits are on the **Agents** page, under **Advanced: time limits**. Click **Advanced: time limits** to open it.
 
-<Callout type="info">You can change these limits in the desktop app only. The browser version shows the server's limits and says **Set on the server**.</Callout>
+<Callout type="info">The browser version and the desktop app both change these limits, and the server applies the choice to the next answer or chat. If the server was started with its own value for a limit, the page shows **Using** followed by that time **from server setup**, and the server's value wins.</Callout>
 
 | Setting | What it does | Choices |
 | --- | --- | --- |
@@ -48,4 +48,4 @@ If you run the Troupe server for the browser version, set the limits with enviro
 | `TROUPE_ACP_SESSION_REOPEN_TIMEOUT_SECS` | **Open a saved chat** |
 | `TROUPE_ACP_INIT_TIMEOUT_SECS` | How long Troupe waits for any agent to start. There is no setting for it. |
 
-These variables also work for the desktop app, and they win over the choices in Settings. The older `TERMUL_*` name of each variable still works. If you set both, the `TROUPE_*` name wins unless it is blank (empty or only spaces). For more about the server, see [Browser and phone](/docs/remote).
+These variables also work for the desktop app, and they win over the choices in Settings. The order is: the variable, then your choice in Settings, then the default. A server keeps your choice in the shared app settings and applies it again when a client connects, so a restarted server uses it once the first page or app has loaded. The older `TERMUL_*` name of each variable still works. If you set both, the `TROUPE_*` name wins unless it is blank (empty or only spaces). For more about the server, see [Browser and phone](/docs/remote).

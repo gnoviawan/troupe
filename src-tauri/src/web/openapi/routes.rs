@@ -80,6 +80,8 @@ use crate::web::projects_api::{
     RemoveProjectQuery, SetDefaultProjectRequest, UpdateProjectRequest, UpsertProjectRequest,
 };
 use crate::web::router::host_routes::{HealthBody, SetAgentIdleWindowRequest};
+use crate::web::router::time_limits_routes::SetAcpTimeLimitRequest;
+use crate::acp::manager::TimeLimitsStatus;
 use crate::web::router::server_config::{
     ServerConfigFieldErrors, ServerConfigResponse, SetupApplyResponse,
 };
@@ -149,6 +151,13 @@ pub static ROUTES: &[ApiRoute] = &[
         .json::<SetAgentIdleWindowRequest>()
         .ipc::<AgentIdleWindowStatus>()
         .describe("`secs: null` clears the override. `0` is refused with `INVALID_IDLE_WINDOW`."),
+    ApiRoute::get("/host/acp-time-limits", Tag::Host, "ACP time limits in force")
+        .ipc::<TimeLimitsStatus>()
+        .describe("Each limit has `secs` (`null` for no limit) and a `source`: `env` (an operator environment variable), `setting` (a client's saved choice) or `default`."),
+    ApiRoute::post("/host/acp-time-limits", Tag::Host, "Change one ACP time limit")
+        .json::<SetAcpTimeLimitRequest>()
+        .ipc::<TimeLimitsStatus>()
+        .describe("`secs: null` clears the saved choice. `0` or more than 366 days is refused with `INVALID_TIME_LIMIT`. A limit set by its `TROUPE_ACP_*` environment variable keeps that value and reports `source: env`."),
     ApiRoute::get("/host/release-notes/{version}", Tag::Host, "GitHub release notes for one app version")
         .ipc::<Option<ReleaseNotes>>()
         .describe("Best-effort: `data` is null when the release is missing or GitHub cannot be reached."),

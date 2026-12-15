@@ -219,6 +219,19 @@ export interface AgentIdleWindowStatus {
   source: 'default' | 'setting' | 'env' | 'operator'
 }
 
+/** The four ACP time limits a host lets a client set (`POST /host/acp-time-limits`). */
+export type AcpTimeLimitName = 'turn' | 'turnIdle' | 'sessionNew' | 'sessionReopen'
+
+/** One limit in force on the host. `secs` is `null` for no limit. */
+export interface AcpTimeLimitStatus {
+  secs: number | null
+  /** `env`: an operator `TROUPE_ACP_*` variable; `setting`: a client's choice. */
+  source: 'default' | 'setting' | 'env'
+}
+
+/** The ACP time limits the host uses now. */
+export type AcpTimeLimitsStatus = Record<AcpTimeLimitName, AcpTimeLimitStatus>
+
 /**
  * How the host treats a sub-agent's tool permission requests: `ask` waits
  * for the user in the chat, `allowAll` picks the request's allow-once
@@ -341,6 +354,11 @@ export interface AcpTransport {
   cancelMcpInstall(request: McpInstallCancelRequest): Promise<Record<string, never>>
   getMcpCatalogIcon(name: string): Promise<McpCatalogIconPayload>
   probeRuntime(): Promise<AcpRuntimeAvailability>
+  /**
+   * The four ACP time-limit setters apply the choice on the host. Desktop:
+   * the in-process override. Web: `POST /host/acp-time-limits`. A
+   * `TROUPE_ACP_*` environment variable on the host wins over the choice.
+   */
   setTurnTimeout(secs: number | null): Promise<void>
   setTurnIdleTimeout(secs: number | null): Promise<void>
   setSessionNewTimeout(secs: number | null): Promise<void>
@@ -356,6 +374,11 @@ export interface AcpTransport {
    * `setting`, or `default`.
    */
   getAgentIdleWindow(): Promise<AgentIdleWindowStatus>
+  /**
+   * The ACP time limits the host uses now and who set each. The desktop has
+   * no server to ask, so its transport throws `unsupported`.
+   */
+  getTimeLimits(): Promise<AcpTimeLimitsStatus>
   /**
    * The orchestrator's sub-agent settings (`subagent_settings_get`), a read
    * every carrier shares. Failures throw {@link AcpTransportError}

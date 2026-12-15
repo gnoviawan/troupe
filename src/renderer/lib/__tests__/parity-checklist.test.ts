@@ -427,6 +427,49 @@ describe('Parity Checklist Automation', () => {
     })
   })
 
+  describe('ACP time limits parity', () => {
+    const root = join(LIB_DIR, '..', '..', '..', 'src-tauri', 'src')
+
+    it('the desktop commands and the web route reach the same shared setters', () => {
+      const tauri = readFileSync(join(root, 'lib.rs'), 'utf-8')
+      const router = readFileSync(join(root, 'web', 'router', 'mod.rs'), 'utf-8')
+      const routes = readFileSync(join(root, 'web', 'router', 'time_limits_routes.rs'), 'utf-8')
+      const limits = readFileSync(join(root, 'acp', 'manager', 'time_limits.rs'), 'utf-8')
+      for (const command of [
+        'acp_set_turn_timeout',
+        'acp_set_turn_idle_timeout',
+        'acp_set_session_new_timeout',
+        'acp_set_session_reopen_timeout'
+      ]) {
+        expect(tauri).toMatch(new RegExp(command))
+      }
+      expect(router).toMatch(/\/host\/acp-time-limits/)
+      expect(routes).toMatch(/set_time_limit\(body\.limit, body\.secs\)/)
+      // The route writes the same four overrides the desktop commands write.
+      for (const setter of [
+        'set_turn_timeout_override',
+        'set_turn_idle_timeout_override',
+        'set_session_new_timeout_override',
+        'set_session_reopen_timeout_override'
+      ]) {
+        expect(limits).toMatch(new RegExp(`${setter}\\(secs\\)`))
+      }
+    })
+
+    it('the web transport sends every setter to the route, and none is a no-op', () => {
+      const web = readTsModule(join(LIB_DIR, 'acp-transport', 'ws-transport'))
+      expect(web).toMatch(/\/host\/acp-time-limits/)
+      for (const [method, limit] of [
+        ['setTurnTimeout', 'turn'],
+        ['setTurnIdleTimeout', 'turnIdle'],
+        ['setSessionNewTimeout', 'sessionNew'],
+        ['setSessionReopenTimeout', 'sessionReopen']
+      ]) {
+        expect(web).toMatch(new RegExp(`async ${method}\\(secs: number \\| null\\)[^}]*'${limit}'`))
+      }
+    })
+  })
+
   describe('MCP OAuth unsafe-link parity (CAP-11)', () => {
     const RustRoot = join(LIB_DIR, '..', '..', '..', 'src-tauri', 'src')
     const readRust = (...parts: string[]): string => readFileSync(join(RustRoot, ...parts), 'utf-8')

@@ -1,11 +1,13 @@
 //! The app settings driver: `model::settings` fed by the shared `settings/app` read, its
-//! effects carried to the host (the shared write, the idle-window routes, the shell panels),
+//! effects carried to the host (the shared write, the idle-window and time-limit routes, the
+//! shell panels),
 //! and the window's look (theme, appearance, zoom) read back from the record after each step.
 //! The Settings window itself is `settings_view`.
 
 use client::http::{HttpError, HttpRequest, Method};
 use model::settings::routes::Request;
-use model::settings::{self, Effect, Event, IdleWindow, Panel, Read};
+use model::settings::time_limits::TimeLimits;
+use model::settings::{self, Effect, Event, IdleWindow, Panel, Read, Timeout};
 use model::shell_layout::Event as Layout;
 use serde_json::{Value, json};
 
@@ -13,11 +15,14 @@ use crate::State;
 use crate::host::Fetch;
 use crate::sync::Shared;
 
-/// An idle-window request in flight; a push carries its epoch.
+/// A settings request in flight: an idle-window read or push (a push carries its epoch), or a
+/// time-limit read or push (`/host/acp-time-limits`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum IdleFetch {
     Read,
     Push(u64),
+    LimitsRead,
+    LimitPush(Timeout),
 }
 
 impl State {
@@ -54,7 +59,8 @@ impl State {
                 // the same last-writer-wins result.
                 Effect::Write { record, .. } => self.write_shared(Shared::AppSettings, Value::Object(record)),
                 Effect::PushTimeout { timeout, secs } => {
-                    log::debug!("[settings] {} {secs} is a no-op on the server", timeout.op());
+                    log::debug!("[settings] {} sent to the host", timeout.op());
+                    self.idle_request(Request::PushTimeout { timeout, secs }, IdleFetch::LimitPush(timeout));
                 }
                 Effect::ReadIdleWindow => self.idle_request(Request::ReadIdleWindow, IdleFetch::Read),
                 Effect::PushIdleWindow { secs, epoch } => {
@@ -80,16 +86,10 @@ impl State {
     }
 
     fn idle_request(&mut self, request: Request, tag: IdleFetch) {
-        let route = request.route();
-        let http = HttpRequest {
-            method: if route.post { Method::Post } else { Method::Get },
-            path: route.path.to_owned(),
-            body: route.body,
-            command_id: None,
-        };
+        let http = http_request(&request);
         match &mut self.session.host {
             Some(host) => host.request(http, Fetch::Settings(tag)),
-            None => log::debug!("[settings] no host for {}", route.path),
+            None => log::debug!("[settings] no host for {}", http.path),
         }
     }
 
@@ -102,6 +102,38 @@ impl State {
             (IdleFetch::Read, Err(e)) => self.settings_step(Event::IdleWindowRead(Err(message(&e)))),
             (IdleFetch::Push(_), Ok(_)) => {}
             (IdleFetch::Push(_), Err(e)) => self.settings_step(Event::IdleWindowPushFailed(message(&e))),
+            (IdleFetch::LimitsRead, result) => {
+                self.settings_ui.time_limits_reading = false;
+                self.time_limits_read(result);
+            }
+            // Every answer to a push carries the limits now in force.
+            (IdleFetch::LimitPush(_), Ok(reply)) => self.time_limits_read(Ok(reply)),
+            (IdleFetch::LimitPush(timeout), Err(e)) => {
+                match &e {
+                    // A view-only connection cannot change host settings, and the boot push
+                    // sends the saved choice again: not an error.
+                    HttpError::Refused { code, .. } if code == "FORBIDDEN" => {
+                        log::debug!("[settings] {} refused: this connection is view-only", timeout.op());
+                    }
+                    _ => log::warn!("[settings] {} failed: {}", timeout.op(), message(&e)),
+                }
+                // Read what the host uses instead, once for however many pushes failed.
+                if !self.settings_ui.time_limits_reading {
+                    self.settings_ui.time_limits_reading = true;
+                    self.idle_request(Request::ReadTimeLimits, IdleFetch::LimitsRead);
+                }
+            }
+        }
+    }
+
+    /// The host's answer for the limits in force; a failed read leaves the rows without notes.
+    fn time_limits_read(&mut self, result: Result<Value, HttpError>) {
+        match result.map_err(|e| message(&e)).and_then(|reply| TimeLimits::parse(&reply)) {
+            Ok(limits) => self.settings_ui.time_limits = Some(limits),
+            Err(why) => {
+                log::warn!("[settings] could not read the ACP time limits: {why}");
+                self.settings_ui.time_limits = None;
+            }
         }
     }
 
@@ -115,6 +147,17 @@ impl State {
         if let Some(k) = self.settings.get("uiZoomLevel").as_f64() {
             self.zoom = ui::Zoom::new(k as f32);
         }
+    }
+}
+
+/// The HTTP request a settings route stands for.
+fn http_request(request: &Request) -> HttpRequest {
+    let route = request.route();
+    HttpRequest {
+        method: if route.post { Method::Post } else { Method::Get },
+        path: route.path.to_owned(),
+        body: route.body,
+        command_id: None,
     }
 }
 

@@ -151,6 +151,9 @@ export function useAppSettingsLoader(): void {
     async function load(): Promise<void> {
       const result = await persistenceApi.read<AppSettings>(PersistenceKeys.appSettings)
       let settings: AppSettings
+      // A failed read leaves the host's time limits as they are: replaying the
+      // fallback defaults would clear limits another client set.
+      let replayTimeLimits = true
 
       if (result.success && result.data) {
         const normalized = normalizeStoredSettings(result.data)
@@ -163,6 +166,7 @@ export function useAppSettingsLoader(): void {
         settings = DEFAULT_APP_SETTINGS
         const failedCode = result.success || result.code === 'KEY_NOT_FOUND' ? null : result.code
         setSettings(settings, failedCode === null ? 'missing' : 'failed')
+        replayTimeLimits = failedCode === null
         if (failedCode !== null) {
           void logFrontendError({
             level: 'warn',
@@ -172,28 +176,30 @@ export function useAppSettingsLoader(): void {
         }
       }
 
-      // Push the ACP timeout overrides to the Rust core (desktop-only via the
-      // transport; the WS transport no-ops on the standalone server, which
-      // configures via the TERMUL_ACP_* env vars).
-      try {
-        await acpApi.setTurnTimeout(settings.acpTurnTimeoutSecs)
-      } catch (error) {
-        console.error('Failed to apply ACP turn timeout:', error)
-      }
-      try {
-        await acpApi.setTurnIdleTimeout(settings.acpTurnIdleTimeoutSecs)
-      } catch (error) {
-        console.error('Failed to apply ACP turn idle timeout:', error)
-      }
-      try {
-        await acpApi.setSessionNewTimeout(settings.acpSessionNewTimeoutSecs)
-      } catch (error) {
-        console.error('Failed to apply ACP session/new timeout:', error)
-      }
-      try {
-        await acpApi.setSessionReopenTimeout(settings.acpSessionReopenTimeoutSecs)
-      } catch (error) {
-        console.error('Failed to apply ACP session reopen timeout:', error)
+      // Push the saved ACP time limits to the host (desktop IPC, or
+      // `/host/acp-time-limits` over the web transport). TERMUL_ACP_* env vars
+      // still take precedence on the host.
+      if (replayTimeLimits) {
+        try {
+          await acpApi.setTurnTimeout(settings.acpTurnTimeoutSecs)
+        } catch (error) {
+          console.error('Failed to apply ACP turn timeout:', error)
+        }
+        try {
+          await acpApi.setTurnIdleTimeout(settings.acpTurnIdleTimeoutSecs)
+        } catch (error) {
+          console.error('Failed to apply ACP turn idle timeout:', error)
+        }
+        try {
+          await acpApi.setSessionNewTimeout(settings.acpSessionNewTimeoutSecs)
+        } catch (error) {
+          console.error('Failed to apply ACP session/new timeout:', error)
+        }
+        try {
+          await acpApi.setSessionReopenTimeout(settings.acpSessionReopenTimeoutSecs)
+        } catch (error) {
+          console.error('Failed to apply ACP session reopen timeout:', error)
+        }
       }
       try {
         if (isTauriContext()) {

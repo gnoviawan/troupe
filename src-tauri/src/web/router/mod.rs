@@ -63,11 +63,13 @@ mod gate;
 pub(crate) mod host_routes;
 pub(crate) mod http_bridge;
 pub(crate) mod server_config;
+pub(crate) mod time_limits_routes;
 
 pub use desktop_local::DesktopLocalParts;
 use gate::maybe_gate_api;
 pub(crate) use gate::requires_token;
 use host_routes::{agent_idle_window, health_check, set_agent_idle_window};
+use time_limits_routes::{acp_time_limits, set_acp_time_limit};
 use crate::web::release_notes_api::release_notes;
 use server_config::{server_config_get, server_config_post, server_tunnel_share, server_tunnel_status, server_tunnel_post, server_remote_writes_post, server_device_approval_post};
 
@@ -151,6 +153,10 @@ pub fn router(
         .route(
             "/host/agent-idle-window",
             get(agent_idle_window).post(set_agent_idle_window),
+        )
+        .route(
+            "/host/acp-time-limits",
+            get(acp_time_limits).post(set_acp_time_limit),
         )
         .route("/host/release-notes/{version}", get(release_notes))
         .route("/ws", get(ws_upgrade))
@@ -544,6 +550,10 @@ pub fn router_with_static(
             "/host/agent-idle-window",
             get(agent_idle_window).post(set_agent_idle_window),
         )
+        .route(
+            "/host/acp-time-limits",
+            get(acp_time_limits).post(set_acp_time_limit),
+        )
         .route("/host/release-notes/{version}", get(release_notes))
         .route("/ws", get(ws_upgrade))
         .route("/terminal/ws", get(terminal_ws_upgrade))
@@ -785,3 +795,5 @@ pub fn router_with_static(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod time_limits_routes_tests;

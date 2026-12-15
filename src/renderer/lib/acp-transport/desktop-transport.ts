@@ -29,7 +29,12 @@ import type {
 import type { AcpRuntimeAvailability } from '@/lib/agents/supported-acp-agents'
 import { ChannelSocket } from './channel-socket'
 import { isDesktopLocalEvent, onDesktopLocalEvent } from './desktop-local-events'
-import { AcpTransportError, type AgentIdleWindowStatus, type SessionCursor } from './types'
+import {
+  type AcpTimeLimitsStatus,
+  AcpTransportError,
+  type AgentIdleWindowStatus,
+  type SessionCursor
+} from './types'
 import { WsAcpTransport } from './ws-transport'
 
 /** Placeholder URL: the Channel carrier has no endpoint, but logs/diagnostics name one. */
@@ -124,5 +129,12 @@ export class DesktopAcpTransport extends WsAcpTransport {
 
   override getAgentIdleWindow(): Promise<AgentIdleWindowStatus> {
     return invoke<AgentIdleWindowStatus>('acp_get_agent_idle_window')
+  }
+
+  /** The desktop shell has no host route to ask; its limits are the saved choices. */
+  override getTimeLimits(): Promise<AcpTimeLimitsStatus> {
+    return Promise.reject(
+      new AcpTransportError('unsupported', 'ACP time limits are read from a server host')
+    )
   }
 }

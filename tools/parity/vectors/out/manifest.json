@@ -177,7 +177,7 @@
     "app-settings": {
       "sources": {
         "src/renderer/stores/app-settings-store.ts": "b17bda9779bd0c4b63b24d68c48bc20ba3f50eee",
-        "src/renderer/hooks/use-app-settings.ts": "b2eb71771b3f47852dc0b7c4ff4e54fe74471318",
+        "src/renderer/hooks/use-app-settings.ts": "42465dc2291da4f8b7091973bda63cc46402c7d2",
         "src/renderer/types/settings.ts": "14f1da6819bae1619f530a723f4ea95704017ede",
         "src/renderer/lib/terminal-profiles.ts": "1cec5dfe62d3e4be0c3c7174ff19b98559567799",
         "src/renderer/lib/themes/theme-appearance.ts": "e5cc2d761062a7a057a2e0847aef9797c9ea83cf"
@@ -197,11 +197,12 @@
     },
     "settings-routes": {
       "sources": {
-        "src/renderer/lib/acp-transport/ws-transport.ts": "a0756b39330bf25247ebc5e94441d1ee695bf263",
+        "src/renderer/lib/acp-transport/ws-transport.ts": "10d3e962f4f2fef3da28bd3d337b28064233be61",
         "src/renderer/lib/ipc/http.ts": "bc265729f1f0b2b8be85bc6fd512c1711cda8fbb"
       },
       "vectors": [
-        "idle_window"
+        "idle_window",
+        "acp_time_limits"
       ]
     },
     "palette": {

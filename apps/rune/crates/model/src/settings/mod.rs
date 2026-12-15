@@ -5,8 +5,9 @@
 //!
 //! The record stays a JSON object, as the React store spreads it: keys this client does not
 //! know survive a round trip. Every Rune client reaches the host over `/ws` and HTTP, so the
-//! web transport's rules hold for all of them: the four ACP timeout pushes are no-ops on the
-//! server (the app logs and drops them) and the idle window is read from the host after boot.
+//! web transport's rules hold for all of them: the four ACP timeout pushes are
+//! `POST /host/acp-time-limits` (see [`time_limits`]) and the idle window is read from the host
+//! after boot.
 
 mod normalize;
 pub mod account_chip;
@@ -29,6 +30,7 @@ pub mod routes;
 pub mod search;
 pub mod search_index;
 pub mod subagents;
+pub mod time_limits;
 pub mod troupe_mcp;
 
 use serde::{Deserialize, Serialize};
@@ -174,7 +176,7 @@ pub enum Effect {
         record: Map<String, Value>,
         immediate: bool,
     },
-    /// Push an ACP timeout (a no-op on the server).
+    /// Push an ACP timeout (`POST /host/acp-time-limits`).
     PushTimeout { timeout: Timeout, secs: Value },
     /// `GET /host/agent-idle-window`; answer with [`Event::IdleWindowRead`].
     ReadIdleWindow,
@@ -318,6 +320,7 @@ pub fn step(state: &mut State, event: Event) -> Vec<Effect> {
                     HostRead::Missing
                 };
             }
+            let replay = failed.is_none();
             if let Some(code) = failed {
                 effects.push(log(
                     Level::Warn,
@@ -325,7 +328,9 @@ pub fn step(state: &mut State, event: Event) -> Vec<Effect> {
                     format!("App settings read failed ({code}); using defaults"),
                 ));
             }
-            for timeout in Timeout::ALL {
+            // A failed read keeps the host's time limits: the defaults would clear another
+            // client's (`useAppSettingsLoader`'s `replayTimeLimits`).
+            for timeout in Timeout::ALL.into_iter().filter(|_| replay) {
                 effects.push(Effect::PushTimeout {
                     timeout,
                     secs: state.get(timeout.key()).clone(),

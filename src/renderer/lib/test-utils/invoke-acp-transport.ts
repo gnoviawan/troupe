@@ -242,6 +242,10 @@ export function createInvokeAcpTransport(): AcpTransport {
       invoke<{ secs: number; source: 'default' | 'setting' | 'env' | 'operator' }>(
         'acp_get_agent_idle_window'
       ),
+    getTimeLimits: () =>
+      Promise.reject(
+        new AcpTransportError('unsupported', 'ACP time limits are read from a server host')
+      ),
     getSubagentSettings: () => invoke<SubagentSettingsView>('acp_get_subagent_settings'),
     setSubagentSettings: (input) =>
       invoke<SubagentSettingsView>('acp_set_subagent_settings', { input }),

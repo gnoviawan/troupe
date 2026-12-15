@@ -30,6 +30,7 @@ import {
 } from '@shared/types/web-protocol.types'
 import { invoke } from '@tauri-apps/api/core'
 import {
+  type AcpTimeLimitsStatus,
   type AgentIdleWindowStatus,
   type CommandCallOptions,
   getAcpTransport,
@@ -53,6 +54,7 @@ import { randomUUID } from '@/lib/uuid'
 import { webServerMcpOAuth } from '@/lib/web-server-api'
 
 export type {
+  AcpTimeLimitsStatus,
   AgentIdleWindowStatus,
   SubagentApprovals,
   SubagentProfile,
@@ -1691,29 +1693,30 @@ export async function acpDeliverAuthRedirect(agentId: AgentId, url: string): Pro
 }
 
 // Push the ACP turn (hard-cap) timeout override to the backend, in seconds,
-// or `null` to clear (fall back to the env var / default). Desktop-only: the
-// WS transport no-ops on the standalone server.
+// or `null` to clear (fall back to the default). Desktop: the in-process
+// override. Web: `POST /host/acp-time-limits`. A `TROUPE_ACP_*` env var on the
+// host wins over the choice.
 export async function acpSetTurnTimeout(secs: number | null): Promise<void> {
   await getAcpTransport().setTurnTimeout(secs)
 }
 
 // Push the ACP turn idle-timeout override to the backend, in seconds, or
-// `null` to clear (fall back to the env var / default). Desktop-only: the WS
-// transport no-ops on the standalone server.
+// `null` to clear (fall back to the default). Same carriers and env-var
+// precedence as `acpSetTurnTimeout`.
 export async function acpSetTurnIdleTimeout(secs: number | null): Promise<void> {
   await getAcpTransport().setTurnIdleTimeout(secs)
 }
 
 // Push the ACP session/new timeout override to the backend, in seconds, or
-// `null` to clear (fall back to the env var / default). Desktop-only: the WS
-// transport no-ops on the standalone server.
+// `null` to clear (fall back to the default). Same carriers and env-var
+// precedence as `acpSetTurnTimeout`.
 export async function acpSetSessionNewTimeout(secs: number | null): Promise<void> {
   await getAcpTransport().setSessionNewTimeout(secs)
 }
 
 // Push the ACP session reopen (load/resume) timeout override to the backend,
-// in seconds, or `null` to clear (fall back to the env var / default).
-// Desktop-only: the WS transport no-ops on the standalone server.
+// in seconds, or `null` to clear (fall back to the default). Same carriers and
+// env-var precedence as `acpSetTurnTimeout`.
 export async function acpSetSessionReopenTimeout(secs: number | null): Promise<void> {
   await getAcpTransport().setSessionReopenTimeout(secs)
 }
@@ -1723,6 +1726,11 @@ export async function acpSetSessionReopenTimeout(secs: number | null): Promise<v
 // window at startup.
 export async function acpSetAgentIdleWindow(secs: number | null): Promise<void> {
   await getAcpTransport().setAgentIdleWindow(secs)
+}
+
+// The ACP time limits the host uses now and who set each (web hosts only).
+export async function acpGetTimeLimits(): Promise<AcpTimeLimitsStatus> {
+  return getAcpTransport().getTimeLimits()
 }
 
 // The window the host is using now.
@@ -1790,6 +1798,7 @@ export const acpApi = {
   setSessionReopenTimeout: acpSetSessionReopenTimeout,
   setAgentIdleWindow: acpSetAgentIdleWindow,
   getAgentIdleWindow: acpGetAgentIdleWindow,
+  getTimeLimits: acpGetTimeLimits,
   getSubagentSettings: acpGetSubagentSettings,
   setSubagentSettings: acpSetSubagentSettings,
   installRegistryBinary: acpInstallRegistryBinary,

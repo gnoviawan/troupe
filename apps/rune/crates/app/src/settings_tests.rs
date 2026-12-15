@@ -502,25 +502,124 @@ fn the_agents_page_keeps_the_suggest_switch_in_the_chats_card() {
     );
 }
 
-/// #2484: the time limits are the server's, so the page shows them read-only, as React's web
-/// client does, and offers no select whose pick would go nowhere.
+fn shown(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements()
+        .iter()
+        .any(|e| e.text.as_deref() == Some(words) || e.label.as_deref() == Some(words) || e.text.as_deref().is_some_and(|t| t.contains(words)))
+}
+
+/// The time limits are editable, as in React: the closed disclosure sums up the saved choices
+/// and the open one has a select for each of the four.
 #[test]
-fn the_time_limits_are_read_only_and_set_on_the_server() {
+fn the_time_limits_are_editable_rows() {
     let mut rt = runtime_at((900.0, 800.0));
     open(&mut rt);
     tap(&mut rt, "page-ai-agents");
-    let shows = |rt: &Runtime<State>, words: &str| {
-        rt.elements().iter().any(|e| e.text.as_deref() == Some(words) || e.label.as_deref() == Some(words))
-    };
-    assert!(shows(&rt, "Set on the server."), "the closed disclosure says where the limits live");
+    assert!(
+        shown(&rt, "Quiet answer no limit · longest answer no limit · new chat 1 minute · saved chat 1 minute"),
+        "the closed disclosure sums up the limits"
+    );
+    assert!(!shown(&rt, "Set on the server."));
     tap(&mut rt, "agents-limits-head");
-    assert!(shows(&rt, "While an answer is running"));
-    assert!(shows(&rt, "Goes quiet: No limit · Still writing: No limit"));
-    assert!(shows(&rt, "Starting a chat"));
-    assert!(shows(&rt, "New chat: 1 minute · Saved chat: 1 minute"));
-    for gone in ["If an answer goes quiet", "Longest one answer", "Start a new chat", "Open a saved chat"] {
-        assert!(!shows(&rt, gone), "no editable row for {gone}");
+    for row in ["If an answer goes quiet", "Longest one answer", "Start a new chat", "Open a saved chat"] {
+        assert!(shown(&rt, row), "a row for {row}");
     }
+    for key in ["acpTurnIdleTimeoutSecs", "acpTurnTimeoutSecs", "acpSessionNewTimeoutSecs", "acpSessionReopenTimeoutSecs"] {
+        assert!(rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.contains(&format!("select-{key}")))), "a select for {key}");
+    }
+}
+
+/// A pick saves the choice in `settings/app` and asks the host to apply it; a quiet-answer
+/// pick of 10 minutes is what `handleAcpTurnIdleTimeoutChange` stores.
+#[test]
+fn a_time_limit_pick_is_saved_and_pushed() {
+    let mut rt = desktop();
+    rt.update_if(|s, _| {
+        crate::settings_pages::pick_limit_for_tests(s, model::settings::Timeout::TurnIdleTimeout, 2);
+        crate::settings_pages::pick_limit_for_tests(s, model::settings::Timeout::SessionNewTimeout, 2);
+        true
+    });
+    assert_eq!(rt.state.settings.get("acpTurnIdleTimeoutSecs"), &json!(600));
+    assert_eq!(rt.state.settings.get("acpSessionNewTimeoutSecs"), &json!(120));
+    // Writes go one at a time: the first pick's record is the one in flight.
+    let first = written(&rt).first().cloned().expect("a write");
+    assert_eq!(first["acpTurnIdleTimeoutSecs"], json!(600));
+}
+
+fn limits_reply(idle: Value) -> Value {
+    json!({
+        "turn": { "secs": null, "source": "default" },
+        "turnIdle": idle,
+        "sessionNew": { "secs": 60, "source": "default" },
+        "sessionReopen": { "secs": 60, "source": "default" },
+    })
+}
+
+/// The host's answer to a push names the limit its setup pins; the page says so, and says
+/// nothing for limits the host leaves to the saved choice.
+#[test]
+fn a_limit_the_host_setup_pins_gets_a_note() {
+    use crate::settings::IdleFetch;
+    use model::settings::Timeout;
+    let mut rt = runtime_at((900.0, 800.0));
+    open(&mut rt);
+    tap(&mut rt, "page-ai-agents");
+    tap(&mut rt, "agents-limits-head");
+    assert!(!shown(&rt, "from server setup"));
+    rt.update_if(|s, _| {
+        s.idle_replied(
+            IdleFetch::LimitPush(Timeout::TurnIdleTimeout),
+            Ok(limits_reply(json!({ "secs": 90, "source": "env" }))),
+        );
+        true
+    });
+    rt.frame(0.016);
+    assert!(
+        shown(&rt, "If an answer goes quiet: using 90 seconds from server setup. This menu applies after a restart without that setup."),
+        "{:?}",
+        rt.elements().iter().filter_map(|e| e.text.clone()).collect::<Vec<_>>()
+    );
+    rt.update_if(|s, _| {
+        s.idle_replied(
+            IdleFetch::LimitPush(Timeout::TurnIdleTimeout),
+            Ok(limits_reply(json!({ "secs": 600, "source": "setting" }))),
+        );
+        true
+    });
+    rt.frame(0.016);
+    assert!(!shown(&rt, "from server setup"), "the note goes when the host uses the saved choice");
+}
+
+/// A view-only connection's push is refused: not an error, and the host is asked once what it
+/// uses, however many of the four pushes were refused.
+#[test]
+fn a_refused_push_reads_the_limits_once() {
+    use crate::settings::IdleFetch;
+    use client::http::HttpError;
+    use model::settings::Timeout;
+    let mut rt = desktop();
+    let refused = || HttpError::Refused { status: 403, code: "FORBIDDEN".into(), message: "view-only".into() };
+    rt.update_if(|s, _| {
+        for timeout in Timeout::ALL {
+            s.idle_replied(IdleFetch::LimitPush(timeout), Err(refused()));
+        }
+        true
+    });
+    assert!(rt.state.settings_ui.time_limits_reading, "one read is out");
+    rt.update_if(|s, _| {
+        s.idle_replied(
+            IdleFetch::LimitsRead,
+            Ok(limits_reply(json!({ "secs": null, "source": "default" }))),
+        );
+        true
+    });
+    assert!(!rt.state.settings_ui.time_limits_reading);
+    assert!(rt.state.settings_ui.time_limits.is_some());
+    rt.update_if(|s, _| {
+        s.idle_replied(IdleFetch::LimitsRead, Err(HttpError::Network("offline".into())));
+        true
+    });
+    assert!(rt.state.settings_ui.time_limits.is_none(), "a failed read leaves no notes");
 }
 
 /// #2525 item 12: React disables Reset at 100% (`disabled={value === resetValue}`), keeps the

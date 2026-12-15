@@ -33,6 +33,7 @@ vi.mock('@/lib/api', () => ({
     setSessionReopenTimeout: vi.fn().mockResolvedValue({ success: true }),
     setAgentIdleWindow: vi.fn().mockResolvedValue(undefined),
     getAgentIdleWindow: vi.fn().mockResolvedValue({ secs: 1800, source: 'default' }),
+    getTimeLimits: vi.fn().mockRejectedValue(new Error('no limits')),
     getSubagentSettings: vi
       .fn()
       .mockResolvedValue({ enabled: true, maxRunning: 4, maxDepth: 2, profiles: [] }),
@@ -447,22 +448,44 @@ describe('AppPreferences web honesty gates (Story 8)', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('keeps Close idle chats after editable on web and leaves the other timeouts read-only', async () => {
+  it('keeps Close idle chats after editable on web', async () => {
     renderWeb()
     goTo('Agents')
-    expect(await screen.findByText('Set on the server.')).toBeInTheDocument()
-    const keep = screen.getByLabelText('Close idle chats after')
+    const keep = await screen.findByLabelText('Close idle chats after')
     expect(keep).toBeEnabled()
-    expect(screen.queryByLabelText('If an answer goes quiet')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Longest one answer')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Start a new chat')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Open a saved chat')).not.toBeInTheDocument()
 
     fireEvent.change(keep, { target: { value: '7200' } })
     await waitFor(() => {
       expect(useAppSettingsStore.getState().settings.agentIdleWindowSecs).toBe(7200)
       expect(acpApi.setAgentIdleWindow).toHaveBeenCalledWith(7200)
     })
+  })
+
+  it('edits the time limits on web, sends them to the server and names a limit its setup pins', async () => {
+    vi.mocked(acpApi.getTimeLimits).mockResolvedValue({
+      turn: { secs: null, source: 'default' },
+      turnIdle: { secs: 90, source: 'env' },
+      sessionNew: { secs: 60, source: 'default' },
+      sessionReopen: { secs: 60, source: 'default' }
+    })
+    renderWeb()
+    goTo('Agents')
+    expect(screen.queryByText('Set on the server.')).not.toBeInTheDocument()
+    const longest = await screen.findByLabelText('Longest one answer')
+    expect(longest).toBeEnabled()
+    expect(screen.getByLabelText('If an answer goes quiet')).toBeEnabled()
+    expect(screen.getByLabelText('Start a new chat')).toBeEnabled()
+    expect(screen.getByLabelText('Open a saved chat')).toBeEnabled()
+
+    fireEvent.change(longest, { target: { value: '7200' } })
+    await waitFor(() => {
+      expect(useAppSettingsStore.getState().settings.acpTurnTimeoutSecs).toBe(7200)
+      expect(acpApi.setTurnTimeout).toHaveBeenCalledWith(7200)
+    })
+    // The page reads the host back after a push, and says which limit the server pins.
+    expect(
+      await screen.findByText(/If an answer goes quiet: using 90 seconds from server setup/)
+    ).toBeInTheDocument()
   })
 
   it('hides the New Browser Tab shortcut row on web but keeps other shortcuts', async () => {

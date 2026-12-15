@@ -43,6 +43,11 @@ pub struct SettingsUi {
     pub shortcut_filter: TextEdit,
     /// Disclosures the user opened ("terminal-advanced", "agents-limits").
     pub open: Vec<&'static str>,
+    /// The ACP time limits the host uses, once it answered a push or a read; `None` while
+    /// unknown or when the read failed.
+    pub time_limits: Option<model::settings::time_limits::TimeLimits>,
+    /// A `/host/acp-time-limits` read is out.
+    pub time_limits_reading: bool,
     pub profile: crate::settings_profiles::ProfileEditor,
     pub skills: crate::settings_profiles::SkillsUi,
     /// The shells `/shells` detected; empty while the read is out.

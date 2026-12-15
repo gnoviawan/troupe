@@ -1259,7 +1259,7 @@ describe('WsAcpTransport', () => {
     transport.dispose()
   })
 
-  it('timeout setters are desktop-only no-ops on the WS transport', async () => {
+  it('timeout setters POST /host/acp-time-limits on the WS transport', async () => {
     const transport = new WsAcpTransport({
       url: 'ws://test/ws',
       WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
@@ -1268,16 +1268,98 @@ describe('WsAcpTransport', () => {
     const sock = (transport as unknown as { socket: FakeWebSocket }).socket
     const sentBefore = sock.sent.length
 
-    // The standalone server has no settings surface and configures these via
-    // the TERMUL_ACP_* env vars — the setters must resolve without sending
-    // anything over the wire (and without throwing).
+    const status = (secs: number | null, source: string) => ({ secs, source })
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              turn: status(7200, 'setting'),
+              turnIdle: status(1800, 'setting'),
+              sessionNew: status(120, 'setting'),
+              sessionReopen: status(300, 'setting')
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+    )
     await transport.setTurnTimeout(7200)
     await transport.setTurnIdleTimeout(1800)
     await transport.setSessionNewTimeout(120)
-    await transport.setSessionReopenTimeout(300)
+    await transport.setSessionReopenTimeout(null)
 
+    const posts = fetchMock.mock.calls.map(([url, init]) => [
+      String(url).replace(/^.*(?=\/host\/)/, ''),
+      (init as RequestInit).method,
+      (init as RequestInit).body
+    ])
+    expect(posts).toEqual([
+      ['/host/acp-time-limits', 'POST', JSON.stringify({ limit: 'turn', secs: 7200 })],
+      ['/host/acp-time-limits', 'POST', JSON.stringify({ limit: 'turnIdle', secs: 1800 })],
+      ['/host/acp-time-limits', 'POST', JSON.stringify({ limit: 'sessionNew', secs: 120 })],
+      ['/host/acp-time-limits', 'POST', JSON.stringify({ limit: 'sessionReopen', secs: null })]
+    ])
+    // The limits ride HTTP, not the `/ws` socket.
     expect(sock.sent.length).toBe(sentBefore)
+    fetchMock.mockRestore()
+    transport.dispose()
+  })
 
+  it('a refused time limit throws, except for a view-only connection', async () => {
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    const reply = (code: string, status: number) =>
+      new Response(JSON.stringify({ success: false, error: 'no', code }), {
+        status,
+        headers: { 'content-type': 'application/json' }
+      })
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(reply('INVALID_TIME_LIMIT', 400))
+      .mockResolvedValueOnce(reply('FORBIDDEN', 403))
+    await expect(transport.setTurnTimeout(0)).rejects.toMatchObject({
+      code: 'INVALID_TIME_LIMIT'
+    })
+    // A view-only page re-sends its saved choice on every load: not an error.
+    await expect(transport.setTurnTimeout(3600)).resolves.toBeUndefined()
+    fetchMock.mockRestore()
+    transport.dispose()
+  })
+
+  it('getTimeLimits reads the effective limits and their source', async () => {
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    const data = {
+      turn: { secs: null, source: 'default' },
+      turnIdle: { secs: 90, source: 'env' },
+      sessionNew: { secs: 60, source: 'default' },
+      sessionReopen: { secs: 60, source: 'default' }
+    }
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ success: true, data }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    )
+    await expect(transport.getTimeLimits()).resolves.toEqual(data)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/host/acp-time-limits')
+    fetchMock.mockRestore()
+    transport.dispose()
+  })
+
+  it('setAgentIdleWindow POSTs the idle window', async () => {
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ success: true, data: { secs: 7200, source: 'setting' } }), {
         status: 200,
