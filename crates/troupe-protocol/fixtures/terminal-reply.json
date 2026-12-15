@@ -122,6 +122,11 @@
       "claim": "228186f340a8bbc6f0c6a3e73d07fb90e636f2c084664cb38b1736342c7258a1"
     }
   },
+  "set_visibility": {
+    "id": "req-23",
+    "success": true,
+    "data": null
+  },
   "spawn": {
     "id": "req-2",
     "success": true,

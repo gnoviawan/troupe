@@ -177,6 +177,8 @@ pub struct ConnectionRuntime {
     /// cleared when the host stops (the router holds this runtime, so a kept
     /// handle would keep both alive).
     http_bridge: Arc<parking_lot::RwLock<Option<axum::Router>>>,
+    /// The `/terminal/ws` connections' votes on whether the host is hidden.
+    pub terminal_visibility: crate::web::terminal_ws::HostVisibility,
 }
 
 impl ConnectionRuntime {
@@ -198,6 +200,7 @@ impl ConnectionRuntime {
             cloudflared_tunnel_active: Arc::new(AtomicBool::new(false)),
             remote_host_id: Arc::new(OnceLock::new()),
             http_bridge: Arc::new(parking_lot::RwLock::new(None)),
+            terminal_visibility: crate::web::terminal_ws::HostVisibility::default(),
         }
     }
 

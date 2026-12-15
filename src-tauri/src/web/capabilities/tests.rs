@@ -430,6 +430,7 @@ fn terminal_view_allow_list_excludes_every_mutation() {
         "get_git_branch",
         "get_git_status",
         "get_exit_code",
+        "set_visibility",
     ] {
         assert!(terminal_request_is_view(view), "{view}");
     }
@@ -465,6 +466,27 @@ fn only_a_host_local_connection_may_watch_ssh() {
     let projects = json!({ "watch": "projects", "scope": "" });
     assert!(ws_request_permitted("watch", &projects, VIEW_ONLY, Some(&id)));
     assert!(ws_request_permitted("unwatch", &ssh, VIEW_ONLY, Some(&id)));
+}
+
+#[test]
+fn only_a_host_local_connection_may_start_the_claude_browser_sign_in() {
+    let id = identity("dev1");
+    let host_local = Capabilities {
+        host_local: true,
+        ..WRITER
+    };
+    let login = json!({ "accountId": "ab12" });
+    // A writer that is not host-local (LAN, a tunnel, a proxied loopback page, or a
+    // relay device) cannot open the sign-in page on the host's screen.
+    assert!(!ws_request_permitted("claude_account_login", &login, VIEW_ONLY, Some(&id)));
+    assert!(!ws_request_permitted("claude_account_login", &login, WRITER, Some(&id)));
+    assert!(ws_request_permitted("claude_account_login", &login, host_local, Some(&id)));
+    assert_eq!(
+        ws_request_requirement("claude_account_login", &login),
+        Requirement::HostLocal
+    );
+    // The link sign-in stays open to any writer.
+    assert!(ws_request_permitted("start_claude_link_login", &login, WRITER, Some(&id)));
 }
 
 #[test]

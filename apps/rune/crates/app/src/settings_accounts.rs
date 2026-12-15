@@ -154,6 +154,8 @@ pub enum AccountsCall {
     LoginStart(Target, String),
     LinkStart(String),
     LinkFinish(String),
+    /// `claude_account_login` for an Account id: the browser sign-in on a local host.
+    BrowserLogin(String),
     Cancel(String),
     /// `set_project_*_account` from the project window's Save, for the project and the pick's
     /// revision (`ProjectAccountsUi::revision`).

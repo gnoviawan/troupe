@@ -139,6 +139,11 @@
       "message": "Usage checks run only on the Antigravity agent"
     }
   },
+  "claude_account_login": {
+    "id": "req-110",
+    "ok": true,
+    "payload": {}
+  },
   "close_session": {
     "id": "req-106",
     "ok": false,

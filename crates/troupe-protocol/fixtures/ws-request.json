@@ -153,6 +153,13 @@
     },
     "command_id": "fixture-antigravity-check"
   },
+  "claude_account_login": {
+    "id": "req-110",
+    "type": "claude_account_login",
+    "payload": {
+      "accountId": "missing-account"
+    }
+  },
   "close_session": {
     "id": "req-106",
     "type": "close_session",

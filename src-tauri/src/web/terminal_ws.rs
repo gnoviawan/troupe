@@ -64,6 +64,8 @@ struct Request {
 
 mod command_editor;
 mod commands;
+mod visibility;
+pub use visibility::HostVisibility;
 
 /// The peer address (`ConnectInfo`) feeds the connection's capabilities,
 /// resolved at `authenticate`; the router MUST be served with
@@ -348,6 +350,7 @@ where
         capabilities: Capabilities::none(Carrier::TerminalWs),
         capability_policy,
         presence: None,
+        visibility: None,
         // #851: opaque per-connection id for the size-owner marker.
         client_id,
     };
@@ -593,6 +596,9 @@ struct ConnectionContext {
     capability_policy: CapabilityPolicy,
     /// Device presence registration, held for the connection's lifetime.
     presence: Option<PresenceGuard>,
+    /// This connection's vote on whether the host is hidden (`set_visibility`),
+    /// held from `authenticate` until the connection ends.
+    visibility: Option<visibility::VisibilityVote>,
     /// #851: opaque per-connection id (see `NEXT_CONNECTION_ID`) used for
     /// the single-size-owner marker on write/resize.
     client_id: String,
@@ -896,6 +902,12 @@ async fn handle(
                         .presence()
                         .register(&identity, Carrier::TerminalWs),
                 );
+                ctx.visibility = Some(
+                    state
+                        .connections
+                        .terminal_visibility
+                        .register(visibility::host_applier(state)),
+                );
             }
             let identity = ctx.identity.insert(identity);
             info!(
@@ -1133,6 +1145,21 @@ async fn handle(
             "detach" => {
                 let terminal_id = string_field(&request.payload, "terminalId")?;
                 ctx.detach(terminal_id, state);
+                Ok(Value::Null)
+            }
+            // The client's window or pane was hidden or shown. The host pauses
+            // polling only while every connection is hidden (`visibility`).
+            "set_visibility" => {
+                let Some(visible) = request.payload.get("isVisible").and_then(Value::as_bool)
+                else {
+                    return Err((
+                        "VALIDATION_ERROR",
+                        "set_visibility requires a boolean isVisible".to_string(),
+                    ));
+                };
+                if let Some(vote) = &ctx.visibility {
+                    vote.set_visible(visible);
+                }
                 Ok(Value::Null)
             }
             "get_cwd" => {

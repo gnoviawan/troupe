@@ -234,6 +234,8 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "start_claude_link_login" => handle_start_claude_link_login(id, &req.payload, acp).await,
         "finish_claude_link_login" => handle_finish_claude_link_login(id, &req.payload, acp).await,
         "cancel_claude_login" => handle_cancel_claude_login(id, &req.payload, acp).await,
+        // `host_local` connections only (`ws_requirement`).
+        "claude_account_login" => handle_claude_account_login(id, &req.payload, acp).await,
         // Codex Accounts. New names; the Claude handlers above are unchanged.
         "list_codex_accounts" => handle_list_codex_accounts(id, acp).await,
         "list_codex_usage" => handle_list_codex_usage(id, &req.payload, acp).await,

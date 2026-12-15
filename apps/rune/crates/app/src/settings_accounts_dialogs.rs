@@ -34,6 +34,9 @@ const NAME_SUGGESTIONS: [&str; 3] = ["Work", "Personal", "Team"];
 #[derive(Clone, Debug, PartialEq)]
 pub enum Link {
     Starting,
+    /// The sign-in page opened in the browser on the computer the host runs on
+    /// (`claude_account_login`, local desktop only); the host answers when it is done.
+    Browser,
     Awaiting { url: String, error: Option<String> },
     Submitting { url: String },
 }
@@ -432,8 +435,26 @@ impl State {
             flow.step = Step::AgentSigning(AgentSignIn::new(t));
             return;
         }
-        flow.step = Step::Signing(Link::Starting);
         flow.code = TextEdit::new("");
+        // The desktop on its own host signs in through that host's browser: no link and no
+        // code to paste. Any other connection (a remote host, the web) keeps the link flow.
+        if self.host_is_local() {
+            let Some(flow) = &mut self.accounts_ui.add else {
+                return;
+            };
+            flow.step = Step::Signing(Link::Browser);
+            log::info!("[claudeAccounts.login] browser sign-in on the local host");
+            self.call(
+                WsRequestType::ClaudeAccountLogin,
+                json!({ "accountId": t.id }),
+                Pending::Accounts(AccountsCall::BrowserLogin(t.id.clone())),
+            );
+            return;
+        }
+        let Some(flow) = &mut self.accounts_ui.add else {
+            return;
+        };
+        flow.step = Step::Signing(Link::Starting);
         self.call(
             WsRequestType::StartClaudeLinkLogin,
             json!({ "accountId": t.id }),
@@ -532,6 +553,25 @@ impl State {
                     Err(e) => {
                         log::warn!(
                             "[claudeAccounts.startLinkLogin] Claude account startLinkLogin failed: {}",
+                            e.code
+                        );
+                        flow.step = Step::Failed(e.message);
+                    }
+                }
+            }
+            (AccountsCall::BrowserLogin(id), result)
+                if ours(&id) && flow.step == Step::Signing(Link::Browser) =>
+            {
+                match result {
+                    Ok(_) => {
+                        flow.step = Step::Done;
+                        let p = flow.provider;
+                        self.accounts_reload(p);
+                        self.accounts_usage(p, true);
+                    }
+                    Err(e) => {
+                        log::warn!(
+                            "[claudeAccounts.login] Claude account login failed: {}",
                             e.code
                         );
                         flow.step = Step::Failed(e.message);
@@ -746,6 +786,16 @@ fn error_line(t: &Tokens, key: &str, words: &str) -> El {
 
 fn link_body(t: &'static Tokens, flow: &AddFlow, link: &Link, name: &str) -> Vec<El> {
     let c = &t.colors;
+    if matches!(link, Link::Browser) {
+        return vec![
+            header(
+                t,
+                &format!("Sign in to {name}"),
+                "The sign-in page opened in your browser. Sign in there, then come back.",
+            ),
+            toned_notice(t, "browser-waiting", Tone::Info, "Waiting for you to sign in…"),
+        ];
+    }
     let mut out = vec![header(
         t,
         &format!("Sign in to {name}"),
@@ -763,6 +813,7 @@ fn link_body(t: &'static Tokens, flow: &AddFlow, link: &Link, name: &str) -> Vec
         }
         Link::Awaiting { url, error } => (url.clone(), error.clone()),
         Link::Submitting { url } => (url.clone(), None),
+        Link::Browser => return out,
     };
     let (open, copy) = (url.clone(), url.clone());
     let actions = row()

@@ -34,6 +34,10 @@ wire_enum! {
         GetGitStatus = "get_git_status",
         GetExitCode = "get_exit_code",
         ListPreserved = "list_preserved",
+        // `{ isVisible }` → `null`. This connection's vote on whether the host is
+        // hidden; the host pauses PTY, cwd and git polling and defers PTY kills
+        // only while every open connection has voted hidden.
+        SetVisibility = "set_visibility",
     }
 }
 

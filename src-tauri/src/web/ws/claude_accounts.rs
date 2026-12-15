@@ -509,6 +509,40 @@ pub(super) async fn handle_cancel_claude_login(
     WsReply::ok(id, Some(json!({ "cancelled": cancelled })))
 }
 
+/// `claude_account_login { accountId }` → `{}` once the Claude CLI stored the
+/// login. The host opens the sign-in page in its own browser and waits, so the
+/// reply can take minutes; `cancel_claude_login` ends it. Only a `host_local`
+/// connection reaches this handler (`ws_requirement`): the page opens on the
+/// host's screen, which a remote client cannot use. The sign-in output is
+/// never logged.
+pub(super) async fn handle_claude_account_login(
+    id: String,
+    payload: &Value,
+    acp: &Arc<AcpManager>,
+) -> WsReply {
+    let parsed: AccountIdPayload = match serde_json::from_value(payload.clone()) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return WsReply::err(
+                id,
+                WsErrorCode::Unsupported,
+                format!("malformed claude_account_login payload (want accountId): {error}"),
+            )
+        }
+    };
+    info!(account = %parsed.account_id, "Claude browser sign-in started over ws");
+    match acp.claude_agent().login_account(&parsed.account_id).await {
+        Ok(()) => {
+            info!(account = %parsed.account_id, "Claude browser sign-in finished over ws");
+            WsReply::ok(id, Some(json!({})))
+        }
+        Err(error) => {
+            warn!(account = %parsed.account_id, "Claude browser sign-in did not finish over ws");
+            WsReply::err(id, WsErrorCode::Unsupported, error)
+        }
+    }
+}
+
 /// A refused Account choice: `claude_account_signed_out` when the Account is
 /// not signed in (the stored choice is unchanged), else `not_found`.
 fn choice_refused(id: String, error: String) -> WsReply {

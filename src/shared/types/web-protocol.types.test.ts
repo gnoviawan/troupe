@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 149 request types including device access changes, requests to make changes, chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect including its http.invoke workspace bridge', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(149)
+  it('exports exactly 150 request types including device access changes, requests to make changes, chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect including its http.invoke workspace bridge', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(150)
     const expected = [
       'connect.status',
       'connect.link',
@@ -215,6 +215,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'start_claude_link_login',
       'finish_claude_link_login',
       'cancel_claude_login',
+      'claude_account_login',
       'list_codex_accounts',
       'list_codex_usage',
       'set_default_codex_account',

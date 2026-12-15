@@ -41,6 +41,7 @@ fn context_authorize_and_detach_roundtrip() {
         capabilities: write_capabilities(),
         capability_policy: loopback_policy(),
         presence: None,
+        visibility: None,
         client_id: "test-conn-1".to_string(),
     };
     ctx.authorize("t1");
@@ -202,6 +203,7 @@ pub(super) fn gate_test_ctx(authed: bool) -> ConnectionContext {
         },
         capability_policy: loopback_policy(),
         presence: None,
+        visibility: None,
         client_id: format!("test-conn-{authed}"),
     }
 }
@@ -606,6 +608,7 @@ async fn connection_detach_aborts_attachment_and_clears_authorization() {
         capabilities: write_capabilities(),
         capability_policy: loopback_policy(),
         presence: None,
+        visibility: None,
         client_id: "test-conn-2".to_string(),
     };
     ctx.authorize("t1");
@@ -2802,4 +2805,60 @@ async fn proxied_loopback_enrollment_matches_write_policy() {
         assert_eq!(terminal_legacy_enrolled_access(ip.octets(), opt_in, denied).await, expected_access);
         assert_eq!(terminal_compat_enrolled_access(ip.octets(), opt_in, denied).await, expected_access);
     }
+}
+
+#[tokio::test]
+async fn set_visibility_casts_this_connections_vote_and_validates_the_payload() {
+    let state = gate_test_state(None);
+    let (tx, _rx) = mpsc::channel(8);
+    let mut ctx = gate_test_ctx(true);
+    ctx.visibility = Some(
+        state
+            .connections
+            .terminal_visibility
+            .register(visibility::host_applier(&state)),
+    );
+
+    let hidden = handle(
+        gate_request("v1", "set_visibility", json!({ "isVisible": false })),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    assert!(matches!(hidden, Ok(Value::Null)), "{hidden:?}");
+    assert!(state.connections.terminal_visibility.is_hidden());
+    assert!(state.pty.is_hidden(), "the only connection hidden pauses the host");
+
+    let shown = handle(
+        gate_request("v2", "set_visibility", json!({ "isVisible": true })),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    assert!(shown.is_ok());
+    assert!(!state.pty.is_hidden());
+
+    let malformed = handle(
+        gate_request("v3", "set_visibility", json!({ "isVisible": "no" })),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await;
+    assert!(matches!(&malformed, Err((code, _)) if *code == "VALIDATION_ERROR"), "{malformed:?}");
+
+    // Closing the connection withdraws its vote.
+    handle(
+        gate_request("v4", "set_visibility", json!({ "isVisible": false })),
+        &state,
+        &tx,
+        &mut ctx,
+    )
+    .await
+    .expect("hidden");
+    assert!(state.pty.is_hidden());
+    drop(ctx);
+    assert!(!state.pty.is_hidden(), "a closed hidden connection cannot leave the host paused");
 }

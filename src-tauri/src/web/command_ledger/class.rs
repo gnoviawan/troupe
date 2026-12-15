@@ -161,6 +161,8 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
         CommandClass::command(Replay::ReceiptOnly),
     ),
     ("cancel_claude_login", CommandClass::idempotent()),
+    // A new sign-in replaces the running one, so a resend only restarts it.
+    ("claude_account_login", CommandClass::idempotent()),
     ("list_codex_accounts", CommandClass::read()),
     ("list_codex_usage", CommandClass::read()),
     ("set_default_codex_account", CommandClass::idempotent()),

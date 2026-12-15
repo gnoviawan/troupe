@@ -267,6 +267,70 @@ fn add_names_the_account_then_signs_in_with_the_link_and_the_code() {
     );
 }
 
+fn work() -> super::Target {
+    super::Target {
+        provider: model::settings::accounts::Provider::Claude,
+        id: "work".into(),
+        name: "Work".into(),
+    }
+}
+
+fn on_local_host(rt: &mut Runtime<State>) {
+    edit(rt, |s| {
+        s.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.to_owned();
+        s.host_switcher.is_local_supervised = true;
+    });
+}
+
+/// On the desktop's own host the sign-in opens that host's browser: no link, no code.
+#[test]
+fn a_local_host_signs_in_through_its_own_browser() {
+    use crate::settings_accounts_dialogs::{Link, Step};
+    let mut rt = opened();
+    on_local_host(&mut rt);
+    edit(&mut rt, |s| s.accounts_sign_in(work()));
+    assert!(calls(&rt, WsRequestType::StartClaudeLinkLogin).is_empty(), "no link is asked for");
+    let (call, payload) = last(&rt, WsRequestType::ClaudeAccountLogin);
+    assert_eq!(payload, json!({ "accountId": "work" }));
+    assert_eq!(rt.state.accounts_ui.add.as_ref().unwrap().step, Step::Signing(Link::Browser));
+    assert!(!present(&rt, "code") && !present(&rt, "open-link"), "nothing to paste or open");
+    reply(&mut rt, call, Ok(json!({})));
+    assert_eq!(rt.state.accounts_ui.add.as_ref().unwrap().step, Step::Done);
+}
+
+#[test]
+fn a_failed_browser_sign_in_says_why_and_cancel_stops_a_waiting_one() {
+    use crate::settings_accounts_dialogs::Step;
+    let mut rt = opened();
+    on_local_host(&mut rt);
+    edit(&mut rt, |s| s.accounts_sign_in(work()));
+    let (call, _) = last(&rt, WsRequestType::ClaudeAccountLogin);
+    reply(&mut rt, call, Err(refused("Claude sign-in did not finish. Try again.")));
+    assert_eq!(
+        rt.state.accounts_ui.add.as_ref().unwrap().step,
+        Step::Failed("Claude sign-in did not finish. Try again.".into())
+    );
+    edit(&mut rt, |s| s.accounts_ui.add = None);
+
+    edit(&mut rt, |s| s.accounts_sign_in(work()));
+    tap(&mut rt, "cancel");
+    assert_eq!(last(&rt, WsRequestType::CancelClaudeLogin).1, json!({ "accountId": "work" }));
+    assert!(rt.state.accounts_ui.add.is_none());
+}
+
+/// A remote host cannot open a browser on this computer, and the host refuses the request:
+/// the link flow stays.
+#[test]
+fn a_remote_host_keeps_the_link_sign_in() {
+    let mut rt = opened();
+    edit(&mut rt, |s| {
+        s.host_switcher.is_local_supervised = false;
+        s.accounts_sign_in(work())
+    });
+    assert!(calls(&rt, WsRequestType::ClaudeAccountLogin).is_empty());
+    assert_eq!(last(&rt, WsRequestType::StartClaudeLinkLogin).1, json!({ "accountId": "work" }));
+}
+
 #[test]
 fn closing_a_waiting_sign_in_stops_it_on_the_host() {
     let mut rt = opened();

@@ -257,6 +257,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   start_claude_link_login: ['idempotent', null],
   finish_claude_link_login: ['command', 'receipt-only'],
   cancel_claude_login: ['idempotent', null],
+  claude_account_login: ['idempotent', null],
   list_codex_accounts: ['read', null],
   list_codex_usage: ['read', null],
   set_default_codex_account: ['idempotent', null],

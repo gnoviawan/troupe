@@ -229,6 +229,12 @@ wire_enum! {
         StartClaudeLinkLogin = "start_claude_link_login",
         FinishClaudeLinkLogin = "finish_claude_link_login",
         CancelClaudeLogin = "cancel_claude_login",
+        // The browser sign-in on the host's own machine: `{ accountId }` → `{}`
+        // once the Claude CLI stored the login, which can take minutes (the host
+        // opens the sign-in page and waits). `host_local` connections only; any
+        // other connection gets `forbidden` and uses the link sign-in.
+        // `cancel_claude_login` stops it.
+        ClaudeAccountLogin = "claude_account_login",
         // Codex Accounts. ChatGPT logins only. `list` → `CodexAccountsSnapshot`.
         // Choose the Default `{ accountId }` → `{}` or a Project `{ projectId,
         // accountId | null, expectedAccountId? }` → `{ applied }`.

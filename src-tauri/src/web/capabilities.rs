@@ -497,6 +497,8 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         // `store_migrate_legacy_device` bulk-copies a legacy partition and writes
         // host migration metadata; it requires write / full-control access.
         "store_migrate_legacy_device" => Requirement::Write,
+        // Opens the sign-in page on the host's own screen.
+        "claude_account_login" => Requirement::HostLocal,
         t if crate::web::ws::SSH_WS_REQUESTS.contains(&t)
             || crate::web::ws::LISTENERS_WS_REQUESTS.contains(&t) =>
         {
@@ -561,6 +563,9 @@ pub fn terminal_request_is_view(request_type: &str) -> bool {
             | "get_git_branch"
             | "get_git_status"
             | "get_exit_code"
+            // A vote on whether the host is hidden; it only counts with every
+            // other connection's, so a view-only client may cast it.
+            | "set_visibility"
     )
 }
 
