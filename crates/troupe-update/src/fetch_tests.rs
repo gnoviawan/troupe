@@ -208,12 +208,28 @@ fn a_download_sweeps_partial_files_left_by_other_processes() {
     assert!(own.exists(), "a partial file of this process is kept");
 }
 
-#[cfg(unix)]
+/// A child process that stays alive for about 30 s, on Unix and Windows.
+fn long_running_child() -> std::process::Child {
+    let mut cmd = if cfg!(windows) {
+        let mut cmd = std::process::Command::new("ping");
+        cmd.args(["-n", "30", "127.0.0.1"]);
+        cmd
+    } else {
+        let mut cmd = std::process::Command::new("sleep");
+        cmd.arg("30");
+        cmd
+    };
+    cmd.stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
 #[test]
 fn a_download_keeps_partial_files_of_a_live_process() {
     let dir = tempfile::tempdir().unwrap();
     // Another Rune instance is still running: its in-flight partial file must survive.
-    let mut other = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let mut other = long_running_child();
     let live = dir.path().join(format!(".rune-update-{}-1.part", other.id()));
     fs::write(&live, b"partial").unwrap();
 
