@@ -597,3 +597,57 @@ fn a_confirmed_deletion_drops_edits_made_on_the_gone_record() {
     s.apply(read_reply(read, Value::Null));
     assert!(s.session.sidebar.pending.iter().all(|op| !matches!(op, Op::ArrangeProjects { .. })));
 }
+
+fn forbidden(call: u64) -> Output {
+    Output::Reply {
+        call,
+        result: Err(WsError { code: "forbidden".into(), message: "connection is view-only".into(), details: None }),
+    }
+}
+
+#[test]
+fn a_view_only_connection_keeps_a_refused_fold_on_this_device() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    assert!(s.sidebar_apply(Op::FoldProjects { ids: vec!["p-a".into()], collapsed: Some(true) }));
+    assert!(s.sidebar_apply(Op::SetShowAll { section: "p-b".into(), show_all: true }));
+    let reads_before = reads(&s);
+    let (fold, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(forbidden(fold));
+    // The next fold goes out after the refused one.
+    let (show_all, _) = last_call(&s, WsRequestType::StoreWrite);
+    assert_ne!(show_all, fold);
+    s.apply(forbidden(show_all));
+    let shown = s.session.sidebar.shown().expect("a layout");
+    assert_eq!(shown.projects["p-a"].collapsed, Some(true), "the fold holds");
+    assert_eq!(shown.sections["p-b"].show_all, Some(true), "Show more holds");
+    assert_eq!(reads(&s), reads_before, "nothing reverted it");
+}
+
+#[test]
+fn a_view_only_connection_still_rolls_back_an_edit_of_what_the_rail_holds() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    s.sidebar_apply(Op::SetPinned { id: "chat".into(), pinned: true, lower: None, upper: None });
+    let (write, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(forbidden(write));
+    assert!(!s.session.sidebar.shown().expect("a layout").chats.contains_key("chat"));
+}
+
+#[test]
+fn folds_kept_on_this_device_give_way_once_a_write_of_it_lands() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    s.sidebar_apply(Op::FoldProjects { ids: vec!["p-a".into()], collapsed: Some(true) });
+    let (fold, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(forbidden(fold));
+    s.sidebar_apply(Op::SetShowAll { section: "p-b".into(), show_all: true });
+    let (show_all, payload) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(written(show_all, &payload["value"]));
+    let shown = s.session.sidebar.shown().expect("a layout");
+    assert_eq!(shown.sections["p-b"].show_all, Some(true));
+    assert_eq!(shown.projects.get("p-a").and_then(|p| p.collapsed), None, "the shared record rules again");
+}
