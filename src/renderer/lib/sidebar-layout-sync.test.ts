@@ -1,7 +1,17 @@
 import type { IpcResult, PersistenceKeyChange } from '@shared/types/ipc.types'
 import type { SidebarArrangement } from '@shared/types/sidebar-layout.types'
 import { describe, expect, it } from 'vitest'
-import { applySidebarOp, arrangementFromGroups, emptySidebarLayout } from './sidebar-layout'
+import {
+  applySidebarOp,
+  arrangementFromGroups,
+  emptySidebarLayout,
+  parseSidebarLayout,
+  projectArrangement
+} from './sidebar-layout'
+
+const projectArrangementOf = (value: unknown) =>
+  projectArrangement(parseSidebarLayout(value), ['a', 'b', 'c'])
+
 import {
   createSidebarLayoutSync,
   isSharedSidebarLayoutActive,
@@ -23,6 +33,8 @@ function fakeHost(initial?: unknown) {
     reads: 0,
     writes: [] as unknown[],
     readFailures: 0,
+    /** Runs after a write lands, before its reply: an echo, or another device writing. */
+    afterWrite: null as ((written: unknown) => void) | null,
     watcher: null as ((change: PersistenceKeyChange) => void) | null,
     /** Another device writes. */
     remoteWrite(value: unknown) {
@@ -59,6 +71,7 @@ function fakeHost(initial?: unknown) {
       host.exists = true
       host.seen = structuredClone(data)
       host.writes.push(structuredClone(data))
+      host.afterWrite?.(structuredClone(data))
       return { success: true, data: undefined }
     },
     watchShared: (key: string, listener: (change: PersistenceKeyChange) => void) => {
@@ -333,5 +346,99 @@ describe('createSidebarLayoutSync', () => {
     await sync.idle()
     expect(host.writes).toHaveLength(1)
     expect(sync.current()?.groups).toHaveProperty('g')
+  })
+
+  it("keeps an edit made while a write is out when that write's echo comes in", async () => {
+    const shared = applySidebarOp(emptySidebarLayout(), {
+      op: 'arrangeProjects',
+      arrangement: groupsAB
+    })
+    const { host, store, sync } = setup(shared, groupsAB, ['a', 'b', 'c'])
+    await sync.start()
+    const second = { groups: [], ungrouped: ['c', 'b', 'a'] }
+    host.afterWrite = (written) => {
+      host.afterWrite = null
+      // The second edit lands in the store while the first write is out, then the echo comes.
+      store.set(second)
+      sync.storeChanged()
+      host.watcher?.({ exists: true, data: written })
+    }
+    store.set({ groups: [], ungrouped: ['b', 'a', 'c'] })
+    sync.storeChanged()
+    await sync.idle()
+    expect(store.view?.arrangement).toEqual(second)
+    expect(host.writes).toHaveLength(2)
+    expect(projectArrangementOf(host.stored).ungrouped).toEqual(['c', 'b', 'a'])
+  })
+
+  it('reads the host when a newer write came in while this one was out', async () => {
+    const shared = applySidebarOp(emptySidebarLayout(), {
+      op: 'arrangeProjects',
+      arrangement: groupsAB
+    })
+    const { host, store, sync } = setup(shared, groupsAB, ['a', 'b', 'c'])
+    await sync.start()
+    const theirs = applySidebarOp(shared, { op: 'setFocusMode', on: false })
+    host.afterWrite = () => {
+      host.afterWrite = null
+      // Another device writes after this write lands and before its reply.
+      host.remoteWrite(theirs)
+    }
+    store.set({ groups: [], ungrouped: ['b', 'a', 'c'] })
+    sync.storeChanged()
+    await sync.idle()
+    expect(sync.current()).toEqual(theirs)
+  })
+
+  it('imports again once a deleted record is confirmed gone', async () => {
+    const shared = applySidebarOp(emptySidebarLayout(), {
+      op: 'arrangeProjects',
+      arrangement: groupsAB
+    })
+    const { host, sync } = setup(shared, groupsAB, ['a', 'b', 'c'])
+    await sync.start()
+    expect(isSharedSidebarLayoutActive()).toBe(true)
+    host.exists = false
+    host.watcher?.({ exists: false })
+    await sync.idle()
+    expect(host.writes).toHaveLength(1)
+    expect(host.exists).toBe(true)
+    // A frame that says absent while the record is there changes nothing.
+    host.watcher?.({ exists: false })
+    await sync.idle()
+    expect(host.writes).toHaveLength(1)
+    sync.stop()
+  })
+
+  it('never writes over a record of a later version', async () => {
+    const { host, store, sync } = setup({ version: 2, other: true }, groupsAB, ['a', 'b', 'c'])
+    await sync.start()
+    store.set({ groups: [], ungrouped: ['c', 'b', 'a'] })
+    sync.storeChanged()
+    await sync.idle()
+    expect(host.writes).toEqual([])
+    expect(sync.current()).toBeNull()
+    expect(isSharedSidebarLayoutActive()).toBe(false)
+  })
+
+  it('keeps reading after a lost write until the host answers, past the retry waits', async () => {
+    const shared = applySidebarOp(emptySidebarLayout(), {
+      op: 'arrangeProjects',
+      arrangement: groupsAB
+    })
+    const { host, store, sync } = setup(shared, groupsAB, ['a', 'b', 'c'])
+    await sync.start()
+    const theirs = applySidebarOp(shared, {
+      op: 'arrangeProjects',
+      arrangement: { groups: [], ungrouped: ['c', 'a', 'b'] }
+    })
+    host.stored = theirs
+    host.readFailures = 6
+    const readsBefore = host.reads
+    store.set({ groups: [], ungrouped: ['b', 'a', 'c'] })
+    sync.storeChanged()
+    await sync.idle()
+    expect(host.reads - readsBefore).toBe(7)
+    expect(store.view?.arrangement.ungrouped).toEqual(['c', 'a', 'b'])
   })
 })

@@ -291,3 +291,87 @@ fn unreadable_prefs_hold_the_import_until_a_record_exists() {
     s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": true, "value": stored(&theirs) }) });
     assert_eq!(names(&s), ["p-c", "p-a", "p-b"]);
 }
+
+fn read_failed(call: u64) -> Output {
+    Output::Reply { call, result: Err(WsError { code: "closed".into(), message: "socket closed".into(), details: None }) }
+}
+
+fn reads(s: &State) -> usize {
+    layout_calls(s).iter().filter(|(_, k, _)| *k == WsRequestType::StoreRead).count()
+}
+
+#[test]
+fn a_failed_read_is_read_again_before_the_next_write() {
+    let mut s = loaded();
+    s.apply(first_frame(None));
+    let (import, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(cas_failed(import));
+    let (read, _) = last_call(&s, WsRequestType::StoreRead);
+    s.apply(read_failed(read));
+    // Another device's record came with the lost import; the next link reads it.
+    s.apply(Output::Status(client::link::Status::Reconnecting { tries: 1, delay_s: 1.0 }));
+    s.apply(Output::Status(client::link::Status::Live));
+    let (again, _) = last_call(&s, WsRequestType::StoreRead);
+    assert_ne!(again, read, "the link reads the record again");
+    let theirs = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-b".into(), "p-a".into()] });
+    s.apply(read_reply(again, stored(&theirs)));
+    assert_eq!(names(&s), ["p-c", "p-b", "p-a"]);
+}
+
+#[test]
+fn a_record_gone_from_the_host_is_confirmed_then_imported_again() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    let writes = |s: &State| layout_calls(s).iter().filter(|(_, k, _)| *k == WsRequestType::StoreWrite).count();
+    let before = writes(&s);
+    s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": false }) });
+    assert_eq!(writes(&s), before, "an absent frame alone writes nothing");
+    let (read, _) = last_call(&s, WsRequestType::StoreRead);
+    s.apply(read_reply(read, Value::Null));
+    let (_, payload) = last_call(&s, WsRequestType::StoreWrite);
+    assert_eq!(writes(&s), before + 1, "confirmed gone: this device imports again");
+    assert_eq!(payload["expected"], Value::Null);
+}
+
+#[test]
+fn a_record_of_a_later_version_is_never_written_over() {
+    let mut s = loaded();
+    s.apply(Output::WatchState {
+        watch: WsWatchName::Store,
+        scope: KEY.into(),
+        state: json!({ "exists": true, "value": { "_version": 1, "data": { "version": 2, "everything": "new" } } }),
+    });
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    assert!(layout_calls(&s).iter().all(|(_, k, _)| *k != WsRequestType::StoreWrite));
+    assert!(s.session.sidebar.shown().is_none(), "the rail keeps its device-only behaviour");
+    assert_eq!(names(&s), ["p-b", "p-a", "p-c"]);
+}
+
+#[test]
+fn prefs_unreadable_at_boot_are_read_again_on_the_next_link_and_then_imported() {
+    let mut s = crate::tests::connected();
+    s.apply(first_frame(None));
+    for call in 1..=5 {
+        if call == 3 {
+            s.apply(read_failed(call));
+        } else {
+            s.apply(read_reply(call, Value::Null));
+        }
+    }
+    s.apply(projects_frame());
+    assert!(layout_calls(&s).iter().all(|(_, k, _)| *k != WsRequestType::StoreWrite));
+    s.apply(Output::Status(client::link::Status::Reconnecting { tries: 1, delay_s: 1.0 }));
+    s.apply(Output::Status(client::link::Status::Live));
+    let prefs_read = s.session.sync.sent.iter().rev().find_map(|c| match c {
+        Command::Call { call, kind: WsRequestType::StoreRead, payload, .. }
+            if payload["key"].as_str().is_some_and(|k| k.ends_with(crate::sync::PREFS_KEY)) => Some(*call),
+        _ => None,
+    });
+    let call = prefs_read.expect("the prefs are read again");
+    let prefs = json!({ "_version": 1, "data": { "projects": {}, "groups": [{ "id": "g", "name": "Saved", "projectIds": ["p-b"] }], "order": [] } });
+    s.apply(Output::Reply { call, result: Ok(Some(json!({ "value": prefs, "revision": 2 }))) });
+    let (_, payload) = last_call(&s, WsRequestType::StoreWrite);
+    let imported = sidebar_layout::parse(&payload["value"]["data"]);
+    assert!(imported.groups.contains_key("g"), "the saved group is imported");
+}

@@ -26,6 +26,7 @@ import type {
 import {
   applySidebarOp,
   emptySidebarLayout,
+  isSupportedSidebarLayout,
   parseSidebarLayout,
   projectArrangement,
   sameArrangement
@@ -77,7 +78,7 @@ export interface SidebarLayoutSync {
   current: () => SidebarLayoutRecord | null
 }
 
-type ReadOutcome = 'read' | 'absent' | 'failed'
+type ReadOutcome = 'read' | 'absent' | 'unsupported' | 'failed'
 
 /** A sync on this page holds the shared record: groups come from it, not from device prefs. */
 let sharedLayoutActive = false
@@ -108,32 +109,67 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
   let importNeeded = false
   let stopped = false
   let applying = false
+  /** The host holds a record this build cannot read: nothing is written over it. */
+  let unsupported = false
+  /** Tasks queued or running: while any is, the store keeps its edits (see {@link push}). */
+  let tasks = 0
+  /** A push was held back while tasks ran: it runs once the queue drains. */
+  let pushOwed = false
+  /** Bumped by every watch frame, with the value it brought. */
+  let watchSeq = 0
+  let lastWatched: unknown
   let unwatch: (() => void) | undefined
   let queue: Promise<void> = Promise.resolve()
 
   const enqueue = (task: () => Promise<void>): void => {
-    queue = queue.then(task).catch((error: unknown) => {
-      deps.log('error', `sidebar layout task threw: ${describe(error)}`)
-    })
+    tasks += 1
+    queue = queue
+      .then(task)
+      .catch((error: unknown) => {
+        deps.log('error', `sidebar layout task threw: ${describe(error)}`)
+      })
+      .finally(() => {
+        tasks -= 1
+        if (tasks === 0 && pushOwed) {
+          pushOwed = false
+          push()
+        }
+      })
   }
 
   const idsOf = (projectIds: readonly string[]): string => JSON.stringify([...projectIds].sort())
 
   function setLayout(next: SidebarLayoutRecord | null): void {
     layout = next
-    if (!stopped && next) sharedLayoutActive = true
+    if (!stopped) sharedLayoutActive = next !== null
+  }
+
+  /** Hold `value` (the host's, present) as the record, unless this build cannot read it. */
+  function holdHostValue(value: unknown): 'read' | 'unsupported' {
+    hostValue = value
+    if (!isSupportedSidebarLayout(value)) {
+      if (!unsupported) {
+        deps.log(
+          'warn',
+          'the shared sidebar layout is a version this build cannot read; leaving it alone'
+        )
+      }
+      unsupported = true
+      setLayout(null)
+      return 'unsupported'
+    }
+    unsupported = false
+    setLayout(parseSidebarLayout(value))
+    return 'read'
   }
 
   async function read(): Promise<ReadOutcome> {
     const result = await deps.persistence.read<unknown>(KEY)
     if (stopped) return 'failed'
-    if (result.success) {
-      hostValue = result.data
-      setLayout(parseSidebarLayout(result.data))
-      return 'read'
-    }
+    if (result.success) return holdHostValue(result.data)
     if (result.code === 'KEY_NOT_FOUND') {
       hostValue = null
+      unsupported = false
       setLayout(null)
       return 'absent'
     }
@@ -144,8 +180,18 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     return 'failed'
   }
 
-  /** Show the record's arrangement in the store, unless the store already has it. */
+  /**
+   * Show the record's arrangement in the store, unless the store already has
+   * it. While a task is queued or running, the store holds an edit not
+   * written yet: the push waits for the queue to drain, so a watch frame (this
+   * device's own write echoed, or another device's) cannot put an older
+   * arrangement over it.
+   */
   function push(): void {
+    if (tasks > 0) {
+      pushOwed = true
+      return
+    }
     const store = deps.readStore()
     if (stopped || !layout || !store) return
     knownIds = idsOf(store.projectIds)
@@ -168,6 +214,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     for (let attempt = 0; !stopped; attempt++) {
       const outcome = await read()
       if (outcome === 'read') return push()
+      if (outcome === 'unsupported') return
       if (outcome === 'absent') {
         importNeeded = true
         return
@@ -190,17 +237,14 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     let current = base
     for (let attempt = 0; attempt < WRITE_ATTEMPTS && !stopped; attempt++) {
       const next = applySidebarOp(current, op)
+      const seq = watchSeq
       const written: IpcResult<void> = await deps.persistence.write(KEY, next, {
         expected: hostValue,
         // Only the last lost race reaches the user's error bus.
         retrying: attempt < WRITE_ATTEMPTS - 1
       })
       if (stopped) return
-      if (written.success) {
-        hostValue = next
-        setLayout(next)
-        return
-      }
+      if (written.success) return landed(next, seq)
       if (written.code !== 'STORE_CAS_FAILED') {
         deps.log(
           'warn',
@@ -214,8 +258,10 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
       }
       deps.log('info', `another device wrote the sidebar layout first; applying ${op.op} again`)
       const outcome = await read()
-      if (stopped) return
+      if (stopped || outcome === 'unsupported') return
       if (outcome === 'failed') return reconcile()
+      // The store shows what was read (a group renamed meanwhile) once the queue drains.
+      push()
       current = layout ?? emptySidebarLayout()
     }
     if (stopped) return
@@ -241,11 +287,11 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     }
     importNeeded = false
     const next = applySidebarOp(emptySidebarLayout(), { op: 'arrangeProjects', arrangement })
+    const seq = watchSeq
     const written = await deps.persistence.write(KEY, next, { expected: null, retrying: true })
     if (stopped) return
     if (written.success) {
-      hostValue = next
-      setLayout(next)
+      await landed(next, seq)
       const store = deps.readStore()
       if (store) knownIds = idsOf(store.projectIds)
       // An edit made while the import was out goes now.
@@ -264,6 +310,30 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     await reconcile()
   }
 
+  /**
+   * A write of `next` landed. A watch frame that came while it was out and
+   * brought another value may be newer than this write: the host is read
+   * then, instead of showing `next` over it.
+   */
+  async function landed(next: SidebarLayoutRecord, seq: number): Promise<void> {
+    hostValue = next
+    setLayout(next)
+    if (watchSeq !== seq && JSON.stringify(lastWatched) !== JSON.stringify(next)) {
+      await reconcile()
+    }
+  }
+
+  /** The record may be gone (or the host failed to read it for the watch): a read tells which. */
+  async function confirmGone(): Promise<void> {
+    const outcome = await read()
+    if (stopped || outcome !== 'absent') {
+      if (outcome === 'read') push()
+      return
+    }
+    deps.log('info', "the shared sidebar layout is gone; importing this device's order")
+    await retryImport()
+  }
+
   /** The import that did not land, tried again: read first, so a record made meanwhile wins. */
   async function retryImport(): Promise<void> {
     if (!importReady()) {
@@ -271,7 +341,8 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
       return
     }
     const outcome = await read()
-    if (stopped || outcome === 'failed') {
+    if (stopped || outcome === 'unsupported') return
+    if (outcome === 'failed') {
       importNeeded = true
       return
     }
@@ -281,7 +352,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
   }
 
   function storeChanged(): void {
-    if (applying || stopped) return
+    if (applying || stopped || unsupported) return
     if (!layout) {
       if (importNeeded) {
         importNeeded = false
@@ -322,11 +393,16 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     }
     if (stopped) return
     unwatch = deps.persistence.watchShared?.(KEY, (change) => {
-      if (stopped || !change.exists) return
-      hostValue = change.data
-      setLayout(parseSidebarLayout(change.data))
-      push()
+      if (stopped) return
+      if (!change.exists) {
+        if (layout) enqueue(confirmGone)
+        return
+      }
+      watchSeq += 1
+      lastWatched = change.data
+      if (holdHostValue(change.data) === 'read') push()
     })
+    if (outcome === 'unsupported') return
     if (outcome === 'absent') {
       const store = deps.readStore()
       if (!store) return
@@ -345,7 +421,10 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
   return {
     start,
     storeChanged,
-    idle: () => queue,
+    idle: async () => {
+      // A task can queue another (an edit made while a write was out): wait for all of them.
+      while (tasks > 0) await queue
+    },
     stop: () => {
       stopped = true
       sharedLayoutActive = false

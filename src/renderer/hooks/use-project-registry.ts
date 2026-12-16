@@ -11,6 +11,7 @@ import {
   getProjectLayout,
   getProjectPrefs,
   loadProjectPrefs,
+  markProjectGroupsReady,
   persistProjectPrefs
 } from '@/lib/project-prefs'
 import { isSharedSidebarLayoutActive } from '@/lib/sidebar-layout-sync'
@@ -280,6 +281,9 @@ export function useProjectRegistry(): void {
         )
       }
       const prefsReadable = await loadProjectPrefsWithRetry(() => cancelled)
+      // The saved groups reach the store with the first project list, before the sidebar sync
+      // reads it (it waits for the list): the first import may carry them.
+      if (prefsReadable) markProjectGroupsReady()
       const savedActiveProjectId = await readActiveProject().catch(() => null)
       if (cancelled) return
 
@@ -348,6 +352,9 @@ export function useProjectRegistry(): void {
         // groups it holds join the store and the current state is saved.
         void recoverProjectPrefs(() => cancelled).then((recovered) => {
           if (!recovered || cancelled) return
+          // Ready before the merge: the store change it makes tries the first import again,
+          // now with the saved groups.
+          markProjectGroupsReady()
           mergeRecoveredPrefs()
           installSaves()
           const state = useProjectStore.getState()
