@@ -302,8 +302,12 @@ export function createWebPersistenceApi(opts?: {
   }
 
   /** Why a write/delete to this key must not be sent, or null when it may go. */
-  function blockedWrite(logicalKey: string): IpcResult<never> | null {
-    if (unhydrated.has(logicalKey)) {
+  function blockedWrite(
+    logicalKey: string,
+    writeOpts?: PersistenceWriteOpts
+  ): IpcResult<never> | null {
+    const replaces = writeOpts?.replaces === true && scopeOf(logicalKey) === 'device'
+    if (unhydrated.has(logicalKey) && !replaces) {
       return failure(
         'STORE_NOT_HYDRATED',
         `Refusing to write ${logicalKey}: its last read failed, so the stored value is unknown`
@@ -450,7 +454,7 @@ export function createWebPersistenceApi(opts?: {
       )
     }
     return serialized(logicalKey, async () => {
-      const blocked = blockedWrite(logicalKey)
+      const blocked = blockedWrite(logicalKey, writeOpts)
       if (blocked) return blocked
       const resolved = await resolveHostKey(logicalKey)
       if (!resolved.success) return resolved
@@ -493,6 +497,8 @@ export function createWebPersistenceApi(opts?: {
         data: scope === 'device' || reply?.value === undefined ? data : unwrap(reply.value)
       })
       if (typeof reply?.revision === 'number') revisions.set(logicalKey, reply.revision)
+      // What is stored is now what this page wrote, so it is known again.
+      unhydrated.delete(logicalKey)
       if (scope === 'sharedCas') casValues.set(logicalKey, reply?.value ?? wrapped)
       if (scope === 'sharedLww' && reply?.value !== undefined) {
         const changed =

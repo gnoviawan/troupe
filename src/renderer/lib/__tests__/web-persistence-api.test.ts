@@ -742,6 +742,32 @@ describe('createWebPersistenceApi', () => {
       expect(await api.write('window-state', { w: 1 })).toEqual(okVoid)
     })
 
+    // #2983: a launcher read that failed while the page was still connecting left
+    // agents/last-selected refused for the life of the page, with a toast on every pick.
+    it('a write that replaces a device key goes through after a failed read', async () => {
+      await api.read('warmup')
+      sockets[0].failCode = 'STORE_UNAVAILABLE'
+      await api.read('agents/last-selected')
+      sockets[0].failCode = null
+
+      const pick = { agentId: 'claude', mode: 'acp' }
+      expect(await api.write('agents/last-selected', pick, { replaces: true })).toEqual(okVoid)
+      expect(await api.read('agents/last-selected')).toEqual({ success: true, data: pick })
+      // The write made the key known again: a plain write is not refused any more.
+      expect(await api.write('agents/last-selected', { ...pick, agentId: 'codex' })).toEqual(okVoid)
+    })
+
+    it('replaces does not lift the guard on a shared key', async () => {
+      await api.read('warmup')
+      sockets[0].failCode = 'STORE_UNAVAILABLE'
+      await api.read('settings/app')
+      sockets[0].failCode = null
+      expect(await api.write('settings/app', { theme: 'dark' }, { replaces: true })).toMatchObject({
+        success: false,
+        code: 'STORE_NOT_HYDRATED'
+      })
+    })
+
     it('a later successful read lifts the guard', async () => {
       await api.read('warmup')
       sockets[0].failCode = 'STORE_UNAVAILABLE'
