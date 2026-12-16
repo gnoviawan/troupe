@@ -25,7 +25,11 @@ import { formatRelativeTimeFromMs } from '@/lib/relative-time'
 import type { SavedHost } from '@/lib/saved-hosts'
 import { cn } from '@/lib/utils'
 
-export type HostReachability = 'online' | 'reconnecting' | 'offline' | 'unknown'
+/**
+ * `needs-pairing`: the computer refused this device's key for good and the key
+ * is gone; nothing retries until the user pairs again (#2983).
+ */
+export type HostReachability = 'online' | 'reconnecting' | 'offline' | 'needs-pairing' | 'unknown'
 
 export interface DisplayHost {
   id: string
@@ -66,6 +70,11 @@ export function statusMeta(
         label: seen ? `${word} · ${fillCopy('devices.lastSeen', { rel: seen })}` : word
       }
     }
+    case 'needs-pairing':
+      return {
+        lamp: remoteAccessStatusLamp('needs_you'),
+        label: remoteAccessStatusWord('needs_you')
+      }
     case 'unknown':
       return {
         lamp: 'muted',

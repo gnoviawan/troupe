@@ -1,5 +1,16 @@
 import { useEffect, useState } from 'react'
-import { Archive, ArchiveRestore, ArrowLeft, RefreshCw, WifiOff } from '@/components/icons'
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowLeft,
+  KeyRound,
+  RefreshCw,
+  WifiOff
+} from '@/components/icons'
+import {
+  fillCopy,
+  REMOTE_ACCESS_COPY
+} from '@/components/settings/remote-access/remote-access-copy'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { OFFLINE_SAVED_CHATS_LABEL, type OfflineCachedChatSummary } from '@/lib/host-management'
@@ -11,6 +22,8 @@ export interface OfflineHostChatsProps {
   chats: readonly OfflineCachedChatSummary[]
   loading?: boolean
   reconnecting?: boolean
+  /** The host refused this device's key and it is gone: the action pairs again (#2983). */
+  needsPairing?: boolean
   archived?: boolean
   onReconnect?: () => void
   onToggleArchive?: () => void
@@ -31,6 +44,7 @@ export function OfflineHostChats({
   chats,
   loading = false,
   reconnecting = false,
+  needsPairing = false,
   archived,
   onReconnect,
   onToggleArchive,
@@ -70,11 +84,19 @@ export function OfflineHostChats({
         className="flex items-start justify-between gap-2 rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-2 text-xs text-warning"
       >
         <div className="flex min-w-0 items-start gap-2">
-          <WifiOff size={14} aria-hidden className="mt-0.5 shrink-0" />
+          {needsPairing ? (
+            <KeyRound size={14} aria-hidden className="mt-0.5 shrink-0" />
+          ) : (
+            <WifiOff size={14} aria-hidden className="mt-0.5 shrink-0" />
+          )}
           <div className="min-w-0 space-y-0.5">
             <div className="font-medium text-foreground">{OFFLINE_SAVED_CHATS_LABEL}</div>
             <div className="text-muted-foreground">
-              {reconnecting ? 'Reconnecting…' : `${hostName} is currently unreachable.`}
+              {reconnecting
+                ? 'Reconnecting…'
+                : needsPairing
+                  ? fillCopy('hosts.needsPairing', { host: hostName })
+                  : `${hostName} is currently unreachable.`}
             </div>
           </div>
         </div>
@@ -89,10 +111,16 @@ export function OfflineHostChats({
           >
             {reconnecting ? (
               <Spinner size={12} decorative className="mr-1" />
+            ) : needsPairing ? (
+              <KeyRound size={12} aria-hidden className="mr-1" />
             ) : (
               <RefreshCw size={12} aria-hidden className="mr-1" />
             )}
-            {reconnecting ? 'Reconnecting…' : 'Reconnect'}
+            {reconnecting
+              ? 'Reconnecting…'
+              : needsPairing
+                ? REMOTE_ACCESS_COPY['devices.legacy.pairAgain']
+                : 'Reconnect'}
           </Button>
         )}
       </div>
