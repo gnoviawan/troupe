@@ -5,7 +5,7 @@
  */
 export { applySidebarOp, emptySidebarLayout, ownEntry, sortByKey } from './ops'
 export { impliedKey, isOrderKey, keyBetween, spreadKeys } from './order-key'
-export { parseSidebarLayout } from './parse'
+export { isSupportedSidebarLayout, parseSidebarLayout } from './parse'
 export {
   arrangementFromGroups,
   chatDropBounds,

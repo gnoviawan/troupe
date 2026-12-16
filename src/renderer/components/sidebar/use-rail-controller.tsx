@@ -162,6 +162,16 @@ export function useRailController({
       try {
         const result = await pickFolderAsProject()
         if (result.kind === 'cancelled' || result.kind === 'restore-failed') return
+        if (!useProjectStore.getState().groups.some((g) => g.id === groupId)) {
+          // Another device deleted the group while the folder picker was open.
+          toast.error('Group not found', {
+            description:
+              result.kind === 'added'
+                ? `Created project "${result.project.name}", but its group is gone. Move it to another group.`
+                : `"${result.project.name}" stays where it is: its group is gone.`
+          })
+          return
+        }
         moveProjectToGroup(result.project.id, groupId)
         toast(
           result.kind === 'added' ? 'Project created' : 'Project moved',
@@ -206,7 +216,15 @@ export function useRailController({
 
   const handleDeleteGroup = useCallback((): void => {
     if (groupDeleteConfirm) {
-      removeGroup(groupDeleteConfirm.group.id, groupDeleteConfirm.deleteProjects)
+      const { group, deleteProjects } = groupDeleteConfirm
+      const now = useProjectStore.getState().groups.find((g) => g.id === group.id)
+      if (deleteProjects && now && now.projectIds.join('\n') !== group.projectIds.join('\n')) {
+        // Another device changed the group while its delete was open: show its projects now
+        // and ask again.
+        setGroupDeleteConfirm({ group: now, deleteProjects })
+        return
+      }
+      removeGroup(group.id, deleteProjects)
     }
     setGroupDeleteConfirm(null)
   }, [groupDeleteConfirm, removeGroup])

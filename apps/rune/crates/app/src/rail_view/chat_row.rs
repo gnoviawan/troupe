@@ -27,7 +27,18 @@ pub(crate) fn hidden_count(total: usize, pinned: Option<usize>) -> usize {
 /// One chat list (`RailChatGroup`): its shown rows, then "Show N more" / "Show less" when
 /// some chats do not fit. `key` names the list in `shown_all`; `nested` lists sit under a
 /// project row; `peek` draws the collapsed rail's chat peek, whose keys start `rail-peek-`.
-pub(crate) fn chat_list(ix: &RailIndex, t: &'static Tokens, key: &str, chats: Vec<&Chat>, nested: bool, peek: bool) -> Vec<El> {
+/// `quick` is the Quick chats list: its Show more stays on this device. A project's list keeps
+/// it in the shared layout, whatever the project's id (`quick-chats` included).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn chat_list(
+    ix: &RailIndex,
+    t: &'static Tokens,
+    key: &str,
+    chats: Vec<&Chat>,
+    nested: bool,
+    peek: bool,
+    quick: bool,
+) -> Vec<El> {
     let s = ix.s;
     let open = crate::view::active_chat_session(s);
     let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
@@ -35,7 +46,7 @@ pub(crate) fn chat_list(ix: &RailIndex, t: &'static Tokens, key: &str, chats: Ve
     // A project's list keeps it in the shared sidebar layout; Quick chats keep it on this device.
     let all = if peek {
         s.rail.peek.shown_all() || s.rail.drag.peek_shows_all()
-    } else if key == super::QUICK_LIST {
+    } else if quick {
         s.rail.shown_all.contains(key)
     } else {
         s.chats_shown_all(key)
@@ -49,13 +60,13 @@ pub(crate) fn chat_list(ix: &RailIndex, t: &'static Tokens, key: &str, chats: Ve
         .map(|(i, chat)| chat_row(ix, t, chat, Some(i) == pinned, peek))
         .collect();
     if hidden > 0 || all {
-        out.push(show_more(t, key, hidden, all, nested, peek));
+        out.push(show_more(t, key, hidden, all, nested, peek, quick));
     }
     out
 }
 
 /// `RailShowMore`: a 30 px row whose muted words sit on the title column.
-fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bool, peek: bool) -> El {
+fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bool, peek: bool, quick: bool) -> El {
     let c = &t.colors;
     let list = key.to_owned();
     let words = if all { "Show less".to_owned() } else { format!("Show {hidden} more") };
@@ -83,7 +94,7 @@ fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bo
         .on_press(move |s: &mut State| {
             if peek {
                 s.rail.peek.toggle_shown_all();
-            } else if list != super::QUICK_LIST {
+            } else if !quick {
                 s.toggle_chats_shown_all(&list);
             } else if !s.rail.shown_all.remove(&list) {
                 s.rail.shown_all.insert(list.clone());

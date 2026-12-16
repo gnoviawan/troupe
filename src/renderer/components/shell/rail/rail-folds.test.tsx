@@ -55,12 +55,8 @@ describe('rail folds', () => {
     expect(other.result.current).toBe(false)
     act(() => foldAllProjects(['a', 'b', 'c'], true))
     expect(open.result.current).toBe(false)
-    expect(sent.map((op) => op.op)).toEqual([
-      'setCollapsed',
-      'setFocusMode',
-      'placeProjects',
-      'foldProjects'
-    ])
+    // A fold places an unplaced project in the same op: no separate placeProjects write.
+    expect(sent.map((op) => op.op)).toEqual(['foldProjects', 'setFocusMode', 'foldProjects'])
   })
 
   it('keeps Show more in the shared layout, and on the mount without a section', () => {
@@ -74,5 +70,23 @@ describe('rail folds', () => {
     const peek = renderHook(() => useShowAllChats(undefined))
     act(() => peek.result.current[1](true))
     expect(peek.result.current[0]).toBe(true)
+  })
+
+  it('keeps a Show more pressed before the first read when the record never set it', () => {
+    const { result } = renderHook(() => useShowAllChats('project:a'))
+    act(() => result.current[1](true))
+    expect(result.current[0]).toBe(true)
+    act(() => {
+      sharedLayout(['a'])
+    })
+    expect(result.current[0]).toBe(true)
+    // A record that says otherwise wins.
+    act(() => {
+      const layout = useSidebarLayoutStore.getState().layout!
+      useSidebarLayoutStore.setState({
+        layout: applySidebarOp(layout, { op: 'setShowAll', section: 'project:a', showAll: false })
+      })
+    })
+    expect(result.current[0]).toBe(false)
   })
 })

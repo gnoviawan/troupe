@@ -279,7 +279,13 @@ describe('applySidebarOp: collapse all, expand all, focus mode', () => {
       collapsed: true
     })
     expect(layout.projects.a!.collapsed).toBe(true)
-    expect(layout.projects.gone).toBeUndefined()
+    // A project with no entry gets one with its fold, after the ungrouped projects.
+    expect(layout.projects.gone).toMatchObject({ groupId: null, collapsed: true })
+    expect(layout.projects.gone!.key > layout.projects.b!.key).toBe(true)
+    // Dropping a fold places nothing.
+    expect(
+      applySidebarOp(layout, { op: 'foldProjects', ids: ['never'], collapsed: null }).projects.never
+    ).toBeUndefined()
     expect(applySidebarOp(layout, { op: 'foldProjects', ids: ['a'], collapsed: true })).toBe(layout)
     layout = applySidebarOp(layout, { op: 'foldProjects', ids: ['b'], collapsed: null })
     expect(layout.projects.b!.collapsed).toBeUndefined()

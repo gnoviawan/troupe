@@ -145,7 +145,9 @@ export type SidebarOp =
   | { op: 'setShowAll'; section: string; showAll: boolean }
   /**
    * Fold (`true`) or unfold (`false`) the chats of these projects, or drop
-   * their fold (`null`) so focus mode decides: Collapse all and Expand all.
+   * their fold (`null`) so focus mode decides: a row's chevron, Collapse all
+   * and Expand all. A project with no entry gets one (after the ungrouped
+   * projects) in the same write, so its fold holds.
    */
   | { op: 'foldProjects'; ids: string[]; collapsed: boolean | null }
   /** Turning focus mode on drops every project fold, so only the open project shows its chats. */

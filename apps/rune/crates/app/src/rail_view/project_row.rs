@@ -180,7 +180,7 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
             .gap(1.0)
             // The chat list's `pb-1` under its last row.
             .pb(4.0)
-            .children(chat_list(ix, t, &project.id, chats, true, false))
+            .children(chat_list(ix, t, &project.id, chats, true, false, false))
             .transition(fold_transition(still)),
     );
     out

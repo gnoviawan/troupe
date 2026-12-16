@@ -2,11 +2,7 @@ import { useState } from 'react'
 import { isProjectExpanded, ownEntry } from '@/lib/sidebar-layout'
 import { useActiveProjectId } from '@/stores/project-store'
 import { useProjectChatsHidden, useShellLayoutStore } from '@/stores/shell-layout-store'
-import {
-  dispatchSidebarOp,
-  useSidebarLayout,
-  useSidebarLayoutStore
-} from '@/stores/sidebar-layout-store'
+import { dispatchSidebarOp, useSidebarLayout } from '@/stores/sidebar-layout-store'
 import { logRailEvent } from '../shell-log'
 
 /**
@@ -29,33 +25,19 @@ export function useProjectChatsExpanded(projectId: string): boolean {
   return layout ? isProjectExpanded(layout, projectId, activeProjectId) : !hiddenHere
 }
 
-/** A project the layout has no entry for gets one first, or its fold would not hold. */
-function ensurePlaced(projectIds: string[]): void {
-  const layout = useSidebarLayoutStore.getState().layout
-  const missing = projectIds.filter((id) => !layout?.projects[id])
-  if (missing.length > 0) dispatchSidebarOp({ op: 'placeProjects', ids: missing })
-}
-
-/** Fold or unfold one project's chats. */
+/**
+ * Fold or unfold one project's chats. `foldProjects` gives a project with no
+ * entry one in the same write, so the fold holds.
+ */
 export function setProjectChatsExpanded(projectId: string, expanded: boolean): void {
   logRailEvent(`${expanded ? 'expand' : 'collapse'} chats ${projectId}`)
-  if (useSidebarLayoutStore.getState().layout) {
-    ensurePlaced([projectId])
-    dispatchSidebarOp({
-      op: 'setCollapsed',
-      target: 'project',
-      id: projectId,
-      collapsed: !expanded
-    })
-    return
-  }
+  if (dispatchSidebarOp({ op: 'foldProjects', ids: [projectId], collapsed: !expanded })) return
   useShellLayoutStore.getState().setProjectChatsHidden(projectId, !expanded)
 }
 
 /** Collapse all (`true`) or Expand all (`false`) of these projects' chats. */
 export function foldAllProjects(projectIds: string[], collapsed: boolean): void {
   logRailEvent(`${collapsed ? 'collapse' : 'expand'} all chats (${projectIds.length} projects)`)
-  ensurePlaced(projectIds)
   dispatchSidebarOp({ op: 'foldProjects', ids: projectIds, collapsed })
 }
 
@@ -67,13 +49,14 @@ export function setFocusMode(on: boolean): void {
 
 /**
  * A chat list's Show more: kept in the shared layout under `section`, or on
- * this mount only when there is no section (the peek) or no layout yet.
+ * this mount only when there is no section (the peek) or no layout yet. A
+ * record that never set it keeps this mount's choice (Show more pressed
+ * before the record was read stays pressed).
  */
 export function useShowAllChats(section: string | undefined): [boolean, (next: boolean) => void] {
   const layout = useSidebarLayout()
   const [local, setLocal] = useState(false)
-  const shared =
-    section && layout ? ownEntry(layout.sections, section)?.showAll === true : undefined
+  const shared = section && layout ? ownEntry(layout.sections, section)?.showAll : undefined
   const set = (next: boolean): void => {
     if (section && dispatchSidebarOp({ op: 'setShowAll', section, showAll: next })) return
     setLocal(next)

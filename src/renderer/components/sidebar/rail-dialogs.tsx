@@ -52,7 +52,7 @@ export function RailDialogs({
         title="Delete group folder"
         message={
           groupDeleteConfirm?.deleteProjects
-            ? `Delete the group folder "${groupDeleteConfirm.group.name}" and all projects inside it? This action cannot be undone.`
+            ? `Delete the group folder "${groupDeleteConfirm.group.name}" and the ${groupDeleteConfirm.group.projectIds.length} ${groupDeleteConfirm.group.projectIds.length === 1 ? 'project' : 'projects'} inside it? This action cannot be undone.`
             : `Delete the group folder "${groupDeleteConfirm?.group.name ?? ''}"? Projects inside this group will be moved to the root folder list.`
         }
         confirmLabel="Delete"

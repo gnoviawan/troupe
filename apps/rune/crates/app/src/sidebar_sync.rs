@@ -77,6 +77,12 @@ pub struct SidebarSync {
     /// This device's `project-prefs` could not be read: its saved groups are unknown, so it
     /// does not import its arrangement (a groupless import would reach every device).
     pub(crate) prefs_unread: bool,
+    /// A read of the record failed: what is held may be stale. The next edit or link reads
+    /// again before writing (a host that is down is not asked in a loop).
+    reread_owed: bool,
+    /// The host holds a record this build cannot read (a later version): nothing is written over
+    /// it, and the rail keeps its device-only behaviour.
+    unsupported: bool,
 }
 
 impl SidebarSync {
@@ -166,12 +172,58 @@ impl State {
         self.send(client::ws::Command::Watch { watch: WsWatchName::Store, scope: KEY.to_owned() });
     }
 
-    /// Hold `stored` (the host's stored value, `None` when the key is absent) as the record.
+    /// Hold `stored` (the host's stored value, `None` when the key is absent) as the record. A
+    /// value this build cannot read is held as no record, and marked so it is never imported over.
     fn sidebar_hold(&mut self, stored: Option<Value>) {
+        let data = stored.as_ref().map(|value| persistence::unwrap_stored(value.clone()));
+        let unsupported = data.as_ref().is_some_and(|data| !sidebar_layout::is_supported(data));
+        if unsupported && !self.session.sidebar.unsupported {
+            log::warn!("[sidebar-layout] the shared layout is a version this build cannot read; leaving it alone");
+        }
         let sync = &mut self.session.sidebar;
-        sync.layout = stored.as_ref().map(|value| sidebar_layout::parse(&persistence::unwrap_stored(value.clone())));
+        sync.unsupported = unsupported;
+        sync.layout = data.filter(|_| !unsupported).map(|data| sidebar_layout::parse(&data));
         sync.expected = stored.unwrap_or(Value::Null);
         sync.refresh();
+    }
+
+    /// A new link: what failed to read on the last one is read again (`project-prefs` this
+    /// device could not read, a record read that failed).
+    pub(crate) fn sidebar_reconnected(&mut self) {
+        if self.session.sidebar.prefs_unread && self.prefs_answered() {
+            log::info!("[sidebar-layout] reading this device's prefs again");
+            self.call(WsRequestType::StoreRead, json!({ "key": self.device_key(crate::sync::PREFS_KEY) }), Pending::RereadPrefs);
+        }
+        if self.session.sidebar.reread_owed && !self.session.sidebar.writing && self.session.sidebar.read == Read::Done {
+            self.sidebar_reconcile();
+        }
+    }
+
+    /// This device's `project-prefs`, read again after they were unreadable. Once they read, a
+    /// host with no shared record imports this device's arrangement with its saved groups (they
+    /// join the store first, as React's `mergeRecoveredPrefs` does).
+    pub(crate) fn sidebar_prefs_reread(&mut self, result: Result<Option<Value>, WsError>) {
+        let record = match result {
+            Ok(reply) => match crate::sync::stored_value(reply).map(serde_json::from_value::<model::prefs::Record>) {
+                Some(Ok(record)) => Some(record),
+                None => None,
+                Some(Err(e)) => return log::warn!("[sidebar-layout] this device's prefs stay unreadable: {e}"),
+            },
+            Err(e) => return log::warn!("[sidebar-layout] reading this device's prefs again failed: {}", e.code),
+        };
+        self.session.sidebar.prefs_unread = false;
+        if self.session.sidebar.layout.is_none() {
+            let saved = record.as_ref().map(|r| r.groups.clone()).unwrap_or_default();
+            let store = &mut self.session.projects.store;
+            for group in saved {
+                if !store.groups.iter().any(|g| g.id == group.id) {
+                    store.groups.push(group);
+                }
+            }
+        }
+        self.projects_step(model::projects::Event::LoadProjectPrefs(record));
+        self.hydrate_project_secrets();
+        self.sidebar_settle();
     }
 
     /// A read of the record answered (after a lost import).
@@ -179,19 +231,26 @@ impl State {
         self.session.sidebar.writing = false;
         match result {
             Ok(reply) => {
+                self.session.sidebar.reread_owed = false;
                 self.sidebar_hold(stored_raw(reply.as_ref()));
                 self.session.sidebar.read = Read::Done;
                 if std::mem::take(&mut self.session.sidebar.missed) {
                     // Another device wrote after the host answered this read: read again.
                     return self.sidebar_reconcile();
                 }
+                if self.session.sidebar.layout.is_none() && self.session.sidebar.settled {
+                    // The record is gone (deleted on the host): settle again, which imports.
+                    log::info!("[sidebar-layout] the shared layout is gone; importing this device's order");
+                    self.session.sidebar.settled = false;
+                    return self.sidebar_settle();
+                }
                 self.sidebar_push();
                 self.sidebar_flush();
             }
             Err(e) => {
-                // The last record read stays; the next watch frame or edit picks up from there.
+                // The last record read stays; the next edit or link reads again first.
                 log::warn!("[sidebar-layout] reading the shared layout failed: {}", e.code);
-                self.sidebar_flush();
+                self.session.sidebar.reread_owed = true;
             }
         }
     }
@@ -208,6 +267,11 @@ impl State {
         if self.session.sidebar.layout.is_some() {
             self.sidebar_push();
             self.sidebar_flush();
+            return;
+        }
+        if self.session.sidebar.unsupported {
+            // Not settled, nothing imported: the host's record stays as it is.
+            self.session.sidebar.settled = false;
             return;
         }
         if self.session.sidebar.prefs_unread {
@@ -268,8 +332,10 @@ impl State {
     /// Show `op` at once and write it after the ops before it. `false` when there is no record
     /// to apply it to yet: the caller keeps its device-only behaviour.
     pub(crate) fn sidebar_apply(&mut self, op: Op) -> bool {
+        // A record held from the last link counts while the new link settles: the op shows at
+        // once and goes when the record is read again (`sidebar_settle` flushes it).
         let sync = &mut self.session.sidebar;
-        if !sync.settled || sync.layout.is_none() {
+        if sync.layout.is_none() {
             return false;
         }
         sync.pending.push_back(op);
@@ -283,6 +349,10 @@ impl State {
         let sync = &self.session.sidebar;
         if sync.writing || !sync.settled {
             return;
+        }
+        if sync.reread_owed && !sync.pending.is_empty() {
+            // A read failed earlier: read what the host holds before writing over it.
+            return self.sidebar_reconcile();
         }
         let (Some(op), Some(layout)) = (sync.pending.front(), &sync.layout) else { return };
         let mut next = layout.clone();
@@ -389,9 +459,12 @@ impl State {
                 self.sidebar_write(next, Write::Op(attempt));
             }
             Err(e) => {
+                // The op goes; what is held may be stale (a frame may have been missed while the
+                // write was out): the next edit or link reads again first.
                 log::warn!("[sidebar-layout] reading the shared layout again failed: {}", e.code);
                 self.sidebar_drop_front();
-                self.sidebar_flush();
+                self.session.sidebar.reread_owed = true;
+                self.session.sidebar.missed = false;
             }
         }
     }
@@ -413,10 +486,14 @@ impl State {
             return;
         }
         if !exists {
-            // No record (yet, or a failed import): settle again, which imports.
             if !self.session.sidebar.settled {
+                // No record (yet, or a failed import): settle again, which imports.
                 self.sidebar_hold(None);
                 self.sidebar_settle();
+            } else if self.session.sidebar.layout.is_some() {
+                // The record may be gone, or the host failed to read it for the watch: a read
+                // tells which (`sidebar_read` imports again when it is gone).
+                self.sidebar_reconcile();
             }
             return;
         }
