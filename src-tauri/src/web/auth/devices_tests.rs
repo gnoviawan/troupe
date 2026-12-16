@@ -545,3 +545,25 @@ fn an_access_change_settles_an_open_change_request() {
     assert!(memory.approval_code_hash.is_none());
     assert!(!memory.changes_requested());
 }
+
+#[test]
+fn revoking_names_the_device_and_a_second_revoke_says_already_revoked() {
+    let mut connect = device("device-win", Access::FullControl, Approval::Approved, None);
+    connect.origin = DeviceOrigin::Connect;
+    connect.platform = "windows".into();
+    let (dir, auth) = auth_with(vec![connect]);
+    let before = auth.device("device-win").unwrap();
+    assert_eq!(
+        revoke_log_line(&before, false),
+        "Remote device revoked id=device-win origin=connect platform=windows"
+    );
+    assert_eq!(revoke_device(&auth, "device-win"), Ok(()));
+    assert!(persisted_device(&dir, "device-win").revoked);
+    assert_eq!(revoke_device(&auth, "device-win"), Ok(()));
+    assert!(persisted_device(&dir, "device-win").revoked);
+    assert_eq!(
+        revoke_log_line(&auth.device("device-win").unwrap(), true),
+        "Remote device already revoked id=device-win origin=connect platform=windows"
+    );
+    assert_eq!(revoke_device(&auth, "device-missing").unwrap_err().code, DEVICE_NOT_FOUND_CODE);
+}
