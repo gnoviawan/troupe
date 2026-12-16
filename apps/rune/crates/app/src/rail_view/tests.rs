@@ -564,3 +564,21 @@ fn a_fold_made_while_the_link_settles_again_is_kept_and_written_once_it_has() {
     assert_ne!(Some(call), before);
     assert_eq!(value["data"]["projects"]["p-a"]["collapsed"], json!(true));
 }
+
+#[test]
+fn quick_chats_show_more_leaves_a_quick_chats_projects_shared_show_more_alone() {
+    let mut rt = with_shared_layout(3);
+    let s = &mut rt.state;
+    assert!(s.session.sidebar.shown().is_some(), "the shared layout is read");
+    assert!(!s.chats_shown_all("quick-chats"));
+    // Quick chats' Show more (its list key is `quick-chats` too) stays on this device, and the
+    // shared Show more of a project whose id is `quick-chats` is left as it is.
+    s.rail.shown_all.insert("quick-chats".to_owned());
+    assert!(!s.chats_shown_all("quick-chats"), "the project's list is untouched");
+    s.toggle_chats_shown_all("quick-chats");
+    assert!(s.chats_shown_all("quick-chats"));
+    assert!(s.rail.shown_all.contains("quick-chats"), "Quick chats' own Show more is untouched");
+    let (_, value) = layout_write(s).expect("the project's Show more is written");
+    assert_eq!(value["data"]["sections"]["project:quick-chats"]["showAll"], json!(true));
+    assert!(value["data"]["sections"].get("quick-chats").is_none());
+}

@@ -228,7 +228,12 @@ export function useRailController({
     if (groupDeleteConfirm) {
       const { group, deleteProjects } = groupDeleteConfirm
       const now = useProjectStore.getState().groups.find((g) => g.id === group.id)
-      if (deleteProjects && now && now.projectIds.join('\n') !== group.projectIds.join('\n')) {
+      // Compared id by id: ids are any text, so a joined string could match two different lists.
+      const same =
+        now !== undefined &&
+        now.projectIds.length === group.projectIds.length &&
+        now.projectIds.every((id, index) => id === group.projectIds[index])
+      if (deleteProjects && now && !same) {
         // Another device changed the group while its delete was open: show its projects now
         // and ask again.
         setGroupDeleteConfirm({ group: now, deleteProjects, projectNames: projectNamesOf(now) })
