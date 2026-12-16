@@ -3,7 +3,8 @@
  * focus to the row above or below, through groups, projects, folders and
  * chats as the Rail shows them; Left and Right fold and unfold; on a chat
  * row, P pins or unpins and E archives. Rows carry `data-rail-row`; the
- * list they move through carries `data-rail-rows`.
+ * list they move through carries `data-rail-rows`. Only rows take Up and
+ * Down: Show more and the rows' own controls stay Tab stops.
  */
 
 /** What a key does on a Rail row. */
@@ -13,6 +14,8 @@ export type RailRowKey = 'up' | 'down' | 'fold' | 'unfold' | 'pin' | 'archive'
 export const RAIL_ROW_ATTR = 'data-rail-row'
 /** The attribute of the list the rows move through. */
 export const RAIL_ROWS_ATTR = 'data-rail-rows'
+/** The project a project or chat row belongs to, so Left on a chat finds its own project. */
+export const RAIL_ROW_PROJECT_ATTR = 'data-rail-project'
 
 /** The Rail row action of a key with no modifier; `null` for any other key. */
 export function railRowKey(event: {
@@ -61,14 +64,22 @@ export function moveRailFocus(from: HTMLElement, step: -1 | 1): boolean {
   return true
 }
 
-/** Focus the nearest row of `kind` above `from` (a chat's project); `false` if none. */
-export function focusRailRowAbove(from: HTMLElement, kind: string): boolean {
-  const rows = reachableRows(from)
-  for (let at = rows.indexOf(from) - 1; at >= 0; at--) {
-    if (rows[at]!.getAttribute(RAIL_ROW_ATTR) === kind) {
-      rows[at]!.focus()
-      return true
-    }
-  }
-  return false
+/** Focus the row of `projectId`'s project; `false` if it is not drawn. */
+export function focusRailProject(from: HTMLElement, projectId: string): boolean {
+  const row = reachableRows(from).find(
+    (row) =>
+      row.getAttribute(RAIL_ROW_ATTR) === 'project' &&
+      row.getAttribute(RAIL_ROW_PROJECT_ATTR) === projectId
+  )
+  if (!row) return false
+  row.focus()
+  return true
+}
+
+/**
+ * Before `from` leaves its list (E archives or unarchives it), focus the row
+ * below it, else the row above, else its project, so the keys keep working.
+ */
+export function focusRailNeighbour(from: HTMLElement, projectId: string): boolean {
+  return moveRailFocus(from, 1) || moveRailFocus(from, -1) || focusRailProject(from, projectId)
 }

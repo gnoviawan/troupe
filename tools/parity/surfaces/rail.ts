@@ -254,6 +254,28 @@ export const RAIL: Surface[] = [
     ]
   },
   {
+    id: 'rail.keyboard',
+    area: 'rail',
+    title: 'Rail row keys: Up and Down between rows, P pins, E archives',
+    source: { journey: 'starter' },
+    roi: '[data-testid="shell-rail"]',
+    steps: [
+      DASHBOARD,
+      // A click on the seeded chat's row opens it and leaves the row focused.
+      step(
+        'b-chat-row',
+        [click(css('[data-testid="rail-project-chats"] button[aria-label^="How does the web"]'))],
+        see('Where else is the chat route parsed?')
+      ),
+      // Up goes to alpha's row, Down comes back to the chat (the focus ring shows where).
+      step('c-up', [press('ArrowUp')]),
+      step('d-down', [press('ArrowDown')]),
+      // The pin shows as the row's pin mark (its name says "pinned", which no check reads).
+      step('e-pin', [press('p')]),
+      step('f-archive', [press('e')], see('Archived (1)'))
+    ]
+  },
+  {
     id: 'rail.collapse',
     area: 'rail',
     title: 'Collapse the rail',

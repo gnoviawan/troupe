@@ -20,7 +20,7 @@ import {
 import { railChatsListId } from '../shell/rail-layout'
 import { logRailEvent } from '../shell/shell-log'
 import { useProjectChats, useProjectHasChats } from '../shell/use-project-chats'
-import { ProjectIconItem } from './project-icon-item'
+import { ProjectIconItem, type ProjectIconItemProps } from './project-icon-item'
 import { ProjectItem, type ProjectItemProps } from './project-item'
 
 /**
@@ -39,7 +39,7 @@ export const RailProjectItem = memo(function RailProjectItem(
   return (
     <RailWorktreeSwitcher project={props.project} side={collapsed ? 'right' : 'bottom'}>
       {collapsed ? (
-        <ProjectIconItem
+        <CollapsedRailProjectItem
           project={props.project}
           isActive={props.isActive}
           crashed={props.status.crashed}
@@ -58,6 +58,20 @@ export const RailProjectItem = memo(function RailProjectItem(
     </RailWorktreeSwitcher>
   )
 })
+
+/** The collapsed Rail's project icon, whose Left and Right fold its chats as the expanded row's do. */
+function CollapsedRailProjectItem(props: ProjectIconItemProps): React.JSX.Element {
+  const hasChats = useProjectHasChats(props.project)
+  const hidden = !useProjectChatsExpanded(props.project.id)
+  if (!hasChats) return <ProjectIconItem {...props} />
+  return (
+    <ProjectIconItem
+      {...props}
+      chatsExpanded={!hidden}
+      onToggleChats={() => setProjectChatsExpanded(props.project.id, hidden)}
+    />
+  )
+}
 
 /**
  * Needs-you chats the open list does not draw. A row reads live state for

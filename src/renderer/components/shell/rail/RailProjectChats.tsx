@@ -69,7 +69,14 @@ import {
   RailHoverPanelProjectRow,
   RailHoverPanelTrigger
 } from './rail-hover-panel'
-import { focusRailRowAbove, moveRailFocus, RAIL_ROW_ATTR, railRowKey } from './rail-keys'
+import {
+  focusRailNeighbour,
+  focusRailProject,
+  moveRailFocus,
+  RAIL_ROW_ATTR,
+  RAIL_ROW_PROJECT_ATTR,
+  railRowKey
+} from './rail-keys'
 import { RailWorktreeBranch } from './worktree-switcher'
 
 /**
@@ -100,6 +107,11 @@ interface RailProjectChatRowProps extends React.ComponentPropsWithoutRef<'button
   onMenuOpenChange: (open: boolean) => void
   /** Pin and move this chat (shared sidebar layout); absent on the peek or before it is read. */
   arrange?: ChatArrange
+  /**
+   * The project of a Rail row (not the peek's): the row takes Up, Down and
+   * Left (to this project) whether or not the shared layout is read yet.
+   */
+  railProjectId?: string
   /** The chat being dragged, when it is one this row could take (see `ChatArrange.takes`). */
   reorderDraggedId?: string | null
   /** Where the dragged chat would land on this row: the insertion line shows there. */
@@ -130,6 +142,7 @@ function RailProjectChatRow({
   onRequestRename,
   onMenuOpenChange,
   arrange,
+  railProjectId,
   reorderDraggedId,
   dropEdge,
   onDropMark,
@@ -223,19 +236,23 @@ function RailProjectChatRow({
               if (endedAt !== null && performance.now() - endedAt < CLICK_AFTER_DRAG_MS) return
               onOpenChat(entry)
             }}
-            {...{ [RAIL_CHAT_ROW_ATTR]: entry.id, [RAIL_ROW_ATTR]: arrange ? 'chat' : undefined }}
+            {...{
+              [RAIL_CHAT_ROW_ATTR]: entry.id,
+              [RAIL_ROW_ATTR]: railProjectId === undefined ? undefined : 'chat',
+              [RAIL_ROW_PROJECT_ATTR]: railProjectId
+            }}
             onKeyDown={(event) => {
               // The Rail's rows (not the peek's): Up and Down move between them, Left goes to the
               // project, P pins or unpins and E archives (an archived row unarchives).
-              const rowKey = arrange ? railRowKey(event) : null
+              const rowKey = railProjectId === undefined ? null : railRowKey(event)
               if (rowKey === 'up' || rowKey === 'down') {
                 if (moveRailFocus(event.currentTarget, rowKey === 'up' ? -1 : 1)) {
                   event.preventDefault()
                 }
                 return
               }
-              if (rowKey === 'fold') {
-                if (focusRailRowAbove(event.currentTarget, 'project')) event.preventDefault()
+              if (rowKey === 'fold' && railProjectId !== undefined) {
+                if (focusRailProject(event.currentTarget, railProjectId)) event.preventDefault()
                 return
               }
               if (rowKey === 'pin' && arrange && !arrange.archived) {
@@ -243,8 +260,10 @@ function RailProjectChatRow({
                 arrange.pin(!arrange.pinned)
                 return
               }
-              if (rowKey === 'archive' && arrange) {
+              if (rowKey === 'archive' && arrange && railProjectId !== undefined) {
                 event.preventDefault()
+                // The row leaves its list (to the shelf, or back from it): hand focus on first.
+                focusRailNeighbour(event.currentTarget, railProjectId)
                 arrange.archive(!arrange.archived)
                 return
               }
@@ -585,6 +604,7 @@ export function RailProjectChats({
                   onRequestRename={rename.onStart}
                   onMenuOpenChange={changeChatMenuOpen}
                   arrange={peek ? undefined : arrangeFor(id)}
+                  railProjectId={peek ? undefined : project.id}
                   reorderDraggedId={reorderDraggedId}
                   dropEdge={dropMark?.id === id && reorderDraggedId ? dropMark.edge : undefined}
                   onDropMark={(edge) =>
@@ -633,6 +653,7 @@ export function RailProjectChats({
                 onRequestRename={rename.onStart}
                 onMenuOpenChange={changeChatMenuOpen}
                 arrange={arrangeFor(card.entry.id)}
+                railProjectId={project.id}
               />
             </li>
           ))}

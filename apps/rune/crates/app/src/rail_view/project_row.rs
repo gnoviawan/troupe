@@ -52,6 +52,8 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
         return e.child(rename_field(t, &r.edit));
     }
     let menu_id = id.clone();
+    let row_key = format!("rail-group-{}", group.id);
+    s.rail.rows.drew(row_key.clone());
     e.child(
         text(group.name.clone())
             .font(sans(12.0, 500.0, 16.0))
@@ -63,9 +65,13 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
     )
     .on_key({
         let id = id.clone();
-        move |s: &mut State, key: &rune::KeyEvent, _tx: &mut Tx| {
-            // Left and Right fold and unfold the group (`rail_keys`).
+        move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
+            // Up and Down move between the rows, Left and Right fold and unfold the group
+            // (`rail_keys`).
             let fold = match crate::rail_keys::row_key(key) {
+                Some(step @ (crate::rail_keys::RowKey::Up | crate::rail_keys::RowKey::Down)) => {
+                    return crate::rail_keys::step(s, &row_key, step == crate::rail_keys::RowKey::Up, tx);
+                }
                 Some(crate::rail_keys::RowKey::Fold) if !folded => true,
                 Some(crate::rail_keys::RowKey::Unfold) if folded => false,
                 _ => return false,
@@ -189,10 +195,16 @@ pub(super) fn project_rows(
             let key_id = project.id.clone();
             let expanded = !hidden;
             let has_chats = !chats.is_empty();
+            let row_key = format!("project-item-{}", project.id);
+            s.rail.rows.drew(row_key.clone());
             project_row
-            .on_key(move |s: &mut State, key: &rune::KeyEvent, _tx: &mut Tx| {
-                // Left and Right fold and unfold the project's chats (`rail_keys`).
+            .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
+                // Up and Down move between the rows, Left and Right fold and unfold the
+                // project's chats (`rail_keys`).
                 match crate::rail_keys::row_key(key) {
+                    Some(step @ (crate::rail_keys::RowKey::Up | crate::rail_keys::RowKey::Down)) => {
+                        return crate::rail_keys::step(s, &row_key, step == crate::rail_keys::RowKey::Up, tx);
+                    }
                     Some(crate::rail_keys::RowKey::Fold) if has_chats && expanded => s.toggle_project_chats(&key_id),
                     Some(crate::rail_keys::RowKey::Unfold) if has_chats && !expanded => s.toggle_project_chats(&key_id),
                     _ => return false,

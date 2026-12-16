@@ -138,6 +138,8 @@ pub struct RailUi {
     pub project_drag_geometry: crate::rail_project_drag::DragGeometry,
     /// What the rail's cached lists were built from (`rail_stamp`).
     pub stamps: crate::rail_stamp::Stamps,
+    /// The rows the lists drew, in order, for Up and Down (`rail_keys`).
+    pub rows: crate::rail_keys::Rows,
 }
 
 impl State {

@@ -19,6 +19,7 @@ import { resetShellLayoutStoreForTests, useShellLayoutStore } from '@/stores/she
 import { useSidebarLayoutStore } from '@/stores/sidebar-layout-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import type { Project } from '@/types/project'
+import { ProjectIconItem } from '../../sidebar/project-icon-item'
 import { RAIL_HOVER_OPEN_DELAY } from '../rail-layout'
 import { RailProjectChats } from './RailProjectChats'
 import { RailDensityProvider } from './rail-density'
@@ -449,6 +450,52 @@ describe('RailProjectChats', () => {
     useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   })
 
+  it('hands focus to the next row before E archives the focused chat', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2), entry('c', 1)] })
+    useSidebarLayoutStore.setState({
+      layout: emptySidebarLayout(),
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+    render(
+      <div data-rail-rows>
+        <RailProjectChats project={project} isOpenProject />
+      </div>
+    )
+    const chatB = screen.getByRole('button', { name: 'Chat b' })
+    chatB.focus()
+    fireEvent.keyDown(chatB, { key: 'e' })
+    expect(useSidebarLayoutStore.getState().layout?.chats.b?.archivedAt).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Chat c' })).toHaveFocus()
+    // The last row hands focus to the row above it.
+    const chatC = screen.getByRole('button', { name: 'Chat c' })
+    fireEvent.keyDown(chatC, { key: 'e' })
+    expect(screen.getByRole('button', { name: 'Chat a' })).toHaveFocus()
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('moves between rows and goes to the project on Left before the layout is read', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
+    render(
+      <div data-rail-rows>
+        <button type="button" data-rail-row="project" data-rail-project="p1">
+          Alpha
+        </button>
+        <RailProjectChats project={project} isOpenProject />
+      </div>
+    )
+    const chatB = screen.getByRole('button', { name: 'Chat b' })
+    chatB.focus()
+    fireEvent.keyDown(chatB, { key: 'ArrowUp' })
+    expect(screen.getByRole('button', { name: 'Chat a' })).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat a' }), { key: 'ArrowLeft' })
+    expect(screen.getByRole('button', { name: 'Alpha' })).toHaveFocus()
+  })
+
   it('takes no drop on a row while nothing of this list is dragged', () => {
     useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
     useSidebarLayoutStore.setState({ layout: emptySidebarLayout(), dispatch: () => true })
@@ -777,6 +824,35 @@ describe('RailProjectChats on the collapsed Rail', () => {
       </RailDensityProvider>
     )
   const peek = () => screen.findByTestId('rail-chat-peek')
+
+  it('takes Up, Down and Left between the project icon and its chat icons', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
+    render(
+      <RailDensityProvider density="collapsed">
+        <div data-rail-rows>
+          <ProjectIconItem
+            project={project}
+            isActive
+            onClick={() => undefined}
+            onContextMenu={() => undefined}
+          />
+          <RailProjectChats project={project} isOpenProject />
+        </div>
+      </RailDensityProvider>
+    )
+    const icon = screen.getByRole('button', { name: /^Project: Alpha/ })
+    const chatA = screen.getByRole('button', { name: 'Chat a' })
+    const chatB = screen.getByRole('button', { name: 'Chat b' })
+    icon.focus()
+    fireEvent.keyDown(icon, { key: 'ArrowDown' })
+    expect(chatA).toHaveFocus()
+    fireEvent.keyDown(chatA, { key: 'ArrowDown' })
+    expect(chatB).toHaveFocus()
+    fireEvent.keyDown(chatB, { key: 'ArrowLeft' })
+    expect(icon).toHaveFocus()
+    fireEvent.keyDown(chatA, { key: 'ArrowUp' })
+    expect(icon).toHaveFocus()
+  })
 
   it('draws one agent icon per chat at the same 30px row, no title and no trail', () => {
     useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })

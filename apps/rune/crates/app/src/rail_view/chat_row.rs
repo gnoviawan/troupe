@@ -138,6 +138,10 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
     // The peek offers no pin or move, as React's (`arrange` absent).
     let move_project = if peek { None } else { chat.project().map(str::to_owned) };
     let move_id = chat.session_id.clone();
+    let row_key = format!("rail-{}chat-{}", if peek { "peek-" } else { "" }, chat.session_id);
+    if move_project.is_some() {
+        s.rail.rows.drew(row_key.clone());
+    }
     let pinned = !peek
         && chat.project().is_some()
         && s.session.sidebar.shown().and_then(|l| l.chats.get(&chat.session_id)).is_some_and(|e| e.pin_key.is_some());
@@ -211,7 +215,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
         } else {
             rune::Color::TRANSPARENT
         })
-        .key(format!("rail-{}chat-{}", if peek { "peek-" } else { "" }, chat.session_id))
+        .key(row_key.clone())
         .role("button")
         .label(pinned_label(crate::rail_live_view::chat_label(chat, &facts), chat.label(), pinned))
         .w_full()
@@ -267,26 +271,12 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
             }
         })
         .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
-            // The rail's rows (not the peek's): Left goes to the project, P pins or unpins and E
-            // archives (`rail_keys`).
-            if let (Some(row_key), Some(project)) = (crate::rail_keys::row_key(key), move_project.as_deref())
-                && let Some(arrange) = s.chat_arrange(project, &move_id)
+            // The rail's rows (not the peek's): Up and Down move between them, Left goes to the
+            // project, P pins or unpins and E archives (`rail_keys`).
+            if let Some(project) = move_project.as_deref()
+                && crate::rail_keys::chat_row_key(s, key, &row_key, project, &move_id, tx)
             {
-                match row_key {
-                    crate::rail_keys::RowKey::Fold => {
-                        tx.focus_when_shown(format!("project-item-{project}"), false);
-                        return true;
-                    }
-                    crate::rail_keys::RowKey::Pin if !arrange.archived => {
-                        s.pin_chat(project, &move_id, !arrange.pinned);
-                        return true;
-                    }
-                    crate::rail_keys::RowKey::Archive => {
-                        s.archive_chat(&move_id, !arrange.archived);
-                        return true;
-                    }
-                    _ => {}
-                }
+                return true;
             }
             // Alt+Up / Alt+Down moves a project chat one row (`chatMoveKey`).
             if let (Some(step), Some(project)) = (crate::rail_arrange::move_key(key), move_project.as_deref()) {
@@ -450,9 +440,14 @@ fn folder_row(
                 .child(more),
         );
     let (row_project, row_id) = (project.to_owned(), id.to_owned());
+    let row_key = format!("rail-chat-folder-{id}");
+    s.rail.rows.drew(row_key.clone());
     e.child(trailing)
         .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
             match crate::rail_keys::row_key(key) {
+                Some(step @ (crate::rail_keys::RowKey::Up | crate::rail_keys::RowKey::Down)) => {
+                    return crate::rail_keys::step(s, &row_key, step == crate::rail_keys::RowKey::Up, tx);
+                }
                 Some(crate::rail_keys::RowKey::Fold) if !collapsed => {
                     s.set_chat_folder_collapsed(&key_id, true);
                     return true;

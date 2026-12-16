@@ -7,6 +7,7 @@ import { useGitStatusStore } from '@/stores/git-status-store'
 import { useProjectStore } from '@/stores/project-store'
 import type { Project } from '@/types/project'
 import { ProjectSidebar } from './ProjectSidebar'
+import { RailDensityProvider } from './shell/rail/rail-density'
 import { useRailFilterStore } from './shell/rail/rail-filter'
 
 const {
@@ -1259,5 +1260,48 @@ describe('ProjectSidebar keyboard', () => {
     expect(two).toHaveFocus()
     fireEvent.keyDown(two, { key: 'ArrowUp' })
     expect(one).toHaveFocus()
+  })
+
+  it("skips a folding group's projects while they close", () => {
+    useProjectStore.setState({
+      groups: [{ id: 'group-1', name: 'My Folder', projectIds: ['1'], isCollapsed: false }]
+    })
+    renderWithRouter()
+    const group = screen.getByRole('button', { name: 'My Folder' })
+    group.focus()
+    fireEvent.keyDown(group, { key: 'ArrowLeft' })
+    expect(group).toHaveAttribute('aria-expanded', 'false')
+    // Project One may still be drawn on its way out; Down passes over it.
+    fireEvent.keyDown(group, { key: 'ArrowDown' })
+    expect(screen.getByRole('button', { name: /^Project: Project Two/ })).toHaveFocus()
+    useProjectStore.setState({ groups: [] })
+  })
+
+  it('moves between group and project icons on the collapsed Rail', () => {
+    useProjectStore.setState({
+      groups: [{ id: 'group-1', name: 'My Folder', projectIds: ['1'], isCollapsed: false }]
+    })
+    render(
+      <MemoryRouter>
+        <TooltipProvider>
+          <RailDensityProvider density="collapsed">
+            <ProjectSidebar {...defaultProps} />
+          </RailDensityProvider>
+        </TooltipProvider>
+      </MemoryRouter>
+    )
+    const group = screen.getByTestId('rail-group-row-group-1')
+    const one = screen.getByRole('button', { name: /^Project: Project One/ })
+    const two = screen.getByRole('button', { name: /^Project: Project Two/ })
+    group.focus()
+    fireEvent.keyDown(group, { key: 'ArrowDown' })
+    expect(one).toHaveFocus()
+    fireEvent.keyDown(one, { key: 'ArrowDown' })
+    expect(two).toHaveFocus()
+    fireEvent.keyDown(two, { key: 'ArrowUp' })
+    expect(one).toHaveFocus()
+    fireEvent.keyDown(one, { key: 'ArrowUp' })
+    expect(group).toHaveFocus()
+    useProjectStore.setState({ groups: [] })
   })
 })

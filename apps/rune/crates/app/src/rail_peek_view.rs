@@ -97,8 +97,13 @@ fn chat_icon_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, st
     let (hover_id, open_id, menu_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.clone());
     // F2 on the focused icon renames the chat in the peek, as on the expanded row.
     let rename = crate::rail_menus::can_rename(chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
+    let row_key = format!("rail-chat-{}", chat.session_id);
+    let (key_project, key_chat) = (chat.project().map(str::to_owned), chat.session_id.clone());
+    if key_project.is_some() {
+        s.rail.rows.drew(row_key.clone());
+    }
     let icon_row = square(t)
-        .key(format!("rail-chat-{}", chat.session_id))
+        .key(row_key.clone())
         .label(crate::rail_live_view::chat_label(chat, &facts))
         .fill(if open { c.rail_keycap_fill } else { rune::Color::TRANSPARENT })
         .hover(if open { c.rail_keycap_fill } else { c.row_hover })
@@ -111,6 +116,12 @@ fn chat_icon_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, st
             }
         })
         .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
+            // The collapsed rail's chats take the expanded rows' keys (`rail_keys`).
+            if let Some(project) = key_project.as_deref()
+                && crate::rail_keys::chat_row_key(s, key, &row_key, project, &key_chat, tx)
+            {
+                return true;
+            }
             let Some((id, shown)) = rename.as_ref() else { return false };
             if key.key != rune::Key::Function(2) || key.mods != rune::Mods::default() {
                 return false;

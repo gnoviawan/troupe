@@ -30,6 +30,21 @@ export interface RailGroupRowProps {
 
 const HOVER_REVEAL = 'group-hover:inline-flex group-focus-within:inline-flex'
 
+/** A group row's keys, on either density: Up and Down move between rows, Left and Right fold. */
+function groupRowKeyDown(
+  e: React.KeyboardEvent<HTMLElement>,
+  isCollapsed: boolean,
+  onToggle: () => void
+): void {
+  const key = railRowKey(e)
+  if (key === 'up' || key === 'down') {
+    if (moveRailFocus(e.currentTarget, key === 'up' ? -1 : 1)) e.preventDefault()
+  } else if ((key === 'fold' && !isCollapsed) || (key === 'unfold' && isCollapsed)) {
+    e.preventDefault()
+    onToggle()
+  }
+}
+
 /**
  * Group row of the shell Rail. At rest the icon column shows the group's folder
  * icon (in the group colour); on hover or focus it becomes a chevron and a
@@ -65,6 +80,8 @@ function RailGroupIconRow({
           type="button"
           onClick={onToggle}
           onContextMenu={onContextMenu}
+          {...{ [RAIL_ROW_ATTR]: 'group' }}
+          onKeyDown={(e) => groupRowKeyDown(e, isCollapsed, onToggle)}
           aria-expanded={!isCollapsed}
           aria-label={group.name}
           data-group-id={group.id}
@@ -165,15 +182,7 @@ function RailGroupLabelRow({
               type="button"
               onClick={onToggle}
               {...{ [RAIL_ROW_ATTR]: 'group' }}
-              onKeyDown={(e) => {
-                const key = railRowKey(e)
-                if (key === 'up' || key === 'down') {
-                  if (moveRailFocus(e.currentTarget, key === 'up' ? -1 : 1)) e.preventDefault()
-                } else if ((key === 'fold' && !isCollapsed) || (key === 'unfold' && isCollapsed)) {
-                  e.preventDefault()
-                  onToggle()
-                }
-              }}
+              onKeyDown={(e) => groupRowKeyDown(e, isCollapsed, onToggle)}
               aria-expanded={!isCollapsed}
               className={cn(
                 RAIL_ROW_INSET_CLASS,

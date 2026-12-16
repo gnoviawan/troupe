@@ -4,6 +4,7 @@ import {
   LazyMotion,
   m,
   PresenceContext,
+  useIsPresent,
   useReducedMotion
 } from 'framer-motion'
 import type { ReactNode } from 'react'
@@ -52,36 +53,68 @@ export function CollapseExpandMotion({
     <LazyMotion features={domAnimation}>
       <AnimatePresence initial={false} onExitComplete={onExitComplete}>
         {open && (
-          <m.div
-            initial={
-              reduced
-                ? false
-                : motionPreset === 'chat'
-                  ? { gridTemplateRows: '0fr' }
-                  : { gridTemplateRows: '0fr', opacity: 0 }
-            }
-            animate={
-              motionPreset === 'chat'
-                ? { gridTemplateRows: '1fr' }
-                : { gridTemplateRows: '1fr', opacity: 1 }
-            }
-            exit={
-              reduced
-                ? { opacity: 0 }
-                : motionPreset === 'chat'
-                  ? { gridTemplateRows: '0fr' }
-                  : { gridTemplateRows: '0fr', opacity: 0 }
-            }
-            transition={reduced ? { duration: 0 } : collapseExpandTransition}
-            className={cn('grid overflow-hidden', className)}
+          <CollapseExpandBody
+            reduced={reduced}
+            motionPreset={motionPreset}
+            transition={collapseExpandTransition}
+            className={className}
           >
-            <div className="min-h-0 overflow-hidden">
-              {/* `initial={false}` must stop at this shell; inherited, it blocks every child entrance. */}
-              <PresenceContext.Provider value={null}>{children}</PresenceContext.Provider>
-            </div>
-          </m.div>
+            {children}
+          </CollapseExpandBody>
         )}
       </AnimatePresence>
     </LazyMotion>
+  )
+}
+
+/**
+ * The animated shell. While it closes it stays drawn but leaves the page
+ * (`inert`): its rows take no focus, keys or clicks, so keyboard navigation
+ * that skips inert rows (the Rail's Up and Down) passes over a closing list.
+ */
+function CollapseExpandBody({
+  reduced,
+  motionPreset,
+  transition,
+  className,
+  children
+}: {
+  reduced: boolean
+  motionPreset: 'default' | 'chat'
+  transition: typeof DEFAULT_COLLAPSE | typeof CHAT_COLLAPSE
+  className?: string
+  children: ReactNode
+}): React.JSX.Element {
+  const present = useIsPresent()
+  return (
+    <m.div
+      {...(present ? {} : { inert: '' })}
+      initial={
+        reduced
+          ? false
+          : motionPreset === 'chat'
+            ? { gridTemplateRows: '0fr' }
+            : { gridTemplateRows: '0fr', opacity: 0 }
+      }
+      animate={
+        motionPreset === 'chat'
+          ? { gridTemplateRows: '1fr' }
+          : { gridTemplateRows: '1fr', opacity: 1 }
+      }
+      exit={
+        reduced
+          ? { opacity: 0 }
+          : motionPreset === 'chat'
+            ? { gridTemplateRows: '0fr' }
+            : { gridTemplateRows: '0fr', opacity: 0 }
+      }
+      transition={reduced ? { duration: 0 } : transition}
+      className={cn('grid overflow-hidden', className)}
+    >
+      <div className="min-h-0 overflow-hidden">
+        {/* `initial={false}` must stop at this shell; inherited, it blocks every child entrance. */}
+        <PresenceContext.Provider value={null}>{children}</PresenceContext.Provider>
+      </div>
+    </m.div>
   )
 }

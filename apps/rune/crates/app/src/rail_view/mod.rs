@@ -218,6 +218,8 @@ thread_local! {
 fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Option<El>) -> El {
     #[cfg(test)]
     LIST_BUILDS.with(|n| n.set(n.get() + 1));
+    // The rows below note themselves as they are drawn (`rail_keys`).
+    s.rail.rows.clear();
     let ix = &RailIndex::new(s);
     let mut projects = col()
         .w_full()
@@ -291,8 +293,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
         projects = projects.child(crate::rail_archive::projects_tail(s, t));
     }
 
-    // Up and Down move between the rail's rows (`rail_keys`).
-    let mut body = if collapsed { col().w_full() } else { col().w_full().directional_focus() };
+    let mut body = col().w_full();
     if collapsed {
         // The Projects header becomes `RailSectionDivider`, whose 12 px top pad stands in for
         // 12 of the 22 px over the expanded header, so the project rows keep their y.
