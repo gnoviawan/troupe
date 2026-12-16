@@ -1,12 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+// `enrolled.value = false` models a device whose `/ws` enrollment has not landed yet.
+const enrolled = vi.hoisted(() => ({ value: true }))
+
 vi.mock('../device-credential-store', () => ({
-  loadDeviceCredential: vi.fn(async () => ({
-    deviceId: 'device-1',
-    credential: 'cred-1',
-    publicSpki: 'device-spki',
-    hostPublicSpki: 'host-spki'
-  })),
+  loadDeviceCredential: vi.fn(async () =>
+    enrolled.value
+      ? {
+          deviceId: 'device-1',
+          credential: 'cred-1',
+          publicSpki: 'device-spki',
+          hostPublicSpki: 'host-spki'
+        }
+      : undefined
+  ),
   saveDeviceCredential: vi.fn(async () => {}),
   clearDeviceCredential: vi.fn(async () => {}),
   listStoredHostIds: vi.fn(async () => [])
@@ -33,7 +40,11 @@ import {
   RELAY_CONNECT_AUTH_HEADER,
   setActiveRemoteRoute
 } from '../active-remote-route'
-import { SESSION_EXCHANGE_TIMEOUT_MS } from '../device-session'
+import {
+  __resetDeviceSessionsForTesting,
+  SESSION_EXCHANGE_TIMEOUT_MS,
+  trackDeviceHandshake
+} from '../device-session'
 import { getJson, RELAY_ADMISSION_UNKNOWN_CODE } from '../ipc/http'
 import { worktreeApi } from '../worktree-api'
 
@@ -95,7 +106,7 @@ describe('Connect bearer on relay routes', () => {
   })
 })
 
-describe('remote device-session exchange after a 401', () => {
+describe('remote device-session exchange that cannot finish', () => {
   const fetchMock = vi.fn<typeof fetch>()
 
   beforeEach(() => {
@@ -408,5 +419,80 @@ describe('remote HTTP bound to one route snapshot', () => {
     expect(await getJson('/fs/read?path=a.txt')).toMatchObject({ code: 'E2EE_ONLY' })
     expect(await getJson('/fs/read?path=b.txt')).toMatchObject({ code: 'E2EE_ONLY' })
     expect(calls('/fs/read')).toHaveLength(1)
+  })
+})
+
+describe('remote HTTP sends a device session first', () => {
+  const fetchMock = vi.fn<typeof fetch>()
+  const apiAuth: Array<string | undefined> = []
+  const challengeCalls = () =>
+    fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/session/challenge')).length
+
+  beforeEach(() => {
+    __resetActiveRemoteRouteForTesting()
+    __resetDeviceSessionsForTesting()
+    enrolled.value = true
+    apiAuth.length = 0
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/health')) return new Response(JSON.stringify({ ok: true }))
+      if (url.endsWith('/api/auth/session/challenge')) {
+        return new Response(
+          JSON.stringify({ hostId: 'host-1', nonce: 'n-1', expiresAt: Date.now() + 30_000 })
+        )
+      }
+      if (url.endsWith('/api/auth/session')) {
+        return new Response(
+          JSON.stringify({ session: 'remote-sess-1', expiresAt: Date.now() + 300_000 })
+        )
+      }
+      const authorization = (init?.headers as Record<string, string> | undefined)?.Authorization
+      apiAuth.push(authorization)
+      if (!authorization) {
+        return new Response(JSON.stringify({ success: false, error: 'no', code: 'UNAUTHORIZED' }), {
+          status: 401
+        })
+      }
+      return new Response(JSON.stringify({ success: true, data: [] }))
+    })
+    setActiveRemoteRoute({
+      hostId: 'host-1',
+      hostPublicSpki: 'host-spki',
+      route: { url: 'https://host.example.ts.net', kind: 'tunnel' }
+    })
+  })
+
+  afterEach(() => {
+    __resetActiveRemoteRouteForTesting()
+    __resetDeviceSessionsForTesting()
+    enrolled.value = true
+    vi.unstubAllGlobals()
+  })
+
+  it('waits for the /ws handshake that enrolls the device, then sends the first request with a session', async () => {
+    enrolled.value = false
+    let finishHandshake: () => void = () => {}
+    trackDeviceHandshake(
+      new Promise<void>((resolve) => {
+        finishHandshake = resolve
+      })
+    )
+
+    const pending = worktreeApi.list('/repo')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(apiAuth).toEqual([])
+
+    enrolled.value = true
+    finishHandshake()
+    expect(await pending).toMatchObject({ success: true })
+    expect(apiAuth).toEqual(['Bearer remote-sess-1'])
+  })
+
+  it('mints a session before the first request instead of after a credential=none 401', async () => {
+    expect(await getJson('/server/config')).toMatchObject({ success: true })
+    expect(apiAuth).toEqual(['Bearer remote-sess-1'])
+    expect(challengeCalls()).toBe(1)
   })
 })

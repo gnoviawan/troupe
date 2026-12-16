@@ -1307,6 +1307,10 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(due) = state.pages_wake() {
         tx.wake_at(due);
     }
+    // Last among the host work: requests held for the `/ws` sign-in this poll start their clock.
+    if let Some(due) = state.session.host.as_mut().and_then(|host| host.session_wait_due(now)) {
+        tx.wake_at(due);
+    }
     // Last: the route the app moved to this poll, after the store effects wrote theirs.
     state.chat_route_sync();
     changed

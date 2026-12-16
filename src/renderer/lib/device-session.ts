@@ -344,7 +344,7 @@ export function trackDeviceHandshake(handshake: Promise<unknown>): void {
 }
 
 /** Wait (bounded) for in-flight handshakes. `false` when none was in flight. */
-async function waitForDeviceHandshake(signal?: AbortSignal | null): Promise<boolean> {
+export async function waitForDeviceHandshake(signal?: AbortSignal | null): Promise<boolean> {
   if (deviceHandshakes.size === 0) return false
   let timer: ReturnType<typeof setTimeout> | undefined
   const budget = new Promise<void>((resolve) => {

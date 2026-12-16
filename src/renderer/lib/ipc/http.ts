@@ -60,7 +60,8 @@ import {
   deviceFetch,
   handleDeviceSessionRefusal,
   isDeviceTrustErrorCode,
-  SESSION_EXCHANGE_TIMEOUT_MS
+  SESSION_EXCHANGE_TIMEOUT_MS,
+  waitForDeviceHandshake
 } from '../device-session'
 import { isTauriContext } from '../tauri-runtime'
 import { flagRemotePolicyOff, getWebAuthGateState } from '../web-auth-gate'
@@ -459,7 +460,6 @@ export async function fetchServerWithAuth(
   signal?: AbortSignal | null,
   opts?: {
     requireSecureTransport?: boolean
-    ensureDeviceSession?: boolean
     refreshAuthOn401?: boolean
   }
 ): Promise<Response> {
@@ -487,9 +487,18 @@ export async function fetchServerWithAuth(
       : relayAdmissionUnknownResponse()
   }
   if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
-  if (opts?.ensureDeviceSession && !getActiveRemoteAuthHeaders().Authorization) {
-    await mintActiveRemoteDeviceSession(signal, remote)
+  // Whether this request already tried to mint and still has no session, so a
+  // 401 does not run a second exchange that would fail the same way.
+  let mintedWithoutSession = false
+  if (!getActiveRemoteAuthHeaders().Authorization) {
+    // Session first: a `/ws` handshake in flight may be enrolling this device,
+    // and a request sent before it lands is refused as `credential=none`.
+    await waitForDeviceHandshake(signal)
     if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
+    if (!getActiveRemoteAuthHeaders().Authorization) {
+      mintedWithoutSession = !(await mintActiveRemoteDeviceSession(signal, remote))
+      if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
+    }
   }
   let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
   if (await noteE2eeOnlyRefusal(remote, res)) {
@@ -507,9 +516,11 @@ export async function fetchServerWithAuth(
   ) {
     return res
   }
-  if (res.status === 401 && opts?.refreshAuthOn401 !== false) {
+  if (res.status === 401 && opts?.refreshAuthOn401 !== false && !mintedWithoutSession) {
     if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
     clearActiveRemoteDeviceSession()
+    await waitForDeviceHandshake(signal)
+    if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
     if (await mintActiveRemoteDeviceSession(signal, remote)) {
       if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
       res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
@@ -644,7 +655,7 @@ export async function postJsonOnce<T>(
         signal
       }),
       signal,
-      isFrontendLog ? { ensureDeviceSession: true, refreshAuthOn401: false } : undefined
+      isFrontendLog ? { refreshAuthOn401: false } : undefined
     )
     return await parseBody<T>(res, { suppressPolicyFlag: isFrontendLog })
   } catch (err) {

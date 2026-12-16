@@ -398,10 +398,15 @@ mod imp {
             }
         }
 
-        pub fn drain(&mut self, _now: f64) -> Vec<ws::Output> {
+        /// When requests held for the `/ws` sign-in go regardless (`host_session_wait`).
+        pub fn session_wait_due(&mut self, now: f64) -> Option<f64> {
+            self.session_wait.due(now)
+        }
+
+        pub fn drain(&mut self, now: f64) -> Vec<ws::Output> {
             let outputs: Vec<ws::Output> = self.outputs.try_iter().collect();
             crate::host_session_backstop::track_link(&mut self.link_live, &outputs);
-            crate::host_session_wait::follow(self, &outputs);
+            crate::host_session_wait::follow(self, &outputs, now);
             // Bridged workspace replies (`host_socket_http`) join the HTTP queues.
             let (outputs, replies) = self.socket.intercept(outputs);
             for frame in replies.streamed {
