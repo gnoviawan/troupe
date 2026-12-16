@@ -10,9 +10,10 @@ import {
   type SubagentRecordOverrides,
   subagentToolCall
 } from '@/lib/test-utils/subagent'
+import { useAcpStore } from '@/stores/acp-store'
 import type { ChatMessage } from '@/stores/acp-store/types'
 import { useOverlayStackStore } from '@/stores/overlay-stack-store'
-import { ChatStatusChips } from './ChatStatusChips'
+import { AgentsTray } from './AgentsTray'
 import { SubagentSurfaceProvider } from './SubagentSurface'
 
 const mobileRef = vi.hoisted(() => ({ current: false }))
@@ -54,6 +55,7 @@ function child(id: string, record: SubagentRecordOverrides = {}): ToolCall {
 }
 
 function Chat({ toolCalls }: { toolCalls: ToolCall[] }): React.JSX.Element {
+  useAcpStore.setState({ messages: { s1: [user] }, toolCalls: { s1: toolCalls } })
   return (
     <TooltipProvider>
       <SubagentSurfaceProvider
@@ -65,16 +67,21 @@ function Chat({ toolCalls }: { toolCalls: ToolCall[] }): React.JSX.Element {
         filePathContext={undefined}
         isVisible
       >
-        <ChatStatusChips toolCalls={toolCalls} sessionId="s1" cwd="" messages={[user]} turnActive />
+        <AgentsTray sessionId="s1" turnActive isVisible />
       </SubagentSurfaceProvider>
     </TooltipProvider>
   )
 }
 
-const pill = () => screen.getByRole('button', { name: /^Subagents:/ })
+const header = () => document.querySelector<HTMLElement>('[data-agents-tray-header]')!
+
+/** Expands the tray when it is collapsed. */
+function expandTray(): void {
+  if (header().getAttribute('aria-expanded') !== 'true') fireEvent.click(header())
+}
 
 function openPanel(title: string) {
-  fireEvent.click(pill())
+  expandTray()
   fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${title}`) }))
   return screen.getByTestId('subagent-panel')
 }
@@ -112,6 +119,59 @@ describe('Stop one subagent', () => {
     expect(stopped).toHaveTextContent('Stopped')
   })
 
+  it('stops from a tray row without asking, shows Stopping, and frees the row after 15s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.mocked(acpStopSubagent).mockResolvedValue('sent')
+      render(<Chat toolCalls={[child('1'), child('2', { caps: { stop: null } })]} />)
+      expandTray()
+      // Only the row whose agent lets Troupe stop it has the button; the other keeps an empty slot.
+      expect(screen.getAllByRole('button', { name: /^Stop / })).toHaveLength(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Stop Agent 1' }))
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(acpStopSubagent).toHaveBeenCalledWith('agent-1', 's1', 'child-1')
+      const pending = screen.getByRole('button', { name: 'Stop Agent 1' })
+      expect(pending).toBeDisabled()
+      expect(
+        within(screen.getByRole('button', { name: /^Agent 1/ })).getByText('Stopping')
+      ).toBeVisible()
+      await act(async () => {
+        vi.advanceTimersByTime(15_000)
+      })
+      expect(screen.getByRole('button', { name: 'Stop Agent 1' })).toBeEnabled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows a tray Stop only while the subagent runs and the agent offers it', () => {
+    render(
+      <Chat
+        toolCalls={[
+          child('1'),
+          child('2', { caps: { stop: null } }),
+          child('3', { state: endedState('completed') })
+        ]}
+      />
+    )
+    expandTray()
+    expect(screen.getAllByRole('button', { name: /^Stop / })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Stop Agent 1' })).toBeInTheDocument()
+  })
+
+  it('surfaces a refused stop from a tray row as a toast and frees the button', async () => {
+    vi.mocked(acpStopSubagent).mockRejectedValue(new Error('No stop for you'))
+    render(<Chat toolCalls={[child('1')]} />)
+    expandTray()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop Agent 1' }))
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Couldn't stop the subagent", {
+        description: 'No stop for you'
+      })
+    )
+    expect(screen.getByRole('button', { name: 'Stop Agent 1' })).toBeEnabled()
+  })
+
   it('shows no Stop when the agent offers none or the subagent ended', () => {
     render(
       <Chat
@@ -146,8 +206,8 @@ describe('Stop one subagent', () => {
     mobileRef.current = true
     vi.mocked(acpStopSubagent).mockResolvedValue('sent')
     render(<Chat toolCalls={[child('1'), child('2', { caps: { stop: null } })]} />)
-    fireEvent.click(pill())
-    const sheet = screen.getByRole('dialog', { name: 'Subagents' })
+    fireEvent.click(header())
+    const sheet = screen.getByRole('dialog', { name: '2 working' })
     expect(within(sheet).queryByRole('button', { name: 'Stop Agent 2' })).toBeNull()
 
     fireEvent.click(within(sheet).getByRole('button', { name: 'Stop Agent 1' }))
@@ -161,6 +221,6 @@ describe('Stop one subagent', () => {
       within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop' })
     )
     expect(acpStopSubagent).toHaveBeenCalledWith('agent-1', 's1', 'child-1')
-    expect(screen.getByRole('dialog', { name: 'Subagents' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: '2 working' })).toBeInTheDocument()
   })
 })

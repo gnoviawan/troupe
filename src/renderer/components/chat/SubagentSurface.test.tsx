@@ -13,6 +13,7 @@ import { agentReuseKey } from '@/stores/acp-reuse-keys'
 import { useAcpStore } from '@/stores/acp-store'
 import type { ChatMessage } from '@/stores/acp-store/types'
 import { useOverlayStackStore } from '@/stores/overlay-stack-store'
+import { AgentsTray } from './AgentsTray'
 import { ChatMessageList } from './ChatMessageList'
 import { buildTimeline } from './chat-timeline'
 import { SubagentSurfaceProvider } from './SubagentSurface'
@@ -144,12 +145,15 @@ function Chat({
         filePathContext={filePathContext}
         isVisible
       >
-        <ChatMessageList
-          items={buildTimeline(messages, toolCalls)}
-          sessionId={SESSION}
-          showRunningIndicator={turnActive}
-          filePathContext={filePathContext}
-        />
+        <div data-testid="transcript">
+          <ChatMessageList
+            items={buildTimeline(messages, toolCalls)}
+            sessionId={SESSION}
+            showRunningIndicator={turnActive}
+            filePathContext={filePathContext}
+          />
+        </div>
+        <AgentsTray sessionId={SESSION} turnActive={turnActive} isVisible />
       </SubagentSurfaceProvider>
     </TooltipProvider>
   )
@@ -169,7 +173,13 @@ function renderChat(props: ChatProps) {
 
 const panel = () => screen.getByTestId('subagent-panel')
 const steps = () => panel().querySelector('[data-subagent-steps]')
-const row = (name: RegExp) => screen.getByRole('button', { name })
+const trayHeader = () => document.querySelector<HTMLElement>('[data-agents-tray-header]')!
+
+/** A row of the agents tray, which opens first when it is collapsed. */
+function row(name: RegExp): HTMLElement {
+  if (trayHeader().getAttribute('aria-expanded') !== 'true') fireEvent.click(trayHeader())
+  return screen.getByRole('button', { name })
+}
 
 describe('subagents in the transcript', () => {
   beforeEach(() => {
@@ -185,7 +195,7 @@ describe('subagents in the transcript', () => {
     useAcpStore.setState({ toolCalls: {} })
   })
 
-  it('groups subagents launched together, outside the tool fold, with a status summary', () => {
+  it('lists subagents in the tray, outside the transcript, with a status summary', () => {
     renderChat({
       toolCalls: [
         child('audit', 'c1', { status: 'in_progress' }),
@@ -207,28 +217,28 @@ describe('subagents in the transcript', () => {
       ]
     })
 
-    expect(
-      screen.getByRole('button', { name: '3 subagents: 1 working, 1 done, 1 failed' })
-    ).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText('3 subagents')).toBeVisible()
-    expect(row(/^Audit auth flow.*Working/)).toHaveTextContent(
-      /Audit auth flowExploreReading refresh.rs · 1 toolWorking/
+    expect(trayHeader()).toHaveAccessibleName('1 working · 1 done · 1 failed')
+    expect(trayHeader()).toHaveAttribute('aria-expanded', 'false')
+    expect(row(/^Audit auth flow/)).toHaveTextContent(
+      /Audit auth flow.*Reading refresh.rs · 1 tool/
     )
-    expect(row(/^Fix session tests.*Done/)).toHaveTextContent('Fixed 2 assertions.')
-    expect(row(/^Fix session tests.*Done/)).not.toHaveTextContent('All pass.')
-    expect(row(/^Lint the renderer.*Failed/)).toHaveTextContent('ENOENT biome.json')
-    // The plain read stays in its own fold.
-    expect(screen.getByRole('button', { name: /^Read 1 file/ })).toHaveAttribute(
+    expect(row(/^Fix session tests/)).toHaveTextContent('Fixed 2 assertions.')
+    expect(row(/^Fix session tests/)).not.toHaveTextContent('All pass.')
+    expect(row(/^Lint the renderer/)).toHaveTextContent('Failed· ENOENT biome.json')
+    // The transcript has no subagent card; the plain read stays in its own fold.
+    const transcript = within(screen.getByTestId('transcript'))
+    expect(transcript.queryByText('Audit auth flow')).toBeNull()
+    expect(transcript.queryByText('Fix session tests')).toBeNull()
+    expect(transcript.getByRole('button', { name: /^Read 1 file/ })).toHaveAttribute(
       'aria-expanded',
       'false'
     )
   })
 
-  it('shows a running subagent as a neutral spinner, not amber', () => {
+  it('shows a running subagent with the spinner mark, not amber', () => {
     renderChat({ toolCalls: [dispatch('map', { title: 'Map the UI' })] })
-    const card = row(/^Map the UI.*Working/)
-    expect(card.querySelectorAll('.tm-comet').length).toBeGreaterThanOrEqual(2)
-    expect(card.querySelector('.text-muted-foreground .tm-comet')).not.toBeNull()
+    const card = row(/^Map the UI/)
+    expect(card.querySelector('[data-status-mark="running"] .tm-comet')).not.toBeNull()
     expect(card.querySelector('.text-warning')).toBeNull()
     expect(card.querySelector('.bg-warning')).toBeNull()
   })
@@ -239,35 +249,17 @@ describe('subagents in the transcript', () => {
         dispatch('ask', { title: 'Ask the user', state: { activity: 'requires_action' } })
       ]
     })
-    const card = row(/^Ask the user.*Needs input/)
+    const card = row(/^Ask the user/)
+    expect(card).toHaveTextContent('Needs input')
     expect(card.querySelector('.text-warning')).not.toBeNull()
-    expect(card.querySelector('.bg-warning')).not.toBeNull()
+    expect(card.querySelector('[data-status-mark="waiting"] .bg-warning')).not.toBeNull()
   })
 
-  it('shows a single subagent as one card without a group header', () => {
+  it('adds no card to the transcript for a subagent', () => {
     renderChat({ toolCalls: [dispatch('map', { title: 'Map the UI', role: 'Explore' })] })
-    expect(row(/^Map the UI.*Working/)).toBeInTheDocument()
-    expect(screen.queryByText(/subagents$/)).toBeNull()
-  })
-
-  it('folds and dims the group once every subagent settled', async () => {
-    const live = [dispatch('a'), dispatch('b')]
-    const { update } = renderChat({ toolCalls: live })
-    const header = () => screen.getByRole('button', { name: /^2 subagents/ })
-    expect(header()).toHaveAttribute('aria-expanded', 'true')
-
-    update({
-      toolCalls: live.map((tc) => ({
-        ...tc,
-        status: 'completed' as const,
-        subagent: { ...tc.subagent!, ...endedState() }
-      })),
-      messages: [user, narration],
-      turnActive: true
-    })
-    await waitFor(() => expect(header()).toHaveAttribute('aria-expanded', 'false'))
-    expect(header()).toHaveAccessibleName('2 subagents: 2 done')
-    expect(header().closest('[data-subagent-group]')).toHaveClass('opacity-60')
+    expect(row(/^Map the UI/)).toBeInTheDocument()
+    expect(within(screen.getByTestId('transcript')).queryByText('Map the UI')).toBeNull()
+    expect(screen.getByTestId('transcript').querySelector('[data-subagent-row]')).toBeNull()
   })
 
   it('opens the panel from a row with its place in the group and the reported metadata', () => {
@@ -401,7 +393,7 @@ describe('subagents in the transcript', () => {
     expect(result).toHaveTextContent('One race in session.ts.')
   })
 
-  it('opens a nested subagent from its steps and returns to its parent on Back', () => {
+  it("lists a nested subagent in the tray, not among its parent's steps", () => {
     renderChat({
       toolCalls: [
         dispatch('parent', { title: 'Plan the fix' }),
@@ -409,15 +401,11 @@ describe('subagents in the transcript', () => {
         dispatch('nested', { title: 'Read the spec' }, { parentToolCallId: 'parent' })
       ]
     })
-    expect(screen.queryByRole('button', { name: /^Read the spec/ })).toBeNull()
     fireEvent.click(row(/^Plan the fix/))
     expect(steps()).toHaveTextContent('Read 1 file')
-    fireEvent.click(within(panel()).getByRole('button', { name: /^Read the spec/ }))
+    expect(within(panel()).queryByRole('button', { name: /^Read the spec/ })).toBeNull()
+    fireEvent.click(row(/^Read the spec/))
     expect(within(panel()).getByRole('heading', { name: 'Read the spec' })).toBeVisible()
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Back' }))
-    expect(within(panel()).getByRole('heading', { name: 'Plan the fix' })).toBeVisible()
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Back' }))
-    expect(screen.queryByTestId('subagent-panel')).toBeNull()
   })
 
   it('keeps the panel open when the turn completes and folds the transcript', async () => {
@@ -704,23 +692,25 @@ describe('orchestrated subagents in the transcript', () => {
     useAcpStore.setState({ toolCalls: {}, agentConfigs: [] })
   })
 
-  it('runs the row on the child identity: its glyph, agent, model and workspace chip', () => {
+  it('runs the row on the child identity: its own glyph and workspace chip, not its name', () => {
     renderChat({
       toolCalls: [
         orchestrated('sub-1', {
           model: 'gpt-5.5',
-          usage: { toolUses: 6 }
+          usage: { toolUses: 6, totalTokens: 12_400 }
         }),
         child('sub-1', 'c1')
       ]
     })
 
-    const card = row(/^Implement the retry fix.*Working/)
+    const card = row(/^Implement the retry fix/)
     expect(card.querySelector('[data-subagent-avatar] svg')).not.toBeNull()
     expect(card).toHaveTextContent('worktree · troupe/sub/retry-fix')
     // The workspace chip replaces the role and background chips.
     expect(card).not.toHaveTextContent('background')
-    expect(card).toHaveTextContent('Codex · gpt-5.5 · Read refresh.rs · 6 tools')
+    // The agent's own icon says who runs it; the line says what it does.
+    expect(card).toHaveTextContent('Read refresh.rs · 6 tools · 12.4k tok')
+    expect(card).not.toHaveTextContent('gpt-5.5')
   })
 
   it('docks the panel with the child identity, its workspace and the diff summary', () => {

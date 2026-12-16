@@ -35,6 +35,7 @@ import type { OptionValues } from '@/stores/acp-store/composer-options'
 import { useAntigravityRestartingStore } from '@/stores/antigravity-account-restart'
 import { useCodexRestartingStore } from '@/stores/codex-account-restart'
 import { ModeChip } from './AgentHeader'
+import { AgentsTray } from './AgentsTray'
 import { AttachmentPreviewGroup } from './AttachmentPreviewGroup'
 import { AgentModelSelector } from './agent-model-selector/AgentModelSelector'
 import { ComposerBeamShell } from './ComposerBeamShell'
@@ -697,6 +698,18 @@ export function ChatInputBar({
         (slashOpen || mentionMenuOpen) && 'relative z-30'
       )}
     >
+      {/* The agents tray: above the composer, its width, and outside the
+          column below so the slash and mention menus still anchor to the
+          composer. */}
+      {!startScreen && (
+        <div className="mx-auto w-full max-w-3xl">
+          <AgentsTray
+            sessionId={session.id}
+            turnActive={session.activeTurn}
+            isVisible={isVisible}
+          />
+        </div>
+      )}
       <div
         className={cn(
           'relative mx-auto w-full',

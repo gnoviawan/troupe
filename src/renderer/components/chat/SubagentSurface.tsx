@@ -243,7 +243,6 @@ export function SubagentSurfaceProvider({
         key={toolCall.toolCallId}
         toolCall={toolCall}
         status={subagentStatus(toolCall, parentTurn, agentLive)}
-        parentTurn={parentTurn}
         position={{ index: Math.max(0, index), total: Math.max(1, top.siblings.length) }}
         onBack={back}
         onClose={dismiss}

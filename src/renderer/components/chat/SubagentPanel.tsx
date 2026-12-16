@@ -36,7 +36,6 @@ import {
 import { useSubagentChildCalls, useSubagentSurface } from './subagent-surface-context'
 import { SubagentElapsed } from './subagent-time'
 import { layoutTurnSteps, TurnSteps, useTurnStepWindow } from './TurnSteps'
-import type { ParentTurn } from './tool-call-summary'
 import { useEnterTracker } from './use-enter-tracker'
 import { useStopSubagent } from './use-stop-subagent'
 
@@ -212,20 +211,19 @@ function subagentChatMessages(toolCall: ToolCall, running: boolean): ChatMessage
 
 /**
  * What the subagent did, laid out like the main chat: its messages with its
- * tool calls between them, folded into work runs, and nested subagents as
- * groups. A muted line says why when the agent reports nothing.
+ * tool calls between them, folded into work runs. Nested subagents are rows of
+ * the agents tray, not steps. A muted line says why when the agent reports
+ * nothing.
  */
 function Steps({
   toolCall,
   status,
   childCalls,
-  parentTurn,
   agentName
 }: {
   toolCall: ToolCall
   status: SubagentStatus
   childCalls: readonly ToolCall[]
-  parentTurn: ParentTurn
   agentName: string
 }): React.JSX.Element | null {
   const filePathContext = useRecordFilePathContext(toolCall.subagent)
@@ -267,10 +265,8 @@ function Steps({
         layout={layout}
         stepWindow={stepWindow}
         active={running}
-        parentTurn={parentTurn}
         enter={enter}
         filePathContext={filePathContext}
-        nested
         renderUserMessage={(message) => {
           const text = message.blocks
             .filter((block) => block.type === 'text')
@@ -397,7 +393,6 @@ function StopButton({
 export interface SubagentPanelProps {
   toolCall: ToolCall
   status: SubagentStatus
-  parentTurn: ParentTurn
   /** Place in the list the panel opened from. */
   position: { index: number; total: number }
   /** `keyboard`: the close came from a key (Esc, or Enter/Space on a button) and plays no exit. */
@@ -460,7 +455,6 @@ function useAvatarMorph(
 export function SubagentPanel({
   toolCall,
   status,
-  parentTurn,
   position,
   onBack,
   onClose,
@@ -596,7 +590,6 @@ export function SubagentPanel({
             toolCall={toolCall}
             status={status}
             childCalls={childCalls}
-            parentTurn={parentTurn}
             agentName={agentName}
           />
         </div>

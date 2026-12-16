@@ -3,7 +3,7 @@ import type { AgentSwitchRecord } from '@/lib/acp-history-persistence'
 import { isPlanToolCall, stripTermulPlanFences } from '@/lib/plan-session'
 import type { AgentReloadMark, ChatMessage } from '@/stores/acp-store'
 import { subagentDispatchId, subagentStartRunId } from './tool-call-results'
-import { isSubagentCall, type ParentTurn } from './tool-call-summary'
+import { isSubagentCall } from './tool-call-summary'
 
 export type TimelineItem =
   | {
@@ -314,7 +314,7 @@ export function spliceReloadMarker(
 
 /**
  * A failed or unfinished tool call flags the turn. Subagents are left out:
- * their group shows each one's state, and a background one is meant to
+ * the agents tray shows each one's state, and a background one is meant to
  * outlive the turn.
  */
 export function activityNeedsAttention(items: TimelineItem[]): boolean {
@@ -552,23 +552,6 @@ function sameItem(a: TurnTimelineItem, b: TurnTimelineItem): boolean {
     )
   }
   return samePayload(a, b as TimelineItem)
-}
-
-/**
- * Where a turn's activity group stands: `active` while its turn runs, `ended`
- * for the latest turn (no user message after it), else `superseded`.
- */
-export function activityParentTurn(
-  items: readonly TurnTimelineItem[],
-  group: TurnActivityItem
-): ParentTurn {
-  if (group.active) return 'active'
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i]
-    if (item?.kind === 'activity') return item.key === group.key ? 'ended' : 'superseded'
-    if (item?.kind === 'message' && item.message.role === 'user') return 'superseded'
-  }
-  return 'superseded'
 }
 
 /**
