@@ -375,3 +375,23 @@ fn prefs_unreadable_at_boot_are_read_again_on_the_next_link_and_then_imported() 
     let imported = sidebar_layout::parse(&payload["value"]["data"]);
     assert!(imported.groups.contains_key("g"), "the saved group is imported");
 }
+
+#[test]
+fn a_refused_arrangement_leaves_the_store_before_the_read_lands() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    let (write, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(cas_failed(write));
+    assert_eq!(names(&s), ["p-a", "p-b", "p-c"], "the store shows the held record again");
+    // A project selected before the read lands queues nothing.
+    s.projects_step(ProjectEvent::SelectProject("p-b".into()));
+    let (reread, _) = last_call(&s, WsRequestType::StoreRead);
+    let theirs = shared(Arrangement {
+        groups: vec![model::sidebar_layout::ArrangedGroup { id: "g".into(), name: "G".into(), color: None, collapsed: false, project_ids: vec!["p-c".into()] }],
+        ungrouped: vec!["p-a".into(), "p-b".into()],
+    });
+    s.apply(read_reply(reread, stored(&theirs)));
+    assert_eq!(last_call(&s, WsRequestType::StoreWrite).0, write, "nothing is written over their group");
+}
