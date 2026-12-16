@@ -41,7 +41,7 @@ export function SubagentRowStop({
       />
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         {/* Wonder "P6": a 16px-radius popover card, 20px padding, Cancel and Stop side by side. */}
-        <AlertDialogContent className="w-[calc(100%-4rem)] gap-4 border-0 bg-popover p-5 shadow-[0_0_0_0.5px_var(--popover-edge),0_12px_32px_rgb(0_0_0/0.6)]">
+        <AlertDialogContent className="w-[calc(100%-4rem)] gap-4 border-0 bg-popover p-5 shadow-[0_0_0_0.5px_var(--popover-edge),var(--elevation-menu)]">
           <AlertDialogHeader className="gap-1.5 space-y-0 text-left">
             <AlertDialogTitle className="text-[17px] font-medium leading-normal">
               Stop agent?

@@ -177,10 +177,12 @@ export function renderContentItem(
 
 /**
  * The ring that marks a tool card the agents tray just revealed (Wonder "S15
- * Background Command Revealed"): a `primary` outline overlay that fades in over
- * 150ms, holds for 1.2s and fades out over 400ms. It is an overlay whose opacity
- * moves, never an animated shadow. Under reduced motion it shows without the
- * fades for the same hold. Mount it with a new `key` for each reveal.
+ * Background Command Revealed"): a 1px `primary` outline at radius 12 with a
+ * soft `primary` glow (15% alpha, 16px blur), an overlay that fades in over
+ * 150ms, holds for 1.2s and fades out over 400ms. It is an overlay whose
+ * opacity moves, never an animated shadow. Under reduced motion it shows
+ * without the fades for the same hold. Mount it with a new `key` for each
+ * reveal; the card does not clip while it shows, so the glow reaches past it.
  */
 function RevealRing(): React.JSX.Element {
   const reduced = useReducedMotion() ?? false
@@ -192,7 +194,7 @@ function RevealRing(): React.JSX.Element {
       initial={ring.initial}
       animate={ring.animate}
       transition={ring.transition}
-      className="pointer-events-none absolute inset-0 z-10 rounded-xl border border-primary"
+      className="pointer-events-none absolute inset-0 z-10 rounded-xl border border-primary shadow-[0_0_16px_oklch(var(--primary)/0.15)]"
     />
   )
 }
@@ -524,7 +526,7 @@ function ToolCallCardComponent({
         aria-busy={running || inBackground !== null || undefined}
         data-status={status}
         data-background={inBackground ? 'running' : undefined}
-        className="group/tool relative w-full overflow-hidden"
+        className={cn('group/tool relative w-full', revealNonce === null && 'overflow-hidden')}
       >
         {revealNonce !== null && <RevealRing key={revealNonce} />}
         <div>

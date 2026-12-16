@@ -213,6 +213,9 @@ describe('Stop one subagent', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Stop Agent 1' }))
     const confirm = await screen.findByRole('alertdialog', { name: 'Stop agent?' })
     expect(confirm).toHaveTextContent('Its work so far is kept.')
+    // Its shadow is the popover edge and the menu elevation token, not a raw rgb literal.
+    expect(confirm.className).toContain('var(--elevation-menu)')
+    expect(confirm.className).not.toMatch(/rgb\(/)
     fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
     expect(acpStopSubagent).not.toHaveBeenCalled()
 
