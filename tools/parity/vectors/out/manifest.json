@@ -442,7 +442,7 @@
         "src/renderer/lib/sidebar-layout/ops.ts": "8127493debed9373bd71380bd21392c1455060b2",
         "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
         "src/renderer/lib/sidebar-layout/parse.ts": "bce54fe7ed712e4246c1c04cb2ee84f89db58d89",
-        "src/renderer/lib/sidebar-layout/view.ts": "def675fd59bfa79a0137fa970f5a1d58e2cb410c"
+        "src/renderer/lib/sidebar-layout/view.ts": "a80d38fe040480151601d81f9582e4f0165d02cc"
       },
       "vectors": [
         "order_keys",
@@ -451,6 +451,7 @@
         "chats_pins_moves_folders_archive",
         "project_arrangement",
         "chat_pins_and_moves",
+        "chat_drops_between_tied_rows",
         "parse_prune_and_import",
         "reserved_and_odd_ids"
       ]

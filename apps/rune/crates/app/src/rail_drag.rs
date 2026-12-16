@@ -6,6 +6,7 @@
 //! Only the open project's rows drag (`canDrag={isOpenProject}`).
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use model::chats::Chat;
@@ -13,6 +14,15 @@ use rune::{Drag, El, Phase, Tx};
 use ui::workspace::Geometry;
 
 use crate::State;
+use crate::rail_arrange::{DropEdge, drop_edge};
+
+/// Where a dragged chat would land among its project's rows: above or below `target`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ChatDrop {
+    pub project: String,
+    pub target: String,
+    pub edge: DropEdge,
+}
 
 /// What a rail chat drag reads from the last frame, and the chat peek it left.
 #[derive(Default)]
@@ -30,6 +40,11 @@ pub struct RailDrag {
     /// That peek showed all its chats ("Show N more" pressed). Closing the peek resets its
     /// expansion, so the retained panel keeps it here, or a row past the first few would go.
     pub from_peek_all: bool,
+    /// The rail's chat rows (not the peek's) from the last layout, by chat id, for the drop.
+    pub chat_rows: BTreeMap<String, (String, [f32; 4])>,
+    /// The row the dragged chat is over, and its half: the insertion line shows there and the
+    /// release reorders instead of placing the chat in a pane.
+    pub drop: Option<ChatDrop>,
 }
 
 impl RailDrag {
@@ -62,7 +77,29 @@ pub(crate) fn draggable(s: &State, chat: &Chat, peek: bool, row: El) -> El {
     row.on_drag(move |s: &mut State, d: &mut Drag, _tx: &mut Tx| s.rail_chat_drag(&id, peek_project.as_deref(), d))
 }
 
+/// A rail chat row's rect from the last layout (`project` is the chat's), for the drop.
+pub(crate) fn watch_chat_row(s: &mut State, id: &str, project: &str, rect: [f32; 4], tx: &mut Tx) {
+    if s.rail.drag.chat_rows.get(id).is_none_or(|(p, r)| p != project || *r != rect) {
+        s.rail.drag.chat_rows.insert(id.to_owned(), (project.to_owned(), rect));
+    }
+    tx.live_only();
+}
+
 impl State {
+    /// The row under `point` that the dragged chat could drop on, with the half it is in.
+    fn chat_drop_at(&self, dragged: &str, point: [f32; 2]) -> Option<ChatDrop> {
+        let (project, _) = self.rail.drag.chat_rows.get(dragged)?;
+        self.rail.drag.chat_rows.iter().find_map(|(id, (row_project, rect))| {
+            let [x, y, w, h] = *rect;
+            let inside = point[0] >= x && point[0] <= x + w && point[1] >= y && point[1] <= y + h;
+            (inside && row_project == project && self.chat_takes_drop(project, id, dragged)).then(|| ChatDrop {
+                project: project.clone(),
+                target: id.clone(),
+                edge: drop_edge(point[1], *rect),
+            })
+        })
+    }
+
     /// One phase of a rail chat row's drag.
     pub(crate) fn rail_chat_drag(&mut self, session_id: &str, peek_project: Option<&str>, d: &Drag) {
         let point = d.window_point();
@@ -70,7 +107,11 @@ impl State {
             Phase::Down => self.session.workspace.begin_chat_drag(session_id, point),
             Phase::Move => {
                 let geometry = Rc::clone(&self.rail.drag.geometry.borrow());
-                if self.session.workspace.move_chat_drag(point, [d.dx, d.dy], &geometry) {
+                let began = self.session.workspace.move_chat_drag(point, [d.dx, d.dy], &geometry);
+                if self.session.workspace.dragged_chat().is_some() {
+                    self.rail.drag.drop = self.chat_drop_at(session_id, point);
+                }
+                if began {
                     log::info!("[rail] {}drag chat", if peek_project.is_some() { "peek " } else { "" });
                     // A drag from the collapsed rail closes its peek (`closePeekAfterDragStart`).
                     if self.rail.collapsed_drawn.get() {
@@ -83,6 +124,14 @@ impl State {
             Phase::Up => {
                 self.rail.drag.from_peek = None;
                 self.rail.drag.from_peek_all = false;
+                if let Some(drop) = self.rail.drag.drop.take()
+                    && !d.cancelled()
+                {
+                    // Released over a row of its own list: reorder, place nothing in a pane.
+                    self.session.workspace.end_chat_drag(true);
+                    self.drop_chat(&drop.project, session_id, &drop.target, drop.edge);
+                    return;
+                }
                 match self.session.workspace.end_chat_drag(d.cancelled()) {
                     Some((session, pane, position)) => self.open_chat_placed(&session, &pane, position, "pane-dnd"),
                     None if d.cancelled() => log::info!("[rail] chat drag cancelled"),

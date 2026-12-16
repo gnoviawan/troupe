@@ -16,6 +16,7 @@ export {
   orderedChatIds,
   planChatMove,
   planChatPin,
+  planChatPlace,
   projectArrangement,
   pruneSidebarLayout,
   type SidebarChat,

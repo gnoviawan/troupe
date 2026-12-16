@@ -12,6 +12,7 @@ import {
   parseSidebarLayout,
   planChatMove,
   planChatPin,
+  planChatPlace,
   projectArrangement,
   pruneSidebarLayout,
   type SidebarChat,
@@ -45,6 +46,13 @@ const chats: SidebarChat[] = [
   { id: 'c3', lastActivityAt: 1_700_000_003_000 },
   { id: 'c4', lastActivityAt: 1_700_000_002_000 },
   { id: 'c5', lastActivityAt: 1_700_000_001_000 }
+]
+/** Three chats active in the same millisecond: one implied key between them. */
+const tied: SidebarChat[] = [
+  { id: 'a', lastActivityAt: 1_700_000_005_000 },
+  { id: 'b', lastActivityAt: 1_700_000_005_000 },
+  { id: 'c', lastActivityAt: 1_700_000_005_000 },
+  { id: 'd', lastActivityAt: 1_700_000_001_000 }
 ]
 const rowsWithout = (id: string) => chats.filter((chat) => chat.id !== id)
 /** Chats in the order given: rows as the Rail shows them after a move. */
@@ -253,7 +261,27 @@ export const sidebarLayoutScenarios: Scenario[] = [
       q('planChatMove', 'p', chats, 'c5', -1),
       q('orderedChatIds', 'p', chats),
       ev('applyPlan', 'pin', 'p', chats, 'c2', false),
+      q('orderedChatIds', 'p', chats),
+      q('planChatPlace', 'p', chats, 'c1', 'pinned', 1),
+      ev('applyPlan', 'place', 'p', chats, 'c1', ['pinned', 1]),
+      ev('applyPlan', 'place', 'p', chats, 'c4', ['recent', 99]),
+      q('planChatPlace', 'p', chats, 'gone', 'recent', 0),
       q('orderedChatIds', 'p', chats)
+    ]
+  },
+  {
+    name: 'chat_drops_between_tied_rows',
+    steps: [
+      q('orderedChatIds', 'p', tied),
+      q('planChatPlace', 'p', tied, 'd', 'recent', 1),
+      ev('applyPlan', 'place', 'p', tied, 'd', ['recent', 1]),
+      q('orderedChatIds', 'p', tied),
+      ev('applyPlan', 'move', 'p', tied, 'c', -1),
+      q('orderedChatIds', 'p', tied),
+      ev('applyPlan', 'place', 'p', tied, 'a', ['recent', 99]),
+      q('orderedChatIds', 'p', tied),
+      // A chat with older activity than the tie still lists under it.
+      q('orderedChatIds', 'p', [...tied, { id: 'e', lastActivityAt: 1_700_000_004_000 }])
     ]
   },
   {
@@ -392,13 +420,30 @@ export const sidebarLayoutRecorder: StoreRecorder = {
           string,
           unknown
         ]
-        const op =
+        const plan =
           kind === 'pin'
             ? planChatPin(layout.current, projectId, list, id, arg as boolean)
-            : planChatMove(layout.current, projectId, list, id, arg as -1 | 1)
-        if (op) layout.current = applySidebarOp(layout.current, op)
+            : kind === 'place'
+              ? planChatPlace(
+                  layout.current,
+                  projectId,
+                  list,
+                  id,
+                  ...(arg as ['pinned' | 'recent', number])
+                )
+              : planChatMove(layout.current, projectId, list, id, arg as -1 | 1)
+        for (const op of [plan ?? []].flat()) layout.current = applySidebarOp(layout.current, op)
         return undefined
       }
+      case 'planChatPlace':
+        return planChatPlace(
+          layout.current,
+          args[0] as string,
+          args[1] as SidebarChat[],
+          args[2] as string,
+          args[3] as 'pinned' | 'recent',
+          args[4] as number
+        )
       case 'planChatPin':
         return planChatPin(
           layout.current,

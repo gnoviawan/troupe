@@ -5767,14 +5767,16 @@
     "query": true,
     "ids": [],
     "effects": [],
-    "result": {
-     "op": "moveChat",
-     "id": "c3",
-     "to": "recent",
-     "folderId": null,
-     "lower": "zW4NBE0dV",
-     "upper": "zW4NBEGlV"
-    },
+    "result": [
+     {
+      "op": "moveChat",
+      "id": "c3",
+      "to": "recent",
+      "folderId": null,
+      "lower": "zW4NBE0dV",
+      "upper": "zW4NBEGlV"
+     }
+    ],
     "state": {
      "version": 1,
      "groups": {},
@@ -6631,6 +6633,831 @@
       },
       "c5": {
        "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatPlace",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c1",
+      "pinned",
+      1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     {
+      "op": "moveChat",
+      "id": "c1",
+      "to": "pinned",
+      "folderId": null,
+      "lower": "G",
+      "upper": "V"
+     }
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "place",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c1",
+      [
+       "pinned",
+       1
+      ]
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX",
+       "pinKey": "O"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "place",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c4",
+      [
+       "recent",
+       99
+      ]
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX",
+       "pinKey": "O"
+      },
+      "c4": {
+       "orderKey": "zl"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatPlace",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "gone",
+      "recent",
+      0
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX",
+       "pinKey": "O"
+      },
+      "c4": {
+       "orderKey": "zl"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "c5",
+     "c1",
+     "c3",
+     "c2",
+     "c4"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX",
+       "pinKey": "O"
+      },
+      "c4": {
+       "orderKey": "zl"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   }
+  ]
+ },
+ {
+  "store": "sidebar-layout",
+  "name": "chat_drops_between_tied_rows",
+  "initial": {
+   "version": 1,
+   "groups": {},
+   "projects": {},
+   "folders": {},
+   "chats": {},
+   "sections": {},
+   "focusMode": true
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "a",
+     "b",
+     "c",
+     "d"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatPlace",
+     "args": [
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "d",
+      "recent",
+      1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     {
+      "op": "moveChat",
+      "id": "b",
+      "to": "recent",
+      "folderId": null,
+      "lower": "zW4NBE0dV",
+      "upper": "zW4NBE0dVW"
+     },
+     {
+      "op": "moveChat",
+      "id": "c",
+      "to": "recent",
+      "folderId": null,
+      "lower": "zW4NBE0dVG",
+      "upper": "zW4NBE0dVGW"
+     },
+     {
+      "op": "moveChat",
+      "id": "d",
+      "to": "recent",
+      "folderId": null,
+      "lower": "zW4NBE0dV",
+      "upper": "zW4NBE0dVG"
+     }
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "place",
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "d",
+      [
+       "recent",
+       1
+      ]
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVGG"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "a",
+     "d",
+     "b",
+     "c"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVGG"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c",
+      -1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVC"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "a",
+     "d",
+     "c",
+     "b"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVC"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "place",
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "a",
+      [
+       "recent",
+       99
+      ]
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVC"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      },
+      "a": {
+       "orderKey": "zl"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "d",
+     "c",
+     "b",
+     "a"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVC"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      },
+      "a": {
+       "orderKey": "zl"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       },
+       {
+        "id": "e",
+        "lastActivityAt": 1700000004000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "d",
+     "c",
+     "b",
+     "e",
+     "a"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVC"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      },
+      "a": {
+       "orderKey": "zl"
       }
      },
      "sections": {},

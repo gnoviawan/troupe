@@ -1,10 +1,12 @@
-import type { SidebarLayoutRecord } from '@shared/types/sidebar-layout.types'
+import type { SidebarLayoutRecord, SidebarOp } from '@shared/types/sidebar-layout.types'
 import { useMemo } from 'react'
 import {
+  layoutSidebarChats,
   orderedChatIds,
   ownEntry,
   planChatMove,
   planChatPin,
+  planChatPlace,
   type SidebarChat
 } from '@/lib/sidebar-layout'
 import { dispatchSidebarOp, useSidebarLayout } from '@/stores/sidebar-layout-store'
@@ -35,6 +37,40 @@ export function orderChatCards(
   })
 }
 
+/** Which half of a chat row a dragged chat is over: it lands above or below the row. */
+export type ChatDropEdge = 'before' | 'after'
+
+/** The half of a row (its client rect) that `clientY` is in. */
+export function chatDropEdge(clientY: number, rect: { top: number; height: number }): ChatDropEdge {
+  return clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+}
+
+/**
+ * The ops that drop `draggedId` above or below `targetId`, in the target's
+ * block: a drop on a pinned row pins the chat there, a drop on another row
+ * unpins it there. `null` when the drop changes nothing or either chat is
+ * not one of the project's (a chat in a folder takes no drop yet).
+ */
+export function planChatDrop(
+  layout: SidebarLayoutRecord,
+  projectId: string,
+  chats: readonly SidebarChat[],
+  draggedId: string,
+  targetId: string,
+  edge: ChatDropEdge
+): SidebarOp[] | null {
+  if (draggedId === targetId) return null
+  const { pinned, recent } = layoutSidebarChats(layout, projectId, chats)
+  const to = pinned.includes(targetId) ? 'pinned' : recent.includes(targetId) ? 'recent' : null
+  if (!to) return null
+  const block = to === 'pinned' ? pinned : recent
+  const rest = block.filter((id) => id !== draggedId)
+  const index = rest.indexOf(targetId) + (edge === 'after' ? 1 : 0)
+  // Dropped back where it is: nothing to write.
+  if (block.includes(draggedId) && block.indexOf(draggedId) === index) return null
+  return planChatPlace(layout, projectId, chats, draggedId, to, index)
+}
+
 /** What a chat row's menu and keys can do to its place. */
 export interface ChatArrange {
   pinned: boolean
@@ -45,6 +81,10 @@ export interface ChatArrange {
   pin: (pinned: boolean) => void
   move: (step: -1 | 1) => void
   reset: () => void
+  /** Whether `draggedId` can drop on this row: another chat of this project. */
+  takes: (draggedId: string) => boolean
+  /** Drop `draggedId` above or below this row; `false` when nothing changed. */
+  drop: (draggedId: string, edge: ChatDropEdge) => boolean
 }
 
 /**
@@ -73,14 +113,22 @@ export function useChatArrange(
           dispatchSidebarOp(op)
         },
         move: (step) => {
-          const op = planChatMove(layout, projectId, chats, chatId, step)
-          if (!op) return
+          const ops = planChatMove(layout, projectId, chats, chatId, step)
+          if (!ops) return
           logRailEvent(`move chat ${chatId} ${step < 0 ? 'up' : 'down'}`)
-          dispatchSidebarOp(op)
+          for (const op of ops) dispatchSidebarOp(op)
         },
         reset: () => {
           logRailEvent(`reset chat position ${chatId}`)
           dispatchSidebarOp({ op: 'resetChatPosition', id: chatId })
+        },
+        takes: (draggedId) => draggedId !== chatId && chats.some((chat) => chat.id === draggedId),
+        drop: (draggedId, edge) => {
+          const ops = planChatDrop(layout, projectId, chats, draggedId, chatId, edge)
+          if (!ops) return false
+          logRailEvent(`drop chat ${draggedId} ${edge} ${chatId}`)
+          for (const op of ops) dispatchSidebarOp(op)
+          return true
         }
       }
     }

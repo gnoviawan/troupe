@@ -8,7 +8,7 @@ import type {
   SidebarOp
 } from '@shared/types/sidebar-layout.types'
 import { emptySidebarLayout, inHeldFolder, ownEntry, RESERVED_ID, sortByKey } from './ops'
-import { impliedKey, spreadKeys } from './order-key'
+import { impliedKey, keyBetween, spreadKeys } from './order-key'
 
 export interface SidebarProjectLayout {
   /** Groups in key order with their projects (those `projectIds` lists), in key order. */
@@ -315,7 +315,76 @@ export function planChatPin(
 }
 
 /**
- * The op that moves a chat one row up (`-1`) or down (`1`) inside its block
+ * The ops that place a chat at `index` of a block of its project (Pinned, or
+ * the chats in no folder), `index` counted with the chat itself left out:
+ * the Rail's drop slot. Usually one `moveChat`. When the slot's neighbours
+ * share a key (two chats with the same activity, to the millisecond, or a
+ * tie another device wrote), no key fits between them, so the rows of the
+ * tie from the slot down get keys of their own first, in their order, and
+ * the chat goes above them. `null` for a chat the project does not list.
+ */
+export function planChatPlace(
+  layout: SidebarLayoutRecord,
+  projectId: string,
+  chats: readonly SidebarChat[],
+  id: string,
+  to: 'pinned' | 'recent',
+  index: number
+): SidebarOp[] | null {
+  const { pinned, folders, recent } = layoutSidebarChats(layout, projectId, chats)
+  const listed =
+    pinned.includes(id) || recent.includes(id) || folders.some((f) => f.chatIds.includes(id))
+  if (!listed) return null
+  const block = (to === 'pinned' ? pinned : recent).filter((other) => other !== id)
+  const at = Math.min(Math.max(index, 0), block.length)
+  const byId = new Map(chats.map((chat) => [chat.id, chat]))
+  const keyOf = (other: string): string | null => {
+    if (to === 'pinned') return ownEntry(layout.chats, other)?.pinKey ?? null
+    const chat = byId.get(other)
+    return chat ? chatSortKey(layout, chat) : null
+  }
+  let lower: string | null
+  let upper: string | null
+  if (to === 'recent') {
+    const rows = block.flatMap((other) => {
+      const chat = byId.get(other)
+      return chat ? [chat] : []
+    })
+    ;({ lower, upper } = chatDropBounds(layout, rows, at))
+  } else {
+    lower = at > 0 ? keyOf(block[at - 1]!) : null
+    upper = at < block.length ? keyOf(block[at]!) : null
+  }
+  const ops: SidebarOp[] = []
+  if (lower !== null && upper !== null && lower >= upper) {
+    // A tie: the rows from the slot down that sort at or above `lower` move
+    // just under it, in their order, before the chat lands above them.
+    let end = at
+    while (end < block.length && (keyOf(block[end]!) ?? '') <= lower) end++
+    const next = end < block.length ? keyOf(block[end]!) : null
+    let previous = lower
+    for (let row = at; row < end; row++) {
+      // With no row after the tie, the keys stay just above it (`previous` + one digit), so
+      // a chat with older activity, listed later, still sorts under the tie.
+      const bound = next ?? `${previous}W`
+      ops.push({
+        op: 'moveChat',
+        id: block[row]!,
+        to,
+        folderId: null,
+        lower: previous,
+        upper: bound
+      })
+      previous = keyBetween(previous, bound)
+      if (row === at) upper = previous
+    }
+  }
+  ops.push({ op: 'moveChat', id, to, folderId: null, lower, upper })
+  return ops
+}
+
+/**
+ * The ops that move a chat one row up (`-1`) or down (`1`) inside its block
  * (Pinned, or the chats in no folder). `null` at the block's edge, or for a
  * chat the project does not list.
  */
@@ -325,7 +394,7 @@ export function planChatMove(
   chats: readonly SidebarChat[],
   id: string,
   step: -1 | 1
-): SidebarOp | null {
+): SidebarOp[] | null {
   const { pinned, recent } = layoutSidebarChats(layout, projectId, chats)
   const inPinned = pinned.includes(id)
   const block = inPinned ? pinned : recent
@@ -333,29 +402,5 @@ export function planChatMove(
   if (at === -1) return null
   const target = at + step
   if (target < 0 || target >= block.length) return null
-  const rest = block.filter((other) => other !== id)
-  if (inPinned) {
-    const keyOf = (other: string | undefined) =>
-      other === undefined ? null : (ownEntry(layout.chats, other)?.pinKey ?? null)
-    return {
-      op: 'moveChat',
-      id,
-      to: 'pinned',
-      folderId: null,
-      lower: keyOf(rest[target - 1]),
-      upper: keyOf(rest[target])
-    }
-  }
-  const byId = new Map(chats.map((chat) => [chat.id, chat]))
-  const rows = rest.flatMap((other) => {
-    const chat = byId.get(other)
-    return chat ? [chat] : []
-  })
-  return {
-    op: 'moveChat',
-    id,
-    to: 'recent',
-    folderId: null,
-    ...chatDropBounds(layout, rows, target)
-  }
+  return planChatPlace(layout, projectId, chats, id, inPinned ? 'pinned' : 'recent', target)
 }

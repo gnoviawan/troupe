@@ -271,6 +271,21 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
             s.open_chat_menu(&menu_row, at)
         });
     let e = if open { ui::paint::shadows(e, keycap_shadow) } else { e };
+    // A rail row (not the peek's) takes a chat of its list dropped on it: it keeps its rect for
+    // the drop, and shows the insertion line on the half the dragged chat is over.
+    let e = match chat.project().filter(|_| !peek).map(str::to_owned) {
+        Some(project) => {
+            let drop_edge = s.rail.drag.drop.as_ref().filter(|d| d.target == chat.session_id).map(|d| d.edge);
+            let e = match drop_edge {
+                Some(crate::rail_arrange::DropEdge::Before) => e.border_sides([2.0, 0.0, 0.0, 0.0], c.primary),
+                Some(crate::rail_arrange::DropEdge::After) => e.border_sides([0.0, 0.0, 2.0, 0.0], c.primary),
+                None => e,
+            };
+            let row_id = chat.session_id.clone();
+            e.on_layout_tx(move |s: &mut State, rect, tx| crate::rail_drag::watch_chat_row(s, &row_id, &project, rect, tx))
+        }
+        None => e,
+    };
     let e = crate::rail_drag::draggable(s, chat, peek, e);
     crate::rail_live_view::with_tooltip(e, chat, &facts)
 }

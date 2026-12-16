@@ -354,10 +354,76 @@ pub fn plan_chat_pin(layout: &Layout, project_id: &str, chats: &[Chat], id: &str
     Some(Op::SetPinned { id: id.to_owned(), pinned: true, lower, upper: None })
 }
 
-/// `planChatMove`: move a chat one row up (`-1`) or down (`1`) inside its block; `None` at the
-/// block's edge or for a chat the project does not list.
+/// `planChatPlace`: the ops that place a chat at `index` of a block of its project (Pinned, or
+/// the chats in no folder), counted with the chat itself left out. Usually one `MoveChat`; when
+/// the slot's neighbours share a key, the rows of that tie from the slot down get keys of their
+/// own first, in their order. `None` for a chat the project does not list.
 #[must_use]
-pub fn plan_chat_move(layout: &Layout, project_id: &str, chats: &[Chat], id: &str, step: i64) -> Option<Op> {
+pub fn plan_chat_place(
+    layout: &Layout,
+    project_id: &str,
+    chats: &[Chat],
+    id: &str,
+    to: ChatBlock,
+    index: i64,
+) -> Option<Vec<Op>> {
+    let ChatLayout { pinned, folders, recent, .. } = layout_chats(layout, project_id, chats);
+    let listed = pinned.iter().chain(&recent).chain(folders.iter().flat_map(|f| &f.chat_ids)).any(|c| c == id);
+    if !listed {
+        return None;
+    }
+    let block: Vec<String> = if to == ChatBlock::Pinned { pinned } else { recent }.into_iter().filter(|c| c != id).collect();
+    let at = usize::try_from(index.max(0)).unwrap_or(0).min(block.len());
+    let key_of = |other: &str| -> Option<String> {
+        if to == ChatBlock::Pinned {
+            return layout.chats.get(other).and_then(|c| c.pin_key.clone());
+        }
+        chats.iter().find(|c| c.id == other).map(|chat| chat_sort_key(layout, chat))
+    };
+    let (lower, mut upper) = if to == ChatBlock::Recent {
+        let rows: Vec<Chat> = block.iter().filter_map(|other| chats.iter().find(|c| c.id == *other).cloned()).collect();
+        let DropBounds { lower, upper } = chat_drop_bounds(layout, &rows, i64::try_from(at).unwrap_or(i64::MAX));
+        (lower, upper)
+    } else {
+        (at.checked_sub(1).and_then(|i| key_of(&block[i])), block.get(at).and_then(|other| key_of(other)))
+    };
+    let mut ops = Vec::new();
+    if let (Some(low), Some(high)) = (&lower, &upper)
+        && low >= high
+    {
+        // A tie: the rows from the slot down that sort at or above `lower` move just under it,
+        // in their order, before the chat lands above them.
+        let mut end = at;
+        while end < block.len() && key_of(&block[end]).unwrap_or_default() <= *low {
+            end += 1;
+        }
+        let next = block.get(end).and_then(|other| key_of(other));
+        let mut previous = low.clone();
+        for (row, other) in block.iter().enumerate().take(end).skip(at) {
+            // With no row after the tie, the keys stay just above it (`previous` + one digit), so
+            // a chat with older activity, listed later, still sorts under the tie.
+            let bound = next.clone().unwrap_or_else(|| format!("{previous}W"));
+            ops.push(Op::MoveChat {
+                id: other.clone(),
+                to,
+                folder_id: None,
+                lower: Some(previous.clone()),
+                upper: Some(bound.clone()),
+            });
+            previous = super::order_key::between(Some(&previous), Some(&bound));
+            if row == at {
+                upper = Some(previous.clone());
+            }
+        }
+    }
+    ops.push(Op::MoveChat { id: id.to_owned(), to, folder_id: None, lower, upper });
+    Some(ops)
+}
+
+/// `planChatMove`: the ops that move a chat one row up (`-1`) or down (`1`) inside its block;
+/// `None` at the block's edge or for a chat the project does not list.
+#[must_use]
+pub fn plan_chat_move(layout: &Layout, project_id: &str, chats: &[Chat], id: &str, step: i64) -> Option<Vec<Op>> {
     let ChatLayout { pinned, recent, .. } = layout_chats(layout, project_id, chats);
     let in_pinned = pinned.iter().any(|c| c == id);
     let block = if in_pinned { pinned } else { recent };
@@ -366,21 +432,6 @@ pub fn plan_chat_move(layout: &Layout, project_id: &str, chats: &[Chat], id: &st
     if target < 0 || target >= i64::try_from(block.len()).ok()? {
         return None;
     }
-    let target = usize::try_from(target).ok()?;
-    let rest: Vec<&String> = block.iter().filter(|c| *c != id).collect();
-    if in_pinned {
-        let key_of = |at: Option<usize>| {
-            at.and_then(|i| rest.get(i)).and_then(|other| layout.chats.get(*other)).and_then(|c| c.pin_key.clone())
-        };
-        return Some(Op::MoveChat {
-            id: id.to_owned(),
-            to: ChatBlock::Pinned,
-            folder_id: None,
-            lower: key_of(target.checked_sub(1)),
-            upper: key_of(Some(target)),
-        });
-    }
-    let rows: Vec<Chat> = rest.iter().filter_map(|other| chats.iter().find(|c| c.id == **other).cloned()).collect();
-    let DropBounds { lower, upper } = chat_drop_bounds(layout, &rows, i64::try_from(target).ok()?);
-    Some(Op::MoveChat { id: id.to_owned(), to: ChatBlock::Recent, folder_id: None, lower, upper })
+    let to = if in_pinned { ChatBlock::Pinned } else { ChatBlock::Recent };
+    plan_chat_place(layout, project_id, chats, id, to, target)
 }

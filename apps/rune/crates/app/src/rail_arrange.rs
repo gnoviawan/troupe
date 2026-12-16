@@ -5,7 +5,8 @@
 use std::borrow::Cow;
 
 use model::chats::Chat;
-use model::sidebar_layout::{self, Op, Layout};
+use model::sidebar_layout::ops::ChatBlock;
+use model::sidebar_layout::{self, Layout, Op};
 
 use crate::State;
 
@@ -35,6 +36,49 @@ pub(crate) fn order_chats<'a>(chats: Vec<Cow<'a, Chat>>, layout: Option<&Layout>
         .iter()
         .filter_map(|id| rest.iter_mut().find(|c| c.as_ref().is_some_and(|c| c.session_id == *id)).and_then(Option::take))
         .collect()
+}
+
+/// Which half of a chat row a dragged chat is over (`ChatDropEdge`): it lands above or below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DropEdge {
+    Before,
+    After,
+}
+
+/// The half of `rect` (`[x, y, w, h]`) that `y` is in (`chatDropEdge`).
+pub(crate) fn drop_edge(y: f32, rect: [f32; 4]) -> DropEdge {
+    if y < rect[1] + rect[3] / 2.0 { DropEdge::Before } else { DropEdge::After }
+}
+
+/// `planChatDrop`: the ops that drop `dragged` above or below `target` in the target's block (a
+/// pinned row pins it there). `None` when the drop changes nothing or either chat is not one of
+/// the project's.
+pub(crate) fn plan_chat_drop(
+    layout: &Layout,
+    project_id: &str,
+    chats: &[sidebar_layout::Chat],
+    dragged: &str,
+    target: &str,
+    edge: DropEdge,
+) -> Option<Vec<Op>> {
+    if dragged == target {
+        return None;
+    }
+    let sidebar_layout::ChatLayout { pinned, recent, .. } = sidebar_layout::layout_chats(layout, project_id, chats);
+    let (to, block) = if pinned.iter().any(|c| c == target) {
+        (ChatBlock::Pinned, pinned)
+    } else if recent.iter().any(|c| c == target) {
+        (ChatBlock::Recent, recent)
+    } else {
+        return None;
+    };
+    let rest: Vec<&String> = block.iter().filter(|c| *c != dragged).collect();
+    let index = rest.iter().position(|c| *c == target)? + usize::from(edge == DropEdge::After);
+    // Dropped back where it is: nothing to write.
+    if block.iter().position(|c| c == dragged) == Some(index) {
+        return None;
+    }
+    sidebar_layout::plan_chat_place(layout, project_id, chats, dragged, to, i64::try_from(index).ok()?)
 }
 
 /// Alt+Up / Alt+Down on a chat row (`chatMoveKey`).
@@ -82,10 +126,30 @@ impl State {
 
     pub(crate) fn move_chat(&mut self, project_id: &str, chat_id: &str, step: i64) {
         let Some((layout, chats)) = self.arrange_chats(project_id) else { return };
-        if let Some(op) = sidebar_layout::plan_chat_move(&layout, project_id, &chats, chat_id, step) {
+        if let Some(ops) = sidebar_layout::plan_chat_move(&layout, project_id, &chats, chat_id, step) {
             log::info!("[rail] move chat {chat_id} {}", if step < 0 { "up" } else { "down" });
+            for op in ops {
+                self.sidebar_apply(op);
+            }
+        }
+    }
+
+    /// Whether `dragged` can drop on `target`'s row: another chat of the project (`takes`).
+    pub(crate) fn chat_takes_drop(&self, project_id: &str, target: &str, dragged: &str) -> bool {
+        dragged != target
+            && self.arrange_chats(project_id).is_some_and(|(_, chats)| chats.iter().any(|c| c.id == dragged))
+    }
+
+    /// Drop `dragged` above or below `target`; `false` when nothing changed (`drop`).
+    pub(crate) fn drop_chat(&mut self, project_id: &str, dragged: &str, target: &str, edge: DropEdge) -> bool {
+        let Some((layout, chats)) = self.arrange_chats(project_id) else { return false };
+        let Some(ops) = plan_chat_drop(&layout, project_id, &chats, dragged, target, edge) else { return false };
+        let side = if edge == DropEdge::Before { "before" } else { "after" };
+        log::info!("[rail] drop chat {dragged} {side} {target}");
+        for op in ops {
             self.sidebar_apply(op);
         }
+        true
     }
 
     pub(crate) fn reset_chat_position(&mut self, chat_id: &str) {

@@ -3,10 +3,11 @@
 //! `fromProjectPrefs` replace the record, and the queries read it.
 
 use model::Effect;
+use model::sidebar_layout::ops::ChatBlock;
 use model::sidebar_layout::{
     self, Chat, Layout, Live, Op, PrefsGroup, StoreGroup, arrangement_from_groups, chat_drop_bounds, from_project_prefs,
     implied_key, is_project_expanded, key_between, layout_chats, layout_projects, ordered_chat_ids, plan_chat_move,
-    plan_chat_pin, project_arrangement, spread_keys,
+    plan_chat_pin, plan_chat_place, project_arrangement, spread_keys,
 };
 use serde_json::{Value, json};
 
@@ -44,12 +45,16 @@ impl Store for SidebarLayout {
             }
             "applyPlan" => {
                 let (project, chats, id) = (text(event, 1)?, parse::<Vec<Chat>>(arg(event, 2))?, text(event, 3)?);
-                let op = if text(event, 0)? == "pin" {
-                    plan_chat_pin(state, &project, &chats, &id, arg(event, 4).as_bool().ok_or("pin flag")?)
-                } else {
-                    plan_chat_move(state, &project, &chats, &id, arg(event, 4).as_i64().ok_or("step")?)
+                let ops = match text(event, 0)?.as_str() {
+                    "pin" => plan_chat_pin(state, &project, &chats, &id, arg(event, 4).as_bool().ok_or("pin flag")?)
+                        .map(|op| vec![op]),
+                    "place" => {
+                        let (to, index) = parse::<(ChatBlock, i64)>(arg(event, 4))?;
+                        plan_chat_place(state, &project, &chats, &id, to, index)
+                    }
+                    _ => plan_chat_move(state, &project, &chats, &id, arg(event, 4).as_i64().ok_or("step")?),
                 };
-                if let Some(op) = op {
+                for op in ops.unwrap_or_default() {
                     sidebar_layout::apply(state, &op);
                 }
             }
@@ -91,6 +96,14 @@ impl Store for SidebarLayout {
                 &parse::<Vec<Chat>>(arg(event, 1))?,
                 &text(event, 2)?,
                 arg(event, 3).as_i64().ok_or("step")?,
+            )),
+            "planChatPlace" => to_value(&plan_chat_place(
+                state,
+                &text(event, 0)?,
+                &parse::<Vec<Chat>>(arg(event, 1))?,
+                &text(event, 2)?,
+                parse::<ChatBlock>(arg(event, 3))?,
+                arg(event, 4).as_i64().ok_or("index")?,
             )),
             "orderedChatIds" => json!(ordered_chat_ids(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)),
             "layoutChats" => to_value(&layout_chats(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)),

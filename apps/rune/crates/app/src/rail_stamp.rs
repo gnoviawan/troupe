@@ -111,7 +111,7 @@ pub(crate) fn parts(s: &State, t: &'static Tokens, collapsed: bool, still: bool,
         (
             "drag",
             part(|h| {
-                (r.drag.desktop.get(), r.drag.still.get(), s.session.workspace.dragged_chat()).hash(h);
+                (r.drag.desktop.get(), r.drag.still.get(), s.session.workspace.dragged_chat(), &r.drag.drop).hash(h);
                 // A project drag moves rows every pointer move; it is rare, so it is hashed whole.
                 if let Some(drag) = &r.project_drag {
                     format!("{drag:?}{:?}", r.project_drag_geometry).hash(h);

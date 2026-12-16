@@ -52,3 +52,55 @@ fn alt_up_on_a_focused_chat_row_moves_it() {
     rt.frame(0.016);
     assert_eq!(order(&rt), ["chat-0", "chat-2", "chat-1"]);
 }
+
+/// Press the element keyed `from`, drag to `to` in steps with a frame between each, release.
+fn drag_to(rt: &mut rune::Runtime<crate::State>, from: &str, to: (f32, f32)) {
+    let (x, y) = rt.find(from).unwrap_or_else(|| panic!("no element keyed {from}"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    for step in 1..=8 {
+        let k = step as f32 / 8.0;
+        rt.pointer_move(x + (to.0 - x) * k, y + (to.1 - y) * k);
+        rt.frame(0.016);
+    }
+    rt.pointer_up(to.0, to.1);
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+}
+
+fn row_point(rt: &rune::Runtime<crate::State>, key: &str, fy: f32) -> (f32, f32) {
+    let e = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).expect("the row");
+    let [x, y, w, h] = e.rect;
+    (x + w / 2.0, y + h * fy)
+}
+
+#[test]
+fn dropping_a_dragged_chat_on_another_row_reorders_and_opens_nothing() {
+    let mut rt = with_shared_layout(3);
+    rt.frame(0.016);
+    let below_first = row_point(&rt, "rail-chat-chat-0", 0.8);
+    drag_to(&mut rt, "rail-chat-chat-2", below_first);
+    assert_eq!(order(&rt), ["chat-0", "chat-2", "chat-1"]);
+    assert!(rt.state.rail.drag.drop.is_none(), "the line goes with the drop");
+    assert!(rt.state.session.workspace.dragged_chat().is_none());
+    let (_, value) = layout_write(&rt.state).expect("the drop is written");
+    assert!(value["data"]["chats"]["chat-2"]["orderKey"].is_string());
+}
+
+#[test]
+fn a_drop_plan_needs_another_row_of_the_project_and_a_change() {
+    use crate::rail_arrange::{DropEdge, drop_edge, plan_chat_drop};
+    let layout = model::sidebar_layout::Layout::default();
+    let chats: Vec<_> = [("a", 3.0), ("b", 2.0), ("c", 1.0)]
+        .into_iter()
+        .map(|(id, at)| model::sidebar_layout::Chat { id: id.into(), last_activity_at: at })
+        .collect();
+    assert!(plan_chat_drop(&layout, "p", &chats, "a", "a", DropEdge::After).is_none());
+    assert!(plan_chat_drop(&layout, "p", &chats, "a", "gone", DropEdge::After).is_none());
+    assert!(plan_chat_drop(&layout, "p", &chats, "a", "b", DropEdge::Before).is_none(), "already there");
+    assert_eq!(plan_chat_drop(&layout, "p", &chats, "a", "b", DropEdge::After).map(|ops| ops.len()), Some(1));
+    assert_eq!(drop_edge(104.0, [0.0, 100.0, 10.0, 28.0]), DropEdge::Before);
+    assert_eq!(drop_edge(120.0, [0.0, 100.0, 10.0, 28.0]), DropEdge::After);
+}

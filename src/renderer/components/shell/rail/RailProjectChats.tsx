@@ -25,7 +25,13 @@ import { useChatCardActions } from '../use-chat-card-actions'
 import { type ChatRowMenuActions, useChatRowMenuActions } from '../use-chat-row-menu-actions'
 import { isOpenChatCard, useChatLiveState, useProjectChats } from '../use-project-chats'
 import { RailChatAgents, stackAgentIds } from './rail-agent-stack'
-import { type ChatArrange, chatMoveKey, useChatArrange } from './rail-chat-arrange'
+import {
+  type ChatArrange,
+  type ChatDropEdge,
+  chatDropEdge,
+  chatMoveKey,
+  useChatArrange
+} from './rail-chat-arrange'
 import { RailChatMenu } from './rail-chat-menu'
 import {
   isRenameKey,
@@ -87,6 +93,12 @@ interface RailProjectChatRowProps extends React.ComponentPropsWithoutRef<'button
   onMenuOpenChange: (open: boolean) => void
   /** Pin and move this chat (shared sidebar layout); absent on the peek or before it is read. */
   arrange?: ChatArrange
+  /** The chat being dragged, when it is one this row could take (see `ChatArrange.takes`). */
+  reorderDraggedId?: string | null
+  /** Where the dragged chat would land on this row: the insertion line shows there. */
+  dropEdge?: ChatDropEdge
+  /** The dragged chat is over this row's `edge` (`null`: it left the row). */
+  onDropMark?: (edge: ChatDropEdge | null) => void
 }
 
 /**
@@ -111,6 +123,9 @@ function RailProjectChatRow({
   onRequestRename,
   onMenuOpenChange,
   arrange,
+  reorderDraggedId,
+  dropEdge,
+  onDropMark,
   ...props
 }: RailProjectChatRowProps): React.JSX.Element {
   const { entry } = card
@@ -130,7 +145,45 @@ function RailProjectChatRow({
       onOpenChange={onMenuOpenChange}
       arrange={arrange}
     >
-      <RailChatRowFrame>
+      <RailChatRowFrame
+        data-drop-edge={dropEdge}
+        className={cn(
+          // The insertion line of a chat dropped here, between this row and its neighbour.
+          dropEdge &&
+            'before:pointer-events-none before:absolute before:inset-x-1 before:z-10 before:h-0.5 before:rounded-full before:bg-primary',
+          dropEdge === 'before' && 'before:-top-px',
+          dropEdge === 'after' && 'before:-bottom-px'
+        )}
+        onDragOver={
+          reorderDraggedId && arrange?.takes(reorderDraggedId)
+            ? (event) => {
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'move'
+                const rect = event.currentTarget.getBoundingClientRect()
+                onDropMark?.(chatDropEdge(event.clientY, rect))
+              }
+            : undefined
+        }
+        onDragLeave={
+          dropEdge
+            ? (event) => {
+                // Moving onto a child of the row is still over the row.
+                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+                onDropMark?.(null)
+              }
+            : undefined
+        }
+        onDrop={
+          reorderDraggedId && arrange?.takes(reorderDraggedId)
+            ? (event) => {
+                event.preventDefault()
+                const rect = event.currentTarget.getBoundingClientRect()
+                arrange.drop(reorderDraggedId, chatDropEdge(event.clientY, rect))
+                onDropMark?.(null)
+              }
+            : undefined
+        }
+      >
         <RailChatTooltip
           title={entry.title}
           state={liveState}
@@ -392,7 +445,16 @@ export function RailProjectChats({
     },
     [startChatDrag, peek, collapsed, closePeekAfterDragStart, onChatDragStart]
   )
-  const endDragChat = useCallback(() => onChatDragEnd?.(), [onChatDragEnd])
+  const [dropMark, setDropMark] = useState<{ id: string; edge: ChatDropEdge } | null>(null)
+  const endDragChat = useCallback(() => {
+    setDropMark(null)
+    onChatDragEnd?.()
+  }, [onChatDragEnd])
+  // A chat of this list being dragged can be dropped between its rows to reorder them.
+  const reorderDraggedId =
+    !peek && draggedChatId && cards.some((card) => card.entry.id === draggedChatId)
+      ? draggedChatId
+      : null
 
   // The confirm outlives the row (a deleted chat's row goes away).
   const deleteConfirm = peek ? null : (
@@ -449,6 +511,19 @@ export function RailProjectChats({
                   onRequestRename={rename.onStart}
                   onMenuOpenChange={changeChatMenuOpen}
                   arrange={peek ? undefined : arrangeFor(id)}
+                  reorderDraggedId={reorderDraggedId}
+                  dropEdge={dropMark?.id === id && reorderDraggedId ? dropMark.edge : undefined}
+                  onDropMark={(edge) =>
+                    setDropMark((current) =>
+                      edge
+                        ? current?.id === id && current.edge === edge
+                          ? current
+                          : { id, edge }
+                        : current?.id === id
+                          ? null
+                          : current
+                    )
+                  }
                   data-highlighted={(peek && id === highlightedChatId) || undefined}
                   className={cn(
                     peek &&

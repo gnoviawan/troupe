@@ -8,12 +8,14 @@ import {
 } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { applySidebarOp, emptySidebarLayout } from '@/lib/sidebar-layout'
 import { mockSessionIndexEntry } from '@/lib/test-utils/acp'
 import { resetChatActivity, seedChatActivity } from '@/lib/test-utils/chat-activity'
 import { _resetThreadWindowsForTesting } from '@/lib/thread-window'
 import { useAcpStore } from '@/stores/acp-store'
 import { useProjectStore } from '@/stores/project-store'
 import { resetShellLayoutStoreForTests, useShellLayoutStore } from '@/stores/shell-layout-store'
+import { useSidebarLayoutStore } from '@/stores/sidebar-layout-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import type { Project } from '@/types/project'
 import { RAIL_HOVER_OPEN_DELAY } from '../rail-layout'
@@ -70,6 +72,7 @@ beforeEach(() => {
   // The rows belong to p1, the open project, unless a test switches it.
   useProjectStore.setState({ activeProjectId: 'p1', selectProject: realSelectProject })
   mocks.paneDnd.dragPayload = null
+  useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   mocks.openHistorySession.mockResolvedValue(undefined)
   mocks.deleteHistorySession.mockResolvedValue(undefined)
   mocks.renameChat.mockResolvedValue(undefined)
@@ -264,6 +267,52 @@ describe('RailProjectChats', () => {
       message: '[rail] drag chat a'
     })
     expect(mocks.openHistorySession).not.toHaveBeenCalled()
+  })
+
+  it('reorders by dropping a dragged chat on another row, with a line where it lands', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2), entry('c', 1)] })
+    useSidebarLayoutStore.setState({
+      layout: emptySidebarLayout(),
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+    mocks.paneDnd.dragPayload = { type: 'chat', sessionId: 'c' }
+    render(<RailProjectChats project={project} isOpenProject />)
+    const target = screen.getByRole('button', { name: 'Chat a' })
+    // The test DOM's drag events carry no pointer position: the row reads its lower half
+    // (`chatDropEdge` has its own test).
+    fireEvent.dragOver(target, { clientY: -1, dataTransfer: { dropEffect: 'none' } })
+    expect(target.closest('[data-drop-edge]')).toHaveAttribute('data-drop-edge', 'after')
+    fireEvent.drop(target, { clientY: -1, dataTransfer: { dropEffect: 'move' } })
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Chat a',
+      'Chat c',
+      'Chat b'
+    ])
+    expect(document.querySelector('[data-drop-edge]')).toBeNull()
+    expect(mocks.logFrontendError).toHaveBeenCalledWith({
+      level: 'info',
+      source: 'Rail',
+      message: '[rail] drop chat c after a'
+    })
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('takes no drop on a row while nothing of this list is dragged', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
+    useSidebarLayoutStore.setState({ layout: emptySidebarLayout(), dispatch: () => true })
+    mocks.paneDnd.dragPayload = { type: 'chat', sessionId: 'elsewhere' }
+    render(<RailProjectChats project={project} isOpenProject />)
+    fireEvent.dragOver(screen.getByRole('button', { name: 'Chat a' }), {
+      clientY: -1,
+      dataTransfer: { dropEffect: 'none' }
+    })
+    expect(document.querySelector('[data-drop-edge]')).toBeNull()
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   })
 
   it('does not drag a chat of a project that is not open (a pane would refuse it)', () => {
