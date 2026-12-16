@@ -704,3 +704,63 @@ async fn a_resubscribe_does_not_restart_the_backoff() {
     assert!(hub.unsubscribe("p-1", &tx));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Archive, remove and move end the run as `Stopped`, which keeps the book; a
+/// project added back must not inherit the old root's backoff.
+#[tokio::test]
+async fn unwatching_a_project_forgets_its_backoff() {
+    let dir = temp_project_dir("unwatch-backoff");
+    let not_a_dir = dir.join("file.txt");
+    std::fs::write(&not_a_dir, b"x").expect("write file");
+    let registry = registry_with(&[("p-1", &not_a_dir)]);
+    let hub = FsWatchHub::default();
+    let watches = Arc::new(WatchHub::new());
+    let (tx, _rx) = conn();
+    hub.subscribe(&registry, &watches, "p-1", &tx).expect("subscribe");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while hub.retries.remaining("p-1").is_none() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(hub.retries.remaining("p-1").is_some(), "the run is backing off");
+
+    assert_eq!(hub.unwatch_project("p-1"), 1);
+
+    assert_eq!(hub.retries.remaining("p-1"), None);
+    assert!(!hub.retries.projects.lock().contains_key("p-1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A run cancelled while its arming walk blocked can still arm late; it must
+/// leave the book alone for the run that superseded it.
+#[tokio::test]
+async fn a_superseded_run_that_arms_late_keeps_the_newer_runs_backoff() {
+    let dir = temp_project_dir("superseded");
+    let registry = registry_with(&[("p-1", &dir)]);
+    let book = RetryBook::default();
+    book.failed("p-1", FailureKind::WatchLimit);
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let (armed, _armed_rx) = tokio::sync::watch::channel(false);
+    let watches: WatchMap = Arc::default();
+
+    let outcome = watch_root(
+        "p-1",
+        1,
+        dir.clone(),
+        &registry,
+        &WatchHub::new(),
+        &watches,
+        &book,
+        &cancel,
+        &armed,
+    )
+    .await;
+
+    assert!(matches!(outcome, WatchOutcome::Stopped));
+    assert!(!*armed.borrow());
+    assert_eq!(
+        book.projects.lock().get("p-1").map(|p| (p.kind, p.delay)),
+        Some((FailureKind::WatchLimit, Duration::from_secs(5)))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

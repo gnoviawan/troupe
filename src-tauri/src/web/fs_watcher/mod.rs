@@ -373,6 +373,9 @@ impl FsWatchHub {
             return 0;
         };
         watch.cancel.cancel();
+        // The cancelled run ends as Stopped and never clears its book; a
+        // re-added project must not wait out the old root's backoff.
+        self.retries.clear(project_id);
         info!(
             project_id,
             subscribers = watch.subscribers.len(),
@@ -655,6 +658,10 @@ async fn watch_root(
             FailureKind::of(&error),
             format!("failed to watch {}: {error}", root.display()),
         );
+    }
+    // A superseded run must not clear the book the newer run is backing off on.
+    if cancel.is_cancelled() {
+        return WatchOutcome::Stopped;
     }
     if let Some(kind) = retries.clear(project_id) {
         info!(
