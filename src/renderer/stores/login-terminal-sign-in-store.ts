@@ -46,19 +46,27 @@ const SOURCE = 'agentSignIn.loginTerminal'
  * `attach`; `attach` then polls the recorded exit code once for an exit
  * before the listener attached.
  *
- * Exit 0 runs the ACP `authenticate` and then `onSignedIn` (re-prepare, read
- * the models again) whether or not the surface that started it is still
- * mounted, so `onSignedIn` must only reach stores. Any other exit code shows
- * a toast. Returns null when a sign-in for this agent is already running, so
+ * Exit 0 reconnects, as ACP's terminal auth requires (#2951): the agent
+ * process that advertised the method is detached so the next prepare spawns
+ * and initializes a fresh one, which reads the credentials the login just
+ * wrote. The client must NOT send a terminal method to `authenticate`: the
+ * login ran in a separate process, and a running agent need not reload its
+ * credentials (OpenCode 2 keeps answering `auth_required`). `onSignedIn`
+ * (re-prepare, read the models again) then runs whether or not the surface
+ * that started it is still mounted, so it must only reach stores. Any other
+ * exit code shows a toast. Returns null when a sign-in for this agent is already running, so
  * a second press, from any surface, never opens a second login terminal.
  */
 export function beginLoginTerminalSignIn(opts: {
   agentId: string
   methodId: string
   agentName: string
+  /** The agent's config and folder: the reuse key whose process is replaced on success. */
+  configId: string
+  cwd: string
   onSignedIn: () => void
 }): LoginTerminalWatch | null {
-  const { agentId, methodId, agentName, onSignedIn } = opts
+  const { agentId, methodId, agentName, configId, cwd, onSignedIn } = opts
   if (useLoginTerminalSignInStore.getState().byAgent[agentId]) {
     void logFrontendError({
       level: 'info',
@@ -113,29 +121,20 @@ export function beginLoginTerminalSignIn(opts: {
       toast.error(`${agentName} sign-in exited with code ${exitCode}.`)
       return
     }
-    // The login TUI writes credentials itself, so `authenticate` typically
-    // returns at once; it also covers agents that gate on the explicit call.
-    // `authenticateAgent` shares the in-flight dedup and marks the agent
-    // authenticated so `createSession` skips its own authenticate. Re-prepare
-    // whatever its outcome: the credentials are already written. The record
-    // stays until `authenticate` settles, so a press in that window does not
-    // open a second login terminal.
-    void useAcpStore
-      .getState()
-      .authenticateAgent(agentId, methodId)
-      .catch((err: unknown) => {
-        // A fixed message: the raw error can echo a token.
-        void logFrontendError({
-          level: 'warn',
-          source: SOURCE,
-          message: `authenticate after the login terminal failed for ${agentId}`
-        })
-        toast.error(err instanceof Error ? err.message : 'Sign-in failed')
+    // Reconnect (ACP terminal auth): keep the old process for its live chats
+    // under a detached key, so the next prepare spawns a fresh agent that
+    // initializes with the new credentials. No `authenticate` is sent.
+    try {
+      useAcpStore.getState().detachAgentForNewCredentials(configId, cwd)
+      void logFrontendError({
+        level: 'info',
+        source: SOURCE,
+        message: `Signed in to ${agentId} through the login terminal; reconnecting with a fresh agent process`
       })
-      .finally(() => {
-        release()
-        onSignedIn()
-      })
+    } finally {
+      release()
+      onSignedIn()
+    }
   }
 
   put(entry)

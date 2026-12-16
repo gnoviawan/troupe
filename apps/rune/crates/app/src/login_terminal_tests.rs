@@ -129,7 +129,7 @@ fn the_login_spawn_is_ledgered_so_the_host_accepts_its_command_id() {
 }
 
 #[test]
-fn the_login_terminal_opens_as_a_named_tab_and_exit_zero_authenticates_then_reads_the_models_again() {
+fn the_login_terminal_opens_as_a_named_tab_and_exit_zero_reconnects_then_reads_the_models_again() {
     let (mut s, host) = opened();
     assert_eq!(s.session.terms.names.get("pty-1").map(String::as_str), Some("Sign in \u{2014} Devin"));
     assert!(s.session.terms.sessions.get("pty-1").is_some());
@@ -137,37 +137,21 @@ fn the_login_terminal_opens_as_a_named_tab_and_exit_zero_authenticates_then_read
 
     // The surface that pressed it is gone: the exit still signs in.
     s.draft_mut(&host).selector.reset();
+    let before = s.session.sync.sent.len();
     exit(&mut s, "pty-1", Some(0));
     s.login_terminal_tick();
     s.flush_chat();
-    let auth = authenticates(&s);
-    assert_eq!(auth.len(), 1);
-    assert_eq!(auth[0].1, json!({ "agentId": AGENT, "methodId": "terminal-login" }));
-    assert_eq!(s.agent_auth.login.method_of(AGENT), Some("terminal-login"), "busy until authenticate settles");
-    s.selector_sign_in(&host, CONFIG, "terminal-login", None);
-    assert_eq!(spawns(&s).len(), 1, "a press while authenticate runs opens nothing");
-
-    let before = s.session.sync.sent.len();
-    s.apply(client::ws::Output::Reply { call: auth[0].0, result: Ok(Some(json!({}))) });
-    s.flush_chat();
+    // ACP terminal auth (#2951): no `authenticate`; the old process is detached so a fresh
+    // one initializes with the new credentials.
+    assert!(authenticates(&s).is_empty(), "a terminal method is never sent to authenticate");
     assert_eq!(s.agent_auth.login.method_of(AGENT), None, "the sign-in is over");
+    assert!(!s.session.chat.acp.config_to_live_agent.contains_key(KEY), "the old process is no longer reused");
+    assert!(
+        s.session.chat.acp.config_to_live_agent.keys().any(|k| k.starts_with(KEY) && k.ends_with(AGENT)),
+        "it stays resolvable under a detached key"
+    );
     let again = s.session.sync.sent[before..].iter().any(|c| matches!(c, WsCommand::Call { kind: WsRequestType::CreateSession | WsRequestType::SpawnAgent, .. }));
     assert!(again, "the agent starts again to read its models");
-}
-
-#[test]
-fn a_failed_authenticate_after_exit_zero_still_reads_the_models_again() {
-    let (mut s, _) = opened();
-    exit(&mut s, "pty-1", Some(0));
-    s.login_terminal_tick();
-    let (call, _) = authenticates(&s).pop().expect("authenticate");
-    let before = s.session.sync.sent.len();
-    let refused = troupe_protocol::ws::WsError { code: "auth".into(), message: "refused".into(), details: None };
-    s.apply(client::ws::Output::Reply { call, result: Err(refused) });
-    s.flush_chat();
-    assert_eq!(s.agent_auth.login.method_of(AGENT), None);
-    let again = s.session.sync.sent[before..].iter().any(|c| matches!(c, WsCommand::Call { kind: WsRequestType::CreateSession | WsRequestType::SpawnAgent, .. }));
-    assert!(again, "the credentials are already written, so the agent is prepared again");
 }
 
 #[test]
@@ -264,9 +248,11 @@ fn a_successful_spawn_attaches_only_its_own_terminal() {
     exit(&mut s, "pty-other", Some(0));
     s.login_terminal_tick();
     assert!(authenticates(&s).is_empty());
+    assert_eq!(s.agent_auth.login.method_of(AGENT), Some("terminal-login"), "another terminal's exit does not sign in");
     exit(&mut s, "pty-login", Some(0));
     s.login_terminal_tick();
-    assert_eq!(authenticates(&s).len(), 1);
+    assert!(authenticates(&s).is_empty(), "a terminal method is never sent to authenticate");
+    assert_eq!(s.agent_auth.login.method_of(AGENT), None, "its own exit signs in");
 }
 
 #[test]
