@@ -969,21 +969,26 @@ impl State {
                 self.release_held();
             }
             Pending::ReadPrefs => {
+                let mut unread = false;
                 let record = match result {
                     Ok(reply) => stored_value(reply).and_then(|v| {
                         match serde_json::from_value::<Record>(v) {
                             Ok(record) => Some(record),
                             Err(e) => {
                                 log::warn!("[app] unreadable project prefs: {e}");
+                                unread = true;
                                 None
                             }
                         }
                     }),
                     Err(e) => {
                         log::warn!("[app] reading the project prefs failed: {}", e.code);
+                        unread = true;
                         None
                     }
                 };
+                // Saved groups unknown: the shared sidebar layout is not imported from this device.
+                self.session.sidebar.prefs_unread = unread;
                 self.projects_step(ProjectEvent::LoadProjectPrefs(record));
                 self.session.sync.prefs = Read::Read(());
                 self.release_held();

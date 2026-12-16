@@ -49,6 +49,8 @@ export interface ProjectLayout {
 const known = new Map<string, ClientProjectFields>()
 let layout: ProjectLayout = { groups: [], order: [] }
 /** In-memory signature (secret values included) of what was last persisted. */
+/** The record read on this start (see {@link projectPrefsRead}). */
+let prefsRead = false
 let lastSignature = ''
 
 function secretKey(projectId: string, envKey: string): string {
@@ -202,8 +204,13 @@ export async function loadProjectPrefs(): Promise<boolean> {
   known.clear()
   layout = { groups: [], order: [] }
   lastSignature = ''
+  prefsRead = false
   const result = await persistenceApi.read<ProjectPrefsRecord>(PersistenceKeys.projectPrefs)
-  if (!result.success) return result.code === 'KEY_NOT_FOUND'
+  if (!result.success) {
+    prefsRead = result.code === 'KEY_NOT_FOUND'
+    return prefsRead
+  }
+  prefsRead = true
   if (!result.data) return true
   const record = result.data
   for (const [projectId, prefs] of Object.entries(record.projects ?? {})) {
@@ -217,6 +224,14 @@ export async function loadProjectPrefs(): Promise<boolean> {
     order: record.order ?? []
   }
   return true
+}
+
+/**
+ * Whether the record has been read on this start (a missing record counts):
+ * until then this device's saved groups are unknown.
+ */
+export function projectPrefsRead(): boolean {
+  return prefsRead
 }
 
 /** The remembered client-only fields of a project, if any. */
@@ -391,6 +406,7 @@ export async function forgetProjectPrefs(
 
 /** @internal test helper: forget everything held in memory. */
 export function _resetProjectPrefsForTests(): void {
+  prefsRead = false
   known.clear()
   layout = { groups: [], order: [] }
   lastSignature = ''
