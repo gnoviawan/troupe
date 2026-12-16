@@ -276,12 +276,14 @@ describe('AgentsTray', () => {
     expect(byTitle('Find code').querySelector('[data-status-mark="done"]')).not.toBeNull()
   })
 
-  it('collapses and opens the subagent surface from a subagent row', () => {
+  it('opens the subagent surface from a subagent row and leaves the tray as it was', () => {
     renderTray([sub('a', 'running', { title: 'Audit' })])
     fireEvent.click(header())
     fireEvent.click(screen.getByRole('button', { name: /^Audit/ }))
-    expect(header()).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByTestId('subagent-panel')).toBeInTheDocument()
+    // The detail takes the chat's place and the tray stays open under it, so Back
+    // lands on the same tray with its row to focus.
+    expect(header()).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('collapses and asks the chat to reveal the card from a command row', () => {

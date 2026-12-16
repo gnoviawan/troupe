@@ -345,6 +345,42 @@ export function detailEnter(reduced: boolean): EnterMotion {
 }
 
 /**
+ * Back from a detail, the chat returning: the mirror of {@link detailEnter},
+ * opacity and x −8 → 0 over `--duration-fast`, 60ms after the detail starts
+ * leaving. The chat stays mounted, so its scroll and draft are untouched.
+ */
+export function chatReturn(reduced: boolean): EnterMotion {
+  if (reduced) {
+    return {
+      initial: { opacity: 1 },
+      animate: { opacity: 1 },
+      transition: REDUCED_TRANSITION
+    }
+  }
+  return {
+    initial: { opacity: 0, x: -DISTANCE_BASE },
+    animate: { opacity: 1, x: 0 },
+    transition: { duration: DURATION_FAST_S, ease: EASE_OUT, delay: 0.06 }
+  }
+}
+
+/** Back from a detail, the detail leaving: opacity, x 0 → 12 over `--duration-quick`. */
+export function detailLeave(reduced: boolean): EnterMotion {
+  if (reduced) {
+    return {
+      initial: { opacity: 1 },
+      animate: { opacity: 0 },
+      transition: REDUCED_TRANSITION
+    }
+  }
+  return {
+    initial: { opacity: 1, x: 0 },
+    animate: { opacity: 0, x: DISTANCE_MEDIUM },
+    transition: { duration: DURATION_QUICK_S, ease: EASE_OUT }
+  }
+}
+
+/**
  * Stepping to the next (`1`) or previous (`-1`) sibling: the body crossfades
  * with y ±8 in the direction of travel over `--duration-fast`.
  */

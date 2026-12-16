@@ -3,9 +3,11 @@ import { EASE_OUT } from '@/lib/motion'
 import {
   bubbleEnter,
   CHEVRON_TRANSITION,
+  chatReturn,
   countRoll,
   detailEnter,
   detailExit,
+  detailLeave,
   EASE_IN_OUT,
   EASE_SMOOTH_OUT,
   iconPop,
@@ -121,6 +123,16 @@ describe('chat-motion', () => {
       expect(enter.transition).toEqual({ duration: 0.25, ease: [0.23, 1, 0.32, 1], delay: 0.06 })
     })
 
+    it('back mirrors open: the detail leaves 12px in 150ms, the chat returns from −8 in 250ms after 60ms', () => {
+      const leave = detailLeave(false)
+      expect(leave.animate).toEqual({ opacity: 0, x: 12 })
+      expect(leave.transition).toEqual({ duration: 0.15, ease: [0.23, 1, 0.32, 1] })
+      const back = chatReturn(false)
+      expect(back.initial).toEqual({ opacity: 0, x: -8 })
+      expect(back.animate).toEqual({ opacity: 1, x: 0 })
+      expect(back.transition).toEqual({ duration: 0.25, ease: [0.23, 1, 0.32, 1], delay: 0.06 })
+    })
+
     it('siblingSwitch moves 8px in the direction of travel over 250ms', () => {
       const next = siblingSwitch(1, false)
       expect(next.initial).toEqual({ opacity: 0, y: 8 })
@@ -158,6 +170,8 @@ describe('chat-motion', () => {
         settledDim(true, true),
         detailExit(true),
         detailEnter(true),
+        detailLeave(true),
+        chatReturn(true),
         siblingSwitch(1, true),
         siblingSwitch(-1, true)
       ]

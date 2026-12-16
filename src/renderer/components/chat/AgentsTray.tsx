@@ -21,7 +21,10 @@ import { type AgentsTrayData, useAgentsTray } from './use-agents-tray'
  * holds every subagent and background command of the chat. Collapsed it is
  * 32px: avatars, a spinner while anything runs, the count words and a chevron.
  * Expanded it grows upward over the chat, so the composer below never moves.
- * On the phone it opens the bottom sheet instead.
+ * On the phone it opens the bottom sheet instead. A subagent row opens its
+ * detail in place of the chat and leaves the tray as it is, so Back lands on
+ * the same open tray with focus on the row; a command row collapses the tray
+ * to show its card in the chat.
  */
 
 const TRAY_CLASS =
@@ -126,6 +129,7 @@ function TrayRows({
 }: {
   tray: AgentsTrayData
   sessionId: string
+  /** A command row asks the chat to reveal its card, so the rows get out of its way. */
   onRowOpen: () => void
 }): React.JSX.Element {
   const { subagents, statuses, commands, runningCommands } = tray
@@ -142,7 +146,6 @@ function TrayRows({
                 toolCall={toolCall}
                 status={statuses[index] ?? 'stopped'}
                 siblings={ids}
-                onOpen={onRowOpen}
               />
             </RowReveal>
           ))}
