@@ -15,6 +15,7 @@ use crate::host_socket_http::SocketHttp;
 #[derive(Default)]
 struct FakeHost {
     gate: PlaintextGate,
+    session_wait: crate::host_session_wait::SessionWait,
     socket: SocketHttp,
     calls: Vec<(CallId, Value)>,
     refused: Vec<(Fetch, HttpError)>,
@@ -24,6 +25,9 @@ struct FakeHost {
 impl GatedHost for FakeHost {
     fn gate(&mut self) -> &mut PlaintextGate {
         &mut self.gate
+    }
+    fn session_wait(&mut self) -> &mut crate::host_session_wait::SessionWait {
+        &mut self.session_wait
     }
     fn send_request(&mut self, _: HttpRequest, _: Fetch) {
         panic!("the backstop never resends over HTTP");

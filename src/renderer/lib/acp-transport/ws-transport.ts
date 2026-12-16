@@ -16,10 +16,12 @@ import { recordDeviceEnrollment, recordDeviceRefusal } from '../device-auth-pers
 import { noteDeviceAuthenticated } from '../device-changes-request'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
 import {
+  canUseDeviceSession,
   hasStoredDeviceCredential,
   recordDeviceChannelMigration,
   resetDeviceMigrationState,
-  resolveKnownDeviceHostId
+  resolveKnownDeviceHostId,
+  trackDeviceHandshake
 } from '../device-session'
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from '../host-context'
 import { isActiveHostOnPage, notePageOriginHandshake } from '../page-host'
@@ -859,6 +861,7 @@ export class WsAcpTransport implements AcpTransport {
     }
     if (this.connecting) return this.connecting
     this.connecting = this.openSocket()
+    if (canUseDeviceSession()) trackDeviceHandshake(this.connecting)
     try {
       await this.connecting
     } finally {
