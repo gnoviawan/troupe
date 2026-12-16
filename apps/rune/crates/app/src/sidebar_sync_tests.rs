@@ -165,6 +165,23 @@ fn a_frame_missed_while_writing_is_read_after_the_write() {
 }
 
 #[test]
+fn a_missed_frame_read_waits_for_the_edit_sent_after_the_import() {
+    let mut s = loaded();
+    s.apply(first_frame(None));
+    let (import, payload) = last_call(&s, WsRequestType::StoreWrite);
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": true, "value": payload["value"] }) });
+    let reads = |s: &State| layout_calls(s).iter().filter(|(_, k, _)| *k == WsRequestType::StoreRead).count();
+    let reads_before = reads(&s);
+    s.apply(written(import, &payload["value"]));
+    let (edit, edit_payload) = last_call(&s, WsRequestType::StoreWrite);
+    assert_ne!(edit, import, "the edit made during the import goes out");
+    assert_eq!(reads(&s), reads_before, "no read while the edit's write is out");
+    s.apply(written(edit, &edit_payload["value"]));
+    assert_eq!(reads(&s), reads_before + 1, "the missed frame is read once the edit settles");
+}
+
+#[test]
 fn an_edit_made_while_a_write_is_out_goes_next() {
     let mut s = loaded();
     s.apply(first_frame(Some(&shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] }))));

@@ -67,6 +67,7 @@ function chat(raw: Raw): SidebarChatEntry | null {
     pinKey: isOrderKey(raw.pinKey) ? raw.pinKey : undefined,
     orderKey: isOrderKey(raw.orderKey) ? raw.orderKey : undefined,
     folderId: text(raw.folderId) || undefined,
+    folderKey: isOrderKey(raw.folderKey) ? raw.folderKey : undefined,
     archivedAt:
       typeof raw.archivedAt === 'number' && Number.isFinite(raw.archivedAt)
         ? raw.archivedAt

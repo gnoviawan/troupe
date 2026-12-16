@@ -58,6 +58,12 @@ export interface SidebarChatEntry {
   orderKey?: string
   /** The folder holding the chat. */
   folderId?: string
+  /**
+   * The chat's manual place inside its folder, kept apart from `orderKey` so
+   * leaving the folder puts the chat back where it was among the unpinned.
+   * Absent: the chat sorts in the folder by its implied key.
+   */
+  folderKey?: string
   /** Archived (epoch ms): hidden from the lists, shown in the Archived shelf. */
   archivedAt?: number
 }

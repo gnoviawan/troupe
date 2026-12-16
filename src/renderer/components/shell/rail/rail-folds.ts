@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { isProjectExpanded } from '@/lib/sidebar-layout'
+import { isProjectExpanded, ownEntry } from '@/lib/sidebar-layout'
 import { useActiveProjectId } from '@/stores/project-store'
 import { useProjectChatsHidden, useShellLayoutStore } from '@/stores/shell-layout-store'
 import {
@@ -72,7 +72,8 @@ export function setFocusMode(on: boolean): void {
 export function useShowAllChats(section: string | undefined): [boolean, (next: boolean) => void] {
   const layout = useSidebarLayout()
   const [local, setLocal] = useState(false)
-  const shared = section && layout ? layout.sections[section]?.showAll === true : undefined
+  const shared =
+    section && layout ? ownEntry(layout.sections, section)?.showAll === true : undefined
   const set = (next: boolean): void => {
     if (section && dispatchSidebarOp({ op: 'setShowAll', section, showAll: next })) return
     setLocal(next)

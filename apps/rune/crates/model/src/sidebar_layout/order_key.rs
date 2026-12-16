@@ -17,31 +17,36 @@ pub fn is_order_key(key: &str) -> bool {
     !key.is_empty() && !key.ends_with('0') && key.bytes().all(|b| DIGITS.contains(&b))
 }
 
-/// `a` and `b` are digit strings with `a < b` (empty `a` is 0, `None` is 1).
-fn midpoint(a: &[u8], b: Option<&[u8]>) -> Vec<u8> {
-    if let Some(b) = b {
-        let mut shared = 0;
-        while b.get(shared).is_some_and(|&d| a.get(shared).copied().unwrap_or(b'0') == d) {
-            shared += 1;
+/// `a` and `b` are digit strings with `a < b` (empty `a` is 0, `None` is 1). A loop, not
+/// recursion: a key's length has no bound, so a long run of shared or leading `z` digits must
+/// not grow the stack.
+fn midpoint(mut a: &[u8], mut b: Option<&[u8]>) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        if let Some(upper) = b {
+            let mut shared = 0;
+            while upper.get(shared).is_some_and(|&d| a.get(shared).copied().unwrap_or(b'0') == d) {
+                shared += 1;
+            }
+            out.extend_from_slice(&upper[..shared]);
+            a = a.get(shared..).unwrap_or(&[]);
+            b = Some(&upper[shared..]);
         }
-        if shared > 0 {
-            let mut out = b[..shared].to_vec();
-            out.extend(midpoint(a.get(shared..).unwrap_or(&[]), Some(&b[shared..])));
+        let low = a.first().map_or(0, |&d| digit(d));
+        let high = b.map_or(DIGITS.len(), |b| digit(b[0]));
+        if high - low > 1 {
+            // `Math.round` of the half: round half up.
+            out.push(DIGITS[(low + high).div_ceil(2)]);
             return out;
         }
+        if let Some(upper) = b.filter(|b| b.len() > 1) {
+            out.push(upper[0]);
+            return out;
+        }
+        out.push(DIGITS[low]);
+        a = a.get(1..).unwrap_or(&[]);
+        b = None;
     }
-    let low = a.first().map_or(0, |&d| digit(d));
-    let high = b.map_or(DIGITS.len(), |b| digit(b[0]));
-    if high - low > 1 {
-        // `Math.round` of the half: round half up.
-        return vec![DIGITS[(low + high).div_ceil(2)]];
-    }
-    if let Some(b) = b.filter(|b| b.len() > 1) {
-        return b[..1].to_vec();
-    }
-    let mut out = vec![DIGITS[low]];
-    out.extend(midpoint(a.get(1..).unwrap_or(&[]), None));
-    out
 }
 
 /// A key that sorts after `lower` and before `upper`; `None` is the open end.
