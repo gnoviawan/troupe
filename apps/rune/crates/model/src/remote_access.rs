@@ -131,6 +131,7 @@ pub const REMOTE_ACCESS_COPY: &[(&str, &str)] = &[
     ("devices.legacy.rotate", "Uses the server token. Rotate it to stop this device from joining again."),
     ("devices.remove.confirmLegacy", "Remove {device}? It uses the server token, so it can join again until you rotate that token."),
     ("devices.legacy.pairAgain", "Pair again"),
+    ("hosts.needsPairing", "{host} no longer accepts this device's key. Pair again to connect with a new one."),
     ("devices.lower.confirm", "Change this device to View only? You'll lose full control here, including managing devices. Only another device that can make changes can undo this."),
     ("devices.empty.title", "No devices yet"),
     ("devices.empty.body", "Sign in with GitHub on your phone at app.usetroupe.dev. It shows up here."),
