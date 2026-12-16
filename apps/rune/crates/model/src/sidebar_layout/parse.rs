@@ -63,6 +63,7 @@ fn chat(raw: &Map<String, Value>) -> Option<ChatEntry> {
         pin_key: key(raw, "pinKey"),
         order_key: key(raw, "orderKey"),
         folder_id: text(raw, "folderId").filter(|f| !f.is_empty()),
+        folder_key: key(raw, "folderKey"),
         archived_at: raw.get("archivedAt").and_then(Value::as_f64).filter(|at| at.is_finite()),
     };
     (!entry.is_empty()).then_some(entry)
