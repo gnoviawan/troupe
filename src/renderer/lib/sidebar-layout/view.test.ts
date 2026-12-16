@@ -4,6 +4,7 @@ import { parseSidebarLayout } from './parse'
 import {
   arrangementFromGroups,
   isProjectExpanded,
+  layoutSidebarChats,
   layoutSidebarProjects,
   projectArrangement,
   pruneSidebarLayout,
@@ -196,5 +197,49 @@ describe('the reserved id', () => {
     expect(layoutSidebarProjects(layout, ['p'])).toEqual({ groups: [], ungrouped: ['p'] })
     const same = applySidebarOp(layout, { op: 'placeProjects', ids: ['x', '__proto__'] })
     expect(same).toBe(layout)
+  })
+})
+
+describe('chat keys by list', () => {
+  it('sorts a chat filed in another project’s folder by its place among the unpinned', () => {
+    let layout = applySidebarOp(emptySidebarLayout(), {
+      op: 'addFolder',
+      id: 'f',
+      projectId: 'q',
+      name: 'Elsewhere',
+      after: null,
+      before: null
+    })
+    layout = applySidebarOp(layout, {
+      op: 'moveChat',
+      id: 'x',
+      to: 'recent',
+      folderId: null,
+      lower: null,
+      upper: 'B'
+    })
+    layout = applySidebarOp(layout, {
+      op: 'moveChat',
+      id: 'y',
+      to: 'recent',
+      folderId: null,
+      lower: 'B',
+      upper: null
+    })
+    // x keeps its unpinned place (`orderKey`) and takes a folder place of another project.
+    layout = applySidebarOp(layout, {
+      op: 'moveChat',
+      id: 'x',
+      to: 'recent',
+      folderId: 'f',
+      lower: 'c',
+      upper: null
+    })
+    const chats = [
+      { id: 'x', lastActivityAt: 1 },
+      { id: 'y', lastActivityAt: 2 }
+    ]
+    expect(layout.chats.x).toMatchObject({ folderId: 'f' })
+    expect(layoutSidebarChats(layout, 'p', chats).recent).toEqual(['x', 'y'])
   })
 })

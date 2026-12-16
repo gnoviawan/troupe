@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::order_key::{implied_key, spread_keys};
-use super::ops::in_held_folder;
 use super::{FolderEntry, GroupEntry, Layout, ProjectEntry, RESERVED_ID, cmp_ids, sort_by_key};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,17 +70,16 @@ pub struct Chat {
     pub last_activity_at: f64,
 }
 
-/// `chatSortKey`: an unpinned chat's manual place in the list it shows in (`folder_key` in its
-/// folder, `order_key` among the unpinned), else its activity.
+/// `chatSortKey`: the key a chat sorts by among its project's unpinned chats in no folder (its
+/// `order_key`, else its activity), a chat listed there with another project's folder too.
 #[must_use]
 pub fn chat_sort_key(layout: &Layout, chat: &Chat) -> String {
-    let entry = layout.chats.get(&chat.id);
-    let manual = if in_held_folder(layout, entry) {
-        entry.and_then(|entry| entry.folder_key.clone())
-    } else {
-        entry.and_then(|entry| entry.order_key.clone())
-    };
-    manual.unwrap_or_else(|| implied_key(chat.last_activity_at))
+    layout.chats.get(&chat.id).and_then(|entry| entry.order_key.clone()).unwrap_or_else(|| implied_key(chat.last_activity_at))
+}
+
+/// `folderSortKey`: the key a chat sorts by inside its folder (`folder_key`, else its activity).
+fn folder_sort_key(layout: &Layout, chat: &Chat) -> String {
+    layout.chats.get(&chat.id).and_then(|entry| entry.folder_key.clone()).unwrap_or_else(|| implied_key(chat.last_activity_at))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -150,10 +148,10 @@ pub fn layout_chats(layout: &Layout, project_id: &str, chats: &[Chat]) -> ChatLa
             pinned.push((chat.id.clone(), pin));
             continue;
         }
-        let row = (chat.id.clone(), chat_sort_key(layout, chat));
+        // The list the chat shows in picks its key: a folder of this project, or the unpinned.
         match entry.and_then(|entry| entry.folder_id.as_deref()).and_then(|f| in_folder.get_mut(f)) {
-            Some(folder) => folder.push(row),
-            None => recent.push(row),
+            Some(folder) => folder.push((chat.id.clone(), folder_sort_key(layout, chat))),
+            None => recent.push((chat.id.clone(), chat_sort_key(layout, chat))),
         }
     }
     archived.sort_by(|(a_id, a), (b_id, b)| b.total_cmp(a).then_with(|| cmp_ids(a_id, b_id)));

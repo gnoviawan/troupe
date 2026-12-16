@@ -78,7 +78,7 @@
       "sources": {
         "src/renderer/stores/project-store.ts": "d0435cf8d23d84fde360d7b169e539f278fd7f92",
         "src/renderer/stores/project-registry-feed.ts": "902f5b3a3b44b0b2ab6545a5eefa4d084007db2d",
-        "src/renderer/lib/project-prefs.ts": "104b52ed8ab779a215b065918cc89513016385a0"
+        "src/renderer/lib/project-prefs.ts": "2aaf8786414dc3adb4234a705f5bf4858c1486e1"
       },
       "vectors": [
         "first_list_uses_saved_layout_and_selection",
@@ -441,8 +441,8 @@
       "sources": {
         "src/renderer/lib/sidebar-layout/ops.ts": "8127493debed9373bd71380bd21392c1455060b2",
         "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
-        "src/renderer/lib/sidebar-layout/parse.ts": "bce54fe7ed712e4246c1c04cb2ee84f89db58d89",
-        "src/renderer/lib/sidebar-layout/view.ts": "e77697805c30f332b53cdd86c8ceae78099978ad"
+        "src/renderer/lib/sidebar-layout/parse.ts": "0f367bbf29febb8b65c73b9470ae40c55644f220",
+        "src/renderer/lib/sidebar-layout/view.ts": "b680a998b99112cd55bbcd5843c36ba379e2576d"
       },
       "vectors": [
         "order_keys",

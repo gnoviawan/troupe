@@ -74,6 +74,13 @@ fn section(raw: &Map<String, Value>) -> Option<SectionEntry> {
     (entry != SectionEntry::default()).then_some(entry)
 }
 
+/// Whether `value` is a record this build can read (`isSupportedSidebarLayout`): a version-1
+/// object. Another value under the key (a later version) is left alone, never written over.
+#[must_use]
+pub fn is_supported(value: &Value) -> bool {
+    value.as_object().is_some_and(|raw| raw.get("version").and_then(Value::as_f64) == Some(1.0))
+}
+
 /// Anything that is not a version-1 record reads as an empty layout; an entry
 /// without a valid key or name is dropped, an invalid optional field left out.
 #[must_use]

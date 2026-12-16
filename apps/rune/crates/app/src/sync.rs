@@ -68,6 +68,8 @@ pub(crate) enum Pending {
     StripPairing(u64),
     ReadActiveProject,
     ReadPrefs,
+    /// `project-prefs` read again on a new link after they were unreadable (`sidebar_sync`).
+    RereadPrefs,
     ReadShared(Shared),
     /// This device's recent palette commands.
     ReadRecentCommands,
@@ -585,6 +587,11 @@ impl State {
         }
     }
 
+    /// The boot read of `project-prefs` has answered (read or failed).
+    pub(crate) fn prefs_answered(&self) -> bool {
+        self.session.sync.prefs == Read::Read(())
+    }
+
     pub(crate) fn device_key(&self, key: &str) -> String {
         format!("device/{}/{key}", self.session.device_id)
     }
@@ -803,6 +810,7 @@ impl State {
                     self.browser_reconnected();
                     self.explorer_retry_root();
                     self.unread_reconnected();
+                    self.sidebar_reconnected();
                 }
             }
             Output::WatchState {
@@ -994,6 +1002,7 @@ impl State {
                 self.release_held();
                 self.hydrate_project_secrets();
             }
+            Pending::RereadPrefs => self.sidebar_prefs_reread(result),
             Pending::ReadRecentCommands => match result {
                 Ok(reply) => self.recent_commands_loaded(stored_value(reply)),
                 Err(e) => self.recent_commands_unread(&e.code),
