@@ -66,6 +66,24 @@ fn fake_agent(tail: &str) -> (TreeKillAgent, tokio::sync::mpsc::UnboundedReceive
     (agent, pid_rx)
 }
 
+/// An agent that writes one startup line to stderr, then idles with its
+/// stdio open. The line wakes the transport once; nothing follows.
+fn idle_agent() -> TreeKillAgent {
+    TreeKillAgent::new(McpServer::Stdio(
+        McpServerStdio::new("idle-agent", PathBuf::from("powershell.exe")).args(vec![
+            "-NoProfile".to_string(),
+            "-NonInteractive".to_string(),
+            "-Command".to_string(),
+            "[Console]::Error.WriteLine('ready'); Start-Sleep -Seconds 60".to_string(),
+        ]),
+    ))
+}
+
+#[tokio::test]
+async fn idle_transport_stays_parked_under_a_relinked_waker() {
+    super::relinked_waker::assert_idle_transport_stays_parked(idle_agent()).await;
+}
+
 #[tokio::test]
 async fn dropping_the_connection_kills_the_agent_grandchild() {
     let (agent, mut pid_rx) = fake_agent("Start-Sleep -Seconds 60");
