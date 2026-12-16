@@ -24,7 +24,8 @@ fn table<T>(value: Option<&Value>, read: impl Fn(&Map<String, Value>) -> Option<
     let Some(Value::Object(entries)) = value else { return BTreeMap::new() };
     entries
         .iter()
-        .filter(|(id, _)| !id.is_empty())
+        // `__proto__` is no id (`parse.ts` drops it: in JavaScript it would set the table's prototype).
+        .filter(|(id, _)| !id.is_empty() && id.as_str() != super::RESERVED_ID)
         .filter_map(|(id, raw)| raw.as_object().and_then(&read).map(|entry| (id.clone(), entry)))
         .collect()
 }

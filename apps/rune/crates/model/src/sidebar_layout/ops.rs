@@ -201,8 +201,24 @@ fn clear_folder(layout: &mut Layout, folder_id: &str) {
     }
 }
 
+/// Whether `op` names `__proto__` anywhere (`namesReservedId`): such an op changes nothing.
+fn names_reserved_id(op: &Op) -> bool {
+    fn walk(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::String(s) => s == super::RESERVED_ID,
+            serde_json::Value::Array(items) => items.iter().any(walk),
+            serde_json::Value::Object(map) => map.values().any(walk),
+            _ => false,
+        }
+    }
+    serde_json::to_value(op).is_ok_and(|value| walk(&value))
+}
+
 /// The layout after `op`.
 pub fn apply(layout: &mut Layout, op: &Op) {
+    if names_reserved_id(op) {
+        return;
+    }
     match op {
         Op::AddGroup { id, name, color, before, after } => {
             if layout.groups.contains_key(id) {

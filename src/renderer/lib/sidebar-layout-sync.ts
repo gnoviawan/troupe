@@ -81,12 +81,28 @@ export interface SidebarLayoutSync {
 
 type ReadOutcome = 'read' | 'absent' | 'failed'
 
+/** A sync on this page holds the shared record: groups come from it, not from device prefs. */
+let sharedLayoutActive = false
+
+/**
+ * Whether the project store's groups follow the shared sidebar layout now.
+ * Prefs recovered late must not add their saved groups then: the shared
+ * record owns them, and a group added back would be written to every device.
+ */
+export function isSharedSidebarLayoutActive(): boolean {
+  return sharedLayoutActive
+}
+
 export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLayoutSync {
   const delay = deps.delay ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   /** The record as the host last confirmed it. */
   let layout: SidebarLayoutRecord | null = null
   /** Ops shown but not confirmed yet, oldest first. */
   const pending: SidebarOp[] = []
+  /** The store's project ids (sorted) when the arrangement last settled. */
+  let knownIds = ''
+  /** The first import did not land: an edit or a reconnect tries again. */
+  let importNeeded = false
   let stopped = false
   let applying = false
   let unwatch: (() => void) | undefined
@@ -98,17 +114,22 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     })
   }
 
+  const idsOf = (projectIds: readonly string[]): string => JSON.stringify([...projectIds].sort())
+
   function notify(): void {
+    if (stopped) return
     deps.onLayout?.(layout && pending.reduce(applySidebarOp, layout))
   }
 
   function setLayout(next: SidebarLayoutRecord | null): void {
     layout = next
+    if (!stopped && next) sharedLayoutActive = true
     notify()
   }
 
   async function read(): Promise<ReadOutcome> {
     const result = await deps.persistence.read<unknown>(KEY)
+    if (stopped) return 'failed'
     if (result.success) {
       setLayout(parseSidebarLayout(result.data))
       return 'read'
@@ -127,7 +148,8 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
   /** Show the record's arrangement in the store, unless the store already has it. */
   function push(): void {
     const store = deps.readStore()
-    if (!layout || !store) return
+    if (stopped || !layout || !store) return
+    knownIds = idsOf(store.projectIds)
     const wanted = projectArrangement(layout, store.projectIds)
     if (sameArrangement(wanted, store.arrangement)) return
     applying = true
@@ -138,7 +160,34 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     }
   }
 
-  /** Apply `op` to the record and write it; a lost race reads again and retries. */
+  /**
+   * Read until it lands (a lost connection keeps the key unhydrated, and only
+   * a read hydrates it again), then show what the host holds.
+   */
+  async function reconcile(): Promise<void> {
+    for (let attempt = 0; !stopped; attempt++) {
+      const outcome = await read()
+      if (outcome === 'read') return push()
+      if (outcome === 'absent') {
+        importNeeded = true
+        return
+      }
+      const wait = READ_RETRY_MS[attempt]
+      if (wait === undefined) {
+        deps.log('error', 'the sidebar layout stayed unreadable after a lost write')
+        return
+      }
+      await delay(wait)
+    }
+  }
+
+  /**
+   * Apply `op` to the record and write it. A lost race reads again: an op on
+   * one entry is applied again to what the host holds, up to
+   * {@link WRITE_ATTEMPTS} times; a whole arrangement is not (applied again it
+   * would undo the other device's group or order edit), so the host's order
+   * shows instead.
+   */
   async function commit(op: SidebarOp, base: SidebarLayoutRecord): Promise<void> {
     let current = base
     for (let attempt = 0; attempt < WRITE_ATTEMPTS && !stopped; attempt++) {
@@ -147,6 +196,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
         // Only the last lost race reaches the user's error bus.
         retrying: attempt < WRITE_ATTEMPTS - 1
       })
+      if (stopped) return
       if (written.success) {
         setLayout(next)
         return
@@ -156,16 +206,22 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
           'warn',
           `writing the sidebar layout failed: ${written.error ?? written.code ?? 'unknown'}`
         )
-        return
+        return reconcile()
+      }
+      if (op.op === 'arrangeProjects') {
+        deps.log('warn', 'another device changed the project list first; showing its order')
+        return reconcile()
       }
       deps.log('info', `another device wrote the sidebar layout first; applying ${op.op} again`)
       const outcome = await read()
-      if (outcome === 'failed') return
+      if (stopped) return
+      if (outcome === 'failed') return reconcile()
       current = layout ?? emptySidebarLayout()
     }
+    if (stopped) return
     deps.log('warn', `gave up writing ${op.op} after ${WRITE_ATTEMPTS} lost races`)
-    // Show what the host holds rather than an arrangement it refused.
-    push()
+    // Show what the host holds now rather than the record read before the last race.
+    return reconcile()
   }
 
   /**
@@ -173,27 +229,60 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
    * device that imported first wins: its record is read and shown instead.
    */
   async function importArrangement(arrangement: SidebarArrangement): Promise<void> {
+    if (stopped) return
+    importNeeded = false
     const next = applySidebarOp(emptySidebarLayout(), { op: 'arrangeProjects', arrangement })
     const written = await deps.persistence.write(KEY, next, { retrying: true })
+    if (stopped) return
     if (written.success) {
       setLayout(next)
+      const store = deps.readStore()
+      if (store) knownIds = idsOf(store.projectIds)
+      // An edit made while the import was out goes now.
+      storeChanged()
       return
     }
     if (written.code !== 'STORE_CAS_FAILED') {
       deps.log(
         'warn',
-        `importing the sidebar layout failed: ${written.error ?? written.code ?? 'unknown'}`
+        `importing the sidebar layout failed: ${written.error ?? written.code ?? 'unknown'}; the next edit tries again`
       )
+      importNeeded = true
       return
     }
     deps.log('info', 'another device imported the sidebar layout first; showing its order')
-    if ((await read()) === 'read') push()
+    await reconcile()
+  }
+
+  /** The import that did not land, tried again: read first, so a record made meanwhile wins. */
+  async function retryImport(): Promise<void> {
+    const outcome = await read()
+    if (stopped || outcome === 'failed') {
+      importNeeded = true
+      return
+    }
+    if (outcome === 'read') return push()
+    const store = deps.readStore()
+    if (store) await importArrangement(store.arrangement)
   }
 
   function storeChanged(): void {
-    if (applying || stopped || !layout) return
+    if (applying || stopped) return
+    if (!layout) {
+      if (importNeeded) {
+        importNeeded = false
+        enqueue(retryImport)
+      }
+      return
+    }
     const store = deps.readStore()
     if (!store) return
+    // The project set changed (a registry list, an add or a delete): take the
+    // record's arrangement, so a project another device grouped keeps its group.
+    if (idsOf(store.projectIds) !== knownIds) {
+      push()
+      return
+    }
     if (sameArrangement(projectArrangement(layout, store.projectIds), store.arrangement)) return
     enqueue(async () => {
       // An earlier queued write may have landed this arrangement already.
@@ -235,6 +324,8 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
       enqueue(() => importArrangement(store.arrangement))
       return
     }
+    const store = deps.readStore()
+    if (store) knownIds = idsOf(store.projectIds)
     push()
   }
 
@@ -261,6 +352,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     idle: () => queue,
     stop: () => {
       stopped = true
+      sharedLayoutActive = false
       unwatch?.()
     },
     current: () => layout

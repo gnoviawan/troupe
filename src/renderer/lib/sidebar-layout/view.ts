@@ -29,9 +29,9 @@ export function layoutSidebarProjects(
     projectIds: placed.filter(([, entry]) => entry.groupId === id).map(([projectId]) => projectId)
   }))
   const ungrouped = placed
-    .filter(([, entry]) => entry.groupId === null || !(entry.groupId in layout.groups))
+    .filter(([, entry]) => entry.groupId === null || !Object.hasOwn(layout.groups, entry.groupId))
     .map(([id]) => id)
-  for (const id of projectIds) if (!(id in layout.projects)) ungrouped.push(id)
+  for (const id of projectIds) if (!Object.hasOwn(layout.projects, id)) ungrouped.push(id)
   return { groups, ungrouped }
 }
 
@@ -164,7 +164,7 @@ export function pruneSidebarLayout(
       delete next.chats[id]
       continue
     }
-    if (chat.folderId !== undefined && !(chat.folderId in next.folders)) {
+    if (chat.folderId !== undefined && !Object.hasOwn(next.folders, chat.folderId)) {
       delete chat.folderId
       if (Object.keys(chat).length === 0) delete next.chats[id]
     }

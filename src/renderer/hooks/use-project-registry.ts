@@ -13,6 +13,7 @@ import {
   loadProjectPrefs,
   persistProjectPrefs
 } from '@/lib/project-prefs'
+import { isSharedSidebarLayoutActive } from '@/lib/sidebar-layout-sync'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { useWebAuthGateOk } from '@/lib/web-auth-gate'
 import { reconcileProjectWorktrees } from '@/lib/worktree-reconciler'
@@ -92,7 +93,11 @@ function mergeRecoveredPrefs(): void {
   const { groups: saved } = getProjectLayout()
   const state = useProjectStore.getState()
   const knownGroups = new Set(state.groups.map((group) => group.id))
-  const missingGroups = saved.filter((group) => !knownGroups.has(group.id))
+  // Once the shared sidebar layout owns the groups, saved device groups stay out:
+  // added back here they would be written to every device (issue #2957).
+  const missingGroups = isSharedSidebarLayoutActive()
+    ? []
+    : saved.filter((group) => !knownGroups.has(group.id))
   const projects = state.projects.map((project) => {
     const savedFields = getProjectPrefs(project.id)
     if (!savedFields) return project

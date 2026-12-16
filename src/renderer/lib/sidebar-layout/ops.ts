@@ -5,6 +5,9 @@ import type {
 } from '@shared/types/sidebar-layout.types'
 import { isOrderKey, keyBetween, spreadKeys } from './order-key'
 
+/** The one id no table holds: in JavaScript it would set a table's prototype. */
+export const RESERVED_ID = '__proto__'
+
 /** A layout with nothing placed yet. Focus mode is on by default. */
 export function emptySidebarLayout(): SidebarLayoutRecord {
   return {
@@ -74,7 +77,8 @@ function chatKey(lower: string | null, upper: string | null): string {
 
 function ungroupedSiblings(layout: SidebarLayoutRecord, except?: string): [string, Keyed][] {
   return sortByKey(layout.projects).filter(
-    ([id, entry]) => id !== except && (entry.groupId === null || !(entry.groupId in layout.groups))
+    ([id, entry]) =>
+      id !== except && (entry.groupId === null || !Object.hasOwn(layout.groups, entry.groupId))
   )
 }
 
@@ -91,10 +95,12 @@ function settleChat(layout: SidebarLayoutRecord, id: string, entry: SidebarChatE
  * was: after a rebase the target may be gone.
  */
 export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): SidebarLayoutRecord {
+  // An op naming `__proto__` would write a table's prototype: no table holds that id.
+  if (namesReservedId(op)) return input
   const layout: SidebarLayoutRecord = structuredClone(input)
   switch (op.op) {
     case 'addGroup': {
-      if (op.id in layout.groups) return input
+      if (Object.hasOwn(layout.groups, op.id)) return input
       const siblings = sortByKey(layout.groups)
       layout.groups[op.id] = {
         name: op.name,
@@ -111,7 +117,7 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       return layout
     }
     case 'removeGroup': {
-      if (!(op.id in layout.groups)) return input
+      if (!Object.hasOwn(layout.groups, op.id)) return input
       // Its projects join the ungrouped list after the ungrouped projects, in their order.
       let last = ungroupedSiblings(layout).at(-1)?.[1].key ?? null
       const members = sortByKey(layout.projects, (entry) => entry.groupId === op.id)
@@ -134,7 +140,8 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       return layout
     }
     case 'moveProject': {
-      const groupId = op.groupId !== null && op.groupId in layout.groups ? op.groupId : null
+      const groupId =
+        op.groupId !== null && Object.hasOwn(layout.groups, op.groupId) ? op.groupId : null
       const siblings =
         groupId === null
           ? ungroupedSiblings(layout, op.id)
@@ -188,7 +195,7 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
     case 'placeProjects': {
       let changed = false
       for (const id of op.ids) {
-        if (id in layout.projects) continue
+        if (Object.hasOwn(layout.projects, id)) continue
         layout.projects[id] = { groupId: null, key: placeLast(ungroupedSiblings(layout)) }
         changed = true
       }
@@ -196,7 +203,7 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
     }
     case 'forgetProject': {
       if (
-        !(op.id in layout.projects) &&
+        !Object.hasOwn(layout.projects, op.id) &&
         !Object.values(layout.folders).some((f) => f.projectId === op.id)
       ) {
         return input
@@ -224,7 +231,8 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       } else {
         delete entry.pinKey
         entry.orderKey = chatKey(op.lower, op.upper)
-        if (op.folderId !== null && op.folderId in layout.folders) entry.folderId = op.folderId
+        if (op.folderId !== null && Object.hasOwn(layout.folders, op.folderId))
+          entry.folderId = op.folderId
         else delete entry.folderId
       }
       settleChat(layout, op.id, entry)
@@ -247,12 +255,12 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       return layout
     }
     case 'forgetChat': {
-      if (!(op.id in layout.chats)) return input
+      if (!Object.hasOwn(layout.chats, op.id)) return input
       delete layout.chats[op.id]
       return layout
     }
     case 'addFolder': {
-      if (op.id in layout.folders) return input
+      if (Object.hasOwn(layout.folders, op.id)) return input
       const siblings = sortByKey(layout.folders, (folder) => folder.projectId === op.projectId)
       layout.folders[op.id] = {
         projectId: op.projectId,
@@ -270,7 +278,7 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       return layout
     }
     case 'removeFolder': {
-      if (!(op.id in layout.folders)) return input
+      if (!Object.hasOwn(layout.folders, op.id)) return input
       delete layout.folders[op.id]
       clearFolder(layout, op.id)
       return layout
@@ -341,4 +349,15 @@ function clearFolder(layout: SidebarLayoutRecord, folderId: string): void {
     delete entry.folderId
     settleChat(layout, chatId, entry)
   }
+}
+
+/** Whether any string `op` carries, nested ones included, is `__proto__` (the Rune model walks it the same way). */
+function namesReservedId(op: SidebarOp): boolean {
+  const walk = (value: unknown): boolean => {
+    if (typeof value === 'string') return value === RESERVED_ID
+    if (Array.isArray(value)) return value.some(walk)
+    if (typeof value === 'object' && value !== null) return Object.values(value).some(walk)
+    return false
+  }
+  return walk(op)
 }
