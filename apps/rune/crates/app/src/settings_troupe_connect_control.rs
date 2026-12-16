@@ -78,10 +78,11 @@ impl State {
                 }
                 self.troupe_connect.fleet_floor = seq;
                 self.troupe_connect.model.loading = false;
-                self.troupe_connect.fleet_read_generation = Some(generation);
                 match result {
                     Ok(value) => {
                         if let Ok(fleet) = serde_json::from_value::<ConnectFleetReply>(value) {
+                            // Only a read that landed makes an empty list mean "no computers".
+                            self.troupe_connect.fleet_read_generation = Some(generation);
                             let now_ms = crate::ids::now_ms() as u64;
                             let this_host_id = self.this_desktop_host_id();
                             self.troupe_connect.model.apply_fleet(

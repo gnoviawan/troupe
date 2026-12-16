@@ -267,8 +267,11 @@ fn a_first_read_that_finds_no_computers_shows_the_empty_state() {
     done_with(tmp);
 }
 
+/// A failed first read leaves the list unknown: the error shows beside the loading row (the
+/// 5 s refresh retries), never "0 of 3 · No computers linked yet".
 #[test]
-fn a_failed_first_read_stops_loading_and_shows_the_error() {
+fn a_failed_first_read_shows_the_error_without_claiming_there_are_no_computers() {
+    let tmp = with_temp_session_file();
     let mut s = token_screen();
     s.troupe_connect.model.session = Some(sample_session());
     s.first_run_token_gate_fleet();
@@ -285,8 +288,20 @@ fn a_failed_first_read_stops_loading_and_shows_the_error() {
     );
     let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
     draw(&mut rt, 0.0);
-    assert!(!present(&rt, "token-fleet-loading"), "a failure is not an endless spinner");
     assert!(present(&rt, "token-fleet-error"));
+    assert!(present(&rt, "token-fleet-loading"), "the list is still unknown");
+    assert!(!present(&rt, "token-fleet-empty"));
+    assert!(!has_text(&rt, "No computers linked yet"));
+    assert!(!has_text(&rt, "0 of 3"));
+    assert!(!present(&rt, "token-fleet-plan"));
+
+    rt.state.troupe_connect.fleet_seq += 1;
+    reply_fleet(&mut rt.state, &["host-a"]);
+    draw(&mut rt, 1.0);
+    assert!(!present(&rt, "token-fleet-loading"));
+    assert!(present(&rt, "token-fleet-host-a"));
+    assert!(has_text(&rt, "1 of 3"));
+    done_with(tmp);
 }
 
 #[test]

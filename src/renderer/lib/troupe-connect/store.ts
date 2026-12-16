@@ -145,8 +145,8 @@ export interface TroupeConnectState {
   entitlement: ConnectEntitlement | null
   fleetHosts: FleetHostRecord[]
   /**
-   * The session token the published fleet was read (or failed to read) with. While it
-   * differs from the current session's, an empty `fleetHosts` means "not read yet".
+   * The session token the published fleet was last read with successfully. While it
+   * differs from the current session's, an empty `fleetHosts` means "not known yet".
    */
   fleetReadFor: string | null
   pendingRequests: PendingHeadlessHostRequest[]
@@ -586,7 +586,10 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       session: updatedSession,
       entitlement,
       fleetHosts,
-      fleetReadFor: updatedSession?.sessionToken ?? null,
+      // A failed read leaves the list unknown: the lobby keeps its loading row (beside the
+      // error) rather than "No computers linked yet" until a read succeeds.
+      fleetReadFor:
+        fleetError === null ? (updatedSession?.sessionToken ?? null) : get().fleetReadFor,
       pendingRequests,
       githubRepos: [...mergedMap.values()],
       composerTargetHostId: nextComposerTargetHostId,

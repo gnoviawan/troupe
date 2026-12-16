@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FleetHostRecord } from '@/lib/troupe-connect/client'
 import { savePersistedConnectSession } from '@/lib/troupe-connect/client'
@@ -117,11 +117,19 @@ describe('HostedFleetLobby computer list', () => {
     expect(screen.queryByText(FLEET_LOADING)).toBeNull()
   })
 
-  it('stops loading when the first read fails and shows why', async () => {
-    mocks.fetchConnectFleet.mockRejectedValue(new Error('Connect is down'))
+  it('a failed first read shows why without claiming there are no computers', async () => {
+    mocks.fetchConnectFleet.mockRejectedValueOnce(new Error('Connect is down'))
     render(<HostedFleetLobby />)
 
-    await waitFor(() => expect(screen.queryByText(FLEET_LOADING)).toBeNull())
-    expect(screen.getByText(/Could not refresh your computers/)).toBeTruthy()
+    expect(await screen.findByText(/Could not refresh your computers/)).toBeTruthy()
+    expect(screen.getByText(FLEET_LOADING)).toBeTruthy()
+    expect(screen.queryByText('No computers linked yet')).toBeNull()
+    expect(screen.queryByText('0 of 3')).toBeNull()
+
+    mocks.fetchConnectFleet.mockResolvedValueOnce(fleet([host('host-a')]))
+    await act(() => useTroupeConnectStore.getState().refresh())
+    expect(await screen.findByText('host-a')).toBeTruthy()
+    expect(screen.getByText('1 of 3')).toBeTruthy()
+    expect(screen.queryByText(/Could not refresh your computers/)).toBeNull()
   })
 })

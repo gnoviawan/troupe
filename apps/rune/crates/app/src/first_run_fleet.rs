@@ -73,7 +73,7 @@ impl State {
         self.troupe_connect_sign_in_oauth();
     }
 
-    /// The signed-in fleet has been read (or failed to read) at least once for this session.
+    /// The signed-in fleet has been read successfully at least once for this session.
     /// Before that an empty list means "not known yet", not "no computers".
     pub(crate) fn troupe_connect_fleet_read(&self) -> bool {
         self.troupe_connect.fleet_read_generation == Some(self.troupe_connect.model.sign_in_generation)
