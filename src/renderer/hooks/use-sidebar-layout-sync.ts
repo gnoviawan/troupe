@@ -2,6 +2,7 @@ import type { SidebarArrangement } from '@shared/types/sidebar-layout.types'
 import { useEffect } from 'react'
 import { persistenceApi } from '@/lib/api'
 import { logFrontendError } from '@/lib/log-api'
+import { projectPrefsRead } from '@/lib/project-prefs'
 import { arrangementFromGroups } from '@/lib/sidebar-layout'
 import { createSidebarLayoutSync, type SidebarStoreView } from '@/lib/sidebar-layout-sync'
 import { isTauriContext } from '@/lib/tauri-runtime'
@@ -58,6 +59,9 @@ export function useSidebarLayoutSync(): void {
       persistence: persistenceApi,
       readStore: readProjectStoreView,
       applyToStore: applyArrangementToProjectStore,
+      // The import waits for this device's saved groups: once prefs recover late, their
+      // groups join the store and the store change tries the import again.
+      importReady: projectPrefsRead,
       log: (level, message) =>
         void logFrontendError({ level, source: 'use-sidebar-layout-sync', message })
     })

@@ -36,8 +36,11 @@ const KEY = PersistenceKeys.sidebarLayout
 /** Writes lost to another device before this one gives up on an op. */
 export const WRITE_ATTEMPTS = 3
 
-/** Waits between reads of a record that could not be read. */
+/** Waits between reads of a record that could not be read; the last one repeats. */
 export const READ_RETRY_MS = [1000, 5000, 30000]
+
+const retryWait = (attempt: number): number =>
+  READ_RETRY_MS[Math.min(attempt, READ_RETRY_MS.length - 1)]!
 
 export interface SidebarStoreView {
   /** Every project the store lists, archived ones included, in store order. */
@@ -52,6 +55,12 @@ export interface SidebarLayoutSyncDeps {
   /** Replace the store's groups and order with `arrangement`. */
   applyToStore: (arrangement: SidebarArrangement) => void
   log: (level: 'info' | 'warn' | 'error', message: string) => void
+  /**
+   * Whether this device's saved groups are known (its `project-prefs` read).
+   * Until they are, the first import waits: a groupless import would reach
+   * every device. Absent: always ready.
+   */
+  importReady?: () => boolean
   /** Timer for read retries; tests pass a manual one. */
   delay?: (ms: number) => Promise<void>
 }
@@ -84,7 +93,15 @@ export function isSharedSidebarLayoutActive(): boolean {
 
 export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLayoutSync {
   const delay = deps.delay ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const importReady = deps.importReady ?? (() => true)
   let layout: SidebarLayoutRecord | null = null
+  /**
+   * The value the host holds, as this client last saw it (a read, its own
+   * write or a watch frame): every write's compare-and-set precondition.
+   * `null`: the key is absent. The persistence facade's own cache misses
+   * watch frames, so a write after another device's would carry a stale one.
+   */
+  let hostValue: unknown = null
   /** The store's project ids (sorted) when the arrangement last settled. */
   let knownIds = ''
   /** The first import did not land: an edit or a reconnect tries again. */
@@ -111,10 +128,12 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     const result = await deps.persistence.read<unknown>(KEY)
     if (stopped) return 'failed'
     if (result.success) {
+      hostValue = result.data
       setLayout(parseSidebarLayout(result.data))
       return 'read'
     }
     if (result.code === 'KEY_NOT_FOUND') {
+      hostValue = null
       setLayout(null)
       return 'absent'
     }
@@ -142,7 +161,8 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
 
   /**
    * Read until it lands (a lost connection keeps the key unhydrated, and only
-   * a read hydrates it again), then show what the host holds.
+   * a read hydrates it again), then show what the host holds. It keeps trying
+   * every {@link READ_RETRY_MS} last wait until the sync stops.
    */
   async function reconcile(): Promise<void> {
     for (let attempt = 0; !stopped; attempt++) {
@@ -152,12 +172,10 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
         importNeeded = true
         return
       }
-      const wait = READ_RETRY_MS[attempt]
-      if (wait === undefined) {
-        deps.log('error', 'the sidebar layout stayed unreadable after a lost write')
-        return
+      if (attempt === READ_RETRY_MS.length) {
+        deps.log('error', 'the sidebar layout stays unreadable after a lost write; still trying')
       }
-      await delay(wait)
+      await delay(retryWait(attempt))
     }
   }
 
@@ -173,11 +191,13 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     for (let attempt = 0; attempt < WRITE_ATTEMPTS && !stopped; attempt++) {
       const next = applySidebarOp(current, op)
       const written: IpcResult<void> = await deps.persistence.write(KEY, next, {
+        expected: hostValue,
         // Only the last lost race reaches the user's error bus.
         retrying: attempt < WRITE_ATTEMPTS - 1
       })
       if (stopped) return
       if (written.success) {
+        hostValue = next
         setLayout(next)
         return
       }
@@ -210,11 +230,21 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
    */
   async function importArrangement(arrangement: SidebarArrangement): Promise<void> {
     if (stopped) return
+    if (!importReady()) {
+      // The store's groups are not this device's saved ones yet: wait for the prefs.
+      deps.log(
+        'warn',
+        "no shared sidebar layout, and this device's prefs are unread: not importing yet"
+      )
+      importNeeded = true
+      return
+    }
     importNeeded = false
     const next = applySidebarOp(emptySidebarLayout(), { op: 'arrangeProjects', arrangement })
-    const written = await deps.persistence.write(KEY, next, { retrying: true })
+    const written = await deps.persistence.write(KEY, next, { expected: null, retrying: true })
     if (stopped) return
     if (written.success) {
+      hostValue = next
       setLayout(next)
       const store = deps.readStore()
       if (store) knownIds = idsOf(store.projectIds)
@@ -236,6 +266,10 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
 
   /** The import that did not land, tried again: read first, so a record made meanwhile wins. */
   async function retryImport(): Promise<void> {
+    if (!importReady()) {
+      importNeeded = true
+      return
+    }
     const outcome = await read()
     if (stopped || outcome === 'failed') {
       importNeeded = true
@@ -275,22 +309,21 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
 
   async function start(): Promise<void> {
     let outcome = await read()
-    for (const wait of READ_RETRY_MS) {
-      if (outcome !== 'failed' || stopped) break
-      await delay(wait)
+    for (let attempt = 0; outcome === 'failed' && !stopped; attempt++) {
+      if (attempt === READ_RETRY_MS.length) {
+        deps.log(
+          'error',
+          'the sidebar layout stays unreadable; group and order edits stay on this device meanwhile'
+        )
+      }
+      await delay(retryWait(attempt))
       if (stopped) return
       outcome = await read()
     }
     if (stopped) return
-    if (outcome === 'failed') {
-      deps.log(
-        'error',
-        'the sidebar layout stayed unreadable; group and order edits stay on this device'
-      )
-      return
-    }
     unwatch = deps.persistence.watchShared?.(KEY, (change) => {
       if (stopped || !change.exists) return
+      hostValue = change.data
       setLayout(parseSidebarLayout(change.data))
       push()
     })
