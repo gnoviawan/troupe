@@ -158,7 +158,7 @@ impl State {
 
     /// Archive (`true`) or unarchive (`false`) a chat (`archive`).
     pub(crate) fn archive_chat(&mut self, chat_id: &str, archived: bool) {
-        log::info!("[rail] {} chat {chat_id}", if archived { "archive" } else { "unarchive" });
+        log::info!("[rail] {} chat", if archived { "archive" } else { "unarchive" });
         let at = crate::editor_host::epoch_ms();
         self.sidebar_apply(Op::SetArchived { id: chat_id.to_owned(), archived, at });
     }
