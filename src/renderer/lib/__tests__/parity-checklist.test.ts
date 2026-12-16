@@ -1695,10 +1695,12 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/browserTabOpenDevtools/)
     })
 
-    it('ProjectSidebar.tsx handleRowContextMenu calls stopPropagation so the global trigger does not fire', () => {
-      const sidebar = join(LIB_DIR, '..', 'components', 'ProjectSidebar.tsx')
-      expect(existsSync(sidebar), 'ProjectSidebar.tsx should exist').toBe(true)
-      const content = readFileSync(sidebar, 'utf-8')
+    // ProjectSidebar's handlers live in its controller hook (`useRailController`).
+    const railController = join(LIB_DIR, '..', 'components', 'sidebar', 'use-rail-controller.tsx')
+
+    it('useRailController handleRowContextMenu calls stopPropagation so the global trigger does not fire', () => {
+      expect(existsSync(railController), 'use-rail-controller.tsx should exist').toBe(true)
+      const content = readFileSync(railController, 'utf-8')
       // One handler serves project and group rows. It must stopPropagation so
       // the global Radix trigger doesn't double-fire over the sidebar menus.
       // It must NOT call preventDefault (F1): Radix would skip opening the menu.
@@ -1710,9 +1712,12 @@ describe('Parity Checklist Automation', () => {
     })
 
     it('ProjectSidebar.tsx routes project and group rows through handleRowContextMenu', () => {
+      // The controller hands the handler to ProjectList's props, which ProjectSidebar spreads.
+      expect(readFileSync(railController, 'utf-8')).toMatch(
+        /onRowContextMenu: handleRowContextMenu/
+      )
       const sidebar = join(LIB_DIR, '..', 'components', 'ProjectSidebar.tsx')
-      const content = readFileSync(sidebar, 'utf-8')
-      expect(content).toMatch(/onRowContextMenu=\{handleRowContextMenu\}/)
+      expect(readFileSync(sidebar, 'utf-8')).toMatch(/<ProjectList\s+\{\.\.\.list\}/)
     })
 
     it('FileExplorer.tsx handleContextMenu calls stopPropagation (pre-existing pattern)', () => {

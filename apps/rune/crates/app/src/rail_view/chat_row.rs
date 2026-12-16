@@ -1,0 +1,259 @@
+//! Chat lists and chat rows of the rail (`RailChatGroup`, `RailShowMore`, `RailChatItem`).
+
+use model::chats::Chat;
+use rune::{El, PointerPress, Tx, icon, row, text};
+use theme::Tokens;
+use ui::type_::sans;
+
+use crate::rail::Paint;
+use crate::rail_live::RailIndex;
+use crate::{State, rail_menus};
+
+use super::{CHAT_LIMIT, glyph, renaming};
+
+/// `isRailChatRowShown`: a row shows when the list is opened past its first rows, it is one of
+/// the first [`CHAT_LIMIT`], or it is the open chat.
+pub(crate) fn row_shown(index: usize, pinned: Option<usize>, all: bool) -> bool {
+    all || index < CHAT_LIMIT || Some(index) == pinned
+}
+
+/// How many chats "Show N more" names: those past the limit, less the open chat it already
+/// shows (`RailShowMore`).
+pub(crate) fn hidden_count(total: usize, pinned: Option<usize>) -> usize {
+    let pinned_past = usize::from(pinned.is_some_and(|i| i >= CHAT_LIMIT));
+    total.saturating_sub(CHAT_LIMIT + pinned_past)
+}
+
+/// One chat list (`RailChatGroup`): its shown rows, then "Show N more" / "Show less" when
+/// some chats do not fit. `key` names the list in `shown_all`; `nested` lists sit under a
+/// project row; `peek` draws the collapsed rail's chat peek, whose keys start `rail-peek-`.
+pub(crate) fn chat_list(ix: &RailIndex, t: &'static Tokens, key: &str, chats: Vec<&Chat>, nested: bool, peek: bool) -> Vec<El> {
+    let s = ix.s;
+    let open = crate::view::active_chat_session(s);
+    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
+    // The peek's list keeps its own "Show more", which goes with the peek (no `expandedKey`).
+    let all = if peek { s.rail.peek.shown_all() || s.rail.drag.peek_shows_all() } else { s.rail.shown_all.contains(key) };
+    let hidden = hidden_count(chats.len(), pinned);
+    let mut out: Vec<El> = chats
+        .iter()
+        .enumerate()
+        // A row being renamed stays, past the limit too (React's `keepShown`).
+        .filter(|(i, chat)| row_shown(*i, pinned, all) || renaming(s, &Paint::Chat(chat.session_id.clone())).is_some())
+        .map(|(i, chat)| chat_row(ix, t, chat, Some(i) == pinned, peek))
+        .collect();
+    if hidden > 0 || all {
+        out.push(show_more(t, key, hidden, all, nested, peek));
+    }
+    out
+}
+
+/// `RailShowMore`: a 30 px row whose muted words sit on the title column.
+fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bool, peek: bool) -> El {
+    let c = &t.colors;
+    let list = key.to_owned();
+    let words = if all { "Show less".to_owned() } else { format!("Show {hidden} more") };
+    row()
+        .key(format!("rail-{}show-more-{key}", if peek { "peek-" } else { "" }))
+        .role("button")
+        .label(words.clone())
+        .expanded(all)
+        .w_full()
+        .h(30.0)
+        .pl(if nested { 34.0 } else { 56.0 })
+        .items_center()
+        .radius(8.0)
+        .hover(c.row_hover)
+        .hover_group()
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(
+            text(words)
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .group_color(c.foreground)
+                .single_line(),
+        )
+        .on_press(move |s: &mut State| {
+            if peek {
+                s.rail.peek.toggle_shown_all();
+            } else if !s.rail.shown_all.remove(&list) {
+                s.rail.shown_all.insert(list.clone());
+            }
+        })
+}
+
+/// A chat row (`RailProjectChatRow`): the agent glyph (or a multi-agent stack) on the label
+/// column, the title, and the live trail (`ChatRowTrail`: running spinner, needs-you or
+/// finished dot, else the age); hovered or focused, a "More actions" button takes the trail's
+/// place. The tooltip and accessible name say the live state.
+///
+/// The pointer's hover is drawn, not stored (`hover_group`), as React's `group-hover/rail-chat`
+/// is CSS: moving over the rail commits nothing, so the whole view is not built again for it.
+/// Keyboard focus, an open menu, and in the peek the pointer on the chat's rail icon show the
+/// actions from state.
+fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) -> El {
+    let s = ix.s;
+    let c = &t.colors;
+    if let Some(r) = renaming(s, &Paint::Chat(chat.session_id.clone())) {
+        return crate::rail_forms::chat_rename_field(t, &r.edit, chat.label());
+    }
+    let shown = (peek && s.rail.hovered_chat.as_deref() == Some(chat.session_id.as_str()))
+        || s.rail.focused_chat.as_deref() == Some(chat.session_id.as_str())
+        || s.rail.chat.as_deref() == Some(&chat.session_id);
+    let (rest, trail_rest) = if shown { (1.0, 0.0) } else { (0.0, 1.0) };
+    // The menu acts on this row as the list rendered it (folded or not).
+    let (hover_id, focus_id, open_id, menu_row, more_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.session_id.clone(), chat.clone(), chat.clone());
+    // F2 renames the focused row (`isRenameKey`), for chats the menu offers Rename on.
+    let rename_id = rail_menus::can_rename(chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
+    let menu_open = s.overlays.is_open(crate::rail::CHAT_MENU)
+        && s.rail.chat.as_deref() == Some(&chat.session_id);
+    // The "More actions" button is always there for keyboards and screen readers; it shows,
+    // in place of the age, while the row is hovered or its menu is open.
+    let more = row()
+        .key(if menu_open && s.rail.at.is_none() {
+            "chat-menu-trigger"
+        } else {
+            "more"
+        })
+        .role("button")
+        .label(format!("More actions for {}", chat.label()))
+        .size(20.0, 20.0)
+        .center()
+        .radius(4.0)
+        .hover(c.row_hover)
+        // Reachable by Tab like React's `<button>`; the row keeps its actions shown while it
+        // or they have focus (`on_focus_within_change`). Only the glyph hides: Tab skips a
+        // control whose own opacity is 0, as React's `opacity-0` button is not skipped.
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground))
+        .on_press(move |s: &mut State| s.open_chat_dropdown(&more_row));
+    let facts = crate::rail_live_view::chat_facts_in(ix, chat);
+    // The stack's cutouts take the row's surface: the keycap, the hover wash, or the rail.
+    // An open chat's cutouts take its keycap (`CUTOUT_CLASS`). The peek sits on the popover
+    // (`RAIL_HOVER_PANEL_GROUND_CLASS`), so its ground and flattened wash are popover-based.
+    let surface = |hovered: bool| match (peek, open, hovered) {
+        (false, true, _) => c.rail_keycap_fill,
+        (true, true, _) => c.keycap_fill,
+        (false, false, true) => c.rail_row_hover_solid,
+        (false, false, false) => c.rail_ground,
+        (true, false, true) => peek_row_hover_solid(t),
+        (true, false, false) => c.popover,
+    };
+    // The trail keeps its place and goes invisible (`RailChatTrailSlot`), and the actions sit
+    // over its right end (`RailChatRowMore`, `right-3`). The same elements in both states keep
+    // the focused "More actions" button's path, so focus stays on it. Over the title, the
+    // pop-out sits on the hover wash, which the title's end fades into.
+    // The fade sits on this container, under the row's group: a control with its own `hover`
+    // is a hover group itself, so a glyph inside one would follow that control, not the row.
+    // `group_opacity` leaves the controls' own opacity alone, so Tab still reaches them.
+    let mut hover_actions =
+        row().key("rail-chat-hover-actions").gap(4.0).items_center().pin(None, Some(-2.0), Some(0.0), None).group_opacity(rest, 1.0);
+    if let Some(popout) = crate::thread_window::popout_button(t, &chat.session_id, chat.label()) {
+        let wash = surface(true);
+        hover_actions = hover_actions
+            .pl(16.0)
+            .linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, wash.alpha(0.0)), (0.25, wash), (1.0, wash)])
+            .child(popout);
+    }
+    let trailing = row()
+        .key("rail-chat-actions")
+        .gap(4.0)
+        .items_center()
+        .child(ui::shell::rail_chat_trail(t, facts.state, &facts.age).key("rail-chat-trail").group_opacity(trail_rest, 0.0))
+        .child(hover_actions.child(more));
+    // The open chat sits on the keycap (`RailChatRow` `open`): the Rail keycap on the Rail,
+    // the plain one in the peek. In the peek, the chat whose rail icon the pointer is on takes
+    // the hover fill too.
+    let (keycap_fill, keycap_shadow) =
+        if peek { (c.keycap_fill, &t.shadows.keycap_shadow) } else { (c.rail_keycap_fill, &t.shadows.rail_keycap_shadow) };
+    let e = row()
+        .fill(if open {
+            keycap_fill
+        } else if peek && shown {
+            c.row_hover
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .key(format!("rail-{}chat-{}", if peek { "peek-" } else { "" }, chat.session_id))
+        .role("button")
+        .label(crate::rail_live_view::chat_label(chat, &facts))
+        .w_full()
+        .h(30.0)
+        .pl(34.0)
+        .pr(12.0)
+        // The 14 px icon box and an 8 px gap keep the title on x 56.
+        .gap(8.0)
+        .items_center()
+        .radius(8.0)
+        .hover(if open { keycap_fill } else { c.row_hover })
+        // Focusable, so Shift+F10 and the Menu key open its menu.
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .hover_group()
+        .child(crate::rail_live_view::chat_icon_in(ix, t, chat, ui::shell::Cutout { rest: surface(shown), hovered: Some(surface(true)) }, 12.0, false))
+        .child(
+            // `fade-end` (`menus.md`): a long title fades over its last 24 px instead of
+            // ending in "…", so two similar titles stay readable.
+            text(chat.label().to_owned())
+                .key("rail-chat-title")
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.secondary_foreground)
+                .single_line()
+                .truncate_fade_width(2.0)
+                .min_w(0.0)
+                .grow(1.0),
+        )
+        .child(trailing);
+    // The peek links its rows to the collapsed rail's icons through the stored hover.
+    let e = if peek {
+        e.on_hover_change(move |s: &mut State, on: bool, _tx: &mut Tx| {
+            if on {
+                s.rail.hovered_chat = Some(hover_id.clone());
+            } else if s.rail.hovered_chat.as_deref() == Some(&hover_id) {
+                s.rail.hovered_chat = None;
+            }
+        })
+    } else {
+        e
+    };
+    let e = e
+        // React's row is `group/rail-chat` + `focus-within`: its "More actions" and pop-out
+        // show while the row or one of them has keyboard focus, not only under the pointer.
+        .on_focus_within_change(move |s: &mut State, within: bool, _tx: &mut Tx| {
+            if within {
+                s.rail.focused_chat = Some(focus_id.clone());
+            } else if s.rail.focused_chat.as_deref() == Some(&focus_id) {
+                s.rail.focused_chat = None;
+            }
+        })
+        .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
+            let Some((id, shown)) = rename_id.as_ref() else { return false };
+            if key.key != rune::Key::Function(2) || key.mods != rune::Mods::default() {
+                return false;
+            }
+            s.start_chat_rename(id, shown, tx);
+            true
+        })
+        .on_press(move |s: &mut State| {
+            s.open_chat(&open_id);
+            // A chat opened from the peek closes it.
+            if peek {
+                s.rail.peek.close();
+            }
+        })
+        .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| {
+            s.open_chat_menu(&menu_row, at)
+        });
+    let e = if open { ui::paint::shadows(e, keycap_shadow) } else { e };
+    let e = crate::rail_drag::draggable(s, chat, peek, e);
+    crate::rail_live_view::with_tooltip(e, chat, &facts)
+}
+
+/// The peek's `--rail-row-hover-solid` (`RAIL_HOVER_PANEL_GROUND_CLASS`): the row wash flattened
+/// on the popover, mixed in OKLab like CSS `color-mix(in oklab, …)`.
+fn peek_row_hover_solid(t: &Tokens) -> rune::Color {
+    let (base, ink) = (t.colors.popover.to_oklab(), t.colors.foreground.to_oklab());
+    let k = t.numbers.row_hover_strength;
+    rune::Color::from_oklab(std::array::from_fn(|i| base[i] + (ink[i] - base[i]) * k))
+}
