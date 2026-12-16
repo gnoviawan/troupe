@@ -195,7 +195,7 @@ export function useChatArrange(
         folderId: folders.find((f) => f.chatIds.includes(chatId))?.id ?? null,
         folders: folderList,
         file: (folderId) => {
-          logRailEvent(folderId === null ? 'unfile chat' : `file chat into folder ${folderId}`)
+          logRailEvent(folderId === null ? 'unfile chat' : 'file chat into a folder')
           dispatchSidebarOp({ op: 'fileChat', id: chatId, folderId })
         },
         fileNew: () => {

@@ -63,7 +63,7 @@ export function createChatFolder(
     after: last?.[0] ?? null
   })
   if (!added) return null
-  logRailEvent(`add chat folder ${id}`)
+  logRailEvent('add chat folder')
   if (chatId !== undefined) dispatchSidebarOp({ op: 'fileChat', id: chatId, folderId: id })
   useRailFolderRename.getState().start(id)
   return id
@@ -71,13 +71,13 @@ export function createChatFolder(
 
 /** Fold or unfold a folder's chats, on every device. */
 export function setChatFolderCollapsed(folderId: string, collapsed: boolean): void {
-  logRailEvent(`${collapsed ? 'collapse' : 'expand'} chat folder ${folderId}`)
+  logRailEvent(`${collapsed ? 'collapse' : 'expand'} chat folder`)
   dispatchSidebarOp({ op: 'setCollapsed', target: 'folder', id: folderId, collapsed })
 }
 
 /** Delete a folder: its chats go back to the project's list, where they were. */
 export function removeChatFolder(folderId: string): void {
-  logRailEvent(`remove chat folder ${folderId}`)
+  logRailEvent('remove chat folder')
   dispatchSidebarOp({ op: 'removeFolder', id: folderId })
 }
 
@@ -85,7 +85,7 @@ export function removeChatFolder(folderId: string): void {
 export function renameChatFolder(folderId: string, current: string, draft: string): void {
   const name = draft.trim()
   if (!name || name === current) return
-  logRailEvent(`rename chat folder ${folderId}`)
+  logRailEvent('rename chat folder')
   dispatchSidebarOp({ op: 'updateFolder', id: folderId, name })
 }
 
