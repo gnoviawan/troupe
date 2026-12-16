@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { applySidebarOp, emptySidebarLayout } from './ops'
 import { parseSidebarLayout } from './parse'
 import {
+  arrangementFromGroups,
   isProjectExpanded,
   layoutSidebarProjects,
+  projectArrangement,
   pruneSidebarLayout,
+  sameArrangement,
   sidebarLayoutFromProjectPrefs
 } from './view'
 
@@ -136,5 +139,46 @@ describe('parseSidebarLayout', () => {
       { op: 'setArchived', id: 'c', archived: true, at: 5 }
     )
     expect(parseSidebarLayout(JSON.parse(JSON.stringify(layout)))).toEqual(layout)
+  })
+})
+
+describe('arrangements', () => {
+  const store = [
+    { id: 'g2', name: 'Home', projectIds: ['c', 'gone'], isCollapsed: true },
+    { id: 'g1', name: 'Work', color: 'red', projectIds: ['a', 'c'] },
+    { id: 'g2', name: 'Dup', projectIds: ['b'] }
+  ]
+
+  it('reads the store: listed projects only, first group wins, the rest ungrouped in order', () => {
+    expect(arrangementFromGroups(store, ['d', 'c', 'b', 'a'])).toEqual({
+      groups: [
+        { id: 'g2', name: 'Home', collapsed: true, projectIds: ['c'] },
+        { id: 'g1', name: 'Work', color: 'red', collapsed: false, projectIds: ['a'] }
+      ],
+      ungrouped: ['d', 'b']
+    })
+  })
+
+  it('round-trips through arrangeProjects and keeps a project fold', () => {
+    const arrangement = arrangementFromGroups(store, ['d', 'c', 'b', 'a'])
+    let layout = applySidebarOp(emptySidebarLayout(), { op: 'placeProjects', ids: ['a'] })
+    layout = applySidebarOp(layout, {
+      op: 'setCollapsed',
+      target: 'project',
+      id: 'a',
+      collapsed: true
+    })
+    layout = applySidebarOp(layout, { op: 'arrangeProjects', arrangement })
+    expect(sameArrangement(projectArrangement(layout, ['d', 'c', 'b', 'a']), arrangement)).toBe(
+      true
+    )
+    expect(layout.projects.a).toMatchObject({ groupId: 'g1', collapsed: true })
+    expect(layout.groups.g2).toEqual({ name: 'Home', key: 'K', collapsed: true })
+  })
+
+  it('tells a moved project apart', () => {
+    const before = arrangementFromGroups([], ['a', 'b'])
+    expect(sameArrangement(before, arrangementFromGroups([], ['b', 'a']))).toBe(false)
+    expect(sameArrangement(before, arrangementFromGroups([], ['a', 'b']))).toBe(true)
   })
 })

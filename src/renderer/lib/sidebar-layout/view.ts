@@ -1,5 +1,7 @@
 import type { PersistedProjectGroup } from '@shared/types/persistence.types'
 import type {
+  SidebarArrangedGroup,
+  SidebarArrangement,
   SidebarFolderEntry,
   SidebarGroupEntry,
   SidebarLayoutRecord
@@ -198,4 +200,69 @@ export function sidebarLayoutFromProjectPrefs(
     layout.projects[projectId] = { groupId: groupOf.get(projectId) ?? null, key: keys[index]! }
   })
   return layout
+}
+
+/** One arranged group, its fields in a fixed order so two arrangements compare as JSON. */
+function arrangedGroup(
+  id: string,
+  name: string,
+  color: string | undefined,
+  collapsed: boolean,
+  projectIds: string[]
+): SidebarArrangedGroup {
+  return { id, name, ...(color !== undefined ? { color } : {}), collapsed, projectIds }
+}
+
+/** The arrangement the layout gives `projectIds` (the store's projects, archived ones included). */
+export function projectArrangement(
+  layout: SidebarLayoutRecord,
+  projectIds: readonly string[]
+): SidebarArrangement {
+  const { groups, ungrouped } = layoutSidebarProjects(layout, projectIds)
+  return {
+    groups: groups.map(({ id, group, projectIds: members }) =>
+      arrangedGroup(id, group.name, group.color, group.collapsed === true, members)
+    ),
+    ungrouped
+  }
+}
+
+/**
+ * The arrangement of the project store: its groups in order, each with the
+ * listed projects it holds (a project in two groups counts for the first),
+ * then the projects of `order` in no group.
+ */
+export function arrangementFromGroups(
+  groups: readonly {
+    id: string
+    name: string
+    color?: string
+    isCollapsed?: boolean
+    projectIds: readonly string[]
+  }[],
+  order: readonly string[]
+): SidebarArrangement {
+  const listed = new Set(order)
+  const grouped = new Set<string>()
+  const seenGroups = new Set<string>()
+  const arranged: SidebarArrangedGroup[] = []
+  for (const group of groups) {
+    if (seenGroups.has(group.id)) continue
+    seenGroups.add(group.id)
+    const members: string[] = []
+    for (const id of group.projectIds) {
+      if (!listed.has(id) || grouped.has(id)) continue
+      grouped.add(id)
+      members.push(id)
+    }
+    arranged.push(
+      arrangedGroup(group.id, group.name, group.color, group.isCollapsed === true, members)
+    )
+  }
+  return { groups: arranged, ungrouped: order.filter((id) => !grouped.has(id)) }
+}
+
+/** The two arrangements list the same groups and projects in the same order. */
+export function sameArrangement(left: SidebarArrangement, right: SidebarArrangement): boolean {
+  return JSON.stringify(left) === JSON.stringify(right)
 }

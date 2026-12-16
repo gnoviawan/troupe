@@ -1,5 +1,6 @@
 import {
   applySidebarOp,
+  arrangementFromGroups,
   chatDropBounds,
   emptySidebarLayout,
   impliedKey,
@@ -8,6 +9,7 @@ import {
   layoutSidebarChats,
   layoutSidebarProjects,
   parseSidebarLayout,
+  projectArrangement,
   pruneSidebarLayout,
   type SidebarChat,
   sidebarLayoutFromProjectPrefs,
@@ -172,6 +174,36 @@ export const sidebarLayoutScenarios: Scenario[] = [
     ]
   },
   {
+    name: 'project_arrangement',
+    steps: [
+      op({ op: 'placeProjects', ids: ['a', 'b'] }),
+      op({ op: 'setCollapsed', target: 'project', id: 'a', collapsed: true }),
+      q(
+        'arrangementFromGroups',
+        [
+          { id: 'g2', name: 'Home', projectIds: ['c', 'gone'], isCollapsed: true },
+          { id: 'g1', name: 'Work', color: 'red', projectIds: ['a', 'c'] },
+          { id: 'g2', name: 'Dup', projectIds: ['b'] }
+        ],
+        ['d', 'c', 'b', 'a']
+      ),
+      op({
+        op: 'arrangeProjects',
+        arrangement: {
+          groups: [
+            { id: 'g2', name: 'Home', collapsed: true, projectIds: ['c'] },
+            { id: 'g1', name: 'Work', color: 'red', collapsed: false, projectIds: ['a', 'c'] },
+            { id: 'g2', name: 'Dup', collapsed: false, projectIds: ['b'] }
+          ],
+          ungrouped: ['d', 'b', 'a']
+        }
+      }),
+      q('projectArrangement', ['a', 'b', 'c', 'd', 'e']),
+      op({ op: 'arrangeProjects', arrangement: { groups: [], ungrouped: ['e', 'd'] } }),
+      q('projectArrangement', ['a', 'b', 'c', 'd', 'e'])
+    ]
+  },
+  {
     name: 'parse_prune_and_import',
     steps: [
       ev('parse', null),
@@ -266,6 +298,13 @@ export const sidebarLayoutRecorder: StoreRecorder = {
         return isProjectExpanded(layout.current, args[0] as string, args[1] as string | null)
       case 'layoutChats':
         return layoutSidebarChats(layout.current, args[0] as string, args[1] as SidebarChat[])
+      case 'projectArrangement':
+        return projectArrangement(layout.current, args[0] as string[])
+      case 'arrangementFromGroups':
+        return arrangementFromGroups(
+          args[0] as Parameters<typeof arrangementFromGroups>[0],
+          args[1] as string[]
+        )
       case 'dropBounds':
         return chatDropBounds(layout.current, args[0] as SidebarChat[], args[1] as number)
       default:

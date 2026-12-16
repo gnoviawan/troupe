@@ -57,6 +57,12 @@ impl Shared {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Pending {
     ReadLayout,
+    /// The shared sidebar layout (`sidebar_sync`).
+    ReadSidebarLayout,
+    /// A sidebar layout write: the record written and what it is for.
+    WriteSidebarLayout(Box<(model::sidebar_layout::Layout, crate::sidebar_sync::Write)>),
+    /// The sidebar layout read again after a lost race, with the edit and its attempt.
+    RereadSidebarLayout(Box<(model::sidebar_layout::Arrangement, u32)>),
     /// The tool strip's `pairing.create`. The generation drops a reply from an
     /// earlier opening or request.
     StripPairing(u64),
@@ -439,6 +445,8 @@ impl State {
         }
         self.layout_step(LayoutEvent::StartHydrate);
         self.palette_link_reset();
+        // Last, so the boot reads keep their call numbers.
+        self.sidebar_begin();
     }
 
     /// A watched store key changed (`StoreWatchState`: `exists` and the stored `value`). While
@@ -446,6 +454,9 @@ impl State {
     fn store_watched(&mut self, scope: &str, state: &Value) {
         if scope == model::settings::mcp::KEY {
             return self.mcp_watched(state);
+        }
+        if scope == crate::sidebar_sync::KEY {
+            return self.sidebar_watched(state);
         }
         let shared = Shared::PinnedCommands;
         if scope != shared.host_key() || self.session.sync.writing.contains(&shared) {
@@ -932,6 +943,15 @@ impl State {
         };
         match pending {
             Pending::StripPairing(generation) => self.strip_pairing_replied(generation, result),
+            Pending::ReadSidebarLayout => self.sidebar_read(result),
+            Pending::WriteSidebarLayout(write) => {
+                let (next, write) = *write;
+                self.sidebar_written(next, write, result);
+            }
+            Pending::RereadSidebarLayout(edit) => {
+                let (arrangement, attempt) = *edit;
+                self.sidebar_reread(arrangement, attempt, result);
+            }
             Pending::ReadLayout => {
                 let outcome = match result {
                     Ok(reply) => stored_value(reply).map(|data| ReadOutcome::Found { data }),
@@ -1353,6 +1373,7 @@ impl State {
         }
         self.show_active_project();
         self.project_settings_check_target();
+        self.sidebar_store_changed();
     }
 
     /// Activate a project workspace. A bulk close's writes may still be on the wire when its

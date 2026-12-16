@@ -308,6 +308,7 @@ mod mcp_card;
 mod mcp_card_tests;
 mod mcp_catalog;
 mod mcp_host;
+mod sidebar_sync;
 mod mcp_icons;
 mod mcp_install;
 mod mcp_install_view;
@@ -791,6 +792,7 @@ impl Default for State {
                 secrets: project_secrets::Gate::default(),
                 project_ui: project_settings::ProjectSettingsUi::default(),
                 snapshots: snapshots::SnapshotsUi::default(),
+                sidebar: sidebar_sync::SidebarSync::default(),
                 #[cfg(test)]
                 race_host: None,
             },

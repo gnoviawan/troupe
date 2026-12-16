@@ -240,3 +240,85 @@ pub fn from_project_prefs(groups: &[PrefsGroup], order: &[String]) -> Layout {
     }
     layout
 }
+
+/// `SidebarArrangedGroup`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArrangedGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    pub collapsed: bool,
+    pub project_ids: Vec<String>,
+}
+
+/// `SidebarArrangement`: the project list as the store holds it. Two arrangements are the
+/// same when they are equal.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Arrangement {
+    pub groups: Vec<ArrangedGroup>,
+    pub ungrouped: Vec<String>,
+}
+
+/// `projectArrangement`: what the layout gives `project_ids` (the store's projects).
+#[must_use]
+pub fn project_arrangement(layout: &Layout, project_ids: &[String]) -> Arrangement {
+    let ProjectLayout { groups, ungrouped } = layout_projects(layout, project_ids);
+    Arrangement {
+        groups: groups
+            .into_iter()
+            .map(|rows| ArrangedGroup {
+                id: rows.id,
+                name: rows.group.name,
+                color: rows.group.color,
+                collapsed: rows.group.collapsed == Some(true),
+                project_ids: rows.project_ids,
+            })
+            .collect(),
+        ungrouped,
+    }
+}
+
+/// A store group, as `arrangementFromGroups` reads it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub is_collapsed: Option<bool>,
+    pub project_ids: Vec<String>,
+}
+
+/// `arrangementFromGroups`: the store's groups in order with the listed projects each holds (a
+/// project in two groups counts for the first), then the projects of `order` in no group.
+#[must_use]
+pub fn arrangement_from_groups(groups: &[StoreGroup], order: &[String]) -> Arrangement {
+    let listed: HashSet<&str> = order.iter().map(String::as_str).collect();
+    let mut grouped: HashSet<&str> = HashSet::new();
+    let mut seen_groups: HashSet<&str> = HashSet::new();
+    let mut arranged = Vec::new();
+    for group in groups {
+        if !seen_groups.insert(group.id.as_str()) {
+            continue;
+        }
+        let project_ids = group
+            .project_ids
+            .iter()
+            .filter(|id| listed.contains(id.as_str()) && grouped.insert(id.as_str()))
+            .cloned()
+            .collect();
+        arranged.push(ArrangedGroup {
+            id: group.id.clone(),
+            name: group.name.clone(),
+            color: group.color.clone(),
+            collapsed: group.is_collapsed == Some(true),
+            project_ids,
+        });
+    }
+    let ungrouped = order.iter().filter(|id| !grouped.contains(id.as_str())).cloned().collect();
+    Arrangement { groups: arranged, ungrouped }
+}

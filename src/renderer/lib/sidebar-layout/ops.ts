@@ -3,7 +3,7 @@ import type {
   SidebarLayoutRecord,
   SidebarOp
 } from '@shared/types/sidebar-layout.types'
-import { isOrderKey, keyBetween } from './order-key'
+import { isOrderKey, keyBetween, spreadKeys } from './order-key'
 
 /** A layout with nothing placed yet. Focus mode is on by default. */
 export function emptySidebarLayout(): SidebarLayoutRecord {
@@ -146,6 +146,43 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
         groupId,
         key: place(siblings, op.after, op.before)
       }
+      return layout
+    }
+    case 'arrangeProjects': {
+      const { groups, ungrouped } = op.arrangement
+      const placed = new Set<string>()
+      const arrange = (ids: readonly string[], groupId: string | null): void => {
+        const members: string[] = []
+        for (const id of ids) {
+          if (placed.has(id)) continue
+          placed.add(id)
+          members.push(id)
+        }
+        const keys = spreadKeys(members.length)
+        members.forEach((id, index) => {
+          const collapsed = layout.projects[id]?.collapsed
+          layout.projects[id] = {
+            groupId,
+            key: keys[index]!,
+            ...(collapsed !== undefined ? { collapsed } : {})
+          }
+        })
+      }
+      const listed = groups.filter(
+        (group, index) => groups.findIndex((other) => other.id === group.id) === index
+      )
+      const groupKeys = spreadKeys(listed.length)
+      layout.groups = {}
+      listed.forEach((group, index) => {
+        layout.groups[group.id] = {
+          name: group.name,
+          ...(group.color !== undefined ? { color: group.color } : {}),
+          key: groupKeys[index]!,
+          ...(group.collapsed ? { collapsed: true } : {})
+        }
+      })
+      for (const group of listed) arrange(group.projectIds, group.id)
+      arrange(ungrouped, null)
       return layout
     }
     case 'placeProjects': {

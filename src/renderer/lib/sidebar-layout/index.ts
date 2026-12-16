@@ -7,14 +7,17 @@ export { applySidebarOp, emptySidebarLayout, sortByKey } from './ops'
 export { impliedKey, isOrderKey, keyBetween, spreadKeys } from './order-key'
 export { parseSidebarLayout } from './parse'
 export {
+  arrangementFromGroups,
   chatDropBounds,
   chatSortKey,
   isProjectExpanded,
   layoutSidebarChats,
   layoutSidebarProjects,
+  projectArrangement,
   pruneSidebarLayout,
   type SidebarChat,
   type SidebarChatLayout,
   type SidebarProjectLayout,
+  sameArrangement,
   sidebarLayoutFromProjectPrefs
 } from './view'

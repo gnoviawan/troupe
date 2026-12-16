@@ -62,6 +62,8 @@ pub struct HostSession {
     pub project_ui: project_settings::ProjectSettingsUi,
     /// The snapshots page, its dialogs and `model::snapshots`.
     pub snapshots: snapshots::SnapshotsUi,
+    /// The shared sidebar layout this host's project list follows.
+    pub sidebar: sidebar_sync::SidebarSync,
     /// The saved host `setup_host` built this host's route race from. Tests read it.
     #[cfg(test)]
     pub(crate) race_host: Option<String>,

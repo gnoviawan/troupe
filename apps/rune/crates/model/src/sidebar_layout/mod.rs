@@ -20,8 +20,9 @@ pub use ops::{Op, apply};
 pub use order_key::{implied_key, is_order_key, key_between, spread_keys};
 pub use parse::parse;
 pub use view::{
-    Chat, ChatLayout, DropBounds, FolderRows, GroupRows, Live, PrefsGroup, ProjectLayout, chat_drop_bounds,
-    chat_sort_key, from_project_prefs, is_project_expanded, layout_chats, layout_projects, prune,
+    ArrangedGroup, Arrangement, Chat, ChatLayout, DropBounds, FolderRows, GroupRows, Live, PrefsGroup, ProjectLayout,
+    StoreGroup, arrangement_from_groups, chat_drop_bounds, chat_sort_key, from_project_prefs, is_project_expanded,
+    layout_chats, layout_projects, project_arrangement, prune,
 };
 
 /// The store key, a `shared/cas` scope key (`KEY_SCOPES` in `persistence.types.ts`).

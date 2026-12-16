@@ -96,6 +96,12 @@ export type SidebarOp =
       before: string | null
       after: string | null
     }
+  /**
+   * Replace the groups and place every listed project as `arrangement` lists
+   * it: the project list's group and order edits, made as a whole. Projects
+   * the arrangement does not list keep their entries.
+   */
+  | { op: 'arrangeProjects'; arrangement: SidebarArrangement }
   /** Give the projects without an entry one, after the ungrouped projects, in this order. */
   | { op: 'placeProjects'; ids: string[] }
   | { op: 'forgetProject'; id: string }
@@ -132,3 +138,21 @@ export type SidebarOp =
     }
   | { op: 'setShowAll'; section: string; showAll: boolean }
   | { op: 'setFocusMode'; on: boolean }
+
+/**
+ * The project list as the store holds it: groups in order with their
+ * projects, then the projects in no group. Both clients compare the store's
+ * arrangement with the layout's and write `arrangeProjects` when they differ.
+ */
+export interface SidebarArrangement {
+  groups: SidebarArrangedGroup[]
+  ungrouped: string[]
+}
+
+export interface SidebarArrangedGroup {
+  id: string
+  name: string
+  color?: string
+  collapsed: boolean
+  projectIds: string[]
+}

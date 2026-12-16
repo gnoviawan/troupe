@@ -4,7 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::order_key::{between, is_order_key};
+use super::order_key::{between, is_order_key, spread_keys};
+use super::view::Arrangement;
 use super::{ChatEntry, FolderEntry, GroupEntry, Keyed, Layout, ProjectEntry, SectionEntry, sort_by_key};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +58,10 @@ pub enum Op {
         group_id: Option<String>,
         before: Option<String>,
         after: Option<String>,
+    },
+    /// The project list's group and order edits as a whole (`SidebarArrangement`).
+    ArrangeProjects {
+        arrangement: Arrangement,
     },
     PlaceProjects {
         ids: Vec<String>,
@@ -251,6 +256,7 @@ pub fn apply(layout: &mut Layout, op: &Op) {
             let collapsed = layout.projects.get(id).and_then(|entry| entry.collapsed);
             layout.projects.insert(id.clone(), ProjectEntry { group_id, key, collapsed });
         }
+        Op::ArrangeProjects { arrangement } => arrange_projects(layout, arrangement),
         Op::PlaceProjects { ids } => {
             for id in ids {
                 if layout.projects.contains_key(id) {
@@ -368,5 +374,38 @@ pub fn apply(layout: &mut Layout, op: &Op) {
             layout.sections.entry(section.clone()).or_insert_with(SectionEntry::default).show_all = Some(*show_all);
         }
         Op::SetFocusMode { on } => layout.focus_mode = *on,
+    }
+}
+
+/// `arrangeProjects`: the groups replaced, every listed project placed in its list (a project
+/// listed twice counts where it comes first); unlisted projects keep their entries.
+fn arrange_projects(layout: &mut Layout, arrangement: &Arrangement) {
+    let mut seen_groups = std::collections::HashSet::new();
+    let listed: Vec<_> = arrangement.groups.iter().filter(|group| seen_groups.insert(group.id.as_str())).collect();
+    layout.groups = listed
+        .iter()
+        .zip(spread_keys(listed.len()))
+        .map(|(group, key)| {
+            let entry = GroupEntry {
+                name: group.name.clone(),
+                color: group.color.clone(),
+                key,
+                collapsed: group.collapsed.then_some(true),
+            };
+            (group.id.clone(), entry)
+        })
+        .collect();
+    let mut placed = std::collections::HashSet::new();
+    let lists = listed
+        .iter()
+        .map(|group| (Some(group.id.clone()), &group.project_ids))
+        .chain(std::iter::once((None, &arrangement.ungrouped)));
+    for (group_id, ids) in lists {
+        let members: Vec<&String> = ids.iter().filter(|id| placed.insert(id.as_str())).collect();
+        let keys = spread_keys(members.len());
+        for (id, key) in members.into_iter().zip(keys) {
+            let collapsed = layout.projects.get(id).and_then(|entry| entry.collapsed);
+            layout.projects.insert(id.clone(), ProjectEntry { group_id: group_id.clone(), key, collapsed });
+        }
     }
 }

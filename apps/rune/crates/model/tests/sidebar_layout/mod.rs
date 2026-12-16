@@ -4,8 +4,8 @@
 
 use model::Effect;
 use model::sidebar_layout::{
-    self, Chat, Layout, Live, Op, PrefsGroup, chat_drop_bounds, from_project_prefs, implied_key, is_project_expanded,
-    key_between, layout_chats, layout_projects, spread_keys,
+    self, Chat, Layout, Live, Op, PrefsGroup, StoreGroup, arrangement_from_groups, chat_drop_bounds, from_project_prefs,
+    implied_key, is_project_expanded, key_between, layout_chats, layout_projects, project_arrangement, spread_keys,
 };
 use serde_json::{Value, json};
 
@@ -61,6 +61,11 @@ impl Store for SidebarLayout {
                 let active = arg(event, 1).as_str();
                 json!(is_project_expanded(state, &text(event, 0)?, active))
             }
+            "projectArrangement" => to_value(&project_arrangement(state, &parse::<Vec<String>>(arg(event, 0))?)),
+            "arrangementFromGroups" => to_value(&arrangement_from_groups(
+                &parse::<Vec<StoreGroup>>(arg(event, 0))?,
+                &parse::<Vec<String>>(arg(event, 1))?,
+            )),
             "layoutChats" => to_value(&layout_chats(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)),
             #[allow(clippy::cast_possible_truncation)]
             "dropBounds" => to_value(&chat_drop_bounds(
