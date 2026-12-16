@@ -20,6 +20,7 @@ vi.mock('@/lib/log-api', () => ({ logFrontendError: mocks.log }))
 
 const initialAcp = useAcpStore.getState()
 const authenticateAgent = vi.fn((_agentId: string, _methodId: string) => Promise.resolve())
+const detachAgentForNewCredentials = vi.fn((_configId: string, _cwd: string) => {})
 let exitListeners: Array<(id: string, code: number) => void> = []
 const emitExit = (id: string, code: number): void => {
   for (const listener of [...exitListeners]) listener(id, code)
@@ -29,6 +30,8 @@ const begin = (onSignedIn = vi.fn()) =>
     agentId: 'agent-live',
     methodId: 'terminal-login',
     agentName: 'Devin',
+    configId: 'devin-config',
+    cwd: '/w/alpha',
     onSignedIn
   })
 
@@ -37,6 +40,7 @@ describe('beginLoginTerminalSignIn', () => {
     useLoginTerminalSignInStore.setState({ byAgent: {} })
     exitListeners = []
     authenticateAgent.mockReset().mockResolvedValue(undefined)
+    detachAgentForNewCredentials.mockReset()
     mocks.toastError.mockReset()
     mocks.log.mockClear()
     mocks.onExit.mockReset().mockImplementation((cb: (id: string, code: number) => void) => {
@@ -46,7 +50,7 @@ describe('beginLoginTerminalSignIn', () => {
       }
     })
     mocks.getExitCode.mockReset().mockResolvedValue({ success: true, data: null })
-    useAcpStore.setState({ authenticateAgent } as never)
+    useAcpStore.setState({ authenticateAgent, detachAgentForNewCredentials } as never)
   })
   afterEach(() => {
     useAcpStore.setState(initialAcp, true)
@@ -77,7 +81,7 @@ describe('beginLoginTerminalSignIn', () => {
 
     await watch?.attach('pty-1')
     await vi.waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
-    expect(authenticateAgent).toHaveBeenCalledTimes(1)
+    expect(detachAgentForNewCredentials).toHaveBeenCalledTimes(1)
     expect(mocks.getExitCode).not.toHaveBeenCalled()
     expect(useLoginTerminalSignInStore.getState().byAgent).toEqual({})
     expect(exitListeners).toHaveLength(0)
@@ -98,7 +102,7 @@ describe('beginLoginTerminalSignIn', () => {
     const watch = begin(onSignedIn)
     await watch?.attach('pty-1')
     emitExit('pty-other', 0)
-    expect(authenticateAgent).not.toHaveBeenCalled()
+    expect(detachAgentForNewCredentials).not.toHaveBeenCalled()
 
     emitExit('pty-1', 0)
     await vi.waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
@@ -106,39 +110,41 @@ describe('beginLoginTerminalSignIn', () => {
     expect(exitListeners).toHaveLength(0)
   })
 
-  it('keeps the sign-in busy until authenticate settles after exit 0', async () => {
-    let settle: () => void = () => {}
-    authenticateAgent.mockReturnValue(
-      new Promise<void>((resolve) => {
-        settle = resolve
-      })
-    )
+  it('reconnects on exit 0: detaches the old process and re-prepares, never sending authenticate', async () => {
+    // ACP terminal auth: the client MUST NOT pass a terminal method to
+    // `authenticate`; it reconnects and initializes again (#2951).
     const onSignedIn = vi.fn()
     await begin(onSignedIn)?.attach('pty-1')
 
     emitExit('pty-1', 0)
-    expect(authenticateAgent).toHaveBeenCalledTimes(1)
+    expect(detachAgentForNewCredentials).toHaveBeenCalledWith('devin-config', '/w/alpha')
+    expect(authenticateAgent).not.toHaveBeenCalled()
+    expect(onSignedIn).toHaveBeenCalledTimes(1)
+    expect(detachAgentForNewCredentials.mock.invocationCallOrder[0]).toBeLessThan(
+      onSignedIn.mock.invocationCallOrder[0]
+    )
     expect(exitListeners).toHaveLength(0)
-    expect(useLoginTerminalSignInStore.getState().byAgent['agent-live']).toBeDefined()
-    expect(begin()).toBeNull()
-
-    settle()
-    await vi.waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
     expect(useLoginTerminalSignInStore.getState().byAgent).toEqual({})
     expect(begin()).not.toBeNull()
+    const messages = mocks.log.mock.calls.map(([entry]) => entry.message)
+    expect(messages).toContain(
+      'Signed in to agent-live through the login terminal; reconnecting with a fresh agent process'
+    )
   })
 
-  it('re-prepares and toasts when authenticate fails after exit 0, without logging the error', async () => {
-    authenticateAgent.mockRejectedValue(new Error('authenticate refused: token sk-secret'))
+  it('still releases and re-prepares when detaching throws', () => {
+    detachAgentForNewCredentials.mockImplementation(() => {
+      throw new Error('store unavailable')
+    })
     const onSignedIn = vi.fn()
-    await begin(onSignedIn)?.attach('pty-1')
-
+    const watch = begin(onSignedIn)
     emitExit('pty-1', 0)
-    await vi.waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
-    expect(mocks.toastError).toHaveBeenCalledWith('authenticate refused: token sk-secret')
-    const messages = mocks.log.mock.calls.map(([entry]) => entry.message)
-    expect(messages).toContain('authenticate after the login terminal failed for agent-live')
-    expect(messages.join('\n')).not.toContain('sk-secret')
+    return expect(watch?.attach('pty-1'))
+      .rejects.toThrow('store unavailable')
+      .then(() => {
+        expect(onSignedIn).toHaveBeenCalledTimes(1)
+        expect(useLoginTerminalSignInStore.getState().byAgent).toEqual({})
+      })
   })
 
   it('handles an exit once when the listener and the poll both see it', async () => {
@@ -149,7 +155,7 @@ describe('beginLoginTerminalSignIn', () => {
     emitExit('pty-1', 0)
 
     await vi.waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
-    expect(authenticateAgent).toHaveBeenCalledTimes(1)
+    expect(detachAgentForNewCredentials).toHaveBeenCalledTimes(1)
   })
 
   it('abandon forgets the sign-in without running it, so a new one can start', () => {

@@ -2,7 +2,9 @@
 //! `spawn-acp-login-terminal.ts`, `login-terminal-sign-in-store.ts`): the agent's own binary
 //! with the method's args and env opens as a terminal tab in the composer's folder, so its
 //! login TUI runs interactively. Its exit drives the sign-in (`model::login_terminal`): exit 0
-//! runs the ACP `authenticate` and reads the agent's models again, any other exit is a toast.
+//! reconnects (the old process is detached, so a fresh one initializes with the new
+//! credentials; no `authenticate`, #2951) and reads the agent's models again, any other exit is
+//! a toast.
 //! The record lives here, not in the selector, so closing the picker never drops it.
 //!
 //! The terminal store (`terminal.rs`) keeps each session's exit, so the tick below reads it from
@@ -189,32 +191,22 @@ impl State {
                 self.agent_auth.login.runs.remove(agent_id);
                 self.toast_error(&toast, "");
             }
-            Step::Authenticate { method_id } => {
-                // The login TUI writes credentials itself, so `authenticate` typically returns
-                // at once; it also covers agents that gate on the explicit call. The record
-                // stays until it settles, so a press in that window opens no second terminal.
-                let advertised = self.session.chat.acp.agents.get(agent_id).and_then(|a| a.get("authMethods")).and_then(Value::as_array);
-                let still = advertised.is_none_or(|m| m.is_empty() || m.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(method_id.as_str())));
-                self.acp_step(model::acp::Event::AuthenticateAgent(agent_id.to_owned(), method_id, None));
-                if !still {
-                    // The model refused without a request to settle.
-                    self.login_terminal_settled(agent_id);
-                }
-            }
+            Step::SignedIn => self.login_terminal_signed_in(agent_id),
         }
     }
 
-    /// The `authenticate` after the login terminal's exit 0 settled, either way (the credentials
-    /// are already written): the agent's models are read again. Returns whether it was one.
-    pub(crate) fn login_terminal_settled(&mut self, agent_id: &str) -> bool {
-        if self.agent_auth.login.signs.settled(agent_id).is_none() {
-            return false;
+    /// The login terminal exited 0. ACP terminal auth: the client reconnects instead of sending
+    /// `authenticate`, so the agent process that advertised the method is detached (its live
+    /// chats keep it) and the agent is prepared again, which spawns and initializes a fresh one
+    /// that reads the credentials the login wrote.
+    fn login_terminal_signed_in(&mut self, agent_id: &str) {
+        let Some(run) = self.agent_auth.login.runs.remove(agent_id) else { return };
+        let cwd = self.selector_ctx(&run.host).cwd;
+        if !cwd.is_empty() {
+            self.session.chat.acp.detach_for_new_credentials(&run.config_id, &cwd);
         }
-        log::info!("[agent-auth] signed in through the login terminal for {agent_id}; reading its models again");
-        if let Some(run) = self.agent_auth.login.runs.remove(agent_id) {
-            self.selector_setup_prepare(&run.host, &run.config_id, true);
-        }
-        true
+        log::info!("[agent-auth] signed in to {agent_id} through the login terminal; reconnecting with a fresh agent process");
+        self.selector_setup_prepare(&run.host, &run.config_id, true);
     }
 }
 

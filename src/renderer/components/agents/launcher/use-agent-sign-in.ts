@@ -116,8 +116,8 @@ export function useAgentSignIn({
 
   // Terminal auth methods (spec-acp-terminal-auth): spawn the agent binary
   // with the method's args/env in a real terminal tab so its login TUI runs
-  // interactively. The login-terminal store watches its exit — 0 → ACP
-  // `authenticate` + `onSignedIn`; non-zero → toast, the banner stays — even
+  // interactively. The login-terminal store watches its exit — 0 → reconnect
+  // with a fresh agent process + `onSignedIn`; non-zero → toast, the banner stays — even
   // after this component unmounts (issue #1648). The login terminal is an
   // ordinary extra tab — never killed or recreated.
   const runTerminalAuth = useCallback(
@@ -142,6 +142,8 @@ export function useAgentSignIn({
         agentId: liveAgentId,
         methodId: method.id,
         agentName,
+        configId: config.id,
+        cwd,
         onSignedIn
       })
       if (!watch) return

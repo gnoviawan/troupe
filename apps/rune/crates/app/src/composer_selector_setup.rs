@@ -705,10 +705,6 @@ impl State {
         agent_id: &str,
         outcome: Result<(), String>,
     ) -> bool {
-        // A login terminal's authenticate reads the models again whatever its outcome.
-        if self.login_terminal_settled(agent_id) {
-            return true;
-        }
         let Some(sign) = self.session.composer.selector.signing_in.remove(agent_id) else {
             return false;
         };
