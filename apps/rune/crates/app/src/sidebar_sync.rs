@@ -2,9 +2,11 @@
 //! `sidebar-layout-sync.ts` keep it: the project store's groups and project order follow the
 //! `sidebar/layout` record every device of the host shares.
 //!
-//! - With the connection the record is read and watched. The first time both the record and
-//!   the store's first project list are in, the record's arrangement replaces the store's; a
-//!   host without a record gets this device's arrangement (the import from `project-prefs`).
+//! - With the connection the record is watched; the watch's first frame is the read (a watch
+//!   answers with the key's full state, and takes no call of its own). The first time both the
+//!   record and the store's first project list are in, the record's arrangement replaces the
+//!   store's; a host without a record gets this device's arrangement (the import from
+//!   `project-prefs`).
 //! - After that, a group or order edit is written as an `arrangeProjects` op with
 //!   compare-and-set. A write another device beat is read again and the op applied to what it
 //!   holds, up to [`WRITE_ATTEMPTS`] times. One write is on the wire at a time; the newest
@@ -118,7 +120,7 @@ pub(crate) fn arranged_store(store: &model::projects::State, arrangement: &Arran
 }
 
 impl State {
-    /// With the connection: watch the record and read it.
+    /// With the connection: watch the record; its first frame reads it.
     pub(crate) fn sidebar_begin(&mut self) {
         let sync = &mut self.session.sidebar;
         sync.read = Read::Reading;
@@ -126,10 +128,9 @@ impl State {
         sync.writing = false;
         sync.queued = None;
         self.send(client::ws::Command::Watch { watch: WsWatchName::Store, scope: KEY.to_owned() });
-        self.call(WsRequestType::StoreRead, json!({ "key": KEY }), Pending::ReadSidebarLayout);
     }
 
-    /// The record's read answered.
+    /// A read of the record answered (after a lost import).
     pub(crate) fn sidebar_read(&mut self, result: Result<Option<Value>, WsError>) {
         match result {
             Ok(reply) => {
@@ -276,12 +277,16 @@ impl State {
         }
     }
 
-    /// A watched change of the record; this client's own write settles it instead.
+    /// A frame of the record's watch: the first one reads it; a later one is another device's
+    /// write (this client's own write settles it instead).
     pub(crate) fn sidebar_watched(&mut self, state: &Value) {
-        if self.session.sidebar.writing || self.session.sidebar.read != Read::Done {
-            return;
+        let exists = state.get("exists").and_then(Value::as_bool) == Some(true);
+        if self.session.sidebar.read == Read::Reading {
+            self.sidebar_hold(state.get("value").cloned().filter(|_| exists));
+            self.session.sidebar.read = Read::Done;
+            return self.sidebar_settle();
         }
-        if state.get("exists").and_then(Value::as_bool) != Some(true) {
+        if self.session.sidebar.writing || self.session.sidebar.read != Read::Done || !exists {
             return;
         }
         self.sidebar_hold(state.get("value").cloned());

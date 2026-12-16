@@ -52,18 +52,26 @@ fn written(call: u64, value: &Value) -> Output {
     Output::Reply { call, result: Ok(Some(json!({ "revision": 4, "value": value }))) }
 }
 
+/// The watch's first frame: the key's state, as the host answers a `watch`.
+fn first_frame(value: Option<&Layout>) -> Output {
+    let state = match value {
+        Some(layout) => json!({ "exists": true, "value": stored(layout) }),
+        None => json!({ "exists": false }),
+    };
+    Output::WatchState { watch: WsWatchName::Store, scope: KEY.into(), state }
+}
+
 #[test]
-fn the_layout_is_watched_and_read_with_the_connection() {
+fn the_layout_is_watched_with_the_connection_and_takes_no_call() {
     let s = loaded();
     assert!(s.session.sync.sent.iter().any(|c| matches!(c, Command::Watch { watch: WsWatchName::Store, scope } if scope == KEY)));
-    assert_eq!(layout_calls(&s).iter().filter(|(_, k, _)| *k == WsRequestType::StoreRead).count(), 1);
+    assert!(layout_calls(&s).is_empty(), "the boot calls keep their numbers");
 }
 
 #[test]
 fn a_host_without_a_layout_gets_this_devices_order_once_the_list_is_in() {
     let mut s = loaded();
-    let (read, _) = last_call(&s, WsRequestType::StoreRead);
-    s.apply(read_reply(read, Value::Null));
+    s.apply(first_frame(None));
     let (_, write) = last_call(&s, WsRequestType::StoreWrite);
     assert_eq!(write["expected"], Value::Null, "the import asserts the key is absent");
     let imported = sidebar_layout::parse(&write["value"]["data"]);
@@ -75,8 +83,7 @@ fn a_host_without_a_layout_gets_this_devices_order_once_the_list_is_in() {
 fn a_shared_layout_reorders_the_store_without_writing_it_back() {
     let mut s = loaded();
     let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-a".into(), "p-b".into()] });
-    let (read, _) = last_call(&s, WsRequestType::StoreRead);
-    s.apply(read_reply(read, stored(&layout)));
+    s.apply(first_frame(Some(&layout)));
     assert_eq!(names(&s), ["p-c", "p-a", "p-b"]);
     assert!(layout_calls(&s).iter().all(|(_, k, _)| *k != WsRequestType::StoreWrite));
     assert_eq!(s.session.projects.store.active_project_id, "p-a", "the selection stays");
@@ -86,8 +93,7 @@ fn a_shared_layout_reorders_the_store_without_writing_it_back() {
 fn a_reorder_is_written_against_what_the_host_holds_and_retried_after_a_lost_race() {
     let mut s = loaded();
     let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
-    let (read, _) = last_call(&s, WsRequestType::StoreRead);
-    s.apply(read_reply(read, stored(&layout)));
+    s.apply(first_frame(Some(&layout)));
     s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
     let (write, payload) = last_call(&s, WsRequestType::StoreWrite);
     assert_eq!(payload["expected"], stored(&layout), "the precondition is the value read");
@@ -111,8 +117,7 @@ fn a_reorder_is_written_against_what_the_host_holds_and_retried_after_a_lost_rac
 #[test]
 fn an_edit_made_while_a_write_is_out_goes_next() {
     let mut s = loaded();
-    let (read, _) = last_call(&s, WsRequestType::StoreRead);
-    s.apply(read_reply(read, stored(&shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] }))));
+    s.apply(first_frame(Some(&shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] }))));
     s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
     s.projects_step(ProjectEvent::ReorderProjects(vec!["p-c".into(), "p-b".into(), "p-a".into()]));
     let writes = || layout_calls(&s).into_iter().filter(|(_, k, _)| *k == WsRequestType::StoreWrite).count();
@@ -128,8 +133,7 @@ fn an_edit_made_while_a_write_is_out_goes_next() {
 #[test]
 fn another_devices_write_reorders_the_store() {
     let mut s = loaded();
-    let (read, _) = last_call(&s, WsRequestType::StoreRead);
-    s.apply(read_reply(read, Value::Null));
+    s.apply(first_frame(None));
     let (import, payload) = last_call(&s, WsRequestType::StoreWrite);
     s.apply(written(import, &payload["value"]));
     let theirs = shared(Arrangement { groups: vec![], ungrouped: vec!["p-b".into(), "p-c".into(), "p-a".into()] });
@@ -140,8 +144,7 @@ fn another_devices_write_reorders_the_store() {
 #[test]
 fn a_lost_import_shows_the_other_devices_order() {
     let mut s = loaded();
-    let (read, _) = last_call(&s, WsRequestType::StoreRead);
-    s.apply(read_reply(read, Value::Null));
+    s.apply(first_frame(None));
     let (import, _) = last_call(&s, WsRequestType::StoreWrite);
     s.apply(cas_failed(import));
     let theirs = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-b".into(), "p-a".into()] });
@@ -156,9 +159,8 @@ fn a_read_that_lands_before_the_first_list_waits_for_it() {
     let mut s = State::default();
     s.begin();
     s.apply(Output::Status(client::link::Status::Live));
-    let (read, _) = last_call(&s, WsRequestType::StoreRead);
     let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-b".into(), "p-a".into(), "p-c".into()] });
-    s.apply(read_reply(read, stored(&layout)));
+    s.apply(first_frame(Some(&layout)));
     for call in 1..=5 {
         s.apply(read_reply(call, Value::Null));
     }
