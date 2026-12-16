@@ -66,6 +66,8 @@ pub type OnToggle<S> = Rc<dyn Fn(&mut S, &mut Tx, bool)>;
 pub type OnCommand<S> = Rc<dyn Fn(&mut S, &mut Tx, String)>;
 /// A press that only collapses the tray.
 pub type OnCollapse<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+/// A subagent row's press, before its detail opens: the subagent's tool call id.
+pub type OnOpen<S> = Rc<dyn Fn(&mut S, &mut Tx, &str)>;
 
 /// What the tray's controls do.
 pub struct Actions<S> {
@@ -73,13 +75,14 @@ pub struct Actions<S> {
     pub toggle: OnToggle<S>,
     /// A background row: collapse the tray and show the command's tool call card.
     pub command: OnCommand<S>,
-    /// A subagent row opens its panel: collapse the tray.
-    pub collapse: OnCollapse<S>,
+    /// A subagent row opens its detail in place of the chat. The tray stays as it is, so Back to
+    /// chat returns to the row.
+    pub open: OnOpen<S>,
 }
 
 impl<S> Clone for Actions<S> {
     fn clone(&self) -> Self {
-        Actions { toggle: self.toggle.clone(), command: self.command.clone(), collapse: self.collapse.clone() }
+        Actions { toggle: self.toggle.clone(), command: self.command.clone(), open: self.open.clone() }
     }
 }
 
@@ -178,16 +181,23 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
     let mut words = super::agents_tray_parts::words().child(text(name.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0));
     words = words.children(detail_line(t, &format!("subagent-{id}"), word, text_line.as_deref(), spec.still));
     let mark = status_mark(t, &format!("subagent-{id}-mark"), mark_kind(r.status, waiting), Ground::Popover, spec.still);
-    let well = avatar(t, false, glyph(t, state, spec.session, tool, lenses, 16.0), Some(mark));
+    // The avatar flies to the detail's header icon and back (`layoutId`, on `CHAT_SPRING_SOFT`):
+    // the toolkit matches an element that leaves with one that mounts, so the open row's avatar
+    // is a new element while its detail shows. Not after the detail stepped to a sibling.
+    let held = spec.selected == Some(id.as_str());
+    let mut well = avatar(t, false, glyph(t, state, spec.session, tool, lenses, 16.0), Some(mark)).key(format!("subagent-{id}-avatar{}", if held { "-held" } else { "" }));
+    if !held && (lenses.reader)(state).subagent_avatar_flies(spec.session) {
+        well = well.matched(tray_motion::avatar_id(spec.session, &id)).matched_motion(tray_motion::avatar_morph(spec.still));
+    }
     let mut open = row().grow(1.0).min_w(0.0).gap(12.0).pl(8.0).py(8.0).items_center().radius(8.0).focusable(true).child(well).child(words);
     open = open.children(workspace_chip(tool).filter(|c| !c.is_empty()).map(|label| chip(t, label)));
     open = open.child(elapsed_cell(t, format!("subagent-elapsed-{id}"), duration_ms(tool, r.status, spec.now_ms)));
-    let (session, collapse) = (spec.session.to_owned(), actions.collapse.clone());
+    let (session, before) = (spec.session.to_owned(), actions.open.clone());
     let open_id = id.clone();
     // The panel's Previous and Next walk the tray's own list (`siblings`).
     let siblings: Vec<String> = spec.tray.rows.iter().map(|r| tool_id(r.tool)).collect();
     let open = open.on_press(move |s: &mut S, tx: &mut Tx| {
-        collapse(s, tx);
+        before(s, tx, &open_id);
         (lenses.reader_mut)(s).open_subagent(&session, &open_id, &siblings);
     });
     let stop = can_stop(tool, r.status).then_some(sid).flatten().map(|sid| {

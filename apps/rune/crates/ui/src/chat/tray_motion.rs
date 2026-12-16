@@ -251,6 +251,61 @@ pub fn detail_enter(still: bool) -> Leg {
     Leg { opacity: 0.0, x: DISTANCE_MEDIUM, y: 0.0, height: false, anim }
 }
 
+/// The detail leaving on Back (`detailEnter`'s mirror): opacity to 0 and 12 px right over
+/// `--duration-quick` on `--ease-out`, as the chat comes back.
+#[must_use]
+pub fn detail_return(still: bool) -> Leg {
+    if still {
+        return Leg { opacity: 0.0, ..Leg::STILL };
+    }
+    Leg { opacity: 0.0, x: DISTANCE_MEDIUM, y: 0.0, height: false, anim: tween(DURATION_QUICK, EASE_OUT) }
+}
+
+/// The chat column coming back on Back (`detailExit`'s mirror): from 8 px left and clear to rest
+/// over `--duration-fast` on `--ease-out`, 60 ms after the detail starts leaving.
+#[must_use]
+pub fn chat_return(still: bool) -> Leg {
+    if still {
+        return Leg::STILL;
+    }
+    let mut anim = tween(DURATION_FAST, EASE_OUT);
+    anim.delay = DETAIL_ENTER_DELAY;
+    Leg { opacity: 0.0, x: -DISTANCE_BASE, y: 0.0, height: false, anim }
+}
+
+/// The chat column's presence while a subagent's detail replaces it: it leaves as
+/// [`detail_exit`] says and, on Back, comes in as [`chat_return`] says.
+#[must_use]
+pub fn chat_column(still: bool) -> Preset {
+    if still {
+        return Preset::STILL;
+    }
+    Preset { enter: chat_return(false), exit: detail_exit(false) }
+}
+
+/// The detail column's presence: it comes in as [`detail_enter`] says and, on Back, leaves as
+/// [`detail_return`] says.
+#[must_use]
+pub fn detail_column(still: bool) -> Preset {
+    if still {
+        return Preset::STILL;
+    }
+    Preset { enter: detail_enter(false), exit: detail_return(false) }
+}
+
+/// The avatar's flight between its tray row and the detail's header icon (`layoutId` on
+/// `CHAT_SPRING_SOFT`); instant under reduced motion, where the toolkit matches nothing.
+#[must_use]
+pub fn avatar_morph(still: bool) -> Anim {
+    if still { Anim::INSTANT } else { Anim::from(super::plan::spring_soft()) }
+}
+
+/// The shared-element id of a subagent's avatar: the tray row's and the detail header's carry it.
+#[must_use]
+pub fn avatar_id(session: &str, tool_call: &str) -> String {
+    format!("subagent-avatar-{session}-{tool_call}")
+}
+
 /// Which way a sibling switch travels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {

@@ -169,6 +169,9 @@ pub struct Hooks<S> {
     /// written (query, fragment and scheme kept), for a confirm that shows what was pressed
     /// (the document view's `createExternalLinkClickExtension`). Chat leaves it off.
     pub href_as_written: bool,
+    /// The body's size and line, where a surface sets its own (the subagent detail's 15/24);
+    /// None keeps the chat's.
+    pub body_font: Option<rune::TextStyle>,
 }
 
 /// How a chat reply's images resolve and open.
@@ -223,6 +226,7 @@ impl<S> Clone for Hooks<S> {
             mcp_icon: self.mcp_icon.clone(),
             scope: self.scope.clone(),
             href_as_written: self.href_as_written,
+            body_font: self.body_font,
         }
     }
 }
@@ -248,6 +252,7 @@ impl<S> Default for Hooks<S> {
             mcp_icon: Rc::new(|_| None),
             scope: Rc::from(""),
             href_as_written: false,
+            body_font: None,
         }
     }
 }
@@ -480,6 +485,9 @@ fn prose_run<S: 'static>(t: &'static Tokens, key: &str, src: String, live: Live,
 
 pub(super) fn render_markdown<S: 'static>(t: &'static Tokens, key: &str, src: String, live: Live, streaming: bool, hooks: &Hooks<S>) -> El {
     let mut style = markdown_style(t);
+    if let Some(body) = hooks.body_font {
+        style = style.body_font(body);
+    }
     if hooks.link_chips.is_some() {
         style = style.link_icons(14.0, 4.0);
     }

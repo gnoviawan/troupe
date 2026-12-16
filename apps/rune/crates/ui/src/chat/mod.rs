@@ -36,6 +36,7 @@ mod reveal;
 mod rows;
 pub mod user_chips;
 pub mod selection;
+pub mod subagent_detail;
 pub mod subagent_panel;
 pub mod subagent_update;
 pub mod strips;
@@ -80,6 +81,8 @@ mod older_status_tests;
 mod row_cache_tests;
 #[cfg(test)]
 mod scroll_tests;
+#[cfg(test)]
+mod subagent_detail_tests;
 #[cfg(test)]
 mod subagent_panel_tests;
 #[cfg(test)]
@@ -179,6 +182,9 @@ pub struct Reader {
     subagent_prompt_width: Option<f32>,
     /// Subagent rows that last laid out under 36rem, by session and row (`subagents.rs`).
     subagent_narrow: BTreeSet<(String, String)>,
+    /// Per session, which way the last Previous or Next stepped (`siblingSwitch(dir)`), and how
+    /// many steps the open detail has taken since it opened.
+    subagent_steps: BTreeMap<String, (tray_motion::Dir, u32)>,
     /// Subagents a stop was sent for, until their record leaves running.
     stopping: BTreeMap<String, f64>,
     /// Tool call cards whose result the reader opened, by card key.
@@ -267,6 +273,7 @@ impl Reader {
             }
         }
         log::info!("[subagents] showing subagent {}", model::acp::js::head(tool_call_id, 128));
+        self.subagent_steps.remove(session_id);
         self.subagent_panels.insert(session_id.to_owned(), tool_call_id.to_owned());
         self.subagent_siblings.insert(session_id.to_owned(), siblings.to_vec());
     }
@@ -278,6 +285,14 @@ impl Reader {
 
     /// Previous or Next: shows a sibling in place of the open panel, keeping its list and stack.
     pub fn step_subagent(&mut self, session_id: &str, tool_call_id: &str) {
+        let siblings = self.subagent_siblings(session_id);
+        let at = |id: &str| siblings.iter().position(|s| s == id);
+        let shown = self.subagent_panels.get(session_id).and_then(|open| at(open));
+        if let (Some(from), Some(to)) = (shown, at(tool_call_id)) {
+            let dir = if to >= from { tray_motion::Dir::Next } else { tray_motion::Dir::Prev };
+            let steps = self.subagent_steps.get(session_id).map_or(0, |(_, n)| *n);
+            self.subagent_steps.insert(session_id.to_owned(), (dir, steps + 1));
+        }
         self.subagent_panels.insert(session_id.to_owned(), tool_call_id.to_owned());
     }
 
@@ -309,6 +324,7 @@ impl Reader {
         if self.subagent_panels.remove(session_id).is_some() {
             log::info!("[subagents] closed the subagent panel");
         }
+        self.subagent_steps.remove(session_id);
         self.subagent_stacks.remove(session_id);
         self.subagent_siblings.remove(session_id);
     }

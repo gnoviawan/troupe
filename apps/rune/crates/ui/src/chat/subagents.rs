@@ -3,12 +3,12 @@
 //! (`agents_tray*.rs`) share. The host's record rides on the dispatch tool call as `subagent`. A
 //! dispatch draws nothing in the transcript: its row is the tray's.
 
-use rune::{El, col, el, icon, row, text};
+use rune::{El, el, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
-use super::Lenses;
+use super::tray_motion;
 pub use super::timeline::ParentTurn;
 use crate::type_::sans;
 
@@ -217,18 +217,6 @@ pub fn glyph_of<'a>(tool: &'a model::acp::types::Object, chat_agent: &'a str) ->
     if chat_agent.is_empty() { Glyph::Bot } else { Glyph::Chat(chat_agent) }
 }
 
-/// `SubagentAvatar`: the dispatch's resolved agent glyph in its status frame.
-fn avatar<S>(t: &Tokens, state: &S, session: &str, tool: &model::acp::types::Object, lenses: Lenses<S>, status: Status, small: bool) -> El {
-    let waiting = waiting(tool, status);
-    let chat_agent = (lenses.acp)(state).sessions.get(session).map_or("", |s| s.agent_id.as_str());
-    let glyph = match glyph_of(tool, chat_agent) {
-        Glyph::Agent { agent_id, config_id, name } => (lenses.agent_glyph)(state, t, agent_id, config_id, name, 16.0),
-        Glyph::Chat(agent_id) => (lenses.agent_glyph)(state, t, agent_id, None, None, 16.0),
-        Glyph::Bot => crate::agent_icon::bot(t, 16.0),
-    };
-    avatar_frame(t, glyph, status, waiting, small)
-}
-
 /// The wall clock, in epoch milliseconds, that running subagents' timers read.
 pub fn now_ms() -> f64 {
     #[cfg(target_arch = "wasm32")]
@@ -299,19 +287,6 @@ pub fn chips(tool: &model::acp::types::Object) -> Vec<String> {
         out.push("background".to_owned());
     }
     out
-}
-
-/// `SubagentTypeChip`: an outline chip that gives way before the title.
-fn chip(t: &Tokens, label: String) -> El {
-    let c = &t.colors;
-    row()
-        .shrink()
-        .min_w(0.0)
-        .max_w(192.0)
-        .px(6.0)
-        .radius(6.0)
-        .border(1.0, c.border)
-        .child(text(label).font(sans(crate::type_::MICRO, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
 }
 
 /// `subagentChildCalls`: the tool calls the subagent made, in arrival order.
@@ -425,98 +400,12 @@ pub fn detail(tool: &model::acp::types::Object, status: Status, children: &[&mod
     (!parts.is_empty()).then(|| (parts.join(" · "), failed))
 }
 
-/// What a row opening the panel runs first: the status pill closes its popover
-/// (`SubagentRow`'s `onOpen`); a row inside a panel stacks that panel.
-pub(crate) type BeforeOpen<S> = std::rc::Rc<dyn Fn(&mut S)>;
-
-/// How a row opens its panel (`SubagentRow`'s `siblings` and `onOpen`): the list it sits in,
-/// which the panel's Previous and Next walk, what runs first, and whether it is the pill's row
-/// (`surface="popover"`, the stronger hover wash).
-pub(crate) struct Opens<S> {
-    pub siblings: std::rc::Rc<[String]>,
-    pub before: Option<BeforeOpen<S>>,
-    pub popover: bool,
+/// True while the subagent is still going and will report to this chat when it ends: a
+/// foreground run, or an orchestrated one (its settle card lands in the chat). A background launch
+/// reports to the agent, not to this chat (`reportsBackToChat`).
+pub fn reports_back(tool: &model::acp::types::Object, status: Status) -> bool {
+    status == Status::Running && record(tool).is_some() && (!background(tool) || record_str(tool, &["source"]) == Some("orchestrated"))
 }
-
-/// `SubagentRow` at status `st`, opening as `opens` says.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn row_view<S: 'static>(
-    t: &'static Tokens,
-    state: &S,
-    session: &str,
-    tool: &model::acp::types::Object,
-    st: Status,
-    lenses: Lenses<S>,
-    now: f64,
-    opens: Opens<S>,
-) -> El {
-    let c = &t.colors;
-    let wait = waiting(tool, st);
-    let name = title(tool);
-    let (session_id, id) = (session.to_owned(), tool_id(tool));
-    let tools = (lenses.acp)(state).tool_calls.get(session).map(Vec::as_slice).unwrap_or_default();
-    let children = child_calls(tools, &id);
-    let reader = (lenses.reader)(state);
-    // `@container` on the row: under 36rem its chips hide and its status keeps only the icon.
-    let width_key = format!("{}{id}", if opens.popover { "popover-" } else { "card-" });
-    let narrow = reader.is_subagent_row_narrow(session, &width_key);
-    // The row whose panel is open wears the keycap (`selected`), in the transcript only.
-    let selected = !opens.popover && reader.subagent_panel(session) == Some(id.as_str());
-    let mut head = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(8.0)
-        .items_center()
-        .child(text(name.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0));
-    if !narrow {
-        for label in chips(tool) {
-            head = head.child(chip(t, label));
-        }
-    }
-    let mut middle = col().grow(1.0).min_w(0.0).child(head);
-    if let Some((line, destructive)) = detail(tool, st, &children, false) {
-        let ink = if destructive { c.destructive } else { c.muted_foreground };
-        middle = middle.child(text(line).font(sans(12.0, 400.0, 16.0)).color(ink).single_line().truncate().min_w(0.0));
-    }
-    let mut out = row()
-        .key(format!("subagent-row-{id}"))
-        .role("button")
-        .label(name)
-        .w_full()
-        .min_h(44.0)
-        .gap(12.0)
-        .px(10.0)
-        .py(8.0)
-        .items_center()
-        .radius(8.0)
-        .focusable(true)
-        .child(avatar(t, state, session, tool, lenses, st, false))
-        .child(middle)
-        .child(status_label_word(t, st, wait, !narrow));
-    out = if selected {
-        crate::paint::shadows(out.fill(c.keycap_fill), &t.shadows.keycap_shadow)
-    } else {
-        out.hover(c.foreground.alpha(if opens.popover { 0.06 } else { 0.03 }))
-    };
-    if let Some(time) = elapsed_text(t, duration_ms(tool, st, now)) {
-        out = out.child(time.key(format!("subagent-elapsed-{id}")));
-    }
-    let measured = session_id.clone();
-    out.child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground))
-        .on_layout_tx(move |s: &mut S, [_, _, w, _]: [f32; 4], tx: &mut rune::Tx| {
-            // Only crossing 36rem changes the row; a scroll or a resize within a side runs no view.
-            if !(lenses.reader_mut)(s).set_subagent_row_width(&measured, &width_key, w) {
-                tx.live_only();
-            }
-        })
-        .on_press(move |s: &mut S| {
-            if let Some(before) = &opens.before {
-                before(s);
-            }
-            (lenses.reader_mut)(s).open_subagent(&session_id, &id, &opens.siblings)
-        })
-}
-
 
 /// The non-zero counts, in `COUNT_ORDER` (working, done, failed, stopped).
 pub(crate) fn count_parts(statuses: &[Status]) -> Vec<(Status, usize)> {
@@ -535,6 +424,17 @@ pub fn count_summary(statuses: &[Status]) -> String {
 }
 
 impl super::Reader {
+    /// Which way the last Previous or Next stepped in `session`.
+    pub fn subagent_step(&self, session: &str) -> tray_motion::Dir {
+        self.subagent_steps.get(session).map_or(tray_motion::Dir::Next, |(dir, _)| *dir)
+    }
+
+    /// Whether the avatar flies between its tray row and the detail's header icon: only until the
+    /// detail steps to a sibling (the swap there is the body's, not the avatar's).
+    pub fn subagent_avatar_flies(&self, session: &str) -> bool {
+        !self.subagent_steps.contains_key(session)
+    }
+
     /// Whether the subagent row `row` in `session` last laid out under 36rem (576 pt). A row
     /// not yet measured counts as wide.
     pub fn is_subagent_row_narrow(&self, session: &str, row: &str) -> bool {

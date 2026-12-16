@@ -74,6 +74,27 @@ fn the_detail_leaves_8px_left_in_150ms_and_lands_from_12px_right_in_250ms_after_
 }
 
 #[test]
+fn back_mirrors_open_the_detail_leaves_12px_right_and_the_chat_returns_from_8px_left() {
+    let out = detail_return(false);
+    assert_eq!((out.opacity, out.x, out.y), (0.0, 12.0, 0.0));
+    assert_eq!(tween_of(out.anim), (0.15, [0.23, 1.0, 0.32, 1.0]));
+    let back = chat_return(false);
+    assert_eq!((back.opacity, back.x, back.y), (0.0, -8.0, 0.0));
+    assert_eq!(tween_of(back.anim), (0.25, [0.23, 1.0, 0.32, 1.0]));
+    assert_eq!(back.anim.delay, 0.06);
+    let (chat, detail) = (chat_column(false), detail_column(false));
+    assert_eq!((chat.exit, chat.enter), (detail_exit(false), chat_return(false)));
+    assert_eq!((detail.enter, detail.exit), (detail_enter(false), detail_return(false)));
+}
+
+#[test]
+fn the_avatar_flies_on_chat_spring_soft_and_not_at_all_under_reduced_motion() {
+    assert_eq!(avatar_morph(false), Anim::from(super::super::plan::spring_soft()));
+    assert!(is_instant(avatar_morph(true)));
+    assert_eq!(avatar_id("c1", "t1"), "subagent-avatar-c1-t1");
+}
+
+#[test]
 fn a_sibling_switch_moves_8px_in_the_direction_of_travel_over_250ms() {
     let next = sibling_switch(Dir::Next, false);
     assert_eq!((next.enter.y, next.exit.y), (8.0, -8.0), "next: in from below, old one out the top");
@@ -110,9 +131,10 @@ fn reduced_motion_is_instant_with_no_travel_everywhere() {
     assert_eq!(count_roll(true), Preset::STILL);
     assert_eq!(sibling_switch(Dir::Next, true), Preset::STILL);
     assert_eq!(sibling_switch(Dir::Prev, true), Preset::STILL);
+    assert_eq!((chat_column(true), detail_column(true)), (Preset::STILL, Preset::STILL));
     assert!(is_instant(settled_dim(true, true).anim), "the dim lands at once");
     assert_eq!(settled_dim(true, true).opacity, 0.6, "but it still dims");
-    for leg in [detail_exit(true), detail_enter(true)] {
+    for leg in [detail_exit(true), detail_enter(true), detail_return(true), chat_return(true)] {
         assert!(is_instant(leg.anim) && !leg.travels(), "no travel: {leg:?}");
     }
     let ring = reveal_ring(true);

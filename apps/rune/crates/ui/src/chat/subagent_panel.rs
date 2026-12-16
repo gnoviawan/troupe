@@ -117,7 +117,48 @@ fn small(t: &Tokens, words: impl Into<String>) -> El {
     text(words.into()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap()
 }
 
-fn section(t: &Tokens, title: &str, body: Vec<El>) -> El {
+/// S13's `Steps Unavailable Note`: a missing-data line as a bordered card with an info glyph.
+fn note(t: &Tokens, words: impl Into<String>) -> El {
+    let c = &t.colors;
+    row()
+        .w_full()
+        .min_w(0.0)
+        .gap(10.0)
+        .px(14.0)
+        .py(12.0)
+        .items_center()
+        .radius(12.0)
+        .box_shadow(super::agents_tray_parts::ring(0.5, c.border))
+        .child(icon(&i::INFO, 16.0).color(c.muted_foreground).a11y_hidden())
+        .child(text(words.into()).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0))
+}
+
+/// The task a subagent never shared: the same note as a missing step list.
+pub(super) fn missing_task(t: &Tokens, agent_name: &str) -> El {
+    note(t, format!("{agent_name} did not share the task it gave this subagent."))
+}
+
+/// S12's `Result Card`: the result's prose on `card` in a hairline ring.
+fn result_card(t: &Tokens, body: El) -> El {
+    let c = &t.colors;
+    crate::paint::pad(col(), [14.0, 16.0, 14.0, 16.0]).w_full().min_w(0.0).gap(8.0).radius(12.0).fill(c.card).box_shadow(super::agents_tray_parts::ring(0.5, c.border)).child(body)
+}
+
+/// S14's `Error Card`: the failure on `destructive-soft` (`destructive` at 12 %) with a cross.
+fn error_card(t: &Tokens, words: &str) -> El {
+    let c = &t.colors;
+    crate::paint::pad(row(), [14.0, 16.0, 14.0, 16.0])
+        .w_full()
+        .min_w(0.0)
+        .gap(10.0)
+        .items_start()
+        .radius(12.0)
+        .fill(c.destructive.alpha(0.12))
+        .child(icon(&i::X, 16.0).color(c.destructive).mt(4.0).a11y_hidden())
+        .child(text(words.to_owned()).font(sans(15.0, 400.0, 24.0)).color(c.foreground).wrap().grow(1.0).min_w(0.0))
+}
+
+pub(super) fn section(t: &Tokens, title: &str, body: Vec<El>) -> El {
     col().w_full().min_w(0.0).gap(8.0).child(text(title).font(sans(12.0, 500.0, 16.0)).color(t.colors.muted_foreground)).children(body)
 }
 
@@ -128,16 +169,20 @@ pub(super) fn streams(running: bool, n: usize, last_agent: Option<usize>, count:
     running && last_agent == Some(n) && n + 1 == count
 }
 
-/// The bubble's side padding: its text wraps this much narrower than the prompt column.
-const PROMPT_PAD_X: f32 = 32.0;
+/// The bubble's side padding: its text wraps this much narrower than the prompt column (S11's
+/// `Task Prompt`: `px-3.5`, `max-w-[560px]`).
+const PROMPT_PAD_X: f32 = 28.0;
+pub(super) const PROMPT_MAX_W: f32 = 560.0;
+/// `Task Prompt Text`: 15 on a 1.6 line.
+const PROMPT_TEXT: rune::TextStyle = sans(15.0, 400.0, 24.0);
 
 /// Whether `prompt` takes more than three lines (`line-clamp-3` overflows). Once the panel has
 /// laid out, its wrapped lines are counted at the bubble's width; before, a long or
 /// many-line source stands in.
 fn prompt_overflows(prompt: &str, width: Option<f32>) -> bool {
-    match width.map(|w| w - PROMPT_PAD_X).filter(|w| *w > 0.0) {
+    match width.map(|w| w.min(PROMPT_MAX_W) - PROMPT_PAD_X).filter(|w| *w > 0.0) {
         Some(w) => {
-            let style = crate::base::bubble::BUBBLE_TEXT;
+            let style = PROMPT_TEXT;
             let (_, line) = rune::text::measure("X", &[], style, None);
             let (_, tall) = rune::text::measure(prompt, &[], style, Some(w));
             line > 0.0 && tall > line * PROMPT_LINES as f32 + 0.5
@@ -146,34 +191,43 @@ fn prompt_overflows(prompt: &str, width: Option<f32>) -> bool {
     }
 }
 
-/// `PromptTurn`: a prompt sent to the subagent, clamped to three lines until expanded, with
-/// who sent it over a follow-up.
+/// `PromptTurn` (S11's `Task Prompt`): a prompt sent to the subagent in a `muted` bubble on the
+/// right, clamped to three lines until expanded, with who sent it over a follow-up. Show full
+/// prompt sits inside the bubble.
 #[allow(clippy::too_many_arguments)]
-fn prompt_turn<S: 'static>(t: &'static Tokens, session: &str, key: String, prompt: &str, sender: Option<&str>, open: bool, width: Option<f32>, lenses: Lenses<S>) -> El {
+pub(super) fn prompt_turn<S: 'static>(t: &'static Tokens, session: &str, key: String, prompt: &str, sender: Option<&str>, open: bool, width: Option<f32>, lenses: Lenses<S>) -> El {
     let c = &t.colors;
     let long = prompt_overflows(prompt, width);
-    let mut body = text(prompt.to_owned()).font(crate::base::bubble::BUBBLE_TEXT).color(c.foreground).wrap();
+    let mut body = text(prompt.to_owned()).font(PROMPT_TEXT).color(c.foreground).wrap();
     if long && !open {
         body = body.max_lines(PROMPT_LINES);
     }
-    let bubble = crate::paint::pad(col(), [10.0, 16.0, 10.0, 16.0]).radius(16.0).fill(c.secondary).min_w(0.0).child(body);
-    let mut turn = col().key(key.clone()).self_end().items_end().min_w(0.0).gap(4.0).py(8.0);
-    if let Some(sender) = sender {
-        turn = turn.child(text(sender.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground).px(4.0));
+    // A browser sizes a box of wrapped text to its whole line: the bubble is as wide as it may
+    // be once the prompt wraps, and as wide as its words before.
+    let wraps = rune::text::measure(prompt, &[], PROMPT_TEXT, None).0 > PROMPT_MAX_W - PROMPT_PAD_X;
+    let mut bubble = crate::paint::pad(col(), [10.0, 14.0, 10.0, 14.0]).max_w(PROMPT_MAX_W).radius(16.0).fill(c.muted).min_w(0.0).gap(6.0).child(body);
+    if wraps {
+        bubble = bubble.w_full();
     }
-    turn = turn.child(bubble);
     if long {
         let (session, toggled) = (session.to_owned(), key.clone());
-        turn = turn.child(
-            Button::new(if open { "Show less" } else { "Show full prompt" })
-                .variant(ButtonVariant::Link)
-                .size(ButtonSize::Xs)
-                .build(t)
+        let label = if open { "Show less" } else { "Show full prompt" };
+        bubble = bubble.child(
+            row()
                 .key(format!("{key}-more"))
+                .role("button")
+                .label(label)
+                .self_start()
+                .focusable(true)
+                .child(text(label).font(sans(13.0, 500.0, 19.5)).color(c.muted_foreground).group_color(c.foreground).single_line())
                 .on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_subagent_prompt(&session, &toggled)),
         );
     }
-    turn
+    let mut turn = col().key(key).w_full().items_end().min_w(0.0).gap(4.0);
+    if let Some(sender) = sender {
+        turn = turn.child(text(sender.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground).px(4.0));
+    }
+    turn.child(bubble)
 }
 
 /// `WorkspaceSection`: the worktree's path and branch, or the chat's own folder.
@@ -230,27 +284,37 @@ fn diff_summary(t: &Tokens, stat: &str, branch: Option<&str>) -> El {
     out
 }
 
+/// What a step is: the subagent's words, or a tool call (or nested subagent) between them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StepKind {
+    Message,
+    Call,
+}
+
 /// `Steps`: the subagent's messages with its tool calls between them, in arrival order; a
 /// muted line says why when the agent reports nothing.
-fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn, agent_live: bool, agent_name: &str) -> Vec<El> {
+pub(super) fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn, agent_live: bool, agent_name: &str) -> Vec<El> {
     let id = tool_id(tool);
-    let lenses = ctx.lenses;
     let running = status(tool, parent_turn, agent_live) == Status::Running;
     let tools = ctx.tools(s);
-    // `buildTimeline` drops plan calls: the plan lives in the plan panel, not as a step.
-    let children: Vec<&Object> = child_calls(tools, &id).into_iter().filter(|c| !model::acp::is_plan_tool(c)).collect();
+    // `buildTimeline` drops plan calls: the plan lives in the plan panel, not as a step. A nested
+    // subagent is a row of the agents tray, not a step.
+    let children: Vec<&Object> = child_calls(tools, &id).into_iter().filter(|c| !model::acp::is_plan_tool(c) && record(c).is_none()).collect();
     let said = messages(tool);
     if said.is_empty() && children.is_empty() {
+        // S13: the agent that runs the subagent is the one that reports (its own name for an
+        // orchestrated run), else the chat's agent runs it natively.
+        let reporter = record_str(tool, &["agent", "name"]).filter(|n| !n.is_empty()).unwrap_or(agent_name);
         let missing = match record(tool).and_then(|r| r.pointer("/caps/transcript")).and_then(Value::as_str).unwrap_or("none") {
-            "final" => Some(format!("{agent_name} reports only this subagent's result, not its steps.")),
-            "none" => Some(format!("{agent_name} doesn't report what this subagent does.")),
+            "final" => Some(format!("{reporter} reports only this subagent's result, not its steps.")),
+            "none" => Some(format!("{reporter} doesn't report what this subagent does.")),
             _ => running.then(|| "Nothing to show yet.".to_owned()),
         };
-        return missing.map(|m| small(ctx.t, m)).into_iter().collect();
+        return missing.map(|m| note(ctx.t, m)).into_iter().collect();
     }
     let last_agent = said.iter().rposition(|m| m.sender.is_none());
     let reader = (ctx.lenses.reader)(s);
-    let mut items: Vec<(f64, El)> = said
+    let mut items: Vec<(f64, StepKind, El)> = said
         .iter()
         .enumerate()
         .map(|(n, m)| {
@@ -261,31 +325,37 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &Object, parent_turn: ParentTurn
                 Some(_) => prompt_turn(ctx.t, &ctx.session, key.clone(), m.text, m.sender.or(Some(agent_name)), reader.is_subagent_prompt_open(&ctx.session, &key), reader.subagent_prompt_width(), ctx.lenses),
                 None => markdown::prose(ctx.t, &key, m.text, streams(running, n, last_agent, said.len()), &ctx.hooks.for_message(&key)),
             };
-            (m.seq, body)
+            (m.seq, StepKind::Message, body)
         })
         .collect();
-    // Nested subagents step among themselves.
-    let nested: std::rc::Rc<[String]> = children.iter().filter(|c| record(c).is_some()).map(|c| tool_id(c)).collect();
     for child in children {
         let seq = child.get("seq").and_then(Value::as_f64).unwrap_or(f64::MAX);
-        let step = if record(child).is_some() {
-            // A nested subagent: its row opens its own panel over this one (`nested`).
-            let (session, parent) = (ctx.session.clone(), id.clone());
-            let nest: super::subagents::BeforeOpen<S> = std::rc::Rc::new(move |s: &mut S| (lenses.reader_mut)(s).nest_subagent(&session, &parent));
-            let opens = super::subagents::Opens { siblings: nested.clone(), before: Some(nest), popover: false };
-            super::subagents::row_view(ctx.t, s, &ctx.session, child, status(child, parent_turn, agent_live), ctx.lenses, now_ms(), opens)
-        } else {
-            super::rows::tool_card(ctx, s, child)
-        };
-        items.push((seq, step));
+        items.push((seq, StepKind::Call, super::rows::tool_card(ctx, s, child)));
     }
     items.sort_by(|a, b| a.0.total_cmp(&b.0));
-    vec![col().key(format!("subagent-steps-{id}")).w_full().min_w(0.0).gap(8.0).children(items.into_iter().map(|(_, e)| e))]
+    // Consecutive calls read as one group (`Step Tool Rows`, 2 points apart); a message sits 16
+    // points from the group around it.
+    let mut out: Vec<El> = Vec::new();
+    let mut calls: Vec<El> = Vec::new();
+    for (_, kind, step) in items {
+        if kind == StepKind::Call {
+            calls.push(step);
+            continue;
+        }
+        if !calls.is_empty() {
+            out.push(col().w_full().min_w(0.0).gap(2.0).children(std::mem::take(&mut calls)));
+        }
+        out.push(step);
+    }
+    if !calls.is_empty() {
+        out.push(col().w_full().min_w(0.0).gap(2.0).children(calls));
+    }
+    vec![col().key(format!("subagent-steps-{id}")).w_full().min_w(0.0).gap(16.0).children(out)]
 }
 
 /// `Outcome`: while running, a note until the result comes (and a background run's output
 /// file); settled, the error, the result when the steps don't end with it, and the diff.
-fn outcome<S: 'static>(ctx: &Ctx<S>, tool: &Object, st: Status, agent_name: &str) -> Option<El> {
+pub(super) fn outcome<S: 'static>(ctx: &Ctx<S>, tool: &Object, st: Status, agent_name: &str) -> Option<El> {
     let t = ctx.t;
     let id = tool_id(tool);
     let output = background(tool)
@@ -296,7 +366,7 @@ fn outcome<S: 'static>(ctx: &Ctx<S>, tool: &Object, st: Status, agent_name: &str
         let live = record(tool).and_then(|r| r.pointer("/caps/transcript")).and_then(Value::as_str) == Some("live");
         let mut out: Vec<El> = Vec::new();
         if !live && last_message(tool).is_none() {
-            out.push(small(t, "The result shows here when it finishes."));
+            out.push(note(t, "The result shows here when it finishes."));
         }
         out.extend(output);
         return (!out.is_empty()).then(|| col().w_full().gap(8.0).children(out));
@@ -315,27 +385,64 @@ fn outcome<S: 'static>(ctx: &Ctx<S>, tool: &Object, st: Status, agent_name: &str
         } else {
             "The subagent returned no result.".to_owned()
         };
-        let out: Vec<El> = std::iter::once(small(t, note)).chain(output).chain(diff).collect();
+        let out: Vec<El> = std::iter::once(self::note(t, note)).chain(output).chain(diff).collect();
         return Some(col().w_full().gap(8.0).children(out));
     }
     let shown = result.as_deref().filter(|r| !ends_the_steps(tool, r));
-    let error = error.filter(|e| result.as_deref().map(str::trim) != Some(*e));
+    // A failure shows as the error card, and the result below it only when it says more.
+    let error = error.or_else(|| (st == Status::Failed).then(|| shown.map(str::trim)).flatten());
+    let shown = shown.filter(|r| error != Some(r.trim()));
     if shown.is_none() && error.is_none() && output.is_none() && diff.is_none() {
         return None;
     }
     let mut body: Vec<El> = Vec::new();
-    body.extend(error.map(|e| text(e.to_owned()).font(sans(14.0, 400.0, 20.0)).color(t.colors.destructive).wrap()));
-    body.extend(shown.map(|r| markdown::prose(t, &format!("subagent-result-{id}"), r, false, &ctx.hooks)));
+    body.extend(error.map(|e| error_card(t, e)));
+    body.extend(shown.map(|r| result_card(t, markdown::prose(t, &format!("subagent-result-{id}"), r, false, &ctx.hooks))));
     body.extend(output);
     body.extend(diff);
-    Some(section(t, "Result", body).key(format!("subagent-result-section-{id}")))
+    Some(section(t, "Result", body).pt(8.0).key(format!("subagent-result-section-{id}")))
 }
 
 /// Whether focus sits in the panel's chrome (its top bar, header and foot) or nowhere, where
 /// Up and Down step between siblings; anywhere else is its body.
-fn in_chrome(focused: Option<&str>) -> bool {
+pub(super) fn in_chrome(focused: Option<&str>) -> bool {
     const CHROME: [&str; 7] = ["subagent-surface-", "subagent-back-", "subagent-close-", "subagent-prev-", "subagent-next-", "subagent-stop-", "subagent-back-to-chat-"];
     focused.is_none_or(|key| CHROME.iter().any(|prefix| key.starts_with(prefix)))
+}
+
+/// Escape closes the detail; Up and Down step to the previous and next sibling from its own
+/// chrome only: in the body (the work, a prompt's Show full prompt, a tool card) the arrows stay
+/// the control's (`data-subagent-panel-body`).
+pub(super) fn nav_keys<S: 'static>(
+    session: String,
+    prev: Option<String>,
+    next: Option<String>,
+    total: usize,
+    focus_on_close: Option<String>,
+    lenses: Lenses<S>,
+) -> impl Fn(&mut S, &rune::KeyEvent, &mut rune::Tx) -> bool + 'static {
+    move |s: &mut S, key: &rune::KeyEvent, tx: &mut rune::Tx| {
+        if key.mods != rune::Mods::default() {
+            return false;
+        }
+        let to = match key.key {
+            rune::Key::Escape => {
+                (lenses.reader_mut)(s).close_subagent(&session);
+                if let Some(focus) = &focus_on_close {
+                    tx.focus_when_shown(focus.clone(), tx.focus_visible());
+                }
+                return true;
+            }
+            rune::Key::Up | rune::Key::Down if total < 2 || !in_chrome(tx.focused()) => return false,
+            rune::Key::Up => prev.as_ref(),
+            rune::Key::Down => next.as_ref(),
+            _ => return false,
+        };
+        if let Some(to) = to {
+            (lenses.reader_mut)(s).step_subagent(&session, to);
+        }
+        true
+    }
 }
 
 /// `SubagentPanel`.
@@ -433,7 +540,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
             let reader = (lenses.reader)(state);
             prompt_turn(t, p.session, task_key.clone(), prompt, None, reader.is_subagent_prompt_open(p.session, &task_key), reader.subagent_prompt_width(), lenses)
         }
-        None => small(t, format!("{} did not share the task it gave this subagent.", p.agent_name)),
+        None => missing_task(t, p.agent_name),
     };
     let work = col()
         .w_full()
@@ -461,7 +568,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         .items_center()
         .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
         .child(icon(&i::CLOCK, 14.0).color(c.muted_foreground))
-        .child(text("You can't message it.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).grow(1.0))
+        .child(text(super::subagent_detail::footer_words(p.tool, st)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0))
         .child(Button::new("Back to chat").variant(ButtonVariant::Ghost).size(ButtonSize::Xs).build(t).key(format!("subagent-back-to-chat-{}", p.session)).on_press(close()));
     let (session, prev, next, total) = (p.session.to_owned(), p.prev, p.next, p.total);
     let inner = col()
@@ -481,27 +588,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         .h_full()
         .min_h(0.0)
         .fill(c.card)
-        .on_key(move |s: &mut S, key: &rune::KeyEvent, tx: &mut rune::Tx| {
-            if key.mods != rune::Mods::default() {
-                return false;
-            }
-            let to = match key.key {
-                rune::Key::Escape => {
-                    (lenses.reader_mut)(s).close_subagent(&session);
-                    return true;
-                }
-                // From the panel's own chrome only: in its body (the work, a prompt's Show full
-                // prompt, a tool card) the arrows stay the control's (`data-subagent-panel-body`).
-                rune::Key::Up | rune::Key::Down if total < 2 || !in_chrome(tx.focused()) => return false,
-                rune::Key::Up => prev.as_ref(),
-                rune::Key::Down => next.as_ref(),
-                _ => return false,
-            };
-            if let Some(to) = to {
-                (lenses.reader_mut)(s).step_subagent(&session, to);
-            }
-            true
-        })
+        .on_key(nav_keys(session, prev, next, total, None, lenses))
         .child(top)
         .child(inner)
         .child(foot)

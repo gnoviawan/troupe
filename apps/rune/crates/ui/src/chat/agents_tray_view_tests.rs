@@ -31,6 +31,7 @@ struct S {
     sheet: bool,
     stopped: Vec<(String, String)>,
     revealed: Vec<String>,
+    opened: Vec<String>,
     ask: Option<StopAsk>,
     still: bool,
 }
@@ -104,7 +105,7 @@ fn actions() -> Actions<S> {
             s.open = false;
             s.revealed.push(id);
         }),
-        collapse: Rc::new(|s: &mut S, _: &mut Tx| s.open = false),
+        open: Rc::new(|s: &mut S, _: &mut Tx, id: &str| s.opened.push(id.to_owned())),
     }
 }
 
@@ -243,7 +244,7 @@ fn rows_are_8_radius_with_a_32_point_avatar_and_their_words_say_the_state() {
     assert!(find(&rt, "subagent-elapsed-d").is_some_and(|e| e.text.as_deref() == Some("1m 01s")), "a settled row shows its total");
     tap(&mut rt, "subagent-row-a");
     assert_eq!(rt.state.reader.subagent_panel("c1"), Some("a"), "a subagent row opens its panel");
-    assert!(!rt.state.open, "and collapses the tray");
+    assert!(rt.state.open && rt.state.opened == ["a"], "the tray stays open under the detail, so Back returns to the row");
 }
 
 #[test]

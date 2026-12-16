@@ -88,7 +88,7 @@ fn the_strip_opens_the_rows_and_a_row_opens_its_panel_or_shows_its_card() {
     settle(&mut rt);
     tap(&mut rt, "subagent-row-a");
     assert_eq!(rt.state.session.chat.reader.subagent_panel(CHAT), Some("a"), "a subagent row opens its panel");
-    assert!(!rt.state.session.chat.reader.is_tray_open(CHAT));
+    assert!(rt.state.session.chat.reader.is_tray_open(CHAT), "and leaves the tray open under it, so Back returns to the row");
 }
 
 #[test]
