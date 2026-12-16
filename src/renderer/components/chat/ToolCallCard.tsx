@@ -35,7 +35,7 @@ import { cn } from '@/lib/utils'
 import { useToolCallReveal } from '@/stores/tool-call-reveal-store'
 import { MediaBlocks } from './ChatMessage'
 import { CHAT_ROW_ICON, CHAT_ROW_MIN_H } from './chat-layout'
-import { CHEVRON_TRANSITION } from './chat-motion'
+import { CHEVRON_TRANSITION, revealRing } from './chat-motion'
 import { DiffPreview } from './DiffPreview'
 import { EditDiffBlock } from './EditDiffBlock'
 import { HighlightedCode } from './highlighted-code'
@@ -173,6 +173,28 @@ export function renderContentItem(
     )
   }
   return null
+}
+
+/**
+ * The ring that marks a tool card the agents tray just revealed (Wonder "S15
+ * Background Command Revealed"): a `primary` outline overlay that fades in over
+ * 150ms, holds for 1.2s and fades out over 400ms. It is an overlay whose opacity
+ * moves, never an animated shadow. Under reduced motion it shows without the
+ * fades for the same hold. Mount it with a new `key` for each reveal.
+ */
+function RevealRing(): React.JSX.Element {
+  const reduced = useReducedMotion() ?? false
+  const ring = revealRing(reduced)
+  return (
+    <motion.span
+      aria-hidden="true"
+      data-reveal-ring=""
+      initial={ring.initial}
+      animate={ring.animate}
+      transition={ring.transition}
+      className="pointer-events-none absolute inset-0 z-10 rounded-xl border border-primary"
+    />
+  )
 }
 
 /** Long enough for the turn and work run around a revealed card to expand. */
@@ -344,7 +366,7 @@ function ToolCallCardComponent({
   const background = useBackgroundCommand(toolCall.toolCallId)
   const inBackground = background?.state === 'running' ? background : null
 
-  // The status pill's Background row shows this card: open it and scroll to it
+  // The agents tray's Background row shows this card: open it, scroll to it and ring it
   // once the turn and work run around it have expanded.
   const rowRef = useRef<HTMLDivElement>(null)
   const { sessionId } = useSubagentSurface()
@@ -504,6 +526,7 @@ function ToolCallCardComponent({
         data-background={inBackground ? 'running' : undefined}
         className="group/tool relative w-full overflow-hidden"
       >
+        {revealNonce !== null && <RevealRing key={revealNonce} />}
         <div>
           <div className={cn('flex items-center gap-2 px-1 text-xs', CHAT_ROW_MIN_H)}>
             {hasDetail ? (
