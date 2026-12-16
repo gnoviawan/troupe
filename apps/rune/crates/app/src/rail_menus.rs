@@ -389,6 +389,37 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             }),
         );
     }
+    // Pin and move (shared sidebar layout): a project chat once the record is read.
+    if let Some(arrange) = project.as_deref().and_then(|p| s.chat_arrange(p, &chat.session_id)) {
+        let pid = project.clone().unwrap_or_default();
+        let (pin_p, pin_c) = (pid.clone(), chat.session_id.clone());
+        let (up_p, up_c) = (pid.clone(), chat.session_id.clone());
+        let (down_p, down_c) = (pid, chat.session_id.clone());
+        let reset_c = chat.session_id.clone();
+        let pinned = arrange.pinned;
+        menu = menu
+            .separator()
+            .item(MenuItem::new(if pinned { "Unpin" } else { "Pin" }).icon(glyph("Pin")).on_select(move |s: &mut State| {
+                s.close(CHAT_MENU);
+                s.pin_chat(&pin_p, &pin_c, !pinned);
+            }))
+            .item(MenuItem::new("Move up").icon(glyph("ArrowUp")).disabled(!arrange.can_move_up).on_select(move |s: &mut State| {
+                s.close(CHAT_MENU);
+                s.move_chat(&up_p, &up_c, -1);
+            }))
+            .item(MenuItem::new("Move down").icon(glyph("ArrowDown")).disabled(!arrange.can_move_down).on_select(
+                move |s: &mut State| {
+                    s.close(CHAT_MENU);
+                    s.move_chat(&down_p, &down_c, 1);
+                },
+            ));
+        if arrange.placed && !arrange.pinned {
+            menu = menu.item(MenuItem::new("Reset position").icon(glyph("RotateCcw")).on_select(move |s: &mut State| {
+                s.close(CHAT_MENU);
+                s.reset_chat_position(&reset_c);
+            }));
+        }
+    }
     menu = menu.separator();
     if let Some(project) = project {
         menu = menu.item(

@@ -308,6 +308,7 @@ mod mcp_card;
 mod mcp_card_tests;
 mod mcp_catalog;
 mod mcp_host;
+mod rail_arrange;
 mod sidebar_sync;
 mod mcp_icons;
 mod mcp_install;

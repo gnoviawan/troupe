@@ -401,7 +401,9 @@ impl<'a> RailIndex<'a> {
     /// [`State::rail_project_chats`].
     pub(crate) fn project_chats(&self, project: &Project) -> Vec<Cow<'a, Chat>> {
         let own = self.by_project.get(project.id.as_str()).map_or(&[][..], Vec::as_slice);
-        self.fold(self.s.worktree_scoped(project, own.iter().copied()))
+        let folded = self.fold(self.s.worktree_scoped(project, own.iter().copied()));
+        // Pinned first, then the rest by their manual place or activity (issue #2957).
+        crate::rail_arrange::order_chats(folded, self.s.session.sidebar.shown(), &project.id)
     }
 
     /// [`State::fold_switched`].

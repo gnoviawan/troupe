@@ -58,6 +58,66 @@ fn names(s: &State) -> Vec<&str> {
         .collect()
 }
 
+/// The seeded state with `n` chats in alpha (as `with_chats`), before its runtime.
+/// `chats_state` in a runtime: alpha has `n` chats.
+pub(crate) fn with_chats_runtime(n: usize) -> Runtime<State> {
+    runtime_with(chats_state(n), (1280.0, 800.0))
+}
+
+pub(crate) fn chats_state(n: usize) -> State {
+    let mut s = connected();
+    for call in 1..=5 {
+        s.apply(read_reply(call, serde_json::Value::Null));
+    }
+    s.apply(projects_frame());
+    let chats: Vec<_> = (0..n)
+        .map(|i| json!({ "sessionId": format!("chat-{i}"), "projectId": "p-a", "title": format!("Chat {i}"), "lastActivityAt": 1000.0 - i as f64 }))
+        .collect();
+    s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
+    s
+}
+
+/// `chats_state` in a runtime once the shared sidebar layout's first watch frame has landed: no record yet,
+/// so this device imports its order, and the host confirms the import.
+pub(crate) fn with_shared_layout(n: usize) -> Runtime<State> {
+    runtime_with(shared_layout_state(n), (1280.0, 800.0))
+}
+
+/// `chats_state` once the shared sidebar layout's first watch frame has landed with no record,
+/// this device imported its order and the host confirmed the import.
+pub(crate) fn shared_layout_state(n: usize) -> State {
+    let mut s = chats_state(n);
+    let key = crate::sidebar_sync::KEY;
+    s.apply(Output::WatchState { watch: WsWatchName::Store, scope: key.into(), state: json!({ "exists": false }) });
+    confirm_write(&mut s);
+    s
+}
+
+/// Confirm the newest layout write on `s`, as the host would.
+pub(crate) fn confirm_write(s: &mut State) {
+    let (call, value) = layout_write(s).expect("a layout write");
+    s.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 2, "value": value }))) });
+}
+
+/// The newest write of the shared sidebar layout: its call and stored value.
+pub(crate) fn layout_write(s: &State) -> Option<(u64, serde_json::Value)> {
+    use client::ws::Command;
+    use troupe_protocol::ws::WsRequestType;
+    s.session.sync.sent.iter().rev().find_map(|c| match c {
+        Command::Call { call, kind: WsRequestType::StoreWrite, payload, .. } if payload["key"] == crate::sidebar_sync::KEY => {
+            Some((*call, payload["value"].clone()))
+        }
+        _ => None,
+    })
+}
+
+/// Confirm the newest layout write, as the host would, then draw again.
+pub(crate) fn confirm_layout_write(rt: &mut Runtime<State>) {
+    let (call, value) = layout_write(&rt.state).expect("a layout write");
+    rt.state.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 2, "value": value }))) });
+    rt.frame(0.016);
+}
+
 #[test]
 fn the_agents_watch_starts_with_the_connection() {
     let s = connected();

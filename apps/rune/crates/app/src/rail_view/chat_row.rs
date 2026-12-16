@@ -114,6 +114,12 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
     let (hover_id, focus_id, open_id, menu_row, more_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.session_id.clone(), chat.clone(), chat.clone());
     // F2 renames the focused row (`isRenameKey`), for chats the menu offers Rename on.
     let rename_id = rail_menus::can_rename(chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
+    // The peek offers no pin or move, as React's (`arrange` absent).
+    let move_project = if peek { None } else { chat.project().map(str::to_owned) };
+    let move_id = chat.session_id.clone();
+    let pinned = !peek
+        && chat.project().is_some()
+        && s.session.sidebar.shown().and_then(|l| l.chats.get(&chat.session_id)).is_some_and(|e| e.pin_key.is_some());
     let menu_open = s.overlays.is_open(crate::rail::CHAT_MENU)
         && s.rail.chat.as_deref() == Some(&chat.session_id);
     // The "More actions" button is always there for keyboards and screen readers; it shows,
@@ -186,7 +192,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
         })
         .key(format!("rail-{}chat-{}", if peek { "peek-" } else { "" }, chat.session_id))
         .role("button")
-        .label(crate::rail_live_view::chat_label(chat, &facts))
+        .label(pinned_label(crate::rail_live_view::chat_label(chat, &facts), chat.label(), pinned))
         .w_full()
         .h(30.0)
         .pl(34.0)
@@ -213,6 +219,9 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
                 .min_w(0.0)
                 .grow(1.0),
         )
+        .children(pinned.then(|| {
+            icon(glyph("Pin"), 10.0).key("rail-chat-pinned").color(c.muted_foreground).a11y_hidden()
+        }))
         .child(trailing);
     // The peek links its rows to the collapsed rail's icons through the stored hover.
     let e = if peek {
@@ -237,6 +246,13 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
             }
         })
         .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
+            // Alt+Up / Alt+Down moves a project chat one row (`chatMoveKey`).
+            if let (Some(step), Some(project)) = (crate::rail_arrange::move_key(key), move_project.as_deref()) {
+                if s.chat_arrange(project, &move_id).is_some() {
+                    s.move_chat(project, &move_id, step);
+                    return true;
+                }
+            }
             let Some((id, shown)) = rename_id.as_ref() else { return false };
             if key.key != rune::Key::Function(2) || key.mods != rune::Mods::default() {
                 return false;
@@ -265,4 +281,12 @@ fn peek_row_hover_solid(t: &Tokens) -> rune::Color {
     let (base, ink) = (t.colors.popover.to_oklab(), t.colors.foreground.to_oklab());
     let k = t.numbers.row_hover_strength;
     rune::Color::from_oklab(std::array::from_fn(|i| base[i] + (ink[i] - base[i]) * k))
+}
+
+/// The row's accessible name with "pinned" after the title, as React's `aria-label` reads.
+fn pinned_label(label: String, title: &str, pinned: bool) -> String {
+    match label.strip_prefix(title) {
+        Some(rest) if pinned => format!("{title}, pinned{rest}"),
+        _ => label,
+    }
 }
