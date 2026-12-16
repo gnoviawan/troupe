@@ -38,6 +38,8 @@ pub struct Host {
     /// The page visibility the link was last told (`Command::Visibility`).
     hidden: bool,
     _visibility: Option<VisibilityListener>,
+    /// Requests waiting for the `/ws` sign-in (`host_session_wait`).
+    session_wait: crate::host_session_wait::SessionWait,
 }
 
 /// Wakes the page on `visibilitychange`, so the link hears a hide while the
@@ -117,6 +119,7 @@ impl Host {
         log::info!("[app] connecting to {}", config.base_url);
         let notify = wake.clone();
         let visibility = VisibilityListener::install(wake.clone());
+        let session_wait = crate::host_session_wait::SessionWait::for_config(&config);
         Host {
             driver: WebDriver::new(
                 client::raced_ws::RacingWsClient::new(ws::WsClient::new(config.clone()), race),
@@ -137,6 +140,7 @@ impl Host {
             link_live: false,
             hidden: false,
             _visibility: visibility,
+            session_wait,
         }
     }
 
@@ -214,6 +218,11 @@ impl Host {
         (self.wake)();
     }
 
+    /// When requests held for the `/ws` sign-in go regardless (`host_session_wait`).
+    pub fn session_wait_due(&mut self, now: f64) -> Option<f64> {
+        self.session_wait.due(now)
+    }
+
     pub fn drain(&mut self, now: f64) -> Vec<ws::Output> {
         let mut outputs = Vec::new();
         if !self.started {
@@ -231,6 +240,7 @@ impl Host {
         outputs.extend(self.driver.pump(None, now));
         self.arm(now);
         crate::host_session_backstop::track_link(&mut self.link_live, &outputs);
+        crate::host_session_wait::follow(self, &outputs, now);
         // Bridged workspace replies (`host_socket_http`) join the HTTP queues.
         let (outputs, replies) = self.socket.intercept(outputs);
         self.fetched.borrow_mut().extend(replies.fetched);
@@ -263,6 +273,9 @@ impl Host {
 impl crate::host_plaintext::GatedHost for Host {
     fn gate(&mut self) -> &mut crate::host_plaintext::PlaintextGate {
         &mut self.plaintext
+    }
+    fn session_wait(&mut self) -> &mut crate::host_session_wait::SessionWait {
+        &mut self.session_wait
     }
     fn send_request(&mut self, request: HttpRequest, tag: Fetch) {
         let (config, wake, done) =
