@@ -22,6 +22,7 @@ import type { Project } from '@/types/project'
 import { RAIL_HOVER_OPEN_DELAY } from '../rail-layout'
 import { RailProjectChats } from './RailProjectChats'
 import { RailDensityProvider } from './rail-density'
+import { RailFilterHitsProvider } from './rail-filter'
 
 const mocks = vi.hoisted(() => ({
   addAgentChatTab: vi.fn(),
@@ -387,6 +388,29 @@ describe('RailProjectChats', () => {
       'Docs, folder, 2 chats',
       'Chat a'
     ])
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('lists only the chats the Rail filter keeps, unfolded, with no Archived shelf', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2), entry('c', 1)] })
+    useSidebarLayoutStore.setState({
+      layout: applySidebarOp(
+        applySidebarOp(emptySidebarLayout(), {
+          op: 'foldProjects',
+          ids: ['p1'],
+          collapsed: true
+        }),
+        { op: 'setArchived', id: 'c', archived: true, at: 1 }
+      ),
+      dispatch: () => true
+    })
+    render(
+      <RailFilterHitsProvider value={new Map([['p1', { all: false, chatIds: ['b'] }]])}>
+        <RailProjectChats project={project} isOpenProject />
+      </RailFilterHitsProvider>
+    )
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual(['Chat b'])
+    expect(screen.queryByTestId('rail-archived-shelf')).toBeNull()
     useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   })
 

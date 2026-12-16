@@ -61,6 +61,7 @@ import {
   RailShowMore
 } from './rail-chats'
 import { RailDensityProvider, useRailCollapsed } from './rail-density'
+import { useRailFilterHit } from './rail-filter'
 import { useProjectChatsExpanded } from './rail-folds'
 import {
   RailHoverPanel,
@@ -388,9 +389,20 @@ export function RailProjectChats({
   rename: renameProp
 }: RailProjectChatsProps): React.JSX.Element | null {
   const collapsed = useRailCollapsed()
-  const { cards, archived, openChatId } = useProjectChats(project)
+  const { cards: allCards, archived: allArchived, openChatId } = useProjectChats(project)
+  // The Rail filter: a project kept for some of its chats lists only those,
+  // unfolded and in full, with no Archived shelf. Kept by its own (or its
+  // group's) name, it lists as it is. The peek is not filtered.
+  const filterHit = useRailFilterHit(project.id)
+  const narrowed = !peek && filterHit !== undefined && !filterHit.all
+  const cards = useMemo(
+    () =>
+      narrowed ? allCards.filter((card) => filterHit.chatIds.includes(card.entry.id)) : allCards,
+    [narrowed, allCards, filterHit]
+  )
+  const archived = narrowed ? [] : allArchived
   // Archived chats take Unarchive from the same arrange actions as the rest.
-  const arrangeCards = useMemo(() => [...cards, ...archived], [cards, archived])
+  const arrangeCards = useMemo(() => [...allCards, ...allArchived], [allCards, allArchived])
   const layout = useSidebarLayout()
   // A folder of this project being named keeps the list open, so its field shows.
   const namingFolder = useRailFolderRename(
@@ -399,11 +411,11 @@ export function RailProjectChats({
       ownEntry(layout?.folders ?? {}, state.editingId)?.projectId === project.id
   )
   // The peek always lists the chats: it is how the collapsed Rail shows them.
-  const hidden = !useProjectChatsExpanded(project.id) && !peek && !namingFolder
+  const hidden = !useProjectChatsExpanded(project.id) && !peek && !namingFolder && !narrowed
   // The collapsed Rail draws no folder rows: its chats stand in a flat column.
   const rows = useMemo(
-    () => railChatListRows(cards, layout, project.id, collapsed && !peek),
-    [cards, layout, project.id, collapsed, peek]
+    () => railChatListRows(cards, layout, project.id, collapsed && !peek, narrowed),
+    [cards, layout, project.id, collapsed, peek, narrowed]
   )
   const { onOpen } = useChatCardActions()
   const { onDelete, ...menuActions } = useChatRowMenuActions(project.id)
@@ -505,6 +517,7 @@ export function RailProjectChats({
       id={peek ? undefined : railChatsListId(project.id)}
       total={rows.length}
       pinnedIndex={openIndex === -1 ? undefined : openIndex}
+      showAll={narrowed}
       data-testid={peek ? 'rail-chat-peek-chats' : 'rail-project-chats'}
       // Marks the open project's list (every project lists its chats).
       data-open-project={(isOpenProject && !peek) || undefined}

@@ -8,6 +8,8 @@ import {
   keyBetween,
   layoutSidebarChats,
   layoutSidebarProjects,
+  matchRailFilter,
+  normalizeRailFilter,
   orderedChatIds,
   parseSidebarLayout,
   planChatMove,
@@ -303,6 +305,57 @@ export const sidebarLayoutScenarios: Scenario[] = [
     ]
   },
   {
+    name: 'rail_filter',
+    steps: [
+      q('filter', '  RAIL ', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ]
+      }),
+      q('filter', 'écrits', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ]
+      }),
+      q('filter', 'web', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ]
+      }),
+      q('filter', 'work', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ]
+      }),
+      q('filter', 'nothing', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ]
+      }),
+      q('filter', 'e', { name: 'X', groupName: null, chats: [] })
+    ]
+  },
+  {
     name: 'chat_drops_between_tied_rows',
     steps: [
       q('orderedChatIds', 'p', tied),
@@ -510,6 +563,11 @@ export const sidebarLayoutRecorder: StoreRecorder = {
         return layoutSidebarProjects(layout.current, args[0] as string[])
       case 'isExpanded':
         return isProjectExpanded(layout.current, args[0] as string, args[1] as string | null)
+      case 'filter':
+        return matchRailFilter(
+          normalizeRailFilter(args[0] as string),
+          args[1] as Parameters<typeof matchRailFilter>[1]
+        )
       case 'layoutChats':
         return layoutSidebarChats(layout.current, args[0] as string, args[1] as SidebarChat[])
       case 'projectArrangement':

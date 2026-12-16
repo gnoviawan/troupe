@@ -109,6 +109,10 @@ impl Store for SidebarLayout {
                 arg(event, 5).as_str(),
             )),
             "orderedChatIds" => json!(ordered_chat_ids(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)),
+            "filter" => to_value(&sidebar_layout::filter::matches(
+                &sidebar_layout::filter::normalize(&text(event, 0)?),
+                &parse::<sidebar_layout::filter::FilterProject>(arg(event, 1))?,
+            )),
             "layoutChats" => to_value(&layout_chats(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)),
             #[allow(clippy::cast_possible_truncation)]
             "dropBounds" => to_value(&chat_drop_bounds(

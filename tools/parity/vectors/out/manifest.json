@@ -452,6 +452,7 @@
         "project_arrangement",
         "chat_pins_and_moves",
         "chat_folders",
+        "rail_filter",
         "chat_drops_between_tied_rows",
         "parse_prune_and_import",
         "reserved_and_odd_ids"

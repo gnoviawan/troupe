@@ -8496,6 +8496,273 @@
  },
  {
   "store": "sidebar-layout",
+  "name": "rail_filter",
+  "initial": {
+   "version": 1,
+   "groups": {},
+   "projects": {},
+   "folders": {},
+   "chats": {},
+   "sections": {},
+   "focusMode": true
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "  RAIL ",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": false,
+     "chatIds": [
+      "a"
+     ]
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "écrits",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": false,
+     "chatIds": [
+      "b"
+     ]
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "web",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": true,
+     "chatIds": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "work",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": true,
+     "chatIds": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "nothing",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "e",
+      {
+       "name": "X",
+       "groupName": null,
+       "chats": []
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   }
+  ]
+ },
+ {
+  "store": "sidebar-layout",
   "name": "chat_drops_between_tied_rows",
   "initial": {
    "version": 1,

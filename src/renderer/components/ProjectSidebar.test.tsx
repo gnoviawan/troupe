@@ -7,6 +7,7 @@ import { useGitStatusStore } from '@/stores/git-status-store'
 import { useProjectStore } from '@/stores/project-store'
 import type { Project } from '@/types/project'
 import { ProjectSidebar } from './ProjectSidebar'
+import { useRailFilterStore } from './shell/rail/rail-filter'
 
 const {
   mockSelectDirectory,
@@ -1218,9 +1219,30 @@ describe('ProjectSidebar: Mono-style alignment and groups', () => {
       for (const id of ['rail-section-groups', 'rail-section-projects']) {
         const header = screen.getByTestId(id)
         expect(header).not.toHaveAttribute('tabindex')
-        const button = within(header).getByRole('button')
-        expect(button).not.toHaveAttribute('tabindex', '-1')
+        for (const button of within(header).getAllByRole('button')) {
+          expect(button).not.toHaveAttribute('tabindex', '-1')
+        }
       }
     })
+  })
+})
+
+describe('ProjectSidebar inline filter', () => {
+  afterEach(() => useRailFilterStore.setState({ open: false, query: '' }))
+
+  it('narrows the projects to the query and clears on Escape', () => {
+    renderWithRouter()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter projects and chats' }))
+    const field = screen.getByRole('searchbox', { name: 'Filter projects and chats' })
+    expect(field).toHaveFocus()
+    fireEvent.change(field, { target: { value: 'two' } })
+    expect(screen.queryByText('Project One')).toBeNull()
+    expect(screen.getByText('Project Two')).toBeInTheDocument()
+    fireEvent.change(field, { target: { value: 'nothing like it' } })
+    expect(screen.getByRole('status')).toHaveTextContent('No matches')
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(screen.getByText('Project One')).toBeInTheDocument()
+    expect(screen.getByText('Project Two')).toBeInTheDocument()
   })
 })

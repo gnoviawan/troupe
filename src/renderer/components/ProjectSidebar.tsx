@@ -2,6 +2,7 @@ import { OlderChatsGroup } from '@/components/shell/OlderChatsGroup'
 import { QuickChatsGroup } from '@/components/shell/QuickChatsGroup'
 import { cn } from '@/lib/utils'
 import { useRailCollapsed } from './shell/rail/rail-density'
+import { RailFilterButton } from './shell/rail/rail-filter'
 import { RAIL_BLOCK_FADE_CLASS } from './shell/rail/rail-motion'
 import { AddProjectMenu } from './sidebar/add-project-menu'
 import { ProjectList } from './sidebar/project-list'
@@ -33,6 +34,7 @@ export function ProjectSidebar(props: ProjectSidebarProps): React.JSX.Element {
       {!railSections && (
         <div className="px-2">
           <RailSectionHeader label="Projects">
+            <RailFilterButton className={RAIL_SECTION_BUTTON_CLASS} />
             <RailFoldMenu buttonClassName={RAIL_SECTION_BUTTON_CLASS} />
             <AddProjectMenu
               onNewProject={header.onNewProject}

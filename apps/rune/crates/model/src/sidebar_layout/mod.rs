@@ -8,6 +8,7 @@
 //! are any string: they break ties by UTF-16 code units (`cmp_ids`), the order
 //! TypeScript compares strings in, which differs from byte order past U+FFFF.
 
+pub mod filter;
 pub mod ops;
 pub mod order_key;
 mod parse;

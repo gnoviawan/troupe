@@ -88,6 +88,8 @@ interface RailChatGroupContextValue {
   pinnedIndex: number | undefined
   expanded: boolean
   setExpanded: (expanded: boolean) => void
+  /** Every row shows and there is no Show more (the Rail filter is on). */
+  forced: boolean
 }
 
 const RailChatGroupContext = createContext<RailChatGroupContextValue | null>(null)
@@ -111,6 +113,8 @@ export interface RailChatGroupProps extends React.ComponentPropsWithoutRef<'div'
    * state. Omit it on the peek.
    */
   expandedKey?: string
+  /** Every row shows, with no Show more: the Rail filter lists every match. */
+  showAll?: boolean
 }
 
 /**
@@ -120,7 +124,7 @@ export interface RailChatGroupProps extends React.ComponentPropsWithoutRef<'div'
  * `RailChatGroup > RailChatList > RailChatItem > RailChatRow`, then `RailShowMore`.
  */
 export const RailChatGroup = forwardRef<HTMLDivElement, RailChatGroupProps>(function RailChatGroup(
-  { total, pinnedIndex, expandedKey, className, children, ...props },
+  { total, pinnedIndex, expandedKey, showAll = false, className, children, ...props },
   ref
 ) {
   // A project's Show more is kept in the shared layout; the peek's lives on this mount.
@@ -137,8 +141,8 @@ export const RailChatGroup = forwardRef<HTMLDivElement, RailChatGroupProps>(func
     return () => publishRailChatListExpanded(expandedKey, false)
   }, [expandedKey])
   const value = useMemo(
-    () => ({ total, pinnedIndex, expanded, setExpanded }),
-    [total, pinnedIndex, expanded, setExpanded]
+    () => ({ total, pinnedIndex, expanded: expanded || showAll, setExpanded, forced: showAll }),
+    [total, pinnedIndex, expanded, setExpanded, showAll]
   )
   return (
     <RailChatGroupContext.Provider value={value}>
@@ -508,8 +512,9 @@ export const RailShowMore = forwardRef<
   HTMLButtonElement,
   Omit<React.ComponentPropsWithoutRef<'button'>, 'children'> & { nested?: boolean }
 >(function RailShowMore({ nested = false, className, onClick, ...props }, ref) {
-  const { total, pinnedIndex, expanded, setExpanded } = useRailChatGroup('RailShowMore')
+  const { total, pinnedIndex, expanded, setExpanded, forced } = useRailChatGroup('RailShowMore')
   const collapsed = useRailCollapsed()
+  if (forced) return null
   const pinnedPastLimit = pinnedIndex !== undefined && pinnedIndex >= RAIL_CHAT_LIMIT ? 1 : 0
   const hidden = total - RAIL_CHAT_LIMIT - pinnedPastLimit
   if (hidden <= 0 && !expanded) return null
