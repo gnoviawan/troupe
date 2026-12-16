@@ -692,3 +692,33 @@ fn a_settings_select_trigger_is_44_px_on_a_phone() {
         .expect("the Auto save select trigger is drawn");
     assert_eq!(trigger.rect[3], 44.0, "a phone keeps the 44 px touch trigger");
 }
+
+/// #2983: on the web client a wheel over the page background beside the settings column did
+/// not scroll the page. The background is inside the page's scroll area, so it scrolls too.
+#[test]
+fn a_wheel_over_the_background_beside_the_column_scrolls_the_settings_page() {
+    let mut rt = desktop();
+    open(&mut rt);
+    tap(&mut rt, "page-about");
+    for _ in 0..4 {
+        rt.frame(0.05);
+    }
+    let rect = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .map(|e| e.rect)
+            .unwrap_or_else(|| panic!("{key} is drawn"))
+    };
+    let [vx, vy, _, vh] = rect(&rt, crate::settings_search::PAGE_SCROLL);
+    let [cx, ..] = rect(&rt, "settings-page-about");
+    assert!(cx - vx > 40.0, "the column leaves a margin to wheel over ({vx} .. {cx})");
+    let scrolled = |rt: &Runtime<State>| rt.scroll_offset_f64(crate::settings_search::PAGE_SCROLL).map_or(0.0, |o| o.1);
+    assert_eq!(scrolled(&rt), 0.0);
+
+    rt.wheel(vx + (cx - vx) / 2.0, vy + vh / 2.0, -200.0);
+    for _ in 0..4 {
+        rt.frame(0.05);
+    }
+    assert!(scrolled(&rt) > 0.0, "the page scrolled under a wheel over its background");
+}
