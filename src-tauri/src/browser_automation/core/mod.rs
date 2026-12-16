@@ -305,6 +305,15 @@ impl DesktopBrowserHost {
         });
     }
 
+    /// Give up on agent tab `label` after its open timed out. The build
+    /// may already be past `begin_create`, where dropping the pending
+    /// request no longer stops it: closing the record makes a late
+    /// `finish_create` refuse it, so it neither goes live nor is announced.
+    async fn abandon_agent_tab(&self, label: &str) {
+        self.registry.lock().forget_pending(label);
+        self.destroy_tab_inner(label).await;
+    }
+
     async fn destroy_tab_inner(&self, label: &str) {
         let closing = self.registry.lock().begin_close(label);
         if closing {

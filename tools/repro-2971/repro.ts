@@ -263,6 +263,10 @@ async function main(): Promise<void> {
 
   // 6. Attach to the agent tab the moment it is announced, as Rune does.
   let attachDone: Promise<void> | null = null
+  let announced: () => void = () => {}
+  const opened = new Promise<void>((ok) => {
+    announced = ok
+  })
   onEvent.push((e) => {
     if (!/browser_agent_tab$/.test(e.type) || e.payload?.action !== 'open' || attachDone) return
     step(`acp:browser_agent_tab open ${e.payload.tabId}`)
@@ -275,6 +279,7 @@ async function main(): Promise<void> {
         ? { ok: true, text: `ok${f.payload?.tab ? ' (tab view returned)' : ''}` }
         : { ok: false, text: `${f.err?.code}: ${f.err?.message}` }
     })
+    announced()
   })
 
   // 7. The turn.
@@ -285,6 +290,9 @@ async function main(): Promise<void> {
   )
   if (!turn.ok) throw new Error(`step 7 (send_prompt): ${turn.err?.code}: ${turn.err?.message}`)
   step(`send_prompt reply: ${JSON.stringify(turn.payload)}`)
+  // The host forwards session events on another task than replies, so the
+  // open event can land after the turn's reply.
+  await Promise.race([opened, Bun.sleep(10_000)])
   if (attachDone) await attachDone
   else
     verdict.attach.text = 'not attempted: no acp:browser_agent_tab "open" event reached the client'

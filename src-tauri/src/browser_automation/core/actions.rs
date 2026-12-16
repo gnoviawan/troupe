@@ -493,7 +493,7 @@ impl DesktopBrowserHost {
             }
             Ok(Ok(Err(why))) => Err(BrowserError::internal(why).with_reason("tab_not_created")),
             _ => {
-                self.registry.lock().forget_pending(&label);
+                self.abandon_agent_tab(&label).await;
                 Err(BrowserError::capability(
                     "renderer did not open the agent tab (no desktop UI attached?)",
                 ))

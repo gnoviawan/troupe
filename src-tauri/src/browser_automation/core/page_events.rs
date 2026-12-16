@@ -363,7 +363,7 @@ impl DesktopBrowserHost {
             );
             if !mounted {
                 if let Some(host) = me.upgrade() {
-                    host.registry.lock().forget_pending(&label);
+                    host.abandon_agent_tab(&label).await;
                 }
                 log::warn!(
                     "[browser-agent] popup tab {} was not mounted",

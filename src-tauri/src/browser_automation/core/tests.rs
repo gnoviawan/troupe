@@ -49,6 +49,8 @@ pub(super) struct FakePane {
     persistent_profile: Support,
     /// Plays the server's windowless surface: no renderer builds agent tabs.
     windowless: bool,
+    /// How long building a webview takes.
+    pub(super) create_delay: Mutex<std::time::Duration>,
 }
 
 /// The app's own dev server: the fake perimeter denies every hop to it.
@@ -114,6 +116,10 @@ impl TabSurface for FakePane {
         store: DataStore,
     ) -> SurfaceFuture<'a, Result<(), String>> {
         Box::pin(async move {
+            let delay = *self.create_delay.lock();
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
             self.stores.lock().insert(label.to_string(), store);
             if self.fail_create {
                 return Err("the browser engine did not create the tab: not created".to_string());
@@ -651,6 +657,7 @@ fn harness_surface(
         stores: Mutex::new(HashMap::new()),
         persistent_profile,
         windowless,
+        create_delay: Mutex::new(std::time::Duration::ZERO),
     });
     let sink = Arc::new(AutoMountSink {
         host: OnceLock::new(),
@@ -1045,6 +1052,27 @@ async fn a_windowless_host_builds_its_agent_tab_and_announces_it_live() {
     let tab = tab_of(&reply);
     assert!(h.pane.tabs.lock().contains_key(&tab), "the host built the tab");
     assert_eq!(*h.sink.live_at_open.lock(), [true], "announced once, after it went live");
+}
+
+/// A host-built tab that goes live after its open gave up is closed, not
+/// left live as the session's default and announced to a failed caller.
+#[tokio::test(start_paused = true)]
+async fn a_windowless_agent_tab_built_after_its_open_timed_out_is_closed_unannounced() {
+    let h = harness_windowless(FakeEngine::new(webview2_like()));
+    let slow = crate::browser_automation::budgets::TAB_OPEN + std::time::Duration::from_secs(5);
+    *h.pane.create_delay.lock() = slow;
+    let budget = crate::browser_automation::budgets::ACTION_NAVIGATE;
+    let reply = h
+        .call_within("navigate", json!({ "url": "https://example.com/one" }), budget)
+        .await;
+    assert_eq!(reply["ok"], false, "{reply}");
+    tokio::time::sleep(slow).await;
+    assert!(h.sink.live_at_open.lock().is_empty(), "never announced");
+    assert!(h.pane.tabs.lock().is_empty(), "the late webview was closed");
+    assert_eq!(h.pane.closes.lock().len(), 1);
+    let registry = h.host.registry.lock();
+    assert!(registry.session_tabs("s1").is_empty());
+    assert_eq!(registry.default_tab("s1"), None);
 }
 
 /// The desktop pane announces first: its renderer builds the tab on the event.
