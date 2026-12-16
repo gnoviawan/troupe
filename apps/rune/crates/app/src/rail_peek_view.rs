@@ -210,7 +210,9 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             let chats: Vec<&Chat> = folded.iter().map(|c| &**c).collect();
             // The fold the collapsed rail draws its icons by: shared, else this device's.
             let hidden = !s.project_chats_expanded(&project.id);
-            if chats.is_empty() || hidden {
+            // A peek a drag started in stays mounted (unseen) until the drag ends, even if the
+            // shared layout folds the project meanwhile: an unmounted source cancels the drag.
+            if chats.is_empty() || (hidden && !hidden_drag_source) {
                 return;
             }
             let trail = worktree_branch(s, t, project).into_iter().collect();
