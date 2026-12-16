@@ -236,6 +236,7 @@ impl Listeners {
             external = None;
         }
         let external_enabled = external.is_some();
+        let public = self.tunnel.current_public_url().and(tunnel.tunnel_url);
         let mode = TunnelMode::load(&self.parts.state_dir);
         ListenersStatus {
             tunnel_config_error: mode.as_ref().err().map(|error| error.to_string()),
@@ -249,8 +250,10 @@ impl Listeners {
             }),
             // A listener with no public address (withdrawn by End-to-end
             // encrypted only, or cloudflared died) is not a running tunnel.
-            tunnel_running: external_enabled || (tunnel.running && tunnel.tunnel_url.is_some()),
-            tunnel: external.or_else(|| self.tunnel.current_public_url().and(tunnel.tunnel_url)),
+            // Both fields come from one address so a withdrawal between two
+            // reads cannot report a running tunnel with no address.
+            tunnel_running: external_enabled || public.is_some(),
+            tunnel: external.or(public),
             connect_tunnel: ConnectTunnelChoice::load(&self.parts.state_dir),
             remote_writes: self.access().allows_writes(),
         }
