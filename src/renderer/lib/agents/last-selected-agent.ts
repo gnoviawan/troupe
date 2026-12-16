@@ -47,11 +47,7 @@ export async function readLastSelectedAgentId(): Promise<string | null> {
 export function rememberLastSelectedAgent(agentId: string): void {
   cachedAgentId = agentId
   void persistenceApi
-    .write<LastSelectedAgent>(
-      PersistenceKeys.lastSelectedAgent,
-      { agentId, mode: 'acp' },
-      { replaces: true }
-    )
+    .write<LastSelectedAgent>(PersistenceKeys.lastSelectedAgent, { agentId, mode: 'acp' })
     .catch((err: unknown) => warn('Could not save the last picked agent', err))
 }
 

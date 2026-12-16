@@ -712,21 +712,21 @@ describe('createWebPersistenceApi', () => {
   })
 
   describe('hydration guard', () => {
-    it('refuses to write a key whose read failed, and sends nothing', async () => {
+    it('refuses to write a shared key whose read failed, and sends nothing', async () => {
       await api.read('warmup')
       sockets[0].failCode = 'STORE_UNAVAILABLE'
-      expect(await api.read('shell-layout')).toMatchObject({
+      expect(await api.read('settings/app')).toMatchObject({
         success: false,
         code: 'STORE_UNAVAILABLE'
       })
       sockets[0].failCode = null
 
       const before = storeFrames().length
-      expect(await api.write('shell-layout', { defaults: true })).toMatchObject({
+      expect(await api.write('settings/app', { theme: 'dark' })).toMatchObject({
         success: false,
         code: 'STORE_NOT_HYDRATED'
       })
-      expect(await api.delete('shell-layout')).toMatchObject({
+      expect(await api.delete('settings/app')).toMatchObject({
         success: false,
         code: 'STORE_NOT_HYDRATED'
       })
@@ -737,35 +737,60 @@ describe('createWebPersistenceApi', () => {
     it('the guard is per key: other keys still write', async () => {
       await api.read('warmup')
       sockets[0].failCode = 'STORE_UNAVAILABLE'
-      await api.read('shell-layout')
+      await api.read('settings/app')
       sockets[0].failCode = null
       expect(await api.write('window-state', { w: 1 })).toEqual(okVoid)
     })
 
     // #2983: a launcher read that failed while the page was still connecting left
     // agents/last-selected refused for the life of the page, with a toast on every pick.
-    it('a write that replaces a device key goes through after a failed read', async () => {
+    it('a device key whose read failed is read again on the next write, which then goes', async () => {
       await api.read('warmup')
       sockets[0].failCode = 'STORE_UNAVAILABLE'
       await api.read('agents/last-selected')
       sockets[0].failCode = null
 
       const pick = { agentId: 'claude', mode: 'acp' }
-      expect(await api.write('agents/last-selected', pick, { replaces: true })).toEqual(okVoid)
+      const before = storeFrames().length
+      expect(await api.write('agents/last-selected', pick)).toEqual(okVoid)
+      expect(
+        storeFrames()
+          .slice(before)
+          .map((f) => f.type)
+      ).toEqual(['store_read', 'store_write'])
       expect(await api.read('agents/last-selected')).toEqual({ success: true, data: pick })
-      // The write made the key known again: a plain write is not refused any more.
-      expect(await api.write('agents/last-selected', { ...pick, agentId: 'codex' })).toEqual(okVoid)
     })
 
-    it('replaces does not lift the guard on a shared key', async () => {
+    it('a device key stays refused while its read still fails', async () => {
       await api.read('warmup')
       sockets[0].failCode = 'STORE_UNAVAILABLE'
-      await api.read('settings/app')
-      sockets[0].failCode = null
-      expect(await api.write('settings/app', { theme: 'dark' }, { replaces: true })).toMatchObject({
+      await api.read('settings/recent-commands')
+      expect(await api.write('settings/recent-commands', ['a'])).toMatchObject({
         success: false,
         code: 'STORE_NOT_HYDRATED'
       })
+      sockets[0].failCode = null
+      expect(await api.write('settings/recent-commands', ['a'])).toEqual(okVoid)
+    })
+
+    it('a device key is read again before a delete too', async () => {
+      await api.read('warmup')
+      sockets[0].failCode = 'STORE_UNAVAILABLE'
+      await api.read('window-state')
+      sockets[0].failCode = null
+      expect(await api.delete('window-state')).toEqual(okVoid)
+    })
+
+    it('a debounced write to a device key whose read failed goes once the store answers', async () => {
+      vi.useFakeTimers()
+      await api.read('warmup')
+      sockets[0].failCode = 'STORE_UNAVAILABLE'
+      await api.read('window-state')
+      sockets[0].failCode = null
+      const pending = api.writeDebounced('window-state', { w: 2 })
+      await vi.advanceTimersByTimeAsync(500)
+      await expect(pending).resolves.toEqual(okVoid)
+      expect(await api.read('window-state')).toEqual({ success: true, data: { w: 2 } })
     })
 
     it('a later successful read lifts the guard', async () => {
@@ -971,13 +996,13 @@ describe('createWebPersistenceApi', () => {
       const { events } = withEvents()
       await api.read('warmup')
       sockets[0].failCode = 'STORE_UNAVAILABLE'
-      await api.read('terminals/p1')
+      await api.read('settings/app')
       sockets[0].failCode = null
 
-      const result = await api.write('terminals/p1', { a: 1 })
+      const result = await api.write('settings/app', { a: 1 })
 
       expect(result).toMatchObject({ success: false, code: 'STORE_NOT_HYDRATED' })
-      expect(events.map((e) => [e.key, e.code])).toEqual([['terminals/p1', 'STORE_NOT_HYDRATED']])
+      expect(events.map((e) => [e.key, e.code])).toEqual([['settings/app', 'STORE_NOT_HYDRATED']])
     })
 
     it('reports STORE_BASE_REQUIRED for a shared key this page never read', async () => {

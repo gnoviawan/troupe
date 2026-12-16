@@ -600,10 +600,6 @@ export interface PersistenceWriteOpts {
   // Such a conflict is not reported on the error bus; set it on every attempt
   // except the last one, so only the final failure reaches the user.
   retrying?: boolean
-  // The value is the user's whole new choice and does not build on what is
-  // stored (a device key only). A failed earlier read of the key is then no
-  // reason to refuse the write: nothing stored can be lost by replacing it.
-  replaces?: boolean
 }
 
 // A read that also reports the host's per-key revision stamp.

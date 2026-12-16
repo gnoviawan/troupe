@@ -998,14 +998,10 @@ describe('AgentLauncher ACP new thread', () => {
       'session-1',
       'pane1'
     )
-    expect(mockPersistWrite).toHaveBeenCalledWith(
-      'agents/last-selected',
-      {
-        agentId: defaultAgent.configId,
-        mode: 'acp'
-      },
-      { replaces: true }
-    )
+    expect(mockPersistWrite).toHaveBeenCalledWith('agents/last-selected', {
+      agentId: defaultAgent.configId,
+      mode: 'acp'
+    })
   })
 
   it('claims a prepared session so launch skips the placeholder path', async () => {
@@ -2505,14 +2501,10 @@ describe('AgentLauncher ACP new thread', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'OpenCode' }))
 
     expect(await screen.findByRole('button', { name: /Currently OpenCode/ })).toBeInTheDocument()
-    expect(mockPersistWrite).toHaveBeenCalledWith(
-      'agents/last-selected',
-      {
-        agentId: 'acp-registry:opencode',
-        mode: 'acp'
-      },
-      { replaces: true }
-    )
+    expect(mockPersistWrite).toHaveBeenCalledWith('agents/last-selected', {
+      agentId: 'acp-registry:opencode',
+      mode: 'acp'
+    })
   }, 10000)
 
   it('keeps the selector open on a provider pick, then focuses the composer on close', async () => {
@@ -2540,14 +2532,10 @@ describe('AgentLauncher ACP new thread', () => {
     expect(screen.getByTestId('agent-model-selector-panel')).toBeInTheDocument()
     expect(screen.getByLabelText('Search models and agents')).toHaveFocus()
 
-    expect(mockPersistWrite).toHaveBeenCalledWith(
-      'agents/last-selected',
-      {
-        agentId: 'acp-registry:opencode',
-        mode: 'acp'
-      },
-      { replaces: true }
-    )
+    expect(mockPersistWrite).toHaveBeenCalledWith('agents/last-selected', {
+      agentId: 'acp-registry:opencode',
+      mode: 'acp'
+    })
 
     // Close the picker: the deferred focus lands in the composer editor (not
     // the trigger pill). Radix runs the close-focus pass one macrotask after
@@ -5107,14 +5095,10 @@ describe('AgentLauncher for a new quick chat', () => {
       panelKey: 'launch-placeholder-1'
     })
     expect(mockRemapAgentChatSession).not.toHaveBeenCalled()
-    expect(mockPersistWrite).toHaveBeenCalledWith(
-      'agents/last-selected',
-      {
-        agentId: defaultAgent.configId,
-        mode: 'acp'
-      },
-      { replaces: true }
-    )
+    expect(mockPersistWrite).toHaveBeenCalledWith('agents/last-selected', {
+      agentId: defaultAgent.configId,
+      mode: 'acp'
+    })
     // A quick chat has no workspace pick: the project's saved pick stays.
     const firstTurnSave = mockPersistComposerOptions.mock.calls.at(-1)
     expect(firstTurnSave?.[0]).toBe(defaultAgent.configId)

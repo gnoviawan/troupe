@@ -302,12 +302,8 @@ export function createWebPersistenceApi(opts?: {
   }
 
   /** Why a write/delete to this key must not be sent, or null when it may go. */
-  function blockedWrite(
-    logicalKey: string,
-    writeOpts?: PersistenceWriteOpts
-  ): IpcResult<never> | null {
-    const replaces = writeOpts?.replaces === true && scopeOf(logicalKey) === 'device'
-    if (unhydrated.has(logicalKey) && !replaces) {
+  function blockedWrite(logicalKey: string): IpcResult<never> | null {
+    if (unhydrated.has(logicalKey)) {
       return failure(
         'STORE_NOT_HYDRATED',
         `Refusing to write ${logicalKey}: its last read failed, so the stored value is unknown`
@@ -355,43 +351,58 @@ export function createWebPersistenceApi(opts?: {
   }
 
   async function readRaw<T>(logicalKey: string): Promise<IpcResult<StampedValue<T>>> {
-    return serialized(logicalKey, async () => {
-      const resolved = await resolveHostKey(logicalKey)
-      if (!resolved.success) {
-        unhydrated.add(logicalKey)
-        return resolved
+    return serialized(logicalKey, () => readNow<T>(logicalKey))
+  }
+
+  /**
+   * A device key whose read failed (often only because the page was still
+   * connecting) is read again before a write or delete, so one failed read
+   * does not refuse it for the life of the page. Shared keys are not: a
+   * fresh base would let a value built without the stored one merge over it.
+   */
+  async function rehydrateDeviceKey(logicalKey: string): Promise<void> {
+    if (unhydrated.has(logicalKey) && scopeOf(logicalKey) === 'device') {
+      await readNow(logicalKey)
+    }
+  }
+
+  /** `readRaw` without the per-key chain: for callers already running on it. */
+  async function readNow<T>(logicalKey: string): Promise<IpcResult<StampedValue<T>>> {
+    const resolved = await resolveHostKey(logicalKey)
+    if (!resolved.success) {
+      unhydrated.add(logicalKey)
+      return resolved
+    }
+    const hostKey = resolved.data
+    const result = await toResult(() =>
+      socket.request<StoreReadReply>('store_read', { key: hostKey })
+    )
+    if (!result.success) {
+      unhydrated.add(logicalKey)
+      watchTracker.readFailed(hostKey)
+      return result
+    }
+    const reply = result.data
+    const revision = typeof reply?.revision === 'number' ? reply.revision : 0
+    const raw = reply?.value ?? null
+    unhydrated.delete(logicalKey)
+    revisions.set(logicalKey, raw === null ? 0 : revision)
+    if (scopeOf(logicalKey) === 'sharedCas') casValues.set(logicalKey, raw)
+    watchTracker.read(
+      hostKey,
+      raw === null ? { exists: false } : { exists: true, data: unwrap(raw) }
+    )
+    if (raw === null) {
+      return failure('KEY_NOT_FOUND', `Key not found: ${logicalKey}`)
+    }
+    return {
+      success: true as const,
+      data: {
+        value: unwrap<T>(raw),
+        revision,
+        clientInstanceId: reply?.clientInstanceId ?? null
       }
-      const hostKey = resolved.data
-      const result = await toResult(() =>
-        socket.request<StoreReadReply>('store_read', { key: hostKey })
-      )
-      if (!result.success) {
-        unhydrated.add(logicalKey)
-        watchTracker.readFailed(hostKey)
-        return result
-      }
-      const reply = result.data
-      const revision = typeof reply?.revision === 'number' ? reply.revision : 0
-      const raw = reply?.value ?? null
-      unhydrated.delete(logicalKey)
-      revisions.set(logicalKey, raw === null ? 0 : revision)
-      if (scopeOf(logicalKey) === 'sharedCas') casValues.set(logicalKey, raw)
-      watchTracker.read(
-        hostKey,
-        raw === null ? { exists: false } : { exists: true, data: unwrap(raw) }
-      )
-      if (raw === null) {
-        return failure('KEY_NOT_FOUND', `Key not found: ${logicalKey}`)
-      }
-      return {
-        success: true as const,
-        data: {
-          value: unwrap<T>(raw),
-          revision,
-          clientInstanceId: reply?.clientInstanceId ?? null
-        }
-      }
-    })
+    }
   }
 
   async function persist<T>(
@@ -454,7 +465,8 @@ export function createWebPersistenceApi(opts?: {
       )
     }
     return serialized(logicalKey, async () => {
-      const blocked = blockedWrite(logicalKey, writeOpts)
+      await rehydrateDeviceKey(logicalKey)
+      const blocked = blockedWrite(logicalKey)
       if (blocked) return blocked
       const resolved = await resolveHostKey(logicalKey)
       if (!resolved.success) return resolved
@@ -516,6 +528,7 @@ export function createWebPersistenceApi(opts?: {
   function attemptDelete(logicalKey: string): Promise<IpcResult<void>> {
     const scope = scopeOf(logicalKey)
     return serialized(logicalKey, async () => {
+      await rehydrateDeviceKey(logicalKey)
       const blocked = blockedWrite(logicalKey)
       if (blocked) return blocked
       const resolved = await resolveHostKey(logicalKey)
