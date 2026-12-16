@@ -127,7 +127,7 @@ pub enum Op {
         show_all: bool,
     },
     /// Fold (`Some(true)`), unfold (`Some(false)`) or drop the fold (`None`: focus mode
-    /// decides) of these projects' chats.
+    /// decides) of these projects' chats. A project with no entry gets one first.
     FoldProjects {
         ids: Vec<String>,
         collapsed: Option<bool>,
@@ -422,6 +422,15 @@ pub fn apply(layout: &mut Layout, op: &Op) {
         }
         Op::FoldProjects { ids, collapsed } => {
             for id in ids {
+                if !layout.projects.contains_key(id) {
+                    // A fold needs an entry to hold: an unplaced project takes one first, after the
+                    // ungrouped projects, in the same write as its fold.
+                    if collapsed.is_none() {
+                        continue;
+                    }
+                    let key = place_last(&ungrouped_siblings(layout, None));
+                    layout.projects.insert(id.clone(), ProjectEntry { group_id: None, key, collapsed: None });
+                }
                 if let Some(entry) = layout.projects.get_mut(id) {
                     entry.collapsed = *collapsed;
                 }

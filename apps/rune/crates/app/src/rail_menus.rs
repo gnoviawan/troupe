@@ -326,6 +326,7 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .on_select(move |s: &mut State| {
                     s.open_from_menu(GROUP_MENU, DELETE_GROUP);
                     s.rail.group = Some((all.clone(), true));
+                    s.rail.group_members = s.group_members(&all);
                 }),
         )
         .on_close(|s: &mut State| s.close(GROUP_MENU));
@@ -658,9 +659,11 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         });
     if let Some((group, all)) = group.filter(|_| s.overlays.is_open(DELETE_GROUP)) {
         let message = if all {
+            let count = s.rail.group_members.len();
             format!(
-                "Delete the group folder \"{}\" and all projects inside it? This action cannot be undone.",
-                group.name
+                "Delete the group folder \"{}\" and the {count} {} inside it? This action cannot be undone.",
+                group.name,
+                if count == 1 { "project" } else { "projects" }
             )
         } else {
             format!(
@@ -675,6 +678,13 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             .open(true)
             .on_cancel(|s: &mut State| s.close(DELETE_GROUP))
             .on_confirm(move |s: &mut State| {
+                let now = s.group_members(&id);
+                if all && now != s.rail.group_members {
+                    // The group changed since the confirm opened: show its projects now, ask again.
+                    log::info!("[rail] group {id} changed while its delete was open; asking again");
+                    s.rail.group_members = now;
+                    return;
+                }
                 s.close(DELETE_GROUP);
                 s.group_step(ProjectEvent::RemoveGroup(id.clone(), all));
             })
@@ -837,3 +847,10 @@ impl State {
 #[cfg(test)]
 #[path = "rail_menus_tests.rs"]
 mod tests;
+
+impl State {
+    /// A group's projects, in its order (empty when the group is gone).
+    pub(crate) fn group_members(&self, group: &str) -> Vec<String> {
+        self.session.projects.store.groups.iter().find(|g| g.id == group).map(|g| g.project_ids.clone()).unwrap_or_default()
+    }
+}

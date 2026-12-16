@@ -82,6 +82,15 @@ function section(raw: Raw): SidebarSectionEntry | null {
 }
 
 /**
+ * Whether `value` is a record this build can read: a version-1 object.
+ * Another value under the key (a later version) is left alone, never
+ * written over (the Rune model checks it the same way).
+ */
+export function isSupportedSidebarLayout(value: unknown): boolean {
+  return isRecord(value) && value.version === 1
+}
+
+/**
  * The stored `sidebar/layout` value as a layout. Another device or an older
  * build wrote it, so every field is checked: an entry without a valid key or
  * name is dropped, an invalid optional field is left out, and anything that is

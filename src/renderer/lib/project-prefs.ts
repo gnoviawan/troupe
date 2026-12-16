@@ -49,8 +49,8 @@ export interface ProjectLayout {
 const known = new Map<string, ClientProjectFields>()
 let layout: ProjectLayout = { groups: [], order: [] }
 /** In-memory signature (secret values included) of what was last persisted. */
-/** The record read on this start (see {@link projectPrefsRead}). */
-let prefsRead = false
+/** This device's saved groups are in the project store (see {@link projectGroupsReady}). */
+let groupsReady = false
 let lastSignature = ''
 
 function secretKey(projectId: string, envKey: string): string {
@@ -204,13 +204,8 @@ export async function loadProjectPrefs(): Promise<boolean> {
   known.clear()
   layout = { groups: [], order: [] }
   lastSignature = ''
-  prefsRead = false
   const result = await persistenceApi.read<ProjectPrefsRecord>(PersistenceKeys.projectPrefs)
-  if (!result.success) {
-    prefsRead = result.code === 'KEY_NOT_FOUND'
-    return prefsRead
-  }
-  prefsRead = true
+  if (!result.success) return result.code === 'KEY_NOT_FOUND'
   if (!result.data) return true
   const record = result.data
   for (const [projectId, prefs] of Object.entries(record.projects ?? {})) {
@@ -227,11 +222,18 @@ export async function loadProjectPrefs(): Promise<boolean> {
 }
 
 /**
- * Whether the record has been read on this start (a missing record counts):
- * until then this device's saved groups are unknown.
+ * Whether this device's saved groups are in the project store: the record
+ * was read on this start (a missing record counts) and its groups were
+ * merged. Until then the shared sidebar layout is not imported from this
+ * device (a groupless import would reach every device).
  */
-export function projectPrefsRead(): boolean {
-  return prefsRead
+export function projectGroupsReady(): boolean {
+  return groupsReady
+}
+
+/** The project registry put the saved groups in the store (or there were none to read). */
+export function markProjectGroupsReady(): void {
+  groupsReady = true
 }
 
 /** The remembered client-only fields of a project, if any. */
@@ -406,7 +408,7 @@ export async function forgetProjectPrefs(
 
 /** @internal test helper: forget everything held in memory. */
 export function _resetProjectPrefsForTests(): void {
-  prefsRead = false
+  groupsReady = false
   known.clear()
   layout = { groups: [], order: [] }
   lastSignature = ''

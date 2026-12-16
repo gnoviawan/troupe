@@ -121,3 +121,21 @@ fn a_chat_keeps_its_unpinned_place_while_in_a_folder() {
     apply(&mut layout, &Op::RemoveFolder { id: "f".into() });
     assert_eq!(layout_chats(&layout, "p", &chats).recent, ["old", "new", "mid"]);
 }
+
+#[test]
+fn a_chat_filed_in_another_projects_folder_sorts_by_its_unpinned_place() {
+    let mut layout = Layout::default();
+    let to = |id: &str, folder: Option<&str>, lower: Option<&str>, upper: Option<&str>| Op::MoveChat {
+        id: id.into(),
+        to: ChatBlock::Recent,
+        folder_id: folder.map(Into::into),
+        lower: lower.map(Into::into),
+        upper: upper.map(Into::into),
+    };
+    apply(&mut layout, &Op::AddFolder { id: "f".into(), project_id: "q".into(), name: "Elsewhere".into(), color: None, before: None, after: None });
+    apply(&mut layout, &to("x", None, None, Some("B")));
+    apply(&mut layout, &to("y", None, Some("B"), None));
+    apply(&mut layout, &to("x", Some("f"), Some("c"), None));
+    let chats = [Chat { id: "x".into(), last_activity_at: 1.0 }, Chat { id: "y".into(), last_activity_at: 2.0 }];
+    assert_eq!(layout_chats(&layout, "p", &chats).recent, ["x", "y"]);
+}

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 pub use ops::{Op, apply};
 pub use order_key::{implied_key, is_order_key, key_between, spread_keys};
-pub use parse::parse;
+pub use parse::{is_supported, parse};
 pub use view::{
     ArrangedGroup, Arrangement, Chat, ChatLayout, DropBounds, FolderRows, GroupRows, Live, PrefsGroup, ProjectLayout,
     StoreGroup, arrangement_from_groups, chat_drop_bounds, chat_sort_key, from_project_prefs, is_project_expanded,

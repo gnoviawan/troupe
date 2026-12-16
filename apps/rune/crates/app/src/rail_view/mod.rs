@@ -286,7 +286,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             .gap(1.0)
             .role("list")
             .label("Quick chats")
-            .children(chat_list(ix, t, QUICK_LIST, s.session.chats.quick().collect(), false, false));
+            .children(chat_list(ix, t, QUICK_LIST, s.session.chats.quick().collect(), false, false, true));
         // With more than one computer, the shown computer's groups go in its own
         // section, as a parked computer's projects do, so folding it hides them and
         // switching computers does not move them. New folder group stays in the
