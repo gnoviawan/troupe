@@ -185,7 +185,11 @@ impl OrchestratorEngine {
         run.unwrap_or_else(|| WorkTurn::of_chat(&caller.session.0))
     }
 
-    fn checks(&self, caller: &CallerRef, req: &StartRequest) -> Result<StartChecks, StartError> {
+    pub(super) fn checks(
+        &self,
+        caller: &CallerRef,
+        req: &StartRequest,
+    ) -> Result<StartChecks, StartError> {
         let settings = self.settings.get();
         if !settings.enabled {
             return Err(StartError::Disabled);
@@ -282,27 +286,23 @@ impl OrchestratorEngine {
         req: StartRequest,
         abandoned: tokio_util::sync::CancellationToken,
     ) -> Result<RunSummary, StartError> {
-        self.start_with_id_until(caller, req, abandoned, None, WorkTurn::default())
+        let checks = self.checks(&caller, &req)?;
+        let reservation = self.reserve(&checks, &abandoned)?;
+        self.start_reserved(caller, req, checks, reservation, abandoned)
             .await
     }
 
-    /// [`start_until`](Self::start_until), optionally using a pre-minted run id.
-    /// The task graph uses this so a start failure after the announce still
-    /// settles the task that launched it, and names the `work` it was created
-    /// in: the caller may be on other work by now.
-    pub(super) async fn start_with_id_until(
+    /// Complete a start whose capacity slot is already held by `reservation`.
+    /// The task graph reserves capacity and transitions the task to `Running`
+    /// atomically before launching the child here.
+    pub(super) async fn start_reserved(
         self: &Arc<Self>,
         caller: CallerRef,
         req: StartRequest,
+        checks: StartChecks,
+        reservation: Reservation,
         abandoned: tokio_util::sync::CancellationToken,
-        run_id: Option<RunId>,
-        work: WorkTurn,
     ) -> Result<RunSummary, StartError> {
-        let mut checks = self.checks(&caller, &req)?;
-        if work.get().is_some() {
-            checks.work = work;
-        }
-        let reservation = self.reserve(&checks, &abandoned, run_id)?;
         let run = Arc::new(reservation.run.clone());
         let cancel = reservation.cancel.clone();
         let progress: Arc<Mutex<StartProgress>> = Arc::default();
@@ -348,15 +348,12 @@ impl OrchestratorEngine {
         outcome
     }
 
-    /// Take a capacity slot for a new run of the checked chat: the check
-    /// and the claim happen under one lock, so parallel starts cannot both
-    /// pass it. The slot is released when the returned reservation drops.
-    fn reserve(
+    fn reserve_with(
         self: &Arc<Self>,
         checks: &StartChecks,
         abandoned: &tokio_util::sync::CancellationToken,
-        requested: Option<RunId>,
-    ) -> Result<Reservation, StartError> {
+        claim_slot: impl FnOnce(&RunId) -> bool,
+    ) -> Result<Option<Reservation>, StartError> {
         let mut ledger = self.ledger.lock();
         let parent = checks.parent_run.as_ref();
         if parent.is_some_and(|parent| ledger.is_stopped(parent)) {
@@ -366,24 +363,15 @@ impl OrchestratorEngine {
         if ledger.occupied_of_root(&checks.root) >= max as usize {
             return Err(StartError::Capacity { max });
         }
-        let run = match requested {
-            Some(run) => {
-                if ledger.runs.contains_key(&run) || ledger.starting.contains_key(&run) {
-                    return Err(StartError::SpawnFailed(
-                        "the pre-minted subagent run id collided".to_string(),
-                    ));
-                }
-                run
+        let run = loop {
+            let candidate = RunId::mint();
+            if !ledger.runs.contains_key(&candidate) && !ledger.starting.contains_key(&candidate) {
+                break candidate;
             }
-            None => loop {
-                let candidate = RunId::mint();
-                if !ledger.runs.contains_key(&candidate)
-                    && !ledger.starting.contains_key(&candidate)
-                {
-                    break candidate;
-                }
-            },
         };
+        if !claim_slot(&run) {
+            return Ok(None);
+        }
         let cancel = abandoned.child_token();
         ledger.starting.insert(
             run.clone(),
@@ -395,10 +383,41 @@ impl OrchestratorEngine {
             },
         );
         ledger.touch_parent(&checks.parent_agent);
-        Ok(Reservation {
+        Ok(Some(Reservation {
             engine: self.clone(),
             run,
             cancel,
+        }))
+    }
+
+    /// Take a capacity slot for a new run of the checked chat: the check
+    /// and the claim happen under one lock, so parallel starts cannot both
+    /// pass it. The slot is released when the returned reservation drops.
+    fn reserve(
+        self: &Arc<Self>,
+        checks: &StartChecks,
+        abandoned: &tokio_util::sync::CancellationToken,
+    ) -> Result<Reservation, StartError> {
+        self.reserve_with(checks, abandoned, |_| true)?
+            .ok_or_else(|| StartError::SpawnFailed("failed to claim capacity slot".to_string()))
+    }
+
+    /// Atomically take a capacity slot and mark `task_id` `Running` under the
+    /// `ledger -> task_graphs` lock order, so an excess or concurrently ended
+    /// task is never observable as `Running`. Returns `Ok(None)` when the task
+    /// is no longer `Queued`.
+    pub(super) fn reserve_for_task(
+        self: &Arc<Self>,
+        root: &str,
+        task_id: &crate::acp::orchestrator::tasks::TaskId,
+        checks: &StartChecks,
+        abandoned: &tokio_util::sync::CancellationToken,
+    ) -> Result<Option<Reservation>, StartError> {
+        self.reserve_with(checks, abandoned, |run| {
+            self.task_graphs
+                .lock()
+                .get_mut(root)
+                .is_some_and(|graph| graph.mark_running(task_id, run.clone()))
         })
     }
 
@@ -843,7 +862,7 @@ impl OrchestratorEngine {
     }
 }
 
-struct StartChecks {
+pub(super) struct StartChecks {
     root: String,
     parent_run: Option<RunId>,
     parent_agent: AgentId,
