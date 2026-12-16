@@ -17,7 +17,7 @@ use crate::{State, keys, rail_menus, theme_picker};
 mod chat_row;
 mod project_row;
 
-pub(crate) use chat_row::{chat_list, hidden_count, row_shown};
+pub(crate) use chat_row::{chat_list, hidden_count, open_row, row_shown};
 pub(crate) use project_row::fold_motion;
 use project_row::{group_row, project_rows};
 
@@ -377,6 +377,14 @@ pub(crate) fn drawn_projects(s: &State, collapsed: bool) -> Vec<&Project> {
 
 fn renaming<'a>(s: &'a State, target: &Paint) -> Option<&'a Rename> {
     s.rail.rename.as_ref().filter(|r| r.target == *target)
+}
+
+/// The chat whose rename field is open, if any: its row stays listed under a folded folder.
+pub(crate) fn renaming_chat(s: &State) -> Option<&str> {
+    match s.rail.rename.as_ref().map(|r| &r.target) {
+        Some(Paint::Chat(id)) => Some(id.as_str()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

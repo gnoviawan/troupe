@@ -44,11 +44,14 @@ pub(crate) const NEW_FOLDER_NAME: &str = "New folder";
 
 /// `railChatListRows`: the Pinned block, each folder's row with its chats under it (none while
 /// folded), then the rest. With no layout, or `flat` (the collapsed rail), `chats` in order.
+/// `keep` stays under its folder's row while the folder is folded: the chat being renamed,
+/// whose field must show (F2 on the collapsed rail's flat icons can start it on any chat).
 pub(crate) fn list_rows<'a>(
     chats: &[&'a Chat],
     layout: Option<&'a Layout>,
     project_id: &str,
     flat: bool,
+    keep: Option<&str>,
 ) -> Vec<ListRow<'a>> {
     let Some(layout) = layout.filter(|_| !flat) else {
         return chats.iter().map(|c| ListRow::Chat(c)).collect();
@@ -85,7 +88,10 @@ pub(crate) fn list_rows<'a>(
             count: folder.chat_ids.len(),
             collapsed,
         });
-        if !collapsed {
+        if collapsed {
+            let kept: Vec<String> = folder.chat_ids.iter().filter(|id| keep == Some(id.as_str())).cloned().collect();
+            out.extend(take(&kept));
+        } else {
             out.extend(take(&folder.chat_ids));
         }
     }

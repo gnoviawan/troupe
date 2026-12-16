@@ -18,6 +18,12 @@ pub(crate) fn row_shown(index: usize, pinned: Option<usize>, all: bool) -> bool 
     all || index < CHAT_LIMIT || Some(index) == pinned
 }
 
+/// The open chat's row in `rows`, which stays drawn past the limit.
+pub(crate) fn open_row(s: &State, rows: &[ListRow<'_>]) -> Option<usize> {
+    let open = crate::view::active_chat_session(s)?;
+    rows.iter().position(|r| matches!(r, ListRow::Chat(c) if c.shows(&open)))
+}
+
 /// How many chats "Show N more" names: those past the limit, less the open chat it already
 /// shows (`RailShowMore`).
 pub(crate) fn hidden_count(total: usize, pinned: Option<usize>) -> usize {
@@ -41,8 +47,7 @@ pub(crate) fn chat_list(
     quick: bool,
 ) -> Vec<El> {
     let s = ix.s;
-    let open = crate::view::active_chat_session(s);
-    let pinned = open.as_deref().and_then(|id| rows.iter().position(|r| matches!(r, ListRow::Chat(c) if c.shows(id))));
+    let pinned = open_row(s, &rows);
     // The peek's list keeps its own "Show more", which goes with the peek (no `expandedKey`).
     // A project's list keeps it in the shared sidebar layout; Quick chats keep it on this device.
     let all = if peek {
@@ -56,10 +61,13 @@ pub(crate) fn chat_list(
     let mut out: Vec<El> = rows
         .iter()
         .enumerate()
-        // A chat row being renamed stays, past the limit too (React's `keepShown`).
+        // A chat or folder row being renamed stays, past the limit too (React's `keepShown`).
         .filter(|(i, row)| {
             row_shown(*i, pinned, all)
-                || matches!(row, ListRow::Chat(chat) if renaming(s, &Paint::Chat(chat.session_id.clone())).is_some())
+                || match row {
+                    ListRow::Chat(chat) => renaming(s, &Paint::Chat(chat.session_id.clone())).is_some(),
+                    ListRow::Folder { id, .. } => renaming(s, &Paint::Folder((*id).to_owned())).is_some(),
+                }
         })
         .map(|(i, row)| match *row {
             ListRow::Chat(chat) => chat_row(ix, t, chat, Some(i) == pinned, peek),

@@ -49,6 +49,48 @@ export function isRailChatRowShown(
   return listExpanded || index < RAIL_CHAT_LIMIT || index === pinnedIndex
 }
 
+/** A chat list row as {@link railOpenRowIndex} and {@link railShownChatIds} read it. */
+type RailListRowLike =
+  | { kind: 'chat'; card: { entry: { id: string; chainIds?: readonly string[] } } }
+  | { kind: 'folder' }
+
+/**
+ * Index of the open chat's row in a project's list rows (it stays drawn past
+ * the limit): its own session, or any session of its folded chain.
+ */
+export function railOpenRowIndex(
+  rows: readonly RailListRowLike[],
+  openChatId: string | null
+): number | undefined {
+  if (openChatId === null) return undefined
+  const index = rows.findIndex(
+    (row) =>
+      row.kind === 'chat' &&
+      (row.card.entry.id === openChatId || (row.card.entry.chainIds?.includes(openChatId) ?? false))
+  )
+  return index === -1 ? undefined : index
+}
+
+/**
+ * Ids of the chats a project's list draws, by the same rule as
+ * {@link RailChatItem}: folder rows take places under the limit, and a chat
+ * in a folded folder has no row at all, so the needs-you count keeps both.
+ */
+export function railShownChatIds(
+  rows: readonly RailListRowLike[],
+  openChatId: string | null,
+  listExpanded: boolean
+): Set<string> {
+  const pinnedIndex = railOpenRowIndex(rows, openChatId)
+  const shown = new Set<string>()
+  rows.forEach((row, index) => {
+    if (row.kind === 'chat' && isRailChatRowShown(index, pinnedIndex, listExpanded)) {
+      shown.add(row.card.entry.id)
+    }
+  })
+  return shown
+}
+
 /**
  * Whether a project's Rail chat group has Show more open. The project row
  * reads it so a needs-you count drops a chat once its row is on screen.

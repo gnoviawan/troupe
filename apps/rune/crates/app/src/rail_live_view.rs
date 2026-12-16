@@ -9,22 +9,31 @@ use rune::{El, row};
 use theme::Tokens;
 use ui::shell;
 
+use crate::rail_arrange::ListRow;
 use crate::rail_live::{ProjectStatus, RailIndex};
 use crate::{State, ids};
 
 /// A project row's status for the rail: the full count when its list is folded or it lists no
-/// chat, else only the requests its drawn rows do not show (`attentionOutsideRows`).
-pub(crate) fn row_status(ix: &RailIndex, project: &Project, chats: &[&Chat], hidden: bool) -> ProjectStatus {
+/// row, else only the requests its drawn rows do not show (`attentionOutsideRows`). `rows` is
+/// the list as `chat_list` draws it: folder rows take places under the limit, and a folded
+/// folder's chats have no row, so both stay in the count.
+pub(crate) fn row_status(ix: &RailIndex, project: &Project, rows: &[ListRow<'_>], hidden: bool) -> ProjectStatus {
     let mut status = ix.project_status(&project.id);
-    if hidden || chats.is_empty() {
+    if hidden || rows.is_empty() {
         return status;
     }
     let s = ix.s;
-    let open = crate::view::active_chat_session(s);
-    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
+    let pinned = crate::rail_view::open_row(s, rows);
     let all = s.chats_shown_all(&project.id);
-    let rows: Vec<&str> = chats.iter().map(|c| c.session_id.as_str()).collect();
-    let (count, first) = model::chat_activity::attention_outside_rows(&project.id, ix.needs_you(), &rows, |i| {
+    // A folder row covers no chat: its empty id matches no needs-you session.
+    let ids: Vec<&str> = rows
+        .iter()
+        .map(|r| match r {
+            ListRow::Chat(c) => c.session_id.as_str(),
+            ListRow::Folder { .. } => "",
+        })
+        .collect();
+    let (count, first) = model::chat_activity::attention_outside_rows(&project.id, ix.needs_you(), &ids, |i| {
         crate::rail_view::row_shown(i, pinned, all)
     });
     status.attention = count;

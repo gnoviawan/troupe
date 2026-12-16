@@ -89,12 +89,16 @@ export type RailChatListRow =
  * row with its chats under it (none while it is folded), then the rest. With
  * no layout, or `flat` (the collapsed Rail, which has no folder rows), the
  * chats in `cards`' order. `cards` holds the project's listed chats.
+ * `keepChatId` stays under its folder's row while the folder is folded: the
+ * chat being renamed, whose field must show (F2 on the collapsed Rail's flat
+ * icons can start it on any chat).
  */
 export function railChatListRows(
   cards: readonly ChatCardData[],
   layout: SidebarLayoutRecord | null,
   projectId: string,
-  flat = false
+  flat = false,
+  keepChatId: string | null = null
 ): RailChatListRow[] {
   const chat = (card: ChatCardData): RailChatListRow => ({ kind: 'chat', card })
   if (!layout || flat) return cards.map(chat)
@@ -116,7 +120,8 @@ export function railChatListRows(
         count: f.chatIds.length,
         collapsed
       }
-      return [row, ...(collapsed ? [] : chatRows(f.chatIds))]
+      const shown = collapsed ? f.chatIds.filter((id) => id === keepChatId) : f.chatIds
+      return [row, ...chatRows(shown)]
     }),
     ...chatRows(recent)
   ]

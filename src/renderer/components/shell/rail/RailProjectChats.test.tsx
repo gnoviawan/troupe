@@ -21,6 +21,7 @@ import { useWorkspaceStore } from '@/stores/workspace-store'
 import type { Project } from '@/types/project'
 import { RAIL_HOVER_OPEN_DELAY } from '../rail-layout'
 import { RailProjectChats } from './RailProjectChats'
+import { createChatFolder, useRailFolderRename } from './rail-chat-folders'
 import { RailDensityProvider } from './rail-density'
 
 const mocks = vi.hoisted(() => ({
@@ -104,6 +105,25 @@ const rows = () =>
   within(list())
     .getAllByRole('button')
     .filter((button) => !isRowAction(button))
+
+/** A shared layout that applies each dispatched op, as the store does once it is read. */
+const liveLayout = () =>
+  useSidebarLayoutStore.setState({
+    layout: emptySidebarLayout(),
+    dispatch: (op) => {
+      const layout = useSidebarLayoutStore.getState().layout
+      if (!layout) return false
+      useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+      return true
+    }
+  })
+
+/** Adds folder `id` after the project's others, filing `chats` into it. */
+const addFolder = (id: string, name: string, after: string | null, chats: string[] = []) => {
+  const { dispatch } = useSidebarLayoutStore.getState()
+  dispatch({ op: 'addFolder', id, projectId: 'p1', name, before: null, after })
+  for (const chat of chats) dispatch({ op: 'fileChat', id: chat, folderId: id })
+}
 
 describe('RailProjectChats', () => {
   it('renders nothing without chats', () => {
@@ -387,6 +407,21 @@ describe('RailProjectChats', () => {
       'Docs, folder, 2 chats',
       'Chat a'
     ])
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('keeps a new folder past the row limit on screen while it is named', () => {
+    useAcpStore.setState({ sessionIndex: Array.from({ length: 5 }, (_, i) => entry(`c${i}`, i)) })
+    liveLayout()
+    render(<RailProjectChats project={project} isOpenProject />)
+    // Folder g and its four chats take the first five rows; the new folder is the sixth.
+    act(() => addFolder('g', 'Old', null, ['c1', 'c2', 'c3', 'c4']))
+    act(() => {
+      createChatFolder(useSidebarLayoutStore.getState().layout, 'p1')
+    })
+    expect(screen.getByRole('textbox', { name: 'Rename folder New folder' })).toBeInTheDocument()
+    act(() => useRailFolderRename.getState().stop())
+    expect(screen.queryByRole('button', { name: 'New folder, folder, 0 chats' })).toBeNull()
     useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   })
 
@@ -815,6 +850,23 @@ describe('RailProjectChats on the collapsed Rail', () => {
       message: '[rail] peek open chat b'
     })
     await waitFor(() => expect(screen.queryByTestId('rail-chat-peek')).toBeNull())
+  })
+
+  it('shows the rename field in the peek for a chat in a folded folder', async () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
+    liveLayout()
+    act(() => {
+      addFolder('f', 'Docs', null, ['b'])
+      useSidebarLayoutStore
+        .getState()
+        .dispatch({ op: 'setCollapsed', target: 'folder', id: 'f', collapsed: true })
+    })
+    renderCollapsed()
+    // The collapsed Rail lists every chat as an icon, the folded folder's too.
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat b' }), { key: 'F2' })
+    const panel = await peek()
+    expect(within(panel).getByRole('textbox', { name: 'Rename Chat b' })).toBeInTheDocument()
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   })
 
   it('drags a collapsed Rail icon into a pane', () => {

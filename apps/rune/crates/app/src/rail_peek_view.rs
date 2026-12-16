@@ -222,7 +222,7 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                     ix,
                     t,
                     &project.id,
-                    crate::rail_arrange::list_rows(&chats, s.session.sidebar.shown(), &project.id, false),
+                    crate::rail_arrange::list_rows(&chats, s.session.sidebar.shown(), &project.id, false, crate::rail_view::renaming_chat(s)),
                     true,
                     true,
                     false,

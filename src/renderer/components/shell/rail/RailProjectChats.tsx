@@ -58,7 +58,8 @@ import {
   RailChatTitle,
   RailChatTooltip,
   RailChatTrailSlot,
-  RailShowMore
+  RailShowMore,
+  railOpenRowIndex
 } from './rail-chats'
 import { RailDensityProvider, useRailCollapsed } from './rail-density'
 import { useProjectChatsExpanded } from './rail-folds'
@@ -400,11 +401,6 @@ export function RailProjectChats({
   )
   // The peek always lists the chats: it is how the collapsed Rail shows them.
   const hidden = !useProjectChatsExpanded(project.id) && !peek && !namingFolder
-  // The collapsed Rail draws no folder rows: its chats stand in a flat column.
-  const rows = useMemo(
-    () => railChatListRows(cards, layout, project.id, collapsed && !peek),
-    [cards, layout, project.id, collapsed, peek]
-  )
   const { onOpen } = useChatCardActions()
   const { onDelete, ...menuActions } = useChatRowMenuActions(project.id)
   const arrangeFor = useChatArrange(project.id, arrangeCards)
@@ -425,6 +421,14 @@ export function RailProjectChats({
   )
   const ownRename = useRailChatRename(storedTitleOf)
   const rename = renameProp ?? ownRename
+  // The collapsed Rail draws no folder rows: its chats stand in a flat column.
+  // The chat being renamed stays under a folded folder, so its field shows.
+  const rows = useMemo(
+    () => railChatListRows(cards, layout, project.id, collapsed && !peek, rename.editingId),
+    [cards, layout, project.id, collapsed, peek, rename.editingId]
+  )
+  // The folder being named stays past the row limit, so its field shows.
+  const editingFolderId = useRailFolderRename((state) => state.editingId)
   // A collapsed row is a bare icon: its rename field shows in the peek.
   const showRenameField = (id: string): boolean => rename.editingId === id && (!collapsed || peek)
   const { startChatDrag, dragPayload } = usePaneDnd()
@@ -495,16 +499,13 @@ export function RailProjectChats({
 
   // The collapsed Rail has no chevron: a hidden list is simply not drawn.
   if ((rows.length === 0 && archived.length === 0) || (hidden && collapsed)) return deleteConfirm
-  const openIndex = rows.findIndex(
-    (row) => row.kind === 'chat' && isOpenChatCard(row.card, openChatId)
-  )
   const group = (
     <RailChatGroup
       ref={groupRef}
       expandedKey={peek ? undefined : project.id}
       id={peek ? undefined : railChatsListId(project.id)}
       total={rows.length}
-      pinnedIndex={openIndex === -1 ? undefined : openIndex}
+      pinnedIndex={railOpenRowIndex(rows, openChatId)}
       data-testid={peek ? 'rail-chat-peek-chats' : 'rail-project-chats'}
       // Marks the open project's list (every project lists its chats).
       data-open-project={(isOpenProject && !peek) || undefined}
@@ -515,7 +516,11 @@ export function RailProjectChats({
         {rows.map((row, index) => {
           if (row.kind === 'folder') {
             return (
-              <RailChatItem key={`folder:${row.id}`} index={index}>
+              <RailChatItem
+                key={`folder:${row.id}`}
+                index={index}
+                keepShown={editingFolderId === row.id}
+              >
                 <RailChatFolderRow
                   id={row.id}
                   name={row.name}

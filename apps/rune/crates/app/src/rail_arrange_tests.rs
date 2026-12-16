@@ -300,3 +300,122 @@ fn a_new_folder_from_the_chat_menu_takes_the_chat_and_a_name_then_deletes_back()
     );
     assert_eq!(order(&rt), ["chat-0", "chat-1", "chat-2"]);
 }
+
+/// Seeds the `chat_activity` watch so each of `ids` (chats of alpha) needs you.
+fn needs_you(s: &mut crate::State, ids: &[&str]) {
+    let sessions: serde_json::Map<String, serde_json::Value> = ids
+        .iter()
+        .map(|id| ((*id).to_owned(), json!({ "busy": false, "needsYou": true, "unread": false, "turnEnd": null, "projectId": "p-a" })))
+        .collect();
+    s.apply(client::ws::Output::WatchState {
+        watch: troupe_protocol::ws::WsWatchName::ChatActivity,
+        scope: String::new(),
+        state: json!({ "sessions": sessions }),
+    });
+}
+
+fn add_folder_after(s: &mut crate::State, id: &str, name: &str, after: &str) {
+    s.sidebar_apply(model::sidebar_layout::Op::AddFolder {
+        id: id.into(),
+        project_id: "p-a".into(),
+        name: name.into(),
+        color: None,
+        before: None,
+        after: Some(after.into()),
+    });
+    confirm_write(s);
+}
+
+fn file(s: &mut crate::State, chats: &[&str], folder: &str) {
+    for chat in chats {
+        s.file_chat(chat, Some(folder));
+        confirm_write(s);
+    }
+}
+
+fn fold_folder(s: &mut crate::State, id: &str) {
+    s.sidebar_apply(model::sidebar_layout::Op::SetCollapsed {
+        target: model::sidebar_layout::ops::FoldTarget::Folder,
+        id: id.into(),
+        collapsed: true,
+    });
+    confirm_write(s);
+}
+
+#[test]
+fn the_project_count_keeps_a_chat_a_folder_row_pushed_past_the_limit() {
+    let mut s = shared_layout_state(5);
+    add_folder(&mut s, "f", "Docs");
+    file(&mut s, &["chat-0", "chat-1", "chat-2", "chat-3", "chat-4"], "f");
+    needs_you(&mut s, &["chat-4"]);
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(!present(&rt, "rail-chat-chat-4"), "the folder row is row one, so the fifth chat is row six");
+    assert_eq!(label(&rt, "project-needs-you-p-a").as_deref(), Some("1 needs you"));
+}
+
+#[test]
+fn the_project_count_keeps_a_chat_in_a_folded_folder() {
+    let mut s = shared_layout_state(3);
+    add_folder(&mut s, "f", "Docs");
+    file(&mut s, &["chat-1"], "f");
+    needs_you(&mut s, &["chat-1"]);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert!(!present(&rt, "project-needs-you-p-a"), "its row says Needs you");
+    tap(&mut rt, "rail-chat-folder-f");
+    confirm_layout_write(&mut rt);
+    assert!(!present(&rt, "rail-chat-chat-1"));
+    assert_eq!(label(&rt, "project-needs-you-p-a").as_deref(), Some("1 needs you"));
+}
+
+#[test]
+fn a_folder_being_named_shows_its_field_past_the_row_limit() {
+    let mut s = shared_layout_state(5);
+    add_folder(&mut s, "g", "Old");
+    file(&mut s, &["chat-1", "chat-2", "chat-3", "chat-4"], "g");
+    // Folder g and its four chats take the first five rows; h is the sixth.
+    add_folder_after(&mut s, "h", "New folder", "g");
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert!(!present(&rt, "rail-chat-folder-h"), "past the limit");
+    rt.update(|s, tx| s.start_rename(crate::rail::Paint::Folder("h".into()), tx));
+    rt.frame(0.016);
+    assert!(present(&rt, crate::rail_forms::RENAME_FIELD));
+}
+
+#[test]
+fn a_project_with_only_archived_chats_folds_and_unfolds() {
+    let mut s = shared_layout_state(1);
+    s.archive_chat("chat-0", true);
+    confirm_write(&mut s);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "rail-archived-toggle-p-a"));
+    tap(&mut rt, "project-chats-toggle-p-a");
+    confirm_layout_write(&mut rt);
+    assert!(!present(&rt, "rail-archived-toggle-p-a"), "folded");
+    tap(&mut rt, "project-chats-toggle-p-a");
+    confirm_layout_write(&mut rt);
+    assert!(present(&rt, "rail-archived-toggle-p-a"), "open again");
+}
+
+#[test]
+fn a_project_whose_only_row_is_an_empty_folder_has_the_fold_chevron() {
+    let mut s = shared_layout_state(0);
+    add_folder(&mut s, "f", "Docs");
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "rail-chat-folder-f"));
+    assert!(present(&rt, "project-chats-toggle-p-a"));
+}
+
+#[test]
+fn f2_on_the_collapsed_rail_shows_the_field_for_a_chat_in_a_folded_folder() {
+    let mut s = shared_layout_state(3);
+    add_folder(&mut s, "f", "Docs");
+    file(&mut s, &["chat-1"], "f");
+    fold_folder(&mut s, "f");
+    s.layout.record.rail_expanded = false;
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    rt.frame(0.05);
+    assert!(present(&rt, "rail-chat-chat-1"), "the collapsed rail lists every chat as an icon");
+    rt.update(|s, tx| s.start_chat_rename("chat-1", "Chat 1", tx));
+    rt.frame(0.05);
+    assert!(present(&rt, crate::rail_forms::RENAME_FIELD), "the field is drawn in the peek");
+}

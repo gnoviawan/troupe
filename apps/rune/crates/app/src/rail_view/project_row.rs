@@ -95,8 +95,19 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
     };
     let hidden = !s.project_chats_expanded(&project.id) && !naming_folder;
     // The collapsed rail draws no folder rows: its chats stand in a flat column.
-    let rows =
-        crate::rail_arrange::list_rows(&chats, s.session.sidebar.shown(), &project.id, collapsed);
+    // The chat being renamed stays under a folded folder, so its field shows.
+    let rows = crate::rail_arrange::list_rows(
+        &chats,
+        s.session.sidebar.shown(),
+        &project.id,
+        collapsed,
+        super::renaming_chat(s),
+    );
+    // The expanded rail's Archived shelf (none on the collapsed rail, as React's).
+    let archived_rows = if collapsed { Vec::new() } else { ix.project_archived(project) };
+    let archived: Vec<&Chat> = archived_rows.iter().map(|c| &**c).collect();
+    // The list folds when it draws anything: chats, a folder (even an empty one), or the shelf.
+    let has_rows = !rows.is_empty() || !archived.is_empty();
     let id = project.id.clone();
     let menu_id = project.id.clone();
     let key = format!("project-item-{}", project.id);
@@ -117,8 +128,8 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
             let shown = s.rail.focused_project.as_deref() == Some(project.id.as_str()) || menu_open_on(s, &project.id);
             // The project icon stays; the fold chevron sits at the row's end (`fold_toggle`).
             let lead = icon;
-            let fold = (!collapsed && !chats.is_empty()).then_some((!hidden, chats.len()));
-            let status = crate::rail_live_view::row_status(ix, project, &chats, hidden);
+            let fold = (!collapsed && has_rows).then_some((!hidden, chats.len()));
+            let status = crate::rail_live_view::row_status(ix, project, &rows, hidden);
             let marks = crate::rail_live_view::status_marks(t, project, &status);
             let row_label = crate::rail_live_view::project_label(project, is_active, status.crashed);
             let trailing = (!collapsed).then(|| row_actions(s, t, project, is_active, shown, marks, fold));
@@ -129,7 +140,7 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
             let card_id = project.id.clone();
             let drag_id = project.id.clone();
             // A press on the open project's row also folds or unfolds its chats.
-            let toggles = is_active && !chats.is_empty() && !collapsed;
+            let toggles = is_active && has_rows && !collapsed;
             let mut project_row = shell::project_row(
                 t,
                 &project.name,
@@ -176,11 +187,8 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
         }
     };
     let mut out = vec![row_el];
-    // The expanded rail's Archived shelf (none on the collapsed rail, as React's).
-    let archived_rows = if collapsed { Vec::new() } else { ix.project_archived(project) };
-    let archived: Vec<&Chat> = archived_rows.iter().map(|c| &**c).collect();
     // The collapsed rail has no chevron: a folded list is simply not drawn.
-    if hidden || (rows.is_empty() && archived.is_empty()) {
+    if hidden || !has_rows {
         return out;
     }
     if collapsed {
