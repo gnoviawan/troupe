@@ -77,6 +77,14 @@ pub struct SidebarSync {
     /// This device's `project-prefs` could not be read: its saved groups are unknown, so it
     /// does not import its arrangement (a groupless import would reach every device).
     pub(crate) prefs_unread: bool,
+    /// The project list was reordered here while the prefs were unreadable: the saved order
+    /// read later does not replace that.
+    pub(crate) reordered_unread: bool,
+    /// A read of the unreadable prefs is out (`Pending::RereadPrefs`).
+    prefs_rereading: bool,
+    /// When the unreadable prefs are read again (seconds), and how many reads came before.
+    prefs_retry_due: Option<f64>,
+    prefs_retries: usize,
     /// A read of the record failed: what is held may be stale. The next edit or link reads
     /// again before writing (a host that is down is not asked in a loop).
     reread_owed: bool,
@@ -218,8 +226,7 @@ impl State {
     /// device could not read, a record read that failed).
     pub(crate) fn sidebar_reconnected(&mut self) {
         if self.session.sidebar.prefs_unread && self.prefs_answered() {
-            log::info!("[sidebar-layout] reading this device's prefs again");
-            self.call(WsRequestType::StoreRead, json!({ "key": self.device_key(crate::sync::PREFS_KEY) }), Pending::RereadPrefs);
+            self.sidebar_reread_prefs();
         }
         if self.session.sidebar.reread_owed && !self.session.sidebar.writing && self.session.sidebar.read == Read::Done {
             self.sidebar_reconcile();
@@ -230,6 +237,7 @@ impl State {
     /// host with no shared record imports this device's arrangement with its saved groups (they
     /// join the store first, as React's `mergeRecoveredPrefs` does).
     pub(crate) fn sidebar_prefs_reread(&mut self, result: Result<Option<Value>, WsError>) {
+        self.session.sidebar.prefs_rereading = false;
         let record = match result {
             Ok(reply) => match crate::sync::stored_value(reply).map(serde_json::from_value::<model::prefs::Record>) {
                 Some(Ok(record)) => Some(record),
@@ -239,18 +247,73 @@ impl State {
             Err(e) => return log::warn!("[sidebar-layout] reading this device's prefs again failed: {}", e.code),
         };
         self.session.sidebar.prefs_unread = false;
-        if self.session.sidebar.layout.is_none() {
-            let saved = record.as_ref().map(|r| r.groups.clone()).unwrap_or_default();
-            let store = &mut self.session.projects.store;
-            for group in saved {
-                if !store.groups.iter().any(|g| g.id == group.id) {
-                    store.groups.push(group);
-                }
-            }
-        }
+        self.sidebar_merge_recovered(record.as_ref());
         self.projects_step(model::projects::Event::LoadProjectPrefs(record));
         self.hydrate_project_secrets();
         self.sidebar_settle();
+    }
+
+    /// Read this device's unreadable `project-prefs` again.
+    fn sidebar_reread_prefs(&mut self) {
+        log::info!("[sidebar-layout] reading this device's prefs again");
+        self.session.sidebar.prefs_rereading = true;
+        self.call(WsRequestType::StoreRead, json!({ "key": self.device_key(crate::sync::PREFS_KEY) }), Pending::RereadPrefs);
+    }
+
+    /// While the prefs stay unreadable on a live link, read them again after 1 s, 5 s, then
+    /// every 30 s: a store that recovers lets this device import without a new link. Returns
+    /// when to wake next.
+    pub(crate) fn sidebar_prefs_tick(&mut self, now: f64) -> Option<f64> {
+        const WAITS: [f64; 3] = [1.0, 5.0, 30.0];
+        let live = self.session.status == client::link::Status::Live;
+        let sync = &self.session.sidebar;
+        if !sync.prefs_unread || !live || !self.prefs_answered() || sync.prefs_rereading {
+            if !self.session.sidebar.prefs_unread {
+                self.session.sidebar.prefs_retries = 0;
+            }
+            self.session.sidebar.prefs_retry_due = None;
+            return None;
+        }
+        let due = *self
+            .session
+            .sidebar
+            .prefs_retry_due
+            .get_or_insert(now + WAITS[self.session.sidebar.prefs_retries.min(WAITS.len() - 1)]);
+        if due > now {
+            return Some(due);
+        }
+        self.session.sidebar.prefs_retry_due = None;
+        self.session.sidebar.prefs_retries += 1;
+        self.sidebar_reread_prefs();
+        None
+    }
+
+    /// Prefs read again after they were unreadable (`mergeRecoveredPrefs`): with no shared
+    /// record held, their saved groups join the store, and their saved order comes back unless
+    /// the list was reordered meanwhile, so the first import carries this device's arrangement.
+    pub(crate) fn sidebar_merge_recovered(&mut self, record: Option<&model::prefs::Record>) {
+        let reordered = std::mem::take(&mut self.session.sidebar.reordered_unread);
+        if self.session.sidebar.layout.is_some() || self.session.sidebar.unsupported {
+            return;
+        }
+        let Some(record) = record else { return };
+        let store = &mut self.session.projects.store;
+        for group in &record.groups {
+            if !store.groups.iter().any(|g| g.id == group.id) {
+                store.groups.push(group.clone());
+            }
+        }
+        if reordered || record.order.is_empty() || !store.is_loaded {
+            return;
+        }
+        let rank = |id: &str| record.order.iter().position(|o| o == id).unwrap_or(record.order.len());
+        let ids: Vec<String> = store.projects.iter().map(|p| p.id.clone()).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_by_key(|id| rank(id));
+        if sorted != ids {
+            log::info!("[sidebar-layout] this device's saved project order is back");
+            self.projects_step(ProjectEvent::ReorderProjects(sorted));
+        }
     }
 
     /// A read of the record answered (after a lost import).
@@ -498,6 +561,7 @@ impl State {
         self.session.sidebar.writing = false;
         match result {
             Ok(reply) => {
+                let before = self.session.sidebar.layout.clone();
                 self.sidebar_hold(stored_raw(reply.as_ref()));
                 if self.session.sidebar.unsupported || self.session.sidebar.layout.is_none() {
                     // Another device wrote a version this build cannot read, or the record is
@@ -511,6 +575,9 @@ impl State {
                     }
                     return;
                 }
+                // The op retries on the newer record; an arrangement queued behind it that the
+                // other device's write made stale goes.
+                self.sidebar_drop_stale_arrangements(before.as_ref());
                 let Some(op) = self.session.sidebar.pending.front().cloned() else { return };
                 let mut next = self.session.sidebar.layout.clone().unwrap_or_default();
                 apply(&mut next, &op);
@@ -548,14 +615,17 @@ impl State {
                 // No record (yet, or a failed import): settle again, which imports.
                 self.sidebar_hold(None);
                 self.sidebar_settle();
-            } else if self.session.sidebar.layout.is_some() {
-                // The record may be gone, or the host failed to read it for the watch: a read
-                // tells which (`sidebar_read` imports again when it is gone).
+            } else if self.session.sidebar.layout.is_some() || self.session.sidebar.unsupported {
+                // The record may be gone (an unreadable one too), or the host failed to read it
+                // for the watch: a read tells which (`sidebar_read` imports again when it is gone).
                 self.sidebar_reconcile();
             }
             return;
         }
+        let before = self.session.sidebar.layout.clone();
         self.sidebar_hold(state.get("value").cloned());
+        // An arrangement still queued (its write failed) is not written over another device's.
+        self.sidebar_drop_stale_arrangements(before.as_ref());
         if self.session.sidebar.settled {
             self.sidebar_push();
         } else {

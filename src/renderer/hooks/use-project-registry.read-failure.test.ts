@@ -212,6 +212,61 @@ describe('useProjectRegistry', () => {
       })
     }, 15000)
 
+    it('brings the saved project order back once the prefs read recovers', async () => {
+      h.store.set('project-prefs', {
+        projects: {},
+        groups: [],
+        order: ['c', 'a', 'b'],
+        updatedAt: 't'
+      } satisfies ProjectPrefsRecord)
+      for (let i = 0; i < 1 + 3; i++) {
+        vi.mocked(persistenceApi.read).mockImplementationOnce(async () => ({
+          success: false,
+          code: 'TIMEOUT',
+          error: 'store socket did not answer'
+        }))
+      }
+      mount()
+      await waitFor(() => expect(h.subscribe).toHaveBeenCalled(), { timeout: 8000 })
+      act(() => watchHandlers().onState(list([summary('a'), summary('b'), summary('c')])))
+      await waitFor(() => expect(useProjectStore.getState().isLoaded).toBe(true))
+      // Unreadable at boot: the registry's order.
+      expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['a', 'b', 'c'])
+      await waitFor(
+        () => expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['c', 'a', 'b']),
+        { timeout: 9000 }
+      )
+    }, 15000)
+
+    it('keeps a reorder made while the prefs were unreadable once they recover', async () => {
+      h.store.set('project-prefs', {
+        projects: {},
+        groups: [{ id: 'g-old', name: 'Old group', projectIds: [] }],
+        order: ['c', 'a', 'b'],
+        updatedAt: 't'
+      } satisfies ProjectPrefsRecord)
+      for (let i = 0; i < 1 + 3; i++) {
+        vi.mocked(persistenceApi.read).mockImplementationOnce(async () => ({
+          success: false,
+          code: 'TIMEOUT',
+          error: 'store socket did not answer'
+        }))
+      }
+      mount()
+      await waitFor(() => expect(h.subscribe).toHaveBeenCalled(), { timeout: 8000 })
+      act(() => watchHandlers().onState(list([summary('a'), summary('b'), summary('c')])))
+      await waitFor(() => expect(useProjectStore.getState().isLoaded).toBe(true))
+      act(() => {
+        const projects = useProjectStore.getState().projects
+        useProjectStore.setState({ projects: [projects[1]!, projects[0]!, projects[2]!] })
+      })
+      await waitFor(
+        () => expect(useProjectStore.getState().groups.map((g) => g.name)).toEqual(['Old group']),
+        { timeout: 9000 }
+      )
+      expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['b', 'a', 'c'])
+    }, 15000)
+
     it('stops retrying the prefs read once the hook is unmounted', async () => {
       vi.mocked(persistenceApi.read).mockImplementationOnce(async () => ({
         success: false,
