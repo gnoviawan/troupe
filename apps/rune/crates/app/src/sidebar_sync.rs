@@ -10,7 +10,8 @@
 //! - After that, a group or order edit (an `arrangeProjects` op) and the Rail's own ops (folds,
 //!   Show more, focus mode) are shown at once and written in order with compare-and-set, one
 //!   on the wire at a time. A write another device beat is read again and its op applied to
-//!   what it holds, up to [`WRITE_ATTEMPTS`] times; a refused op drops out of what is shown.
+//!   what it holds, up to [`WRITE_ATTEMPTS`] times; a refused op drops out of what is shown,
+//!   except a fold a view-only connection may not write, which stays on this device.
 //! - A watched write of another device replaces the store's arrangement.
 
 use model::persistence;
@@ -31,6 +32,14 @@ pub(crate) const KEY: &str = "shared/cas/sidebar/layout";
 /// Writes lost to another device before an edit is given up.
 pub(crate) const WRITE_ATTEMPTS: u32 = 3;
 const CAS_FAILED: &str = "STORE_CAS_FAILED";
+/// The host refused a write: this connection is view-only.
+const FORBIDDEN: &str = "forbidden";
+
+/// The ops a view-only connection keeps on this device when the host refuses them: how the Rail
+/// is folded, not what it holds (`isDeviceOnlyOp` in `sidebar-layout-sync.ts`).
+pub(crate) fn is_device_only(op: &Op) -> bool {
+    matches!(op, Op::SetCollapsed { .. } | Op::SetShowAll { .. } | Op::FoldProjects { .. } | Op::SetFocusMode { .. })
+}
 
 /// Where the record's read stands on this link.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,7 +72,11 @@ pub struct SidebarSync {
     pub(crate) writing: bool,
     /// Ops shown but not confirmed yet, oldest first; the oldest is the one on the wire.
     pending: VecDeque<Op>,
-    /// `layout` with `pending` applied: what the Rail draws.
+    /// Folds the host refused because this connection is view-only: they stay on this device,
+    /// shown over the record, until a write of this device lands (it may change the shared
+    /// record then, which every device follows).
+    device_only: Vec<Op>,
+    /// `layout` with `device_only` and `pending` applied: what the Rail draws.
     shown: Option<Layout>,
     /// Bumped whenever `shown` changes, for the rail's list stamp.
     pub(crate) generation: u64,
@@ -97,7 +110,7 @@ impl SidebarSync {
     fn refresh(&mut self) {
         self.shown = self.layout.as_ref().map(|layout| {
             let mut shown = layout.clone();
-            for op in &self.pending {
+            for op in self.device_only.iter().chain(&self.pending) {
                 apply(&mut shown, op);
             }
             shown
@@ -496,6 +509,8 @@ impl State {
                 let sync = &mut self.session.sidebar;
                 sync.layout = Some(next);
                 sync.expected = stored;
+                // This device can change the shared record: the folds it kept to itself give way.
+                sync.device_only.clear();
                 if write == Write::Import {
                     sync.refresh();
                     // An edit made while the import was out goes now.
@@ -519,6 +534,21 @@ impl State {
                 log::warn!("[sidebar-layout] importing the shared layout failed: {}", e.code);
                 self.session.sidebar.settled = false;
                 return;
+            }
+            (Err(e), Write::Op(_))
+                if e.code == FORBIDDEN && self.session.sidebar.pending.front().is_some_and(is_device_only) =>
+            {
+                // A view-only connection: the fold holds on this device instead of reverting.
+                log::info!("[sidebar-layout] this device is view-only; keeping the fold on this device");
+                let sync = &mut self.session.sidebar;
+                if let Some(op) = sync.pending.pop_front() {
+                    sync.device_only.push(op);
+                }
+                sync.refresh();
+                // Another device wrote while the refused write was out: read what it holds.
+                if std::mem::take(&mut sync.missed) {
+                    return self.sidebar_reconcile();
+                }
             }
             (Err(e), Write::Op(_))
                 if e.code == CAS_FAILED && matches!(self.session.sidebar.pending.front(), Some(Op::ArrangeProjects { .. })) =>

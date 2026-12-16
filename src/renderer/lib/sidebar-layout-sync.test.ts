@@ -1,5 +1,5 @@
 import type { IpcResult, PersistenceKeyChange } from '@shared/types/ipc.types'
-import type { SidebarArrangement } from '@shared/types/sidebar-layout.types'
+import type { SidebarArrangement, SidebarLayoutRecord } from '@shared/types/sidebar-layout.types'
 import { describe, expect, it } from 'vitest'
 import {
   applySidebarOp,
@@ -550,6 +550,70 @@ describe('createSidebarLayoutSync: ops from the Rail', () => {
     expect(shownFocus.at(-1)).toBe(false)
     await refusing.idle()
     expect(shownFocus.at(-1)).toBe(true)
+  })
+})
+
+describe('createSidebarLayoutSync: a view-only connection', () => {
+  function viewer() {
+    const record = applySidebarOp(emptySidebarLayout(), { op: 'placeProjects', ids: ['a'] })
+    const host = { stored: record as unknown, canWrite: false, writes: 0, reads: 0 }
+    const shown: (SidebarLayoutRecord | null)[] = []
+    const sync = createSidebarLayoutSync({
+      persistence: {
+        read: async () => {
+          host.reads += 1
+          return { success: true, data: structuredClone(host.stored) } as never
+        },
+        write: async (_key, data) => {
+          host.writes += 1
+          if (!host.canWrite) {
+            return { success: false, error: 'connection is view-only', code: 'forbidden' }
+          }
+          host.stored = data
+          return { success: true, data: undefined }
+        }
+      },
+      readStore: () => null,
+      applyToStore: () => {},
+      log: () => {},
+      onLayout: (layout) => shown.push(layout)
+    })
+    return { host, shown, sync }
+  }
+
+  it('keeps a fold the host refused on this device', async () => {
+    const { host, shown, sync } = viewer()
+    await sync.start()
+    sync.apply({ op: 'foldProjects', ids: ['a'], collapsed: true })
+    sync.apply({ op: 'setShowAll', section: 'a', showAll: true })
+    await sync.idle()
+    expect(host.writes).toBe(2)
+    const last = shown.at(-1)
+    expect(last?.projects.a?.collapsed).toBe(true)
+    expect(last?.sections.a?.showAll).toBe(true)
+    // Nothing reverted it: no read of the host after the refusal.
+    expect(host.reads).toBe(1)
+  })
+
+  it('still rolls back an edit of what the Rail holds', async () => {
+    const { shown, sync } = viewer()
+    await sync.start()
+    sync.apply({ op: 'setPinned', id: 'chat', pinned: true, lower: null, upper: null })
+    await sync.idle()
+    expect(shown.at(-1)?.chats.chat).toBeUndefined()
+  })
+
+  it('gives the folds kept on this device up once a write of it lands', async () => {
+    const { host, shown, sync } = viewer()
+    await sync.start()
+    sync.apply({ op: 'foldProjects', ids: ['a'], collapsed: true })
+    await sync.idle()
+    host.canWrite = true
+    sync.apply({ op: 'setShowAll', section: 'a', showAll: true })
+    await sync.idle()
+    const last = shown.at(-1)
+    expect(last?.sections.a?.showAll).toBe(true)
+    expect(last?.projects.a?.collapsed).toBeUndefined()
   })
 })
 
