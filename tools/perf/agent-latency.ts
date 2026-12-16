@@ -343,12 +343,20 @@ async function oneRun(args: AgentLatencyArgs, runDir: string): Promise<AgentLate
         },
         300_000
       )
-      .catch((err: Error) => errors.push(err.message))
-    await Promise.race([turnEnded, reply.then(() => undefined)])
+      .then(() => undefined)
+      .catch((err: Error) => {
+        errors.push(err.message)
+      })
+    await Promise.race([turnEnded, reply])
+    // The turn's end is the event's time when it came first; the host replies
+    // only after it flushes the session, so wait for that reply too: a failed
+    // flush must reach the report before the socket closes.
+    const turnEndedAt = turnEndAt ?? performance.now()
+    await reply
     // Late chunks still in flight after the reply: give the writer a beat.
     await new Promise((r) => setTimeout(r, 250))
     unlisten()
-    const turnMs = (turnEndAt ?? performance.now()) - t
+    const turnMs = turnEndedAt - t
     const messageChunks = socket.events.filter((e) => isChunk(e.type)).length
     const framesReceived = socket.framesReceived
     const bytesReceived = socket.bytesReceived
@@ -429,13 +437,15 @@ export function formatAgentLatency(runs: AgentLatencyRun[], args: AgentLatencyAr
 }
 
 export async function runAgentLatency(args: AgentLatencyArgs): Promise<string> {
-  const outDir =
+  // Absolute: the server compares the session cwd with the absolute project root.
+  const outDir = path.resolve(
     args.out ??
-    path.join(
-      TOOLKIT_ROOT,
-      'results',
-      `agent-latency-${new Date().toISOString().replace(/[:.]/g, '-')}`
-    )
+      path.join(
+        TOOLKIT_ROOT,
+        'results',
+        `agent-latency-${new Date().toISOString().replace(/[:.]/g, '-')}`
+      )
+  )
   await mkdir(outDir, { recursive: true })
   const runs: AgentLatencyRun[] = []
   for (let i = 0; i < args.runs; i++) {
