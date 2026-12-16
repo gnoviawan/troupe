@@ -242,6 +242,10 @@ pub struct ComposerUi {
     pub(crate) launch_claim: Option<Option<String>>,
     /// What a composer with no draft yet draws.
     pub empty: Draft,
+    /// The agent's predicted next prompt, by chat (`composer_suggestion`). Live only.
+    pub(crate) suggestions: BTreeMap<String, model::prompt_suggestion::Held>,
+    /// The chats whose composer the last view build drew offering its suggestion.
+    pub(crate) suggestion_drawn: std::cell::RefCell<std::collections::BTreeSet<String>>,
     /// The agent reads went out on this link.
     pub agents_asked: bool,
     /// Chats the launcher started, by session, with their project: their dock takes the
@@ -546,6 +550,7 @@ impl State {
         self.composer_draft_edited(host);
         self.session.composer.attach.last_host = Some(host.clone());
         self.end_stale_history(host);
+        self.suggestion_edited(host);
         let trigger = self.draft(host).and_then(|d| field::trigger(&d.edit));
         let draft = self.draft_mut(host);
         draft.highlight = 0;
@@ -623,11 +628,11 @@ impl State {
         }
     }
 
-    /// The menu's keys: move, pick, back out and close. With no menu open, Escape stops a
-    /// running turn.
+    /// The menu's keys: move, pick, back out and close. With no menu open, Tab takes the
+    /// agent's suggestion, Escape dismisses it, and Escape stops a running turn.
     pub(crate) fn composer_key(&mut self, host: &Host, key: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(view) = self.menu_view(host) else {
-            return self.composer_stop_key(host, key);
+            return self.composer_suggestion_key(host, key, tx) || self.composer_stop_key(host, key);
         };
         let items: Vec<Item> = menu::flat(&view.sections).into_iter().cloned().collect();
         let plain = !key.mods.shift && !key.mods.cmd && !key.mods.ctrl && !key.mods.alt;

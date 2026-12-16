@@ -784,6 +784,19 @@ export interface AgentWorkingEvent {
   sessionId: SessionId
   working: boolean
 }
+/** One prompt the agent predicts the user will send next (text only). */
+export interface PromptSuggestion {
+  text: string
+}
+/**
+ * The agent's whole list of predicted next prompts for a session, most likely
+ * first (ACP `prompt_suggestions_update`). Live only; `[]` withdraws them.
+ */
+export interface PromptSuggestionsEvent {
+  agentId: AgentId
+  sessionId: SessionId
+  suggestions: PromptSuggestion[]
+}
 /** The commands the agent left running in a session now (the whole list). */
 export interface BackgroundCommandsEvent extends BackgroundCommandList {
   agentId: AgentId
@@ -903,6 +916,7 @@ export const ACP_EVENTS = {
   antigravityLimitAction: 'acp:antigravity_limit_action',
   agentWorking: 'acp:agent_working',
   backgroundCommands: 'acp:background_commands',
+  promptSuggestions: 'acp:prompt_suggestions',
   browserOpenRequest: 'acp:browser_open_request',
   agentSignInRequest: 'acp:agent_sign_in_request',
   agentSignInResolved: 'acp:agent_sign_in_resolved',

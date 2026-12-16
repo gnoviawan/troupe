@@ -57,10 +57,14 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
     // An older chat opens read-only (`olderReadOnly`): its composer is off and says why.
     let older = matches!(host, Host::Chat(id) if s.session.chat.acp.is_older_chat(id));
     let placeholder = placeholder(older, stopped.is_some() && !codex, launching, place);
+    // The agent's predicted next prompt takes the ordinary placeholder's place
+    // (`ChatInputBar`'s placeholder): a read-only, stopped or starting chat keeps its own.
+    let ordinary = placeholder == view::PLACEHOLDER || placeholder == view::PHONE_PLACEHOLDER;
+    let suggestion = if ordinary { s.offered_suggestion(host) } else { None };
     // React drops the docked fold on a narrow pane (`toolbarMode === 'narrow'`): the field keeps
     // its own row, so the hint and Send cannot be squeezed into the chip row.
     let narrow = place != Place::Phone && s.composer_narrow(host);
-    let spec = Spec {
+    let mut spec = Spec {
         chat: matches!(host, Host::Chat(_)),
         key: host.key(),
         edit: &draft.edit,
@@ -85,7 +89,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                 // takes its tab: edits made meanwhile would be lost.
                 Host::Chat(id) => !s.session.chat.loaded.contains(id) || older || (closed && !s.resumable_stop(id)) || s.restart_pending(id),
             },
-        placeholder: placeholder.to_owned(),
+        placeholder: suggestion.unwrap_or(placeholder).to_owned(),
         agent: s.agent_label(host),
         agent_visual: crate::agent_icons::shown_data(s, host),
         agents: s.agent_choices(host),
@@ -113,6 +117,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         queue_announcement: draft.queue_announcement.clone(),
         // Prompt recall is off on the phone (`enabled: !isMobileShell`).
         history: if place == Place::Phone { None } else { s.history_position(host) },
+        suggestion: suggestion.is_some(),
         prompt: match host {
             Host::Chat(id) => {
                 // One notice at a time: a stopped chat, else the usage limit, else a turn error.
@@ -151,6 +156,12 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         usage: s.usage_view(host),
         cta: s.launcher_update_cta(t, host, place == Place::Phone),
     };
+    // A field that takes no input offers nothing (`enabled: !disabled`).
+    if spec.disabled && spec.suggestion {
+        spec.suggestion = false;
+        spec.placeholder = placeholder.to_owned();
+    }
+    s.note_suggestion_drawn(host, spec.suggestion);
     view::composer(t, spec, &State::composer_hooks(host))
 }
 

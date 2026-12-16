@@ -85,6 +85,9 @@ mod npx_missing_bin;
 mod npx_selfheal;
 mod subagent_settle;
 mod project_binding;
+mod prompt_suggestions;
+#[cfg(test)]
+mod prompt_suggestions_tests;
 mod reopen;
 mod reopen_gate;
 pub use reopen_gate::HostMove;

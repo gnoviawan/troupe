@@ -32,8 +32,8 @@ import {
 import { WEB_TERMINAL_ERROR_CODES } from './web-terminal-protocol.types'
 
 describe('web-protocol.types — event/request type registries (AC2)', () => {
-  it('exports exactly 25 event types including durable user prompts, host records, switch markers, legacy model switches, the live agent_working and background_commands states + delivery frames', () => {
-    expect(WS_EVENT_TYPES).toHaveLength(25)
+  it('exports exactly 26 event types including durable user prompts, host records, switch markers, legacy model switches, the live agent_working, background_commands and prompt_suggestions states + delivery frames', () => {
+    expect(WS_EVENT_TYPES).toHaveLength(26)
     // The 16 from events.rs (prefix-dropped) + auth_required.
     const expected16FromEvents = [
       'agent_spawned',

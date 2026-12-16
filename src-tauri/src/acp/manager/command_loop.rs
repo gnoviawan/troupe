@@ -78,6 +78,7 @@ pub(super) async fn run_command_loop(
     if profile.native_subagents {
         log::info!("[acp] agent {agent_id}: advertising native subagent sessions");
     }
+    log::info!("[acp] agent {agent_id}: advertising prompt suggestions");
     let init_message = match initialize_message(&init_request, profile.native_subagents) {
         Ok(message) => message,
         Err(error) => {
@@ -2070,7 +2071,8 @@ pub(super) fn send_reply<T>(slot: &ReplySlot<T>, value: Result<T, String>) {
 }
 
 /// Typed initialize plus the capabilities SDK 1.3 cannot set: Codex gateway
-/// auth, and (verified Claude and Codex adapters) native subagent sessions.
+/// auth, prompt suggestions, and (verified Claude and Codex adapters) native
+/// subagent sessions.
 pub(super) fn initialize_message(
     request: &InitializeRequest,
     native_subagents: bool,
@@ -2079,6 +2081,7 @@ pub(super) fn initialize_message(
     if native_subagents {
         super::native_subagents::advertise_subagents(&mut value);
     }
+    super::prompt_suggestions::advertise_prompt_suggestions(&mut value);
     if let Some(auth) = value
         .get_mut("clientCapabilities")
         .and_then(|caps| caps.get_mut("auth"))

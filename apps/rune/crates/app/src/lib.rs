@@ -133,6 +133,9 @@ mod composer_fold;
 #[cfg(test)]
 mod composer_fold_tests;
 mod composer_keys;
+mod composer_suggestion;
+#[cfg(test)]
+mod composer_suggestion_tests;
 mod composer_mention_contexts;
 #[cfg(test)]
 mod composer_mention_contexts_tests;

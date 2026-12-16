@@ -70,6 +70,7 @@ import { ComposerAddSheet } from './composer/ComposerAddSheet'
 import { ComposerConnectorsButton, ComposerFootRow, ComposerRaised } from './composer/ComposerFoot'
 import { ComposerHistoryHint } from './composer/ComposerHistoryHint'
 import { ComposerSendButton } from './composer/ComposerSendButton'
+import { ComposerSuggestionHint } from './composer/ComposerSuggestionHint'
 import { blurComposerEditor, insertComposerTrigger } from './composer/insert-composer-trigger'
 import { insertComposerTool } from './composer/insert-pill'
 import {
@@ -95,6 +96,7 @@ import { useComposerDraft } from './use-composer-draft'
 import { useComposerDraftStart } from './use-composer-draft-start'
 import { useComposerMentions } from './use-composer-mentions'
 import { useComposerPromptHistory } from './use-composer-prompt-history'
+import { useComposerPromptSuggestion } from './use-composer-prompt-suggestion'
 import { useComposerSendLock } from './use-composer-send-lock'
 import { useScrollEditorOnOsk } from './use-scroll-editor-on-osk'
 
@@ -451,6 +453,28 @@ export function ChatInputBar({
     enabled: !disabled && !sending && draftHydrated && !isMobileShell
   })
 
+  const fillSuggestion = useCallback(
+    (text: string) => {
+      setValue(text)
+      updateMentionsStable(text, text.length)
+      scheduleRestoreCaret(text.length)
+    },
+    [setValue, updateMentionsStable, scheduleRestoreCaret]
+  )
+  const {
+    suggestion,
+    onSuggestionKeyDown,
+    accept: acceptSuggestion
+  } = useComposerPromptSuggestion({
+    session,
+    busy,
+    empty: value.length === 0 && attachments.length === 0,
+    menuOpen: slashOpen || mentionMenuOpen,
+    browsingHistory: historyPosition !== null,
+    enabled: !disabled && !sending && draftHydrated,
+    fill: fillSuggestion
+  })
+
   const canSend = !disabled && !sending && (value.trim().length > 0 || attachments.length > 0)
   const showStop = busy && !canSend
 
@@ -523,6 +547,7 @@ export function ChatInputBar({
       // accessibility baseline (parity with `AgentLauncher`).
       if (onHistoryKeyDown(event) === true) return true
       if (onSlashOrMentionKeyDown(event) === true) return true
+      if (onSuggestionKeyDown(event) === true) return true
       if (event.key === 'Escape' && busy) {
         event.preventDefault()
         onCancel()
@@ -554,7 +579,16 @@ export function ChatInputBar({
       }
       return undefined
     },
-    [onSlashOrMentionKeyDown, onHistoryKeyDown, busy, showStop, onCancel, submit, isMobileShell]
+    [
+      onSlashOrMentionKeyDown,
+      onHistoryKeyDown,
+      onSuggestionKeyDown,
+      busy,
+      showStop,
+      onCancel,
+      submit,
+      isMobileShell
+    ]
   )
 
   // Load externally-seeded text (edit a message, pick a starter prompt), then
@@ -769,6 +803,9 @@ export function ChatInputBar({
                   removeDisabled={disabled || sending}
                 />
                 {historyPosition && <ComposerHistoryHint {...historyPosition} />}
+                {suggestion && (
+                  <ComposerSuggestionHint phone={isMobileShell} onAccept={acceptSuggestion} />
+                )}
                 {/* Opens on focus: the body's height and the editor's place are
                   set by useComposerFold; the toolbar sits on the body's bottom. */}
                 <div
@@ -847,11 +884,13 @@ export function ChatInputBar({
                         placeholder={
                           disabled
                             ? disabledPlaceholder
-                            : hasCommandToken
-                              ? 'Add a message (optional)…'
-                              : isMobileShell
-                                ? COMPOSER_PHONE_PLACEHOLDER
-                                : 'Ask anything… (/ for commands, @ for files and chats)'
+                            : suggestion
+                              ? suggestion
+                              : hasCommandToken
+                                ? 'Add a message (optional)…'
+                                : isMobileShell
+                                  ? COMPOSER_PHONE_PLACEHOLDER
+                                  : 'Ask anything… (/ for commands, @ for files and chats)'
                         }
                       />
                     </SkillFilesProvider>

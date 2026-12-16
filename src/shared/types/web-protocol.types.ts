@@ -179,6 +179,9 @@ export const WS_EVENT_TYPES = [
   // Live-only, never persisted: the session's whole list of commands the agent
   // left running, replacing the previous one (reliable tier).
   'background_commands',
+  // Live-only, never persisted: the prompts the agent predicts the user will
+  // send next, replacing the previous list; `[]` withdraws them (reliable tier).
+  'prompt_suggestions',
   // Top-level frame `{ type: 'gap', sid }` (no `seq`): LOSSY events of `sid`
   // were dropped for this connection because it could not keep up. The client
   // installs an atomic snapshot of the session.
@@ -542,6 +545,7 @@ export const WS_EVENT_TIERS: Readonly<Record<WsEventType, ReliabilityTier>> = {
   local_title_generated: WS_RELAY_TIERS.RELIABLE,
   agent_working: WS_RELAY_TIERS.RELIABLE,
   background_commands: WS_RELAY_TIERS.RELIABLE,
+  prompt_suggestions: WS_RELAY_TIERS.RELIABLE,
   // Frames about delivery itself: a gap must reach the client in order, and a
   // heartbeat is never queued, so neither may be a lossy event.
   gap: WS_RELAY_TIERS.RELIABLE,

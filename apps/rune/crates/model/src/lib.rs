@@ -36,6 +36,7 @@ pub mod link_previews;
 pub mod login_terminal;
 pub mod new_project;
 pub mod notify;
+pub mod prompt_suggestion;
 pub mod note_markdown;
 pub mod notes;
 pub mod overlay;

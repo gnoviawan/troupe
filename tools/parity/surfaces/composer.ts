@@ -1,9 +1,11 @@
+import { MATRIX_PROMPTS, SUGGEST_REPLY, SUGGESTION } from '../agent/matrix-agent'
 import type { Surface } from '../types'
 import {
   CHAT_SETTLED,
   click,
   css,
   DASHBOARD,
+  gone,
   label,
   openChat,
   press,
@@ -45,6 +47,26 @@ export const COMPOSER: Surface[] = [
         'c-recall',
         [click(css('[contenteditable="true"], textarea')), press('ArrowUp')],
         see('History 1/')
+      )
+    ]
+  },
+  {
+    id: 'composer.suggestion',
+    area: 'composer',
+    title: 'Prompt suggestion (Tab to use)',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      step('b-open', [openChat, wait(1500)], CHAT_SETTLED),
+      step(
+        'c-offered',
+        [composer, type(MATRIX_PROMPTS.suggest), press('Enter'), wait(4000)],
+        see(SUGGEST_REPLY, SUGGESTION, 'to use suggestion')
+      ),
+      step(
+        'd-filled',
+        [composer, press('Tab'), wait(500)],
+        [...see(SUGGESTION), gone('to use suggestion')]
       )
     ]
   },

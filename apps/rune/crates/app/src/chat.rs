@@ -432,6 +432,11 @@ impl State {
         if !self.session.chat.loaded.contains(session) && !self.session.chat.oneshot_sessions.contains(session) {
             return;
         }
+        // The composer's predicted next prompt, not a transcript event.
+        if event.kind == WsEventType::PromptSuggestions {
+            self.prompt_suggestions_event(&event);
+            return;
+        }
         match to_event(&event) {
             Some(Ok(e)) => {
                 self.session.chat.motion.note();
