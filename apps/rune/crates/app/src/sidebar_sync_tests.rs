@@ -377,14 +377,16 @@ fn prefs_unreadable_at_boot_are_read_again_on_the_next_link_and_then_imported() 
 }
 
 #[test]
-fn a_refused_arrangement_leaves_the_store_before_the_read_lands() {
+fn a_refused_arrangement_leaves_the_store_once_the_read_shows_another_order() {
     let mut s = loaded();
     let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
     s.apply(first_frame(Some(&layout)));
     s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
     let (write, _) = last_call(&s, WsRequestType::StoreWrite);
     s.apply(cas_failed(write));
-    assert_eq!(names(&s), ["p-a", "p-b", "p-c"], "the store shows the held record again");
+    // The read says whether the race was lost to an arrangement (the reorder goes) or to a chat
+    // edit (it goes again): until then the store keeps it.
+    assert_eq!(names(&s), ["p-b", "p-a", "p-c"]);
     // A project selected before the read lands queues nothing.
     s.projects_step(ProjectEvent::SelectProject("p-b".into()));
     let (reread, _) = last_call(&s, WsRequestType::StoreRead);
@@ -394,6 +396,8 @@ fn a_refused_arrangement_leaves_the_store_before_the_read_lands() {
     });
     s.apply(read_reply(reread, stored(&theirs)));
     assert_eq!(last_call(&s, WsRequestType::StoreWrite).0, write, "nothing is written over their group");
+    assert_eq!(names(&s), ["p-a", "p-b", "p-c"]);
+    assert_eq!(s.session.projects.store.groups.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["g"]);
 }
 
 #[test]
@@ -650,4 +654,176 @@ fn folds_kept_on_this_device_give_way_once_a_write_of_it_lands() {
     let shown = s.session.sidebar.shown().expect("a layout");
     assert_eq!(shown.sections["p-b"].show_all, Some(true));
     assert_eq!(shown.projects.get("p-a").and_then(|p| p.collapsed), None, "the shared record rules again");
+}
+
+fn abc() -> Layout {
+    shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] })
+}
+
+fn writes(s: &State) -> usize {
+    layout_calls(s).iter().filter(|(_, k, _)| *k == WsRequestType::StoreWrite).count()
+}
+
+#[test]
+fn a_reconnect_does_not_write_a_queued_reorder_over_another_devices_order() {
+    let mut s = loaded();
+    s.apply(first_frame(Some(&abc())));
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    let (write, _) = last_call(&s, WsRequestType::StoreWrite);
+    // The link drops with the reorder pending; another device reorders meanwhile.
+    s.begin();
+    s.apply(Output::Status(client::link::Status::Live));
+    let theirs = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-a".into(), "p-b".into()] });
+    s.apply(first_frame(Some(&theirs)));
+    let (latest, _) = last_call(&s, WsRequestType::StoreWrite);
+    assert_eq!(latest, write, "the stale reorder is not flushed against the new value");
+    assert_eq!(names(&s), ["p-c", "p-a", "p-b"]);
+}
+
+#[test]
+fn a_reconnect_keeps_a_queued_reorder_when_the_order_did_not_change() {
+    let mut s = loaded();
+    s.apply(first_frame(Some(&abc())));
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    let (write, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.begin();
+    s.apply(Output::Status(client::link::Status::Live));
+    s.apply(first_frame(Some(&abc())));
+    let (latest, payload) = last_call(&s, WsRequestType::StoreWrite);
+    assert_ne!(latest, write, "the reorder goes on the new link");
+    let next = sidebar_layout::parse(&payload["value"]["data"]);
+    assert_eq!(sidebar_layout::project_arrangement(&next, &names(&s)).ungrouped, ["p-b", "p-a", "p-c"]);
+}
+
+#[test]
+fn selecting_a_project_after_a_lost_fold_race_writes_no_reorder() {
+    let mut s = loaded();
+    s.apply(first_frame(Some(&abc())));
+    s.sidebar_apply(Op::SetFocusMode { on: false });
+    let (write, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(cas_failed(write));
+    let (reread, _) = last_call(&s, WsRequestType::StoreRead);
+    let theirs = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-a".into(), "p-b".into()] });
+    s.apply(read_reply(reread, stored(&theirs)));
+    let (fold, payload) = last_call(&s, WsRequestType::StoreWrite);
+    assert_ne!(fold, write, "the fold goes again");
+    // Even with the store still on the order it had before the read (as it stayed before the
+    // read was pushed), a selection is no edit: only what a step changes is.
+    s.session.projects.store.projects.sort_by(|a, b| a.id.cmp(&b.id));
+    s.projects_step(ProjectEvent::SelectProject("p-b".into()));
+    s.apply(written(fold, &payload["value"]));
+    assert_eq!(writes(&s), 2, "no reorder is queued by the selection");
+    assert_eq!(s.session.sidebar.pending.len(), 0);
+}
+
+#[test]
+fn a_reorder_that_lost_to_a_chat_edit_is_written_again() {
+    let mut s = loaded();
+    let layout = abc();
+    s.apply(first_frame(Some(&layout)));
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    let (write, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(cas_failed(write));
+    assert_eq!(names(&s), ["p-b", "p-a", "p-c"], "the reorder stays shown while the read is out");
+    let (reread, _) = last_call(&s, WsRequestType::StoreRead);
+    let mut theirs = layout.clone();
+    apply(&mut theirs, &Op::SetPinned { id: "chat-1".into(), pinned: true, lower: None, upper: None });
+    s.apply(read_reply(reread, stored(&theirs)));
+    let (again, payload) = last_call(&s, WsRequestType::StoreWrite);
+    assert_ne!(again, write, "the reorder goes again");
+    assert_eq!(payload["expected"], stored(&theirs));
+    let next = sidebar_layout::parse(&payload["value"]["data"]);
+    assert_eq!(sidebar_layout::project_arrangement(&next, &names(&s)).ungrouped, ["p-b", "p-a", "p-c"]);
+    assert!(next.chats.get("chat-1").is_some_and(|chat| chat.pin_key.is_some()), "their pin stays");
+}
+
+#[test]
+fn a_host_switch_forgets_the_last_hosts_sidebar_sync() {
+    let mut s = loaded();
+    s.apply(first_frame(Some(&abc())));
+    s.sidebar_apply(Op::SetFocusMode { on: false });
+    assert!(!s.session.sidebar.pending.is_empty());
+    s.reset_for_host_switch();
+    assert!(s.session.sidebar.pending.is_empty(), "the last host's edit is not replayed on the next");
+    assert!(s.session.sidebar.shown().is_none());
+    assert!(!s.session.sidebar.settled);
+}
+
+#[test]
+fn a_watch_frame_resumes_edits_held_back_by_a_failed_read() {
+    let mut s = loaded();
+    s.apply(first_frame(Some(&abc())));
+    s.sidebar_apply(Op::SetFocusMode { on: false });
+    s.sidebar_apply(Op::SetFocusMode { on: true });
+    let (write, _) = last_call(&s, WsRequestType::StoreWrite);
+    // The first edit loses every race, and the read after it fails: the second stays queued.
+    s.apply(cas_failed(write));
+    for _ in 1..super::WRITE_ATTEMPTS {
+        let (reread, _) = last_call(&s, WsRequestType::StoreRead);
+        s.apply(read_reply(reread, stored(&abc())));
+        let (again, _) = last_call(&s, WsRequestType::StoreWrite);
+        s.apply(cas_failed(again));
+    }
+    let (read, _) = last_call(&s, WsRequestType::StoreRead);
+    s.apply(read_failed(read));
+    assert_eq!(s.session.sidebar.pending.len(), 1);
+    let before = writes(&s);
+    // A frame with the same arrangement comes: the held edit goes.
+    s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": true, "value": stored(&abc()) }) });
+    assert_eq!(writes(&s), before + 1, "the queued edit is written after the frame");
+    let (_, payload) = last_call(&s, WsRequestType::StoreWrite);
+    assert_eq!(payload["expected"], stored(&abc()));
+}
+
+#[test]
+fn a_failed_first_import_is_tried_again_on_a_timer() {
+    let mut s = loaded();
+    s.apply(first_frame(None));
+    let (import, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(read_failed(import));
+    assert_eq!(s.sidebar_import_tick(100.0), Some(101.0), "the first try again is a second away");
+    assert_eq!(writes(&s), 1);
+    assert_eq!(s.sidebar_import_tick(101.0), None);
+    let (again, payload) = last_call(&s, WsRequestType::StoreWrite);
+    assert_ne!(again, import, "the import goes again without an edit or frame");
+    assert_eq!(payload["expected"], Value::Null);
+    s.apply(read_failed(again));
+    assert_eq!(s.sidebar_import_tick(200.0), Some(205.0), "then five seconds");
+}
+
+#[test]
+fn a_project_listed_while_the_prefs_were_unreadable_lets_the_saved_order_back() {
+    let mut s = prefs_unread_state();
+    // Another client adds a project before the prefs read again: no reorder of this device's.
+    let project = |id: &str| json!({ "id": id, "name": id, "color": "blue", "path": format!("/w/{id}"), "isArchived": false, "isDefault": false });
+    s.apply(Output::WatchState {
+        watch: WsWatchName::Projects,
+        scope: String::new(),
+        state: json!({ "projects": [project("p-a"), project("p-b"), project("p-c"), project("p-d")], "defaultProjectId": "p-a" }),
+    });
+    let before = last_call_id(&s);
+    s.sidebar_prefs_tick(100.0);
+    s.sidebar_prefs_tick(101.0);
+    let reads = prefs_reads(&s, before);
+    s.apply(Output::Reply { call: reads[0], result: Ok(Some(json!({ "value": saved_prefs(&["p-c", "p-a", "p-b"]), "revision": 2 }))) });
+    assert_eq!(names(&s), ["p-c", "p-a", "p-b", "p-d"]);
+}
+
+#[test]
+fn edits_made_on_a_record_that_turned_unreadable_are_not_written_over_its_replacement() {
+    let mut s = loaded();
+    s.apply(first_frame(Some(&abc())));
+    s.session.sidebar.pending.push_back(Op::ArrangeProjects {
+        arrangement: Arrangement { groups: vec![], ungrouped: vec!["p-b".into(), "p-a".into(), "p-c".into()] },
+    });
+    let before = writes(&s);
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Store,
+        scope: KEY.into(),
+        delta: json!({ "exists": true, "value": { "_version": 1, "data": { "version": 2 } } }),
+    });
+    let theirs = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-b".into(), "p-a".into()] });
+    s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": true, "value": stored(&theirs) }) });
+    assert_eq!(writes(&s), before, "nothing queued on the old record is written");
+    assert_eq!(names(&s), ["p-c", "p-b", "p-a"]);
 }

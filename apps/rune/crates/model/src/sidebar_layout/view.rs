@@ -48,7 +48,7 @@ pub fn layout_projects(layout: &Layout, project_ids: &[String]) -> ProjectLayout
         .filter(|(_, entry)| entry.group_id.as_ref().is_none_or(|g| !layout.groups.contains_key(g)))
         .map(|(id, _)| (*id).to_string())
         .collect();
-    ungrouped.extend(project_ids.iter().filter(|id| !layout.projects.contains_key(*id)).cloned());
+    ungrouped.extend(project_ids.iter().filter(|id| layout.projects.get(*id).is_none_or(|e| e.key.is_none())).cloned());
     ProjectLayout { groups, ungrouped }
 }
 
@@ -242,7 +242,7 @@ pub fn from_project_prefs(groups: &[PrefsGroup], order: &[String]) -> Layout {
         .collect();
     for (id, key) in ordered.iter().zip(spread_keys(ordered.len())) {
         let group_id = group_of.get(id.as_str()).map(|g| (*g).to_string());
-        layout.projects.insert((*id).clone(), ProjectEntry { group_id, key, collapsed: None });
+        layout.projects.insert((*id).clone(), ProjectEntry { group_id, key: Some(key), collapsed: None });
     }
     layout
 }

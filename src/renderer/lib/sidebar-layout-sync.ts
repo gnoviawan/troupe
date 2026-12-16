@@ -172,6 +172,16 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
   let observed: SidebarArrangement | null = null
   /** {@link remoteArrangementSeq} as of the arrangement the store last showed. */
   let shownRemoteSeq = 0
+  /**
+   * Projects the registry listed while a task ran: the record's place for them shows once the
+   * queue drains, so until then an edit leaves them out (a group rename would otherwise write
+   * the store's placeholder place over the record's), unless the user moved them.
+   */
+  const arrivals = new Set<string>()
+  /** Failed first imports in a row, for the wait before the next try. */
+  let importRetries = 0
+  /** A timed import retry is waiting. */
+  let importTimer = false
   let unwatch: (() => void) | undefined
   let queue: Promise<void> = Promise.resolve()
 
@@ -216,6 +226,8 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
         )
       }
       unsupported = true
+      // Edits made on the record it replaces are not written over whatever comes after it.
+      if (before) remoteArrangementSeq += 1
       setLayout(null)
       return 'unsupported'
     }
@@ -224,14 +236,16 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     setLayout(next)
     const store = deps.readStore()
     const echo = inFlight !== null && JSON.stringify(inFlight) === JSON.stringify(next)
+    // A record taken where none was held (another device's import or replacement) is a remote
+    // arrangement too: an edit made before it, on a record now gone, is not written over it.
     if (
       !echo &&
-      before &&
-      store &&
-      !sameArrangement(
-        projectArrangement(before, store.projectIds),
-        projectArrangement(next, store.projectIds)
-      )
+      (before === null ||
+        (store &&
+          !sameArrangement(
+            projectArrangement(before, store.projectIds),
+            projectArrangement(next, store.projectIds)
+          )))
     ) {
       remoteArrangementSeq += 1
     }
@@ -256,6 +270,8 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     if (result.code === 'KEY_NOT_FOUND') {
       hostValue = null
       unsupported = false
+      // The record is gone: an edit queued on it is stale, whatever record replaces it.
+      if (layout) remoteArrangementSeq += 1
       setLayout(null)
       return 'absent'
     }
@@ -281,6 +297,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     const store = deps.readStore()
     if (stopped || !layout || !store) return
     knownIds = idsOf(store.projectIds)
+    arrivals.clear()
     const wanted = projectArrangement(layout, store.projectIds)
     observed = wanted
     shownRemoteSeq = remoteArrangementSeq
@@ -317,9 +334,10 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
   /**
    * Apply `op` to the record and write it. A lost race reads again: an op on
    * one entry is applied again to what the host holds, up to
-   * {@link WRITE_ATTEMPTS} times; a whole arrangement is not (applied again it
-   * would undo the other device's group or order edit), so the host's order
-   * shows instead.
+   * {@link WRITE_ATTEMPTS} times. A whole arrangement goes again only when
+   * the other device's write left the project arrangement as it was (a chat
+   * edit); applied over a group or order edit it would undo that, so the
+   * host's order shows instead.
    */
   async function commit(op: SidebarOp, base: SidebarLayoutRecord): Promise<void> {
     let current = base
@@ -352,11 +370,6 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
         )
         return reconcile()
       }
-      if (op.op === 'arrangeProjects') {
-        deps.log('warn', 'another device changed the project list first; showing its order')
-        return reconcile()
-      }
-      deps.log('info', `another device wrote the sidebar layout first; applying ${op.op} again`)
       const outcome = await read()
       if (stopped || outcome === 'unsupported') return
       if (outcome === 'failed') return reconcile()
@@ -366,6 +379,13 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
         deps.log('info', `the shared sidebar layout is gone; importing instead of ${op.op}`)
         return retryImport()
       }
+      if (op.op === 'arrangeProjects' && changedArrangement(current)) {
+        // A whole arrangement applied again would undo the other device's group or order edit:
+        // the host's order shows instead. A race lost to a chat edit alone goes again.
+        deps.log('warn', 'another device changed the project list first; showing its order')
+        return push()
+      }
+      deps.log('info', `another device wrote the sidebar layout first; applying ${op.op} again`)
       // The store shows what was read (a group renamed meanwhile) once the queue drains.
       push()
       current = layout ?? emptySidebarLayout()
@@ -374,6 +394,33 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     deps.log('warn', `gave up writing ${op.op} after ${WRITE_ATTEMPTS} lost races`)
     // Show what the host holds now rather than the record read before the last race.
     return reconcile()
+  }
+
+  /** The record read now arranges the store's projects otherwise than `basis` did. */
+  function changedArrangement(basis: SidebarLayoutRecord): boolean {
+    const ids = deps.readStore()?.projectIds ?? []
+    return (
+      !layout || !sameArrangement(projectArrangement(basis, ids), projectArrangement(layout, ids))
+    )
+  }
+
+  /**
+   * A first import that failed without a record made (the host down) is tried again after the
+   * {@link READ_RETRY_MS} waits, not only on the next edit: chat actions make none, and need
+   * the record.
+   */
+  function scheduleImportRetry(): void {
+    if (importTimer || stopped) return
+    importTimer = true
+    const wait = retryWait(importRetries)
+    importRetries += 1
+    void delay(wait).then(() => {
+      importTimer = false
+      if (stopped || layout || unsupported || !importNeeded) return
+      importNeeded = false
+      deps.log('info', 'trying the sidebar layout import again')
+      enqueue(retryImport)
+    })
   }
 
   /**
@@ -394,23 +441,31 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     importNeeded = false
     const next = applySidebarOp(emptySidebarLayout(), { op: 'arrangeProjects', arrangement })
     const seq = watchSeq
+    // Its echo is this device's own record, not another device's.
+    inFlight = next
     const written = await deps.persistence.write(KEY, next, { expected: null, retrying: true })
+    inFlight = null
     if (stopped) return
     if (written.success) {
       deviceOnly.length = 0
+      importRetries = 0
       await landed(next, seq)
       const store = deps.readStore()
-      if (store) knownIds = idsOf(store.projectIds)
-      // An edit made while the import was out goes now.
-      storeChanged()
+      if (!store) return
+      knownIds = idsOf(store.projectIds)
+      // Only an edit made while the import was out goes now: the store still showing the
+      // imported arrangement is no edit, and another device's record read meanwhile shows.
+      observed = arrangement
+      if (!sameArrangement(store.arrangement, arrangement)) storeChanged()
       return
     }
     if (written.code !== 'STORE_CAS_FAILED') {
       deps.log(
         'warn',
-        `importing the sidebar layout failed: ${written.error ?? written.code ?? 'unknown'}; the next edit tries again`
+        `importing the sidebar layout failed: ${written.error ?? written.code ?? 'unknown'}; trying again`
       )
       importNeeded = true
+      scheduleImportRetry()
       return
     }
     deps.log('info', 'another device imported the sidebar layout first; showing its order')
@@ -485,6 +540,8 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     if (idsOf(store.projectIds) !== knownIds) {
       // A registry arrival is not an edit. Taken as seen now, so a move the user then makes
       // of a project listed meanwhile queues as an edit of its own (with that project).
+      const known = new Set<string>(knownIds ? (JSON.parse(knownIds) as string[]) : [])
+      for (const id of store.projectIds) if (!known.has(id)) arrivals.add(id)
       knownIds = idsOf(store.projectIds)
       observed = store.arrangement
       push()
@@ -495,6 +552,10 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     const before = observed
     observed = store.arrangement
     if (before && sameArrangement(before, store.arrangement)) return
+    // A project listed meanwhile that this edit moved is the user's to place from now on.
+    if (before) {
+      for (const id of arrivals) if (movedAlone(before, store.arrangement, id)) arrivals.delete(id)
+    }
     // With a write out, an edit back to the confirmed arrangement still goes: the write
     // in flight would otherwise leave the host on the arrangement in between.
     if (
@@ -506,7 +567,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     // An edit is made on what the store shows: a remote arrangement that came after that (its
     // push waiting on the queue) makes the edit stale, even if it came before this change.
     const remoteSeq = shownRemoteSeq
-    const editIds = new Set(store.projectIds)
+    const editIds = new Set(store.projectIds.filter((id) => !arrivals.has(id)))
     enqueue(async () => {
       // An earlier queued write may have landed this arrangement already.
       const now = deps.readStore()
@@ -519,8 +580,9 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
         push()
         return
       }
-      // Projects listed since the edit (a registry arrival) are not part of it: their place
-      // stays the record's, which shows once the queue drains.
+      // Projects listed since the edit, or listed meanwhile and not moved by the user (a
+      // registry arrival), are not part of it: their place stays the record's, which shows
+      // once the queue drains.
       await commit(
         { op: 'arrangeProjects', arrangement: restrictTo(now.arrangement, editIds) },
         layout
@@ -604,6 +666,31 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     },
     current: () => layout
   }
+}
+
+/** Where `arrangement` lists `id`: its group (`''` ungrouped), and that list. */
+function placeOf(
+  arrangement: SidebarArrangement,
+  id: string
+): { container: string | undefined; list: string[] } {
+  if (arrangement.ungrouped.includes(id)) return { container: '', list: arrangement.ungrouped }
+  const group = arrangement.groups.find((g) => g.projectIds.includes(id))
+  return group
+    ? { container: group.id, list: group.projectIds }
+    : { container: undefined, list: [] }
+}
+
+/**
+ * `id` moved from `before` to `after` by itself: another group, or another place in its list
+ * while the rest of that list kept its order (a project moved past it shifts it, but is not it).
+ */
+function movedAlone(before: SidebarArrangement, after: SidebarArrangement, id: string): boolean {
+  const was = placeOf(before, id)
+  const now = placeOf(after, id)
+  if (was.container !== now.container) return true
+  if (was.container === undefined || was.list.indexOf(id) === now.list.indexOf(id)) return false
+  const others = (list: string[]) => JSON.stringify(list.filter((other) => other !== id))
+  return others(was.list) === others(now.list)
 }
 
 /** `arrangement` with only the projects in `ids` (the rest keep their entries when written). */
