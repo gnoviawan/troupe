@@ -344,8 +344,8 @@ impl TaskGraph {
     }
 
     /// Promote waiting tasks whose dependencies all succeeded, then claim
-    /// every unclaimed queued task for a start attempt. Claimed tasks are not
-    /// returned again unless the engine requeues them after a capacity refusal.
+    /// every unclaimed queued task for a start attempt. Claimed tasks stay
+    /// parked until [`release_parked`](Self::release_parked) runs on a settle.
     pub(crate) fn ready(&mut self) -> Vec<TaskEffect> {
         let order = self.order.clone();
         for id in &order {
@@ -430,18 +430,20 @@ impl TaskGraph {
         true
     }
 
-    /// Put a task back after a capacity refusal. No child consumed a slot in
-    /// that case, so the pre-minted run id is discarded. The task stays
-    /// claimed (parked) until a settle frees capacity: see
-    /// [`release_parked`](Self::release_parked).
-    pub(crate) fn requeue(&mut self, task_id: &TaskId) {
-        if let Some(task) = self.tasks.get_mut(task_id) {
-            if task.state == TaskState::Running {
-                task.state = TaskState::Queued;
-                task.run = None;
-                task.start_claimed = true;
-            }
+    /// Mark a still-queued task failed when pre-launch checks refuse it before
+    /// a capacity reservation is taken, blocking its dependents in order.
+    pub(crate) fn fail_queued(&mut self, task_id: &TaskId, at_ms: u64) {
+        let Some(task) = self.tasks.get_mut(task_id) else {
+            return;
+        };
+        if task.state != TaskState::Queued {
+            return;
         }
+        task.state = TaskState::Failed;
+        task.ended_at = Some(at_ms);
+        task.start_claimed = false;
+        let mut blocked = Vec::new();
+        self.block_dependents(task_id, at_ms, &mut blocked);
     }
 
     /// A run settled and freed capacity: make parked queued tasks claimable.

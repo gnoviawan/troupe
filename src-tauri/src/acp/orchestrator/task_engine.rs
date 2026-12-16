@@ -84,8 +84,8 @@ impl OrchestratorEngine {
     }
 
     /// Claim and launch every queued task of `root`. Starts race for capacity
-    /// through the same reservation `subagent_start` uses; losers are requeued
-    /// and claimed again by the next settle.
+    /// through the same reservation `subagent_start` uses; tasks without a
+    /// slot stay queued (parked) until the next settle frees capacity.
     pub(super) async fn pump_task_graph(self: &Arc<Self>, root: &str) {
         let ready = {
             let mut graphs = self.task_graphs.lock();
@@ -119,45 +119,8 @@ impl OrchestratorEngine {
         let Some(plan) = plan else {
             return;
         };
-        let run = RunId::mint();
-        let marked = {
-            let mut graphs = self.task_graphs.lock();
-            graphs
-                .get_mut(root)
-                .is_some_and(|graph| graph.mark_running(&effect.task_id, run.clone()))
-        };
-        if !marked {
-            return;
-        }
-        let started = self
-            .start_with_id_until(
-                plan.caller,
-                plan.request,
-                tokio_util::sync::CancellationToken::new(),
-                Some(run.clone()),
-            )
-            .await;
-        match started {
-            Ok(_) => {
-                let cancelled_while_starting = {
-                    let graphs = self.task_graphs.lock();
-                    graphs
-                        .get(root)
-                        .and_then(|graph| graph.snapshot(&effect.task_id))
-                        .is_some_and(|task| {
-                            task.state == crate::acp::orchestrator::tasks::TaskState::Cancelled
-                        })
-                };
-                if cancelled_while_starting {
-                    let _ = self.stop_run(&run, root, StopOrigin::Parent).await;
-                }
-            }
-            Err(StartError::Capacity { .. }) => {
-                let mut graphs = self.task_graphs.lock();
-                if let Some(graph) = graphs.get_mut(root) {
-                    graph.requeue(&effect.task_id);
-                }
-            }
+        let checks = match self.checks(&plan.caller, &plan.request) {
+            Ok(checks) => checks,
             Err(
                 StartError::Disabled
                 | StartError::UnknownAgent { .. }
@@ -165,17 +128,35 @@ impl OrchestratorEngine {
                 | StartError::Depth { .. }
                 | StartError::InvalidInput(_),
             ) => {
-                // These refusals happen before a capacity slot or child exists,
-                // so no abort path will report this pre-minted run.
-                self.note_task_graph_settle(
-                    root,
-                    &run,
-                    TaskRunOutcome::Failed {
-                        at_ms: now_millis(),
-                    },
-                );
+                if let Some(graph) = self.task_graphs.lock().get_mut(root) {
+                    graph.fail_queued(&effect.task_id, now_millis());
+                }
+                return;
             }
-            Err(_) => {}
+            Err(_) => return,
+        };
+        let abandoned = tokio_util::sync::CancellationToken::new();
+        let reservation = match self.reserve_for_task(root, &effect.task_id, &checks, &abandoned) {
+            Ok(Some(reservation)) => reservation,
+            Ok(None) | Err(_) => return,
+        };
+        let run = reservation.run.clone();
+        let started = self
+            .start_reserved(plan.caller, plan.request, checks, reservation, abandoned)
+            .await;
+        if started.is_ok() {
+            let cancelled_while_starting = {
+                let graphs = self.task_graphs.lock();
+                graphs
+                    .get(root)
+                    .and_then(|graph| graph.snapshot(&effect.task_id))
+                    .is_some_and(|task| {
+                        task.state == crate::acp::orchestrator::tasks::TaskState::Cancelled
+                    })
+            };
+            if cancelled_while_starting {
+                let _ = self.stop_run(&run, root, StopOrigin::Parent).await;
+            }
         }
     }
 
