@@ -4,7 +4,7 @@ import type {
   SidebarGroupEntry,
   SidebarLayoutRecord
 } from '@shared/types/sidebar-layout.types'
-import { emptySidebarLayout, inHeldFolder, ownEntry, RESERVED_ID, sortByKey } from './ops'
+import { emptySidebarLayout, ownEntry, RESERVED_ID, sortByKey } from './ops'
 import { impliedKey, spreadKeys } from './order-key'
 
 export interface SidebarProjectLayout {
@@ -54,14 +54,17 @@ export interface SidebarChat {
 }
 
 /**
- * The key an unpinned chat sorts by in the list it shows in: its manual place
- * in its folder (`folderKey`) or among the unpinned (`orderKey`), else its
- * activity.
+ * The key a chat sorts by among its project's unpinned chats in no folder:
+ * its manual place there (`orderKey`), else its activity. A chat that lists
+ * there with a `folderId` (a folder of another project) sorts by this too.
  */
 export function chatSortKey(layout: SidebarLayoutRecord, chat: SidebarChat): string {
-  const entry = ownEntry(layout.chats, chat.id)
-  const manual = inHeldFolder(layout, entry) ? entry?.folderKey : entry?.orderKey
-  return manual ?? impliedKey(chat.lastActivityAt)
+  return ownEntry(layout.chats, chat.id)?.orderKey ?? impliedKey(chat.lastActivityAt)
+}
+
+/** The key a chat sorts by inside its folder: its place there (`folderKey`), else its activity. */
+function folderSortKey(layout: SidebarLayoutRecord, chat: SidebarChat): string {
+  return ownEntry(layout.chats, chat.id)?.folderKey ?? impliedKey(chat.lastActivityAt)
 }
 
 /**
@@ -129,10 +132,10 @@ export function layoutSidebarChats(
       pinned.push([chat.id, entry.pinKey])
       continue
     }
-    const sorted: [string, string] = [chat.id, chatSortKey(layout, chat)]
+    // The list the chat shows in picks its key: a folder of this project, or the unpinned.
     const folder = entry?.folderId === undefined ? undefined : inFolder.get(entry.folderId)
-    if (folder) folder.push(sorted)
-    else recent.push(sorted)
+    if (folder) folder.push([chat.id, folderSortKey(layout, chat)])
+    else recent.push([chat.id, chatSortKey(layout, chat)])
   }
   const ids = (rows: [string, string][]) => rows.sort(byKeyThenId).map(([id]) => id)
   return {
