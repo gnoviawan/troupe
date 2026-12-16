@@ -1553,7 +1553,7 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .tm-comet-spin {
+    .tm-comet:not([data-keep-spinning]) .tm-comet-spin {
       animation: none;
     }
   }
