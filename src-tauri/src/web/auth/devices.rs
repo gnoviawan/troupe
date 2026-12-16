@@ -536,8 +536,12 @@ pub(crate) fn revoke_device(
     auth: &RemoteAuth,
     device_id: &str,
 ) -> Result<(), ManagementError> {
-    if auth.device(device_id).is_none() {
+    let Some(device) = auth.device(device_id) else {
         return Err(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE));
+    };
+    if device.revoked {
+        log::info!("{}", revoke_log_line(&device, true));
+        return Ok(());
     }
     auth.revoke(device_id).map_err(|_| {
         error(
@@ -545,7 +549,7 @@ pub(crate) fn revoke_device(
             DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
         )
     })?;
-    log::info!("Remote device revoked");
+    log::info!("{}", revoke_log_line(&device, false));
     Ok(())
 }
 
@@ -619,6 +623,23 @@ pub(crate) fn forget_device(auth: &RemoteAuth, device_id: &str) -> Result<(), Ma
     drop(registry);
     log::info!("Remote device deleted (device_id={device_id})");
     Ok(())
+}
+
+/// The revocation log line names the device, so a burst of revocations reads as distinct
+/// devices or as one device revoked again (#2983).
+pub(crate) fn revoke_log_line(device: &Device, already: bool) -> String {
+    let origin = match device.origin {
+        DeviceOrigin::Paired => "paired",
+        DeviceOrigin::LegacyEnrolled => "legacy-enrolled",
+        DeviceOrigin::Connect => "connect",
+        DeviceOrigin::Compat => "compat",
+    };
+    format!(
+        "Remote device {} id={} origin={origin} platform={}",
+        if already { "already revoked" } else { "revoked" },
+        device.id,
+        device.platform
+    )
 }
 
 #[cfg(test)]

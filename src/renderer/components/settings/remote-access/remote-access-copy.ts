@@ -151,6 +151,8 @@ export const REMOTE_ACCESS_COPY = {
   'devices.remove.confirmLegacy':
     'Remove {device}? It uses the server token, so it can join again until you rotate that token.',
   'devices.legacy.pairAgain': 'Pair again',
+  'hosts.needsPairing':
+    "{host} no longer accepts this device's key. Pair again to connect with a new one.",
   'devices.lower.confirm':
     "Change this device to View only? You'll lose full control here, including managing devices. Only another device that can make changes can undo this.",
   'devices.removed.title': 'Removed devices ({n})',
