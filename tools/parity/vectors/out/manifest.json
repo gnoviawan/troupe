@@ -442,7 +442,7 @@
         "src/renderer/lib/sidebar-layout/ops.ts": "e03999511f1e1626af7bc37920004a07a441e6d0",
         "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
         "src/renderer/lib/sidebar-layout/parse.ts": "bce54fe7ed712e4246c1c04cb2ee84f89db58d89",
-        "src/renderer/lib/sidebar-layout/view.ts": "e77697805c30f332b53cdd86c8ceae78099978ad"
+        "src/renderer/lib/sidebar-layout/view.ts": "b680a998b99112cd55bbcd5843c36ba379e2576d"
       },
       "vectors": [
         "order_keys",
