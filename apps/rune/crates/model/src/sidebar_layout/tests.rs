@@ -123,6 +123,27 @@ fn a_chat_keeps_its_unpinned_place_while_in_a_folder() {
 }
 
 #[test]
+fn a_chat_stays_where_it_is_when_its_destination_folder_is_gone() {
+    let mut layout = Layout::default();
+    let to = |folder_id: Option<&str>| Op::MoveChat {
+        id: "old".into(),
+        to: ChatBlock::Recent,
+        folder_id: folder_id.map(Into::into),
+        lower: None,
+        upper: Some("V".into()),
+    };
+    apply(&mut layout, &Op::AddFolder { id: "g".into(), project_id: "p".into(), name: "From".into(), color: None, before: None, after: None });
+    apply(&mut layout, &to(Some("g")));
+    let before = layout.clone();
+    // Another device removed `f` before this retried drop landed: no Recent move instead.
+    apply(&mut layout, &to(Some("f")));
+    assert_eq!(layout, before);
+    // An explicit move out of folders still lands in Recent.
+    apply(&mut layout, &to(None));
+    assert!(layout.chats["old"].folder_id.is_none() && layout.chats["old"].order_key.is_some());
+}
+
+#[test]
 fn a_chat_filed_in_another_projects_folder_sorts_by_its_unpinned_place() {
     let mut layout = Layout::default();
     let to = |id: &str, folder: Option<&str>, lower: Option<&str>, upper: Option<&str>| Op::MoveChat {

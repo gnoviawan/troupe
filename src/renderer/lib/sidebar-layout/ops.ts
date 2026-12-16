@@ -240,10 +240,19 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       return layout
     }
     case 'moveChat': {
+      // A folder that is gone by now (another device removed it before this write landed) is
+      // no Recent destination: moving the chat out of where it is was never asked for.
+      if (
+        op.to === 'recent' &&
+        op.folderId !== null &&
+        !Object.hasOwn(layout.folders, op.folderId)
+      ) {
+        return input
+      }
       const entry: SidebarChatEntry = { ...ownEntry(layout.chats, op.id) }
       if (op.to === 'pinned') {
         entry.pinKey = chatKey(op.lower, op.upper)
-      } else if (op.folderId !== null && Object.hasOwn(layout.folders, op.folderId)) {
+      } else if (op.folderId !== null) {
         // Into a folder: its place there is `folderKey`; `orderKey` keeps its place outside.
         delete entry.pinKey
         entry.folderId = op.folderId
