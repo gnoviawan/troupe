@@ -123,6 +123,27 @@ fn a_chat_keeps_its_unpinned_place_while_in_a_folder() {
 }
 
 #[test]
+fn a_chat_stays_where_it_is_when_its_destination_folder_is_gone() {
+    let mut layout = Layout::default();
+    let to = |folder_id: Option<&str>| Op::MoveChat {
+        id: "old".into(),
+        to: ChatBlock::Recent,
+        folder_id: folder_id.map(Into::into),
+        lower: None,
+        upper: Some("V".into()),
+    };
+    apply(&mut layout, &Op::AddFolder { id: "g".into(), project_id: "p".into(), name: "From".into(), color: None, before: None, after: None });
+    apply(&mut layout, &to(Some("g")));
+    let before = layout.clone();
+    // Another device removed `f` before this retried drop landed: no Recent move instead.
+    apply(&mut layout, &to(Some("f")));
+    assert_eq!(layout, before);
+    // An explicit move out of folders still lands in Recent.
+    apply(&mut layout, &to(None));
+    assert!(layout.chats["old"].folder_id.is_none() && layout.chats["old"].order_key.is_some());
+}
+
+#[test]
 fn a_chat_filed_in_another_projects_folder_sorts_by_its_unpinned_place() {
     let mut layout = Layout::default();
     let to = |id: &str, folder: Option<&str>, lower: Option<&str>, upper: Option<&str>| Op::MoveChat {
@@ -138,4 +159,29 @@ fn a_chat_filed_in_another_projects_folder_sorts_by_its_unpinned_place() {
     apply(&mut layout, &to("x", Some("f"), Some("c"), None));
     let chats = [Chat { id: "x".into(), last_activity_at: 1.0 }, Chat { id: "y".into(), last_activity_at: 2.0 }];
     assert_eq!(layout_chats(&layout, "p", &chats).recent, ["x", "y"]);
+}
+
+#[test]
+fn folding_an_unplaced_project_keeps_the_project_order() {
+    let order: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+    let fold = |ids: &[&str], collapsed: Option<bool>| Op::FoldProjects {
+        ids: ids.iter().map(|id| (*id).to_string()).collect(),
+        collapsed,
+    };
+    let mut layout = Layout::default();
+    apply(&mut layout, &fold(&["b"], Some(true)));
+    assert_eq!(layout_projects(&layout, &order).ungrouped, ["a", "b", "c"]);
+    // The entry holds only the fold, and it survives the trip through JSON.
+    let json = serde_json::to_value(&layout).expect("json");
+    assert_eq!(json["projects"]["b"], json!({ "groupId": null, "collapsed": true }));
+    assert_eq!(parse(&json), layout);
+    // Dropping the fold of an unplaced project drops its entry.
+    apply(&mut layout, &fold(&["b"], None));
+    assert!(layout.projects.is_empty());
+    // A placed project keeps its key.
+    apply(&mut layout, &Op::PlaceProjects { ids: vec!["c".into()] });
+    let key = layout.projects["c"].key.clone();
+    apply(&mut layout, &fold(&["c", "b"], Some(true)));
+    assert_eq!(layout.projects["c"].key, key);
+    assert_eq!(layout_projects(&layout, &order).ungrouped, ["c", "a", "b"]);
 }

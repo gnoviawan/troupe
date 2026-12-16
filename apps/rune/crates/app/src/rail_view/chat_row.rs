@@ -294,6 +294,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
                 None => e,
             };
             let row_id = chat.session_id.clone();
+            s.rail.drag.drawn_rows.borrow_mut().insert(row_id.clone());
             e.on_layout_tx(move |s: &mut State, rect, tx| crate::rail_drag::watch_chat_row(s, &row_id, &project, rect, tx))
         }
         None => e,

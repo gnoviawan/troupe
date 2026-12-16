@@ -104,7 +104,12 @@ function fakeStore(arrangement: SidebarArrangement, projectIds: string[]) {
   return store
 }
 
-function setup(initial: unknown, arrangement: SidebarArrangement, projectIds: string[]) {
+function setup(
+  initial: unknown,
+  arrangement: SidebarArrangement,
+  projectIds: string[],
+  delay: (ms: number) => Promise<void> = async () => {}
+) {
   const { host, persistence } = fakeHost(initial)
   const store = fakeStore(arrangement, projectIds)
   const logs: string[] = []
@@ -118,7 +123,7 @@ function setup(initial: unknown, arrangement: SidebarArrangement, projectIds: st
       sync.storeChanged()
     },
     log: (level, message) => logs.push(`${level}: ${message}`),
-    delay: async () => {}
+    delay
   })
   return { host, store, sync, logs, persistence }
 }
@@ -224,7 +229,13 @@ describe('createSidebarLayoutSync', () => {
   })
 
   it('tries a failed first import again on the next edit, reading first', async () => {
-    const { host, store, sync, persistence } = setup(undefined, groupsAB, ['a', 'b', 'c'])
+    // The timed retry never comes here: the edit is what tries again.
+    const { host, store, sync, persistence } = setup(
+      undefined,
+      groupsAB,
+      ['a', 'b', 'c'],
+      () => new Promise(() => {})
+    )
     const write = persistence.write
     let refuse = true
     persistence.write = async <T>(key: string, data: T) =>
@@ -861,5 +872,132 @@ describe('createSidebarLayoutSync review round 4', () => {
     sync.storeChanged()
     await sync.idle()
     expect(parseSidebarLayout(host.stored).groups.g?.name).toBe('Home')
+  })
+})
+
+describe('createSidebarLayoutSync review round 5', () => {
+  const ordered = (ungrouped: string[]): SidebarArrangement => ({ groups: [], ungrouped })
+  const recordOf = (arrangement: SidebarArrangement) =>
+    applySidebarOp(emptySidebarLayout(), { op: 'arrangeProjects', arrangement })
+  const abc = ['a', 'b', 'c']
+
+  it('keeps a project listed during a write in its shared group when a group is renamed', async () => {
+    const record = recordOf(
+      arrangementFromGroups([{ id: 'g', name: 'Work', projectIds: ['c'] }], abc)
+    )
+    const { host, store, sync } = setup(record, ordered(['a', 'b']), ['a', 'b'])
+    await sync.start()
+    const shown = store.view!.arrangement
+    host.afterWrite = () => {
+      host.afterWrite = null
+      // The registry lists c (the store has it ungrouped until the record's place shows),
+      // then the user renames the group.
+      store.view = {
+        projectIds: ['a', 'b', 'c'],
+        arrangement: { ...shown, ungrouped: ['b', 'a', 'c'] }
+      }
+      sync.storeChanged()
+      store.view = {
+        projectIds: ['a', 'b', 'c'],
+        arrangement: {
+          groups: [{ ...shown.groups[0]!, name: 'Home' }],
+          ungrouped: ['b', 'a', 'c']
+        }
+      }
+      sync.storeChanged()
+    }
+    store.set({ ...shown, ungrouped: ['b', 'a'] })
+    sync.storeChanged()
+    await sync.idle()
+    const written = parseSidebarLayout(host.stored)
+    expect(written.groups.g?.name).toBe('Home')
+    expect(written.projects.c?.groupId).toBe('g')
+  })
+
+  it("does not write an edit made on a deleted record over another device's replacement", async () => {
+    const { host, store, sync } = setup(recordOf(ordered(abc)), ordered(abc), abc)
+    await sync.start()
+    const replacement = recordOf(
+      arrangementFromGroups([{ id: 'g2', name: 'Theirs', projectIds: ['a'] }], ['c', 'b', 'a'])
+    )
+    host.afterWrite = () => {
+      host.afterWrite = null
+      // The record is deleted while this write is out; the user edits again, and another
+      // device writes its replacement right after the read that confirms the deletion.
+      host.exists = false
+      host.watcher?.({ exists: false })
+      store.set(ordered(['c', 'a', 'b']))
+      sync.storeChanged()
+      host.duringRead = () => {
+        host.stored = replacement
+        host.exists = true
+      }
+    }
+    store.set(ordered(['b', 'a', 'c']))
+    sync.storeChanged()
+    await sync.idle()
+    expect(host.writes).toHaveLength(1)
+    expect(host.stored).toEqual(replacement)
+    expect(store.view?.arrangement.groups.map((g) => g.id)).toEqual(['g2'])
+  })
+
+  it("does not write the imported order over another device's record that came before the import's reply", async () => {
+    const { host, store, sync } = setup(undefined, ordered(abc), abc)
+    const theirs = recordOf(ordered(['b', 'a', 'c']))
+    host.afterWrite = () => {
+      host.afterWrite = null
+      // Another device reorders right after the import lands; its frame comes first.
+      host.remoteWrite(theirs)
+    }
+    await sync.start()
+    await sync.idle()
+    expect(host.writes).toHaveLength(1)
+    expect(host.stored).toEqual(theirs)
+    expect(store.view?.arrangement).toEqual(ordered(['b', 'a', 'c']))
+  })
+
+  it('writes a reorder again when the race it lost changed no project', async () => {
+    const shared = recordOf(ordered(abc))
+    const { host, store, sync } = setup(shared, ordered(abc), abc)
+    await sync.start()
+    // Another device pins a chat; this device has not seen it yet.
+    host.stored = applySidebarOp(shared, {
+      op: 'setPinned',
+      id: 'chat-1',
+      pinned: true,
+      lower: null,
+      upper: null
+    })
+    store.set(ordered(['b', 'a', 'c']))
+    sync.storeChanged()
+    await sync.idle()
+    expect(host.writes).toHaveLength(1)
+    expect(projectArrangementOf(host.stored).ungrouped).toEqual(['b', 'a', 'c'])
+    expect(parseSidebarLayout(host.stored).chats['chat-1']?.pinKey).toBeDefined()
+    expect(store.view?.arrangement.ungrouped).toEqual(['b', 'a', 'c'])
+  })
+
+  it('tries a failed first import again after a wait, without an edit', async () => {
+    const waits: Array<() => void> = []
+    const { host, sync, persistence } = setup(undefined, ordered(abc), abc, (ms) => {
+      expect(ms).toBe(1000)
+      return new Promise((resolve) => waits.push(resolve))
+    })
+    const write = persistence.write
+    let refuse = true
+    persistence.write = async <T>(key: string, data: T, opts?: { expected?: unknown }) =>
+      refuse
+        ? { success: false as const, error: 'socket closed', code: 'STORE_WRITE_FAILED' }
+        : write(key, data, opts)
+    await sync.start()
+    await sync.idle()
+    expect(sync.current()).toBeNull()
+    expect(waits).toHaveLength(1)
+    refuse = false
+    waits.shift()!()
+    await Promise.resolve()
+    await sync.idle()
+    expect(host.writes).toHaveLength(1)
+    expect(sync.current()).not.toBeNull()
   })
 })

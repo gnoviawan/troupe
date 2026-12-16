@@ -32,7 +32,8 @@ export function layoutSidebarProjects(
   const ungrouped = placed
     .filter(([, entry]) => entry.groupId === null || !Object.hasOwn(layout.groups, entry.groupId))
     .map(([id]) => id)
-  for (const id of projectIds) if (!Object.hasOwn(layout.projects, id)) ungrouped.push(id)
+  for (const id of projectIds)
+    if (ownEntry(layout.projects, id)?.key === undefined) ungrouped.push(id)
   return { groups, ungrouped }
 }
 
@@ -387,6 +388,15 @@ export function planChatPlace(
 }
 
 /**
+ * The blocks a chat moves one row at a time within: Pinned, and the chats in
+ * no folder. A row can move up unless it is first in its block, and down
+ * unless it is last, so a list can tell that from these without a plan.
+ */
+export function chatMoveBlocks(arrangement: SidebarChatLayout): string[][] {
+  return [arrangement.pinned, arrangement.recent]
+}
+
+/**
  * The ops that move a chat one row up (`-1`) or down (`1`) inside its block
  * (Pinned, or the chats in no folder). `null` at the block's edge, or for a
  * chat the project does not list.
@@ -398,11 +408,11 @@ export function planChatMove(
   id: string,
   step: -1 | 1
 ): SidebarOp[] | null {
-  const { pinned, recent } = layoutSidebarChats(layout, projectId, chats)
-  const inPinned = pinned.includes(id)
-  const block = inPinned ? pinned : recent
+  const arrangement = layoutSidebarChats(layout, projectId, chats)
+  const block = chatMoveBlocks(arrangement).find((rows) => rows.includes(id))
+  if (!block) return null
+  const inPinned = block === arrangement.pinned
   const at = block.indexOf(id)
-  if (at === -1) return null
   const target = at + step
   if (target < 0 || target >= block.length) return null
   return planChatPlace(layout, projectId, chats, id, inPinned ? 'pinned' : 'recent', target)

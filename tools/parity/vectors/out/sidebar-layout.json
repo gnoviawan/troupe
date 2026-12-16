@@ -2660,7 +2660,6 @@
       },
       "missing": {
        "groupId": null,
-       "key": "t",
        "collapsed": true
       }
      },
@@ -2709,7 +2708,6 @@
       },
       "missing": {
        "groupId": null,
-       "key": "t",
        "collapsed": true
       }
      },
@@ -2761,7 +2759,6 @@
       },
       "missing": {
        "groupId": null,
-       "key": "t",
        "collapsed": true
       }
      },
@@ -2813,7 +2810,6 @@
       },
       "missing": {
        "groupId": null,
-       "key": "t",
        "collapsed": true
       }
      },
@@ -2864,7 +2860,6 @@
       },
       "missing": {
        "groupId": null,
-       "key": "t",
        "collapsed": true
       }
      },
@@ -2912,7 +2907,337 @@
       },
       "missing": {
        "groupId": null,
-       "key": "t",
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "foldProjects",
+       "ids": [
+        "n2",
+        "n1"
+       ],
+       "collapsed": true
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      },
+      "n2": {
+       "groupId": null,
+       "collapsed": true
+      },
+      "n1": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "layoutProjects",
+     "args": [
+      [
+       "a",
+       "b",
+       "n1",
+       "n2",
+       "n3"
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "groups": [
+      {
+       "id": "g",
+       "group": {
+        "name": "G",
+        "key": "V",
+        "collapsed": true
+       },
+       "projectIds": []
+      }
+     ],
+     "ungrouped": [
+      "a",
+      "b",
+      "n1",
+      "n2",
+      "n3"
+     ]
+    },
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      },
+      "n2": {
+       "groupId": null,
+       "collapsed": true
+      },
+      "n1": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "placeProjects",
+       "ids": [
+        "n2"
+       ]
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      },
+      "n2": {
+       "groupId": null,
+       "collapsed": true,
+       "key": "t"
+      },
+      "n1": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "layoutProjects",
+     "args": [
+      [
+       "a",
+       "b",
+       "n1",
+       "n2",
+       "n3"
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "groups": [
+      {
+       "id": "g",
+       "group": {
+        "name": "G",
+        "key": "V",
+        "collapsed": true
+       },
+       "projectIds": []
+      }
+     ],
+     "ungrouped": [
+      "a",
+      "b",
+      "n2",
+      "n1",
+      "n3"
+     ]
+    },
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      },
+      "n2": {
+       "groupId": null,
+       "collapsed": true,
+       "key": "t"
+      },
+      "n1": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "foldProjects",
+       "ids": [
+        "missing"
+       ],
+       "collapsed": null
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "n2": {
+       "groupId": null,
+       "collapsed": true,
+       "key": "t"
+      },
+      "n1": {
+       "groupId": null,
        "collapsed": true
       }
      },
@@ -2957,7 +3282,7 @@
        "groupId": null,
        "key": "l"
       },
-      "missing": {
+      "n2": {
        "groupId": null,
        "key": "t"
       }
@@ -3003,7 +3328,7 @@
        "groupId": null,
        "key": "l"
       },
-      "missing": {
+      "n2": {
        "groupId": null,
        "key": "t"
       }
@@ -3049,7 +3374,7 @@
        "groupId": null,
        "key": "l"
       },
-      "missing": {
+      "n2": {
        "groupId": null,
        "key": "t"
       }
@@ -3095,7 +3420,7 @@
        "groupId": null,
        "key": "l"
       },
-      "missing": {
+      "n2": {
        "groupId": null,
        "key": "t"
       }
@@ -4309,7 +4634,7 @@
        "folderKey": "V"
       },
       "c3": {
-       "orderKey": "l"
+       "pinKey": "V"
       },
       "c5": {
        "pinKey": "G"
@@ -4357,7 +4682,8 @@
     "effects": [],
     "result": {
      "pinned": [
-      "c5"
+      "c5",
+      "c3"
      ],
      "folders": [
       {
@@ -4385,7 +4711,6 @@
       }
      ],
      "recent": [
-      "c3",
       "c2"
      ],
      "archived": []
@@ -4424,7 +4749,96 @@
        "folderKey": "V"
       },
       "c3": {
-       "orderKey": "l"
+       "pinKey": "V"
+      },
+      "c5": {
+       "pinKey": "G"
+      },
+      "c2": {
+       "folderId": "f3",
+       "folderKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "chatMoveBlocks",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     [
+      "c5",
+      "c3"
+     ],
+     [
+      "c2"
+     ]
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Releases",
+       "key": "V",
+       "color": "red"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ideas",
+       "color": "blue",
+       "key": "l"
+      },
+      "f3": {
+       "projectId": "q",
+       "name": "Other",
+       "key": "V"
+      }
+     },
+     "chats": {
+      "c4": {
+       "orderKey": "zW4NBE0d",
+       "folderId": "f1"
+      },
+      "c1": {
+       "orderKey": "p",
+       "folderId": "f1",
+       "folderKey": "V"
+      },
+      "c3": {
+       "pinKey": "V"
       },
       "c5": {
        "pinKey": "G"
@@ -4486,7 +4900,7 @@
        "folderKey": "V"
       },
       "c3": {
-       "orderKey": "l"
+       "pinKey": "V"
       },
       "c5": {
        "pinKey": "G",
@@ -4550,7 +4964,7 @@
        "folderKey": "V"
       },
       "c3": {
-       "orderKey": "l"
+       "pinKey": "V"
       },
       "c5": {
        "pinKey": "G",
@@ -4614,7 +5028,7 @@
        "folderKey": "V"
       },
       "c3": {
-       "orderKey": "l"
+       "pinKey": "V"
       },
       "c5": {
        "pinKey": "G",
@@ -4662,7 +5076,9 @@
     "ids": [],
     "effects": [],
     "result": {
-     "pinned": [],
+     "pinned": [
+      "c3"
+     ],
      "folders": [
       {
        "id": "f1",
@@ -4688,7 +5104,6 @@
       }
      ],
      "recent": [
-      "c3",
       "c2"
      ],
      "archived": [
@@ -4731,7 +5146,7 @@
        "folderKey": "V"
       },
       "c3": {
-       "orderKey": "l"
+       "pinKey": "V"
       },
       "c5": {
        "pinKey": "G",
@@ -4792,6 +5207,9 @@
        "folderId": "f1",
        "folderKey": "V"
       },
+      "c3": {
+       "pinKey": "V"
+      },
       "c5": {
        "pinKey": "G",
        "archivedAt": 100
@@ -4850,6 +5268,9 @@
        "orderKey": "p",
        "folderId": "f1",
        "folderKey": "V"
+      },
+      "c3": {
+       "pinKey": "V"
       },
       "c5": {
        "pinKey": "G",
@@ -4900,6 +5321,9 @@
       },
       "c1": {
        "orderKey": "p"
+      },
+      "c3": {
+       "pinKey": "V"
       },
       "c5": {
        "pinKey": "G",
@@ -4953,50 +5377,8 @@
       "c1": {
        "orderKey": "p"
       },
-      "c5": {
-       "pinKey": "G"
-      },
-      "c2": {
-       "folderId": "f3",
-       "folderKey": "V"
-      }
-     },
-     "sections": {},
-     "focusMode": true
-    }
-   },
-   {
-    "event": {
-     "action": "apply",
-     "args": [
-      {
-       "op": "forgetChat",
-       "id": "c4"
-      }
-     ]
-    },
-    "ids": [],
-    "effects": [],
-    "state": {
-     "version": 1,
-     "groups": {},
-     "projects": {},
-     "folders": {
-      "f2": {
-       "projectId": "p",
-       "name": "Ideas",
-       "color": "blue",
-       "key": "l"
-      },
-      "f3": {
-       "projectId": "q",
-       "name": "Other",
-       "key": "V"
-      }
-     },
-     "chats": {
-      "c1": {
-       "orderKey": "p"
+      "c3": {
+       "pinKey": "V"
       },
       "c5": {
        "pinKey": "G"
@@ -5042,6 +5424,57 @@
      "chats": {
       "c1": {
        "orderKey": "p"
+      },
+      "c3": {
+       "pinKey": "V"
+      },
+      "c5": {
+       "pinKey": "G"
+      },
+      "c2": {
+       "folderId": "f3",
+       "folderKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "forgetChat",
+       "id": "c4"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f2": {
+       "projectId": "p",
+       "name": "Ideas",
+       "color": "blue",
+       "key": "l"
+      },
+      "f3": {
+       "projectId": "q",
+       "name": "Other",
+       "key": "V"
+      }
+     },
+     "chats": {
+      "c1": {
+       "orderKey": "p"
+      },
+      "c3": {
+       "pinKey": "V"
       },
       "c5": {
        "pinKey": "G"
@@ -5093,7 +5526,8 @@
     "effects": [],
     "result": {
      "pinned": [
-      "c5"
+      "c5",
+      "c3"
      ],
      "folders": [
       {
@@ -5111,7 +5545,6 @@
       "c1",
       "c6",
       "c2",
-      "c3",
       "c4"
      ],
      "archived": []
@@ -5136,6 +5569,9 @@
      "chats": {
       "c1": {
        "orderKey": "p"
+      },
+      "c3": {
+       "pinKey": "V"
       },
       "c5": {
        "pinKey": "G"
@@ -5176,6 +5612,9 @@
      "chats": {
       "c1": {
        "orderKey": "p"
+      },
+      "c3": {
+       "pinKey": "V"
       },
       "c5": {
        "pinKey": "G"
@@ -6568,6 +7007,75 @@
    },
    {
     "event": {
+     "action": "chatMoveBlocks",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     [
+      "c5",
+      "c4",
+      "c2"
+     ],
+     [
+      "c3",
+      "c1"
+     ]
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
      "action": "applyPlan",
      "args": [
       "pin",
@@ -7596,6 +8104,14 @@
         },
         "r": {
          "key": 1
+        },
+        "s": {
+         "collapsed": false
+        },
+        "t": {
+         "groupId": "g",
+         "key": 1,
+         "collapsed": true
         }
        },
        "folders": {
@@ -7651,6 +8167,14 @@
       "q": {
        "groupId": null,
        "key": "b",
+       "collapsed": true
+      },
+      "s": {
+       "groupId": null,
+       "collapsed": false
+      },
+      "t": {
+       "groupId": null,
        "collapsed": true
       }
      },
@@ -7811,6 +8335,104 @@
    },
    {
     "event": {
+     "action": "parse",
+     "args": [
+      {
+       "version": 1,
+       "projects": {
+        "p": {
+         "key": "V"
+        },
+        "q": {
+         "key": "W"
+        }
+       },
+       "folders": {
+        "f": {
+         "projectId": "p",
+         "name": "F",
+         "key": "V"
+        },
+        "k": {
+         "projectId": "q",
+         "name": "K",
+         "key": "V"
+        }
+       },
+       "chats": {
+        "c": {
+         "folderId": "f",
+         "folderKey": "V",
+         "orderKey": "W",
+         "pinKey": "X"
+        },
+        "d": {
+         "folderId": "f",
+         "folderKey": "W"
+        },
+        "e": {
+         "orderKey": "V"
+        },
+        "h": {
+         "folderId": "k",
+         "folderKey": "V"
+        }
+       }
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {
+      "p": {
+       "groupId": null,
+       "key": "V"
+      },
+      "q": {
+       "groupId": null,
+       "key": "W"
+      }
+     },
+     "folders": {
+      "f": {
+       "projectId": "p",
+       "name": "F",
+       "key": "V"
+      },
+      "k": {
+       "projectId": "q",
+       "name": "K",
+       "key": "V"
+      }
+     },
+     "chats": {
+      "c": {
+       "pinKey": "X",
+       "orderKey": "W",
+       "folderId": "f",
+       "folderKey": "V"
+      },
+      "d": {
+       "folderId": "f",
+       "folderKey": "W"
+      },
+      "e": {
+       "orderKey": "V"
+      },
+      "h": {
+       "folderId": "k",
+       "folderKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
      "action": "prune",
      "args": [
       {
@@ -7819,7 +8441,8 @@
        ],
        "chatIds": [
         "c",
-        "d"
+        "d",
+        "h"
        ]
       }
      ]
@@ -7829,9 +8452,29 @@
     "state": {
      "version": 1,
      "groups": {},
-     "projects": {},
-     "folders": {},
-     "chats": {},
+     "projects": {
+      "q": {
+       "groupId": null,
+       "key": "W"
+      }
+     },
+     "folders": {
+      "k": {
+       "projectId": "q",
+       "name": "K",
+       "key": "V"
+      }
+     },
+     "chats": {
+      "c": {
+       "pinKey": "X",
+       "orderKey": "W"
+      },
+      "h": {
+       "folderId": "k",
+       "folderKey": "V"
+      }
+     },
      "sections": {},
      "focusMode": true
     }
