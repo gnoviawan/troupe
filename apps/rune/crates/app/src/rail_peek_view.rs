@@ -220,9 +220,10 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                     ix,
                     t,
                     &project.id,
-                    crate::rail_arrange::list_rows(&chats, s.session.sidebar.shown(), &project.id, false),
+                    crate::rail_arrange::list_rows(&chats, s.session.sidebar.shown(), &project.id, false, false),
                     true,
                     true,
+                    false,
                     false,
                 ));
             crate::view::push_floating(layer, if hidden_drag_source { panel.opacity(0.0).a11y_hidden() } else { panel });

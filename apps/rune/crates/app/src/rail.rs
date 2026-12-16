@@ -75,6 +75,8 @@ pub struct RailUi {
     pub chat: Option<String>,
     /// The chat folder a folder menu acts on.
     pub folder: Option<String>,
+    /// The inline filter's field while it is open (`rail_filter`).
+    pub filter: Option<TextEdit>,
     /// The row that opened it, as its list rendered it (folded or not).
     pub chat_row: Option<model::chats::Chat>,
     /// Where the secondary press opened the context menu; the colour picker opens there too.

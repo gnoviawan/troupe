@@ -106,7 +106,7 @@ pub(crate) fn parts(s: &State, t: &'static Tokens, collapsed: bool, still: bool,
         ("rename", part(|h| r.rename.as_ref().map(|r| (&r.target, &r.edit)).hash(h))),
         (
             "rail",
-            part(|h| (&r.project, &r.chat, &r.folder, r.at.is_none(), &r.hovered_chat, &r.focused_chat, &r.focused_project, &r.shown_all, r.show_archived).hash(h)),
+            part(|h| (&r.project, &r.chat, &r.folder, r.filter.as_ref().map(|f| f.text.as_str()), r.at.is_none(), &r.hovered_chat, &r.focused_chat, &r.focused_project, &r.shown_all, r.show_archived).hash(h)),
         ),
         (
             "drag",

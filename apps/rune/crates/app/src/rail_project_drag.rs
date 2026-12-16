@@ -671,12 +671,22 @@ fn drag_event(s: &mut State, start: Start, d: &mut Drag, tx: &mut Tx) {
     }
 }
 
+// While the filter narrows the rail, rows do not drag: a reorder of a filtered list would drop
+// the rest (React's `drag={filtering ? false : 'y'}`).
 pub(crate) fn project_drag(id: String) -> impl Fn(&mut State, &mut Drag, &mut Tx) + 'static {
-    move |s, d, tx| drag_event(s, Start::Project(id.clone()), d, tx)
+    move |s, d, tx| {
+        if !s.rail_filtering() {
+            drag_event(s, Start::Project(id.clone()), d, tx);
+        }
+    }
 }
 
 pub(crate) fn group_drag(id: String) -> impl Fn(&mut State, &mut Drag, &mut Tx) + 'static {
-    move |s, d, tx| drag_event(s, Start::Group(id.clone()), d, tx)
+    move |s, d, tx| {
+        if !s.rail_filtering() {
+            drag_event(s, Start::Group(id.clone()), d, tx);
+        }
+    }
 }
 
 fn apply_commit(s: &mut State, commit: Commit) {

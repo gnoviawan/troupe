@@ -39,13 +39,16 @@ pub(crate) fn chat_list(
     nested: bool,
     peek: bool,
     quick: bool,
+    show_all: bool,
 ) -> Vec<El> {
     let s = ix.s;
     let open = crate::view::active_chat_session(s);
     let pinned = open.as_deref().and_then(|id| rows.iter().position(|r| matches!(r, ListRow::Chat(c) if c.shows(id))));
     // The peek's list keeps its own "Show more", which goes with the peek (no `expandedKey`).
     // A project's list keeps it in the shared sidebar layout; Quick chats keep it on this device.
-    let all = if peek {
+    // `show_all`: the filter lists every match, with no Show more.
+    let all = show_all
+        || if peek {
         s.rail.peek.shown_all() || s.rail.drag.peek_shows_all()
     } else if quick {
         s.rail.shown_all.contains(key)
@@ -66,7 +69,7 @@ pub(crate) fn chat_list(
             ListRow::Folder { id, name, count, collapsed } => folder_row(s, t, key, id, name, count, collapsed, peek),
         })
         .collect();
-    if hidden > 0 || all {
+    if (hidden > 0 || all) && !show_all {
         out.push(show_more(t, key, hidden, all, nested, peek, quick));
     }
     out

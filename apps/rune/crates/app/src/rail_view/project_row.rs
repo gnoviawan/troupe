@@ -77,12 +77,23 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
 }
 
 /// A project row and, expanded, its chats under it unless the user folded them.
-pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project, collapsed: bool, still: bool) -> Vec<El> {
+pub(super) fn project_rows(
+    ix: &RailIndex,
+    t: &'static Tokens,
+    project: &Project,
+    collapsed: bool,
+    still: bool,
+    filter_hit: Option<&model::sidebar_layout::filter::FilterHit>,
+) -> Vec<El> {
     let s = ix.s;
     let is_active = s.active_project().is_some_and(|a| a.id == project.id);
     // `useProjectChats`: scoped by the project's worktree pick.
     let folded = ix.project_chats(project);
-    let chats: Vec<&Chat> = folded.iter().map(|c| &**c).collect();
+    // The filter: a project kept for some of its chats lists only those, unfolded and in full,
+    // with no Archived shelf. Kept by its own (or its group's) name, it lists as it is.
+    let narrowed = filter_hit.filter(|hit| !hit.all);
+    let chats: Vec<&Chat> =
+        folded.iter().map(|c| &**c).filter(|c| narrowed.is_none_or(|hit| hit.chat_ids.contains(&c.session_id))).collect();
     // A folder of this project being named keeps the list open, so its field shows.
     let naming_folder = match s.rail.rename.as_ref().map(|r| &r.target) {
         Some(Paint::Folder(folder)) => s
@@ -93,10 +104,10 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
             .is_some_and(|f| f.project_id == project.id),
         _ => false,
     };
-    let hidden = !s.project_chats_expanded(&project.id) && !naming_folder;
+    let hidden = !s.project_chats_expanded(&project.id) && !naming_folder && narrowed.is_none();
     // The collapsed rail draws no folder rows: its chats stand in a flat column.
     let rows =
-        crate::rail_arrange::list_rows(&chats, s.session.sidebar.shown(), &project.id, collapsed);
+        crate::rail_arrange::list_rows(&chats, s.session.sidebar.shown(), &project.id, collapsed, narrowed.is_some());
     let id = project.id.clone();
     let menu_id = project.id.clone();
     let key = format!("project-item-{}", project.id);
@@ -177,7 +188,7 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
     };
     let mut out = vec![row_el];
     // The expanded rail's Archived shelf (none on the collapsed rail, as React's).
-    let archived_rows = if collapsed { Vec::new() } else { ix.project_archived(project) };
+    let archived_rows = if collapsed || narrowed.is_some() { Vec::new() } else { ix.project_archived(project) };
     let archived: Vec<&Chat> = archived_rows.iter().map(|c| &**c).collect();
     // The collapsed rail has no chevron: a folded list is simply not drawn.
     if hidden || (rows.is_empty() && archived.is_empty()) {
@@ -195,7 +206,7 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
         .gap(1.0)
         // The chat list's `pb-1` under its last row.
         .pb(4.0)
-        .children(chat_list(ix, t, &project.id, rows, true, false, false));
+        .children(chat_list(ix, t, &project.id, rows, true, false, false, narrowed.is_some()));
     if let Some(shelf) = super::chat_row::archived_shelf(ix, t, &project.id, &archived) {
         list = list.child(shelf);
     }
