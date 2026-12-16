@@ -133,7 +133,7 @@ impl State {
     pub(crate) fn pin_chat(&mut self, project_id: &str, chat_id: &str, pinned: bool) {
         let Some((layout, chats)) = self.arrange_chats(project_id) else { return };
         if let Some(op) = sidebar_layout::plan_chat_pin(&layout, project_id, &chats, chat_id, pinned) {
-            log::info!("[rail] {} chat {chat_id}", if pinned { "pin" } else { "unpin" });
+            log::info!("[rail] {} chat", if pinned { "pin" } else { "unpin" });
             self.sidebar_apply(op);
         }
     }
@@ -141,7 +141,7 @@ impl State {
     pub(crate) fn move_chat(&mut self, project_id: &str, chat_id: &str, step: i64) {
         let Some((layout, chats)) = self.arrange_chats(project_id) else { return };
         if let Some(ops) = sidebar_layout::plan_chat_move(&layout, project_id, &chats, chat_id, step) {
-            log::info!("[rail] move chat {chat_id} {}", if step < 0 { "up" } else { "down" });
+            log::info!("[rail] move chat {}", if step < 0 { "up" } else { "down" });
             for op in ops {
                 self.sidebar_apply(op);
             }
@@ -183,8 +183,7 @@ impl State {
     pub(crate) fn drop_chat(&mut self, project_id: &str, dragged: &str, target: &str, edge: DropEdge) -> bool {
         let Some((layout, chats)) = self.arrange_chats(project_id) else { return false };
         let Some(ops) = plan_chat_drop(&layout, project_id, &chats, dragged, target, edge) else { return false };
-        let side = if edge == DropEdge::Before { "before" } else { "after" };
-        log::info!("[rail] drop chat {dragged} {side} {target}");
+        log::info!("[rail] drop chat {}", if edge == DropEdge::Before { "before" } else { "after" });
         for op in ops {
             self.sidebar_apply(op);
         }
@@ -192,7 +191,7 @@ impl State {
     }
 
     pub(crate) fn reset_chat_position(&mut self, chat_id: &str) {
-        log::info!("[rail] reset chat position {chat_id}");
+        log::info!("[rail] reset chat position");
         self.sidebar_apply(Op::ResetChatPosition { id: chat_id.to_owned() });
     }
 }

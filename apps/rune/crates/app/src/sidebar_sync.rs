@@ -187,6 +187,33 @@ impl State {
         sync.refresh();
     }
 
+    /// Another device changed the project arrangement (`before` → the record held now): an
+    /// arrangement queued before that is not written over it (React skips it the same way).
+    fn sidebar_drop_stale_arrangements(&mut self, before: Option<&Layout>) {
+        let Some(before) = before else { return };
+        let sync = &self.session.sidebar;
+        if !sync.pending.iter().any(|op| matches!(op, Op::ArrangeProjects { .. })) {
+            return;
+        }
+        let Some(now) = sync.layout.as_ref() else { return };
+        let (ids, _) = store_arrangement(&self.session.projects.store);
+        if project_arrangement(before, &ids) == project_arrangement(now, &ids) {
+            return;
+        }
+        log::warn!("[sidebar-layout] another device changed the project list first; showing its order");
+        let sync = &mut self.session.sidebar;
+        sync.pending.retain(|op| !matches!(op, Op::ArrangeProjects { .. }));
+        sync.refresh();
+        self.sidebar_push();
+    }
+
+    /// A read failed while no record is held (a lost import's read): nothing can be shown or
+    /// written until one lands, and the next edit asks for it (no polling of a host that is down).
+    fn sidebar_read_owed_without_record(&self) -> bool {
+        let sync = &self.session.sidebar;
+        sync.reread_owed && sync.layout.is_none() && sync.settled && !sync.writing && !sync.unsupported
+    }
+
     /// A new link: what failed to read on the last one is read again (`project-prefs` this
     /// device could not read, a record read that failed).
     pub(crate) fn sidebar_reconnected(&mut self) {
@@ -232,7 +259,9 @@ impl State {
         match result {
             Ok(reply) => {
                 self.session.sidebar.reread_owed = false;
+                let before = self.session.sidebar.layout.clone();
                 self.sidebar_hold(stored_raw(reply.as_ref()));
+                self.sidebar_drop_stale_arrangements(before.as_ref());
                 self.session.sidebar.read = Read::Done;
                 if std::mem::take(&mut self.session.sidebar.missed) {
                     // Another device wrote after the host answered this read: read again.
@@ -314,6 +343,10 @@ impl State {
         if !self.session.sidebar.settled {
             return self.sidebar_settle();
         }
+        if self.sidebar_read_owed_without_record() {
+            // A read failed with no record held (after a lost import): this edit reads first.
+            return self.sidebar_reconcile();
+        }
         // The project set changed (a registry list, an add or a delete): take the record's
         // arrangement, so a project another device grouped keeps its group here.
         let ids_now = sorted_ids(&self.session.projects.store);
@@ -332,6 +365,11 @@ impl State {
     /// Show `op` at once and write it after the ops before it. `false` when there is no record
     /// to apply it to yet: the caller keeps its device-only behaviour.
     pub(crate) fn sidebar_apply(&mut self, op: Op) -> bool {
+        if self.sidebar_read_owed_without_record() {
+            // The edit stays on this device; the read it starts brings the record back.
+            self.sidebar_reconcile();
+            return false;
+        }
         // A record held from the last link counts while the new link settles: the op shows at
         // once and goes when the record is read again (`sidebar_settle` flushes it).
         let sync = &mut self.session.sidebar;
@@ -461,6 +499,18 @@ impl State {
         match result {
             Ok(reply) => {
                 self.sidebar_hold(stored_raw(reply.as_ref()));
+                if self.session.sidebar.unsupported || self.session.sidebar.layout.is_none() {
+                    // Another device wrote a version this build cannot read, or the record is
+                    // gone: nothing pending is written over it. A gone record imports again.
+                    let sync = &mut self.session.sidebar;
+                    sync.pending.clear();
+                    sync.refresh();
+                    if !sync.unsupported {
+                        sync.settled = false;
+                        self.sidebar_settle();
+                    }
+                    return;
+                }
                 let Some(op) = self.session.sidebar.pending.front().cloned() else { return };
                 let mut next = self.session.sidebar.layout.clone().unwrap_or_default();
                 apply(&mut next, &op);

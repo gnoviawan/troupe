@@ -673,11 +673,17 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         });
     if let Some((group, all)) = group.filter(|_| s.overlays.is_open(DELETE_GROUP)) {
         let message = if all {
-            let count = s.rail.group_members.len();
+            // The projects by name, so a swap for another one (the same count) shows too.
+            let names: Vec<&str> = s
+                .rail
+                .group_members
+                .iter()
+                .filter_map(|id| s.session.projects.store.projects.iter().find(|p| p.id == *id).map(|p| p.name.as_str()))
+                .collect();
             format!(
-                "Delete the group folder \"{}\" and the {count} {} inside it? This action cannot be undone.",
+                "Delete the group folder \"{}\" and {}? This action cannot be undone.",
                 group.name,
-                if count == 1 { "project" } else { "projects" }
+                group_projects_phrase(&names)
             )
         } else {
             format!(
@@ -866,5 +872,14 @@ impl State {
     /// A group's projects, in its order (empty when the group is gone).
     pub(crate) fn group_members(&self, group: &str) -> Vec<String> {
         self.session.projects.store.groups.iter().find(|g| g.id == group).map(|g| g.project_ids.clone()).unwrap_or_default()
+    }
+}
+
+/// `groupProjectsPhrase`: "its project Alpha", "its 2 projects (Alpha, Beta)", or "no projects".
+pub(crate) fn group_projects_phrase(names: &[&str]) -> String {
+    match names {
+        [] => "no projects".to_owned(),
+        [one] => format!("its project {one}"),
+        many => format!("its {} projects ({})", many.len(), many.join(", ")),
     }
 }
