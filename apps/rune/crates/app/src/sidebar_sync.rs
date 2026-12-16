@@ -72,8 +72,11 @@ pub struct SidebarSync {
     /// The store's project ids (sorted) when the arrangement last settled: a step that changes
     /// the set is a registry refresh, which takes the record's arrangement instead of writing.
     known_ids: Vec<String>,
-    /// A watch frame came while a write was out: read again once it settles.
+    /// A watch frame came while a write or read was out: read again once it settles.
     missed: bool,
+    /// This device's `project-prefs` could not be read: its saved groups are unknown, so it
+    /// does not import its arrangement (a groupless import would reach every device).
+    pub(crate) prefs_unread: bool,
 }
 
 impl SidebarSync {
@@ -178,6 +181,10 @@ impl State {
             Ok(reply) => {
                 self.sidebar_hold(stored_raw(reply.as_ref()));
                 self.session.sidebar.read = Read::Done;
+                if std::mem::take(&mut self.session.sidebar.missed) {
+                    // Another device wrote after the host answered this read: read again.
+                    return self.sidebar_reconcile();
+                }
                 self.sidebar_push();
                 self.sidebar_flush();
             }
@@ -201,6 +208,12 @@ impl State {
         if self.session.sidebar.layout.is_some() {
             self.sidebar_push();
             self.sidebar_flush();
+            return;
+        }
+        if self.session.sidebar.prefs_unread {
+            // Not settled: a record another device imports still shows (watch frame).
+            log::warn!("[sidebar-layout] no shared layout, and this device's prefs are unreadable: not importing");
+            self.session.sidebar.settled = false;
             return;
         }
         let (ids, arrangement) = store_arrangement(&self.session.projects.store);
@@ -330,9 +343,13 @@ impl State {
                 if e.code == CAS_FAILED && matches!(self.session.sidebar.pending.front(), Some(Op::ArrangeProjects { .. })) =>
             {
                 // A whole arrangement applied again would undo another device's group or order
-                // edit: show what the host holds instead.
+                // edit: show what the host holds instead. Arrangements queued behind it were
+                // taken before that edit too, so they go as well (React skips them the same way:
+                // its store shows the host's arrangement by then).
                 log::warn!("[sidebar-layout] another device changed the project list first; showing its order");
-                self.sidebar_drop_front();
+                let sync = &mut self.session.sidebar;
+                sync.pending.retain(|op| !matches!(op, Op::ArrangeProjects { .. }));
+                sync.refresh();
                 return self.sidebar_reconcile();
             }
             (Err(e), Write::Op(attempt)) if e.code == CAS_FAILED && attempt < WRITE_ATTEMPTS => {

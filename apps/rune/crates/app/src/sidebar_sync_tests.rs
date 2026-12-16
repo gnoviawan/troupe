@@ -235,3 +235,59 @@ fn a_read_that_lands_before_the_first_list_waits_for_it() {
     assert_eq!(names(&s), ["p-b", "p-a", "p-c"], "the list follows the shared order, not this device's");
     assert!(layout_calls(&s).iter().all(|(_, k, _)| *k != WsRequestType::StoreWrite));
 }
+
+#[test]
+fn arrangements_queued_behind_a_lost_one_are_dropped_too() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    let (write, _) = last_call(&s, WsRequestType::StoreWrite);
+    // A second reorder, taken before the other device's edit reached this one, waits behind it.
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-c".into(), "p-a".into()]));
+    s.apply(cas_failed(write));
+    let theirs = shared(Arrangement {
+        groups: vec![model::sidebar_layout::ArrangedGroup { id: "g".into(), name: "G".into(), color: None, collapsed: false, project_ids: vec!["p-c".into()] }],
+        ungrouped: vec!["p-a".into(), "p-b".into()],
+    });
+    let (reread, _) = last_call(&s, WsRequestType::StoreRead);
+    s.apply(read_reply(reread, stored(&theirs)));
+    assert_eq!(last_call(&s, WsRequestType::StoreWrite).0, write, "the queued snapshot is not written over their group");
+    assert_eq!(s.session.projects.store.groups.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["g"]);
+}
+
+#[test]
+fn a_frame_missed_during_a_read_is_read_again() {
+    let mut s = loaded();
+    s.apply(first_frame(None));
+    let (import, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(cas_failed(import));
+    let (first, _) = last_call(&s, WsRequestType::StoreRead);
+    let theirs = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-b".into(), "p-a".into()] });
+    let newer = shared(Arrangement { groups: vec![], ungrouped: vec!["p-b".into(), "p-c".into(), "p-a".into()] });
+    // A newer write lands after the host took the read's snapshot but before its reply.
+    s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": true, "value": stored(&newer) }) });
+    s.apply(read_reply(first, stored(&theirs)));
+    let (second, _) = last_call(&s, WsRequestType::StoreRead);
+    assert_ne!(second, first, "the missed frame is read");
+    s.apply(read_reply(second, stored(&newer)));
+    assert_eq!(names(&s), ["p-b", "p-c", "p-a"]);
+}
+
+#[test]
+fn unreadable_prefs_hold_the_import_until_a_record_exists() {
+    let mut s = crate::tests::connected();
+    s.apply(first_frame(None));
+    for call in 1..=5 {
+        if call == 3 {
+            s.apply(Output::Reply { call, result: Err(WsError { code: "closed".into(), message: "socket closed".into(), details: None }) });
+        } else {
+            s.apply(read_reply(call, Value::Null));
+        }
+    }
+    s.apply(projects_frame());
+    assert!(layout_calls(&s).iter().all(|(_, k, _)| *k != WsRequestType::StoreWrite), "no groupless import");
+    let theirs = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-a".into(), "p-b".into()] });
+    s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": true, "value": stored(&theirs) }) });
+    assert_eq!(names(&s), ["p-c", "p-a", "p-b"]);
+}

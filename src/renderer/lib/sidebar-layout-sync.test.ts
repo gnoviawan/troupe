@@ -43,10 +43,16 @@ function fakeHost(initial?: unknown) {
       if (!host.exists) return { success: false, error: 'missing', code: 'KEY_NOT_FOUND' }
       return { success: true, data: structuredClone(host.stored) as T }
     },
-    write: async <T>(key: string, data: T): Promise<IpcResult<void>> => {
+    write: async <T>(
+      key: string,
+      data: T,
+      opts?: { expected?: unknown }
+    ): Promise<IpcResult<void>> => {
       expect(key).toBe(KEY)
       const current = host.exists ? host.stored : null
-      if (JSON.stringify(current) !== JSON.stringify(host.seen ?? null)) {
+      // An explicit `expected` is the precondition; without one, the value last read.
+      const expected = opts?.expected !== undefined ? opts.expected : (host.seen ?? null)
+      if (JSON.stringify(current) !== JSON.stringify(expected)) {
         return { success: false, error: 'expected value mismatch', code: 'STORE_CAS_FAILED' }
       }
       host.stored = structuredClone(data)
@@ -267,7 +273,7 @@ describe('createSidebarLayoutSync', () => {
     expect(host.watcher).toBeNull()
   })
 
-  it('reads again after a failed read and gives up after the retries', async () => {
+  it('reads again after a failed read, and keeps reading past the retry waits', async () => {
     const recovering = setup(undefined, groupsAB, ['a', 'b', 'c'])
     recovering.host.readFailures = 2
     await recovering.sync.start()
@@ -275,14 +281,58 @@ describe('createSidebarLayoutSync', () => {
     expect(recovering.host.reads).toBe(3)
     expect(recovering.host.writes).toHaveLength(1)
 
-    const failing = setup(undefined, groupsAB, ['a', 'b', 'c'])
-    failing.host.readFailures = 99
-    await failing.sync.start()
-    expect(failing.host.reads).toBe(4)
-    expect(failing.logs.at(-1)).toContain('stayed unreadable')
-    failing.sync.storeChanged()
-    await failing.sync.idle()
-    expect(failing.host.writes).toEqual([])
+    const late = setup(undefined, groupsAB, ['a', 'b', 'c'])
+    late.host.readFailures = 6
+    await late.sync.start()
+    await late.sync.idle()
+    expect(late.host.reads).toBe(7)
+    expect(late.logs.filter((line) => line.includes('stays unreadable'))).toHaveLength(1)
+    expect(late.host.writes).toHaveLength(1)
+  })
+
+  it("writes against the value a watch frame brought, not the last read's", async () => {
+    const shared = applySidebarOp(emptySidebarLayout(), {
+      op: 'arrangeProjects',
+      arrangement: groupsAB
+    })
+    const { host, store, sync } = setup(shared, groupsAB, ['a', 'b', 'c'])
+    await sync.start()
+    const theirs = applySidebarOp(shared, {
+      op: 'arrangeProjects',
+      arrangement: { groups: [], ungrouped: ['c', 'b', 'a'] }
+    })
+    host.remoteWrite(theirs)
+    await sync.idle()
+    store.set({ groups: [], ungrouped: ['b', 'c', 'a'] })
+    sync.storeChanged()
+    await sync.idle()
+    expect(host.writes).toHaveLength(1)
+    expect(sync.current()).toEqual(host.stored)
+    expect(store.view?.arrangement.ungrouped).toEqual(['b', 'c', 'a'])
+  })
+
+  it('waits for the device prefs before importing, then imports their groups', async () => {
+    let ready = false
+    const { host, persistence } = fakeHost(undefined)
+    const store = fakeStore({ groups: [], ungrouped: ['a', 'b', 'c'] }, ['a', 'b', 'c'])
+    const sync = createSidebarLayoutSync({
+      persistence,
+      readStore: () => store.view,
+      applyToStore: (next) => store.set(next),
+      log: () => {},
+      importReady: () => ready,
+      delay: async () => {}
+    })
+    await sync.start()
+    await sync.idle()
+    expect(host.writes).toEqual([])
+    // The prefs recover: their groups join the store, and that change imports.
+    ready = true
+    store.set(groupsAB)
+    sync.storeChanged()
+    await sync.idle()
+    expect(host.writes).toHaveLength(1)
+    expect(sync.current()?.groups).toHaveProperty('g')
   })
 })
 

@@ -144,7 +144,7 @@ export const sidebarLayoutScenarios: Scenario[] = [
       op({ op: 'moveChat', id: 'c4', to: 'recent', folderId: null, ...topBounds }),
       // c4 now shows first.
       q('layoutChats', 'p', chats),
-      // Between c3 and c5 as shown: [c4, c2, c3, c5] without the dragged c1.
+      // Between c2 and c3 as shown: [c4, c2, c3, c5] without the dragged c1.
       q('dropBounds', rows('c4', 'c2', 'c3', 'c5'), 2),
       q('dropBounds', rows('c4', 'c2', 'c3', 'c5'), 99),
       // Crossed bounds (another device moved a neighbour): the chat lands right under `lower`.
