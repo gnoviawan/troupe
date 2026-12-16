@@ -406,6 +406,13 @@ impl<'a> RailIndex<'a> {
         crate::rail_arrange::order_chats(folded, self.s.session.sidebar.shown(), &project.id)
     }
 
+    /// A project's archived chats (its Archived shelf), newest archive first.
+    pub(crate) fn project_archived(&self, project: &Project) -> Vec<Cow<'a, Chat>> {
+        let own = self.by_project.get(project.id.as_str()).map_or(&[][..], Vec::as_slice);
+        let folded = self.fold(self.s.worktree_scoped(project, own.iter().copied()));
+        crate::rail_arrange::archived_chats(folded, self.s.session.sidebar.shown(), &project.id)
+    }
+
     /// [`State::fold_switched`].
     pub(crate) fn fold(&self, chats: Vec<&'a Chat>) -> Vec<Cow<'a, Chat>> {
         fold_in(chats, |id| self.entry(id))

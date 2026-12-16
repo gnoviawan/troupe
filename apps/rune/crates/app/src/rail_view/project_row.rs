@@ -163,26 +163,30 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
         }
     };
     let mut out = vec![row_el];
+    // The expanded rail's Archived shelf (none on the collapsed rail, as React's).
+    let archived_rows = if collapsed { Vec::new() } else { ix.project_archived(project) };
+    let archived: Vec<&Chat> = archived_rows.iter().map(|c| &**c).collect();
     // The collapsed rail has no chevron: a folded list is simply not drawn.
-    if hidden || chats.is_empty() {
+    if hidden || (chats.is_empty() && archived.is_empty()) {
         return out;
     }
     if collapsed {
         out.push(crate::rail_peek_view::collapsed_chats(ix, t, project, &chats, still));
         return out;
     }
-    out.push(
-        col()
-            .key(format!("rail-chats-collapse-{}", project.id))
-            .role("list")
-            .label(format!("Chats in {}", project.name))
-            .w_full()
-            .gap(1.0)
-            // The chat list's `pb-1` under its last row.
-            .pb(4.0)
-            .children(chat_list(ix, t, &project.id, chats, true, false, false))
-            .transition(fold_transition(still)),
-    );
+    let mut list = col()
+        .key(format!("rail-chats-collapse-{}", project.id))
+        .role("list")
+        .label(format!("Chats in {}", project.name))
+        .w_full()
+        .gap(1.0)
+        // The chat list's `pb-1` under its last row.
+        .pb(4.0)
+        .children(chat_list(ix, t, &project.id, chats, true, false, false));
+    if let Some(shelf) = super::chat_row::archived_shelf(ix, t, &project.id, &archived) {
+        list = list.child(shelf);
+    }
+    out.push(list.transition(fold_transition(still)));
     out
 }
 

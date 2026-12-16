@@ -390,8 +390,17 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             }),
         );
     }
+    // An archived chat offers Unarchive in place of pin and move.
+    let arrange = project.as_deref().and_then(|p| s.chat_arrange(p, &chat.session_id));
+    if arrange.as_ref().is_some_and(|a| a.archived) {
+        let id = chat.session_id.clone();
+        menu = menu.separator().item(MenuItem::new("Unarchive").icon(glyph("ArchiveRestore")).on_select(move |s: &mut State| {
+            s.close(CHAT_MENU);
+            s.archive_chat(&id, false);
+        }));
+    }
     // Pin and move (shared sidebar layout): a project chat once the record is read.
-    if let Some(arrange) = project.as_deref().and_then(|p| s.chat_arrange(p, &chat.session_id)) {
+    if let Some(arrange) = arrange.filter(|a| !a.archived) {
         let pid = project.clone().unwrap_or_default();
         let (pin_p, pin_c) = (pid.clone(), chat.session_id.clone());
         let (up_p, up_c) = (pid.clone(), chat.session_id.clone());
@@ -420,6 +429,11 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 s.reset_chat_position(&reset_c);
             }));
         }
+        let archive_c = chat.session_id.clone();
+        menu = menu.item(MenuItem::new("Archive").icon(glyph("Archive")).on_select(move |s: &mut State| {
+            s.close(CHAT_MENU);
+            s.archive_chat(&archive_c, true);
+        }));
     }
     menu = menu.separator();
     if let Some(project) = project {

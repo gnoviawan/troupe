@@ -104,3 +104,26 @@ fn a_drop_plan_needs_another_row_of_the_project_and_a_change() {
     assert_eq!(drop_edge(104.0, [0.0, 100.0, 10.0, 28.0]), DropEdge::Before);
     assert_eq!(drop_edge(120.0, [0.0, 100.0, 10.0, 28.0]), DropEdge::After);
 }
+
+#[test]
+fn an_archived_chat_leaves_the_list_for_the_shelf_and_comes_back_on_unarchive() {
+    let mut s = shared_layout_state(3);
+    s.archive_chat("chat-1", true);
+    let (_, value) = layout_write(&s).expect("the archive is written");
+    assert!(value["data"]["chats"]["chat-1"]["archivedAt"].is_number());
+    confirm_write(&mut s);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert_eq!(order(&rt), ["chat-0", "chat-2"]);
+    assert!(present(&rt, "rail-archived-toggle-p-a"), "Archived (1) shows under the list");
+    assert!(!present(&rt, "rail-archived-list-p-a"), "shut by default");
+    assert!(rt.state.chat_arrange("p-a", "chat-1").expect("arrange").archived);
+    tap(&mut rt, "rail-archived-toggle-p-a");
+    confirm_layout_write(&mut rt);
+    assert!(present(&rt, "rail-archived-list-p-a"));
+    assert!(present(&rt, "rail-chat-chat-1"), "the archived row lists in the shelf");
+    rt.state.archive_chat("chat-1", false);
+    confirm_layout_write(&mut rt);
+    assert_eq!(order(&rt), ["chat-0", "chat-1", "chat-2"]);
+    let project = rt.state.session.projects.store.projects.iter().find(|p| p.id == "p-a").expect("alpha").clone();
+    assert!(crate::rail_live::RailIndex::new(&rt.state).project_archived(&project).is_empty(), "the shelf is empty");
+}

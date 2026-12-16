@@ -14,6 +14,8 @@ use crate::State;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Arrange {
     pub pinned: bool,
+    /// In the Archived shelf, out of the lists (Unarchive brings it back where it was).
+    pub archived: bool,
     /// A manual place among the unpinned chats (Reset position applies).
     pub placed: bool,
     pub can_move_up: bool,
@@ -24,6 +26,17 @@ fn layout_chats(chats: &[Cow<'_, Chat>]) -> Vec<sidebar_layout::Chat> {
     chats
         .iter()
         .map(|c| sidebar_layout::Chat { id: c.session_id.clone(), last_activity_at: c.last_activity_at })
+        .collect()
+}
+
+/// `archivedChatCards`: the archived of `chats`, newest archive first (none without a layout).
+pub(crate) fn archived_chats<'a>(chats: Vec<Cow<'a, Chat>>, layout: Option<&Layout>, project_id: &str) -> Vec<Cow<'a, Chat>> {
+    let Some(layout) = layout else { return Vec::new() };
+    let order = sidebar_layout::layout_chats(layout, project_id, &layout_chats(&chats)).archived;
+    let mut rest: Vec<Option<Cow<'a, Chat>>> = chats.into_iter().map(Some).collect();
+    order
+        .iter()
+        .filter_map(|id| rest.iter_mut().find(|c| c.as_ref().is_some_and(|c| c.session_id == *id)).and_then(Option::take))
         .collect()
 }
 
@@ -110,6 +123,7 @@ impl State {
         let entry = layout.chats.get(chat_id);
         Some(Arrange {
             pinned: entry.is_some_and(|e| e.pin_key.is_some()),
+            archived: entry.is_some_and(|e| e.archived_at.is_some()),
             placed: entry.is_some_and(|e| e.order_key.is_some()),
             can_move_up: sidebar_layout::plan_chat_move(&layout, project_id, &chats, chat_id, -1).is_some(),
             can_move_down: sidebar_layout::plan_chat_move(&layout, project_id, &chats, chat_id, 1).is_some(),
@@ -137,7 +151,32 @@ impl State {
     /// Whether `dragged` can drop on `target`'s row: another chat of the project (`takes`).
     pub(crate) fn chat_takes_drop(&self, project_id: &str, target: &str, dragged: &str) -> bool {
         dragged != target
-            && self.arrange_chats(project_id).is_some_and(|(_, chats)| chats.iter().any(|c| c.id == dragged))
+            && self.arrange_chats(project_id).is_some_and(|(layout, chats)| {
+                layout.chats.get(target).is_none_or(|e| e.archived_at.is_none()) && chats.iter().any(|c| c.id == dragged)
+            })
+    }
+
+    /// Archive (`true`) or unarchive (`false`) a chat (`archive`).
+    pub(crate) fn archive_chat(&mut self, chat_id: &str, archived: bool) {
+        log::info!("[rail] {} chat {chat_id}", if archived { "archive" } else { "unarchive" });
+        let at = crate::editor_host::epoch_ms();
+        self.sidebar_apply(Op::SetArchived { id: chat_id.to_owned(), archived, at });
+    }
+
+    /// Whether a project's Archived shelf is open (`useArchivedShelfOpen`): shut unless opened.
+    pub(crate) fn archived_shelf_open(&self, project_id: &str) -> bool {
+        self.session.sidebar.shown().and_then(|l| l.sections.get(&format!("archived:{project_id}"))).and_then(|s| s.collapsed)
+            == Some(false)
+    }
+
+    pub(crate) fn toggle_archived_shelf(&mut self, project_id: &str) {
+        let open = self.archived_shelf_open(project_id);
+        log::info!("[rail] {} archived chats {project_id}", if open { "close" } else { "open" });
+        self.sidebar_apply(Op::SetCollapsed {
+            target: sidebar_layout::ops::FoldTarget::Section,
+            id: format!("archived:{project_id}"),
+            collapsed: open,
+        });
     }
 
     /// Drop `dragged` above or below `target`; `false` when nothing changed (`drop`).

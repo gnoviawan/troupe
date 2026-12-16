@@ -316,3 +316,53 @@ fn pinned_label(label: String, title: &str, pinned: bool) -> String {
         _ => label,
     }
 }
+
+/// `RailArchivedShelf`: under a project's chat list, "Archived (N)" opens the project's archived
+/// chats, dimmed, newest archive first. Shut by default; its fold is shared (`archived:<id>`).
+pub(crate) fn archived_shelf(ix: &RailIndex, t: &'static Tokens, project_id: &str, archived: &[&Chat]) -> Option<El> {
+    if archived.is_empty() {
+        return None;
+    }
+    let s = ix.s;
+    let c = &t.colors;
+    let open = s.archived_shelf_open(project_id);
+    let id = project_id.to_owned();
+    let words = format!("Archived ({})", archived.len());
+    let toggle = row()
+        .key(format!("rail-archived-toggle-{project_id}"))
+        .role("button")
+        .label(words.clone())
+        .expanded(open)
+        .w_full()
+        .h(30.0)
+        .pl(34.0)
+        .gap(6.0)
+        .items_center()
+        .radius(8.0)
+        .hover(c.row_hover)
+        .hover_group()
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(
+            icon(glyph("ChevronRight"), 12.0)
+                .color(c.muted_foreground)
+                .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                .a11y_hidden(),
+        )
+        .child(text(words).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).group_color(c.foreground).single_line())
+        .on_press(move |s: &mut State| s.toggle_archived_shelf(&id));
+    let mut shelf = rune::col().key(format!("rail-archived-{project_id}")).w_full().gap(1.0).child(toggle);
+    if open {
+        shelf = shelf.child(
+            rune::col()
+                .key(format!("rail-archived-list-{project_id}"))
+                .role("list")
+                .label("Archived chats")
+                .w_full()
+                .gap(1.0)
+                .opacity(0.7)
+                .children(archived.iter().map(|chat| chat_row(ix, t, chat, false, false))),
+        );
+    }
+    Some(shelf)
+}
