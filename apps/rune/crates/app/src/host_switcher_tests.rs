@@ -282,6 +282,44 @@ fn offline_host_shows_literal_banner_reconnect_state_and_cached_chats() {
     );
 }
 
+/// #2983: a computer that revoked this device's key showed "Connecting" for a day. Once the
+/// link halts on the refusal, the computer reads Needs you and offers Pair again.
+#[test]
+fn a_revoked_key_halt_shows_needs_you_and_pair_again() {
+    let (s, _store) = seeded_state(false, "host-alpha");
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    rt.update_if(|s, _| {
+        s.apply(client::ws::Output::Status(Status::Halted {
+            code: "AUTH_REVOKED".into(),
+            message: "AUTH_REVOKED".into(),
+        }));
+        true
+    });
+    rt.frame(0.016);
+
+    assert_eq!(rt.state.resolve_host_reachability("host-alpha", false), HostReachability::NeedsPairing);
+    assert_eq!(HostReachability::NeedsPairing.status_label(Some(NOW - 60_000), NOW), "Needs you");
+    assert_eq!(HostReachability::NeedsPairing.lamp(), model::remote_access::Lamp::Warning);
+    assert!(rt.state.is_offline_host_screen(), "the workspace was loaded, but nothing works without a key");
+    let painted = texts(&rt);
+    assert!(
+        painted.iter().any(|t| t == "Home Studio no longer accepts this device's key. Pair again to connect with a new one."),
+        "{painted:?}"
+    );
+    assert!(painted.iter().any(|t| t == "Pair again"), "{painted:?}");
+
+    tap(&mut rt, "offline-reconnect");
+    assert_eq!(rt.state.host_switcher.reconnect_requests, vec!["host-alpha"]);
+}
+
+#[test]
+fn a_network_halt_is_not_a_pairing_state() {
+    let (mut s, _store) = seeded_state(false, "host-alpha");
+    s.session.status = Status::Halted { code: "PROTOCOL_VERSION_MISMATCH".into(), message: "old".into() };
+    assert_eq!(s.resolve_host_reachability("host-alpha", false), HostReachability::Offline);
+    assert!(!s.active_host_needs_pairing());
+}
+
 #[test]
 fn remove_requires_confirmation_and_leaves_other_host_record_cache_and_credential_untouched() {
     let root = std::env::temp_dir().join(format!("troupe-r6-remove-{}", std::process::id()));

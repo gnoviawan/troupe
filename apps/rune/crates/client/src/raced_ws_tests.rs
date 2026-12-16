@@ -75,15 +75,7 @@ fn auth_ok() -> String {
 
 
 fn device_config() -> Config {
-    let store = Arc::new(MemoryDeviceStore::new());
-    let mut record = generate_device_key().unwrap();
-    record.host_public_spki = Some("spki-1".into());
-    record.credential = Some("device-credential".into());
-    record.device_id = Some("registry-device".into());
-    store.save("host-1", &record);
-    let device = DeviceAuth::new(store);
-    assert!(device.restore("host-1"));
-    Config { device: Some(device), ..config() }
+    enrolled_device().1
 }
 
 struct Harness {
@@ -302,6 +294,55 @@ fn terminal_probe_refusals_halt_and_cancel_every_probe() {
         h.step(Event::Tick);
         assert_eq!(h.opens.len(), opens);
     }
+}
+
+fn enrolled_device() -> (Arc<MemoryDeviceStore>, Config) {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let mut record = generate_device_key().unwrap();
+    record.host_public_spki = Some("spki-1".into());
+    record.credential = Some("device-credential".into());
+    record.device_id = Some("registry-device".into());
+    store.save("host-1", &record);
+    let device = DeviceAuth::new(store.clone());
+    assert!(device.restore("host-1"));
+    (store, Config { device: Some(device), ..config() })
+}
+
+/// #2983: the signed `/ws` challenge refuses a revoked key with `AUTH_*` codes. Each one used
+/// to read as an unreachable route, so the race failed and ran again every minute, forever.
+#[test]
+fn auth_trust_refusal_of_a_probe_drops_the_key_and_stops_racing() {
+    for code in ["AUTH_REVOKED", "AUTH_NOT_APPROVED", "AUTH_WRONG_KEY", "AUTH_UNKNOWN_CREDENTIAL", "DEVICE_REVOKED"] {
+        let (store, config) = enrolled_device();
+        let mut h = Harness::with_config(vec![route("http://lan.local", RouteKind::Lan), route("http://tail.local", RouteKind::Tailnet)], config);
+        h.step(Event::Start);
+        let socket = h.opens[0].0;
+        h.step(Event::Socket(SocketEvent::Opened(socket)));
+        h.step(Event::Socket(SocketEvent::Text(socket, challenge())));
+        let outputs = h.step(Event::Socket(SocketEvent::Text(socket, json!({"id":"route-probe-authenticate","ok":false,"err":{"code":code,"message":code}}).to_string())));
+        assert!(outputs.iter().any(|o| matches!(o, Output::Status(crate::link::Status::Halted { code: actual, .. }) if actual == code)), "{code}: {outputs:?}");
+        assert!(store.load("host-1").is_none(), "{code}: the refused key is still saved");
+        assert!(!h.client.inner().config().device.as_ref().unwrap().has_credential("host-1"), "{code}");
+        assert!(h.opens.iter().all(|(socket, _)| h.closes.contains(socket)), "{code}");
+        let opens = h.opens.len();
+        for at in [61.0, 125.0, 600.0] {
+            h.now = at;
+            h.step(Event::Tick);
+        }
+        assert_eq!(h.opens.len(), opens, "{code}: a route was raced again after the refusal");
+    }
+}
+
+#[test]
+fn pending_probe_keeps_the_key() {
+    let (store, config) = enrolled_device();
+    let mut h = Harness::with_config(vec![route("http://lan.local", RouteKind::Lan)], config);
+    h.step(Event::Start);
+    let socket = h.opens[0].0;
+    h.step(Event::Socket(SocketEvent::Opened(socket)));
+    h.step(Event::Socket(SocketEvent::Text(socket, challenge())));
+    h.step(Event::Socket(SocketEvent::Text(socket, json!({"id":"route-probe-authenticate","ok":false,"err":{"code":"DEVICE_PENDING","message":"pending"}}).to_string())));
+    assert_eq!(store.load("host-1").and_then(|r| r.credential).as_deref(), Some("device-credential"));
 }
 
 #[test]

@@ -20,6 +20,19 @@ use crate::route_probe::{
 };
 use crate::ws::{Command, Output, WsClient};
 
+/// A probe refusal that no other route can fix: the host answered, and it refused this
+/// device or client (React's `ROUTE_RACE_REFUSALS`). The signed `/ws` challenge refuses a
+/// revoked key with `AUTH_REVOKED`, not `DEVICE_REVOKED` (#2983); racing on after it retried
+/// every saved route forever.
+#[must_use]
+pub fn is_route_refusal(code: &str) -> bool {
+    crate::device::device_refusal_kind(code).is_some()
+        || matches!(
+            code.to_ascii_uppercase().as_str(),
+            "AUTH_INVALID_SECRET" | "PROTOCOL_VERSION_MISMATCH" | "UNAUTHORIZED" | "INVALID_CLIENT_IDENTITY"
+        )
+}
+
 /// Probe attempts live outside the small sequence the inner link uses, so a
 /// late close of a cancelled probe can never look like the session socket.
 const PROBE_ATTEMPT_BASE: u32 = 1 << 30;
@@ -353,18 +366,19 @@ impl RacingWsClient {
     ) {
         if !race.standby
             && let ProbeOutput::Failed(failure) = &output
-            && failure.code.as_deref().is_some_and(|code| matches!(code.to_ascii_uppercase().as_str(),
-                "DEVICE_REVOKED" | "DEVICE_PENDING" | "DEVICE_REJECTED" | "PROTOCOL_VERSION_MISMATCH" | "UNAUTHORIZED" | "INVALID_CLIENT_IDENTITY"
-                // #2844 review: a spent or expired pairing code is a refusal, not an
-                // unreachable route; `device_refusal_kind` makes it a re-pair.
-                | "PAIRING_EXPIRED" | "PAIRING_INVALID" | "PAIRING_CONSUMED"))
+            && let Some(code) = failure.code.as_deref().filter(|code| is_route_refusal(code))
         {
             race.done = true;
             for (attempt, _) in std::mem::take(&mut race.probes) {
                 fx.push(Effect::Close { socket: attempt });
             }
             race.urls.clear();
-            let effects = self.inner.route_refused(race.inner_socket, failure.code.clone().unwrap(), failure.message.clone(), now);
+            if let Some(device) = self.inner.config().device.as_ref()
+                && let Some(config) = self.race.as_ref()
+            {
+                device.refused(&config.host_id, code);
+            }
+            let effects = self.inner.route_refused(race.inner_socket, code.to_owned(), failure.message.clone(), now);
             self.inner_effects(effects, now, fx);
             return;
         }

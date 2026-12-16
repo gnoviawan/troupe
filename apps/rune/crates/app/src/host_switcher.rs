@@ -38,6 +38,9 @@ pub enum HostReachability {
     Online,
     Reconnecting,
     Offline,
+    /// The computer refused this device's key for good (revoked, rejected, unknown): the key
+    /// is gone and nothing retries until the user pairs again (#2983).
+    NeedsPairing,
     Unknown,
 }
 
@@ -56,6 +59,7 @@ impl HostReachability {
                 let word = remote_access::Status::Offline.word();
                 seen.map_or_else(|| word.to_owned(), |rel| format!("{word} · {}", last_seen(&rel)))
             }
+            Self::NeedsPairing => remote_access::Status::NeedsYou.word().to_owned(),
             Self::Unknown => seen.map_or_else(|| "Saved".to_owned(), |rel| last_seen(&rel)),
         }
     }
@@ -66,6 +70,7 @@ impl HostReachability {
         match self {
             Self::Online => remote_access::Status::Online.lamp(),
             Self::Reconnecting => remote_access::Status::Connecting.lamp(),
+            Self::NeedsPairing => remote_access::Status::NeedsYou.lamp(),
             Self::Offline | Self::Unknown => remote_access::Lamp::Muted,
         }
     }
@@ -75,7 +80,7 @@ impl HostReachability {
     pub const fn rank(self) -> u8 {
         match self {
             Self::Online | Self::Reconnecting => 0,
-            Self::Offline | Self::Unknown => 1,
+            Self::Offline | Self::NeedsPairing | Self::Unknown => 1,
         }
     }
 }
@@ -199,7 +204,21 @@ pub(crate) fn current_origin_label(server: &str) -> String {
     "Current server".to_owned()
 }
 
+/// A halt code that means the computer will never accept this device's key again.
+#[must_use]
+pub(crate) fn needs_pairing(code: &str) -> bool {
+    use client::device::{RefusalKind, device_refusal_kind};
+    matches!(device_refusal_kind(code), Some(RefusalKind::Revoked | RefusalKind::Rejected | RefusalKind::RePair))
+}
+
 impl State {
+    /// True when the active saved computer refused this device's key and waits for Pair again.
+    #[must_use]
+    pub fn active_host_needs_pairing(&self) -> bool {
+        self.host_switcher.active_host_id != LOCAL_HOST_ID
+            && matches!(&self.session.status, Status::Halted { code, .. } if needs_pairing(code))
+    }
+
     pub(crate) fn host_switcher_now_ms(&self) -> u64 {
         self.host_switcher
             .now_override
@@ -226,6 +245,7 @@ impl State {
             return match self.session.status {
                 Status::Live => HostReachability::Online,
                 Status::Connecting | Status::Reconnecting { .. } => HostReachability::Reconnecting,
+                Status::Halted { ref code, .. } if needs_pairing(code) => HostReachability::NeedsPairing,
                 Status::Halted { .. } | Status::Stopped | Status::HostOffline => {
                     HostReachability::Offline
                 }
@@ -290,6 +310,7 @@ impl State {
         let reachability = self.resolve_host_reachability(active_id, false);
         self.host_switcher.blocked_route_reason.is_some()
             || reachability == HostReachability::Offline
+            || reachability == HostReachability::NeedsPairing
             || (reachability == HostReachability::Reconnecting
                 && (self.host_switcher.offline_reconnecting
                     || (!self.session.projects.store.is_loaded
@@ -300,7 +321,8 @@ impl State {
     /// True when the full-page offline fallback screen should replace the workspace.
     #[must_use]
     pub fn is_offline_host_screen(&self) -> bool {
-        !self.session.projects.store.is_loaded && self.active_host_offline_readable()
+        (!self.session.projects.store.is_loaded && self.active_host_offline_readable())
+            || self.active_host_needs_pairing()
     }
 
     #[must_use]
@@ -820,6 +842,20 @@ impl State {
             && self.host_switcher.anchor == OFFLINE_TRIGGER_KEY
         {
             self.close(KEY);
+        }
+    }
+
+    /// Pair again after the computer refused this device's key, which is already dropped. A
+    /// computer on the signed-in Troupe Connect account gets a fresh enrollment grant for a new
+    /// key; any other reconnects, and its pairing gate takes over from there.
+    pub fn pair_again_host(&mut self, host_id: &str) {
+        log::info!("[host-switcher] pairing again with host {host_id}");
+        let in_fleet = self.troupe_connect.model.session.is_some()
+            && self.troupe_connect.model.fleet_hosts.iter().any(|h| h.host_id == host_id);
+        if in_fleet {
+            self.troupe_connect_switch_to_host(host_id);
+        } else {
+            self.reconnect_host(host_id);
         }
     }
 
