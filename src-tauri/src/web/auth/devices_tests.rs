@@ -576,11 +576,32 @@ fn restore_refuses_active_compat_and_unknown_devices() {
 }
 
 #[test]
+fn restore_refuses_a_revoked_pending_or_rejected_device() {
+    let mut pending = device("device-pending", Access::ViewOnly, Approval::Pending, Some("123456"));
+    pending.revoked = true;
+    let mut rejected = device("device-rejected", Access::ViewOnly, Approval::Rejected, None);
+    rejected.revoked = true;
+    let (_dir, auth) = auth_with(vec![pending, rejected]);
+    let refusal = restore_device(&auth, "device-pending").unwrap_err();
+    assert_eq!(refusal.code, DEVICE_NOT_APPROVED_CODE);
+    assert_eq!(refusal.message, DEVICE_RESTORE_NOT_APPROVED_MESSAGE);
+    assert_eq!(restore_device(&auth, "device-rejected").unwrap_err().code, DEVICE_NOT_APPROVED_CODE);
+    assert!(auth.device("device-pending").unwrap().revoked);
+    assert!(auth.device("device-rejected").unwrap().revoked);
+}
+
+#[test]
 fn forget_deletes_only_removed_or_rejected_devices() {
+    let mut rejected = device("device-rejected", Access::ViewOnly, Approval::Rejected, None);
+    rejected.public_spki = "rejected-public-key".into();
     let (dir, auth) = auth_with(vec![
         device("device-active", Access::FullControl, Approval::Approved, None),
-        device("device-revoked", Access::FullControl, Approval::Approved, None),
-        device("device-rejected", Access::ViewOnly, Approval::Rejected, None),
+        {
+            let mut revoked = device("device-revoked", Access::FullControl, Approval::Approved, None);
+            revoked.public_spki = "revoked-public-key".into();
+            revoked
+        },
+        rejected,
     ]);
     assert_eq!(forget_device(&auth, "device-active").unwrap_err().code, DEVICE_NOT_REMOVED_CODE);
     revoke_device(&auth, "device-revoked").unwrap();
@@ -590,7 +611,62 @@ fn forget_deletes_only_removed_or_rejected_devices() {
     assert!(auth.device("device-rejected").is_none());
     // A forgotten id is never treated as live.
     assert_eq!(auth.live_state("device-revoked"), crate::web::auth::principal::LiveDeviceState::Revoked);
-    let ids: Vec<String> = DeviceRegistry::load(dir.path()).unwrap().devices.into_iter().map(|d| d.id).collect();
+    let disk = DeviceRegistry::load(dir.path()).unwrap();
+    let ids: Vec<String> = disk.devices.into_iter().map(|d| d.id).collect();
     assert_eq!(ids, vec!["device-active".to_string()]);
+    assert_eq!(
+        disk.forgotten_keys,
+        vec!["revoked-public-key".to_string(), "rejected-public-key".to_string()]
+    );
     assert_eq!(forget_device(&auth, "device-revoked").unwrap_err().code, DEVICE_NOT_FOUND_CODE);
+}
+
+#[test]
+fn a_forgotten_device_cannot_enroll_itself_again() {
+    use crate::web::auth::pairing::Error as PairingError;
+    use crate::web::host_policy::RemotePolicy;
+
+    let mut connect = device("device-connect", Access::FullControl, Approval::Approved, None);
+    connect.public_spki = "connect-public-key".into();
+    connect.origin = DeviceOrigin::Connect;
+    let mut legacy = device("device-legacy", Access::FullControl, Approval::Approved, None);
+    legacy.public_spki = "legacy-public-key".into();
+    legacy.origin = DeviceOrigin::LegacyEnrolled;
+    let mut compat = device("device-compat", Access::FullControl, Approval::Approved, None);
+    compat.public_spki = String::new();
+    compat.origin = DeviceOrigin::Compat;
+    // Approval is off (the default), so before the tombstone a deleted key
+    // re-enrolled at once with full control.
+    let (dir, auth) = auth_with(vec![connect, legacy, compat]);
+    for id in ["device-connect", "device-legacy", "device-compat"] {
+        revoke_device(&auth, id).unwrap();
+        forget_device(&auth, id).unwrap();
+    }
+
+    let connect_again = auth.enroll_connect_device(
+        "connect-public-key",
+        Some("Laptop"),
+        Some("windows"),
+        Access::FullControl,
+        10,
+        RemotePolicy::Unrestricted,
+    );
+    assert_eq!(connect_again.err(), Some(PairingError::Revoked));
+    let legacy_again = auth.enroll_legacy_device(
+        "legacy-public-key",
+        None,
+        None,
+        None,
+        Access::FullControl,
+        10,
+        RemotePolicy::Unrestricted,
+    );
+    assert_eq!(legacy_again.err(), Some(PairingError::Revoked));
+    let compat_again = auth.enroll_compat_device("device-compat", Access::FullControl, 10, RemotePolicy::Unrestricted);
+    assert_eq!(compat_again.err(), Some(PairingError::Revoked));
+
+    assert!(list_devices(&auth).is_empty());
+    let disk = DeviceRegistry::load(dir.path()).unwrap();
+    assert!(disk.devices.is_empty());
+    assert_eq!(disk.forgotten_compat_ids, vec!["device-compat".to_string()]);
 }

@@ -97,7 +97,7 @@ fn delete_asks_first_then_sends_devices_forget() {
     tap(&mut rt, "removed-device-delete-dev-denied");
     assert!(rt.state.overlays.is_open(FORGET_CONFIRM));
     assert!(shows(&rt, "Delete Unknown phone?"));
-    assert!(shows(&rt, "It disappears from this list. If it signs in through Troupe Connect again, it shows up as a new device."));
+    assert!(shows(&rt, "It disappears from this list and stays blocked. To let it back in, pair it again with a new code."));
     assert!(calls_of(&rt, WsRequestType::DevicesForget).is_empty(), "nothing sent before confirming");
 
     tap(&mut rt, "cancel");
@@ -118,4 +118,27 @@ fn no_removed_header_when_nothing_was_removed() {
     let rt = devices_page(json!([device("dev-live", "Studio iPad", "approved", false, "paired")]));
     assert!(present(&rt, "device-row-dev-live"));
     assert!(!present(&rt, "remote-access-removed-toggle"));
+}
+
+#[test]
+fn a_removed_device_that_was_pending_or_denied_offers_delete_but_not_restore() {
+    let mut rt = devices_page(json!([
+        device("dev-live", "Studio iPad", "approved", false, "paired"),
+        device("dev-removed-pending", "Waiting phone", "pending", true, "connect"),
+        device("dev-removed-denied", "Refused phone", "rejected", true, "connect"),
+    ]));
+    tap(&mut rt, "remote-access-removed-toggle");
+    for id in ["dev-removed-pending", "dev-removed-denied"] {
+        assert!(present(&rt, &format!("removed-device-row-{id}")));
+        assert!(!present(&rt, &format!("removed-device-restore-{id}")));
+        assert!(present(&rt, &format!("removed-device-delete-{id}")));
+    }
+}
+
+#[test]
+fn only_removed_devices_show_their_card_and_no_empty_state() {
+    let rt = devices_page(json!([device("dev-revoked", "HOME desktop", "approved", true, "connect")]));
+    assert!(shows(&rt, "Removed devices (1)"));
+    assert!(!present(&rt, "device-trust-empty"));
+    assert!(!shows(&rt, "No devices yet"));
 }

@@ -47,10 +47,13 @@ fn stale_registry_generation_loads_empty() {
             legacy_device_id: None,
         }],
         ceiling_capped_devices: vec![],
+        forgotten_keys: vec!["forgotten".into()],
+        forgotten_compat_ids: vec![],
     };
     stale.save(dir.path()).unwrap();
     let loaded = DeviceRegistry::load(dir.path()).unwrap();
     assert!(loaded.devices.is_empty());
+    assert!(loaded.forgotten_keys.is_empty());
     assert!(loaded.require_approval);
     assert_eq!(loaded.identity_generation, reset.generation);
 }

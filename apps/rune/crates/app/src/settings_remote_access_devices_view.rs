@@ -369,7 +369,8 @@ pub(crate) fn devices(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
     } else {
         rows.extend(pending.iter().chain(asking.iter()).map(|d| request_row(s, t, d)));
         rows.extend(approved.iter().map(|d| device_row(s, t, d, layer, phone)));
-        if pending.is_empty() && approved.is_empty() {
+        // Removed devices get their own card below; "No devices yet" beside it would contradict it.
+        if pending.is_empty() && approved.is_empty() && !sorted.iter().any(crate::device_trust_removed::is_removed) {
             rows.push(
                 col()
                     .key("device-trust-empty")

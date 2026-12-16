@@ -161,7 +161,7 @@ export const REMOTE_ACCESS_COPY = {
   'devices.removed.restore': 'Restore',
   'devices.removed.delete': 'Delete',
   'devices.removed.deleteConfirm':
-    'Delete {device}? It disappears from this list. If it signs in through Troupe Connect again, it shows up as a new device.',
+    'Delete {device}? It disappears from this list and stays blocked. To let it back in, pair it again with a new code.',
   'devices.empty.title': 'No devices yet',
   'devices.empty.body': 'Sign in with GitHub on your phone at app.usetroupe.dev. It shows up here.',
 

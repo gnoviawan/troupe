@@ -22,6 +22,7 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import {
+  canRestoreDevice,
   DEVICE_TRUST_COPY,
   deviceDisplayState,
   formatChangesCodeLabel,
@@ -524,7 +525,7 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
                 </p>
                 {removed.map((device) => {
                   const busy = busyDeviceIds.has(device.id)
-                  const canRestore = device.revoked && !isCompatDevice(device)
+                  const canRestore = canRestoreDevice(device)
                   return (
                     <div
                       key={device.id}
@@ -582,7 +583,7 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
             )}
           </SettingsCard>
         )}
-        {!loading && !errorMessage && visible.length === 0 && (
+        {!loading && !errorMessage && visible.length === 0 && removed.length === 0 && (
           <SettingsEmptyState
             icon={<Smartphone size={20} />}
             title={REMOTE_ACCESS_COPY['devices.empty.title']}

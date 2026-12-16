@@ -20,6 +20,7 @@ import {
 
 export {
   type ClassifiedDeviceTrustError,
+  canRestoreDevice,
   classifyDeviceTrustError,
   DEVICE_TRUST_COPY,
   type DeviceDisplayState,

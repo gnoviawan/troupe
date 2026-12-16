@@ -412,7 +412,7 @@ describe('Remote access > Devices', () => {
     expect(within(dialog).getByText('Delete Old Browser?')).toBeInTheDocument()
     expect(
       within(dialog).getByText(
-        'It disappears from this list. If it signs in through Troupe Connect again, it shows up as a new device.'
+        'It disappears from this list and stays blocked. To let it back in, pair it again with a new code.'
       )
     ).toBeInTheDocument()
     expect(transport.forgetDevice).not.toHaveBeenCalled()
@@ -428,6 +428,29 @@ describe('Remote access > Devices', () => {
     const row = screen.getByTestId(`removed-device-row-${removedLegacy.id}`)
     expect(within(row).queryByRole('button', { name: 'Restore' })).toBeNull()
     expect(within(row).getByRole('button', { name: 'Delete' })).toBeInTheDocument()
+  })
+
+  it('a removed device that was still pending or denied offers Delete but not Restore', async () => {
+    const removedPending: DevicePublic = { ...PENDING_PHONE, id: 'removed-pending', revoked: true }
+    const removedDenied: DevicePublic = {
+      ...PENDING_PHONE,
+      id: 'removed-denied',
+      approval: 'rejected',
+      revoked: true
+    }
+    renderGroup(fakeTransport([LAPTOP, removedPending, removedDenied]))
+    fireEvent.click(await screen.findByRole('button', { name: 'Removed devices (2)' }))
+    for (const id of [removedPending.id, removedDenied.id]) {
+      const row = screen.getByTestId(`removed-device-row-${id}`)
+      expect(within(row).queryByRole('button', { name: 'Restore' })).toBeNull()
+      expect(within(row).getByRole('button', { name: 'Delete' })).toBeInTheDocument()
+    }
+  })
+
+  it('with only removed devices, shows the removed card and no empty state', async () => {
+    renderGroup(fakeTransport([REVOKED]))
+    expect(await screen.findByRole('button', { name: 'Removed devices (1)' })).toBeInTheDocument()
+    expect(screen.queryByText('No devices yet')).toBeNull()
   })
 
   it('a denied device is listed with Denied and Delete only', async () => {

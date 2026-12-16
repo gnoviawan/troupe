@@ -12,7 +12,7 @@ use model::remote_access::{copy, fill};
 use rune::{El, col, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
-use troupe_protocol::ws::{DevicePublic, WsError};
+use troupe_protocol::ws::{DeviceApproval, DevicePublic, WsError};
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
 use ui::settings::card;
 use ui::type_::sans;
@@ -32,11 +32,13 @@ pub(crate) fn is_removed(device: &DevicePublic) -> bool {
     matches!(device_display_state(device), DeviceDisplayState::Revoked | DeviceDisplayState::Rejected)
 }
 
-/// Whether a removed device's row offers Restore: revoked, and not an old access link (whose
-/// bearer token is gone; it pairs again instead).
+/// Whether a removed device's row offers Restore, mirroring the host's `devices.restore` rule
+/// (React `canRestoreDevice`): revoked, approved, and not an old access link. A pending device
+/// has no approval code left, a denied one would stay refused, and an old access link's bearer
+/// token is gone; those pair again instead.
 #[must_use]
 pub(crate) fn can_restore(device: &DevicePublic) -> bool {
-    device.revoked && !is_compat_device(device)
+    device.revoked && device.approval == DeviceApproval::Approved && !is_compat_device(device)
 }
 
 impl State {
@@ -124,7 +126,7 @@ impl State {
     }
 }
 
-/// "Delete {device}? It disappears from this list. …" (React `devices.removed.deleteConfirm`).
+/// "Delete {device}? It disappears from this list and stays blocked. …" (React `devices.removed.deleteConfirm`).
 pub(crate) fn forget_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(target) = s.device_trust.forget_target.as_ref() else {
         return;

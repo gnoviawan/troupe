@@ -554,6 +554,8 @@ pub const DEVICE_NOT_REVOKED_MESSAGE: &str = "only a removed device can be resto
 pub const DEVICE_RESTORE_COMPAT_UNSUPPORTED_CODE: &str = "DEVICE_RESTORE_COMPAT_UNSUPPORTED";
 pub const DEVICE_RESTORE_COMPAT_UNSUPPORTED_MESSAGE: &str =
     "an old access link cannot be restored; pair the device again";
+pub const DEVICE_RESTORE_NOT_APPROVED_MESSAGE: &str =
+    "only a removed device that was approved can be restored";
 pub const DEVICE_NOT_REMOVED_CODE: &str = "DEVICE_NOT_REMOVED";
 pub const DEVICE_NOT_REMOVED_MESSAGE: &str = "remove the device before deleting it";
 
@@ -577,6 +579,11 @@ pub(crate) fn restore_device(auth: &RemoteAuth, device_id: &str) -> Result<Devic
             DEVICE_RESTORE_COMPAT_UNSUPPORTED_MESSAGE,
         ));
     }
+    // A pending device has no approval code left to approve with, and a
+    // rejected one would come back still refused: neither has access to restore.
+    if !matches!(current.approval, Approval::Approved) {
+        return Err(error(DEVICE_NOT_APPROVED_CODE, DEVICE_RESTORE_NOT_APPROVED_MESSAGE));
+    }
     registry.restore(auth.dir(), device_id).map_err(|_| {
         error(DEVICE_MANAGEMENT_UNAVAILABLE_CODE, DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE)
     })?;
@@ -593,9 +600,8 @@ pub(crate) fn restore_device(auth: &RemoteAuth, device_id: &str) -> Result<Devic
 
 /// Delete a removed (revoked) or rejected device's record. An active device
 /// is removed first, so its sockets and sessions are torn down by revocation.
-/// A forgotten key is no longer refused by name: if it signs in through
-/// Troupe Connect again it enrolls as a new device under the host's approval
-/// setting.
+/// The registry keeps a tombstone of the key (or compat id), so the device
+/// stays refused; only a new pairing code from the owner admits it again.
 pub(crate) fn forget_device(auth: &RemoteAuth, device_id: &str) -> Result<(), ManagementError> {
     let mut registry = auth.registry.write();
     let current = registry
