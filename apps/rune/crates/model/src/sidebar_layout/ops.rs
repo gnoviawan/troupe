@@ -127,7 +127,7 @@ pub enum Op {
         show_all: bool,
     },
     /// Fold (`Some(true)`), unfold (`Some(false)`) or drop the fold (`None`: focus mode
-    /// decides) of these projects' chats. A project with no entry gets one first.
+    /// decides) of these projects' chats. A project with no entry gets one with no place.
     FoldProjects {
         ids: Vec<String>,
         collapsed: Option<bool>,
@@ -251,7 +251,7 @@ pub fn apply(layout: &mut Layout, op: &Op) {
             if !layout.groups.contains_key(id) {
                 return;
             }
-            let mut last = ungrouped_siblings(layout, None).last().map(|(_, entry)| entry.key.clone());
+            let mut last = ungrouped_siblings(layout, None).last().map(|(_, entry)| entry.key().to_string());
             let members: Vec<String> = sort_by_key(&layout.projects, |entry| entry.group_id.as_ref() == Some(id))
                 .into_iter()
                 .map(|(member, _)| member.to_string())
@@ -261,7 +261,7 @@ pub fn apply(layout: &mut Layout, op: &Op) {
                 let key = between(last.as_deref(), None);
                 let entry = layout.projects.get_mut(&member).expect("a member");
                 entry.group_id = None;
-                entry.key.clone_from(&key);
+                entry.key = Some(key.clone());
                 last = Some(key);
             }
         }
@@ -287,16 +287,18 @@ pub fn apply(layout: &mut Layout, op: &Op) {
                 place(&siblings, after.as_deref(), before.as_deref())
             };
             let collapsed = layout.projects.get(id).and_then(|entry| entry.collapsed);
-            layout.projects.insert(id.clone(), ProjectEntry { group_id, key, collapsed });
+            layout.projects.insert(id.clone(), ProjectEntry { group_id, key: Some(key), collapsed });
         }
         Op::ArrangeProjects { arrangement } => arrange_projects(layout, arrangement),
         Op::PlaceProjects { ids } => {
             for id in ids {
-                if layout.projects.contains_key(id) {
+                if layout.projects.get(id).is_some_and(|entry| entry.key.is_some()) {
                     continue;
                 }
                 let key = place_last(&ungrouped_siblings(layout, None));
-                layout.projects.insert(id.clone(), ProjectEntry { group_id: None, key, collapsed: None });
+                // An entry with only a fold keeps it.
+                let collapsed = layout.projects.get(id).and_then(|entry| entry.collapsed);
+                layout.projects.insert(id.clone(), ProjectEntry { group_id: None, key: Some(key), collapsed });
             }
         }
         Op::ForgetProject { id } => {
@@ -423,16 +425,18 @@ pub fn apply(layout: &mut Layout, op: &Op) {
         Op::FoldProjects { ids, collapsed } => {
             for id in ids {
                 if !layout.projects.contains_key(id) {
-                    // A fold needs an entry to hold: an unplaced project takes one first, after the
-                    // ungrouped projects, in the same write as its fold.
+                    // A fold needs an entry to hold. An unplaced project's has no key: a place after
+                    // the ungrouped projects would list it above unplaced ones that came before it.
                     if collapsed.is_none() {
                         continue;
                     }
-                    let key = place_last(&ungrouped_siblings(layout, None));
-                    layout.projects.insert(id.clone(), ProjectEntry { group_id: None, key, collapsed: None });
+                    layout.projects.insert(id.clone(), ProjectEntry { group_id: None, key: None, collapsed: None });
                 }
                 if let Some(entry) = layout.projects.get_mut(id) {
                     entry.collapsed = *collapsed;
+                    if entry.collapsed.is_none() && entry.key.is_none() {
+                        layout.projects.remove(id);
+                    }
                 }
             }
         }
@@ -442,6 +446,8 @@ pub fn apply(layout: &mut Layout, op: &Op) {
                 for entry in layout.projects.values_mut() {
                     entry.collapsed = None;
                 }
+                // An entry that held only a fold holds nothing now.
+                layout.projects.retain(|_, entry| entry.key.is_some());
             }
         }
     }
@@ -475,7 +481,7 @@ fn arrange_projects(layout: &mut Layout, arrangement: &Arrangement) {
         let keys = spread_keys(members.len());
         for (id, key) in members.into_iter().zip(keys) {
             let collapsed = layout.projects.get(id).and_then(|entry| entry.collapsed);
-            layout.projects.insert(id.clone(), ProjectEntry { group_id: group_id.clone(), key, collapsed });
+            layout.projects.insert(id.clone(), ProjectEntry { group_id: group_id.clone(), key: Some(key), collapsed });
         }
     }
 }

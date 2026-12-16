@@ -75,7 +75,10 @@ pub struct GroupEntry {
 pub struct ProjectEntry {
     /// `None` lists the project with the ungrouped ones.
     pub group_id: Option<String>,
-    pub key: String,
+    /// `None`: the entry holds only a fold, and the project lists with the unplaced ones, in the
+    /// host's order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collapsed: Option<bool>,
 }
@@ -133,6 +136,10 @@ pub struct SectionEntry {
 /// An entry with an order key.
 pub(crate) trait Keyed {
     fn key(&self) -> &str;
+    /// Whether the entry has a place among its siblings (a project entry with only a fold has none).
+    fn placed(&self) -> bool {
+        true
+    }
 }
 
 impl Keyed for GroupEntry {
@@ -143,7 +150,11 @@ impl Keyed for GroupEntry {
 
 impl Keyed for ProjectEntry {
     fn key(&self) -> &str {
-        &self.key
+        self.key.as_deref().unwrap_or_default()
+    }
+
+    fn placed(&self) -> bool {
+        self.key.is_some()
     }
 }
 
@@ -163,8 +174,11 @@ pub(crate) fn sort_by_key<'a, T: Keyed>(
     entries: &'a BTreeMap<String, T>,
     keep: impl Fn(&T) -> bool,
 ) -> Vec<(&'a str, &'a T)> {
-    let mut sorted: Vec<(&str, &T)> =
-        entries.iter().filter(|(_, entry)| keep(entry)).map(|(id, entry)| (id.as_str(), entry)).collect();
+    let mut sorted: Vec<(&str, &T)> = entries
+        .iter()
+        .filter(|(_, entry)| entry.placed() && keep(entry))
+        .map(|(id, entry)| (id.as_str(), entry))
+        .collect();
     sorted.sort_by(|(a_id, a), (b_id, b)| a.key().cmp(b.key()).then_with(|| cmp_ids(a_id, b_id)));
     sorted
 }

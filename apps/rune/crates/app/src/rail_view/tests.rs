@@ -480,14 +480,20 @@ fn a_chat_row_with_no_agent_icon_wears_bot_not_a_letter() {
 
 /// The seeded state with `n` chats in alpha (as `with_chats`), before its runtime.
 fn chats_state(n: usize) -> State {
+    chats_state_with(n, Vec::new())
+}
+
+/// `chats_state` with `others` (chat records) listed after alpha's chats.
+fn chats_state_with(n: usize, others: Vec<serde_json::Value>) -> State {
     let mut s = connected();
     for call in 1..=5 {
         s.apply(read_reply(call, serde_json::Value::Null));
     }
     s.apply(projects_frame());
-    let chats: Vec<_> = (0..n)
+    let mut chats: Vec<_> = (0..n)
         .map(|i| json!({ "sessionId": format!("chat-{i}"), "projectId": "p-a", "title": format!("Chat {i}"), "lastActivityAt": 1000.0 - i as f64 }))
         .collect();
+    chats.extend(others);
     s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
     s
 }
@@ -495,8 +501,12 @@ fn chats_state(n: usize) -> State {
 /// `with_chats` once the shared sidebar layout's first watch frame has landed: no record yet,
 /// so this device imports its order, and the host confirms the import.
 fn with_shared_layout(n: usize) -> Runtime<State> {
+    shared_layout_runtime(chats_state(n))
+}
+
+/// `s` once the shared sidebar layout's first watch frame has landed (as `with_shared_layout`).
+fn shared_layout_runtime(mut s: State) -> Runtime<State> {
     use troupe_protocol::ws::WsWatchName;
-    let mut s = chats_state(n);
     let key = crate::sidebar_sync::KEY;
     s.apply(Output::WatchState { watch: WsWatchName::Store, scope: key.into(), state: json!({ "exists": false }) });
     let (call, value) = layout_write(&s).expect("the import");
@@ -525,9 +535,17 @@ fn confirm(rt: &mut Runtime<State>) {
 
 #[test]
 fn focus_mode_shows_only_the_open_projects_chats_and_a_folded_row_counts_them() {
-    let mut rt = with_shared_layout(3);
+    let beta = json!({ "sessionId": "chat-b", "projectId": "p-b", "title": "Beta chat", "lastActivityAt": 2000.0 });
+    let mut rt = shared_layout_runtime(chats_state_with(3, vec![beta]));
     assert!(rt.state.session.sidebar.shown().is_some_and(|l| l.focus_mode));
     assert_eq!(listed(&rt), 3, "alpha is the open project");
+    assert!(!present(&rt, "rail-chat-chat-b"), "beta is not open: its chat is hidden");
+    tap(&mut rt, "project-item-p-b");
+    assert!(present(&rt, "rail-chat-chat-b"), "beta is open now: its chat shows");
+    assert_eq!(listed(&rt), 0, "alpha's chats hide when it is no longer open");
+    tap(&mut rt, "project-item-p-a");
+    assert!(!present(&rt, "rail-chat-chat-b"));
+    assert_eq!(listed(&rt), 3);
     assert!(!present(&rt, "project-chats-count-p-a"));
     tap(&mut rt, "project-chats-toggle-p-a");
     assert_eq!(listed(&rt), 0, "shown at once, before the host confirms");

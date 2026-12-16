@@ -31,7 +31,8 @@ export function layoutSidebarProjects(
   const ungrouped = placed
     .filter(([, entry]) => entry.groupId === null || !Object.hasOwn(layout.groups, entry.groupId))
     .map(([id]) => id)
-  for (const id of projectIds) if (!Object.hasOwn(layout.projects, id)) ungrouped.push(id)
+  for (const id of projectIds)
+    if (ownEntry(layout.projects, id)?.key === undefined) ungrouped.push(id)
   return { groups, ungrouped }
 }
 

@@ -30,12 +30,16 @@ interface Keyed {
   key: string
 }
 
-/** Sibling entries sorted by key, then id. */
-export function sortByKey<T extends Keyed>(
+/**
+ * Sibling entries sorted by key, then id. A project entry with no key (only
+ * a fold) has no place among them.
+ */
+export function sortByKey<T extends { key?: string }>(
   entries: Record<string, T>,
   keep?: (entry: T) => boolean
-): [string, T][] {
+): [string, T & Keyed][] {
   return Object.entries(entries)
+    .filter((pair): pair is [string, T & Keyed] => pair[1].key !== undefined)
     .filter(([, entry]) => keep?.(entry) ?? true)
     .sort(([leftId, left], [rightId, right]) =>
       left.key < right.key
@@ -200,8 +204,14 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
     case 'placeProjects': {
       let changed = false
       for (const id of op.ids) {
-        if (Object.hasOwn(layout.projects, id)) continue
-        layout.projects[id] = { groupId: null, key: placeLast(ungroupedSiblings(layout)) }
+        const entry = ownEntry(layout.projects, id)
+        if (entry?.key !== undefined) continue
+        // An entry with only a fold keeps it.
+        layout.projects[id] = {
+          ...entry,
+          groupId: null,
+          key: placeLast(ungroupedSiblings(layout))
+        }
         changed = true
       }
       return changed ? layout : input
@@ -334,15 +344,16 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       for (const id of op.ids) {
         let entry = ownEntry(layout.projects, id)
         if (!entry) {
-          // A fold needs an entry to hold: an unplaced project takes one first, after the
-          // ungrouped projects, in the same write as its fold.
+          // A fold needs an entry to hold. An unplaced project's has no key: a place after the
+          // ungrouped projects would list it above unplaced ones that came before it.
           if (op.collapsed === null) continue
-          entry = { groupId: null, key: placeLast(ungroupedSiblings(layout)) }
+          entry = { groupId: null }
           layout.projects[id] = entry
         }
         if (op.collapsed === null) {
           if (entry.collapsed === undefined) continue
           delete entry.collapsed
+          if (entry.key === undefined) delete layout.projects[id]
         } else {
           if (entry.collapsed === op.collapsed) continue
           entry.collapsed = op.collapsed
@@ -355,7 +366,12 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       const folded = Object.values(layout.projects).some((entry) => entry.collapsed !== undefined)
       if (layout.focusMode === op.on && !(op.on && folded)) return input
       layout.focusMode = op.on
-      if (op.on) for (const entry of Object.values(layout.projects)) delete entry.collapsed
+      if (!op.on) return layout
+      for (const [id, entry] of Object.entries(layout.projects)) {
+        delete entry.collapsed
+        // An entry that held only a fold holds nothing now.
+        if (entry.key === undefined) delete layout.projects[id]
+      }
       return layout
     }
   }
