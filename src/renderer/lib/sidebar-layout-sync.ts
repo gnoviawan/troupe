@@ -52,6 +52,11 @@ export interface SidebarLayoutSyncDeps {
   /** Replace the store's groups and order with `arrangement`. */
   applyToStore: (arrangement: SidebarArrangement) => void
   log: (level: 'info' | 'warn' | 'error', message: string) => void
+  /**
+   * The record as the Rail should show it changed: the host's, with the ops
+   * this client sent and the host has not confirmed yet applied on top.
+   */
+  onLayout?: (layout: SidebarLayoutRecord | null) => void
   /** Timer for read retries; tests pass a manual one. */
   delay?: (ms: number) => Promise<void>
 }
@@ -66,13 +71,22 @@ export interface SidebarLayoutSync {
   stop: () => void
   /** The record as this client last read or wrote it (`null` before the first read). */
   current: () => SidebarLayoutRecord | null
+  /**
+   * Show `op` at once and write it after the writes before it. Returns
+   * `false` when there is no record to apply it to yet (not read, or
+   * unreadable): the caller keeps its device-only behaviour.
+   */
+  apply: (op: SidebarOp) => boolean
 }
 
 type ReadOutcome = 'read' | 'absent' | 'failed'
 
 export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLayoutSync {
   const delay = deps.delay ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  /** The record as the host last confirmed it. */
   let layout: SidebarLayoutRecord | null = null
+  /** Ops shown but not confirmed yet, oldest first. */
+  const pending: SidebarOp[] = []
   let stopped = false
   let applying = false
   let unwatch: (() => void) | undefined
@@ -84,14 +98,23 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     })
   }
 
+  function notify(): void {
+    deps.onLayout?.(layout && pending.reduce(applySidebarOp, layout))
+  }
+
+  function setLayout(next: SidebarLayoutRecord | null): void {
+    layout = next
+    notify()
+  }
+
   async function read(): Promise<ReadOutcome> {
     const result = await deps.persistence.read<unknown>(KEY)
     if (result.success) {
-      layout = parseSidebarLayout(result.data)
+      setLayout(parseSidebarLayout(result.data))
       return 'read'
     }
     if (result.code === 'KEY_NOT_FOUND') {
-      layout = null
+      setLayout(null)
       return 'absent'
     }
     deps.log(
@@ -125,7 +148,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
         retrying: attempt < WRITE_ATTEMPTS - 1
       })
       if (written.success) {
-        layout = next
+        setLayout(next)
         return
       }
       if (written.code !== 'STORE_CAS_FAILED') {
@@ -153,7 +176,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     const next = applySidebarOp(emptySidebarLayout(), { op: 'arrangeProjects', arrangement })
     const written = await deps.persistence.write(KEY, next, { retrying: true })
     if (written.success) {
-      layout = next
+      setLayout(next)
       return
     }
     if (written.code !== 'STORE_CAS_FAILED') {
@@ -199,7 +222,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     }
     unwatch = deps.persistence.watchShared?.(KEY, (change) => {
       if (stopped || !change.exists) return
-      layout = parseSidebarLayout(change.data)
+      setLayout(parseSidebarLayout(change.data))
       push()
     })
     if (outcome === 'absent') {
@@ -215,9 +238,26 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     push()
   }
 
+  function apply(op: SidebarOp): boolean {
+    if (!layout || stopped) return false
+    pending.push(op)
+    notify()
+    enqueue(async () => {
+      try {
+        if (layout) await commit(op, layout)
+      } finally {
+        // Confirmed or refused: either way the host's record shows now.
+        pending.shift()
+        notify()
+      }
+    })
+    return true
+  }
+
   return {
     start,
     storeChanged,
+    apply,
     idle: () => queue,
     stop: () => {
       stopped = true

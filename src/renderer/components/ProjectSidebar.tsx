@@ -6,6 +6,7 @@ import { RAIL_BLOCK_FADE_CLASS } from './shell/rail/rail-motion'
 import { AddProjectMenu } from './sidebar/add-project-menu'
 import { ProjectList } from './sidebar/project-list'
 import { RailDialogs } from './sidebar/rail-dialogs'
+import { RailFoldMenu } from './sidebar/rail-fold-menu'
 import { RAIL_SECTION_BUTTON_CLASS, RailSectionHeader } from './sidebar/rail-section-header'
 import { SSHResizableSection } from './sidebar/ssh-section'
 import type { ProjectSidebarProps } from './sidebar/types'
@@ -32,6 +33,7 @@ export function ProjectSidebar(props: ProjectSidebarProps): React.JSX.Element {
       {!railSections && (
         <div className="px-2">
           <RailSectionHeader label="Projects">
+            <RailFoldMenu buttonClassName={RAIL_SECTION_BUTTON_CLASS} />
             <AddProjectMenu
               onNewProject={header.onNewProject}
               onNewGroup={header.onNewGroup}

@@ -7,6 +7,7 @@ import { createSidebarLayoutSync, type SidebarStoreView } from '@/lib/sidebar-la
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { useWebAuthGateOk } from '@/lib/web-auth-gate'
 import { useProjectStore } from '@/stores/project-store'
+import { useSidebarLayoutStore } from '@/stores/sidebar-layout-store'
 import type { Project, ProjectColor, ProjectGroup } from '@/types/project'
 
 /** The project store as the sync reads it; `null` before its first project list. */
@@ -59,8 +60,10 @@ export function useSidebarLayoutSync(): void {
       readStore: readProjectStoreView,
       applyToStore: applyArrangementToProjectStore,
       log: (level, message) =>
-        void logFrontendError({ level, source: 'use-sidebar-layout-sync', message })
+        void logFrontendError({ level, source: 'use-sidebar-layout-sync', message }),
+      onLayout: (layout) => useSidebarLayoutStore.setState({ layout })
     })
+    useSidebarLayoutStore.setState({ dispatch: sync.apply })
     let previous = useProjectStore.getState()
     const unsubscribe = useProjectStore.subscribe((state) => {
       // Only a change to what the arrangement covers: selection and worktrees do not count.
@@ -72,6 +75,7 @@ export function useSidebarLayoutSync(): void {
     return () => {
       unsubscribe()
       sync.stop()
+      useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
     }
   }, [webAuthGateOk, isLoaded])
 }

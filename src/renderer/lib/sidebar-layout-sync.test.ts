@@ -222,3 +222,59 @@ describe('createSidebarLayoutSync', () => {
     expect(failing.host.writes).toEqual([])
   })
 })
+
+describe('createSidebarLayoutSync: ops from the Rail', () => {
+  it('shows an op at once, writes it, and keeps it once the host confirms', async () => {
+    const shared = applySidebarOp(emptySidebarLayout(), {
+      op: 'arrangeProjects',
+      arrangement: groupsAB
+    })
+    const { host, sync } = setup(shared, groupsAB, ['a', 'b', 'c'])
+    const shown: unknown[] = []
+    const watched = createSidebarLayoutSync({
+      persistence: {
+        read: async () => ({ success: true, data: structuredClone(host.stored) }) as never,
+        write: async (_key, data) => {
+          host.stored = data
+          host.writes.push(data)
+          return { success: true, data: undefined }
+        }
+      },
+      readStore: () => ({ projectIds: ['a', 'b', 'c'], arrangement: groupsAB }),
+      applyToStore: () => {},
+      log: () => {},
+      onLayout: (layout) => shown.push(layout?.focusMode)
+    })
+    await watched.start()
+    expect(watched.apply({ op: 'setFocusMode', on: false })).toBe(true)
+    expect(shown.at(-1)).toBe(false)
+    await watched.idle()
+    expect((host.stored as typeof shared).focusMode).toBe(false)
+    expect(shown.at(-1)).toBe(false)
+    sync.stop()
+  })
+
+  it('refuses an op before the record is read, and rolls back one the host refused', async () => {
+    const refusing = createSidebarLayoutSync({
+      persistence: {
+        read: async () =>
+          ({
+            success: true,
+            data: applySidebarOp(emptySidebarLayout(), { op: 'placeProjects', ids: ['a'] })
+          }) as never,
+        write: async () => ({ success: false, error: 'disk full', code: 'STORE_WRITE_FAILED' })
+      },
+      readStore: () => null,
+      applyToStore: () => {},
+      log: () => {},
+      onLayout: (layout) => shownFocus.push(layout?.focusMode)
+    })
+    const shownFocus: unknown[] = []
+    expect(refusing.apply({ op: 'setFocusMode', on: false })).toBe(false)
+    await refusing.start()
+    refusing.apply({ op: 'setFocusMode', on: false })
+    expect(shownFocus.at(-1)).toBe(false)
+    await refusing.idle()
+    expect(shownFocus.at(-1)).toBe(true)
+  })
+})

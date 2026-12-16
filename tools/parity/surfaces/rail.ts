@@ -19,6 +19,7 @@ import {
 const betaMenu = rclick(id('project-item-matrix-beta'))
 const collapse = click(label('Expand or collapse projects'))
 const addMenu = click(label('Add project or folder group'))
+const foldMenu = click(label('Fold project chats'))
 const switchWorktree = [
   rclick(id('project-item-matrix-alpha')),
   click(txt('Switch worktree', false))
@@ -135,6 +136,14 @@ export const RAIL: Surface[] = [
     source: { overlay: ['components/sidebar/group-context-menu.tsx'] },
     blocked: NO_GROUP,
     steps: []
+  },
+  {
+    id: 'rail.fold-menu',
+    area: 'rail',
+    title: 'Fold project chats menu (Collapse all, Expand all, Focus mode)',
+    source: { overlay: ['components/sidebar/rail-fold-menu.tsx'] },
+    roi: '[role="menu"]',
+    steps: [DASHBOARD, step('b-menu', [foldMenu], see('Collapse all', 'Expand all', 'Focus mode'))]
   },
   {
     id: 'rail.new-project',

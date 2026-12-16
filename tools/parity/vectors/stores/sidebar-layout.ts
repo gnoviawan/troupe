@@ -117,7 +117,17 @@ export const sidebarLayoutScenarios: Scenario[] = [
       q('isExpanded', 'b', 'a'),
       op({ op: 'setFocusMode', on: false }),
       op({ op: 'setFocusMode', on: false }),
-      q('isExpanded', 'c', 'a')
+      q('isExpanded', 'c', 'a'),
+      op({ op: 'foldProjects', ids: ['a', 'b', 'missing'], collapsed: true }),
+      q('isExpanded', 'b', 'a'),
+      op({ op: 'foldProjects', ids: ['a'], collapsed: false }),
+      op({ op: 'foldProjects', ids: ['a'], collapsed: false }),
+      op({ op: 'foldProjects', ids: ['b'], collapsed: null }),
+      q('isExpanded', 'b', 'a'),
+      op({ op: 'setFocusMode', on: true }),
+      q('isExpanded', 'a', 'b'),
+      q('isExpanded', 'b', 'b'),
+      op({ op: 'setFocusMode', on: true })
     ]
   },
   {

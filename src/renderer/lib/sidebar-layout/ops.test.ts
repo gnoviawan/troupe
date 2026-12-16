@@ -249,3 +249,22 @@ describe('applySidebarOp: folds', () => {
     expect(layout.focusMode).toBe(false)
   })
 })
+
+describe('applySidebarOp: collapse all, expand all, focus mode', () => {
+  it('folds and unfolds placed projects, and focus mode drops their folds', () => {
+    let layout = applySidebarOp(emptySidebarLayout(), { op: 'placeProjects', ids: ['a', 'b'] })
+    layout = applySidebarOp(layout, {
+      op: 'foldProjects',
+      ids: ['a', 'b', 'gone'],
+      collapsed: true
+    })
+    expect(layout.projects.a!.collapsed).toBe(true)
+    expect(layout.projects.gone).toBeUndefined()
+    expect(applySidebarOp(layout, { op: 'foldProjects', ids: ['a'], collapsed: true })).toBe(layout)
+    layout = applySidebarOp(layout, { op: 'foldProjects', ids: ['b'], collapsed: null })
+    expect(layout.projects.b!.collapsed).toBeUndefined()
+    layout = applySidebarOp(layout, { op: 'setFocusMode', on: true })
+    expect(layout.projects.a!.collapsed).toBeUndefined()
+    expect(applySidebarOp(layout, { op: 'setFocusMode', on: true })).toBe(layout)
+  })
+})

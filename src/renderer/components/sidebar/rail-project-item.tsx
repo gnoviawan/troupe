@@ -2,7 +2,6 @@ import { memo } from 'react'
 import { useAgentChatProjectSignals } from '@/hooks/use-agent-chat-attention'
 import { leaveQuickChatView } from '@/lib/no-project-chat'
 import { useAgentChatLifetimeStore } from '@/stores/agent-chat-lifetime-store'
-import { useProjectChatsHidden, useShellLayoutStore } from '@/stores/shell-layout-store'
 import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { useProjectDiffStat } from '../shell/ProjectDiffStat'
@@ -12,6 +11,7 @@ import {
   useRailChatListExpanded
 } from '../shell/rail/rail-chats'
 import { useRailCollapsed } from '../shell/rail/rail-density'
+import { setProjectChatsExpanded, useProjectChatsExpanded } from '../shell/rail/rail-folds'
 import {
   RailWorktreeBranch,
   RailWorktreeSwitcher,
@@ -122,8 +122,9 @@ function openOutsideNeedsYou(
 
 /**
  * A project's row with the chevron that collapses or expands its chat list
- * (only when it has chats). Every project keeps its own collapse state, so a
- * project switch leaves each list as the user left it. A click on the open
+ * (only when it has chats). The fold lives in the shared sidebar layout: in
+ * focus mode only the open project's list shows, unless the user folded or
+ * unfolded a project by hand (`rail-folds.ts`). A click on the open
  * project's row also toggles it; a click on another project's row only opens
  * that project. While the chats show, each visible row carries its own
  * needs-you dot. The row count then keeps only requests those rows do not
@@ -132,15 +133,12 @@ function openOutsideNeedsYou(
 function ChatsToggleRailProjectItem(props: ProjectItemProps): React.JSX.Element {
   const { project, onClick, isActive, status, onOpenNeedsYou } = props
   const hasChats = useProjectHasChats(project)
-  const hidden = useProjectChatsHidden(project.id)
+  const hidden = !useProjectChatsExpanded(project.id)
   const { cards, openChatId } = useProjectChats(project)
   const listExpanded = useRailChatListExpanded(project.id)
   const needsYouChats = useAgentChatProjectSignals().needsYouChats
   if (!hasChats) return <ProjectItem {...props} />
-  const toggle = (): void => {
-    logRailEvent(`${hidden ? 'expand' : 'collapse'} chats ${project.id}`)
-    useShellLayoutStore.getState().setProjectChatsHidden(project.id, !hidden)
-  }
+  const toggle = (): void => setProjectChatsExpanded(project.id, hidden)
   const outside = hidden
     ? null
     : attentionOutsideRows(project.id, needsYouChats, cards, openChatId, listExpanded)
@@ -150,6 +148,7 @@ function ChatsToggleRailProjectItem(props: ProjectItemProps): React.JSX.Element 
       {...props}
       status={outside === null ? status : { ...status, attentionCount: outside.count }}
       chatsExpanded={!hidden}
+      chatCount={cards.length}
       chatsListId={railChatsListId(project.id)}
       onToggleChats={toggle}
       onOpenNeedsYou={

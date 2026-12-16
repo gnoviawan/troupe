@@ -307,9 +307,27 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       layout.sections[op.section] = { ...layout.sections[op.section], showAll: op.showAll }
       return layout
     }
+    case 'foldProjects': {
+      let changed = false
+      for (const id of op.ids) {
+        const entry = layout.projects[id]
+        if (!entry) continue
+        if (op.collapsed === null) {
+          if (entry.collapsed === undefined) continue
+          delete entry.collapsed
+        } else {
+          if (entry.collapsed === op.collapsed) continue
+          entry.collapsed = op.collapsed
+        }
+        changed = true
+      }
+      return changed ? layout : input
+    }
     case 'setFocusMode': {
-      if (layout.focusMode === op.on) return input
+      const folded = Object.values(layout.projects).some((entry) => entry.collapsed !== undefined)
+      if (layout.focusMode === op.on && !(op.on && folded)) return input
       layout.focusMode = op.on
+      if (op.on) for (const entry of Object.values(layout.projects)) delete entry.collapsed
       return layout
     }
   }

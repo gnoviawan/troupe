@@ -14,6 +14,7 @@ import type { Project, ProjectGroup } from '@/types/project'
 import { AddProjectMenu } from './add-project-menu'
 import { ArchivedProjectItem } from './archived-project-item'
 import type { ProjectRowStatus } from './indicators'
+import { RailFoldMenu } from './rail-fold-menu'
 import { RailGroupRow } from './rail-group-row'
 import { RailProjectItem } from './rail-project-item'
 import { RAIL_SECTION_BUTTON_CLASS, RailSectionHeader } from './rail-section-header'
@@ -337,6 +338,7 @@ export function ProjectList({
                 grouped: its + is how the next project gets added. */}
             {showSections && (
               <RailSectionHeader label="Projects" className="mt-1">
+                <RailFoldMenu buttonClassName={RAIL_SECTION_BUTTON_CLASS} />
                 <AddProjectMenu
                   onNewProject={() => onNewProject?.()}
                   onNewGroup={() => onNewGroup?.()}

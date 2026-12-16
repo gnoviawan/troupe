@@ -20,6 +20,7 @@ import { Tooltip, TooltipContent, TooltipPortal, TooltipTrigger } from '@/compon
 import { isThreadWindowSupported, popOutThread } from '@/lib/thread-window'
 import { cn } from '@/lib/utils'
 import { useRailCollapsed } from './rail-density'
+import { projectChatsSection, useShowAllChats } from './rail-folds'
 import {
   RAIL_BLOCK_FADE_CLASS,
   RAIL_COLLAPSED_ROW_CLASS,
@@ -123,14 +124,15 @@ export const RailChatGroup = forwardRef<HTMLDivElement, RailChatGroupProps>(func
   { total, pinnedIndex, expandedKey, className, children, ...props },
   ref
 ) {
-  const [expanded, setExpandedState] = useState(false)
-  const setExpanded = useCallback(
-    (next: boolean) => {
-      setExpandedState(next)
-      if (expandedKey) publishRailChatListExpanded(expandedKey, next)
-    },
-    [expandedKey]
+  // A project's Show more is kept in the shared layout; the peek's lives on this mount.
+  const [expanded, setShowAll] = useShowAllChats(
+    expandedKey ? projectChatsSection(expandedKey) : undefined
   )
+  const setExpanded = useCallback((next: boolean) => setShowAll(next), [setShowAll])
+  useEffect(() => {
+    if (!expandedKey) return
+    publishRailChatListExpanded(expandedKey, expanded)
+  }, [expandedKey, expanded])
   useEffect(() => {
     if (!expandedKey) return
     return () => publishRailChatListExpanded(expandedKey, false)

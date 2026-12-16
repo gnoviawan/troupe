@@ -11,7 +11,6 @@ import { isContextMenuKey, openContextMenuFrom } from '@/lib/context-menu-key'
 import { formatRailRelativeTime } from '@/lib/relative-time'
 import { cn } from '@/lib/utils'
 import { useAcpStore } from '@/stores/acp-store'
-import { useProjectChatsHidden } from '@/stores/shell-layout-store'
 import type { Project } from '@/types/project'
 import type { ChatCardData } from '../chat-cards'
 import {
@@ -49,6 +48,7 @@ import {
   RailShowMore
 } from './rail-chats'
 import { RailDensityProvider, useRailCollapsed } from './rail-density'
+import { useProjectChatsExpanded } from './rail-folds'
 import {
   RailHoverPanel,
   RailHoverPanelContent,
@@ -311,7 +311,7 @@ export function RailProjectChats({
   const collapsed = useRailCollapsed()
   const { cards, openChatId } = useProjectChats(project)
   // The peek always lists the chats: it is how the collapsed Rail shows them.
-  const hidden = useProjectChatsHidden(project.id) && !peek
+  const hidden = !useProjectChatsExpanded(project.id) && !peek
   const { onOpen } = useChatCardActions()
   const { onDelete, ...menuActions } = useChatRowMenuActions(project.id)
   const [deleteTarget, setDeleteTarget] = useState<ProjectChatEntry | null>(null)

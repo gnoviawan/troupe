@@ -126,6 +126,13 @@ pub enum Op {
         section: String,
         show_all: bool,
     },
+    /// Fold (`Some(true)`), unfold (`Some(false)`) or drop the fold (`None`: focus mode
+    /// decides) of these projects' chats.
+    FoldProjects {
+        ids: Vec<String>,
+        collapsed: Option<bool>,
+    },
+    /// Turning focus mode on drops every project fold.
     SetFocusMode {
         on: bool,
     },
@@ -373,7 +380,21 @@ pub fn apply(layout: &mut Layout, op: &Op) {
         Op::SetShowAll { section, show_all } => {
             layout.sections.entry(section.clone()).or_insert_with(SectionEntry::default).show_all = Some(*show_all);
         }
-        Op::SetFocusMode { on } => layout.focus_mode = *on,
+        Op::FoldProjects { ids, collapsed } => {
+            for id in ids {
+                if let Some(entry) = layout.projects.get_mut(id) {
+                    entry.collapsed = *collapsed;
+                }
+            }
+        }
+        Op::SetFocusMode { on } => {
+            layout.focus_mode = *on;
+            if *on {
+                for entry in layout.projects.values_mut() {
+                    entry.collapsed = None;
+                }
+            }
+        }
     }
 }
 

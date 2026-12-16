@@ -2620,6 +2620,450 @@
      },
      "focusMode": false
     }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "foldProjects",
+       "ids": [
+        "a",
+        "b",
+        "missing"
+       ],
+       "collapsed": true
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": true
+      },
+      "b": {
+       "groupId": null,
+       "key": "l",
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "isExpanded",
+     "args": [
+      "b",
+      "a"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": false,
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": true
+      },
+      "b": {
+       "groupId": null,
+       "key": "l",
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "foldProjects",
+       "ids": [
+        "a"
+       ],
+       "collapsed": false
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l",
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "foldProjects",
+       "ids": [
+        "a"
+       ],
+       "collapsed": false
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l",
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "foldProjects",
+       "ids": [
+        "b"
+       ],
+       "collapsed": null
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "isExpanded",
+     "args": [
+      "b",
+      "a"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": true,
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "setFocusMode",
+       "on": true
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V"
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "isExpanded",
+     "args": [
+      "a",
+      "b"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": false,
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V"
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "isExpanded",
+     "args": [
+      "b",
+      "b"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": true,
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V"
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "setFocusMode",
+       "on": true
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V"
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": true
+    }
    }
   ]
  },

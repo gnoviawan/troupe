@@ -137,6 +137,12 @@ export type SidebarOp =
       collapsed: boolean
     }
   | { op: 'setShowAll'; section: string; showAll: boolean }
+  /**
+   * Fold (`true`) or unfold (`false`) the chats of these projects, or drop
+   * their fold (`null`) so focus mode decides: Collapse all and Expand all.
+   */
+  | { op: 'foldProjects'; ids: string[]; collapsed: boolean | null }
+  /** Turning focus mode on drops every project fold, so only the open project shows its chats. */
   | { op: 'setFocusMode'; on: boolean }
 
 /**
