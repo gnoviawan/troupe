@@ -127,6 +127,10 @@ pub struct HostSwitcherUi {
     pub connect_error: Option<String>,
     pub selected_offline_chat: Option<String>,
     pub offline_reconnecting: bool,
+    /// The active host halted with `DEVICE_AUTH_UNAVAILABLE` while this device held no key,
+    /// grant or pairing code for it: a host with one route lands there once a carrier dropped
+    /// a refused key, and only pairing again helps (#2983 review).
+    pub key_missing: bool,
     pub host_statuses: BTreeMap<String, HostReachability>,
     pub now_override: Option<u64>,
     /// When the open picker re-reads the Troupe Connect fleet next (app clock).
@@ -169,6 +173,7 @@ impl Default for HostSwitcherUi {
             connect_error: None,
             selected_offline_chat: None,
             offline_reconnecting: false,
+            key_missing: false,
             host_statuses: BTreeMap::new(),
             now_override: None,
             fleet_refresh_at: None,
@@ -204,6 +209,9 @@ pub(crate) fn current_origin_label(server: &str) -> String {
     "Current server".to_owned()
 }
 
+/// The `/ws` halt when this device could not sign the host's challenge.
+pub(crate) const DEVICE_AUTH_UNAVAILABLE: &str = "DEVICE_AUTH_UNAVAILABLE";
+
 /// A halt code that means the computer will never accept this device's key again.
 #[must_use]
 pub(crate) fn needs_pairing(code: &str) -> bool {
@@ -216,7 +224,21 @@ impl State {
     #[must_use]
     pub fn active_host_needs_pairing(&self) -> bool {
         self.host_switcher.active_host_id != LOCAL_HOST_ID
-            && matches!(&self.session.status, Status::Halted { code, .. } if needs_pairing(code))
+            && matches!(&self.session.status, Status::Halted { code, .. } if self.halt_needs_pairing(code))
+    }
+
+    /// A halt of the active host's link that only pairing again recovers from.
+    #[must_use]
+    pub(crate) fn halt_needs_pairing(&self, code: &str) -> bool {
+        needs_pairing(code) || (code == DEVICE_AUTH_UNAVAILABLE && self.host_switcher.key_missing)
+    }
+
+    /// Whether this device holds nothing for `host_id` that could answer its challenge.
+    pub(crate) fn device_lacks_key(&self, host_id: &str) -> bool {
+        let device = self.host_switcher.device_auth.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let device = device.or_else(|| remote_hosts::native_device_auth(None));
+        device.is_some_and(|device| !device.can_authenticate_route(host_id))
     }
 
     pub(crate) fn host_switcher_now_ms(&self) -> u64 {
@@ -245,7 +267,7 @@ impl State {
             return match self.session.status {
                 Status::Live => HostReachability::Online,
                 Status::Connecting | Status::Reconnecting { .. } => HostReachability::Reconnecting,
-                Status::Halted { ref code, .. } if needs_pairing(code) => HostReachability::NeedsPairing,
+                Status::Halted { ref code, .. } if self.halt_needs_pairing(code) => HostReachability::NeedsPairing,
                 Status::Halted { .. } | Status::Stopped | Status::HostOffline => {
                     HostReachability::Offline
                 }
@@ -826,6 +848,9 @@ impl State {
     }
 
     pub(crate) fn host_switcher_status_changed(&mut self, status: &Status) {
+        self.host_switcher.key_missing = matches!(status, Status::Halted { code, .. } if code == DEVICE_AUTH_UNAVAILABLE)
+            && self.host_switcher.active_host_id != LOCAL_HOST_ID
+            && self.device_lacks_key(&self.host_switcher.active_host_id.clone());
         if matches!(
             status,
             Status::Live | Status::Stopped | Status::Halted { .. } | Status::HostOffline
@@ -847,16 +872,24 @@ impl State {
 
     /// Pair again after the computer refused this device's key, which is already dropped. A
     /// computer on the signed-in Troupe Connect account gets a fresh enrollment grant for a new
-    /// key; any other reconnects, and its pairing gate takes over from there.
+    /// key. Any other needs a new pairing link from that computer, so the add-computer sheet
+    /// opens for it: reconnecting has nothing left to sign with.
     pub fn pair_again_host(&mut self, host_id: &str) {
-        log::info!("[host-switcher] pairing again with host {host_id}");
         let in_fleet = self.troupe_connect.model.session.is_some()
             && self.troupe_connect.model.fleet_hosts.iter().any(|h| h.host_id == host_id);
         if in_fleet {
+            log::info!("[host-switcher] pairing again with host {host_id} through Troupe Connect");
             self.troupe_connect_switch_to_host(host_id);
-        } else {
-            self.reconnect_host(host_id);
+            return;
         }
+        log::info!("[host-switcher] host {host_id} is not on a Connect account; asking for a pairing link");
+        if !(self.overlays.is_open(KEY) && self.host_switcher.anchor == OFFLINE_TRIGGER_KEY) {
+            self.host_switcher.anchor = OFFLINE_TRIGGER_KEY.to_owned();
+            self.overlays.open(KEY);
+            self.host_switcher_opened();
+        }
+        self.host_switcher.add_open = true;
+        self.host_switcher.connect_error = None;
     }
 
     pub fn reconnect_host(&mut self, host_id: &str) {

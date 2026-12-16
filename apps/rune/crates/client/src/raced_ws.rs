@@ -33,6 +33,11 @@ pub fn is_route_refusal(code: &str) -> bool {
         )
 }
 
+/// The halt code when this device no longer holds a credential for the host: the same
+/// re-pair refusal the host sends for a key it does not know.
+pub const CREDENTIAL_GONE: &str = "AUTH_UNKNOWN_CREDENTIAL";
+const CREDENTIAL_GONE_MESSAGE: &str = "this device no longer holds a key for this computer; pair again";
+
 /// Probe attempts live outside the small sequence the inner link uses, so a
 /// late close of a cancelled probe can never look like the session socket.
 const PROBE_ATTEMPT_BASE: u32 = 1 << 30;
@@ -166,6 +171,12 @@ impl RacingWsClient {
         Some(config)
     }
 
+    /// True when this device holds nothing that could answer the host's challenge: no key,
+    /// Connect grant or pairing code. No route can authenticate until the user pairs again.
+    fn credential_gone(&self, host_id: &str) -> bool {
+        self.inner.config().device.as_ref().is_some_and(|device| !device.can_authenticate_route(host_id))
+    }
+
     fn probe_attempt(&mut self) -> Attempt {
         self.next_probe = self.next_probe.wrapping_add(1);
         Attempt(PROBE_ATTEMPT_BASE.wrapping_add(self.next_probe))
@@ -180,6 +191,12 @@ impl RacingWsClient {
         let Some(config) = self.current_race_config() else {
             return;
         };
+        if self.credential_gone(&config.host_id) {
+            self.mode = Mode::Forward;
+            let effects = self.inner.route_refused(inner_socket, CREDENTIAL_GONE.to_owned(), CREDENTIAL_GONE_MESSAGE.to_owned(), now);
+            self.inner_effects(effects, now, fx);
+            return;
+        }
         let now_ms = millis(now);
         let (racer, initial) = RouteRacer::start(
             &config.host_id,
@@ -366,8 +383,14 @@ impl RacingWsClient {
     ) {
         if !race.standby
             && let ProbeOutput::Failed(failure) = &output
-            && let Some(code) = failure.code.as_deref().filter(|code| is_route_refusal(code))
+            && let Some(code) = failure.code.clone().filter(|code| is_route_refusal(code)).or_else(|| {
+                // A probe whose payload can no longer be built fails with no code; once another
+                // carrier dropped the key, every route fails that way and the race would rerun
+                // every minute (#2983 review).
+                self.race.as_ref().filter(|config| self.credential_gone(&config.host_id)).map(|_| CREDENTIAL_GONE.to_owned())
+            })
         {
+            let code = code.as_str();
             race.done = true;
             for (attempt, _) in std::mem::take(&mut race.probes) {
                 fx.push(Effect::Close { socket: attempt });

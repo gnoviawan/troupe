@@ -308,8 +308,53 @@ fn a_revoked_key_halt_shows_needs_you_and_pair_again() {
     );
     assert!(painted.iter().any(|t| t == "Pair again"), "{painted:?}");
 
+    // Not on a Connect account: reconnecting has nothing to sign with, so a pairing link is asked.
     tap(&mut rt, "offline-reconnect");
-    assert_eq!(rt.state.host_switcher.reconnect_requests, vec!["host-alpha"]);
+    assert!(rt.state.host_switcher.reconnect_requests.is_empty());
+    assert!(rt.state.overlays.is_open(crate::host_switcher::KEY));
+    assert!(rt.state.host_switcher.add_open);
+    rt.frame(0.016);
+    let painted = texts(&rt);
+    assert!(painted.iter().any(|t| t == "Paste a pairing link or server address from another Troupe host."), "{painted:?}");
+}
+
+/// #2983 review: a computer with one route has no race to halt. Once a carrier dropped the
+/// refused key, `/ws` halts with `DEVICE_AUTH_UNAVAILABLE`, which must still read as Pair again.
+#[test]
+fn a_single_route_host_with_no_key_left_needs_pairing() {
+    let (s, store) = seeded_state(false, "host-alpha");
+    s.host_switcher.device_auth.as_ref().unwrap().refused("host-alpha", "AUTH_REVOKED");
+    assert!(store.load("host-alpha").is_none());
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    rt.update_if(|s, _| {
+        s.apply(client::ws::Output::Status(Status::Halted {
+            code: "DEVICE_AUTH_UNAVAILABLE".into(),
+            message: "the device credential could not sign this challenge".into(),
+        }));
+        true
+    });
+    rt.frame(0.016);
+
+    assert_eq!(rt.state.resolve_host_reachability("host-alpha", false), HostReachability::NeedsPairing);
+    assert!(rt.state.active_host_needs_pairing());
+    assert_eq!(rt.state.device_trust.gate, model::device_trust::ThisDeviceGate::None, "not the access-token screen");
+    let painted = texts(&rt);
+    assert!(
+        painted.iter().any(|t| t == "Home Studio no longer accepts this device's key. Pair again to connect with a new one."),
+        "{painted:?}"
+    );
+    assert!(painted.iter().any(|t| t == "Pair again"), "{painted:?}");
+}
+
+#[test]
+fn device_auth_unavailable_with_a_key_still_saved_is_not_a_pairing_state() {
+    let (mut s, _store) = seeded_state(false, "host-alpha");
+    s.apply(client::ws::Output::Status(Status::Halted {
+        code: "DEVICE_AUTH_UNAVAILABLE".into(),
+        message: "the device credential could not sign this challenge".into(),
+    }));
+    assert_eq!(s.resolve_host_reachability("host-alpha", false), HostReachability::Offline);
+    assert!(!s.active_host_needs_pairing());
 }
 
 #[test]

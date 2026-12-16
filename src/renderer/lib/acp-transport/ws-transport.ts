@@ -139,6 +139,7 @@ import type {
 } from '@/lib/acp-api'
 import type { SessionPayload } from '@/lib/acp-history-persistence'
 import type { AcpRuntimeAvailability } from '@/lib/agents/supported-acp-agents'
+import { clearHostNeedsPairing, markHostNeedsPairing } from '@/lib/host-pairing-needed'
 import { getJson, postJson } from '@/lib/ipc/http'
 import { logFrontendError } from '@/lib/log-api'
 import {
@@ -2944,6 +2945,7 @@ export class WsAcpTransport implements AcpTransport {
             refusalKind === 're-pair'
           ) {
             resetDeviceMigrationState(savedHost.id)
+            markHostNeedsPairing(savedHost.id)
           }
           if (refusalKind === 'pending') {
             flagDeviceWaiting()
@@ -4192,6 +4194,8 @@ export class WsAcpTransport implements AcpTransport {
         ? this.deviceChallenge.hostId
         : null
     const resolvedHostId = explicitHostId ?? replyHostId ?? challengeHostId
+    clearHostNeedsPairing(this.activeSavedHost?.id)
+    clearHostNeedsPairing(resolvedHostId)
     if (!adopted && !isTauriContext()) {
       if (!resolvedHostId && getActiveHostId() !== 'local') {
         void logFrontendError({
@@ -4350,6 +4354,7 @@ export class WsAcpTransport implements AcpTransport {
             refusalKind === 're-pair'
           ) {
             resetDeviceMigrationState(this.deviceChallenge?.hostId ?? this.activeSavedHost?.id)
+            markHostNeedsPairing(this.activeSavedHost?.id ?? this.deviceChallenge?.hostId)
           }
           if (refusalKind === 'pending') flagDeviceWaiting()
         }
