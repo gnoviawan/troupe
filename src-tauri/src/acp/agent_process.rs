@@ -6,15 +6,17 @@
 //! `ConnectTo` impl: stdin/stdout/stderr debug lines, an error with a stderr
 //! tail on a non-zero early exit, and a 1s shutdown grace.
 //!
-//! - **Unix:** the child's stdio goes through tokio's process and I/O types,
-//!   not async-io. async-io's readiness registration wakes the waker it
-//!   replaces whenever `Waker::will_wake` says the new one differs, and the
-//!   connection runtime polls this transport inside a `FuturesUnordered`,
-//!   which hands it a fresh waker on every poll. Optimized builds duplicate
-//!   that waker's vtable, so every poll of an idle agent re-woke itself and
-//!   the `acp-agent-*` thread pinned a core (#1391). tokio replaces a stored
-//!   waker without waking it. Teardown SIGKILLs the agent's process group,
-//!   as the crate does.
+//! On every platform the child's stdio and exit go through tokio's process
+//! and I/O types, not async-io or async-process. async-io's readiness
+//! registration wakes the waker it replaces whenever `Waker::will_wake` says
+//! the new one differs, and the connection runtime polls this transport
+//! inside a `FuturesUnordered`, which hands it a fresh waker on every poll.
+//! Optimized builds duplicate that waker's vtable, so every poll of an idle
+//! agent re-woke itself and the `acp-agent-*` thread pinned a core (#1391 on
+//! Unix; on Windows async-process's exit wait did the same). tokio replaces a
+//! stored waker without waking it.
+//!
+//! - **Unix:** teardown SIGKILLs the agent's process group, as the crate does.
 //! - **Windows:** the crate kills only the direct child, so agents that spawn
 //!   their own workers (Antigravity's `agy_acp_server.exe`, `npx → node`
 //!   wrappers) leak one orphan per agent. Here the process is assigned to a
@@ -293,22 +295,22 @@ mod process {
 
 #[cfg(windows)]
 mod process {
-    use std::os::windows::io::AsRawHandle as _;
-
     use agent_client_protocol::schema::v1::McpServer;
+    use agent_client_protocol::util::internal_error;
+    use tokio_util::compat::{Compat, TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
 
     use crate::process_util::KillOnCloseJob;
 
-    pub(super) type Stdin = async_process::ChildStdin;
-    pub(super) type Stdout = async_process::ChildStdout;
-    pub(super) type Stderr = async_process::ChildStderr;
+    pub(super) type Stdin = Compat<tokio::process::ChildStdin>;
+    pub(super) type Stdout = Compat<tokio::process::ChildStdout>;
+    pub(super) type Stderr = Compat<tokio::process::ChildStderr>;
 
     /// Owns the agent child and its job. Terminating (or dropping) it kills
     /// the whole tree; with no job it falls back to killing the direct child.
     /// With a `drop_grace`, dropping it first lets the child exit on its own
     /// for that long.
     pub(super) struct TreeGuard {
-        child: Option<async_process::Child>,
+        child: Option<tokio::process::Child>,
         job: Option<KillOnCloseJob>,
         pub(super) pid: u32,
         pub(super) drop_grace: Option<std::time::Duration>,
@@ -317,7 +319,7 @@ mod process {
     impl TreeGuard {
         pub(super) async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
             match self.child.as_mut() {
-                Some(child) => child.status().await,
+                Some(child) => child.wait().await,
                 None => Err(std::io::Error::other("agent process already handed off")),
             }
         }
@@ -332,7 +334,7 @@ mod process {
             }
             // Fallback without a job (and a harmless double tap with one).
             if let Some(child) = self.child.as_mut() {
-                drop(child.kill());
+                drop(child.start_kill());
             }
         }
     }
@@ -354,9 +356,8 @@ mod process {
             let job = self.job.take();
             let pid = self.pid;
             super::spawn_deferred_teardown(pid, move || {
-                let exited = super::wait_for_exit_within(grace, || {
-                    matches!(child.try_status(), Ok(Some(_)))
-                });
+                let exited =
+                    super::wait_for_exit_within(grace, || matches!(child.try_wait(), Ok(Some(_))));
                 super::log_deferred_exit(pid, grace, exited);
                 if let Some(job) = &job {
                     if let Err(error) = job.terminate() {
@@ -365,7 +366,7 @@ mod process {
                         );
                     }
                 }
-                drop(child.kill());
+                drop(child.start_kill());
             });
         }
     }
@@ -374,48 +375,51 @@ mod process {
         server: &McpServer,
     ) -> Result<(Stdin, Stdout, Stderr, TreeGuard), agent_client_protocol::Error> {
         let McpServer::Stdio(stdio) = server else {
-            return Err(agent_client_protocol::util::internal_error(
+            return Err(internal_error(
                 "ACP agents are spawned over stdio; HTTP and SSE transports are not supported",
             ));
         };
         let mut std_cmd = std::process::Command::new(&stdio.command);
         std_cmd.args(&stdio.args);
         super::apply_stdio_env(&mut std_cmd, &stdio.env);
-        let mut cmd = async_process::Command::from(std_cmd);
-        {
-            use async_process::windows::CommandExt as _;
-            // Same flag the ACP crate sets: no console window for a GUI host.
-            cmd.creation_flags(0x0800_0000);
-        }
-        cmd.stdin(std::process::Stdio::piped())
+        let mut cmd = tokio::process::Command::from(std_cmd);
+        // Same flag the ACP crate sets: no console window for a GUI host.
+        cmd.creation_flags(0x0800_0000)
+            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
         let mut child = cmd
             .spawn()
             .map_err(agent_client_protocol::Error::into_internal_error)?;
-        let child_stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| agent_client_protocol::util::internal_error("Failed to open stdin"))?;
-        let child_stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| agent_client_protocol::util::internal_error("Failed to open stdout"))?;
-        let child_stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| agent_client_protocol::util::internal_error("Failed to open stderr"))?;
-        let (stdin, stdout, stderr, child) = (child_stdin, child_stdout, child_stderr, child);
-        let pid = child.id();
+        let pid = child
+            .id()
+            .ok_or_else(|| internal_error("agent process exited before it was observed"))?;
         // Assigned immediately after spawn, before the first await, so every
         // exit path (including cancelling the connection) tears the tree down
         // via the guard. A microsecond race remains between spawn and
         // assignment; agents create descendants after ms to seconds, so it
         // is accepted.
-        let job = KillOnCloseJob::new_assigned(child.as_raw_handle(), "ACP agent", true);
+        let job = child
+            .raw_handle()
+            .and_then(|handle| KillOnCloseJob::new_assigned(handle, "ACP agent", true));
         if job.is_some() {
             log::debug!("[acp] agent process {pid} assigned to a kill-on-close job");
         }
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| internal_error("Failed to open stdin"))?
+            .compat_write();
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| internal_error("Failed to open stdout"))?
+            .compat();
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| internal_error("Failed to open stderr"))?
+            .compat();
         Ok((
             stdin,
             stdout,
@@ -762,6 +766,9 @@ async fn connect(
 
 #[cfg(test)]
 mod bounded_lines_tests;
+
+#[cfg(test)]
+mod relinked_waker;
 
 #[cfg(all(test, windows))]
 mod tests;
