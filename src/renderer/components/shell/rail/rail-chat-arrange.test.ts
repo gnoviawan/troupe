@@ -1,7 +1,7 @@
 import type { SidebarOp } from '@shared/types/sidebar-layout.types'
 import { act, renderHook } from '@testing-library/react'
-import { beforeEach, describe, expect, it } from 'vitest'
-import { applySidebarOp, emptySidebarLayout } from '@/lib/sidebar-layout'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { applySidebarOp, emptySidebarLayout, planChatMove } from '@/lib/sidebar-layout'
 import { useSidebarLayoutStore } from '@/stores/sidebar-layout-store'
 import type { ChatCardData } from '../chat-cards'
 import {
@@ -12,8 +12,14 @@ import {
   useChatArrange
 } from './rail-chat-arrange'
 
-const card = (id: string, lastActivityAt: number): ChatCardData =>
-  ({ entry: { id, title: id, lastActivityAt } }) as unknown as ChatCardData
+// Counts the move plans a list builds: rendering rows must build none.
+vi.mock('@/lib/sidebar-layout', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/sidebar-layout')>()
+  return { ...actual, planChatMove: vi.fn(actual.planChatMove) }
+})
+
+const card = (id: string, lastActivityAt: number, chainIds?: string[]): ChatCardData =>
+  ({ entry: { id, title: id, lastActivityAt, chainIds } }) as unknown as ChatCardData
 
 const cards = [card('c1', 3000), card('c2', 2000), card('c3', 1000)]
 const ids = (list: ChatCardData[]) => list.map((c) => c.entry.id)
@@ -100,6 +106,53 @@ describe('chat arrange', () => {
   it('reads the half of the row the pointer is over', () => {
     expect(chatDropEdge(104, { top: 100, height: 28 })).toBe('before')
     expect(chatDropEdge(120, { top: 100, height: 28 })).toBe('after')
+  })
+
+  it('keeps the place of a chat an agent switch moved to a new session', () => {
+    const sent = shared()
+    const before = renderHook(() => useChatArrange('p', cards))
+    act(() => before.result.current('c3')?.pin(true))
+    // The switch folds c3 into session c4: one row, keyed by the newest session.
+    const switched = [card('c1', 3000), card('c2', 2000), card('c4', 4000, ['c3', 'c4'])]
+    const layout = () => useSidebarLayoutStore.getState().layout
+    expect(ids(orderChatCards(switched, layout(), 'p'))).toEqual(['c4', 'c1', 'c2'])
+    const after = renderHook(() => useChatArrange('p', switched))
+    expect(after.result.current('c4')).toMatchObject({ pinned: true, canMoveDown: false })
+    act(() => after.result.current('c4')?.pin(false))
+    expect(sent.at(-1)).toMatchObject({ op: 'setPinned', id: 'c3', pinned: false })
+    expect(ids(orderChatCards(switched, layout(), 'p'))).toEqual(['c4', 'c1', 'c2'])
+    // Unpinning left c3 no entry, so a new pin goes under the row's own id.
+    after.rerender()
+    act(() => after.result.current('c4')?.pin(true))
+    expect(sent.at(-1)).toMatchObject({ op: 'setPinned', id: 'c4', pinned: true })
+    after.rerender()
+    expect(after.result.current('c4')?.pinned).toBe(true)
+  })
+
+  it('tells which rows can move without building a move plan', () => {
+    shared()
+    const many = [5, 4, 3, 2, 1].map((n) => card(`c${6 - n}`, n * 1000))
+    const first = renderHook(() => useChatArrange('p', many))
+    act(() => first.result.current('c4')?.pin(true))
+    first.rerender()
+    act(() => first.result.current('c2')?.pin(true))
+    const layout = useSidebarLayoutStore.getState().layout!
+    const chats = many.map((c) => ({ id: c.entry.id, lastActivityAt: c.entry.lastActivityAt }))
+    const expected = many.map((c) => ({
+      canMoveUp: planChatMove(layout, 'p', chats, c.entry.id, -1) !== null,
+      canMoveDown: planChatMove(layout, 'p', chats, c.entry.id, 1) !== null
+    }))
+    vi.mocked(planChatMove).mockClear()
+    const { result } = renderHook(() => useChatArrange('p', many))
+    expect(
+      many.map((c) => {
+        const arrange = result.current(c.entry.id)
+        return { canMoveUp: arrange?.canMoveUp, canMoveDown: arrange?.canMoveDown }
+      })
+    ).toEqual(expected)
+    expect(planChatMove).not.toHaveBeenCalled()
+    act(() => result.current('c5')?.move(-1))
+    expect(planChatMove).toHaveBeenCalledTimes(1)
   })
 
   it('reads Alt+Up and Alt+Down as moves', () => {

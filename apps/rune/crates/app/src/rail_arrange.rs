@@ -20,21 +20,36 @@ pub(crate) struct Arrange {
     pub can_move_down: bool,
 }
 
-fn layout_chats(chats: &[Cow<'_, Chat>]) -> Vec<sidebar_layout::Chat> {
+/// `layoutChatId`: the id a chat's shared layout entry is under. An agent switch folds the old
+/// session into a row keyed by the new one (`absorbed`, oldest first), while the entry stays
+/// under the id it was written for: the newest member that has an entry carries the chat's
+/// place, and a chat with none uses its row id.
+pub(crate) fn layout_chat_id<'c>(layout: &Layout, chat: &'c Chat) -> &'c str {
+    chat.absorbed
+        .iter()
+        .chain([&chat.session_id])
+        .rev()
+        .find(|id| layout.chats.contains_key(*id))
+        .unwrap_or(&chat.session_id)
+}
+
+fn layout_chats(layout: &Layout, chats: &[Cow<'_, Chat>]) -> Vec<sidebar_layout::Chat> {
     chats
         .iter()
-        .map(|c| sidebar_layout::Chat { id: c.session_id.clone(), last_activity_at: c.last_activity_at })
+        .map(|c| sidebar_layout::Chat { id: layout_chat_id(layout, c).to_owned(), last_activity_at: c.last_activity_at })
         .collect()
 }
 
 /// `orderChatCards`: `chats` in the order the layout gives them (as they are without one).
 pub(crate) fn order_chats<'a>(chats: Vec<Cow<'a, Chat>>, layout: Option<&Layout>, project_id: &str) -> Vec<Cow<'a, Chat>> {
     let Some(layout) = layout else { return chats };
-    let order = sidebar_layout::ordered_chat_ids(layout, project_id, &layout_chats(&chats));
+    let order = sidebar_layout::ordered_chat_ids(layout, project_id, &layout_chats(layout, &chats));
     let mut rest: Vec<Option<Cow<'a, Chat>>> = chats.into_iter().map(Some).collect();
     order
         .iter()
-        .filter_map(|id| rest.iter_mut().find(|c| c.as_ref().is_some_and(|c| c.session_id == *id)).and_then(Option::take))
+        .filter_map(|id| {
+            rest.iter_mut().find(|c| c.as_ref().is_some_and(|c| layout_chat_id(layout, c) == id)).and_then(Option::take)
+        })
         .collect()
 }
 
@@ -95,38 +110,47 @@ pub(crate) fn move_key(key: &rune::KeyEvent) -> Option<i64> {
 }
 
 impl State {
-    /// The project's chats as the rail lists them, for the arrange plans.
-    fn arrange_chats(&self, project_id: &str) -> Option<(Layout, Vec<sidebar_layout::Chat>)> {
+    /// The project's chats as the rail lists them, for the arrange plans, and the id `chat_id`'s
+    /// layout entry is under, so ops on a switched chat land where its place is kept.
+    fn arrange_chats(&self, project_id: &str, chat_id: &str) -> Option<(Layout, Vec<sidebar_layout::Chat>, String)> {
         let layout = self.session.sidebar.shown()?.clone();
         let project = self.session.projects.store.projects.iter().find(|p| p.id == project_id)?;
         let ix = crate::rail_live::RailIndex::new(self);
-        let chats = layout_chats(&ix.project_chats(project));
-        Some((layout, chats))
+        let rows = ix.project_chats(project);
+        let id = rows.iter().find(|c| c.session_id == chat_id).map_or(chat_id, |c| layout_chat_id(&layout, c)).to_owned();
+        let chats = layout_chats(&layout, &rows);
+        Some((layout, chats, id))
     }
 
     /// The arrange actions of a project chat, `None` without a shared layout.
     pub(crate) fn chat_arrange(&self, project_id: &str, chat_id: &str) -> Option<Arrange> {
-        let (layout, chats) = self.arrange_chats(project_id)?;
-        let entry = layout.chats.get(chat_id);
+        let (layout, chats, id) = self.arrange_chats(project_id, chat_id)?;
+        let entry = layout.chats.get(&id);
+        // Whether the row can move comes from its place in its block; the plan is built when
+        // it moves.
+        let arrangement = sidebar_layout::layout_chats(&layout, project_id, &chats);
+        let place = sidebar_layout::chat_move_blocks(&arrangement)
+            .into_iter()
+            .find_map(|rows| Some((rows.iter().position(|c| *c == id)?, rows.len())));
         Some(Arrange {
             pinned: entry.is_some_and(|e| e.pin_key.is_some()),
             placed: entry.is_some_and(|e| e.order_key.is_some()),
-            can_move_up: sidebar_layout::plan_chat_move(&layout, project_id, &chats, chat_id, -1).is_some(),
-            can_move_down: sidebar_layout::plan_chat_move(&layout, project_id, &chats, chat_id, 1).is_some(),
+            can_move_up: place.is_some_and(|(at, _)| at > 0),
+            can_move_down: place.is_some_and(|(at, len)| at + 1 < len),
         })
     }
 
     pub(crate) fn pin_chat(&mut self, project_id: &str, chat_id: &str, pinned: bool) {
-        let Some((layout, chats)) = self.arrange_chats(project_id) else { return };
-        if let Some(op) = sidebar_layout::plan_chat_pin(&layout, project_id, &chats, chat_id, pinned) {
+        let Some((layout, chats, id)) = self.arrange_chats(project_id, chat_id) else { return };
+        if let Some(op) = sidebar_layout::plan_chat_pin(&layout, project_id, &chats, &id, pinned) {
             log::info!("[rail] {} chat", if pinned { "pin" } else { "unpin" });
             self.sidebar_apply(op);
         }
     }
 
     pub(crate) fn move_chat(&mut self, project_id: &str, chat_id: &str, step: i64) {
-        let Some((layout, chats)) = self.arrange_chats(project_id) else { return };
-        if let Some(ops) = sidebar_layout::plan_chat_move(&layout, project_id, &chats, chat_id, step) {
+        let Some((layout, chats, id)) = self.arrange_chats(project_id, chat_id) else { return };
+        if let Some(ops) = sidebar_layout::plan_chat_move(&layout, project_id, &chats, &id, step) {
             log::info!("[rail] move chat {}", if step < 0 { "up" } else { "down" });
             for op in ops {
                 self.sidebar_apply(op);
@@ -136,14 +160,17 @@ impl State {
 
     /// Whether `dragged` can drop on `target`'s row: another chat of the project (`takes`).
     pub(crate) fn chat_takes_drop(&self, project_id: &str, target: &str, dragged: &str) -> bool {
-        dragged != target
-            && self.arrange_chats(project_id).is_some_and(|(_, chats)| chats.iter().any(|c| c.id == dragged))
+        // Both rows go by the id their entries are kept under, as the drop's ops do.
+        let Some((_, chats, target)) = self.arrange_chats(project_id, target) else { return false };
+        let Some((_, _, dragged)) = self.arrange_chats(project_id, dragged) else { return false };
+        dragged != target && chats.iter().any(|c| c.id == dragged)
     }
 
     /// Drop `dragged` above or below `target`; `false` when nothing changed (`drop`).
     pub(crate) fn drop_chat(&mut self, project_id: &str, dragged: &str, target: &str, edge: DropEdge) -> bool {
-        let Some((layout, chats)) = self.arrange_chats(project_id) else { return false };
-        let Some(ops) = plan_chat_drop(&layout, project_id, &chats, dragged, target, edge) else { return false };
+        let Some((layout, chats, target)) = self.arrange_chats(project_id, target) else { return false };
+        let Some((_, _, dragged)) = self.arrange_chats(project_id, dragged) else { return false };
+        let Some(ops) = plan_chat_drop(&layout, project_id, &chats, &dragged, &target, edge) else { return false };
         log::info!("[rail] drop chat {}", if edge == DropEdge::Before { "before" } else { "after" });
         for op in ops {
             self.sidebar_apply(op);
@@ -151,9 +178,10 @@ impl State {
         true
     }
 
-    pub(crate) fn reset_chat_position(&mut self, chat_id: &str) {
+    pub(crate) fn reset_chat_position(&mut self, project_id: &str, chat_id: &str) {
+        let Some((_, _, id)) = self.arrange_chats(project_id, chat_id) else { return };
         log::info!("[rail] reset chat position");
-        self.sidebar_apply(Op::ResetChatPosition { id: chat_id.to_owned() });
+        self.sidebar_apply(Op::ResetChatPosition { id });
     }
 }
 

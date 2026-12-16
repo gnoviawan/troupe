@@ -41,6 +41,9 @@ pub(crate) fn is_device_only(op: &Op) -> bool {
     matches!(op, Op::SetCollapsed { .. } | Op::SetShowAll { .. } | Op::FoldProjects { .. } | Op::SetFocusMode { .. })
 }
 
+/// Waits (seconds) before a read or import that did not land is tried again; the last repeats.
+const RETRY_WAITS: [f64; 3] = [1.0, 5.0, 30.0];
+
 /// Where the record's read stands on this link.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Read {
@@ -101,6 +104,11 @@ pub struct SidebarSync {
     /// A read of the record failed: what is held may be stale. The next edit or link reads
     /// again before writing (a host that is down is not asked in a loop).
     reread_owed: bool,
+    /// The first import failed without a record made (the host down): it is tried again after
+    /// [`RETRY_WAITS`], not only on the next frame or list (chat actions need the record).
+    import_failed: bool,
+    import_retry_due: Option<f64>,
+    import_retries: usize,
     /// The host holds a record this build cannot read (a later version): nothing is written over
     /// it, and the rail keeps its device-only behaviour.
     unsupported: bool,
@@ -140,7 +148,7 @@ fn sorted_ids(store: &model::projects::State) -> Vec<String> {
     ids
 }
 
-fn store_arrangement(store: &model::projects::State) -> (Vec<String>, Arrangement) {
+pub(crate) fn store_arrangement(store: &model::projects::State) -> (Vec<String>, Arrangement) {
     let ids: Vec<String> = store.projects.iter().map(|p| p.id.clone()).collect();
     let groups: Vec<StoreGroup> = store
         .groups
@@ -210,9 +218,18 @@ impl State {
 
     /// Another device changed the project arrangement (`before` → the record held now): an
     /// arrangement queued before that is not written over it (React skips it the same way).
+    /// A record that went (or turned unreadable) takes every queued edit with it: none was made
+    /// on whatever replaces it.
     fn sidebar_drop_stale_arrangements(&mut self, before: Option<&Layout>) {
         let Some(before) = before else { return };
-        let sync = &self.session.sidebar;
+        let sync = &mut self.session.sidebar;
+        if sync.layout.is_none() {
+            if !sync.pending.is_empty() {
+                sync.pending.clear();
+                sync.refresh();
+            }
+            return;
+        }
         if !sync.pending.iter().any(|op| matches!(op, Op::ArrangeProjects { .. })) {
             return;
         }
@@ -282,7 +299,6 @@ impl State {
     /// every 30 s: a store that recovers lets this device import without a new link. Returns
     /// when to wake next.
     pub(crate) fn sidebar_prefs_tick(&mut self, now: f64) -> Option<f64> {
-        const WAITS: [f64; 3] = [1.0, 5.0, 30.0];
         let live = self.session.status == client::link::Status::Live;
         let sync = &self.session.sidebar;
         if !sync.prefs_unread || !live || !self.prefs_answered() || sync.prefs_rereading {
@@ -296,13 +312,37 @@ impl State {
             .session
             .sidebar
             .prefs_retry_due
-            .get_or_insert(now + WAITS[self.session.sidebar.prefs_retries.min(WAITS.len() - 1)]);
+            .get_or_insert(now + RETRY_WAITS[self.session.sidebar.prefs_retries.min(RETRY_WAITS.len() - 1)]);
         if due > now {
             return Some(due);
         }
         self.session.sidebar.prefs_retry_due = None;
         self.session.sidebar.prefs_retries += 1;
         self.sidebar_reread_prefs();
+        None
+    }
+
+    /// A first import that failed without a record made is tried again after 1 s, 5 s, then
+    /// every 30 s on a live link (React's `scheduleImportRetry`). Returns when to wake next.
+    pub(crate) fn sidebar_import_tick(&mut self, now: f64) -> Option<f64> {
+        let live = self.session.status == client::link::Status::Live;
+        let sync = &mut self.session.sidebar;
+        if !sync.import_failed || sync.settled || sync.writing || sync.read != Read::Done || !live {
+            if !sync.import_failed {
+                sync.import_retries = 0;
+            }
+            sync.import_retry_due = None;
+            return None;
+        }
+        let due = *sync.import_retry_due.get_or_insert(now + RETRY_WAITS[sync.import_retries.min(RETRY_WAITS.len() - 1)]);
+        if due > now {
+            return Some(due);
+        }
+        sync.import_retry_due = None;
+        sync.import_retries += 1;
+        sync.import_failed = false;
+        log::info!("[sidebar-layout] trying the shared layout import again");
+        self.sidebar_settle();
         None
     }
 
@@ -397,6 +437,7 @@ impl State {
         }
         let (ids, arrangement) = store_arrangement(&self.session.projects.store);
         log::info!("[sidebar-layout] no shared layout yet; importing this device's {} projects", ids.len());
+        self.session.sidebar.import_failed = false;
         let mut next = Layout::default();
         apply(&mut next, &Op::ArrangeProjects { arrangement });
         self.sidebar_write(next, Write::Import);
@@ -421,8 +462,11 @@ impl State {
         self.session.sidebar.applying = false;
     }
 
-    /// After a project store step: settle on the first list, then send an edit.
-    pub(crate) fn sidebar_store_changed(&mut self) {
+    /// After a project store step: settle on the first list, then send an edit. `before` is the
+    /// store's arrangement before the step: a step that leaves it as it was (a selection, a
+    /// field) is no edit, even while the store still shows an older arrangement than the record
+    /// (React's `observed`). `None`: compare with what is shown (after the import).
+    pub(crate) fn sidebar_store_changed(&mut self, before: Option<&Arrangement>) {
         if self.session.sidebar.applying {
             return;
         }
@@ -442,7 +486,7 @@ impl State {
         }
         let Some(layout) = self.session.sidebar.shown() else { return };
         let (ids, current) = store_arrangement(&self.session.projects.store);
-        if project_arrangement(layout, &ids) == current {
+        if before.is_some_and(|before| *before == current) || project_arrangement(layout, &ids) == current {
             return;
         }
         self.sidebar_apply(Op::ArrangeProjects { arrangement: current });
@@ -512,9 +556,10 @@ impl State {
                 // This device can change the shared record: the folds it kept to itself give way.
                 sync.device_only.clear();
                 if write == Write::Import {
+                    sync.import_retries = 0;
                     sync.refresh();
                     // An edit made while the import was out goes now.
-                    self.sidebar_store_changed();
+                    self.sidebar_store_changed(None);
                 } else {
                     self.sidebar_drop_front();
                 }
@@ -530,9 +575,11 @@ impl State {
                 return self.sidebar_reconcile();
             }
             (Err(e), Write::Import) => {
-                // Not settled: the next watch frame or store change tries the import again.
-                log::warn!("[sidebar-layout] importing the shared layout failed: {}", e.code);
+                // Not settled: the next watch frame or store change tries the import again, and
+                // so does a timer (`sidebar_import_tick`).
+                log::warn!("[sidebar-layout] importing the shared layout failed: {}; trying again", e.code);
                 self.session.sidebar.settled = false;
+                self.session.sidebar.import_failed = true;
                 return;
             }
             (Err(e), Write::Op(_))
@@ -550,22 +597,8 @@ impl State {
                     return self.sidebar_reconcile();
                 }
             }
-            (Err(e), Write::Op(_))
-                if e.code == CAS_FAILED && matches!(self.session.sidebar.pending.front(), Some(Op::ArrangeProjects { .. })) =>
-            {
-                // A whole arrangement applied again would undo another device's group or order
-                // edit: show what the host holds instead. Arrangements queued behind it were
-                // taken before that edit too, so they go as well (React skips them the same way:
-                // its store shows the host's arrangement by then).
-                log::warn!("[sidebar-layout] another device changed the project list first; showing its order");
-                let sync = &mut self.session.sidebar;
-                sync.pending.retain(|op| !matches!(op, Op::ArrangeProjects { .. }));
-                sync.refresh();
-                // The store takes what is shown now, so a step before the read lands (a project
-                // selected) does not queue the refused arrangement again.
-                self.sidebar_push();
-                return self.sidebar_reconcile();
-            }
+            // An arrangement too: the read after it shows whether the other device's write
+            // changed the project arrangement (then it goes) or only chats (then it goes again).
             (Err(e), Write::Op(attempt)) if e.code == CAS_FAILED && attempt < WRITE_ATTEMPTS => {
                 log::info!("[sidebar-layout] another device wrote the shared layout first; applying the op again");
                 self.session.sidebar.writing = true;
@@ -615,10 +648,18 @@ impl State {
                     }
                     return;
                 }
-                // The op retries on the newer record; an arrangement queued behind it that the
-                // other device's write made stale goes.
+                // The op retries on the newer record. An arrangement (the lost one, or one queued
+                // behind it) that the other device's write made stale goes: applied again it
+                // would undo that device's group or order edit, so the host's order shows. A race
+                // lost to a chat edit alone leaves it to go again.
+                let lost_arrangement = matches!(self.session.sidebar.pending.front(), Some(Op::ArrangeProjects { .. }));
                 self.sidebar_drop_stale_arrangements(before.as_ref());
-                let Some(op) = self.session.sidebar.pending.front().cloned() else { return };
+                // The store shows what was read (with the edits still pending), so a step made
+                // before the retry lands (a project selected) has the host's arrangement under it.
+                self.sidebar_push();
+                let Some(op) = self.session.sidebar.pending.front().cloned() else { return self.sidebar_flush() };
+                // An op behind a dropped arrangement starts its own attempts.
+                let attempt = if lost_arrangement && !matches!(op, Op::ArrangeProjects { .. }) { 1 } else { attempt };
                 let mut next = self.session.sidebar.layout.clone().unwrap_or_default();
                 apply(&mut next, &op);
                 self.sidebar_write(next, Write::Op(attempt));
@@ -644,8 +685,13 @@ impl State {
     pub(crate) fn sidebar_watched(&mut self, state: &Value) {
         let exists = state.get("exists").and_then(Value::as_bool) == Some(true);
         if self.session.sidebar.read == Read::Reading {
+            // A new link keeps the edits queued on the last one: another device's arrangement
+            // written meanwhile, or a record gone, makes them stale before they are written
+            // against the value this frame brings.
+            let before = self.session.sidebar.layout.clone();
             self.sidebar_hold(state.get("value").cloned().filter(|_| exists));
             self.session.sidebar.read = Read::Done;
+            self.sidebar_drop_stale_arrangements(before.as_ref());
             return self.sidebar_settle();
         }
         if self.session.sidebar.writing {
@@ -671,11 +717,17 @@ impl State {
         self.sidebar_hold(state.get("value").cloned());
         // An arrangement still queued (its write failed) is not written over another device's.
         self.sidebar_drop_stale_arrangements(before.as_ref());
-        if self.session.sidebar.settled {
-            self.sidebar_push();
-        } else {
-            self.sidebar_settle();
+        if !self.session.sidebar.settled {
+            return self.sidebar_settle();
         }
+        if !self.session.sidebar.unsupported {
+            // The frame is what the host holds: an earlier failed read owes nothing now, and
+            // edits held back by it go (an absent frame still reads, as the host may have
+            // failed to read the key for the watch).
+            self.session.sidebar.reread_owed = false;
+        }
+        self.sidebar_push();
+        self.sidebar_flush();
     }
 }
 

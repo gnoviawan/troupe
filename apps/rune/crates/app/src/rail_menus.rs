@@ -395,8 +395,8 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         let pid = project.clone().unwrap_or_default();
         let (pin_p, pin_c) = (pid.clone(), chat.session_id.clone());
         let (up_p, up_c) = (pid.clone(), chat.session_id.clone());
-        let (down_p, down_c) = (pid, chat.session_id.clone());
-        let reset_c = chat.session_id.clone();
+        let (down_p, down_c) = (pid.clone(), chat.session_id.clone());
+        let (reset_p, reset_c) = (pid, chat.session_id.clone());
         let pinned = arrange.pinned;
         menu = menu
             .separator()
@@ -417,7 +417,7 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         if arrange.placed && !arrange.pinned {
             menu = menu.item(MenuItem::new("Reset position").icon(glyph("RotateCcw")).on_select(move |s: &mut State| {
                 s.close(CHAT_MENU);
-                s.reset_chat_position(&reset_c);
+                s.reset_chat_position(&reset_p, &reset_c);
             }));
         }
     }
