@@ -515,11 +515,12 @@ impl State {
                 self.restore_project(&project);
                 return;
             }
+            // The project opens whether or not its group is still there, as React's does.
+            self.select_project(&project);
             if self.group_gone(group_id, &name, false) {
                 return;
             }
             self.group_step(ProjectEvent::MoveProjectToGroup(project.clone(), Some(group_id.to_owned()), None));
-            self.select_project(&project);
             self.toasts.push(
                 self.now,
                 ToastKind::Message,
