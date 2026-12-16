@@ -290,6 +290,38 @@ fn a_device_trust_refusal_of_the_exchange_is_the_request_refusal() {
     assert!(host.headers().is_empty(), "the request is not sent");
 }
 
+/// #2983: `HTTP device session refused on …: DEVICE_REVOKED` repeated for a day because the
+/// revoked key stayed saved. The refusal drops it, so later requests stop asking.
+#[test]
+fn a_revoked_exchange_drops_the_key_and_stops_asking() {
+    let (device, spki) = enrolled_device();
+    let host = FakeHost::new(A, &spki);
+    let sessions = Sessions::default();
+    let config = config(A, Some(device.clone()));
+    *host.exchange_refusal.borrow_mut() = Some((401, "DEVICE_REVOKED"));
+    let result = get_status(&sessions, &config, &host);
+    assert!(matches!(result, Err(HttpError::Refused { ref code, .. }) if code == "DEVICE_REVOKED"));
+    assert!(!device.has_stored_credential_for(HOST), "the revoked key is still saved");
+    assert_eq!(host.exchange_count(), 2);
+    host.now.set(T0 + 60_000);
+    let _ = get_status(&sessions, &config, &host);
+    host.now.set(T0 + 600_000);
+    let _ = get_status(&sessions, &config, &host);
+    assert_eq!(host.exchange_count(), 2, "no session is asked for with a dropped key");
+}
+
+#[test]
+fn a_revoked_bearer_drops_the_key_and_a_pending_one_keeps_it() {
+    for (code, kept) in [("DEVICE_REVOKED", false), ("AUTH_REVOKED", false), ("DEVICE_REJECTED", false), ("DEVICE_PENDING", true)] {
+        let (device, spki) = enrolled_device();
+        let host = FakeHost::new(A, &spki);
+        let sessions = Sessions::default();
+        *host.route_refusal.borrow_mut() = Some((401, code));
+        let _ = get_status(&sessions, &config(A, Some(device.clone())), &host);
+        assert_eq!(device.has_stored_credential_for(HOST), kept, "{code}");
+    }
+}
+
 #[test]
 fn a_session_never_goes_to_another_origin() {
     let (device, spki) = enrolled_device();

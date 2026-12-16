@@ -743,7 +743,12 @@ impl State {
             }
             return;
         }
-        if code == "DEVICE_AUTH_UNAVAILABLE" {
+        // A saved computer whose refused key is already gone: its offline screen offers Pair
+        // again, which the unavailable screen's access token cannot do (#2983 review).
+        let key_gone = code == crate::host_switcher::DEVICE_AUTH_UNAVAILABLE
+            && self.host_switcher.active_host_id != model::remote_cache::LOCAL_HOST_ID
+            && self.device_lacks_key(&self.host_switcher.active_host_id);
+        if code == "DEVICE_AUTH_UNAVAILABLE" && !key_gone {
             log::warn!("[device-trust] device authentication unavailable; showing recovery screen");
             self.device_trust.gate.enter_auth_unavailable();
             if self.first_run.gate != Gate::Off {
