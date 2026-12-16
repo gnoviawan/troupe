@@ -1885,6 +1885,15 @@ pub(super) async fn run_command_loop(
                             Some(credential) => credential.redact(e.to_string()),
                             None => e.to_string(),
                         });
+                    // #2949: the outcome, so a sign-in the UI did not pick up
+                    // shows whether the agent finished it. The error is
+                    // already redacted of any typed credential.
+                    match &result {
+                        Ok(()) => log::info!("[acp] agent {log_agent_id} authenticate finished"),
+                        Err(error) => {
+                            log::warn!("[acp] agent {log_agent_id} authenticate failed: {error}")
+                        }
+                    }
                     let raised = req_state.lock().sign_in().end_authenticate();
                     if let Some(prompt) = raised {
                         super::sign_in::settle_sign_in(
