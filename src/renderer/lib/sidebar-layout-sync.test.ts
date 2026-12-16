@@ -441,4 +441,51 @@ describe('createSidebarLayoutSync', () => {
     expect(host.reads - readsBefore).toBe(7)
     expect(store.view?.arrangement.ungrouped).toEqual(['c', 'a', 'b'])
   })
+
+  it("does not write a queued arrangement over another device's arrangement change", async () => {
+    const shared = applySidebarOp(emptySidebarLayout(), {
+      op: 'arrangeProjects',
+      arrangement: groupsAB
+    })
+    const { host, store, sync } = setup(shared, groupsAB, ['a', 'b', 'c'])
+    await sync.start()
+    const theirs = { groups: [], ungrouped: ['c', 'a', 'b'] }
+    host.afterWrite = () => {
+      host.afterWrite = null
+      // Another edit waits behind this write; then another device reorders.
+      store.set({ groups: [], ungrouped: ['a', 'c', 'b'] })
+      sync.storeChanged()
+      host.remoteWrite(
+        applySidebarOp(host.stored as never, { op: 'arrangeProjects', arrangement: theirs })
+      )
+    }
+    store.set({ groups: [], ungrouped: ['b', 'a', 'c'] })
+    sync.storeChanged()
+    await sync.idle()
+    expect(host.writes).toHaveLength(1)
+    expect(projectArrangementOf(host.stored).ungrouped).toEqual(['c', 'a', 'b'])
+    expect(store.view?.arrangement.ungrouped).toEqual(['c', 'a', 'b'])
+  })
+
+  it('keeps the newer watched record shown while the read after a stale acknowledgement fails', async () => {
+    const shared = applySidebarOp(emptySidebarLayout(), {
+      op: 'arrangeProjects',
+      arrangement: groupsAB
+    })
+    const { host, store, sync } = setup(shared, groupsAB, ['a', 'b', 'c'])
+    await sync.start()
+    const theirs = applySidebarOp(shared, { op: 'setFocusMode', on: false })
+    let current: unknown
+    host.afterWrite = () => {
+      host.afterWrite = null
+      host.remoteWrite(theirs)
+      current = sync.current()
+      host.readFailures = 1
+    }
+    store.set({ groups: [], ungrouped: ['b', 'a', 'c'] })
+    sync.storeChanged()
+    await sync.idle()
+    expect(current).toEqual(theirs)
+    expect(sync.current()).toEqual(theirs)
+  })
 })
