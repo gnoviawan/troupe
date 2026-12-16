@@ -274,7 +274,7 @@ impl State {
     /// File a chat into a folder, or take it out of its folder (`None`) (`file`).
     pub(crate) fn file_chat(&mut self, chat_id: &str, folder_id: Option<&str>) {
         match folder_id {
-            Some(folder) => log::info!("[rail] file chat into folder {folder}"),
+            Some(_) => log::info!("[rail] file chat into a folder"),
             None => log::info!("[rail] unfile chat"),
         }
         self.sidebar_apply(Op::FileChat {
@@ -297,7 +297,7 @@ impl State {
             .pop()
             .map(|f| f.id);
         let id = crate::ids::uuid();
-        log::info!("[rail] add chat folder {id}");
+        log::info!("[rail] add chat folder");
         self.sidebar_apply(Op::AddFolder {
             id: id.clone(),
             project_id: project_id.to_owned(),
@@ -319,7 +319,7 @@ impl State {
     /// Fold or unfold a folder's chats, on every device.
     pub(crate) fn set_chat_folder_collapsed(&mut self, folder_id: &str, collapsed: bool) {
         log::info!(
-            "[rail] {} chat folder {folder_id}",
+            "[rail] {} chat folder",
             if collapsed { "collapse" } else { "expand" }
         );
         self.sidebar_apply(Op::SetCollapsed {
@@ -331,7 +331,7 @@ impl State {
 
     /// Delete a folder: its chats go back to the project's list, where they were.
     pub(crate) fn remove_chat_folder(&mut self, folder_id: &str) {
-        log::info!("[rail] remove chat folder {folder_id}");
+        log::info!("[rail] remove chat folder");
         self.sidebar_apply(Op::RemoveFolder {
             id: folder_id.to_owned(),
         });
@@ -349,7 +349,7 @@ impl State {
         if name.is_empty() || current.is_none_or(|current| current == name) {
             return;
         }
-        log::info!("[rail] rename chat folder {folder_id}");
+        log::info!("[rail] rename chat folder");
         self.sidebar_apply(Op::UpdateFolder {
             id: folder_id.to_owned(),
             name: Some(name.to_owned()),
