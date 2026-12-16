@@ -216,9 +216,11 @@ impl MobileSheet {
                     .h(44.0)
                     .px(8.0)
                     .items_center()
-                    .child(back)
+                    // A root view has no Back: its title gets the whole width (a pushed view
+                    // keeps the two 44-point columns that centre the title between them).
+                    .children((self.depth > 0).then_some(back))
                     .child(row().grow(1.0).shrink().justify_center().child(text(self.title.clone()).key("title").font(sans(16.0, 500.0, 24.0)).color(c.foreground).truncate()))
-                    .child(row().w(44.0).h(44.0)),
+                    .children((self.depth > 0).then(|| row().w(44.0).h(44.0))),
             );
         let header = match self.on_drag {
             Some(f) => f(header, max_h),

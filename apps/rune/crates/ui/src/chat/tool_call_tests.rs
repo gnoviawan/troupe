@@ -121,6 +121,7 @@ mod drawn {
         duration_ms: Option<f64>,
         background: Option<Command>,
         seen: Rc<std::cell::RefCell<Vec<String>>>,
+        ring: Option<u64>,
     }
 
     fn view(s: &S, _cx: &mut Cx<S>) -> El {
@@ -140,6 +141,7 @@ mod drawn {
             mcp_server: None,
             mcp_image: None,
             clips: None,
+            ring: s.ring,
         };
         let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: None, open_image: None };
         card(theme::tokens("termul", true), "tool-x", &s.tool, shown, actions)
@@ -147,7 +149,7 @@ mod drawn {
 
     fn draw(tool: Value, duration_ms: Option<f64>, background: Option<Command>, open: bool) -> (Runtime<S>, Rc<std::cell::RefCell<Vec<String>>>) {
         let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let s = S { tool: serde_json::from_value(tool).unwrap(), open, duration_ms, background, seen: seen.clone() };
+        let s = S { tool: serde_json::from_value(tool).unwrap(), open, duration_ms, background, seen: seen.clone(), ring: None };
         let mut rt = Runtime::new(s, view, (360.0, 400.0), Env::new(true, 1.0));
         rt.frame(1.0 / 60.0);
         (rt, seen)
@@ -298,5 +300,59 @@ mod drawn {
         let raw = json!({ "toolCallId": "x", "kind": "other", "title": "mcp__troupe__subagent_list_agents", "status": "completed", "rawOutput": "{\"ok\":true}" });
         let (rt, _) = draw(raw, None, None, true);
         assert!(texts(&rt).iter().any(|t| t == "{\n  \"ok\": true\n}"), "a raw output result too: {:?}", texts(&rt));
+    }
+
+    fn ringed(still: bool) -> Runtime<S> {
+        crate::base::shimmer_text::sync_reduced_motion(still);
+        let tool = json!({ "toolCallId": "x", "kind": "execute", "status": "in_progress", "rawInput": { "command": "bun run dev" } });
+        let s = S { tool: serde_json::from_value(tool).unwrap(), open: false, duration_ms: None, background: None, seen: Rc::default(), ring: Some(7) };
+        let mut rt = Runtime::new(s, view, (360.0, 400.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt
+    }
+
+    fn ring_opacity(rt: &Runtime<S>) -> Option<f32> {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tool-x-ring-7")).map(|e| e.opacity)
+    }
+
+    /// S15: a primary outline over the card's bounds, in the card's own rect, taking no room.
+    #[test]
+    fn a_revealed_card_wears_a_primary_ring_over_its_bounds() {
+        let rt = ringed(false);
+        let card = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tool-x")).expect("the card").rect;
+        let ring = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tool-x-ring-7")).expect("the ring");
+        assert_eq!(ring.rect, card, "the ring covers the card and no more");
+        assert_eq!(ring.radius, 12.0);
+        let (plain, _) = draw(json!({ "toolCallId": "x", "kind": "execute", "status": "in_progress", "rawInput": { "command": "bun run dev" } }), None, None, false);
+        assert!(plain.elements().iter().all(|e| !e.key.as_deref().is_some_and(|k| k.contains("-ring-"))), "an unrevealed card has no ring");
+        assert_eq!(plain.elements().into_iter().find(|e| e.key.as_deref() == Some("tool-x")).expect("the card").rect, card, "the ring takes no room");
+    }
+
+    /// 150 ms in, a 1.2 s hold at full opacity, 400 ms out.
+    #[test]
+    fn the_ring_fades_in_holds_and_fades_out() {
+        let mut rt = ringed(false);
+        assert!(ring_opacity(&rt).expect("the ring") < 0.05, "it starts clear");
+        rt.frame(0.15);
+        assert!(ring_opacity(&rt).expect("the ring") > 0.99, "full after 150 ms");
+        rt.frame(0.6);
+        assert!(ring_opacity(&rt).expect("the ring") > 0.99, "level through the hold");
+        rt.frame(0.5);
+        assert!(ring_opacity(&rt).expect("the ring") > 0.99, "level at 1.25 s");
+        rt.frame(0.2);
+        let fading = ring_opacity(&rt).expect("the ring");
+        assert!(fading > 0.01 && fading < 0.99, "fading out at 1.45 s: {fading}");
+        rt.frame(0.4);
+        assert!(ring_opacity(&rt).expect("the ring") < 0.01, "gone after the 400 ms out");
+    }
+
+    /// Reduced motion: on at once at full opacity, no fades.
+    #[test]
+    fn under_reduced_motion_the_ring_shows_at_once_and_does_not_fade() {
+        let mut rt = ringed(true);
+        assert!(ring_opacity(&rt).expect("the ring") > 0.99, "on at once");
+        rt.frame(1.0);
+        assert!(ring_opacity(&rt).expect("the ring") > 0.99, "and level for the hold");
+        crate::base::shimmer_text::sync_reduced_motion(false);
     }
 }

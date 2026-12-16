@@ -74,22 +74,22 @@ fn rows_carry_type_background_and_workspace_chips() {
 fn the_detail_line_shows_progress_errors_and_results() {
     let running = dispatch("a", json!({ "agent": { "name": "Codex", "agentId": "codex" }, "model": "gpt-5.5" }));
     let child = obj(json!({ "toolCallId": "k", "parentToolCallId": "a", "kind": "execute", "title": "cargo test", "status": "completed" }));
-    let (line, red) = detail(&running, Status::Running, &[&child]).unwrap();
-    assert!(line.starts_with("Codex · gpt-5.5 · "), "{line}");
+    let (line, red) = detail(&running, Status::Running, &[&child], false).unwrap();
+    assert!(!line.contains("Codex") && !line.contains("gpt-5.5"), "no child agent or model: {line}");
     assert!(line.ends_with(" · 1 tool"), "{line}");
     assert!(!red);
 
     let mut chatty = dispatch("b", json!({}));
     chatty.insert("subagentMessages".into(), json!([{ "text": "first\nlooking at the parser\n" }, { "text": "follow up", "sender": "parent" }]));
-    assert_eq!(detail(&chatty, Status::Running, &[]), Some(("looking at the parser".to_owned(), false)));
+    assert_eq!(detail(&chatty, Status::Running, &[], false), Some(("looking at the parser".to_owned(), false)));
 
     let failed = settled("c", "failed", json!({ "end": { "reason": "failed", "error": "\nboom happened\nstack" } }));
-    assert_eq!(detail(&failed, Status::Failed, &[]), Some(("boom happened".to_owned(), true)));
+    assert_eq!(detail(&failed, Status::Failed, &[], false), Some(("boom happened".to_owned(), true)));
 
     let mut done = settled("d", "completed", json!({}));
     done.insert("content".into(), json!([{ "type": "content", "content": { "type": "text", "text": "All green.\nDetails" } }]));
-    assert_eq!(detail(&done, Status::Done, &[]), Some(("All green.".to_owned(), false)));
-    assert_eq!(detail(&settled("e", "completed", json!({})), Status::Done, &[]), None);
+    assert_eq!(detail(&done, Status::Done, &[], false), Some(("All green.".to_owned(), false)));
+    assert_eq!(detail(&settled("e", "completed", json!({})), Status::Done, &[], false), None);
 }
 
 #[test]

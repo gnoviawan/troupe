@@ -9,6 +9,10 @@
 //! (`loadOlderMessages`); the virtual rows keep the reader's row in place across the prepend.
 //! Back at the end, the window drops its backfill allowance (`clearSessionBackfill`).
 
+pub mod agents_tray;
+pub mod agents_tray_parts;
+pub mod agents_tray_sheet;
+pub mod agents_tray_view;
 pub mod approvals;
 pub mod attachments;
 pub mod audio;
@@ -29,6 +33,7 @@ pub mod lightbox;
 pub mod notice;
 pub mod plan;
 mod older_status;
+mod reveal;
 mod rows;
 pub mod user_chips;
 pub mod selection;
@@ -45,9 +50,14 @@ pub mod timeline;
 pub mod tool_call;
 pub mod tool_names;
 pub mod tool_results;
+pub mod tray_motion;
 pub mod turn;
 pub mod worktree_card;
 
+#[cfg(test)]
+mod agents_tray_tests;
+#[cfg(test)]
+mod agents_tray_view_tests;
 #[cfg(test)]
 mod approvals_tests;
 #[cfg(test)]
@@ -114,6 +124,23 @@ pub fn scroll_key(session_id: &str) -> String {
     format!("chat-scroll-{session_id}")
 }
 
+/// A detail line the tray shows, and the newest one it is holding back.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ThrottledLine {
+    shown: String,
+    changed_at: f64,
+    latest: String,
+}
+
+/// The tool card the agents tray last revealed, and when its ring started.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Ringed {
+    key: String,
+    nonce: u64,
+    since: f64,
+    lasts: f64,
+}
+
 /// What the reader set by hand: the open state of turns' activity rows, and the transcripts
 /// scrolled up from their end.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -155,7 +182,7 @@ pub struct Reader {
     /// Subagent rows that last laid out under 36rem, by session and row (`subagents.rs`).
     subagent_narrow: BTreeSet<(String, String)>,
     /// Subagents a stop was sent for, until their record leaves running.
-    stopping: BTreeSet<String>,
+    stopping: BTreeMap<String, f64>,
     /// Tool call cards whose result the reader opened, by card key.
     tools_open: BTreeSet<String>,
     /// Edit diffs shown in full, as `{card key}-diff-{n}`.
@@ -184,6 +211,15 @@ pub struct Reader {
     /// Subagent groups the reader folded or opened, and whether one ran then. The view drops a
     /// pick once it sees the group start or stop running, as `SubagentGroup`'s effect resets it.
     subagent_folds: std::cell::RefCell<BTreeMap<String, (bool, bool)>>,
+    /// Chats whose agents tray the reader expanded (local UI state, not persisted).
+    tray_open: BTreeSet<String>,
+    /// Per running subagent row, the detail line the tray shows, when it last changed and the
+    /// newest one waiting (`useThrottledValue`): a line changes at most every 500 ms.
+    detail_throttle: std::cell::RefCell<BTreeMap<String, ThrottledLine>>,
+    /// The tool card a tray row revealed, ringed until its ring ends (`revealRing`).
+    ring: Option<Ringed>,
+    /// Counts the reveals, so a card revealed again mounts a new ring and replays the fade.
+    ring_nonce: u64,
     /// The message in phone "Select text" mode (`message-select-mode.ts`): one at a time.
     selecting: Option<String>,
     /// Per tool card: whether the view last saw its call settled, and when it saw it settle.
@@ -313,17 +349,32 @@ impl Reader {
         self.subagent_panels.get(session_id).map(String::as_str)
     }
 
-    /// A stop was sent for `subagent_id` (`setStopping(true)`), or it settled.
+    /// A stop was sent for `subagent_id` (`setStopping(true)`), or it settled. A stop the agent
+    /// never confirms frees the button again after [`subagents::STOP_CONFIRM_TIMEOUT_MS`]
+    /// (`expire_stops`).
     pub fn set_stopping(&mut self, subagent_id: &str, on: bool) {
         if on {
-            self.stopping.insert(subagent_id.to_owned());
+            self.stopping.insert(subagent_id.to_owned(), subagents::now_ms());
         } else {
             self.stopping.remove(subagent_id);
         }
     }
 
     pub fn is_stopping(&self, subagent_id: &str) -> bool {
-        self.stopping.contains(subagent_id)
+        self.stopping.contains_key(subagent_id)
+    }
+
+    /// Frees the Stop of every subagent whose stop waited past the timeout; true when any did.
+    pub fn expire_stops(&mut self, now: f64) -> bool {
+        let before = self.stopping.len();
+        self.stopping.retain(|_, sent| now - *sent < subagents::STOP_CONFIRM_TIMEOUT_MS);
+        self.stopping.len() != before
+    }
+
+    /// Milliseconds until the next waiting stop times out, if any waits.
+    #[must_use]
+    pub fn stop_due(&self, now: f64) -> Option<f64> {
+        self.stopping.values().map(|sent| (sent + subagents::STOP_CONFIRM_TIMEOUT_MS - now).max(0.0)).reduce(f64::min)
     }
 
     /// `SubagentGroup`'s open state: open while one runs, folded once all settle, else the
@@ -346,6 +397,47 @@ impl Reader {
         self.subagent_folds.get_mut().insert(key.to_owned(), (!open, live));
     }
 
+    /// Whether the agents tray of `session_id` is expanded.
+    pub fn is_tray_open(&self, session_id: &str) -> bool {
+        self.tray_open.contains(session_id)
+    }
+
+    /// Expands or collapses the agents tray of `session_id`; true when that changed it.
+    pub fn set_tray_open(&mut self, session_id: &str, open: bool) -> bool {
+        if open { self.tray_open.insert(session_id.to_owned()) } else { self.tray_open.remove(session_id) }
+    }
+
+    /// The chats whose agents tray is expanded.
+    pub fn open_trays(&self) -> impl Iterator<Item = &String> {
+        self.tray_open.iter()
+    }
+
+    /// `useThrottledValue` for a running row's detail line `latest`: the first change after a
+    /// quiet spell shows at once; one that follows too soon waits for the rest of the window and
+    /// then shows the newest, so a fast run of tool calls does not flicker. `now` is epoch ms.
+    pub fn throttled_detail(&self, key: &str, latest: &str, now: f64) -> String {
+        let mut lines = self.detail_throttle.borrow_mut();
+        let line = lines.entry(key.to_owned()).or_insert_with(|| ThrottledLine { shown: latest.to_owned(), changed_at: now, latest: latest.to_owned() });
+        latest.clone_into(&mut line.latest);
+        if line.shown != line.latest && now - line.changed_at >= tray_motion::DETAIL_THROTTLE_MS {
+            line.shown.clone_from(&line.latest);
+            line.changed_at = now;
+        }
+        line.shown.clone()
+    }
+
+    /// Forgets the lines held back: no tray shows its rows.
+    pub fn forget_details(&mut self) {
+        self.detail_throttle.get_mut().clear();
+    }
+
+    /// Milliseconds until the soonest line held back may show its newest text, if any waits.
+    #[must_use]
+    pub fn detail_throttle_due(&self, now: f64) -> Option<f64> {
+        let lines = self.detail_throttle.borrow();
+        lines.values().filter(|l| l.shown != l.latest).map(|l| (l.changed_at + tray_motion::DETAIL_THROTTLE_MS - now).max(0.0)).reduce(f64::min)
+    }
+
     /// `ToolCallCard`'s `endedAt`: the wall clock `now` when the view saw the card `key` turn
     /// settled. A card first seen settled (loaded from history) gets none, so it never shows a
     /// made-up duration; a stamp stays once taken, as React's state does.
@@ -359,6 +451,41 @@ impl Reader {
             entry.0 = settled;
         }
         entry.1
+    }
+
+    /// Opens the tool card or work run `key`.
+    pub fn open_tool(&mut self, key: &str) {
+        self.tools_open.insert(key.to_owned());
+    }
+
+    /// Opens the tool card `key` and gives it a ring that lasts [`tray_motion::reveal_ring_ms`]
+    /// from `now` (epoch ms), with no fades when `still`.
+    pub fn ring_tool(&mut self, key: &str, now: f64, still: bool) {
+        self.tools_open.insert(key.to_owned());
+        self.ring_nonce += 1;
+        self.ring = Some(Ringed { key: key.to_owned(), nonce: self.ring_nonce, since: now, lasts: tray_motion::reveal_ring_ms(still) });
+    }
+
+    /// The reveal count of the ring the card `key` wears at `now`, if it is ringed; it changes
+    /// with each reveal, so the view mounts the ring under a new key and the fade plays again.
+    #[must_use]
+    pub fn ring_of(&self, key: &str, now: f64) -> Option<u64> {
+        self.ring.as_ref().filter(|r| r.key == key && now - r.since < r.lasts).map(|r| r.nonce)
+    }
+
+    /// Takes the ring away once it ran its course; true when that changed the view.
+    pub fn expire_ring(&mut self, now: f64) -> bool {
+        let over = self.ring.as_ref().is_some_and(|r| now - r.since >= r.lasts);
+        if over {
+            self.ring = None;
+        }
+        over
+    }
+
+    /// Milliseconds until the ring ends, if one is on screen.
+    #[must_use]
+    pub fn ring_due(&self, now: f64) -> Option<f64> {
+        self.ring.as_ref().map(|r| (r.since + r.lasts - now).max(0.0))
     }
 
     pub fn is_tool_open(&self, key: &str) -> bool {

@@ -11,6 +11,10 @@ use super::Lenses;
 pub use super::timeline::ParentTurn;
 use crate::type_::sans;
 
+/// A stop the agent never confirms frees the button again after this long
+/// (`STOP_CONFIRM_TIMEOUT_MS`).
+pub const STOP_CONFIRM_TIMEOUT_MS: f64 = 15_000.0;
+
 /// `SubagentStatus`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -31,7 +35,8 @@ impl Status {
         }
     }
 
-    fn count_word(self) -> &'static str {
+    /// The word its count wears in a summary (`COUNT_WORD`).
+    pub fn count_word(self) -> &'static str {
         match self {
             Status::Running => "working",
             Status::Done => "done",
@@ -412,31 +417,53 @@ pub(super) fn result_text(tool: &model::acp::types::Object) -> Option<String> {
     if raw.trim().is_empty() { streamed.map(str::to_owned) } else { Some(raw) }
 }
 
-/// `subagentDetail`: the row's one line, who runs it and what it is doing, and whether it
-/// reads destructive. While running: the newest tool call (else the newest line of text) and
-/// the tool count; settled: the error or the result's first line.
-pub fn detail(tool: &model::acp::types::Object, status: Status, children: &[&model::acp::types::Object]) -> Option<(String, bool)> {
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(name) = record_str(tool, &["agent", "name"]) {
-        parts.push(name.to_owned());
-        parts.extend(record_str(tool, &["model"]).map(str::to_owned));
+/// `formatTokens`: `842 tok`, `37.8k tok`, `1.2M tok`.
+#[must_use]
+pub fn format_tokens(tokens: f64) -> String {
+    let n = tokens.max(0.0).round();
+    let compact = |value: f64, unit: &str| {
+        let text = format!("{value:.1}");
+        format!("{}{unit} tok", text.strip_suffix(".0").unwrap_or(&text))
+    };
+    if n < 1000.0 {
+        format!("{n} tok")
+    } else if n < 1_000_000.0 {
+        compact(n / 1000.0, "k")
+    } else {
+        compact(n / 1_000_000.0, "M")
     }
+}
+
+/// `subagentUsageParts`: "14 tools" and "48.2k tok", the work a subagent has reported so far.
+/// Empty when it reported none.
+#[must_use]
+pub fn usage_parts(tool: &model::acp::types::Object, children: &[&model::acp::types::Object]) -> Vec<String> {
+    let uses = record_num(tool, "/usage/toolUses").map_or(0, |n| n.max(0.0) as usize);
+    let count = children.len().max(uses);
+    let tokens = record_num(tool, "/usage/totalTokens").filter(|t| *t > 0.0);
+    [(count > 0).then(|| format!("{count} {}", if count == 1 { "tool" } else { "tools" })), tokens.map(format_tokens)].into_iter().flatten().collect()
+}
+
+/// `subagentDetail`: the row's one line, what the subagent is doing, and whether it reads
+/// destructive. While running: the newest tool call (else the newest line of text), then its
+/// tool and token counts; a subagent being stopped (`stopping`) drops the progress and keeps the
+/// counts. Settled: the error or the result's first line. It names no child agent or model.
+pub fn detail(tool: &model::acp::types::Object, status: Status, children: &[&model::acp::types::Object], stopping: bool) -> Option<(String, bool)> {
+    let mut parts: Vec<String> = Vec::new();
     let failed = status == Status::Failed;
     match status {
         Status::Running => {
-            let progress = match children.last() {
-                Some(latest) => {
-                    let d = super::tool_call::describe(latest);
-                    Some(format!("{} {}", d.verb, d.primary).trim().to_owned())
-                }
-                None => last_message(tool).and_then(last_line).map(str::to_owned),
-            };
-            parts.extend(progress);
-            let uses = record_num(tool, "/usage/toolUses").map_or(0, |n| n.max(0.0) as usize);
-            let count = children.len().max(uses);
-            if count > 0 {
-                parts.push(format!("{count} {}", if count == 1 { "tool" } else { "tools" }));
+            if !stopping {
+                let progress = match children.last() {
+                    Some(latest) => {
+                        let d = super::tool_call::describe(latest);
+                        Some(format!("{} {}", d.verb, d.primary).trim().to_owned())
+                    }
+                    None => last_message(tool).and_then(last_line).map(str::to_owned),
+                };
+                parts.extend(progress);
             }
+            parts.extend(usage_parts(tool, children));
         }
         _ => {
             let error = if failed && record_str(tool, &["activity"]) == Some("idle") {
@@ -507,7 +534,7 @@ pub(crate) fn row_view<S: 'static>(
         }
     }
     let mut middle = col().grow(1.0).min_w(0.0).child(head);
-    if let Some((line, destructive)) = detail(tool, st, &children) {
+    if let Some((line, destructive)) = detail(tool, st, &children, false) {
         let ink = if destructive { c.destructive } else { c.muted_foreground };
         middle = middle.child(text(line).font(sans(12.0, 400.0, 16.0)).color(ink).single_line().truncate().min_w(0.0));
     }
@@ -550,23 +577,24 @@ pub(crate) fn row_view<S: 'static>(
         })
 }
 
+
 /// Avatars a group header shows before its "+N".
 const MAX_AVATARS: usize = 3;
 
-/// "1 working, 2 done" (`subagentCountSummary`), or `sep`-joined for the header.
-fn count_parts(statuses: &[Status]) -> Vec<(Status, String)> {
+/// The non-zero counts, in `COUNT_ORDER` (working, done, failed, stopped).
+pub(crate) fn count_parts(statuses: &[Status]) -> Vec<(Status, usize)> {
     [Status::Running, Status::Done, Status::Failed, Status::Stopped]
         .into_iter()
         .filter_map(|s| {
             let n = statuses.iter().filter(|x| **x == s).count();
-            (n > 0).then(|| (s, format!("{n} {}", s.count_word())))
+            (n > 0).then_some((s, n))
         })
         .collect()
 }
 
-/// `subagentCountSummary`.
+/// "1 working, 2 done" (`subagentCountSummary`).
 pub fn count_summary(statuses: &[Status]) -> String {
-    count_parts(statuses).into_iter().map(|(_, s)| s).collect::<Vec<_>>().join(", ")
+    count_parts(statuses).into_iter().map(|(s, n)| format!("{n} {}", s.count_word())).collect::<Vec<_>>().join(", ")
 }
 
 /// `SubagentGroup`: one card per launch batch. Several get a header with their avatars (three,
@@ -606,7 +634,8 @@ pub fn group<S: 'static>(t: &'static Tokens, state: &S, session: &str, tools: &[
         );
     }
     let mut counts = row().gap(4.0).items_center().min_w(0.0);
-    for (n, (st, part)) in count_parts(&statuses).into_iter().enumerate() {
+    for (n, (st, count)) in count_parts(&statuses).into_iter().enumerate() {
+        let part = format!("{count} {}", st.count_word());
         if n > 0 {
             counts = counts.child(text("·").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).a11y_hidden());
         }

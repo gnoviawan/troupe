@@ -645,6 +645,7 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
         mcp_server,
         mcp_image,
         clips,
+        ring: reader.ring_of(&key, now),
     };
     tool_call::card(ctx.t, &key, tool, shown, actions)
 }
