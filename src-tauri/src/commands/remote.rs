@@ -132,6 +132,12 @@ pub async fn remote_server_start(
                     ))
                 }
             };
+            // The listener stays up for the Troupe Connect relay; only the
+            // public address is withheld.
+            if remote::tunnel_config::public_address_blocked(&shared_live_data.data_dir) {
+                log::info!("remote_server_start: End-to-end encrypted only is on; no public tunnel");
+                return Ok(IpcResult::success(remote_state.status()));
+            }
             match remote::cloudflared::start_configured_tunnel(&tunnel_mode, port).await {
                 Ok(tunnel) => {
                     // Clone the URL before attach consumes it, so the background

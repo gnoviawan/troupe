@@ -29,7 +29,7 @@ pub enum TunnelMode {
 
 #[path = "tunnel_connect.rs"]
 mod connect;
-pub use connect::ConnectTunnelChoice;
+pub use connect::{public_address_blocked, ConnectTunnelChoice, E2EE_ONLY_NO_PUBLIC_ADDRESS};
 #[cfg(test)]
 pub use connect::ConnectTunnelUnavailable;
 

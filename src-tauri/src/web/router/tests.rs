@@ -2803,3 +2803,50 @@ async fn remote_writes_changes_live_for_the_host_local_owner_only() {
     crate::web::remote_writes::reset_for_test();
     listeners.stop_all().await;
 }
+
+#[tokio::test]
+async fn e2ee_only_refuses_a_public_tunnel_and_withdraws_an_external_address() {
+    let dir = TempDir::new("tunnel-e2ee-static");
+    let state_dir = TempDir::new("tunnel-e2ee-state");
+    let (_app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        false,
+    );
+    listeners
+        .start_tunnel(Some(crate::remote::TunnelMode::External {
+            url: "https://troupe.example.com".to_string(),
+        }))
+        .await
+        .expect("start external tunnel advertisement");
+    assert_eq!(
+        listeners.status().await.tunnel.as_deref(),
+        Some("https://troupe.example.com")
+    );
+
+    crate::web::auth::connect_grant::ConnectConfigFile {
+        linked: true,
+        e2ee_only: true,
+        ..Default::default()
+    }
+    .save(state_dir.path())
+    .expect("save connect config");
+
+    let status = listeners.status().await;
+    assert_eq!(status.tunnel, None);
+    assert!(!status.tunnel_running);
+
+    let Err(refused) = listeners
+        .start_tunnel(Some(crate::remote::TunnelMode::Quick))
+        .await
+    else {
+        panic!("E2EE-only must refuse a quick tunnel");
+    };
+    assert_eq!(
+        refused.to_string(),
+        "The web address is off while End-to-end encrypted only is on."
+    );
+    assert!(!listeners.tunnel_listener_running_for_test());
+    listeners.stop_all().await;
+}

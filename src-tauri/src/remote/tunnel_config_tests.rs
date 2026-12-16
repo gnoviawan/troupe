@@ -411,3 +411,26 @@ fn connect_choice_reports_availability_without_the_token() {
     assert!(!json.contains("cf_current_token"), "{json}");
     assert!(json.contains("\"unavailableReason\":null"), "{json}");
 }
+
+#[test]
+fn public_address_is_blocked_exactly_when_e2ee_only_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!public_address_blocked(dir.path()));
+
+    write_connect_config(dir.path(), true, false, Some("cf_current_token"));
+    assert!(!public_address_blocked(dir.path()));
+
+    write_connect_config(dir.path(), true, true, None);
+    assert!(public_address_blocked(dir.path()));
+
+    write_connect_config(dir.path(), false, true, None);
+    assert!(public_address_blocked(dir.path()));
+}
+
+#[test]
+fn an_unreadable_connect_config_blocks_the_public_address() {
+    let dir = tempfile::tempdir().unwrap();
+    write_connect_config(dir.path(), true, false, None);
+    std::fs::write(dir.path().join("remote/connect.json"), b"{not json").unwrap();
+    assert!(public_address_blocked(dir.path()));
+}

@@ -228,7 +228,13 @@ impl Listeners {
 
     fn status_with(&self, lan: Option<&Lan>) -> ListenersStatus {
         let tunnel = self.tunnel.status();
-        let external = self.external_url();
+        let mut external = self.external_url();
+        if external.is_some()
+            && crate::remote::tunnel_config::public_address_blocked(&self.parts.state_dir)
+        {
+            self.set_external_url(None);
+            external = None;
+        }
         let external_enabled = external.is_some();
         let mode = TunnelMode::load(&self.parts.state_dir);
         ListenersStatus {
@@ -375,6 +381,11 @@ impl Listeners {
         replacement: Option<TunnelMode>,
     ) -> Result<ListenersStatus, RemoteStartError> {
         host_policy::ensure_remote_start_allowed(self.parts.remote_policy)?;
+        if crate::remote::tunnel_config::public_address_blocked(&self.parts.state_dir) {
+            return Err(RemoteStartError::Operation(
+                crate::remote::tunnel_config::E2EE_ONLY_NO_PUBLIC_ADDRESS.to_string(),
+            ));
+        }
         let lan = self.lan.lock().await;
         let (mode, changed) = self.resolve_tunnel_mode(replacement)?;
         if self.tunnel.status().running {
@@ -533,7 +544,9 @@ impl Listeners {
         if let Some(port) = lan_port {
             *lan = Some(self.rebind_lan_after_rotation(port).await?);
         }
-        if tunnel_running {
+        if tunnel_running
+            && !crate::remote::tunnel_config::public_address_blocked(&self.parts.state_dir)
+        {
             let mode = TunnelMode::load(&self.parts.state_dir).map_err(|e| e.to_string())?;
             self.open_tunnel(&mode).await?;
         }
