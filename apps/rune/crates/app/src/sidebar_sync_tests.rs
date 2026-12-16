@@ -443,3 +443,122 @@ fn a_queued_arrangement_is_not_written_over_another_devices_arrangement_change()
     assert_eq!(last_call(&s, WsRequestType::StoreWrite).0, write, "the queued reorder is not written");
     assert_eq!(names(&s), ["p-c", "p-a", "p-b"]);
 }
+
+/// The prefs reads sent since `after` (call ids), oldest first.
+fn prefs_reads(s: &State, after: u64) -> Vec<u64> {
+    s.session
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::StoreRead, payload, .. }
+                if *call > after && payload["key"].as_str().is_some_and(|k| k.ends_with(crate::sync::PREFS_KEY)) =>
+            {
+                Some(*call)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A connected state whose boot prefs read failed (call 3), with the first list in.
+fn prefs_unread_state() -> State {
+    let mut s = crate::tests::connected();
+    s.apply(first_frame(None));
+    for call in 1..=5 {
+        if call == 3 {
+            s.apply(read_failed(call));
+        } else {
+            s.apply(read_reply(call, Value::Null));
+        }
+    }
+    s.apply(projects_frame());
+    assert!(s.session.sidebar.prefs_unread);
+    s
+}
+
+fn saved_prefs(order: &[&str]) -> Value {
+    json!({ "_version": 1, "data": { "projects": {}, "groups": [{ "id": "g", "name": "Saved", "projectIds": ["p-b"] }], "order": order } })
+}
+
+fn last_call_id(s: &State) -> u64 {
+    s.session.sync.sent.iter().filter_map(|c| match c { Command::Call { call, .. } => Some(*call), _ => None }).max().unwrap_or(0)
+}
+
+#[test]
+fn unreadable_prefs_are_read_again_on_a_timer_then_imported_with_their_order() {
+    let mut s = prefs_unread_state();
+    let before = last_call_id(&s);
+    assert_eq!(s.sidebar_prefs_tick(100.0), Some(101.0), "the first read again is a second away");
+    assert!(prefs_reads(&s, before).is_empty());
+    assert_eq!(s.sidebar_prefs_tick(101.0), None);
+    let reads = prefs_reads(&s, before);
+    assert_eq!(reads.len(), 1, "the prefs are read again without a new link");
+    s.apply(Output::Reply { call: reads[0], result: Ok(Some(json!({ "value": saved_prefs(&["p-c", "p-a", "p-b"]), "revision": 2 }))) });
+    assert_eq!(names(&s), ["p-c", "p-a", "p-b"], "the saved order is back");
+    let (_, payload) = last_call(&s, WsRequestType::StoreWrite);
+    let imported = sidebar_layout::parse(&payload["value"]["data"]);
+    assert!(imported.groups.contains_key("g"), "the saved group is imported");
+    assert_eq!(sidebar_layout::project_arrangement(&imported, &names(&s)).ungrouped, ["p-c", "p-a"]);
+}
+
+#[test]
+fn a_reorder_made_while_the_prefs_were_unreadable_stays_when_they_read() {
+    let mut s = prefs_unread_state();
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    let before = last_call_id(&s);
+    s.sidebar_prefs_tick(100.0);
+    s.sidebar_prefs_tick(101.0);
+    let reads = prefs_reads(&s, before);
+    s.apply(Output::Reply { call: reads[0], result: Ok(Some(json!({ "value": saved_prefs(&["p-c", "p-a", "p-b"]), "revision": 2 }))) });
+    assert_eq!(names(&s), ["p-b", "p-a", "p-c"]);
+}
+
+#[test]
+fn prefs_read_by_a_new_links_boot_read_join_the_store_before_the_import() {
+    let mut s = prefs_unread_state();
+    let before = last_call_id(&s);
+    s.apply(Output::Status(client::link::Status::Reconnecting { tries: 1, delay_s: 1.0 }));
+    s.apply(Output::Status(client::link::Status::Live));
+    let reads = prefs_reads(&s, before);
+    assert!(!reads.is_empty());
+    // Whichever prefs read answers first (the link's boot read or the read again) carries them.
+    s.apply(Output::Reply { call: reads[0], result: Ok(Some(json!({ "value": saved_prefs(&[]), "revision": 2 }))) });
+    let (_, payload) = last_call(&s, WsRequestType::StoreWrite);
+    let imported = sidebar_layout::parse(&payload["value"]["data"]);
+    assert!(imported.groups.contains_key("g"), "the saved group is imported");
+}
+
+#[test]
+fn an_unreadable_record_that_goes_away_is_confirmed_then_imported() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    // Another device writes a version this build cannot read, then the record goes.
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Store,
+        scope: KEY.into(),
+        delta: json!({ "exists": true, "value": { "_version": 1, "data": { "version": 2 } } }),
+    });
+    assert!(s.session.sidebar.shown().is_none());
+    s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": false }) });
+    let (read, _) = last_call(&s, WsRequestType::StoreRead);
+    s.apply(read_reply(read, Value::Null));
+    let (_, payload) = last_call(&s, WsRequestType::StoreWrite);
+    assert_eq!(payload["expected"], Value::Null, "confirmed gone: this device imports");
+}
+
+#[test]
+fn another_devices_frame_drops_an_arrangement_still_queued() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    // An arrangement whose write did not land is still queued (its read failed).
+    s.session.sidebar.pending.push_back(Op::ArrangeProjects {
+        arrangement: Arrangement { groups: vec![], ungrouped: vec!["p-b".into(), "p-a".into(), "p-c".into()] },
+    });
+    let theirs = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-b".into(), "p-a".into()] });
+    s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": true, "value": stored(&theirs) }) });
+    assert!(s.session.sidebar.pending.iter().all(|op| !matches!(op, Op::ArrangeProjects { .. })));
+    assert_eq!(names(&s), ["p-c", "p-b", "p-a"]);
+}

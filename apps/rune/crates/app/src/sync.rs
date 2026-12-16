@@ -996,7 +996,13 @@ impl State {
                     }
                 };
                 // Saved groups unknown: the shared sidebar layout is not imported from this device.
+                let recovered = self.session.sidebar.prefs_unread && !unread;
                 self.session.sidebar.prefs_unread = unread;
+                if recovered && self.session.projects.store.is_loaded {
+                    // A new link read the prefs an earlier one could not: their groups and order
+                    // join the store before anything imports it.
+                    self.sidebar_merge_recovered(record.as_ref());
+                }
                 self.projects_step(ProjectEvent::LoadProjectPrefs(record));
                 self.session.sync.prefs = Read::Read(());
                 self.release_held();
@@ -1375,6 +1381,9 @@ impl State {
     }
 
     pub fn projects_step(&mut self, event: ProjectEvent) {
+        if self.session.sidebar.prefs_unread && matches!(event, ProjectEvent::ReorderProjects(_) | ProjectEvent::MoveProjectToGroup(..)) {
+            self.session.sidebar.reordered_unread = true;
+        }
         let active = self.session.projects.store.active_project_id.clone();
         let out = projects::step(&mut self.session.projects, event, &mut Uuid);
         self.run(out.effects);

@@ -90,8 +90,8 @@ async function recoverProjectPrefs(isCancelled: () => boolean): Promise<boolean>
  * read again. Groups the store already has keep their state, and a project
  * field the store already set (changed while unreadable) wins over the saved one.
  */
-function mergeRecoveredPrefs(): void {
-  const { groups: saved } = getProjectLayout()
+function mergeRecoveredPrefs(bootOrder: readonly string[] | null): void {
+  const { groups: saved, order: savedOrder } = getProjectLayout()
   const state = useProjectStore.getState()
   const knownGroups = new Set(state.groups.map((group) => group.id))
   // Once the shared sidebar layout owns the groups, saved device groups stay out:
@@ -109,7 +109,22 @@ function mergeRecoveredPrefs(): void {
     )
     return { ...project, ...fill }
   })
-  useProjectStore.setState({ groups: [...state.groups, ...missingGroups], projects })
+  // The first list came in registry order (the saved order was unreadable). Unless the
+  // user reordered since, or the shared layout owns the order, the saved order comes back,
+  // so the first shared import does not publish the registry's (issue #2957).
+  const ids = projects.map((project) => project.id)
+  const untouched =
+    bootOrder !== null &&
+    ids.length === bootOrder.length &&
+    ids.every((id, index) => id === bootOrder[index])
+  const rank = new Map(savedOrder.map((id, index) => [id, index]))
+  const ordered =
+    untouched && !isSharedSidebarLayoutActive() && savedOrder.length > 0
+      ? [...projects].sort(
+          (a, b) => (rank.get(a.id) ?? savedOrder.length) - (rank.get(b.id) ?? savedOrder.length)
+        )
+      : projects
+  useProjectStore.setState({ groups: [...state.groups, ...missingGroups], projects: ordered })
 }
 
 /**
@@ -281,13 +296,20 @@ export function useProjectRegistry(): void {
         )
       }
       const prefsReadable = await loadProjectPrefsWithRetry(() => cancelled)
-      // The saved groups reach the store with the first project list, before the sidebar sync
-      // reads it (it waits for the list): the first import may carry them.
-      if (prefsReadable) markProjectGroupsReady()
       const savedActiveProjectId = await readActiveProject().catch(() => null)
+      // A cancelled run must not mark this device ready: a later run may not read them.
       if (cancelled) return
+      if (prefsReadable) {
+        // The saved groups reach the store with the first project list, before the sidebar sync
+        // reads it (it waits for the list): the first import may carry them. A store an earlier
+        // run already loaded (prefs unreadable then) takes them now, before the import.
+        markProjectGroupsReady()
+        if (useProjectStore.getState().isLoaded) mergeRecoveredPrefs(null)
+      }
 
       const granted = new Set<string>()
+      // The order the first list landed in while the prefs were unreadable (registry order).
+      let bootOrder: string[] | null = null
       let queued: ProjectListPayload | null = null
       let draining = false
 
@@ -296,6 +318,9 @@ export function useProjectRegistry(): void {
         if (cancelled) return
         const firstState = !useProjectStore.getState().isLoaded
         applyRegistryList(list, savedActiveProjectId)
+        if (firstState && !prefsReadable) {
+          bootOrder = useProjectStore.getState().projects.map((project) => project.id)
+        }
         if (firstState) {
           for (const project of useProjectStore.getState().projects) {
             if (project.path) void reconcileProjectWorktrees(project.id)
@@ -355,7 +380,7 @@ export function useProjectRegistry(): void {
           // Ready before the merge: the store change it makes tries the first import again,
           // now with the saved groups.
           markProjectGroupsReady()
-          mergeRecoveredPrefs()
+          mergeRecoveredPrefs(bootOrder)
           installSaves()
           const state = useProjectStore.getState()
           if (state.isLoaded) saver.save(state.projects, state.groups, [])
