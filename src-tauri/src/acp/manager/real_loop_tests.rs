@@ -1863,3 +1863,7 @@ mod sign_in;
 
 #[path = "real_loop_elicitation_tests.rs"]
 mod elicitation;
+
+#[cfg(windows)]
+#[path = "real_loop_windows_tests.rs"]
+mod windows;
