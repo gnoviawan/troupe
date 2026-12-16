@@ -35,6 +35,8 @@ function fakeHost(initial?: unknown) {
     readFailures: 0,
     /** Runs after a write lands, before its reply: an echo, or another device writing. */
     afterWrite: null as ((written: unknown) => void) | null,
+    /** Runs once a read has its snapshot, before the reply: another device writes meanwhile. */
+    duringRead: null as (() => void) | null,
     watcher: null as ((change: PersistenceKeyChange) => void) | null,
     /** Another device writes. */
     remoteWrite(value: unknown) {
@@ -52,8 +54,13 @@ function fakeHost(initial?: unknown) {
         return { success: false, error: 'socket closed', code: 'STORE_UNAVAILABLE' }
       }
       host.seen = host.exists ? structuredClone(host.stored) : null
-      if (!host.exists) return { success: false, error: 'missing', code: 'KEY_NOT_FOUND' }
-      return { success: true, data: structuredClone(host.stored) as T }
+      const exists = host.exists
+      const snapshot = structuredClone(host.stored) as T
+      const during = host.duringRead
+      host.duringRead = null
+      during?.()
+      if (!exists) return { success: false, error: 'missing', code: 'KEY_NOT_FOUND' }
+      return { success: true, data: snapshot }
     },
     write: async <T>(
       key: string,
@@ -487,5 +494,124 @@ describe('createSidebarLayoutSync', () => {
     await sync.idle()
     expect(current).toEqual(theirs)
     expect(sync.current()).toEqual(theirs)
+  })
+})
+
+describe('createSidebarLayoutSync review round 3', () => {
+  const ordered = (ungrouped: string[]): SidebarArrangement => ({ groups: [], ungrouped })
+  const recordOf = (arrangement: SidebarArrangement) =>
+    applySidebarOp(emptySidebarLayout(), { op: 'arrangeProjects', arrangement })
+
+  it('writes an edit back to the confirmed order made while the first write is out', async () => {
+    const abc = ordered(['a', 'b', 'c'])
+    const { host, store, sync } = setup(recordOf(abc), abc, ['a', 'b', 'c'])
+    await sync.start()
+    host.afterWrite = () => {
+      host.afterWrite = null
+      // Back to where it was, while the first write's reply is still on its way.
+      store.set(abc)
+      sync.storeChanged()
+    }
+    store.set(ordered(['b', 'a', 'c']))
+    sync.storeChanged()
+    await sync.idle()
+    expect(projectArrangementOf(host.stored)).toEqual(abc)
+    expect(store.view?.arrangement).toEqual(abc)
+  })
+
+  it('does not write a stale arrangement on a store change that leaves it as it is', async () => {
+    const work = arrangementFromGroups(
+      [{ id: 'g', name: 'Work', projectIds: ['b'] }],
+      ['a', 'b', 'c']
+    )
+    const { host, store, sync } = setup(recordOf(work), work, ['a', 'b', 'c'])
+    await sync.start()
+    const reordered = arrangementFromGroups(
+      [{ id: 'g', name: 'Work', projectIds: ['b'] }],
+      ['c', 'a', 'b']
+    )
+    host.afterWrite = (written) => {
+      host.afterWrite = null
+      // Another device renames the group right after this write lands, and this device then
+      // changes something that is not the arrangement (a selection).
+      host.remoteWrite(
+        applySidebarOp(parseSidebarLayout(written), { op: 'updateGroup', id: 'g', name: 'Home' })
+      )
+      sync.storeChanged()
+    }
+    store.set(reordered)
+    sync.storeChanged()
+    await sync.idle()
+    expect(parseSidebarLayout(host.stored).groups.g?.name).toBe('Home')
+    expect(store.view?.arrangement.groups[0]?.name).toBe('Home')
+  })
+
+  it('leaves a project listed after a queued reorder in the group the record gives it', async () => {
+    const record = recordOf(
+      arrangementFromGroups([{ id: 'g', name: 'Work', projectIds: ['c'] }], ['a', 'b', 'd', 'c'])
+    )
+    const { host, store, sync } = setup(record, ordered(['a', 'b', 'd']), ['a', 'b', 'd'])
+    await sync.start()
+    const shown = store.view!.arrangement
+    host.afterWrite = () => {
+      host.afterWrite = null
+      // The registry lists c meanwhile; the store has not placed it yet.
+      store.view = {
+        projectIds: ['a', 'b', 'd', 'c'],
+        arrangement: { ...shown, ungrouped: ['d', 'b', 'a', 'c'] }
+      }
+    }
+    store.set({ ...shown, ungrouped: ['b', 'a', 'd'] })
+    sync.storeChanged()
+    store.set({ ...shown, ungrouped: ['d', 'b', 'a'] })
+    sync.storeChanged()
+    await sync.idle()
+    const written = parseSidebarLayout(host.stored)
+    expect(written.projects.c?.groupId).toBe('g')
+    expect(projectArrangement(written, ['a', 'b', 'd']).ungrouped).toEqual(['d', 'b', 'a'])
+  })
+
+  it('confirms the deletion of a record it could not read, then imports', async () => {
+    const { host, sync } = setup({ version: 2 }, ordered(['a', 'b', 'c']), ['a', 'b', 'c'])
+    await sync.start()
+    expect(host.writes).toHaveLength(0)
+    host.exists = false
+    host.watcher?.({ exists: false })
+    await sync.idle()
+    expect(host.writes).toHaveLength(1)
+    expect(sync.current()).not.toBeNull()
+  })
+
+  it('keeps reading when the read that confirms a deletion fails', async () => {
+    const { host, sync } = setup(recordOf(ordered(['a', 'b', 'c'])), ordered(['a', 'b', 'c']), [
+      'a',
+      'b',
+      'c'
+    ])
+    await sync.start()
+    host.exists = false
+    host.readFailures = 2
+    host.watcher?.({ exists: false })
+    await sync.idle()
+    expect(host.writes).toHaveLength(1)
+    expect(host.exists).toBe(true)
+  })
+
+  it('keeps a watched value that came while a read was out over the read', async () => {
+    const { host, store, sync } = setup(
+      recordOf(ordered(['a', 'b', 'c'])),
+      ordered(['a', 'b', 'c']),
+      ['a', 'b', 'c']
+    )
+    await sync.start()
+    // Another device writes without this client seeing it, so the next write loses its race.
+    host.stored = recordOf(ordered(['c', 'b', 'a']))
+    const newer = recordOf(ordered(['b', 'c', 'a']))
+    host.duringRead = () => host.remoteWrite(newer)
+    store.set(ordered(['a', 'c', 'b']))
+    sync.storeChanged()
+    await sync.idle()
+    expect(sync.current()).toEqual(newer)
+    expect(store.view?.arrangement).toEqual(ordered(['b', 'c', 'a']))
   })
 })
