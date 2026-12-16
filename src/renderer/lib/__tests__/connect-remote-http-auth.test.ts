@@ -490,6 +490,37 @@ describe('remote HTTP sends a device session first', () => {
     expect(apiAuth).toEqual(['Bearer remote-sess-1'])
   })
 
+  it('re-mints after a 401 when the device enrolled after the request went out unauthenticated', async () => {
+    // No handshake tracked yet: the request starts a tick before the /ws connect registers.
+    enrolled.value = false
+    const api = fetchMock.getMockImplementation()
+    fetchMock.mockImplementation(async (input, init) => {
+      const res = await api?.(input, init)
+      if (res?.status === 401) enrolled.value = true
+      return res as Response
+    })
+
+    expect(await worktreeApi.list('/repo')).toMatchObject({ success: true })
+    expect(apiAuth).toEqual([undefined, 'Bearer remote-sess-1'])
+    expect(challengeCalls()).toBe(1)
+  })
+
+  it('re-mints after a 401 when the pre-send challenge hit a transient relay error', async () => {
+    const api = fetchMock.getMockImplementation()
+    let challengeFailures = 1
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/api/auth/session/challenge') && challengeFailures > 0) {
+        challengeFailures -= 1
+        return new Response('bad gateway', { status: 502 })
+      }
+      return (await api?.(input, init)) as Response
+    })
+
+    expect(await getJson('/server/config')).toMatchObject({ success: true })
+    expect(apiAuth).toEqual([undefined, 'Bearer remote-sess-1'])
+    expect(challengeCalls()).toBe(2)
+  })
+
   it('mints a session before the first request instead of after a credential=none 401', async () => {
     expect(await getJson('/server/config')).toMatchObject({ success: true })
     expect(apiAuth).toEqual(['Bearer remote-sess-1'])
