@@ -314,6 +314,50 @@ export const sidebarLayoutScenarios: Scenario[] = [
           { id: 'a', title: 'Fix the Rail drag', folderName: null },
           { id: 'b', title: 'Release notes', folderName: 'Écrits' },
           { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      // JavaScript's trim strips U+FEFF but not U+0085 (NEL): Rust's trim differs on both.
+      q('filter', '\uFEFFrail', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      q('filter', 'rail', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      q('filter', '\u0085rail', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
         ]
       }),
       q('filter', 'écrits', {
@@ -323,6 +367,24 @@ export const sidebarLayoutScenarios: Scenario[] = [
           { id: 'a', title: 'Fix the Rail drag', folderName: null },
           { id: 'b', title: 'Release notes', folderName: 'Écrits' },
           { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      // An empty folder matches by its own name.
+      q('filter', 'specs', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
         ]
       }),
       q('filter', 'web', {
@@ -332,6 +394,10 @@ export const sidebarLayoutScenarios: Scenario[] = [
           { id: 'a', title: 'Fix the Rail drag', folderName: null },
           { id: 'b', title: 'Release notes', folderName: 'Écrits' },
           { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
         ]
       }),
       q('filter', 'work', {
@@ -341,6 +407,10 @@ export const sidebarLayoutScenarios: Scenario[] = [
           { id: 'a', title: 'Fix the Rail drag', folderName: null },
           { id: 'b', title: 'Release notes', folderName: 'Écrits' },
           { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
         ]
       }),
       q('filter', 'nothing', {
@@ -350,9 +420,13 @@ export const sidebarLayoutScenarios: Scenario[] = [
           { id: 'a', title: 'Fix the Rail drag', folderName: null },
           { id: 'b', title: 'Release notes', folderName: 'Écrits' },
           { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
         ]
       }),
-      q('filter', 'e', { name: 'X', groupName: null, chats: [] })
+      q('filter', 'e', { name: 'X', groupName: null, chats: [], folders: [] })
     ]
   },
   {
@@ -464,6 +538,7 @@ const layout: { current: SidebarLayoutRecord } = { current: emptySidebarLayout()
 export const sidebarLayoutRecorder: StoreRecorder = {
   store: 'sidebar-layout',
   sources: [
+    'src/renderer/lib/sidebar-layout/filter.ts',
     'src/renderer/lib/sidebar-layout/ops.ts',
     'src/renderer/lib/sidebar-layout/order-key.ts',
     'src/renderer/lib/sidebar-layout/parse.ts',

@@ -439,6 +439,7 @@
     },
     "sidebar-layout": {
       "sources": {
+        "src/renderer/lib/sidebar-layout/filter.ts": "91be2bff936d68970661a7ae55e9528b97a9d718",
         "src/renderer/lib/sidebar-layout/ops.ts": "257fdd9c8692ffa076cabdd9b797dc46c72b6dfe",
         "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
         "src/renderer/lib/sidebar-layout/parse.ts": "0f367bbf29febb8b65c73b9470ae40c55644f220",

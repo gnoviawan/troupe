@@ -21,6 +21,7 @@ import { useWorkspaceStore } from '@/stores/workspace-store'
 import type { Project } from '@/types/project'
 import { RAIL_HOVER_OPEN_DELAY } from '../rail-layout'
 import { RailProjectChats } from './RailProjectChats'
+import { createChatFolder, useRailFolderRename } from './rail-chat-folders'
 import { RailDensityProvider } from './rail-density'
 import { RailFilterHitsProvider } from './rail-filter'
 
@@ -405,12 +406,91 @@ describe('RailProjectChats', () => {
       dispatch: () => true
     })
     render(
-      <RailFilterHitsProvider value={new Map([['p1', { all: false, chatIds: ['b'] }]])}>
+      <RailFilterHitsProvider
+        value={new Map([['p1', { all: false, chatIds: ['b'], folderIds: [] }]])}
+      >
         <RailProjectChats project={project} isOpenProject />
       </RailFilterHitsProvider>
     )
     expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual(['Chat b'])
     expect(screen.queryByTestId('rail-archived-shelf')).toBeNull()
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('shows a folder the filter keeps by its name, and the one being named, even empty', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2)] })
+    let layout = emptySidebarLayout()
+    for (const [id, name] of [
+      ['specs', 'Specs'],
+      ['new', 'New folder'],
+      ['other', 'Other']
+    ]) {
+      layout = applySidebarOp(layout, {
+        op: 'addFolder',
+        id,
+        projectId: 'p1',
+        name,
+        before: null,
+        after: null
+      })
+    }
+    useSidebarLayoutStore.setState({ layout, dispatch: () => true })
+    act(() => useRailFolderRename.getState().start('new'))
+    render(
+      <RailFilterHitsProvider
+        value={new Map([['p1', { all: false, chatIds: ['b'], folderIds: ['specs'] }]])}
+      >
+        <RailProjectChats project={project} isOpenProject />
+      </RailFilterHitsProvider>
+    )
+    expect(screen.getByRole('button', { name: 'Specs, folder, 0 chats' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Rename folder New folder' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Other, folder/ })).toBeNull()
+    act(() => useRailFolderRename.getState().stop())
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('expands the collapsed Rail to name a new folder, which it has no row for', () => {
+    resetShellLayoutStoreForTests()
+    useShellLayoutStore.setState({ status: 'ready' })
+    useShellLayoutStore.getState().setRailExpanded(false)
+    useSidebarLayoutStore.setState({ layout: emptySidebarLayout(), dispatch: () => true })
+    const id = createChatFolder(emptySidebarLayout(), 'p1')
+    expect(id).not.toBeNull()
+    expect(useRailFolderRename.getState().editingId).toBe(id)
+    expect(useShellLayoutStore.getState().railExpanded).toBe(true)
+    act(() => useRailFolderRename.getState().stop())
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('saves no fold from a folder the filter holds open', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2)] })
+    const dispatch = vi.fn(() => true)
+    useSidebarLayoutStore.setState({
+      layout: applySidebarOp(
+        applySidebarOp(emptySidebarLayout(), {
+          op: 'addFolder',
+          id: 'f',
+          projectId: 'p1',
+          name: 'Docs',
+          before: null,
+          after: null
+        }),
+        { op: 'fileChat', id: 'b', folderId: 'f' }
+      ),
+      dispatch
+    })
+    render(
+      <RailFilterHitsProvider
+        value={new Map([['p1', { all: false, chatIds: ['b'], folderIds: [] }]])}
+      >
+        <RailProjectChats project={project} isOpenProject />
+      </RailFilterHitsProvider>
+    )
+    const folder = screen.getByRole('button', { name: 'Docs, folder, 1 chat' })
+    expect(folder).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(folder)
+    expect(dispatch).not.toHaveBeenCalled()
     useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   })
 

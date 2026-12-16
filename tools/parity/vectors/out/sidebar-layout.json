@@ -8531,6 +8531,16 @@
          "title": "Settle spec",
          "folderName": null
         }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
        ]
       }
      ]
@@ -8542,8 +8552,177 @@
      "all": false,
      "chatIds": [
       "a"
+     ],
+     "folderIds": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "﻿rail",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
      ]
     },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": false,
+     "chatIds": [
+      "a"
+     ],
+     "folderIds": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "rail",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": false,
+     "chatIds": [
+      "a"
+     ],
+     "folderIds": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "rail",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
     "state": {
      "version": 1,
      "groups": {},
@@ -8578,6 +8757,16 @@
          "title": "Settle spec",
          "folderName": null
         }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
        ]
       }
      ]
@@ -8589,6 +8778,67 @@
      "all": false,
      "chatIds": [
       "b"
+     ],
+     "folderIds": [
+      "f1"
+     ]
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "specs",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": false,
+     "chatIds": [],
+     "folderIds": [
+      "f2"
      ]
     },
     "state": {
@@ -8625,6 +8875,16 @@
          "title": "Settle spec",
          "folderName": null
         }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
        ]
       }
      ]
@@ -8634,7 +8894,8 @@
     "effects": [],
     "result": {
      "all": true,
-     "chatIds": []
+     "chatIds": [],
+     "folderIds": []
     },
     "state": {
      "version": 1,
@@ -8670,6 +8931,16 @@
          "title": "Settle spec",
          "folderName": null
         }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
        ]
       }
      ]
@@ -8679,7 +8950,8 @@
     "effects": [],
     "result": {
      "all": true,
-     "chatIds": []
+     "chatIds": [],
+     "folderIds": []
     },
     "state": {
      "version": 1,
@@ -8715,6 +8987,16 @@
          "title": "Settle spec",
          "folderName": null
         }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
        ]
       }
      ]
@@ -8741,7 +9023,8 @@
       {
        "name": "X",
        "groupName": null,
-       "chats": []
+       "chats": [],
+       "folders": []
       }
      ]
     },

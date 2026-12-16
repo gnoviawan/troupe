@@ -330,7 +330,11 @@ export function ProjectList({
                             setEditingGroupId(null)
                           }}
                           onCancelRename={() => setEditingGroupId(null)}
-                          onToggle={() => toggleGroupCollapse(group.id)}
+                          // Held open by the filter: a press would save a fold
+                          // that shows only once the filter clears.
+                          onToggle={() => {
+                            if (!filtering) toggleGroupCollapse(group.id)
+                          }}
                           onContextMenu={onRowContextMenu}
                           menu={renderGroupContextMenu(group)}
                         />

@@ -11,6 +11,7 @@ import {
   useRailChatListExpanded
 } from '../shell/rail/rail-chats'
 import { useRailCollapsed } from '../shell/rail/rail-density'
+import { useRailFilterHit } from '../shell/rail/rail-filter'
 import { setProjectChatsExpanded, useProjectChatsExpanded } from '../shell/rail/rail-folds'
 import {
   RailWorktreeBranch,
@@ -133,12 +134,19 @@ function openOutsideNeedsYou(
 function ChatsToggleRailProjectItem(props: ProjectItemProps): React.JSX.Element {
   const { project, onClick, isActive, status, onOpenNeedsYou } = props
   const hasChats = useProjectHasChats(project)
-  const hidden = !useProjectChatsExpanded(project.id)
+  // The filter holds a project kept for some of its chats open: the chevron
+  // shows it open and folds nothing (a saved fold would show only once the
+  // filter clears).
+  const filterHit = useRailFilterHit(project.id)
+  const forcedOpen = filterHit !== undefined && !filterHit.all
+  const hidden = !useProjectChatsExpanded(project.id) && !forcedOpen
   const { cards, openChatId } = useProjectChats(project)
   const listExpanded = useRailChatListExpanded(project.id)
   const needsYouChats = useAgentChatProjectSignals().needsYouChats
   if (!hasChats) return <ProjectItem {...props} />
-  const toggle = (): void => setProjectChatsExpanded(project.id, hidden)
+  const toggle = (): void => {
+    if (!forcedOpen) setProjectChatsExpanded(project.id, hidden)
+  }
   const outside = hidden
     ? null
     : attentionOutsideRows(project.id, needsYouChats, cards, openChatId, listExpanded)
@@ -151,6 +159,7 @@ function ChatsToggleRailProjectItem(props: ProjectItemProps): React.JSX.Element 
       chatCount={cards.length}
       chatsListId={railChatsListId(project.id)}
       onToggleChats={toggle}
+      chatsToggleDisabled={forcedOpen}
       onOpenNeedsYou={
         outsideSessionId
           ? () => openOutsideNeedsYou(project.id, outsideSessionId, isActive, onClick)

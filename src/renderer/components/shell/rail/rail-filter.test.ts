@@ -34,17 +34,18 @@ describe('rail filter', () => {
   it('keeps a project by its name or group, and the others for their matching chats', () => {
     const hits = railFilterHits('rail', projects, groups, index, {}, null)
     expect(Object.fromEntries(hits ?? [])).toEqual({
-      a: { all: false, chatIds: ['a1'] },
-      b: { all: false, chatIds: ['b1'] }
+      a: { all: false, chatIds: ['a1'], folderIds: [] },
+      b: { all: false, chatIds: ['b1'], folderIds: [] }
     })
     expect(
       Object.fromEntries(railFilterHits('WORK', projects, groups, index, {}, null) ?? [])
     ).toEqual({
-      c: { all: true, chatIds: [] }
+      c: { all: true, chatIds: [], folderIds: [] }
     })
     expect(railFilterHits('alp', projects, groups, index, {}, null)?.get('a')).toEqual({
       all: true,
-      chatIds: []
+      chatIds: [],
+      folderIds: []
     })
   })
 
@@ -61,10 +62,33 @@ describe('rail filter', () => {
     layout = applySidebarOp(layout, { op: 'fileChat', id: 'a2', folderId: 'f' })
     expect(railFilterHits('docs', projects, groups, index, {}, layout)?.get('a')).toEqual({
       all: false,
-      chatIds: ['a2']
+      chatIds: ['a2'],
+      folderIds: ['f']
     })
     layout = applySidebarOp(layout, { op: 'setArchived', id: 'a2', archived: true, at: 5 })
-    expect(railFilterHits('docs', projects, groups, index, {}, layout)?.size).toBe(0)
+    // The archived chat leaves; the folder still matches by its own name.
+    expect(railFilterHits('docs', projects, groups, index, {}, layout)?.get('a')).toEqual({
+      all: false,
+      chatIds: [],
+      folderIds: ['f']
+    })
+    expect(railFilterHits('release', projects, groups, index, {}, layout)?.size).toBe(0)
+  })
+
+  it('keeps a project for an empty folder whose name matches', () => {
+    const layout = applySidebarOp(emptySidebarLayout(), {
+      op: 'addFolder',
+      id: 'specs',
+      projectId: 'a',
+      name: 'Specs',
+      before: null,
+      after: null
+    })
+    expect(
+      Object.fromEntries(railFilterHits('specs', projects, groups, index, {}, layout) ?? [])
+    ).toEqual({
+      a: { all: false, chatIds: [], folderIds: ['specs'] }
+    })
   })
 
   it('toggles open with an empty query and closes clearing it', () => {

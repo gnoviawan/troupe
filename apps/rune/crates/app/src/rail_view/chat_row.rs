@@ -66,7 +66,7 @@ pub(crate) fn chat_list(
         })
         .map(|(i, row)| match *row {
             ListRow::Chat(chat) => chat_row(ix, t, chat, Some(i) == pinned, peek),
-            ListRow::Folder { id, name, count, collapsed } => folder_row(s, t, key, id, name, count, collapsed, peek),
+            ListRow::Folder { id, name, count, collapsed } => folder_row(s, t, key, id, name, count, collapsed, peek, show_all),
         })
         .collect();
     if (hidden > 0 || all) && !show_all {
@@ -303,6 +303,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
                 None => e,
             };
             let row_id = chat.session_id.clone();
+            s.rail.drag.chat_drawn(&row_id);
             e.on_layout_tx(move |s: &mut State, rect, tx| crate::rail_drag::watch_chat_row(s, &row_id, &project, rect, tx))
         }
         None => e,
@@ -314,7 +315,8 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
 /// `RailChatFolderRow`: a folder in a project's chat list, under the Pinned block. Chevron,
 /// folder glyph, name and how many chats it holds; a press folds or unfolds its chats. The
 /// rail's row (not the peek's) opens Rename and Delete folder from "More actions" or a
-/// secondary press, renames on F2, and files a chat of the project dropped on it.
+/// secondary press, renames on F2, and files a chat of the project dropped on it. `forced`:
+/// the filter holds it open, so a press folds nothing (and saves no fold to find later).
 #[allow(clippy::too_many_arguments)]
 fn folder_row(
     s: &State,
@@ -325,6 +327,7 @@ fn folder_row(
     count: usize,
     collapsed: bool,
     peek: bool,
+    forced: bool,
 ) -> El {
     let c = &t.colors;
     if !peek && let Some(r) = renaming(s, &Paint::Folder(id.to_owned())) {
@@ -383,7 +386,11 @@ fn folder_row(
                 .min_w(0.0)
                 .grow(1.0),
         )
-        .on_press(move |s: &mut State| s.set_chat_folder_collapsed(&toggle, !collapsed));
+        .on_press(move |s: &mut State| {
+            if !forced {
+                s.set_chat_folder_collapsed(&toggle, !collapsed);
+            }
+        });
     if drop_into {
         e = e.border(2.0, c.primary);
     }
@@ -396,6 +403,7 @@ fn folder_row(
     if peek {
         return e.child(count);
     }
+    s.rail.drag.folder_drawn(id);
     // The open dropdown anchors to this button (`{menu}-trigger`), as a chat row's does.
     let menu_open =
         s.overlays.is_open(crate::rail::CHAT_FOLDER_MENU) && s.rail.folder.as_deref() == Some(id);

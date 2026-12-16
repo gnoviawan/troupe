@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use model::sidebar_layout::filter::{self, FilterChat, FilterHit, FilterProject};
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text, text_input};
+use model::sidebar_layout::filter::{self, FilterChat, FilterFolder, FilterHit, FilterProject};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, text, text_input};
 use theme::Tokens;
 use ui::overlay::FieldMenu as _;
 use ui::type_::sans;
@@ -16,6 +16,9 @@ use crate::rail_live::RailIndex;
 
 /// The key of the filter field.
 pub const FILTER_FIELD: &str = "rail-filter-field";
+
+/// The key of the Projects header's filter toggle.
+pub const FILTER_TOGGLE: &str = "rail-filter-toggle";
 
 /// `railFilterHits`: what the open filter keeps, by project id; `None` while it is off (closed,
 /// or a blank query). Each project is read as the rail lists it.
@@ -44,7 +47,16 @@ pub(crate) fn hits(ix: &RailIndex) -> Option<BTreeMap<String, FilterHit>> {
             })
             .collect();
         let group_name = store.groups.iter().find(|g| g.project_ids.contains(&project.id)).map(|g| g.name.clone());
-        let read = FilterProject { name: project.name.clone(), group_name, chats };
+        let folders = layout
+            .map(|l| {
+                model::sidebar_layout::layout_chats(l, &project.id, &[])
+                    .folders
+                    .into_iter()
+                    .filter_map(|f| l.folders.get(&f.id).map(|entry| FilterFolder { id: f.id, name: entry.name.clone() }))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let read = FilterProject { name: project.name.clone(), group_name, chats, folders };
         if let Some(hit) = filter::matches(&query, &read) {
             hits.insert(project.id.clone(), hit);
         }
@@ -70,14 +82,19 @@ pub(crate) fn field(t: &Tokens, edit: &TextEdit, matches: Option<usize>) -> El {
         .border(1.0, c.border)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
         .on_edit_menu(|s: &mut State| s.rail.filter.get_or_insert_with(TextEdit::default))
-        .on_input_key(|s: &mut State, key: &KeyEvent, _tx: &mut Tx| {
+        .pr(28.0)
+        .on_input_key(|s: &mut State, key: &KeyEvent, tx: &mut Tx| {
             if matches!(key.key, Key::Escape) {
-                s.close_rail_filter();
+                s.close_rail_filter_to_toggle(tx);
                 return true;
             }
             false
         });
-    let mut out = col().key("rail-filter").w_full().px(12.0).pb(6.0).gap(4.0).child(row().w_full().child(input));
+    let close = ui::quiet_icon_button(t, &theme::icons::X, "Close the filter", 20.0, 12.0)
+        .key("rail-filter-close")
+        .pin(None, Some(5.0), Some(6.0), None)
+        .on_press(|s: &mut State, tx: &mut Tx| s.close_rail_filter_to_toggle(tx));
+    let mut out = col().key("rail-filter").w_full().px(12.0).pb(6.0).gap(4.0).child(col().w_full().child(input).child(close));
     if matches == Some(0) {
         out = out.child(
             text("No matches")
@@ -111,9 +128,22 @@ impl State {
         }
     }
 
+    /// Close the filter from its field (Escape, or its close button) and put focus back on the
+    /// toggle: the field goes, and focus would go with it.
+    pub(crate) fn close_rail_filter_to_toggle(&mut self, tx: &mut Tx) {
+        self.close_rail_filter();
+        tx.focus_when_shown(FILTER_TOGGLE, false);
+    }
+
     /// Whether the filter narrows the rail now (open with a query).
     pub(crate) fn rail_filtering(&self) -> bool {
         self.rail.filter.as_ref().is_some_and(|f| !filter::normalize(&f.text).is_empty())
+    }
+
+    /// Whether the drawn rail lists what the filter keeps: the collapsed rail ignores it (and
+    /// keeps the query for when the rail expands again).
+    pub(crate) fn rail_filter_applied(&self) -> bool {
+        self.rail_filtering() && !self.rail.collapsed_drawn.get()
     }
 }
 

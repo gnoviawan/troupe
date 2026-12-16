@@ -14,7 +14,9 @@ import { isContextMenuKey, openContextMenuFrom } from '@/lib/context-menu-key'
 import { sortByKey } from '@/lib/sidebar-layout'
 import { cn } from '@/lib/utils'
 import { randomUUID } from '@/lib/uuid'
+import { useShellLayoutStore } from '@/stores/shell-layout-store'
 import { dispatchSidebarOp } from '@/stores/sidebar-layout-store'
+import { setSidebarVisible } from '@/stores/sidebar-store'
 import { logRailEvent } from '../shell-log'
 import { isRenameKey } from './rail-chat-rename'
 import { RailChatRowFrame, RailChatRowMore } from './rail-chats'
@@ -66,6 +68,12 @@ export function createChatFolder(
   logRailEvent('add chat folder')
   if (chatId !== undefined) dispatchSidebarOp({ op: 'fileChat', id: chatId, folderId: id })
   useRailFolderRename.getState().start(id)
+  // The collapsed Rail draws no folder rows, so its name field could not show:
+  // expand the Rail to name the folder there.
+  if (!useShellLayoutStore.getState().railExpanded) {
+    logRailEvent('expand the rail to name the new chat folder')
+    setSidebarVisible(true)
+  }
   return id
 }
 
@@ -159,6 +167,11 @@ interface RailChatFolderRowProps {
   onFileChat?: (chatId: string) => void
   /** Peek: the row folds, but has no menu, rename or drop. */
   readOnly?: boolean
+  /**
+   * The Rail filter holds the folder open: a click folds nothing, as the
+   * saved fold would show only once the filter clears.
+   */
+  forcedOpen?: boolean
 }
 
 /**
@@ -174,7 +187,8 @@ export function RailChatFolderRow({
   collapsed,
   draggedChatId = null,
   onFileChat,
-  readOnly = false
+  readOnly = false,
+  forcedOpen = false
 }: RailChatFolderRowProps): React.JSX.Element {
   const editing = useRailFolderRename((state) => state.editingId === id)
   const [dropOver, setDropOver] = useState(false)
@@ -212,7 +226,9 @@ export function RailChatFolderRow({
         aria-label={`${name}, folder, ${count} ${count === 1 ? 'chat' : 'chats'}`}
         data-testid="rail-chat-folder"
         {...{ [FOLDER_ROW_ATTR]: id }}
-        onClick={() => setChatFolderCollapsed(id, !collapsed)}
+        onClick={() => {
+          if (!forcedOpen) setChatFolderCollapsed(id, !collapsed)
+        }}
         onKeyDown={(event) => {
           if (readOnly) return
           if (isRenameKey(event)) {

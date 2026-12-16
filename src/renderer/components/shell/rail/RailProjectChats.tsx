@@ -405,17 +405,30 @@ export function RailProjectChats({
   const arrangeCards = useMemo(() => [...allCards, ...allArchived], [allCards, allArchived])
   const layout = useSidebarLayout()
   // A folder of this project being named keeps the list open, so its field shows.
-  const namingFolder = useRailFolderRename(
-    (state) =>
-      state.editingId !== null &&
-      ownEntry(layout?.folders ?? {}, state.editingId)?.projectId === project.id
+  const namingFolderId = useRailFolderRename((state) =>
+    state.editingId !== null &&
+    ownEntry(layout?.folders ?? {}, state.editingId)?.projectId === project.id
+      ? state.editingId
+      : null
   )
+  const namingFolder = namingFolderId !== null
   // The peek always lists the chats: it is how the collapsed Rail shows them.
   const hidden = !useProjectChatsExpanded(project.id) && !peek && !namingFolder && !narrowed
+  // While the filter narrows the list, a folder shows when it holds a match, its
+  // own name matched (empty or not), or it is being named (a new folder is empty).
+  const keptFolders = useMemo(
+    () =>
+      narrowed
+        ? namingFolderId === null
+          ? filterHit.folderIds
+          : [...filterHit.folderIds, namingFolderId]
+        : null,
+    [narrowed, filterHit, namingFolderId]
+  )
   // The collapsed Rail draws no folder rows: its chats stand in a flat column.
   const rows = useMemo(
-    () => railChatListRows(cards, layout, project.id, collapsed && !peek, narrowed),
-    [cards, layout, project.id, collapsed, peek, narrowed]
+    () => railChatListRows(cards, layout, project.id, collapsed && !peek, keptFolders),
+    [cards, layout, project.id, collapsed, peek, keptFolders]
   )
   const { onOpen } = useChatCardActions()
   const { onDelete, ...menuActions } = useChatRowMenuActions(project.id)
@@ -534,6 +547,7 @@ export function RailProjectChats({
                   name={row.name}
                   count={row.count}
                   collapsed={row.collapsed}
+                  forcedOpen={narrowed}
                   readOnly={peek}
                   draggedChatId={reorderDraggedId}
                   onFileChat={(chatId) => arrangeFor(chatId)?.file(row.id)}

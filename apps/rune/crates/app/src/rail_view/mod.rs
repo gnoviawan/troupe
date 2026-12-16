@@ -111,7 +111,8 @@ pub fn body(
             s.overlays.is_open(crate::rail::FOLD_MENU),
         )
         .key("rail-fold-menu");
-        let filter = shell::rail_button(
+        // With no project there is no list to filter, and no field (React draws it in the list).
+        let filter = (!s.session.projects.store.projects.is_empty()).then(|| shell::rail_button(
             t,
             glyph("Search"),
             "Filter projects and chats",
@@ -119,11 +120,11 @@ pub fn body(
             12.0,
             s.rail.filter.is_some(),
         )
-        .key("rail-filter-toggle")
-        .on_press(|s: &mut State, tx: &mut rune::Tx| s.toggle_rail_filter(tx));
+        .key(crate::rail_filter::FILTER_TOGGLE)
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.toggle_rail_filter(tx)));
         match rail_menus::fold_menu(s, t, layer, fold) {
-            Some(fold) => row().gap(2.0).items_center().child(filter).child(fold).child(add),
-            None => row().gap(2.0).items_center().child(filter).child(add),
+            Some(fold) => row().gap(2.0).items_center().children(filter).child(fold).child(add),
+            None => row().gap(2.0).items_center().children(filter).child(add),
         }
     });
     // A commit that changes nothing the lists read (typing, a streamed reply, a toast) reuses
@@ -218,6 +219,7 @@ thread_local! {
 fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Option<El>) -> El {
     #[cfg(test)]
     LIST_BUILDS.with(|n| n.set(n.get() + 1));
+    s.rail.drag.clear_drawn();
     let ix = &RailIndex::new(s);
     let mut projects = col()
         .w_full()
@@ -263,7 +265,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             .px(4.0)
             .gap(1.0)
             .radius(10.0)
-            .child(group_row(s, t, group, folded));
+            .child(group_row(s, t, group, folded, hits.is_some()));
         if !folded {
             block = block.pb(4.0).fill(t.colors.row_hover);
             for project in members {
@@ -302,7 +304,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             .child(crate::rail_hosts_view::sections(s, t, projects, true));
     } else {
         body = body.child(el().h(22.0));
-        if let Some(edit) = &s.rail.filter {
+        if let Some(edit) = s.rail.filter.as_ref().filter(|_| !s.session.projects.store.projects.is_empty()) {
             body = body.child(crate::rail_filter::field(t, edit, hits.as_ref().map(std::collections::BTreeMap::len)));
         }
         let quick = col()

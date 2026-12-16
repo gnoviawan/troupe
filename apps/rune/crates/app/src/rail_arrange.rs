@@ -44,15 +44,17 @@ pub(crate) const NEW_FOLDER_NAME: &str = "New folder";
 
 /// `railChatListRows`: the Pinned block, each folder's row with its chats under it (none while
 /// folded), then the rest. With no layout, or `flat` (the collapsed rail), `chats` in order.
-/// `filtered` (the rail filter keeps only some chats): a folder shows only when it holds one of
-/// them, and unfolded.
+/// `kept_folders` (the rail filter keeps only some chats; `None` while it is off): a folder shows
+/// only when it holds one of them or is listed there (its own name matched, or it is being
+/// named), and unfolded.
 pub(crate) fn list_rows<'a>(
     chats: &[&'a Chat],
     layout: Option<&'a Layout>,
     project_id: &str,
     flat: bool,
-    filtered: bool,
+    kept_folders: Option<&[String]>,
 ) -> Vec<ListRow<'a>> {
+    let filtered = kept_folders.is_some();
     let Some(layout) = layout.filter(|_| !flat) else {
         return chats.iter().map(|c| ListRow::Chat(c)).collect();
     };
@@ -81,7 +83,7 @@ pub(crate) fn list_rows<'a>(
         let Some((id, entry)) = layout.folders.get_key_value(&folder.id) else {
             continue;
         };
-        if filtered && folder.chat_ids.is_empty() {
+        if filtered && folder.chat_ids.is_empty() && !kept_folders.is_some_and(|kept| kept.contains(&folder.id)) {
             continue;
         }
         let collapsed = !filtered && entry.collapsed == Some(true);
@@ -319,6 +321,12 @@ impl State {
             });
         }
         self.start_rename(crate::rail::Paint::Folder(id.clone()), tx);
+        // The collapsed rail draws no folder rows, so its name field could not show: expand the
+        // rail to name the folder there.
+        if self.rail.collapsed_drawn.get() {
+            log::info!("[rail] expand the rail to name the new chat folder");
+            self.layout_step(model::shell_layout::Event::SetRailExpanded(serde_json::Value::Bool(true)));
+        }
         Some(id)
     }
 

@@ -8,6 +8,7 @@ import { useAgentChatLifetimeStore } from '@/stores/agent-chat-lifetime-store'
 import { resetShellLayoutStoreForTests, useShellLayoutStore } from '@/stores/shell-layout-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import type { Project } from '@/types/project'
+import { RailFilterHitsProvider } from '../shell/rail/rail-filter'
 import type { ProjectItemProps } from './project-item'
 import { attentionOutsideRows, RailProjectItem } from './rail-project-item'
 
@@ -169,5 +170,39 @@ describe('RailProjectItem needs-you outside the picked worktree', () => {
     useShellLayoutStore.getState().setProjectChatsHidden('p1', true)
     renderRow({ status: { live: null, attentionCount: 2, crashed: false } })
     expect(screen.getByRole('button', { name: '2 need you' })).toBeInTheDocument()
+  })
+})
+
+describe('RailProjectItem while the Rail filter holds its chats open', () => {
+  it('shows the chevron open and saves no fold from it or from the row', () => {
+    useShellLayoutStore.getState().setProjectChatsHidden('p1', true)
+    const onClick = vi.fn()
+    render(
+      <RailFilterHitsProvider
+        value={new Map([['p1', { all: false, chatIds: ['here'], folderIds: [] }]])}
+      >
+        <RailProjectItem
+          project={project}
+          isActive
+          isEditing={false}
+          editName=""
+          status={{ live: null, attentionCount: 0, crashed: false }}
+          onClick={onClick}
+          onNewChat={vi.fn()}
+          onContextMenu={vi.fn()}
+          onEditNameChange={vi.fn()}
+          onSaveRename={vi.fn()}
+          onCancelRename={vi.fn()}
+          onSettingsClick={vi.fn()}
+        />
+      </RailFilterHitsProvider>
+    )
+    const chevron = screen.getByTestId('project-chats-toggle')
+    expect(chevron).toHaveAttribute('aria-expanded', 'true')
+    expect(chevron).toBeDisabled()
+    fireEvent.click(chevron)
+    fireEvent.click(screen.getByRole('button', { name: /^Project: Alpha/ }))
+    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(useShellLayoutStore.getState().chatsHiddenByProject.p1).toBe(true)
   })
 })
