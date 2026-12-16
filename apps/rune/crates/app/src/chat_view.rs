@@ -305,18 +305,6 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         Some(rail) => col().key(format!("chat-notes-rail-{session_id}")).w_full().grow(1.0).min_h(0.0).child(body).child(rail),
         None => body,
     };
-    // The status rail at the chat's top right: the commands its agent left running and the
-    // files it changed.
-    let body = match crate::chat_status_rail::status_rail(s, t, session_id, phone) {
-        Some(rail) => col()
-            .key(format!("chat-status-{session_id}"))
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(body)
-            .child(rail.pin(None, Some(12.0), Some(12.0), None)),
-        None => body,
-    };
     let body = match s.transport_pill_shown() {
         Some(host_offline) => col()
             .key(format!("chat-body-{session_id}"))

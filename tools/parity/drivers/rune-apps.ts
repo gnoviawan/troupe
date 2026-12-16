@@ -256,7 +256,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'chat.ask-user',
   'chat.elicitation',
   'chat.subagent-sheet',
-  'chat.status-chip',
+  'chat.agents-tray',
   'chat.image-lightbox',
   'chat.attachment-hover',
   'chat.context-usage',

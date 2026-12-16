@@ -64,7 +64,6 @@ mod canvas_web;
 #[cfg(test)]
 mod cards_tests;
 mod chat;
-mod chat_changes;
 mod chat_chips;
 mod chat_diagrams;
 mod chat_clips;
@@ -73,9 +72,8 @@ mod pending_prompts;
 mod pending_prompts_tests;
 #[cfg(test)]
 mod chat_effects_tests;
-mod chat_changes_seen;
-#[cfg(test)]
-mod chat_changes_seen_tests;
+mod chat_selection;
+mod chat_agents_tray;
 mod chat_images;
 mod chat_lifecycle;
 #[cfg(test)]
@@ -98,7 +96,6 @@ mod chat_start_pick_tests;
 #[cfg(test)]
 mod chat_start_tests;
 mod shell_frame;
-mod chat_status_rail;
 mod chat_strips;
 #[cfg(test)]
 mod chat_strips_tests;
@@ -1179,7 +1176,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();
-    let (tables_changed, next_changes) = state.chat_changes_tick();
+    let (tables_changed, _) = state.selection_tick();
     changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
@@ -1257,7 +1254,6 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         state.next_draft_sync(),
         state.next_auto_save(),
         next_git,
-        next_changes,
         next_explorer,
         next_fs,
         next_github,

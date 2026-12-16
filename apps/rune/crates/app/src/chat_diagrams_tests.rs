@@ -92,7 +92,7 @@ fn switching_to_another_chat_closes_the_diagram() {
         true
     });
     settle(&mut rt);
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     settle(&mut rt);
     let_go(&rt);
 }
@@ -166,7 +166,7 @@ fn a_download_menu_opened_in_a_pane_that_is_not_the_active_one_stays_open() {
         true
     });
     settle(&mut rt);
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     settle(&mut rt);
     assert!(rt.state.session.chat.mermaid_download.is_some(), "the menu outlives the next tick");
     assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its chat's pane is the active one, as a press inside it makes it");
@@ -192,7 +192,7 @@ fn a_diagram_opened_full_window_from_a_pane_that_is_not_the_active_one_stays_ope
     assert_eq!(rt.state.session.workspace.tree().active_pane_id, chat_pane, "View fullscreen focuses the pane it was drawn in");
     settle(&mut rt);
     settle(&mut rt);
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(rt.state.overlays.is_open(DIAGRAM_ZOOM), "the full-window diagram outlives the next tick");
     assert_eq!(rt.state.session.chat.diagram_session.as_deref(), Some(CHAT));
 }
@@ -214,7 +214,7 @@ fn a_thread_window_keeps_its_own_chats_diagram() {
     let mut rt = zoomed();
     rt.state.route = crate::Route::ThreadWindow(CHAT.into());
     rt.state.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(rt.state.overlays.is_open(DIAGRAM_ZOOM), "the thread window still shows its chat");
     assert_eq!(rt.state.session.chat.diagram_session.as_deref(), Some(CHAT));
 }
@@ -223,7 +223,7 @@ fn a_thread_window_keeps_its_own_chats_diagram() {
 fn the_snapshots_page_closes_the_diagram() {
     let mut rt = zoomed();
     rt.state.route = crate::Route::Snapshots;
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(!rt.state.overlays.is_open(DIAGRAM_ZOOM), "no chat is shown under Snapshots");
     assert!(rt.state.session.chat.diagram_session.is_none());
 }

@@ -150,9 +150,12 @@ fn the_desktop_context_card_compacts_once() {
 }
 
 #[test]
-fn the_background_rail_lists_the_commands_the_agent_left_running() {
+fn the_agents_tray_lists_the_commands_the_agent_left_running() {
     let mut rt = claude_chat();
     rt.update_if(|s, _| {
+        // A chat with a turn behind it, not the start screen (which has no tray).
+        let wrote = json!({ "id": "u-1", "role": "user", "blocks": [{ "type": "text", "text": "hi" }], "streaming": false, "timestamp": 0 });
+        s.session.chat.acp.messages.entry(CHAT.into()).or_default().push(serde_json::from_value(wrote).expect("message"));
         let session = s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat");
         session.background_commands = Some(json!({ "agentId": "agent-1", "revision": 1, "commands": [
             { "toolCallId": "tc-1", "title": "Dev server", "command": "bun dev", "startedAtMs": 0, "state": "running" },
@@ -160,16 +163,19 @@ fn the_background_rail_lists_the_commands_the_agent_left_running() {
         ] }));
         true
     });
+    for _ in 0..3 {
+        settle(&mut rt);
+    }
+    let key = "agents-tray-chat-1";
+    let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("{key}-toggle"))).and_then(|e| e.label);
+    assert_eq!(label.as_deref(), Some("1 command running"));
+    tap(&mut rt, &format!("{key}-toggle"));
     settle(&mut rt);
-    let key = "chat-background-chat-1";
-    let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("{key}-segment"))).and_then(|e| e.label);
-    assert_eq!(label.as_deref(), Some("Background commands: 1 running, 1 ended"));
-    tap(&mut rt, &format!("{key}-segment"));
-    assert!(present(&rt, &format!("{key}-row-tc-1")));
+    assert!(present(&rt, "agents-tray-command-tc-1"));
     assert!(shows(&rt, "The agent gets each result when the command ends."));
     assert!(shows(&rt, "1m 05s"), "an ended command shows how long it ran");
-    tap(&mut rt, &format!("{key}-row-tc-2"));
-    assert_eq!(rt.state.session.chat.background_open, None, "a row closes the panel");
+    tap(&mut rt, "agents-tray-command-tc-2");
+    assert!(!rt.state.session.chat.reader.is_tray_open(CHAT), "a row collapses the tray");
 }
 
 /// The host's switch reaches this chat and its new agent connects, before the list read

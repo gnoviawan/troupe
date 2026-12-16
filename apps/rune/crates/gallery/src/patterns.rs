@@ -10,14 +10,6 @@ fn name(c: &Ctx) -> &'static str {
     registry::find(c.s.scene).map_or("", |s| s.name)
 }
 
-pub fn status_rail(c: &Ctx) -> El {
-    pending(c.t, name(c), "R6", "The status rail is part of the chat surface.")
-}
-
-pub fn status_rail_states(c: &Ctx) -> El {
-    pending(c.t, name(c), "R6", "Status rail segments are part of the chat surface.")
-}
-
 pub fn model_selector(c: &Ctx) -> El {
     pending(c.t, name(c), "R6", "The model selector is a chat popover (R4c layer, R6 content).")
 }

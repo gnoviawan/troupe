@@ -68,8 +68,6 @@ scenes! {
     "bubble", "Bubble variants", 520.0 x 384.0 => c::bubbles;
     "marker", "Marker variants", 480.0 x 132.0 => c::markers;
     "message", "Message scroller", 560.0 x 432.0 => c::messages;
-    "chat.status-rail", "Status rail in a chat", 760.0 x 420.0 => p::status_rail;
-    "chat.status-rail.states", "Status rail segment states", 320.0 x 200.0 => p::status_rail_states;
     "chat.model-selector.v1", "Model selector v1 (current)", 720.0 x 520.0 => p::model_selector;
     "chat.model-selector.v2", "Model selector v2 (flag)", 1120.0 x 680.0 => p::model_selector;
     "chat.model-selector.v2-rail", "Model selector v2 rail (flag)", 1200.0 x 680.0 => p::model_selector;
