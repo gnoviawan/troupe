@@ -5,21 +5,24 @@
 //! expanding the profile prepares the agent silently, as the launcher does, so its live models
 //! and modes load.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use model::acp::{Event, PrepareOptions, PrepareRequest};
-use model::selector::{self as sel, ChoiceSection, PrepareError};
+use model::selector::{self as sel, EscapeOutcome, ModelStatus, PrepareError};
 use model::settings::subagents::{self as rules, Object};
-use rune::{El, col, row, text};
+use rune::{El, TextEdit, Tx, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::composer::controls::{ControlAct, ModeRow, ModeView, OnControl, mode_chip};
-use ui::overlay::{Menu, MenuItem};
+use ui::composer::selector::{NavKey, SelectorAct, SelectorHooks, SelectorSpec, selector_chip};
 use ui::type_::sans;
 use ui::Button;
 
 use crate::State;
-use crate::composer_selector_view::{SelectorCtx, model_config_id, option_sections};
+use crate::composer::edit_access;
+use crate::composer_selector::{SearchRow, fresh_search, search_rows};
+use crate::composer_selector_view::{SelectorCtx, model_config_id, option_of, tab_in};
 
 /// `NO_PROJECT`.
 const NO_PROJECT: &str = "Open a project to load models";
@@ -60,12 +63,6 @@ impl State {
             .collect()
     }
 
-    /// An agent's known model list.
-    pub(crate) fn subagent_catalog(&self, agent: &str) -> Option<sel::ModelCatalog> {
-        let (cwd, _) = self.subagents_place();
-        sel::known_catalog(&self.session.chat.acp, &self.session.composer.selector.catalogs, &cwd, agent)
-    }
-
     /// An agent's known modes: its warm session's, else the options cache's, else its saved list's.
     fn subagent_modes(&self, agent: &str) -> Option<Value> {
         let (cwd, _) = self.subagents_place();
@@ -80,23 +77,6 @@ impl State {
         let cached = || acp.agent_options_cache.get(agent).and_then(|c| c.get("modes")).filter(usable);
         let saved = || self.session.composer.selector.catalogs.by_config.get(agent).and_then(Option::as_ref).and_then(|c| c.get("modes")).filter(usable);
         prepared.or_else(cached).or_else(saved).cloned()
-    }
-
-    /// An agent's known config options (Thinking, Fast mode, …): its warm session's, else the
-    /// options cache's, as `composerOptionControls` reads them (`useProfilePicker`'s `effective`).
-    fn subagent_options(&self, agent: &str) -> Vec<Value> {
-        let (cwd, _) = self.subagents_place();
-        let acp = &self.session.chat.acp;
-        let prepared = (!cwd.is_empty())
-            .then(|| acp.prepared_sessions.get(&model::acp::State::prepare_key(agent, &cwd)))
-            .flatten()
-            .and_then(|sid| acp.sessions.get(sid))
-            .and_then(|s| s.rest.get("configOptions"))
-            .and_then(Value::as_array);
-        prepared
-            .or_else(|| acp.agent_options_cache.get(agent).and_then(|c| c.get("configOptions")).and_then(Value::as_array))
-            .cloned()
-            .unwrap_or_default()
     }
 
     /// `prepare`: start `agent` silently in the open project to read its options, once; a retry
@@ -217,44 +197,6 @@ impl State {
         }
     }
 
-    /// A model picked in the chip's menu: on the profile's own agent it saves the model; on
-    /// another agent it moves the profile there with that model.
-    pub(crate) fn subagents_pick_model(&mut self, id: &str, agent: &str, model: &str) {
-        self.subagents_ui.model_menu = None;
-        let Some(profile) = self.subagents_profile(id) else { return };
-        let option = model_config_id(self.subagent_catalog(agent).as_ref());
-        log::info!("[subagents] a profile picked a model");
-        if profile["agentId"] == json!(agent) {
-            let pairs = rules::with_model(&rules::stored(&profile), model, option.as_deref());
-            self.subagents_edit(id, &pairs);
-            return;
-        }
-        let mut values = Object::new();
-        if let Some(option) = option {
-            values.insert(option, json!(model));
-        }
-        self.subagents_edit(id, &rules::with_agent(agent, Some((model, values))));
-    }
-
-    /// Another agent picked with no model: the profile moves to it with that agent's defaults.
-    pub(crate) fn subagents_pick_agent(&mut self, id: &str, agent: &str) {
-        self.subagents_ui.model_menu = None;
-        if self.subagents_profile(id).is_some_and(|p| p["agentId"] != json!(agent)) {
-            log::info!("[subagents] a profile moved to another agent");
-            self.subagents_edit(id, &rules::with_agent(agent, None));
-        }
-    }
-
-    /// A Thinking level or Fast mode picked for the profile (`onSetConfig`): its saved config
-    /// values gain this option, the profile's model and mode stay.
-    pub(crate) fn subagents_pick_option(&mut self, id: &str, option_id: &str, value: &str) {
-        self.subagents_ui.model_menu = None;
-        let Some(profile) = self.subagents_profile(id) else { return };
-        log::info!("[subagents] a profile picked an option");
-        let values = rules::with_option(&profile, option_id, value);
-        self.subagents_edit(id, &[("configOptions", Value::Object(values))]);
-    }
-
     /// A press on the Mode row's chip or one of its modes.
     pub(crate) fn subagents_mode_act(&mut self, id: &str, act: ControlAct) {
         match act {
@@ -267,242 +209,6 @@ impl State {
             ControlAct::Usage(_) | ControlAct::Compact => {}
         }
     }
-}
-
-fn models_of(catalog: Option<&sel::ModelCatalog>) -> Vec<(String, String)> {
-    catalog.map(|c| c.options.iter().map(|m| (m.value.clone(), m.name.clone())).collect()).unwrap_or_default()
-}
-
-/// One of an agent's session options as React's footer draws it (`SegmentedTrack`): its name,
-/// then a segment per value with the current one raised. The profile's rows live inside the
-/// model menu, which draws `Menu::custom` content as given.
-///
-/// More than four values do not fit one track (React switches to `SelectTrack`), so those list
-/// their values under the name instead.
-fn option_track(t: &'static Tokens, profile: &str, section: &ChoiceSection) -> Option<El> {
-    let ChoiceSection::Radio { option_id, label, value, choices, .. } = section else { return None };
-    if choices.is_empty() {
-        return None;
-    }
-    let c = &t.colors;
-    let key = format!("subagent-option-{profile}-{option_id}");
-    let current = |choice: &sel::OptionChoice| value.as_deref() == Some(choice.value.as_str());
-    if choices.len() > 4 {
-        let mut list = col()
-            .key(key.clone())
-            .role("radiogroup")
-            .label(label.clone())
-            .w_full()
-            .gap(2.0)
-            .child(text(label.clone()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground).single_line().truncate().px(6.0).py(2.0));
-        for choice in choices {
-            let picked = current(choice);
-            let (pid, oid, val) = (profile.to_owned(), option_id.clone(), choice.value.clone());
-            let mut item = row()
-                .key(format!("{key}-{}", choice.value))
-                .role("radio")
-                .label(choice.name.clone())
-                .checked(picked)
-                .w_full()
-                .min_h(28.0)
-                .px(8.0)
-                .gap(8.0)
-                .items_center()
-                .radius(6.0)
-                .hover(c.foreground.alpha(0.06))
-                .focusable(true)
-                .child(text(choice.name.clone()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate());
-            if picked {
-                item = item.fill(c.foreground.alpha(0.10));
-            }
-            list = list.child(item.on_press(move |s: &mut State| s.subagents_pick_option(&pid, &oid, &val)));
-        }
-        return Some(list);
-    }
-    let mut track = row()
-        .key(key.clone())
-        .role("radiogroup")
-        .label(label.clone())
-        .w_full()
-        .h(32.0)
-        .gap(2.0)
-        .padding(2.0)
-        .radius(8.0)
-        .fill(c.muted.alpha(0.6))
-        .items_center()
-        .child(text(label.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().px(6.0));
-    for choice in choices {
-        let picked = current(choice);
-        let (pid, oid, val) = (profile.to_owned(), option_id.clone(), choice.value.clone());
-        let mut segment = row()
-            .key(format!("{key}-{}", choice.value))
-            .role("radio")
-            .label(choice.name.clone())
-            .checked(picked)
-            .h_full()
-            .grow(1.0)
-            .min_w(0.0)
-            .center()
-            .radius(6.0)
-            .focusable(true)
-            .child(text(choice.name.clone()).font(sans(12.0, 400.0, 16.0)).color(if picked { c.foreground } else { c.muted_foreground }).single_line().truncate());
-        if picked {
-            segment = segment.fill(c.foreground.alpha(0.10));
-        }
-        track = track.child(segment.on_press(move |s: &mut State| s.subagents_pick_option(&pid, &oid, &val)));
-    }
-    Some(track)
-}
-
-/// An on/off session option as a switch row (`BooleanOptionRow`) whose pick saves `next`.
-fn option_switch(profile: &str, section: &ChoiceSection, next: Option<String>) -> Option<MenuItem> {
-    let ChoiceSection::Toggle { option_id, label, checked, .. } = section else { return None };
-    let next = next?;
-    let (pid, oid) = (profile.to_owned(), option_id.clone());
-    Some(MenuItem::new(label.clone()).switch(*checked).on_select(move |s: &mut State| s.subagents_pick_option(&pid, &oid, &next)))
-}
-
-/// The profile's model chip (`AgentModelSelector` on the profile row): the saved model with its
-/// Thinking level, a menu of its agent's models, the agent's Thinking levels and Fast mode,
-/// then each other agent's.
-pub(crate) fn model_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Object], agent_name: &str, layer: &mut Vec<El>) -> El {
-    let c = &t.colors;
-    let id = p["id"].as_str().unwrap_or_default().to_owned();
-    let own = p["agentId"].as_str().unwrap_or_default().to_owned();
-    let saved = p.get("model").and_then(Value::as_str);
-    let own_catalog = s.subagent_catalog(&own);
-    let current = saved.map(str::to_owned).or_else(|| own_catalog.as_ref().and_then(|c| c.current_value.clone()));
-    let choices = rules::with_saved_model(models_of(own_catalog.as_ref()), saved);
-    let name = current.as_deref().map(|m| choices.iter().find(|(v, _)| v == m).map_or(m, |(_, n)| n.as_str()).to_owned());
-    // `useProfilePicker`'s `effective`: the agent's options with the profile's saved values on
-    // top, so a saved Thinking level or Fast mode shows before the agent lists it again.
-    let saved_values = p.get("configOptions").and_then(Value::as_object).cloned().unwrap_or_default();
-    let options = rules::with_saved_options(s.subagent_options(&own), &saved_values);
-    // The composer's own option sections, over a profile that has no session: its agent's
-    // options with its saved values on top, its modes (which hide a mode-kind option the Mode
-    // row already offers), and nothing rejected.
-    let ctx = SelectorCtx {
-        configs: Vec::new(),
-        entries: Vec::new(),
-        current: Some(own.clone()),
-        armed: None,
-        options,
-        models: None,
-        modes: s.subagent_modes(&own),
-        live: None,
-        is_draft: true,
-        cwd: String::new(),
-        pending: None,
-        picks: serde_json::Map::new(),
-        picks_unacked: false,
-        rejected: std::collections::BTreeSet::new(),
-    };
-    let controls = ctx.controls();
-    let (edit, rest) = option_sections(&ctx);
-    let thinking = controls.thought_level.as_ref().and_then(|option| {
-        let current = sel::stored_config_value(option)?;
-        sel::flatten_config_option_values(option).into_iter().find(|choice| choice.value == current).map(|choice| (current, choice.name))
-    });
-    let open = s.subagents_ui.model_menu.as_deref() == Some(id.as_str());
-    let base = name.clone().unwrap_or_else(|| agent_name.to_owned());
-    // `AgentModelSelector`'s pill: the model, then the effort in its own span and no dot, and
-    // both in the accessible name (`[modelName, effortName, agent.aria].join('. ')`).
-    let aria = thinking.as_ref().map_or_else(|| format!("Model for {id}: {base}"), |(_, effort)| format!("Model for {id}: {base}. {effort}"));
-    let mut words = row()
-        .gap(6.0)
-        .items_center()
-        .min_w(0.0)
-        .child(text(base.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
-    // The effort sits in its own span beside a model name, as the pill's `modelName && effortName` does.
-    if name.is_some()
-        && let Some((_, effort)) = thinking.as_ref()
-    {
-        words = words.child(text(effort.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line());
-    }
-    let toggle = id.clone();
-    let trigger = row()
-        .key("model-chip")
-        .role("button")
-        .label(aria)
-        .h(28.0)
-        .px(8.0)
-        .gap(6.0)
-        .items_center()
-        .radius(8.0)
-        .hover(c.foreground.alpha(0.06))
-        .child(words)
-        .on_press(move |s: &mut State| s.subagents_model_menu(&toggle, !open));
-    // React's panel is `w-80`: its footer tracks need the room.
-    let mut menu = Menu::new(format!("subagent-model-menu-{id}")).width(320.0).open(open).name(format!("Models for {id}")).on_close(|s: &mut State| s.subagents_ui.model_menu = None);
-    if choices.is_empty() {
-        let (cwd, _) = s.subagents_place();
-        let status = s.session.chat.acp.prepare_status(&own, &cwd);
-        let words = if cwd.is_empty() {
-            NO_PROJECT.to_owned()
-        } else if let Some(e) = status.error.as_ref() {
-            PrepareError::from_value(e).map_or_else(|| "Could not start the agent".to_owned(), |e| e.label)
-        } else if status.prepared && !status.preparing {
-            "This agent lists no models.".to_owned()
-        } else {
-            "Loading models…".to_owned()
-        };
-        menu = menu.item(MenuItem::new(words).disabled(true));
-        if status.error.is_some() {
-            let agent = own.clone();
-            menu = menu.item(MenuItem::new("Try again").on_select(move |s: &mut State| s.subagents_prepare(&agent, true)));
-        }
-    }
-    for (value, model_name) in choices {
-        let (pid, agent) = (id.clone(), own.clone());
-        let picked = current.as_deref() == Some(value.as_str());
-        menu = menu.item(MenuItem::new(model_name).checked(picked).on_select(move |s: &mut State| s.subagents_pick_model(&pid, &agent, &value)));
-    }
-    // React's footer rows (`SelectorFooter`): the options that are not the model or the effort
-    // come first, each a track of its values (an on/off option is a switch row), then the
-    // Thinking levels and Fast mode.
-    let mut generic = col().key(format!("subagent-options-{id}")).w_full().gap(4.0);
-    let mut any_generic = false;
-    for section in edit.iter().filter(|section| section.id() == "context").chain(rest.iter()) {
-        if let Some(track) = option_track(t, &id, section) {
-            generic = generic.child(track);
-            any_generic = true;
-        }
-    }
-    if any_generic {
-        menu = menu.separator().custom(generic);
-    }
-    // A rest toggle is a boolean-typed option, so its other value is the other boolean.
-    for section in rest.iter() {
-        let next = match section {
-            ChoiceSection::Toggle { checked, .. } => Some((!*checked).to_string()),
-            _ => None,
-        };
-        if let Some(item) = option_switch(&id, section, next) {
-            menu = menu.item(item);
-        }
-    }
-    if let Some(section) = edit.iter().find(|section| section.id() == "thinking")
-        && let Some(track) = option_track(t, &id, section)
-    {
-        menu = menu.separator().custom(track);
-    }
-    // Fast mode may be a select of on/off values (`oppositeFastModeValue`), not only a boolean.
-    for section in edit.iter().filter(|section| section.id() == "fast") {
-        let next = controls.fast_mode.as_ref().and_then(|option| sel::opposite_fast_mode_value(option, None));
-        if let Some(item) = option_switch(&id, section, next) {
-            menu = menu.item(item);
-        }
-    }
-    for (agent, name) in s.subagent_tabs(p, all).into_iter().filter(|(a, _)| *a != own) {
-        menu = menu.separator();
-        let (pid, to) = (id.clone(), agent.clone());
-        menu = menu.item(MenuItem::new(format!("Use {name}")).on_select(move |s: &mut State| s.subagents_pick_agent(&pid, &to)));
-        for (value, model_name) in models_of(s.subagent_catalog(&agent).as_ref()) {
-            let (pid, to) = (id.clone(), agent.clone());
-            menu = menu.item(MenuItem::new(format!("{name} · {model_name}")).on_select(move |s: &mut State| s.subagents_pick_model(&pid, &to, &value)));
-        }
-    }
-    menu.build(t, layer, trigger)
 }
 
 /// The Mode row's body (`ModeFieldControl`).
@@ -538,4 +244,367 @@ pub(crate) fn mode_field(s: &State, t: &'static Tokens, p: &Object, agent_name: 
             vec![out]
         }
     }
+}
+
+/// `useProfilePicker`'s `NO_PROJECT` detail.
+const NO_PROJECT_DETAIL: &str = "Troupe starts the agent in the open project to read its models.";
+
+impl State {
+    /// A profile's selector (`useProfilePicker`'s `source` and `effective`): its agent's known
+    /// options and models with the profile's saved model listed and current, its saved option
+    /// values as the panel's picks, its modes with the saved one current, and only the tabs
+    /// [`Self::subagent_tabs`] offers.
+    /// The agent's options and models as the composer knows them, with its saved catalog
+    /// merged in when they list no models (a warm session or cache with only a Thinking
+    /// option, say). The catalog keeps its own shape: one the agent listed through `models`
+    /// stays a model list, so a pick never saves a config option the agent lacks.
+    fn subagent_known_options(&self, agent: &str, cwd: &str) -> (Vec<Value>, Option<Value>) {
+        let (mut options, models) = self.known_options(agent, cwd);
+        let Some(catalog) = sel::known_catalog(&self.session.chat.acp, &self.session.composer.selector.catalogs, cwd, agent) else {
+            return (options, models);
+        };
+        // With nothing else known, `known_options` hands the saved catalog on as its lone
+        // `model` config option; drop that copy. A real option from a session or cache stays.
+        let as_option = option_of(&catalog);
+        if models.is_none() && options == [as_option.clone()] {
+            options.clear();
+        }
+        if sel::catalog_from_session_state(models.as_ref(), Some(options.as_slice())).is_some() {
+            return (options, models);
+        }
+        match catalog.source {
+            sel::CatalogSource::Models => {
+                let list: Vec<Value> = catalog.options.iter().map(|m| json!({ "modelId": m.value, "name": m.name, "description": m.description })).collect();
+                (options, Some(json!({ "currentModelId": catalog.current_value, "availableModels": list })))
+            }
+            sel::CatalogSource::Config => {
+                options.push(as_option);
+                (options, models)
+            }
+        }
+    }
+
+    pub(crate) fn subagent_selector_ctx(&self, profile: &Object, all: &[Object]) -> SelectorCtx {
+        let agent = profile["agentId"].as_str().unwrap_or_default();
+        let (cwd, _) = self.subagents_place();
+        let configs = self.stored_configs();
+        let tabs: Vec<String> = self.subagent_tabs(profile, all).into_iter().map(|(id, _)| id).collect();
+        let entries = sel::resolve_catalog_entries(self.session.composer.selector.acp_catalog.as_ref(), &configs)
+            .into_iter()
+            .filter(|e| tabs.contains(&sel::armable_config_id(e, &configs).unwrap_or_else(|| e.config_id.clone())))
+            .collect();
+        let saved_model = profile.get("model").and_then(Value::as_str).filter(|m| !m.is_empty());
+        let (options, models) = self.subagent_known_options(agent, &cwd);
+        let (options, models) = rules::with_saved_model(options, models, saved_model);
+        let saved_mode = profile.get("mode").and_then(Value::as_str);
+        SelectorCtx {
+            configs,
+            entries,
+            current: Some(agent.to_owned()),
+            armed: None,
+            options,
+            models,
+            modes: rules::with_saved_mode(self.subagent_modes(agent).as_ref(), saved_mode),
+            live: None,
+            is_draft: true,
+            cwd,
+            pending: saved_model.map(|m| json!({ "modelId": m })),
+            picks: profile.get("configOptions").and_then(Value::as_object).cloned().unwrap_or_default(),
+            picks_unacked: false,
+            rejected: BTreeSet::new(),
+        }
+    }
+
+    /// The profile's model-list state (`useProfilePicker`'s `modelStatus`): loading while its
+    /// agent starts with no list known, the start's error with Try again (stale over a known
+    /// list), "Open a project to load models" with no project and no list. No sign-in.
+    fn subagent_model_status(&self, ctx: &SelectorCtx) -> ModelStatus {
+        let agent = ctx.current.as_deref().unwrap_or_default();
+        let has_models = ctx.controls().model_option.is_some() || ctx.catalog().is_some();
+        let status = (!ctx.cwd.is_empty()).then(|| self.session.chat.acp.prepare_status(agent, &ctx.cwd));
+        let prepare_error = status.as_ref().and_then(|s| s.error.as_ref()).and_then(PrepareError::from_value);
+        let no_project = (ctx.cwd.is_empty() && !has_models)
+            .then(|| PrepareError { category: "unknown".into(), label: NO_PROJECT.into(), detail: NO_PROJECT_DETAIL.into() });
+        ModelStatus {
+            loading: prepare_error.is_none() && status.as_ref().is_some_and(|s| s.preparing) && !has_models,
+            stale: prepare_error.is_some() && has_models,
+            can_retry: prepare_error.is_some(),
+            can_sign_in: false,
+            sign_in_label: None,
+            error: prepare_error.or(no_project),
+        }
+    }
+
+    /// The profile's chip and panel: the composer's selector over [`Self::subagent_selector_ctx`].
+    pub(crate) fn subagent_selector_spec(&self, profile: &Object, all: &[Object]) -> SelectorSpec<'_> {
+        let id = profile["id"].as_str().unwrap_or_default();
+        let ctx = self.subagent_selector_ctx(profile, all);
+        let ui = &self.subagents_ui;
+        let open = ui.model_menu.as_deref() == Some(id);
+        let closed = sel::PanelUiState::default();
+        let panel = if open { &ui.panel } else { &closed };
+        let status = self.subagent_model_status(&ctx);
+        let projection = self.project_selector(&ctx, panel, false, Some(&status), false);
+        let status_text = if status.loading { Some("Loading model…".to_owned()) } else { status.error.as_ref().map(|e| e.label.clone()) };
+        let pill = self.selector_pill(&ctx, &projection, status_text);
+        let agent = ctx.current.clone().unwrap_or_default();
+        let agent_name = profile.get("agentName").and_then(Value::as_str).map(str::to_owned);
+        SelectorSpec {
+            key: format!("subagent-profile-{id}"),
+            open,
+            disabled: false,
+            touch: false,
+            search_edit: &ui.search,
+            model_value: pill.model_value,
+            effort_name: pill.effort_name,
+            pill_label: pill.label,
+            pill_aria: pill.aria,
+            armed: false,
+            pending: false,
+            edit_sections: pill.edit_sections,
+            rest_sections: pill.rest_sections,
+            context_summary: None,
+            capabilities: None,
+            pinned_name: pill.model_name.unwrap_or_default(),
+            starred_ids: pill.starred_ids,
+            open_flyout: panel.open_flyout.clone(),
+            setup: None,
+            other_sign_in: None,
+            badges: pill.badges,
+            not_set_up: pill.not_set_up,
+            update_agent_ids: BTreeSet::new(),
+            highlight: panel.highlight,
+            empty_chat: false,
+            turn_busy: false,
+            current_agent_name: pill.agent_name.or_else(|| agent_name.clone()).unwrap_or_else(|| "The agent".to_owned()),
+            phone_sheet: false,
+            agent_icons: Some(&self.agent_icons),
+            chip_icon: Some(crate::agent_icons::agent_ref_data(self, &agent, agent_name.as_deref())),
+            projection,
+        }
+    }
+
+    /// The profile named `id` and its selector.
+    fn subagent_picker_ctx(&self, id: &str) -> Option<(Object, SelectorCtx)> {
+        let view = self.subagents_view()?;
+        let all = rules::profiles_of(&view);
+        let profile = all.iter().find(|p| p["id"] == json!(id))?.clone();
+        let ctx = self.subagent_selector_ctx(&profile, &all);
+        Some((profile, ctx))
+    }
+
+    fn subagents_close_picker(&mut self) {
+        self.subagents_ui.model_menu = None;
+        self.subagents_ui.panel.reset();
+        self.subagents_ui.flyout_focused = None;
+        self.subagents_ui.search = fresh_search();
+    }
+
+    /// One press, key or edit in a profile's selector (`useProfilePicker`'s source and
+    /// callbacks). Install, setup and sign-in are not offered here (`onInstall: noop`,
+    /// `canSignIn: false`), and a profile has no turn to wait on or switch to cancel.
+    pub(crate) fn subagent_selector_act(&mut self, id: &str, act: SelectorAct, tx: &mut Tx) {
+        match act {
+            SelectorAct::Open(true) => {
+                self.subagents_ui.panel.reset();
+                self.subagents_ui.search = fresh_search();
+                self.read_favorites();
+                self.fetch_acp_catalog();
+                self.subagents_model_menu(id, true);
+                tx.focus(format!("subagent-profile-{id}-selector-search"), false);
+            }
+            SelectorAct::Open(false) => self.subagents_close_picker(),
+            SelectorAct::SearchChanged => {
+                let query = self.subagents_ui.search.text.clone();
+                self.subagents_ui.panel.set_query(query);
+                self.subagent_selector_announce(id, tx);
+            }
+            SelectorAct::SearchKey(key) => self.subagent_selector_key(id, key, tx),
+            SelectorAct::SelectTab(config_id) => self.subagent_select_tab(id, &config_id),
+            SelectorAct::ShowMore => self.subagents_ui.panel.show_more(),
+            SelectorAct::PickModel { config_id, model_id, values } => self.subagent_pick_model(id, config_id.as_deref(), &model_id, values),
+            SelectorAct::ToggleFavorite { config_id, model_id, options, in_favorites: _ } => self.toggle_favorite(config_id, model_id, options),
+            SelectorAct::ToggleFlyout(flyout) => self.subagents_ui.panel.open_flyout = flyout,
+            SelectorAct::SetOption { option_id, value } => {
+                // A footer option's flyout closes on its pick; the Edit flyout stays open.
+                let panel = &mut self.subagents_ui.panel;
+                if panel.open_flyout.as_deref().is_some_and(|f| !ui::composer::selector::is_edit_flyout(f)) {
+                    panel.open_flyout = None;
+                }
+                let Some((_, ctx)) = self.subagent_picker_ctx(id) else { return };
+                let option = ctx.option(&option_id);
+                let context = option.is_some_and(sel::is_context_option);
+                if !context && option.and_then(|o| ctx.effective_value(o)).as_deref() == Some(value.as_str()) {
+                    return;
+                }
+                self.subagent_set_option(id, &option_id, &value);
+            }
+            SelectorAct::ToggleOption { option_id, checked } => {
+                let Some((_, ctx)) = self.subagent_picker_ctx(id) else { return };
+                // `onSetConfig` stores a boolean as its string (`String(value)`).
+                let next = match ctx.option(&option_id) {
+                    Some(o) if o.get("type").and_then(Value::as_str) == Some("boolean") => Some(checked.to_string()),
+                    Some(o) => sel::opposite_fast_mode_value(o, ctx.effective_value(o).as_deref()),
+                    None => None,
+                };
+                if let Some(next) = next {
+                    self.subagent_set_option(id, &option_id, &next);
+                }
+            }
+            SelectorAct::RetryModels => {
+                let Some((_, ctx)) = self.subagent_picker_ctx(id) else { return };
+                if let Some(agent) = ctx.current.as_deref()
+                    && !ctx.cwd.is_empty()
+                    && self.session.chat.acp.prepare_status(agent, &ctx.cwd).error.is_some()
+                {
+                    self.subagents_prepare(agent, true);
+                }
+            }
+            SelectorAct::OpenSetup(_)
+            | SelectorAct::SetupBack
+            | SelectorAct::SetupStart
+            | SelectorAct::SetupRetry
+            | SelectorAct::Install(_)
+            | SelectorAct::StatusSignIn
+            | SelectorAct::SignInMethod { .. }
+            | SelectorAct::SignInApiKey { .. }
+            | SelectorAct::SignInGateway { .. }
+            | SelectorAct::OpenFactoryKey { .. }
+            | SelectorAct::SaveFactoryKey { .. }
+            | SelectorAct::CancelFactoryKey
+            | SelectorAct::Wait
+            | SelectorAct::CancelTurnAndSwitch
+            | SelectorAct::CancelSwitch
+            | SelectorAct::OpenSheet => {}
+        }
+    }
+
+    /// Escape, the arrows and Enter in the profile panel's search field.
+    fn subagent_selector_key(&mut self, id: &str, key: NavKey, tx: &mut Tx) {
+        match key {
+            NavKey::Escape => {
+                if self.subagents_ui.panel.on_escape() == EscapeOutcome::ClosePanel {
+                    self.subagents_close_picker();
+                } else if self.subagents_ui.panel.query.is_empty() {
+                    self.subagents_ui.search = fresh_search();
+                }
+            }
+            NavKey::Down | NavKey::Up => {
+                let count = self.subagent_search_rows(id).len();
+                if count == 0 {
+                    return;
+                }
+                let panel = &mut self.subagents_ui.panel;
+                panel.highlight = if key == NavKey::Down { (panel.highlight + 1) % count } else { (panel.highlight + count - 1) % count };
+                self.subagent_selector_announce(id, tx);
+            }
+            NavKey::Enter => match self.subagent_search_rows(id).into_iter().nth(self.subagents_ui.panel.highlight) {
+                Some(SearchRow::Model { config_id, model_id }) => self.subagent_pick_model(id, config_id.as_deref(), &model_id, None),
+                Some(SearchRow::Agent(config_id)) => self.subagent_select_tab(id, &config_id),
+                None => {}
+            },
+        }
+    }
+
+    fn subagent_search_rows(&self, id: &str) -> Vec<SearchRow> {
+        let view = self.subagents_view().unwrap_or_default();
+        let all = rules::profiles_of(&view);
+        all.iter().find(|p| p["id"] == json!(id)).map_or_else(Vec::new, |p| search_rows(self.subagent_selector_spec(p, &all).projection))
+    }
+
+    /// `Enter picks <row>` for a screen reader while the search box has focus.
+    fn subagent_selector_announce(&self, id: &str, tx: &mut Tx) {
+        let Some(view) = self.subagents_view() else { return };
+        let all = rules::profiles_of(&view);
+        let Some(profile) = all.iter().find(|p| p["id"] == json!(id)) else { return };
+        let spec = self.subagent_selector_spec(profile, &all);
+        if let Some(words) = sel::search_announcement(&spec.projection, spec.highlight) {
+            tx.announce(words, rune::LiveRegion::Polite);
+        }
+    }
+
+    /// A tab or agent row pressed (`onSelectAgent`): the profile moves to that agent with its
+    /// defaults, and the panel shows that agent's models, loading them.
+    fn subagent_select_tab(&mut self, id: &str, config_id: &str) {
+        let Some((profile, ctx)) = self.subagent_picker_ctx(id) else { return };
+        let projection = self.project_selector(&ctx, &self.subagents_ui.panel, false, None, false);
+        let Some(tab) = tab_in(&projection, config_id) else { return };
+        if sel::agent_group(&tab, &ctx.configs, ctx.current.as_deref()) == sel::AgentGroup::Setup {
+            return;
+        }
+        let panel = &mut self.subagents_ui.panel;
+        panel.confirm = None;
+        panel.view = None;
+        panel.query.clear();
+        panel.open_flyout = None;
+        panel.highlight = 0;
+        self.subagents_ui.search = fresh_search();
+        if profile["agentId"] != json!(tab.config_id) {
+            log::info!("[subagents] a profile moved to another agent");
+            self.subagents_edit(id, &rules::with_agent(&tab.config_id, None));
+        }
+        self.subagents_prepare(&tab.config_id, false);
+    }
+
+    /// A model picked (`pick`): on the profile's agent it saves the model with its values
+    /// (`onSetModel`); on another agent's tab it moves the profile there with that model and
+    /// its values (`onSelectAgentWithModel`). The panel stays open, as the composer's does.
+    fn subagent_pick_model(&mut self, id: &str, config_id: Option<&str>, model: &str, values: Option<BTreeMap<String, String>>) {
+        let Some((profile, ctx)) = self.subagent_picker_ctx(id) else { return };
+        let Some(target) = config_id.map(str::to_owned).or_else(|| ctx.current.clone()) else { return };
+        let values: Object = values.unwrap_or_default().into_iter().map(|(k, v)| (k, json!(v))).collect();
+        if sel::same_config(Some(&target), ctx.current.as_deref()) {
+            log::info!("[subagents] a profile picked a model");
+            let option = model_config_id(ctx.catalog().as_ref());
+            let pairs = rules::with_model(&rules::stored(&profile), model, values, option.as_deref(), &ctx.options);
+            self.subagents_edit(id, &pairs);
+            return;
+        }
+        let known = sel::known_catalog(&self.session.chat.acp, &self.session.composer.selector.catalogs, &ctx.cwd, &target);
+        let mut values = values;
+        if let Some(option) = model_config_id(known.as_ref()) {
+            values.insert(option, json!(model));
+        }
+        log::info!("[subagents] a profile moved to another agent with a model");
+        self.subagents_edit(id, &rules::with_agent(&target, Some((model, values))));
+        self.subagents_ui.panel.view = None;
+        self.subagents_prepare(&target, false);
+    }
+
+    /// An option set on the profile (`onSetConfig`): the model's own option saves as the model;
+    /// any other joins its saved config values.
+    fn subagent_set_option(&mut self, id: &str, option_id: &str, value: &str) {
+        let Some((profile, ctx)) = self.subagent_picker_ctx(id) else { return };
+        if model_config_id(ctx.catalog().as_ref()).as_deref() == Some(option_id) {
+            self.subagent_pick_model(id, None, value, None);
+            return;
+        }
+        log::info!("[subagents] a profile picked an option");
+        let values = rules::with_option(&profile, option_id, value);
+        self.subagents_edit(id, &[("configOptions", Value::Object(values))]);
+    }
+}
+
+/// The profile selector's hooks: its acts, and its search field. Setup and sign-in are never
+/// shown here, so their fields point at one unused field.
+fn subagent_selector_hooks(id: &str) -> SelectorHooks<State> {
+    let pid = id.to_owned();
+    let field = |f: fn(&mut State) -> &mut TextEdit| Rc::new(edit_access(f)) as Rc<dyn for<'a> Fn(&'a mut State) -> &'a mut TextEdit>;
+    let unused = field(|s| &mut s.subagents_ui.unused_field);
+    SelectorHooks {
+        act: Rc::new(move |s: &mut State, act, tx: &mut Tx| s.subagent_selector_act(&pid, act, tx)),
+        search_edit: field(|s| &mut s.subagents_ui.search),
+        api_key_edit: unused.clone(),
+        gateway_url_edit: unused.clone(),
+        gateway_key_edit: unused.clone(),
+        factory_key_edit: unused,
+    }
+}
+
+/// The profile's model chip (`AgentModelSelector` on `ProfileRow`): the composer's pill and
+/// `SelectorPanelV2` over the profile's selector.
+pub(crate) fn profile_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer: &mut Vec<El>) -> El {
+    let id = p["id"].as_str().unwrap_or_default();
+    let spec = s.subagent_selector_spec(p, all);
+    selector_chip(t, &spec, false, &subagent_selector_hooks(id), State::subagents_close_picker, layer)
 }

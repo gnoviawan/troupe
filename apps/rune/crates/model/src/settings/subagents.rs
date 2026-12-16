@@ -221,32 +221,18 @@ pub fn with_agent(agent: &str, pick: Option<(&str, Object)>) -> Vec<(&'static st
     vec![("agentId", json!(agent)), ("model", model), ("mode", Value::Null), ("configOptions", values)]
 }
 
-/// `pendingWithModel` saved on a profile: the model, and its option set to it when the agent
-/// lists models in a config option (`model_config_id`).
+/// `pendingWithModel` saved on a profile: the model; its saved values that outlast a model
+/// pick (`agentWideValues` over the agent's `options`), then the pick's own `values`, then the
+/// model in its option when the agent lists models in a config option (`model_config_id`).
 #[must_use]
-pub fn with_model(profile: &Object, model: &str, model_config_id: Option<&str>) -> Vec<(&'static str, Value)> {
-    let mut values = profile.get("configOptions").and_then(Value::as_object).cloned().unwrap_or_default();
+pub fn with_model(profile: &Object, model: &str, values: Object, model_config_id: Option<&str>, options: &[Value]) -> Vec<(&'static str, Value)> {
+    let saved = profile.get("configOptions").and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut next = crate::acp::agent_wide_values(saved, options);
+    next.extend(values);
     if let Some(option) = model_config_id {
-        values.insert(option.to_owned(), json!(model));
+        next.insert(option.to_owned(), json!(model));
     }
-    vec![("model", json!(model)), ("configOptions", Value::Object(values))]
-}
-
-/// `withSavedValues` for config options: each option's current value replaced by the profile's
-/// saved pick when it has one, in the agent's JSON type (`wireConfigValue`), so a saved
-/// Thinking level or Fast mode shows even before the agent lists it again.
-#[must_use]
-pub fn with_saved_options(mut options: Vec<Value>, saved: &Object) -> Vec<Value> {
-    for option in &mut options {
-        let Some(id) = option.get("id").and_then(Value::as_str).map(str::to_owned) else { continue };
-        let Some(stored) = saved.get(&id).and_then(Value::as_str) else { continue };
-        if let Some(wire) = crate::selector::wire_config_value(option, stored)
-            && let Some(obj) = option.as_object_mut()
-        {
-            obj.insert("currentValue".into(), wire);
-        }
-    }
-    options
+    vec![("model", json!(model)), ("configOptions", Value::Object(next))]
 }
 
 /// `withModel`'s option half: the profile's saved config values with `option_id` set to
@@ -258,16 +244,30 @@ pub fn with_option(profile: &Object, option_id: &str, value: &str) -> Object {
     values
 }
 
-/// `withSavedValues` for models: the agent's `(id, name)` choices with the profile's saved
-/// model added when the agent does not list it (any more), so a saved value stays visible.
+/// `withSavedValues` for models: the agent's model-category option, else its model list, with
+/// the profile's saved model added when the agent does not list it (any more), so a saved
+/// value stays visible.
 #[must_use]
-pub fn with_saved_model(mut choices: Vec<(String, String)>, saved: Option<&str>) -> Vec<(String, String)> {
-    if let Some(model) = saved.filter(|m| !m.is_empty())
-        && !choices.iter().any(|(id, _)| id == model)
-    {
-        choices.push((model.to_owned(), model.to_owned()));
+pub fn with_saved_model(mut options: Vec<Value>, models: Option<Value>, saved: Option<&str>) -> (Vec<Value>, Option<Value>) {
+    let Some(model) = saved.filter(|m| !m.is_empty()) else { return (options, models) };
+    let is = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_str) == Some(model);
+    if let Some(option) = options.iter_mut().find(|o| o.get("category").and_then(Value::as_str) == Some("model")) {
+        let listed = option.get("options").and_then(Value::as_array).is_some_and(|list| {
+            list.iter().any(|e| is(e, "value") || e.get("options").and_then(Value::as_array).is_some_and(|group| group.iter().any(|v| is(v, "value"))))
+        });
+        if !listed {
+            let mut list = option.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
+            list.push(json!({ "value": model, "name": model }));
+            option["options"] = Value::Array(list);
+        }
+        return (options, models);
     }
-    choices
+    let mut available = models.as_ref().and_then(|m| m.get("availableModels")).and_then(Value::as_array).cloned().unwrap_or_default();
+    if available.iter().any(|e| is(e, "modelId")) {
+        return (options, models);
+    }
+    available.push(json!({ "modelId": model, "name": model }));
+    (options, Some(json!({ "currentModelId": model, "availableModels": available })))
 }
 
 /// `withSavedValues` for modes: the agent's `SessionModeState` with the profile's saved mode

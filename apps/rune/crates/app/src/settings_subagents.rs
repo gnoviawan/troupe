@@ -68,8 +68,15 @@ pub struct SubagentsUi {
     rereading: bool,
     pub expanded: Option<String>,
     pub menu: Option<String>,
-    /// The profile whose model chip's menu is open.
+    /// The profile whose model chip's panel is open.
     pub model_menu: Option<String>,
+    /// The open profile panel's state (one panel is open at a time) and its search field.
+    pub panel: model::selector::PanelUiState,
+    /// The open panel's flyout focus has been inside (`selector_flyout_focus_tick`).
+    pub flyout_focused: Option<String>,
+    pub search: TextEdit,
+    /// Where the panel's sign-in fields point; a profile's panel never shows them.
+    pub unused_field: TextEdit,
     /// The profile whose Mode menu is open.
     pub mode_menu: Option<String>,
     /// The open row's name and note fields.
@@ -298,7 +305,7 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer:
         .on_press(move |s: &mut State| s.subagents_toggle(&toggle_id));
     let mut tools = row().key("tools").gap(8.0).items_center();
     if installed {
-        tools = tools.child(crate::settings_subagent_picker::model_chip(s, t, p, all, &agent_name, layer));
+        tools = tools.child(crate::settings_subagent_picker::profile_chip(s, t, p, all, layer));
     }
     if skips {
         tools = tools.child(rune::icon(glyph("ShieldAlert"), 13.0).color(c.warning).key("shield").a11y_hidden());

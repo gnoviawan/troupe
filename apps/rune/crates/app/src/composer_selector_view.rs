@@ -340,6 +340,20 @@ impl State {
     pub(crate) fn selector_projection(&self, host: &Host, ctx: &SelectorCtx, touch: bool) -> PanelProjection {
         let empty = sel::PanelUiState::default();
         let ui = self.draft(host).map_or(&empty, |d| &d.selector);
+        let model_status = self.launcher_model_status(host, ctx);
+        self.project_selector(ctx, ui, self.selector_blocked(host), model_status.as_ref(), touch)
+    }
+
+    /// `useSelectorPanelState` over any selector: a composer's or a sub-agent profile's, each
+    /// handing its own panel state, switch gate and model-list state.
+    pub(crate) fn project_selector(
+        &self,
+        ctx: &SelectorCtx,
+        ui: &sel::PanelUiState,
+        blocked: bool,
+        model_status: Option<&ModelStatus>,
+        touch: bool,
+    ) -> PanelProjection {
         let controls = ctx.controls();
         let catalog = ctx.catalog();
         let model_option = controls.model_option.clone().or_else(|| catalog.as_ref().map(option_of));
@@ -353,7 +367,6 @@ impl State {
         let cached = |id: &str| self.cached_options(id).0;
         let favorites = self.session.composer.selector.favorites.list().to_vec();
         let updates = BTreeSet::new();
-        let model_status = self.launcher_model_status(host, ctx);
         let other_catalog = other.and_then(known);
         let other_error = other.filter(|_| other_catalog.is_none()).and_then(|id| self.other_prepare_error(ctx, id));
         project(
@@ -362,7 +375,7 @@ impl State {
                 is_draft: ctx.is_draft,
                 current_config_id: ctx.current.as_deref(),
                 armed_config_id: ctx.armed.as_deref(),
-                blocked: self.selector_blocked(host),
+                blocked,
                 installing_config_id: self.session.composer.selector.installing.as_ref().map(|i| i.config_id.as_str()),
                 entries: &ctx.entries,
                 agent_configs: &ctx.configs,
@@ -371,7 +384,7 @@ impl State {
                 live_catalog: ctx.live.clone(),
                 live_values: &live_values,
                 effective_options: &ctx.options,
-                model_status: model_status.as_ref(),
+                model_status,
                 other_catalog,
                 other_error: other_error.as_ref(),
                 favorites: &favorites,
@@ -405,42 +418,7 @@ impl State {
         let touch = place == Place::Phone;
         let ctx = self.selector_ctx(host);
         let projection = self.selector_projection(host, &ctx, touch);
-        let catalog = ctx.catalog();
-        let model_value = catalog.as_ref().and_then(|c| c.current_value.clone());
-        let model_name = catalog
-            .as_ref()
-            .and_then(|c| c.options.iter().find(|m| Some(&m.value) == model_value.as_ref()))
-            .map(|m| m.name.clone());
-        let (edit_sections, rest_sections) = option_sections(&ctx);
-        let effort_name = sel::thinking_label(&edit_sections);
-        let name_of = |cid: Option<&str>| -> Option<String> {
-            let cid = cid?;
-            projection.all_tabs.iter().find(|t| sel::agent_tab_selected(t, Some(cid))).map(|t| t.name.clone())
-        };
-        let agent_name = name_of(ctx.current.as_deref());
-        let armed_name = name_of(ctx.armed.as_deref());
-        let pill_label = match (&armed_name, &model_name) {
-            (Some(armed), model) => format!("→ {}", model.clone().unwrap_or_else(|| armed.clone())),
-            (None, Some(model)) => model.clone(),
-            (None, None) => agent_name.clone().unwrap_or_else(|| "Agent".to_owned()),
-        };
-        let agent_aria = match (&armed_name, &agent_name) {
-            (Some(armed), _) => format!("Agent and model. Switching to {armed} on the next send"),
-            (None, Some(name)) => format!("Agent and model. Currently {name}"),
-            (None, None) => "Agent and model. Currently no agent".to_owned(),
-        };
-        let pill_aria = [model_name.clone(), effort_name.clone(), Some(agent_aria)].into_iter().flatten().collect::<Vec<_>>().join(". ");
-        let starred_ids = self.session.composer.selector.favorites.list().iter().map(sel::favorite_model_id).collect();
-        let mut badges = BTreeMap::new();
-        let mut not_set_up = BTreeSet::new();
-        for tab in &projection.all_tabs {
-            if let Some(badge) = sel::badge_of(tab, &ctx.configs, ctx.current.as_deref(), self.session.composer.selector.installing.as_ref().map(|i| i.config_id.as_str()), &BTreeSet::new()) {
-                badges.insert(tab.config_id.clone(), badge.to_owned());
-            }
-            if sel::agent_group(tab, &ctx.configs, ctx.current.as_deref()) == AgentGroup::Setup {
-                not_set_up.insert(tab.config_id.clone());
-            }
-        }
+        let pill = self.selector_pill(&ctx, &projection, None);
         let (_, turn_busy) = self.selector_gate(host);
         let capabilities = match host {
             Host::Chat(id) => self
@@ -463,29 +441,29 @@ impl State {
             disabled,
             touch,
             search_edit: &draft.selector_search,
-            model_value,
-            effort_name,
-            pill_label,
-            pill_aria,
-            armed: armed_name.is_some(),
+            model_value: pill.model_value,
+            effort_name: pill.effort_name,
+            pill_label: pill.label,
+            pill_aria: pill.aria,
+            armed: pill.armed_name.is_some(),
             pending: false,
-            edit_sections,
-            rest_sections,
+            edit_sections: pill.edit_sections,
+            rest_sections: pill.rest_sections,
             // `shouldShowSessionUsage`: the ring's own rule.
             context_summary: self.usage_view(host).filter(UsageView::shown).map(|u| u.summary()),
             capabilities,
-            pinned_name: model_name.unwrap_or_default(),
-            starred_ids,
+            pinned_name: pill.model_name.unwrap_or_default(),
+            starred_ids: pill.starred_ids,
             open_flyout: draft.selector.open_flyout.clone(),
             setup: self.selector_setup_view(host, draft),
             other_sign_in: None,
-            badges,
-            not_set_up,
+            badges: pill.badges,
+            not_set_up: pill.not_set_up,
             update_agent_ids: BTreeSet::new(),
             highlight: draft.selector.highlight,
             empty_chat,
             turn_busy,
-            current_agent_name: agent_name.unwrap_or_else(|| "The agent".to_owned()),
+            current_agent_name: pill.agent_name.unwrap_or_else(|| "The agent".to_owned()),
             // `AgentModelSelector` on a phone: the chat's and the launcher's pill open the sheet.
             phone_sheet: place == Place::Phone,
             agent_icons: Some(&self.agent_icons),
@@ -493,6 +471,67 @@ impl State {
             projection,
         })
     }
+
+    /// What the pill and the panel's rows read from a selector (`AgentModelSelector`): the
+    /// model and its effort, the pill's words and accessible name, the option sections, the
+    /// starred favorites and each tab's badge. `status` is the model list's state words, shown
+    /// and announced when no model is named (`statusText`).
+    pub(crate) fn selector_pill(&self, ctx: &SelectorCtx, projection: &PanelProjection, status: Option<String>) -> SelectorPill {
+        let catalog = ctx.catalog();
+        let model_value = catalog.as_ref().and_then(|c| c.current_value.clone());
+        let model_name = catalog
+            .as_ref()
+            .and_then(|c| c.options.iter().find(|m| Some(&m.value) == model_value.as_ref()))
+            .map(|m| m.name.clone());
+        let (edit_sections, rest_sections) = option_sections(ctx);
+        let effort_name = sel::thinking_label(&edit_sections);
+        let name_of = |cid: Option<&str>| -> Option<String> {
+            let cid = cid?;
+            projection.all_tabs.iter().find(|t| sel::agent_tab_selected(t, Some(cid))).map(|t| t.name.clone())
+        };
+        let agent_name = name_of(ctx.current.as_deref());
+        let armed_name = name_of(ctx.armed.as_deref());
+        let named = model_name.clone().or(status);
+        let label = match (&armed_name, &named) {
+            (Some(armed), model) => format!("→ {}", model.clone().unwrap_or_else(|| armed.clone())),
+            (None, Some(model)) => model.clone(),
+            (None, None) => agent_name.clone().unwrap_or_else(|| "Agent".to_owned()),
+        };
+        let agent_aria = match (&armed_name, &agent_name) {
+            (Some(armed), _) => format!("Agent and model. Switching to {armed} on the next send"),
+            (None, Some(name)) => format!("Agent and model. Currently {name}"),
+            (None, None) => "Agent and model. Currently no agent".to_owned(),
+        };
+        let aria = [named, effort_name.clone(), Some(agent_aria)].into_iter().flatten().collect::<Vec<_>>().join(". ");
+        let starred_ids = self.session.composer.selector.favorites.list().iter().map(sel::favorite_model_id).collect();
+        let mut badges = BTreeMap::new();
+        let mut not_set_up = BTreeSet::new();
+        for tab in &projection.all_tabs {
+            if let Some(badge) = sel::badge_of(tab, &ctx.configs, ctx.current.as_deref(), self.session.composer.selector.installing.as_ref().map(|i| i.config_id.as_str()), &BTreeSet::new()) {
+                badges.insert(tab.config_id.clone(), badge.to_owned());
+            }
+            if sel::agent_group(tab, &ctx.configs, ctx.current.as_deref()) == AgentGroup::Setup {
+                not_set_up.insert(tab.config_id.clone());
+            }
+        }
+        SelectorPill { model_value, model_name, effort_name, label, aria, agent_name, armed_name, edit_sections, rest_sections, starred_ids, badges, not_set_up }
+    }
+}
+
+/// [`State::selector_pill`]'s parts.
+pub(crate) struct SelectorPill {
+    pub model_value: Option<String>,
+    pub model_name: Option<String>,
+    pub effort_name: Option<String>,
+    pub label: String,
+    pub aria: String,
+    pub agent_name: Option<String>,
+    pub armed_name: Option<String>,
+    pub edit_sections: Vec<ChoiceSection>,
+    pub rest_sections: Vec<ChoiceSection>,
+    pub starred_ids: BTreeSet<String>,
+    pub badges: BTreeMap<String, String>,
+    pub not_set_up: BTreeSet<String>,
 }
 
 /// `SelectorFooter`'s two groups: the active model's Thinking, Context and Fast mode (its Edit

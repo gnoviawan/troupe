@@ -5,6 +5,8 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 
 use super::PAGE;
 use crate::State;
+use model::selector::ChoiceSection;
+use ui::composer::selector::SelectorAct;
 use crate::tests::{present, runtime_at, tap};
 
 fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
@@ -79,126 +81,6 @@ fn a_refused_change_toasts_and_reads_the_host_again() {
     assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Could not save the sub-agent setting."));
     assert_eq!(calls(&rt, WsRequestType::SubagentSettingsGet).len(), 2);
     assert_eq!(rt.state.subagents_view().unwrap()["enabled"], json!(true));
-}
-
-#[test]
-fn a_profiles_model_chip_shows_its_thinking_level_and_saves_a_new_one() {
-    let mut rt = opened();
-    edit(&mut rt, |s| {
-        let mut view = view();
-        view["profiles"][0]["model"] = json!("opus");
-        s.subagents_ui.host = Some(view);
-        s.session.chat.acp.agent_options_cache.insert(
-            "claude-acp".into(),
-            json!({
-                "models": { "currentModelId": "opus", "availableModels": [
-                    { "modelId": "opus", "name": "Opus 5.5" },
-                    { "modelId": "sonnet", "name": "Sonnet" }
-                ] },
-                "configOptions": [
-                    { "id": "thought_level", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": "medium",
-                      "options": [ { "value": "low", "name": "Low" }, { "value": "medium", "name": "Medium" }, { "value": "high", "name": "High" } ] }
-                ]
-            }),
-        );
-    });
-    let chip = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some("model-chip"))
-        .expect("the model chip");
-    assert_eq!(chip.label.as_deref(), Some("Model for claude: Opus 5.5. Medium"));
-    let words: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
-    assert!(words.iter().any(|w| w == "Opus 5.5"), "the model is its own span: {words:?}");
-    assert!(words.iter().any(|w| w == "Medium"), "and the effort its own, with no dot: {words:?}");
-    assert!(!words.iter().any(|w| w == "Opus 5.5 · Medium"), "no dot between them: {words:?}");
-
-    // The menu's Thinking track picks a level, as React's Effort track does.
-    edit(&mut rt, |s| s.subagents_model_menu("claude", true));
-    tap(&mut rt, "subagent-option-claude-thought_level-high");
-    let set = calls(&rt, WsRequestType::SubagentSettingsSet).pop().expect("the pick saves");
-    assert_eq!(set.1["upsertProfiles"][0]["profile"]["configOptions"], json!({ "thought_level": "high" }));
-    assert_eq!(set.1["upsertProfiles"][0]["profile"]["model"], json!("opus"), "the model stays");
-}
-
-/// React's `ProfileRow` hands the agent's whole option list to the composer picker
-/// (`genericOptions={[...picker.modelConfig, ...picker.genericOptions]}`), so a profile can set
-/// Context and the agent's other session options, not only Thinking and Fast mode.
-#[test]
-fn a_profiles_menu_offers_the_agents_other_options_and_saves_them() {
-    let mut rt = opened();
-    edit(&mut rt, |s| {
-        s.session.chat.acp.agent_options_cache.insert(
-            "claude-acp".into(),
-            json!({
-                "configOptions": [
-                    { "id": "context", "name": "Context", "category": "model_config", "type": "select", "currentValue": "200k",
-                      "options": [ { "value": "200k", "name": "200K" }, { "value": "1m", "name": "1M" } ] },
-                    { "id": "web_search", "name": "Web search", "category": "other", "type": "boolean", "currentValue": false }
-                ]
-            }),
-        );
-        s.subagents_model_menu("claude", true);
-    });
-    assert!(present(&rt, "subagent-option-claude-context"), "the Context track shows, as React's footer row does");
-    assert!(
-        rt.elements().iter().any(|e| e.label.as_deref() == Some("Web search")),
-        "an on/off option is a switch row"
-    );
-    tap(&mut rt, "subagent-option-claude-context-1m");
-    let set = calls(&rt, WsRequestType::SubagentSettingsSet).pop().expect("the pick saves");
-    assert_eq!(set.1["upsertProfiles"][0]["profile"]["configOptions"], json!({ "context": "1m" }));
-    reply(&mut rt, set.0, Ok(rules_applied(&set.1)));
-
-    edit(&mut rt, |s| s.subagents_model_menu("claude", true));
-    let toggle = keyed(&rt, "Web search");
-    tap(&mut rt, &toggle);
-    let set = calls(&rt, WsRequestType::SubagentSettingsSet).pop().expect("the toggle saves");
-    assert_eq!(
-        set.1["upsertProfiles"][0]["profile"]["configOptions"],
-        json!({ "context": "1m", "web_search": "true" }),
-        "the saved Context value is kept"
-    );
-}
-
-/// Whether the accessible node named `name` reads checked.
-fn reads_checked(rt: &Runtime<State>, name: &str) -> Option<bool> {
-    fn find(node: &Value, name: &str) -> Option<bool> {
-        if node["name"].as_str() == Some(name) {
-            let states = node["states"].as_array().cloned().unwrap_or_default();
-            return Some(states.iter().any(|s| s.as_str() == Some("checked")));
-        }
-        node["children"].as_array()?.iter().find_map(|child| find(child, name))
-    }
-    find(&rt.accessibility_json(), name)
-}
-
-/// React's `oppositeFastModeValue`: a Fast option that is a select of `on`/`off` values saves
-/// its own "on", not a boolean string, so the switch still reads On when the menu opens again.
-#[test]
-fn a_select_fast_option_saves_its_on_value_and_reads_on_again() {
-    let mut rt = opened();
-    edit(&mut rt, |s| {
-        s.session.chat.acp.agent_options_cache.insert(
-            "claude-acp".into(),
-            json!({
-                "configOptions": [
-                    { "id": "fast", "name": "Fast mode", "category": "other", "type": "select", "currentValue": "off",
-                      "options": [ { "value": "off", "name": "Off" }, { "value": "on", "name": "On" } ] }
-                ]
-            }),
-        );
-        s.subagents_model_menu("claude", true);
-    });
-    assert_eq!(reads_checked(&rt, "Fast mode"), Some(false), "Fast rests off");
-    let toggle = keyed(&rt, "Fast mode");
-    tap(&mut rt, &toggle);
-    let set = calls(&rt, WsRequestType::SubagentSettingsSet).pop().expect("the toggle saves");
-    assert_eq!(set.1["upsertProfiles"][0]["profile"]["configOptions"], json!({ "fast": "on" }));
-    reply(&mut rt, set.0, Ok(rules_applied(&set.1)));
-
-    edit(&mut rt, |s| s.subagents_model_menu("claude", true));
-    assert_eq!(reads_checked(&rt, "Fast mode"), Some(true), "the saved value reads On");
 }
 
 #[test]
@@ -281,50 +163,9 @@ fn with_composer_agents(rt: &mut Runtime<State>) {
     });
 }
 
-/// The key of the element labelled `label`.
-fn keyed(rt: &Runtime<State>, label: &str) -> String {
-    rt.elements().iter().find(|e| e.label.as_deref() == Some(label) && !e.exiting).and_then(|e| e.key.clone()).unwrap_or_else(|| panic!("nothing labelled {label}"))
-}
-
 fn last_upsert(rt: &Runtime<State>) -> Value {
     let set = calls(rt, WsRequestType::SubagentSettingsSet).pop().expect("a save");
     set.1["upsertProfiles"].as_array().unwrap().last().unwrap()["profile"].clone()
-}
-
-#[test]
-fn each_installed_profile_has_a_model_chip_naming_its_model() {
-    let mut rt = opened();
-    with_composer_agents(&mut rt);
-    assert!(present(&rt, "model-chip"));
-    assert!(rt.elements().iter().any(|e| e.label.as_deref() == Some("Model for claude: Sonnet")), "the saved list's current model");
-}
-
-#[test]
-fn a_model_pick_saves_it_on_the_profile() {
-    let mut rt = opened();
-    with_composer_agents(&mut rt);
-    edit(&mut rt, |s| s.subagents_model_menu("claude", true));
-    let opus = keyed(&rt, "Opus");
-    tap(&mut rt, &opus);
-    let profile = last_upsert(&rt);
-    assert_eq!(profile["agentId"], json!("claude-acp"));
-    assert_eq!(profile["model"], json!("opus"));
-    assert_eq!(rt.state.subagents_ui.model_menu, None, "the menu closes");
-}
-
-#[test]
-fn another_agents_model_moves_the_profile_with_its_option_value() {
-    let mut rt = opened();
-    with_composer_agents(&mut rt);
-    edit(&mut rt, |s| s.subagents_model_menu("codex-2", true));
-    let sonnet = keyed(&rt, "Claude Agent · Sonnet");
-    tap(&mut rt, &sonnet);
-    let profile = last_upsert(&rt);
-    assert_eq!((profile["id"].clone(), profile["agentId"].clone(), profile["model"].clone(), profile["mode"].clone()), (json!("codex-2"), json!("claude-acp"), json!("sonnet"), Value::Null));
-    let mut rt = opened();
-    with_composer_agents(&mut rt);
-    edit(&mut rt, |s| s.subagents_pick_model("codex-2", "codex-acp", "gpt-5"));
-    assert_eq!(last_upsert(&rt)["configOptions"], json!({ "model": "gpt-5" }), "a config-option model is saved in its option too");
 }
 
 #[test]
@@ -454,4 +295,220 @@ fn each_group_has_its_description() {
     for words in ["Concurrency and nesting limits for sub-agents.", "Agent presets available to calling chats."] {
         assert!(texts.iter().any(|t| t == words), "missing {words:?}");
     }
+}
+
+/// One act on a profile's selector, as its chip and panel send it.
+fn act(rt: &mut Runtime<State>, id: &'static str, act: SelectorAct) {
+    rt.update_if(move |s, tx| {
+        s.subagent_selector_act(id, act, tx);
+        true
+    });
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+fn set_option(option_id: &str, value: &str) -> SelectorAct {
+    SelectorAct::SetOption { option_id: option_id.into(), value: value.into() }
+}
+
+fn pick(config_id: Option<&str>, model_id: &str, values: Option<&[(&str, &str)]>) -> SelectorAct {
+    SelectorAct::PickModel {
+        config_id: config_id.map(str::to_owned),
+        model_id: model_id.into(),
+        values: values.map(|v| v.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()),
+    }
+}
+
+/// The profile's selector as its chip draws it.
+fn spec_sections(rt: &Runtime<State>, id: &str) -> Vec<ChoiceSection> {
+    let view = rt.state.subagents_view().unwrap();
+    let all = model::settings::subagents::profiles_of(&view);
+    let p = all.iter().find(|p| p["id"] == json!(id)).unwrap();
+    let spec = rt.state.subagent_selector_spec(p, &all);
+    spec.edit_sections.into_iter().chain(spec.rest_sections).collect()
+}
+
+/// Claude's options cache: two models and a Thinking level.
+fn claude_cache(rt: &mut Runtime<State>, config_options: Value) {
+    edit(rt, move |s| {
+        s.session.chat.acp.agent_options_cache.insert(
+            "claude-acp".into(),
+            json!({
+                "models": { "currentModelId": "opus", "availableModels": [
+                    { "modelId": "opus", "name": "Opus 5.5" },
+                    { "modelId": "sonnet", "name": "Sonnet" }
+                ] },
+                "configOptions": config_options
+            }),
+        );
+    });
+}
+
+fn thinking() -> Value {
+    json!({ "id": "thought_level", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": "medium",
+            "options": [ { "value": "low", "name": "Low" }, { "value": "medium", "name": "Medium" }, { "value": "high", "name": "High" } ] })
+}
+
+#[test]
+fn a_profiles_chip_is_the_composer_pill_with_its_model_and_thinking_level() {
+    let mut rt = opened();
+    with_composer_agents(&mut rt);
+    edit(&mut rt, |s| {
+        let mut view = view();
+        view["profiles"][0]["model"] = json!("opus");
+        s.subagents_ui.host = Some(view);
+    });
+    claude_cache(&mut rt, json!([thinking()]));
+    let chip = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("subagent-profile-claude-agent")).expect("the composer's pill");
+    assert_eq!(chip.label.as_deref(), Some("Opus 5.5. Medium. Agent and model. Currently Claude Agent"));
+    let words: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(words.iter().any(|w| w == "Opus 5.5"), "the model is its own span: {words:?}");
+    assert!(words.iter().any(|w| w == "Medium"), "and the effort its own: {words:?}");
+
+    tap(&mut rt, "subagent-profile-claude-agent");
+    assert_eq!(rt.state.subagents_ui.model_menu.as_deref(), Some("claude"), "the pill opens the panel");
+    assert!(present(&rt, "subagent-profile-claude-selector-search"), "the panel is the composer's, with its search");
+    act(&mut rt, "claude", set_option("thought_level", "high"));
+    assert_eq!(
+        last_upsert(&rt),
+        json!({ "id": "claude", "agentId": "claude-acp", "enabled": true, "model": "opus", "mode": null, "configOptions": { "thought_level": "high" }, "approvals": "ask", "description": null })
+    );
+}
+
+#[test]
+fn a_model_on_the_profiles_own_tab_saves_it_with_its_values() {
+    let mut rt = opened();
+    with_composer_agents(&mut rt);
+    act(&mut rt, "claude", SelectorAct::Open(true));
+    act(&mut rt, "claude", pick(None, "opus", None));
+    assert_eq!(
+        last_upsert(&rt),
+        json!({ "id": "claude", "agentId": "claude-acp", "enabled": true, "model": "opus", "mode": null, "configOptions": {}, "approvals": "ask", "description": null })
+    );
+    assert_eq!(rt.state.subagents_ui.model_menu.as_deref(), Some("claude"), "the panel stays open, as the composer's does");
+    act(&mut rt, "claude", pick(Some("claude-acp"), "sonnet", Some(&[("thought_level", "high")])));
+    assert_eq!(rt.state.subagents_view().unwrap()["profiles"][0]["model"], json!("sonnet"));
+    assert_eq!(rt.state.subagents_view().unwrap()["profiles"][0]["configOptions"], json!({ "thought_level": "high" }), "a favorite's values come with it");
+}
+
+#[test]
+fn a_config_option_model_is_saved_in_its_option_too() {
+    let mut rt = opened();
+    with_composer_agents(&mut rt);
+    act(&mut rt, "codex-2", SelectorAct::Open(true));
+    act(&mut rt, "codex-2", pick(None, "gpt-5", None));
+    assert_eq!(
+        last_upsert(&rt),
+        json!({ "id": "codex-2", "agentId": "codex-acp", "enabled": false, "model": "gpt-5", "mode": null, "configOptions": { "model": "gpt-5" }, "approvals": "ask", "description": null })
+    );
+}
+
+#[test]
+fn another_agents_tab_moves_the_profile_there() {
+    let mut rt = opened();
+    with_composer_agents(&mut rt);
+    act(&mut rt, "codex-2", SelectorAct::Open(true));
+    assert!(present(&rt, "subagent-profile-codex-2-tab-claude-acp"), "the panel offers the agents the host can start");
+    assert!(!present(&rt, "subagent-profile-codex-2-tab-gemini"), "and not one no profile names");
+    act(&mut rt, "codex-2", pick(Some("claude-acp"), "sonnet", Some(&[("thought_level", "low")])));
+    assert_eq!(
+        last_upsert(&rt),
+        json!({ "id": "codex-2", "agentId": "claude-acp", "enabled": false, "model": "sonnet", "mode": null, "configOptions": { "thought_level": "low" }, "approvals": "ask", "description": null })
+    );
+
+    let mut rt = opened();
+    with_composer_agents(&mut rt);
+    act(&mut rt, "codex-2", SelectorAct::Open(true));
+    tap(&mut rt, "subagent-profile-codex-2-tab-claude-acp");
+    assert_eq!(
+        last_upsert(&rt),
+        json!({ "id": "codex-2", "agentId": "claude-acp", "enabled": false, "model": null, "mode": null, "configOptions": {}, "approvals": "ask", "description": null }),
+        "a tab alone moves the profile with that agent's defaults"
+    );
+}
+
+/// React's `ProfileRow` hands the agent's whole option list to the composer picker, so a
+/// profile sets Context and the agent's other session options too; `onSetConfig` stores a
+/// boolean as its string.
+#[test]
+fn a_profile_saves_context_and_on_off_options() {
+    let mut rt = opened();
+    with_composer_agents(&mut rt);
+    claude_cache(
+        &mut rt,
+        json!([
+            { "id": "context", "name": "Context", "category": "model_config", "type": "select", "currentValue": "200k",
+              "options": [ { "value": "200k", "name": "200K" }, { "value": "1m", "name": "1M" } ] },
+            { "id": "web_search", "name": "Web search", "category": "other", "type": "boolean", "currentValue": false }
+        ]),
+    );
+    act(&mut rt, "claude", SelectorAct::Open(true));
+    act(&mut rt, "claude", set_option("context", "1m"));
+    let set = calls(&rt, WsRequestType::SubagentSettingsSet).pop().expect("a save");
+    assert_eq!(last_upsert(&rt)["configOptions"], json!({ "context": "1m" }));
+    reply(&mut rt, set.0, Ok(rules_applied(&set.1)));
+    act(&mut rt, "claude", SelectorAct::ToggleOption { option_id: "web_search".into(), checked: true });
+    assert_eq!(last_upsert(&rt)["configOptions"], json!({ "context": "1m", "web_search": "true" }), "the saved Context value is kept");
+}
+
+/// React's `oppositeFastModeValue`: a Fast option that is a select of `on`/`off` values saves
+/// its own "on", not a boolean string, and reads On afterwards.
+#[test]
+fn a_select_fast_option_saves_its_on_value_and_reads_on_again() {
+    let mut rt = opened();
+    with_composer_agents(&mut rt);
+    claude_cache(
+        &mut rt,
+        json!([{ "id": "fast", "name": "Fast mode", "category": "other", "type": "select", "currentValue": "off",
+                 "options": [ { "value": "off", "name": "Off" }, { "value": "on", "name": "On" } ] }]),
+    );
+    let fast = |rt: &Runtime<State>| {
+        spec_sections(rt, "claude").into_iter().find_map(|s| match s {
+            ChoiceSection::Toggle { option_id, checked, .. } if option_id == "fast" => Some(checked),
+            _ => None,
+        })
+    };
+    assert_eq!(fast(&rt), Some(false), "Fast rests off");
+    act(&mut rt, "claude", SelectorAct::Open(true));
+    act(&mut rt, "claude", SelectorAct::ToggleOption { option_id: "fast".into(), checked: true });
+    assert_eq!(last_upsert(&rt)["configOptions"], json!({ "fast": "on" }));
+    assert_eq!(fast(&rt), Some(true), "the saved value reads On");
+}
+
+#[test]
+fn each_installed_profile_has_a_model_chip_naming_its_model() {
+    let mut rt = opened();
+    with_composer_agents(&mut rt);
+    let chip = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("subagent-profile-claude-agent")).expect("the chip");
+    assert_eq!(chip.label.as_deref(), Some("Sonnet. Agent and model. Currently Claude Agent"), "the saved list's current model");
+}
+
+#[test]
+fn a_profiles_flyout_closes_when_focus_leaves_it() {
+    let mut rt = opened();
+    with_composer_agents(&mut rt);
+    act(&mut rt, "claude", SelectorAct::Open(true));
+    act(&mut rt, "claude", SelectorAct::ToggleFlyout(Some("web_search".into())));
+    let tick = |rt: &mut Runtime<State>, focused: &str| rt.state.selector_flyout_focus_tick(Some(focused));
+    assert!(!tick(&mut rt, "subagent-profile-claude-opt-flyout-web_search-on"), "focus inside keeps it open");
+    assert!(!tick(&mut rt, "subagent-profile-claude-opt-web_search"), "its own trigger keeps it open");
+    assert!(tick(&mut rt, "subagent-profile-claude-selector-search"), "focus elsewhere closes it");
+    assert_eq!(rt.state.subagents_ui.panel.open_flyout, None);
+}
+
+#[test]
+fn a_cache_with_only_a_thinking_option_keeps_the_saved_model_list() {
+    let mut rt = opened();
+    with_composer_agents(&mut rt);
+    edit(&mut rt, |s| {
+        s.session.chat.acp.agent_options_cache.insert("claude-acp".into(), json!({ "configOptions": [thinking()] }));
+    });
+    act(&mut rt, "claude", SelectorAct::Open(true));
+    act(&mut rt, "claude", pick(None, "opus", None));
+    assert_eq!(
+        last_upsert(&rt),
+        json!({ "id": "claude", "agentId": "claude-acp", "enabled": true, "model": "opus", "mode": null, "configOptions": {}, "approvals": "ask", "description": null })
+    );
+    let chip = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("subagent-profile-claude-agent")).expect("the composer's pill");
+    assert_eq!(chip.label.as_deref(), Some("Opus. Medium. Agent and model. Currently Claude Agent"), "the saved list's models and the cached Thinking level both show");
 }

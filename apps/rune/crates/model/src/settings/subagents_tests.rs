@@ -77,15 +77,26 @@ fn moving_agents_drops_the_mode_and_keeps_a_picked_model() {
 #[test]
 fn a_model_pick_sets_its_config_option_and_keeps_the_others() {
     let p = json!({ "configOptions": { "effort": "high" } }).as_object().cloned().unwrap();
-    assert_eq!(with_model(&p, "o3", Some("model")), vec![("model", json!("o3")), ("configOptions", json!({ "effort": "high", "model": "o3" }))]);
-    assert_eq!(with_model(&p, "o3", None)[1], ("configOptions", json!({ "effort": "high" })));
+    assert_eq!(with_model(&p, "o3", Object::new(), Some("model"), &[]), vec![("model", json!("o3")), ("configOptions", json!({ "effort": "high", "model": "o3" }))]);
+    assert_eq!(with_model(&p, "o3", Object::new(), None, &[])[1], ("configOptions", json!({ "effort": "high" })));
+    // With the agent's options known, only the mode-category values outlast the pick, and the
+    // pick's own values come with it (`pendingWithModel`).
+    let p = json!({ "configOptions": { "effort": "high", "approval": "auto" } }).as_object().cloned().unwrap();
+    let options = [json!({ "id": "effort", "category": "thought_level" }), json!({ "id": "approval", "category": "mode" })];
+    let values = json!({ "effort": "low" }).as_object().cloned().unwrap();
+    assert_eq!(with_model(&p, "o3", values, None, &options)[1], ("configOptions", json!({ "approval": "auto", "effort": "low" })));
 }
 
 #[test]
 fn saved_values_stay_visible_when_the_agent_stops_listing_them() {
-    let listed = vec![("a".to_owned(), "A".to_owned())];
-    assert_eq!(with_saved_model(listed.clone(), Some("a")), listed);
-    assert_eq!(with_saved_model(listed, Some("gone")).last().unwrap().0, "gone");
+    let models = json!({ "currentModelId": "a", "availableModels": [{ "modelId": "a", "name": "A" }] });
+    assert_eq!(with_saved_model(Vec::new(), Some(models.clone()), Some("a")), (Vec::new(), Some(models.clone())));
+    assert_eq!(
+        with_saved_model(Vec::new(), Some(models), Some("gone")).1,
+        Some(json!({ "currentModelId": "gone", "availableModels": [{ "modelId": "a", "name": "A" }, { "modelId": "gone", "name": "gone" }] }))
+    );
+    let option = json!({ "id": "model", "category": "model", "type": "select", "options": [{ "value": "a", "name": "A" }] });
+    assert_eq!(with_saved_model(vec![option], None, Some("gone")).0[0]["options"][1], json!({ "value": "gone", "name": "gone" }));
     assert_eq!(with_saved_mode(None, None), None);
     let modes = json!({ "currentModeId": "default", "availableModes": [{ "id": "default", "name": "Default" }] });
     assert_eq!(with_saved_mode(Some(&modes), Some("yolo")).unwrap()["availableModes"][1], json!({ "id": "yolo", "name": "yolo" }));
