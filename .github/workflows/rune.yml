@@ -47,6 +47,7 @@ on:
       - 'src/renderer/components/chat/tool-call-results.ts'
       - 'src/renderer/components/chat/tool-call-summary.ts'
       - 'src/renderer/lib/composer/**'
+      - 'src/renderer/lib/sidebar-layout/**'
       - 'src/renderer/lib/conversation-envelope.ts'
       - 'src/renderer/lib/media-kind.ts'
       - 'src/renderer/lib/path-basename.ts'

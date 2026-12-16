@@ -1,0 +1,289 @@
+import type {
+  SidebarChatEntry,
+  SidebarLayoutRecord,
+  SidebarOp
+} from '@shared/types/sidebar-layout.types'
+import { isOrderKey, keyBetween } from './order-key'
+
+/** A layout with nothing placed yet. Focus mode is on by default. */
+export function emptySidebarLayout(): SidebarLayoutRecord {
+  return {
+    version: 1,
+    groups: {},
+    projects: {},
+    folders: {},
+    chats: {},
+    sections: {},
+    focusMode: true
+  }
+}
+
+interface Keyed {
+  key: string
+}
+
+/** Sibling entries sorted by key, then id. */
+export function sortByKey<T extends Keyed>(
+  entries: Record<string, T>,
+  keep?: (entry: T) => boolean
+): [string, T][] {
+  return Object.entries(entries)
+    .filter(([, entry]) => keep?.(entry) ?? true)
+    .sort(([leftId, left], [rightId, right]) =>
+      left.key < right.key
+        ? -1
+        : left.key > right.key
+          ? 1
+          : leftId < rightId
+            ? -1
+            : leftId > rightId
+              ? 1
+              : 0
+    )
+}
+
+/**
+ * The key for `id` placed under `after` and above `before` among `siblings`
+ * (sorted, `id` itself excluded). A neighbour that is not a sibling counts as
+ * the open end. When the bounds crossed (another device moved a neighbour),
+ * the row lands right under `after`.
+ */
+function place(siblings: [string, Keyed][], after: string | null, before: string | null): string {
+  const keyOf = (id: string | null) =>
+    id === null ? null : (siblings.find(([sibling]) => sibling === id)?.[1].key ?? null)
+  const lower = keyOf(after)
+  const upper = keyOf(before)
+  if (lower === null || upper === null || lower < upper) return keyBetween(lower, upper)
+  const next = siblings.find(([, entry]) => entry.key > lower)?.[1].key ?? null
+  return keyBetween(lower, next)
+}
+
+/** The key after every sibling. */
+function placeLast(siblings: [string, Keyed][]): string {
+  return keyBetween(siblings.at(-1)?.[1].key ?? null, null)
+}
+
+/** A chat key between `lower` and `upper`; crossed bounds land right under `lower`. */
+function chatKey(lower: string | null, upper: string | null): string {
+  // A bound from another build that is not a key counts as the open end.
+  const low = isOrderKey(lower) ? lower : null
+  const high = isOrderKey(upper) ? upper : null
+  if (low !== null && high !== null && low >= high) return keyBetween(low, null)
+  return keyBetween(low, high)
+}
+
+function ungroupedSiblings(layout: SidebarLayoutRecord, except?: string): [string, Keyed][] {
+  return sortByKey(layout.projects).filter(
+    ([id, entry]) => id !== except && (entry.groupId === null || !(entry.groupId in layout.groups))
+  )
+}
+
+/** Drop a chat entry that no longer holds anything. */
+function settleChat(layout: SidebarLayoutRecord, id: string, entry: SidebarChatEntry): void {
+  const kept = Object.fromEntries(Object.entries(entry).filter(([, value]) => value !== undefined))
+  if (Object.keys(kept).length === 0) delete layout.chats[id]
+  else layout.chats[id] = kept as SidebarChatEntry
+}
+
+/**
+ * The layout after `op`, as a new record (the input is not changed). An op on
+ * an id the layout does not hold, where it needs one, returns the layout as it
+ * was: after a rebase the target may be gone.
+ */
+export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): SidebarLayoutRecord {
+  const layout: SidebarLayoutRecord = structuredClone(input)
+  switch (op.op) {
+    case 'addGroup': {
+      if (op.id in layout.groups) return input
+      const siblings = sortByKey(layout.groups)
+      layout.groups[op.id] = {
+        name: op.name,
+        ...(op.color !== undefined ? { color: op.color } : {}),
+        key: place(siblings, op.after, op.before)
+      }
+      return layout
+    }
+    case 'updateGroup': {
+      const group = layout.groups[op.id]
+      if (!group) return input
+      if (op.name !== undefined) group.name = op.name
+      if (op.color !== undefined) group.color = op.color
+      return layout
+    }
+    case 'removeGroup': {
+      if (!(op.id in layout.groups)) return input
+      // Its projects join the ungrouped list after the ungrouped projects, in their order.
+      let last = ungroupedSiblings(layout).at(-1)?.[1].key ?? null
+      const members = sortByKey(layout.projects, (entry) => entry.groupId === op.id)
+      delete layout.groups[op.id]
+      for (const [, entry] of members) {
+        entry.groupId = null
+        entry.key = keyBetween(last, null)
+        last = entry.key
+      }
+      return layout
+    }
+    case 'moveGroup': {
+      const group = layout.groups[op.id]
+      if (!group) return input
+      group.key = place(
+        sortByKey(layout.groups).filter(([id]) => id !== op.id),
+        op.after,
+        op.before
+      )
+      return layout
+    }
+    case 'moveProject': {
+      const groupId = op.groupId !== null && op.groupId in layout.groups ? op.groupId : null
+      const siblings =
+        groupId === null
+          ? ungroupedSiblings(layout, op.id)
+          : sortByKey(layout.projects, (entry) => entry.groupId === groupId).filter(
+              ([id]) => id !== op.id
+            )
+      layout.projects[op.id] = {
+        ...layout.projects[op.id],
+        groupId,
+        key: place(siblings, op.after, op.before)
+      }
+      return layout
+    }
+    case 'placeProjects': {
+      let changed = false
+      for (const id of op.ids) {
+        if (id in layout.projects) continue
+        layout.projects[id] = { groupId: null, key: placeLast(ungroupedSiblings(layout)) }
+        changed = true
+      }
+      return changed ? layout : input
+    }
+    case 'forgetProject': {
+      if (
+        !(op.id in layout.projects) &&
+        !Object.values(layout.folders).some((f) => f.projectId === op.id)
+      ) {
+        return input
+      }
+      delete layout.projects[op.id]
+      for (const [folderId, folder] of Object.entries(layout.folders)) {
+        if (folder.projectId !== op.id) continue
+        delete layout.folders[folderId]
+        clearFolder(layout, folderId)
+      }
+      return layout
+    }
+    case 'setPinned': {
+      const entry: SidebarChatEntry = { ...layout.chats[op.id] }
+      if (op.pinned) entry.pinKey = chatKey(op.lower, op.upper)
+      else if (entry.pinKey === undefined) return input
+      else delete entry.pinKey
+      settleChat(layout, op.id, entry)
+      return layout
+    }
+    case 'moveChat': {
+      const entry: SidebarChatEntry = { ...layout.chats[op.id] }
+      if (op.to === 'pinned') {
+        entry.pinKey = chatKey(op.lower, op.upper)
+      } else {
+        delete entry.pinKey
+        entry.orderKey = chatKey(op.lower, op.upper)
+        if (op.folderId !== null && op.folderId in layout.folders) entry.folderId = op.folderId
+        else delete entry.folderId
+      }
+      settleChat(layout, op.id, entry)
+      return layout
+    }
+    case 'resetChatPosition': {
+      const current = layout.chats[op.id]
+      if (current?.orderKey === undefined) return input
+      const entry: SidebarChatEntry = { ...current }
+      delete entry.orderKey
+      settleChat(layout, op.id, entry)
+      return layout
+    }
+    case 'setArchived': {
+      const entry: SidebarChatEntry = { ...layout.chats[op.id] }
+      if (op.archived) entry.archivedAt = op.at
+      else if (entry.archivedAt === undefined) return input
+      else delete entry.archivedAt
+      settleChat(layout, op.id, entry)
+      return layout
+    }
+    case 'forgetChat': {
+      if (!(op.id in layout.chats)) return input
+      delete layout.chats[op.id]
+      return layout
+    }
+    case 'addFolder': {
+      if (op.id in layout.folders) return input
+      const siblings = sortByKey(layout.folders, (folder) => folder.projectId === op.projectId)
+      layout.folders[op.id] = {
+        projectId: op.projectId,
+        name: op.name,
+        ...(op.color !== undefined ? { color: op.color } : {}),
+        key: place(siblings, op.after, op.before)
+      }
+      return layout
+    }
+    case 'updateFolder': {
+      const folder = layout.folders[op.id]
+      if (!folder) return input
+      if (op.name !== undefined) folder.name = op.name
+      if (op.color !== undefined) folder.color = op.color
+      return layout
+    }
+    case 'removeFolder': {
+      if (!(op.id in layout.folders)) return input
+      delete layout.folders[op.id]
+      clearFolder(layout, op.id)
+      return layout
+    }
+    case 'moveFolder': {
+      const folder = layout.folders[op.id]
+      if (!folder) return input
+      folder.key = place(
+        sortByKey(layout.folders, (other) => other.projectId === folder.projectId).filter(
+          ([id]) => id !== op.id
+        ),
+        op.after,
+        op.before
+      )
+      return layout
+    }
+    case 'setCollapsed': {
+      if (op.target === 'section') {
+        layout.sections[op.id] = { ...layout.sections[op.id], collapsed: op.collapsed }
+        return layout
+      }
+      const table =
+        op.target === 'group'
+          ? layout.groups
+          : op.target === 'project'
+            ? layout.projects
+            : layout.folders
+      const entry = table[op.id]
+      if (!entry) return input
+      entry.collapsed = op.collapsed
+      return layout
+    }
+    case 'setShowAll': {
+      layout.sections[op.section] = { ...layout.sections[op.section], showAll: op.showAll }
+      return layout
+    }
+    case 'setFocusMode': {
+      if (layout.focusMode === op.on) return input
+      layout.focusMode = op.on
+      return layout
+    }
+  }
+}
+
+/** Chats in a removed folder go back to their project's unpinned list, keeping their place. */
+function clearFolder(layout: SidebarLayoutRecord, folderId: string): void {
+  for (const [chatId, chat] of Object.entries(layout.chats)) {
+    if (chat.folderId !== folderId) continue
+    const entry = { ...chat }
+    delete entry.folderId
+    settleChat(layout, chatId, entry)
+  }
+}

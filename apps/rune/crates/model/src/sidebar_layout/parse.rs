@@ -1,0 +1,91 @@
+//! `parseSidebarLayout`: the stored value as a layout, every field checked.
+//! Port of `src/renderer/lib/sidebar-layout/parse.ts`.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value};
+
+use super::order_key::is_order_key;
+use super::{ChatEntry, FolderEntry, GroupEntry, Layout, ProjectEntry, SectionEntry};
+
+fn key(raw: &Map<String, Value>, field: &str) -> Option<String> {
+    raw.get(field).and_then(Value::as_str).filter(|k| is_order_key(k)).map(str::to_string)
+}
+
+fn text(raw: &Map<String, Value>, field: &str) -> Option<String> {
+    raw.get(field).and_then(Value::as_str).map(str::to_string)
+}
+
+fn flag(raw: &Map<String, Value>, field: &str) -> Option<bool> {
+    raw.get(field).and_then(Value::as_bool)
+}
+
+fn table<T>(value: Option<&Value>, read: impl Fn(&Map<String, Value>) -> Option<T>) -> BTreeMap<String, T> {
+    let Some(Value::Object(entries)) = value else { return BTreeMap::new() };
+    entries
+        .iter()
+        .filter(|(id, _)| !id.is_empty())
+        .filter_map(|(id, raw)| raw.as_object().and_then(&read).map(|entry| (id.clone(), entry)))
+        .collect()
+}
+
+fn group(raw: &Map<String, Value>) -> Option<GroupEntry> {
+    Some(GroupEntry {
+        name: text(raw, "name")?,
+        color: text(raw, "color"),
+        key: key(raw, "key")?,
+        collapsed: flag(raw, "collapsed"),
+    })
+}
+
+fn project(raw: &Map<String, Value>) -> Option<ProjectEntry> {
+    Some(ProjectEntry {
+        group_id: text(raw, "groupId").filter(|g| !g.is_empty()),
+        key: key(raw, "key")?,
+        collapsed: flag(raw, "collapsed"),
+    })
+}
+
+fn folder(raw: &Map<String, Value>) -> Option<FolderEntry> {
+    let project_id = text(raw, "projectId").filter(|p| !p.is_empty())?;
+    Some(FolderEntry {
+        project_id,
+        name: text(raw, "name")?,
+        color: text(raw, "color"),
+        key: key(raw, "key")?,
+        collapsed: flag(raw, "collapsed"),
+    })
+}
+
+fn chat(raw: &Map<String, Value>) -> Option<ChatEntry> {
+    let entry = ChatEntry {
+        pin_key: key(raw, "pinKey"),
+        order_key: key(raw, "orderKey"),
+        folder_id: text(raw, "folderId").filter(|f| !f.is_empty()),
+        archived_at: raw.get("archivedAt").and_then(Value::as_f64).filter(|at| at.is_finite()),
+    };
+    (!entry.is_empty()).then_some(entry)
+}
+
+fn section(raw: &Map<String, Value>) -> Option<SectionEntry> {
+    let entry = SectionEntry { collapsed: flag(raw, "collapsed"), show_all: flag(raw, "showAll") };
+    (entry != SectionEntry::default()).then_some(entry)
+}
+
+/// Anything that is not a version-1 record reads as an empty layout; an entry
+/// without a valid key or name is dropped, an invalid optional field left out.
+#[must_use]
+pub fn parse(value: &Value) -> Layout {
+    let Some(raw) = value.as_object().filter(|raw| raw.get("version").and_then(Value::as_f64) == Some(1.0)) else {
+        return Layout::default();
+    };
+    Layout {
+        version: 1,
+        groups: table(raw.get("groups"), group),
+        projects: table(raw.get("projects"), project),
+        folders: table(raw.get("folders"), folder),
+        chats: table(raw.get("chats"), chat),
+        sections: table(raw.get("sections"), section),
+        focus_mode: flag(raw, "focusMode").unwrap_or(true),
+    }
+}

@@ -144,7 +144,11 @@ export const PersistenceKeys = {
   // Shell-revamp layout record (versioned): rail/side-panel/SSH/graph sizes and
   // visibility plus per-project last column tab and worktree pick. Owned by
   // `stores/shell-layout-store.ts`; written on both desktop and web.
-  shellLayout: 'shell-layout'
+  shellLayout: 'shell-layout',
+  // The Rail's shared layout (`SidebarLayoutRecord`, issue #2957): project and
+  // group order, chat pins, folders, archive and folds, the same on every
+  // device of the host (shared, whole-value compare-and-set).
+  sidebarLayout: 'sidebar/layout'
 } as const
 
 /**
@@ -171,7 +175,8 @@ export const KEY_SCOPES = {
     'acp/mcp-servers'
   ],
   sharedCas: [
-    'ssh/profiles'
+    'ssh/profiles',
+    'sidebar/layout'
   ]
 } as const
 

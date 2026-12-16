@@ -1,0 +1,275 @@
+import {
+  applySidebarOp,
+  chatDropBounds,
+  emptySidebarLayout,
+  impliedKey,
+  isProjectExpanded,
+  keyBetween,
+  layoutSidebarChats,
+  layoutSidebarProjects,
+  parseSidebarLayout,
+  pruneSidebarLayout,
+  type SidebarChat,
+  sidebarLayoutFromProjectPrefs,
+  spreadKeys
+} from '../../../../src/renderer/lib/sidebar-layout'
+import type {
+  SidebarLayoutRecord,
+  SidebarOp
+} from '../../../../src/shared/types/sidebar-layout.types'
+import type { Scenario, StoreRecorder, VectorEvent } from '../record'
+
+/**
+ * The Rail's shared layout model (issue #2957). Its state is the
+ * `sidebar/layout` record; `apply` runs one op, `parse`, `prune` and
+ * `fromProjectPrefs` replace the record, and the queries read it the way the
+ * Rail lists it. `model::sidebar_layout` replays these.
+ */
+
+const op = (value: SidebarOp): VectorEvent => ({ action: 'apply', args: [value] })
+const ev = (action: string, ...args: unknown[]): VectorEvent => ({ action, args })
+const q = (action: string, ...args: unknown[]): VectorEvent & { query: true } => ({
+  action,
+  args,
+  query: true
+})
+
+const chats: SidebarChat[] = [
+  { id: 'c1', lastActivityAt: 1_700_000_005_000 },
+  { id: 'c2', lastActivityAt: 1_700_000_004_000 },
+  { id: 'c3', lastActivityAt: 1_700_000_003_000 },
+  { id: 'c4', lastActivityAt: 1_700_000_002_000 },
+  { id: 'c5', lastActivityAt: 1_700_000_001_000 }
+]
+const rowsWithout = (id: string) => chats.filter((chat) => chat.id !== id)
+
+export const sidebarLayoutScenarios: Scenario[] = [
+  {
+    name: 'order_keys',
+    steps: [
+      q('keyBetween', null, null),
+      q('keyBetween', null, 'V'),
+      q('keyBetween', 'V', null),
+      q('keyBetween', 'V', 'W'),
+      q('keyBetween', 'Vz', 'W'),
+      q('keyBetween', 'V', 'V1'),
+      q('keyBetween', 'z', null),
+      q('keyBetween', null, '1'),
+      q('keyBetween', 'a0V', 'a1'),
+      q('keyBetween', 'zzzzzzzzV', null),
+      q('keyBetween', 'W', 'V'),
+      q('keyBetween', 'V0', null),
+      q('spreadKeys', 0),
+      q('spreadKeys', 1),
+      q('spreadKeys', 5),
+      q('spreadKeys', 61),
+      q('spreadKeys', 62),
+      q('spreadKeys', 70),
+      q('impliedKey', 0),
+      q('impliedKey', -3),
+      q('impliedKey', 1_700_000_000_000.7),
+      q('impliedKey', 1e20)
+    ]
+  },
+  {
+    name: 'groups_and_projects',
+    steps: [
+      op({ op: 'addGroup', id: 'g1', name: 'Work', color: 'red', after: null, before: null }),
+      op({ op: 'addGroup', id: 'g2', name: 'Home', after: 'g1', before: null }),
+      op({ op: 'addGroup', id: 'g3', name: 'Side', after: null, before: 'g1' }),
+      op({ op: 'addGroup', id: 'g1', name: 'Again', after: null, before: null }),
+      op({ op: 'placeProjects', ids: ['a', 'b', 'c', 'd', 'e'] }),
+      op({ op: 'placeProjects', ids: ['a', 'f'] }),
+      op({ op: 'moveProject', id: 'c', groupId: 'g1', after: null, before: null }),
+      op({ op: 'moveProject', id: 'a', groupId: 'g1', after: 'c', before: null }),
+      op({ op: 'moveProject', id: 'e', groupId: 'g1', after: null, before: 'c' }),
+      op({ op: 'moveProject', id: 'b', groupId: 'missing', after: null, before: 'd' }),
+      op({ op: 'moveProject', id: 'f', groupId: null, after: 'd', before: 'b' }),
+      q('layoutProjects', ['a', 'b', 'c', 'd', 'e', 'f', 'new']),
+      op({ op: 'moveGroup', id: 'g3', after: 'g2', before: null }),
+      op({ op: 'moveGroup', id: 'gone', after: null, before: null }),
+      op({ op: 'updateGroup', id: 'g2', name: 'House', color: 'green' }),
+      op({ op: 'updateGroup', id: 'gone', name: 'X' }),
+      op({ op: 'removeGroup', id: 'g1' }),
+      q('layoutProjects', ['a', 'b', 'c', 'd', 'e', 'f']),
+      op({ op: 'forgetProject', id: 'd' }),
+      op({ op: 'forgetProject', id: 'd' })
+    ]
+  },
+  {
+    name: 'folds_and_focus',
+    steps: [
+      op({ op: 'placeProjects', ids: ['a', 'b'] }),
+      op({ op: 'addGroup', id: 'g', name: 'G', after: null, before: null }),
+      q('isExpanded', 'a', 'a'),
+      q('isExpanded', 'b', 'a'),
+      q('isExpanded', 'b', null),
+      op({ op: 'setCollapsed', target: 'project', id: 'b', collapsed: false }),
+      op({ op: 'setCollapsed', target: 'project', id: 'a', collapsed: true }),
+      op({ op: 'setCollapsed', target: 'project', id: 'zz', collapsed: true }),
+      op({ op: 'setCollapsed', target: 'group', id: 'g', collapsed: true }),
+      op({ op: 'setCollapsed', target: 'folder', id: 'f', collapsed: true }),
+      op({ op: 'setCollapsed', target: 'section', id: 'quick-chats', collapsed: true }),
+      op({ op: 'setShowAll', section: 'quick-chats', showAll: true }),
+      q('isExpanded', 'a', 'a'),
+      q('isExpanded', 'b', 'a'),
+      op({ op: 'setFocusMode', on: false }),
+      op({ op: 'setFocusMode', on: false }),
+      q('isExpanded', 'c', 'a')
+    ]
+  },
+  {
+    name: 'chats_pins_moves_folders_archive',
+    steps: [
+      q('layoutChats', 'p', chats),
+      q('dropBounds', rowsWithout('c4'), 0),
+      op({
+        op: 'moveChat',
+        id: 'c4',
+        to: 'recent',
+        folderId: null,
+        lower: 'eFNBmUpnV',
+        upper: 'eFNBmUpmV'
+      }),
+      q('dropBounds', rowsWithout('c1'), 2),
+      q('dropBounds', rowsWithout('c1'), 99),
+      q('dropBounds', [], 0),
+      op({ op: 'setPinned', id: 'c3', pinned: true, lower: null, upper: null }),
+      op({ op: 'setPinned', id: 'c5', pinned: true, lower: 'V', upper: null }),
+      op({ op: 'moveChat', id: 'c5', to: 'pinned', folderId: null, lower: null, upper: 'V' }),
+      op({ op: 'setPinned', id: 'c2', pinned: false, lower: null, upper: null }),
+      op({ op: 'setPinned', id: 'c2', pinned: true, lower: 'V0', upper: '!' }),
+      op({ op: 'setPinned', id: 'c2', pinned: false, lower: null, upper: null }),
+      op({ op: 'addFolder', id: 'f1', projectId: 'p', name: 'Release', after: null, before: null }),
+      op({
+        op: 'addFolder',
+        id: 'f2',
+        projectId: 'p',
+        name: 'Ideas',
+        color: 'blue',
+        after: null,
+        before: 'f1'
+      }),
+      op({ op: 'addFolder', id: 'f3', projectId: 'q', name: 'Other', after: null, before: null }),
+      op({ op: 'moveFolder', id: 'f2', after: 'f1', before: null }),
+      op({ op: 'updateFolder', id: 'f1', name: 'Releases', color: 'red' }),
+      op({ op: 'moveChat', id: 'c1', to: 'recent', folderId: 'f1', lower: null, upper: null }),
+      op({ op: 'moveChat', id: 'c2', to: 'recent', folderId: 'f3', lower: null, upper: null }),
+      op({ op: 'moveChat', id: 'c3', to: 'recent', folderId: 'gone', lower: 'W', upper: 'V' }),
+      q('layoutChats', 'p', chats),
+      op({ op: 'setArchived', id: 'c5', archived: true, at: 100 }),
+      op({ op: 'setArchived', id: 'c4', archived: true, at: 200 }),
+      op({ op: 'setArchived', id: 'c1', archived: false, at: 300 }),
+      q('layoutChats', 'p', chats),
+      op({ op: 'resetChatPosition', id: 'c3' }),
+      op({ op: 'resetChatPosition', id: 'c3' }),
+      op({ op: 'removeFolder', id: 'f1' }),
+      op({ op: 'setArchived', id: 'c5', archived: false, at: 400 }),
+      op({ op: 'forgetChat', id: 'c4' }),
+      op({ op: 'forgetChat', id: 'c4' }),
+      q('layoutChats', 'p', chats),
+      op({ op: 'forgetProject', id: 'q' })
+    ]
+  },
+  {
+    name: 'parse_prune_and_import',
+    steps: [
+      ev('parse', null),
+      ev('parse', { version: 2 }),
+      ev('parse', {
+        version: 1,
+        focusMode: false,
+        groups: {
+          g: { name: 'G', key: 'V', color: 3, collapsed: 'yes' },
+          bad: { name: 'B', key: 'V0' }
+        },
+        projects: {
+          p: { groupId: 'g', key: 'a' },
+          q: { groupId: '', key: 'b', collapsed: true },
+          r: { key: 1 }
+        },
+        folders: { f: { projectId: 'p', name: 'F', key: 'V' }, x: { name: 'X', key: 'V' } },
+        chats: {
+          c: { pinKey: 'V', orderKey: '!', archivedAt: 'later' },
+          d: { folderId: 'f', archivedAt: 5 },
+          empty: { orderKey: 'V0' }
+        },
+        sections: { s: { showAll: true }, t: {} },
+        extra: true
+      }),
+      ev('prune', { projectIds: ['q'], chatIds: ['c', 'd'] }),
+      ev(
+        'fromProjectPrefs',
+        [
+          { id: 'g1', name: 'Work', projectIds: ['b', 'c'], isCollapsed: true, color: 'red' },
+          { id: 'g2', name: 'Home', projectIds: ['e', 'b'] }
+        ],
+        ['c', 'a', 'b', 'd']
+      ),
+      q('layoutProjects', ['a', 'b', 'c', 'd', 'e', 'new'])
+    ]
+  }
+]
+
+const layout: { current: SidebarLayoutRecord } = { current: emptySidebarLayout() }
+
+export const sidebarLayoutRecorder: StoreRecorder = {
+  store: 'sidebar-layout',
+  sources: [
+    'src/renderer/lib/sidebar-layout/ops.ts',
+    'src/renderer/lib/sidebar-layout/order-key.ts',
+    'src/renderer/lib/sidebar-layout/parse.ts',
+    'src/renderer/lib/sidebar-layout/view.ts'
+  ],
+  reset() {
+    layout.current = emptySidebarLayout()
+  },
+  seed(initial) {
+    layout.current = parseSidebarLayout(initial)
+  },
+  snapshot() {
+    return layout.current
+  },
+  dispatch({ action, args }) {
+    switch (action) {
+      case 'apply':
+        layout.current = applySidebarOp(layout.current, args[0] as SidebarOp)
+        return undefined
+      case 'parse':
+        layout.current = parseSidebarLayout(args[0])
+        return undefined
+      case 'prune':
+        layout.current = pruneSidebarLayout(
+          layout.current,
+          args[0] as { projectIds: string[]; chatIds: string[] }
+        )
+        return undefined
+      case 'fromProjectPrefs':
+        layout.current = sidebarLayoutFromProjectPrefs(
+          args[0] as Parameters<typeof sidebarLayoutFromProjectPrefs>[0],
+          args[1] as string[]
+        )
+        return undefined
+      case 'keyBetween':
+        try {
+          return keyBetween(args[0] as string | null, args[1] as string | null)
+        } catch {
+          return { error: 'invalid bounds' }
+        }
+      case 'spreadKeys':
+        return spreadKeys(args[0] as number)
+      case 'impliedKey':
+        return impliedKey(args[0] as number)
+      case 'layoutProjects':
+        return layoutSidebarProjects(layout.current, args[0] as string[])
+      case 'isExpanded':
+        return isProjectExpanded(layout.current, args[0] as string, args[1] as string | null)
+      case 'layoutChats':
+        return layoutSidebarChats(layout.current, args[0] as string, args[1] as SidebarChat[])
+      case 'dropBounds':
+        return chatDropBounds(layout.current, args[0] as SidebarChat[], args[1] as number)
+      default:
+        throw new Error(`unknown sidebar-layout action ${action}`)
+    }
+  }
+}

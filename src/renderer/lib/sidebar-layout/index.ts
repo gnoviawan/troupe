@@ -1,0 +1,20 @@
+/**
+ * The Rail's shared layout model (issue #2957): pure functions over the
+ * `sidebar/layout` record. The Rune model ports them one to one
+ * (`model::sidebar_layout`), pinned by the `sidebar-layout` store vectors.
+ */
+export { applySidebarOp, emptySidebarLayout, sortByKey } from './ops'
+export { impliedKey, isOrderKey, keyBetween, spreadKeys } from './order-key'
+export { parseSidebarLayout } from './parse'
+export {
+  chatDropBounds,
+  chatSortKey,
+  isProjectExpanded,
+  layoutSidebarChats,
+  layoutSidebarProjects,
+  pruneSidebarLayout,
+  type SidebarChat,
+  type SidebarChatLayout,
+  type SidebarProjectLayout,
+  sidebarLayoutFromProjectPrefs
+} from './view'
