@@ -418,6 +418,9 @@ impl State {
                 let sync = &mut self.session.sidebar;
                 sync.pending.retain(|op| !matches!(op, Op::ArrangeProjects { .. }));
                 sync.refresh();
+                // The store takes what is shown now, so a step before the read lands (a project
+                // selected) does not queue the refused arrangement again.
+                self.sidebar_push();
                 return self.sidebar_reconcile();
             }
             (Err(e), Write::Op(attempt)) if e.code == CAS_FAILED && attempt < WRITE_ATTEMPTS => {
@@ -432,7 +435,12 @@ impl State {
                 } else {
                     log::warn!("[sidebar-layout] writing the shared layout failed: {}", e.code);
                 }
+                let arrangement = matches!(self.session.sidebar.pending.front(), Some(Op::ArrangeProjects { .. }));
                 self.sidebar_drop_front();
+                if arrangement {
+                    // As above: the dropped arrangement leaves the store too.
+                    self.sidebar_push();
+                }
                 return self.sidebar_reconcile();
             }
         }
