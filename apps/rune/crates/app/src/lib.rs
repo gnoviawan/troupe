@@ -472,6 +472,8 @@ mod ssh_keys;
 mod ssh_keys_view;
 mod ssh_view;
 #[cfg(test)]
+mod subagent_detail_tests;
+#[cfg(test)]
 mod subagent_panel_tests;
 mod subagent_panel_view;
 mod subagent_tick;

@@ -1,4 +1,4 @@
-import { FORM_MESSAGE, MATRIX_PROMPTS, QUESTION } from '../agent/matrix-agent'
+import { DETAIL_SUBAGENTS, FORM_MESSAGE, MATRIX_PROMPTS, QUESTION } from '../agent/matrix-agent'
 import type { Action, Surface } from '../types'
 import { ATTACH_IMAGE, useOptionsAgent } from '../world'
 import {
@@ -54,6 +54,15 @@ const ask = (prompt: string, settleMs = 4000): Action[] => [
   wait(settleMs)
 ]
 const chatMenu = click(css('button[aria-label^="More actions for How does"]'))
+
+/**
+ * Open `title`'s detail from the agents tray, after `matrix subagent-detail` announced one
+ * running, one done and one failed subagent (the tray's rows: "1 working · 1 done · 1 failed").
+ */
+const OPEN_DETAIL = (title: string) => [
+  step('b-collapsed', ask(MATRIX_PROMPTS.subagentDetail, 5000), see('1 working')),
+  step('c-detail', [click(txt('1 working')), wait(600), click(txt(title)), wait(900)], see(title))
+]
 
 const THREAD_WINDOW = {
   id: 'chat.thread-window',
@@ -316,7 +325,52 @@ export const CHAT: Surface[] = [
         ask(MATRIX_PROMPTS.subagent, 5000),
         see('Explore the router', 'Write the router tests')
       ),
-      step('c-panel', [click(txt('Explore the router'))], see('Subagent of this chat'))
+      step('c-panel', [click(txt('Explore the router'))], see("You can't message it."))
+    ]
+  },
+  {
+    id: 'chat.subagent-detail-running',
+    area: 'chat',
+    title: 'Subagent detail: running',
+    source: { journey: 'subagent-detail' },
+    roi: '[data-subagent-detail]',
+    steps: [
+      DASHBOARD,
+      ...OPEN_DETAIL(DETAIL_SUBAGENTS.running.title),
+      step('d-footer', [], see('It reports back to this chat when it finishes.', 'Stop', 'Working'))
+    ]
+  },
+  {
+    id: 'chat.subagent-detail-done',
+    area: 'chat',
+    title: 'Subagent detail: done',
+    source: { journey: 'subagent-detail' },
+    roi: '[data-subagent-detail]',
+    steps: [
+      DASHBOARD,
+      ...OPEN_DETAIL(DETAIL_SUBAGENTS.done.title),
+      step('d-done', [], see('Done', "You can't message it."))
+    ]
+  },
+  {
+    id: 'chat.subagent-detail-result-only',
+    area: 'chat',
+    title: 'Subagent detail: result only',
+    source: { journey: 'subagent-detail' },
+    blocked:
+      'the result-only state needs a subagent whose agent reports the final result but no steps (`caps.transcript` final, an orchestrated run); the scripted agent speaks the RFD `subagent_update` form, which is a live transcript, so it cannot produce S13 yet. The Rune and React unit tests cover it (`subagent_detail_tests.rs`, `SubagentDetail.test.tsx`)',
+    steps: []
+  },
+  {
+    id: 'chat.subagent-detail-failed',
+    area: 'chat',
+    title: 'Subagent detail: failed',
+    source: { journey: 'subagent-detail' },
+    roi: '[data-subagent-detail]',
+    steps: [
+      DASHBOARD,
+      ...OPEN_DETAIL(DETAIL_SUBAGENTS.failed.title),
+      step('d-failed', [], see('Failed', DETAIL_SUBAGENTS.failed.error))
     ]
   },
   {

@@ -251,6 +251,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         on_link_secondary: Some(Rc::new(|s, url, at, _tx| s.open_link_menu(url, at))),
         scope,
         href_as_written: false,
+        body_font: None,
     }
 }
 
@@ -265,7 +266,6 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
             drawn.push(session_id.clone());
         }
     }
-    let c = &t.colors;
     let phone = place == ui::composer::view::Place::Phone;
     // The pane this view is drawn in: a table or diagram it opens becomes that pane's.
     let pane = model::workspace::find_pane_containing_tab(s.session.workspace.root(), tab.id()).map(|leaf| leaf.id.clone());
@@ -327,12 +327,13 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     // The desktop start block holds the composer itself.
     let chat = if start && !phone { chat } else { chat.child(composer) };
     let frame = row().key(format!("tab-body-{}", tab.id())).w_full().grow(1.0).min_h(0.0);
-    Some(match crate::subagent_panel_view::subagent_panel(s, t, session_id, phone) {
+    let title = tab_title(s, tab).unwrap_or_default();
+    Some(match crate::subagent_panel_view::subagent_panel(s, t, session_id, phone, &title) {
         Some(panel) if phone => frame.child(panel.w_full()),
-        Some(panel) => frame
-            .child(chat.min_w(0.0))
-            .child(panel.w_frac(0.38).min_w(320.0).max_w(480.0).border_sides([0.0, 0.0, 0.0, 1.0], c.border)),
-        None => frame.child(chat),
+        // The detail covers the chat column, composer and all; the chat stays mounted under it.
+        Some(panel) => frame.child(crate::subagent_panel_view::chat_column(chat, session_id, true)).child(panel),
+        None if phone => frame.child(chat),
+        None => frame.child(crate::subagent_panel_view::chat_column(chat, session_id, false)),
     })
 }
 

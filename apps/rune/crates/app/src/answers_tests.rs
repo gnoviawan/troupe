@@ -160,6 +160,10 @@ fn the_subagent_panel_stops_a_running_subagent_through_the_host() {
     assert!(present(&rt, "subagent-row-termul-subagent:child-explore"), "the dispatch shows as a row of the open tray");
     tap(&mut rt, "subagent-row-termul-subagent:child-explore");
     assert!(present(&rt, "subagent-panel-termul-subagent:child-explore"), "the row opens the panel");
+    // The detail lands 60 ms after the chat starts leaving; it takes input once it has.
+    for _ in 0..4 {
+        rt.frame(0.1);
+    }
     tap(&mut rt, "subagent-stop-chat-1");
     assert_eq!(
         sent(&rt.state, WsRequestType::StopSubagent),

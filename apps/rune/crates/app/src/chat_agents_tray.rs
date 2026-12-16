@@ -32,7 +32,7 @@ pub(crate) fn agents_tray(s: &State, t: &'static Tokens, session_id: &str, place
         still: ui::base::shimmer_text::reduced_motion(),
         narrow: s.session.composer.widths.get(&crate::composer::Host::Chat(session_id.to_owned())).copied().is_some_and(|w| w > 0.0 && w < view::HINT_MIN_W),
     };
-    let (toggle_id, command_id, collapse_id) = (session_id.to_owned(), session_id.to_owned(), session_id.to_owned());
+    let (toggle_id, command_id, open_id) = (session_id.to_owned(), session_id.to_owned(), session_id.to_owned());
     let actions = view::Actions {
         toggle: Rc::new(move |s: &mut State, tx: &mut Tx, open: bool| {
             if phone {
@@ -46,7 +46,7 @@ pub(crate) fn agents_tray(s: &State, t: &'static Tokens, session_id: &str, place
             s.set_tray_open(&command_id, false, tx);
             s.reveal_tool_card(&command_id, &tool, tx);
         }),
-        collapse: Rc::new(move |s: &mut State, tx: &mut Tx| s.set_tray_open(&collapse_id, false, tx)),
+        open: Rc::new(move |s: &mut State, tx: &mut Tx, tool: &str| s.subagent_opened(&open_id, tool, tx)),
     };
     view::tray(t, s, spec, crate::chat_view::lenses(), &actions)
 }
