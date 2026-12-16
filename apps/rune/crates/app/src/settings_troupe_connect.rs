@@ -148,6 +148,10 @@ pub struct TroupeConnectUi {
     /// Fleet replies sent before this are stale: a newer read applied, or a removal made what
     /// they read out of date (the lobby refreshes while older reads are still out).
     pub fleet_floor: u64,
+    /// The sign-in generation the last fleet reply (or failure) was for. Until it matches the
+    /// current one the list has never been read for this session, so the lobby shows a loading
+    /// row instead of "No computers linked yet".
+    pub fleet_read_generation: Option<u64>,
     /// The attachments of the launch an intent started (`intent_launch_seq`): an aborted
     /// launch puts them back with its prompt.
     pub intent_launch_attachments: Vec<ui::composer::Attachment>,
@@ -206,6 +210,7 @@ impl Default for TroupeConnectUi {
             switch_seq: 0,
             fleet_seq: 0,
             fleet_floor: 0,
+            fleet_read_generation: None,
             intent_launch_attachments: Vec::new(),
             sign_out_unconfirmed: false,
             notice_host_writes: None,

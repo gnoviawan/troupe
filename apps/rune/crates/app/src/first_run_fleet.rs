@@ -7,12 +7,15 @@ use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use ui::settings::{Tone, toned_notice};
 use ui::type_::{mono, sans};
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
 
 /// How often the token screen re-reads the fleet while signed in (`HostedFleetLobby`'s 5 s).
 pub(crate) const TOKEN_FLEET_REFRESH_SECS: f64 = 5.0;
+
+/// The computer list before its first read (`HostedFleetLobby`'s `FLEET_LOADING`).
+pub(crate) const FLEET_LOADING: &str = "Loading your computers…";
 
 /// The `troupe-server connect request` line for a headless server: `--url` names a Connect
 /// server other than the default, as React's lobby does.
@@ -68,6 +71,12 @@ impl State {
         self.first_run.token_error = None;
         self.first_run.sign_in_pressed = true;
         self.troupe_connect_sign_in_oauth();
+    }
+
+    /// The signed-in fleet has been read (or failed to read) at least once for this session.
+    /// Before that an empty list means "not known yet", not "no computers".
+    pub(crate) fn troupe_connect_fleet_read(&self) -> bool {
+        self.troupe_connect.fleet_read_generation == Some(self.troupe_connect.model.sign_in_generation)
     }
 
     /// The failure the token screen shows for a sign-in (`model::setup::sign_in`).
@@ -198,6 +207,7 @@ pub(crate) fn card(s: &State, t: &'static Tokens, phone: bool) -> El {
         .unwrap_or(DEFAULT_MAX_HOSTS);
     let active = m.entitlement.as_ref().map_or(m.fleet_hosts.len() as u32, |e| e.active_hosts);
     let plan = m.entitlement.as_ref().map_or("free", |e| e.plan.as_str());
+    let fleet_loading = !s.troupe_connect_fleet_read() && m.fleet_hosts.is_empty();
     let header = row()
         .key("token-fleet-account")
         .w_full()
@@ -225,12 +235,12 @@ pub(crate) fn card(s: &State, t: &'static Tokens, phone: bool) -> El {
                         .single_line()
                         .truncate(),
                 )
-                .child(
+                .children((!fleet_loading || m.entitlement.is_some()).then(|| {
                     text(plan_summary_label(plan, active, max_hosts))
                         .key("token-fleet-plan")
                         .font(sans(12.0, 400.0, 16.0))
-                        .color(c.muted_foreground),
-                ),
+                        .color(c.muted_foreground)
+                })),
         )
         .child(
             row()
@@ -281,7 +291,20 @@ pub(crate) fn card(s: &State, t: &'static Tokens, phone: bool) -> El {
                 crate::settings_troupe_connect_view::pending_request_rows(s, t, phone),
             ));
     }
-    let rows = if m.fleet_hosts.is_empty() {
+    let rows = if fleet_loading {
+        vec![
+            row()
+                .key("token-fleet-loading")
+                .w_full()
+                .px(16.0)
+                .py(16.0)
+                .gap(8.0)
+                .items_center()
+                .role("status")
+                .child(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false))
+                .child(text(FLEET_LOADING).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+        ]
+    } else if m.fleet_hosts.is_empty() {
         vec![
             col()
                 .key("token-fleet-empty")
@@ -317,7 +340,7 @@ pub(crate) fn card(s: &State, t: &'static Tokens, phone: bool) -> El {
         "token-fleet-hosts-heading",
         "Your computers",
         "Pick an online computer to open its workspace.",
-        Some(format!("{} of {max_hosts}", m.fleet_hosts.len())),
+        (!fleet_loading).then(|| format!("{} of {max_hosts}", m.fleet_hosts.len())),
     ))
     .child(ui::settings::card(t, "token-fleet-list", rows))
 }

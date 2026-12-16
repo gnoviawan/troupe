@@ -124,6 +124,17 @@ export function takeCrossHostLaunchIntent(forHostId: string): CrossHostLaunchInt
   }
 }
 
+/** The signed-in fleet has not been read for this session yet: show loading, not "no computers". */
+export function isFleetLoading(
+  state: Pick<TroupeConnectState, 'session' | 'fleetHosts' | 'fleetReadFor'>
+): boolean {
+  return (
+    state.session !== null &&
+    state.fleetHosts.length === 0 &&
+    state.fleetReadFor !== state.session.sessionToken
+  )
+}
+
 export interface TroupeConnectState {
   initialized: boolean
   loading: boolean
@@ -133,6 +144,11 @@ export interface TroupeConnectState {
   session: ConnectPersistedSession | null
   entitlement: ConnectEntitlement | null
   fleetHosts: FleetHostRecord[]
+  /**
+   * The session token the published fleet was read (or failed to read) with. While it
+   * differs from the current session's, an empty `fleetHosts` means "not read yet".
+   */
+  fleetReadFor: string | null
   pendingRequests: PendingHeadlessHostRequest[]
   githubRepos: ConnectRemoteRepo[]
   hostStatus: ConnectLinkStatus | null
@@ -350,6 +366,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
   session: null,
   entitlement: null,
   fleetHosts: [],
+  fleetReadFor: null,
   pendingRequests: [],
   githubRepos: [],
   hostStatus: null,
@@ -569,6 +586,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       session: updatedSession,
       entitlement,
       fleetHosts,
+      fleetReadFor: updatedSession?.sessionToken ?? null,
       pendingRequests,
       githubRepos: [...mergedMap.values()],
       composerTargetHostId: nextComposerTargetHostId,

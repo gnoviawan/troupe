@@ -78,6 +78,7 @@ impl State {
                 }
                 self.troupe_connect.fleet_floor = seq;
                 self.troupe_connect.model.loading = false;
+                self.troupe_connect.fleet_read_generation = Some(generation);
                 match result {
                     Ok(value) => {
                         if let Ok(fleet) = serde_json::from_value::<ConnectFleetReply>(value) {
