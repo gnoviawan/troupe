@@ -71,9 +71,28 @@ export function planChatDrop(
   return planChatPlace(layout, projectId, chats, draggedId, to, index)
 }
 
+/**
+ * The archived of `cards`, newest archive first: the project's Archived
+ * shelf. None without a layout.
+ */
+export function archivedChatCards(
+  cards: ChatCardData[],
+  layout: SidebarLayoutRecord | null,
+  projectId: string
+): ChatCardData[] {
+  if (!layout) return []
+  const byId = new Map(cards.map((card) => [card.entry.id, card]))
+  return layoutSidebarChats(layout, projectId, chatsOf(cards)).archived.flatMap((id) => {
+    const card = byId.get(id)
+    return card ? [card] : []
+  })
+}
+
 /** What a chat row's menu and keys can do to its place. */
 export interface ChatArrange {
   pinned: boolean
+  /** In the Archived shelf, out of the lists (Unarchive brings it back where it was). */
+  archived: boolean
   /** The chat has a manual place among the unpinned ones (Reset position applies). */
   placed: boolean
   canMoveUp: boolean
@@ -81,6 +100,8 @@ export interface ChatArrange {
   pin: (pinned: boolean) => void
   move: (step: -1 | 1) => void
   reset: () => void
+  /** Archive (`true`) or unarchive (`false`) the chat. */
+  archive: (archived: boolean) => void
   /** Whether `draggedId` can drop on this row: another chat of this project. */
   takes: (draggedId: string) => boolean
   /** Drop `draggedId` above or below this row; `false` when nothing changed. */
@@ -103,6 +124,7 @@ export function useChatArrange(
       const entry = ownEntry(layout.chats, chatId)
       return {
         pinned: entry?.pinKey !== undefined,
+        archived: entry?.archivedAt !== undefined,
         placed: entry?.orderKey !== undefined,
         canMoveUp: planChatMove(layout, projectId, chats, chatId, -1) !== null,
         canMoveDown: planChatMove(layout, projectId, chats, chatId, 1) !== null,
@@ -122,7 +144,14 @@ export function useChatArrange(
           logRailEvent(`reset chat position ${chatId}`)
           dispatchSidebarOp({ op: 'resetChatPosition', id: chatId })
         },
-        takes: (draggedId) => draggedId !== chatId && chats.some((chat) => chat.id === draggedId),
+        archive: (archived) => {
+          logRailEvent(`${archived ? 'archive' : 'unarchive'} chat ${chatId}`)
+          dispatchSidebarOp({ op: 'setArchived', id: chatId, archived, at: Date.now() })
+        },
+        takes: (draggedId) =>
+          entry?.archivedAt === undefined &&
+          draggedId !== chatId &&
+          chats.some((chat) => chat.id === draggedId),
         drop: (draggedId, edge) => {
           const ops = planChatDrop(layout, projectId, chats, draggedId, chatId, edge)
           if (!ops) return false

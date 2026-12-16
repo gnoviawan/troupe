@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { ChatDeleteConfirmDialog } from '@/components/chat/ChatHistoryTab'
 import { Pin } from '@/components/icons'
 import { ProjectIcon } from '@/components/ProjectIcon'
@@ -25,6 +25,7 @@ import { useChatCardActions } from '../use-chat-card-actions'
 import { type ChatRowMenuActions, useChatRowMenuActions } from '../use-chat-row-menu-actions'
 import { isOpenChatCard, useChatLiveState, useProjectChats } from '../use-project-chats'
 import { RailChatAgents, stackAgentIds } from './rail-agent-stack'
+import { RailArchivedShelf } from './rail-archived-shelf'
 import {
   type ChatArrange,
   type ChatDropEdge,
@@ -383,12 +384,14 @@ export function RailProjectChats({
   rename: renameProp
 }: RailProjectChatsProps): React.JSX.Element | null {
   const collapsed = useRailCollapsed()
-  const { cards, openChatId } = useProjectChats(project)
+  const { cards, archived, openChatId } = useProjectChats(project)
+  // Archived chats take Unarchive from the same arrange actions as the rest.
+  const arrangeCards = useMemo(() => [...cards, ...archived], [cards, archived])
   // The peek always lists the chats: it is how the collapsed Rail shows them.
   const hidden = !useProjectChatsExpanded(project.id) && !peek
   const { onOpen } = useChatCardActions()
   const { onDelete, ...menuActions } = useChatRowMenuActions(project.id)
-  const arrangeFor = useChatArrange(project.id, cards)
+  const arrangeFor = useChatArrange(project.id, arrangeCards)
   const [deleteTarget, setDeleteTarget] = useState<ProjectChatEntry | null>(null)
   const [chatMenuOpen, setChatMenuOpen] = useState(false)
   const groupRef = useRef<HTMLDivElement>(null)
@@ -475,7 +478,7 @@ export function RailProjectChats({
   )
 
   // The collapsed Rail has no chevron: a hidden list is simply not drawn.
-  if (cards.length === 0 || (hidden && collapsed)) return deleteConfirm
+  if ((cards.length === 0 && archived.length === 0) || (hidden && collapsed)) return deleteConfirm
   const openIndex = cards.findIndex((card) => isOpenChatCard(card, openChatId))
   const group = (
     <RailChatGroup
@@ -542,6 +545,28 @@ export function RailProjectChats({
         })}
       </RailChatList>
       <RailShowMore nested />
+      {!peek && !collapsed && (
+        <RailArchivedShelf projectId={project.id} count={archived.length}>
+          {archived.map((card) => (
+            <li key={card.entry.id}>
+              <RailProjectChatRow
+                card={card}
+                open={isOpenChatCard(card, openChatId)}
+                dragging={false}
+                canDrag={false}
+                onOpenChat={openChat}
+                onDragChat={dragChat}
+                onDragChatEnd={endDragChat}
+                menuActions={menuActions}
+                onRequestDelete={requestDelete}
+                onRequestRename={rename.onStart}
+                onMenuOpenChange={changeChatMenuOpen}
+                arrange={arrangeFor(card.entry.id)}
+              />
+            </li>
+          ))}
+        </RailArchivedShelf>
+      )}
     </RailChatGroup>
   )
   if (!collapsed) {

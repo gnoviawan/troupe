@@ -302,6 +302,37 @@ describe('RailProjectChats', () => {
     useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   })
 
+  it('archives a chat into the Archived shelf, opens the shelf and unarchives it', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2)] })
+    useSidebarLayoutStore.setState({
+      layout: emptySidebarLayout(),
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+    render(<RailProjectChats project={project} isOpenProject />)
+    expect(screen.queryByTestId('rail-archived-shelf')).toBeNull()
+    act(() => {
+      useSidebarLayoutStore
+        .getState()
+        .dispatch({ op: 'setArchived', id: 'a', archived: true, at: 10 })
+    })
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual(['Chat b'])
+    const shelf = screen.getByRole('button', { name: 'Archived (1)' })
+    expect(shelf).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('list', { name: 'Archived chats' })).toBeNull()
+    fireEvent.click(shelf)
+    expect(shelf).toHaveAttribute('aria-expanded', 'true')
+    const archivedList = screen.getByRole('list', { name: 'Archived chats' })
+    expect(within(archivedList).getByRole('button', { name: 'Chat a' })).toBeInTheDocument()
+    expect(useSidebarLayoutStore.getState().layout?.sections['archived:p1']).toEqual({
+      collapsed: false
+    })
+  })
+
   it('takes no drop on a row while nothing of this list is dragged', () => {
     useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
     useSidebarLayoutStore.setState({ layout: emptySidebarLayout(), dispatch: () => true })

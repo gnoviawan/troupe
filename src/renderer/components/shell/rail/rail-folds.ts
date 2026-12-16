@@ -63,3 +63,21 @@ export function useShowAllChats(section: string | undefined): [boolean, (next: b
   }
   return [shared ?? local, set]
 }
+
+/** The `sections` key of a project's Archived shelf. */
+export const archivedSection = (projectId: string): string => `archived:${projectId}`
+
+/**
+ * Whether a project's Archived shelf is open: shut unless the user opened it
+ * (`collapsed: false` in the shared layout), and kept for every device.
+ */
+export function useArchivedShelfOpen(projectId: string): [boolean, () => void] {
+  const layout = useSidebarLayout()
+  const section = archivedSection(projectId)
+  const open = layout ? ownEntry(layout.sections, section)?.collapsed === false : false
+  const toggle = (): void => {
+    logRailEvent(`${open ? 'close' : 'open'} archived chats ${projectId}`)
+    dispatchSidebarOp({ op: 'setCollapsed', target: 'section', id: section, collapsed: open })
+  }
+  return [open, toggle]
+}

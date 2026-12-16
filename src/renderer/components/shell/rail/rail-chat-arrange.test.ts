@@ -5,6 +5,7 @@ import { applySidebarOp, emptySidebarLayout } from '@/lib/sidebar-layout'
 import { useSidebarLayoutStore } from '@/stores/sidebar-layout-store'
 import type { ChatCardData } from '../chat-cards'
 import {
+  archivedChatCards,
   chatDropEdge,
   chatMoveKey,
   orderChatCards,
@@ -95,6 +96,20 @@ describe('chat arrange', () => {
     expect(planChatDrop(layout, 'p', chats, 'c1', 'gone', 'after')).toBeNull()
     expect(planChatDrop(layout, 'p', chats, 'c1', 'c2', 'before')).toBeNull()
     expect(planChatDrop(layout, 'p', chats, 'c1', 'c2', 'after')).toHaveLength(1)
+  })
+
+  it('archives a chat out of the lists and unarchives it back to its place', () => {
+    const sent = shared()
+    const hook = renderHook(() => useChatArrange('p', cards))
+    const layout = () => useSidebarLayoutStore.getState().layout
+    act(() => hook.result.current('c2')?.archive(true))
+    expect(ids(orderChatCards(cards, layout(), 'p'))).toEqual(['c1', 'c3'])
+    expect(ids(archivedChatCards(cards, layout(), 'p'))).toEqual(['c2'])
+    expect(hook.result.current('c2')).toMatchObject({ archived: true })
+    expect(hook.result.current('c2')?.takes('c1')).toBe(false)
+    act(() => hook.result.current('c2')?.archive(false))
+    expect(ids(orderChatCards(cards, layout(), 'p'))).toEqual(['c1', 'c2', 'c3'])
+    expect(sent.map((op) => op.op)).toEqual(['setArchived', 'setArchived'])
   })
 
   it('reads the half of the row the pointer is over', () => {

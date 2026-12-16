@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 import { ReloadChatMenuItem } from '@/components/chat/ReloadChatMenuItem'
 import {
+  Archive,
+  ArchiveRestore,
   ArrowDown,
   ArrowUp,
   Columns2,
@@ -80,7 +82,18 @@ export function RailChatMenu({
             <PopOut className={ICON} /> Open in new window
           </ContextMenuItem>
         )}
-        {arrange && (
+        {arrange?.archived && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              onSelect={() => arrange.archive(false)}
+              data-testid="rail-chat-unarchive"
+            >
+              <ArchiveRestore className={ICON} /> Unarchive
+            </ContextMenuItem>
+          </>
+        )}
+        {arrange && !arrange.archived && (
           <>
             <ContextMenuSeparator />
             <ContextMenuItem
@@ -108,6 +121,9 @@ export function RailChatMenu({
                 <RotateCcw className={ICON} /> Reset position
               </ContextMenuItem>
             )}
+            <ContextMenuItem onSelect={() => arrange.archive(true)} data-testid="rail-chat-archive">
+              <Archive className={ICON} /> Archive
+            </ContextMenuItem>
           </>
         )}
         <ContextMenuSeparator />
