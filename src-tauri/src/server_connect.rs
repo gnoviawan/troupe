@@ -217,6 +217,30 @@ pub(crate) async fn wait_for_pending_approval(
     ExitCode::from(1)
 }
 
+/// Human output of `troupe-server connect status`.
+pub(crate) fn status_text(st: &ConnectLinkStatus) -> String {
+    if st.linked && st.link_lost {
+        format!(
+            "Link lost: Troupe Connect ({}) no longer has this computer linked\n  Computer: {} ({})\n  Workspace: {}\n  Run `troupe-server connect` to link it again, or turn Reachable through Troupe Connect off and on in Settings -> Remote access.",
+            st.connect_url, st.display_name, st.host_id, st.workspace_root
+        )
+    } else if st.linked {
+        format!(
+            "Linked to Troupe Connect ({})\n  Account: @{}\n  Computer: {} ({})\n  Workspace: {}",
+            st.connect_url,
+            st.github_login.as_deref().unwrap_or("unknown"),
+            st.display_name,
+            st.host_id,
+            st.workspace_root
+        )
+    } else {
+        format!(
+            "Not linked to Troupe Connect ({})\n  Computer: {} ({})",
+            st.connect_url, st.display_name, st.host_id
+        )
+    }
+}
+
 fn linked_line(st: &ConnectLinkStatus) -> String {
     match st.github_login.as_deref() {
         Some(login) => format!("Linked to @{login}"),
@@ -301,20 +325,8 @@ pub fn run(args: &[String]) -> ExitCode {
                         "{}",
                         serde_json::to_string_pretty(&st).unwrap_or_else(|_| "{}".into())
                     );
-                } else if st.linked {
-                    println!(
-                        "Linked to Troupe Connect ({})\n  Account: @{}\n  Computer: {} ({})\n  Workspace: {}",
-                        st.connect_url,
-                        st.github_login.as_deref().unwrap_or("unknown"),
-                        st.display_name,
-                        st.host_id,
-                        st.workspace_root
-                    );
                 } else {
-                    println!(
-                        "Not linked to Troupe Connect ({})\n  Computer: {} ({})",
-                        st.connect_url, st.display_name, st.host_id
-                    );
+                    println!("{}", status_text(&st));
                 }
                 ExitCode::SUCCESS
             }

@@ -606,7 +606,8 @@
         "displayName",
         "e2eeOnly",
         "workspaceRoot",
-        "relayConnected"
+        "relayConnected",
+        "linkLost"
       ],
       "type": "object"
     },

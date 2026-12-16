@@ -979,3 +979,46 @@ async fn a_successful_heartbeat_clears_a_lost_link() {
     assert!(!status.link_lost);
     assert_eq!(status.last_error, None);
 }
+
+#[tokio::test]
+async fn a_lost_link_is_visible_to_another_process_until_relinked() {
+    let url = serve_heartbeat((
+        StatusCode::NOT_FOUND,
+        json!({ "error": "Host not linked", "code": "HOST_NOT_LINKED" }),
+    ))
+    .await;
+    let dir = TempDir::new().unwrap();
+    linked_to(&dir, &url);
+    send_heartbeat(dir.path(), None).await.expect_err("Connect forgot the host");
+
+    // `troupe-server connect status` runs in its own process with a fresh runtime.
+    *runtime_for_dir(dir.path()).link_health.lock() = LinkHealth::Healthy;
+    assert!(current_status(dir.path()).link_lost);
+
+    unlink_host(dir.path()).await.ok();
+    linked_to(&dir, &url);
+    assert!(!current_status(dir.path()).link_lost);
+}
+
+#[tokio::test]
+async fn a_host_not_linked_reply_for_a_replaced_token_does_not_mark_the_new_link_lost() {
+    let dir = TempDir::new().unwrap();
+    // A relink stored a new token while the old token's heartbeat was in flight.
+    ConnectConfigFile {
+        linked: true,
+        connect_url: "https://connect.example".into(),
+        host_link_token: Some("thl_fresh".into()),
+        ..Default::default()
+    }
+    .save(dir.path())
+    .unwrap();
+
+    assert!(!record_host_not_linked(dir.path(), "thl_forgotten", "https://connect.example"));
+    assert_eq!(*runtime_for_dir(dir.path()).link_health.lock(), LinkHealth::Healthy);
+    let status = current_status(dir.path());
+    assert!(!status.link_lost);
+    assert_eq!(status.last_error, None);
+
+    assert!(record_host_not_linked(dir.path(), "thl_fresh", "https://connect.example"));
+    assert!(current_status(dir.path()).link_lost);
+}

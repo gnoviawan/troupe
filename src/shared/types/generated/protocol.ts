@@ -275,7 +275,7 @@ export type ConnectLinkStatus = {
    * Troupe Connect answered `HOST_NOT_LINKED`: it has no record of this
    * linked host. Linking again restores it.
    */
-  linkLost?: boolean
+  linkLost: boolean
   linked: boolean
   managedHostname?: string
   maxHosts?: number
