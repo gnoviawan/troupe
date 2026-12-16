@@ -42,6 +42,15 @@ export interface RailController {
  * drag-over group, the archived toggle, and the targets of its dialogs. The
  * `ProjectSidebar` view only lays these out.
  */
+/** A group's projects by name, in its order (gone ones left out). */
+function projectNamesOf(group: ProjectGroup): string[] {
+  const { projects } = useProjectStore.getState()
+  return group.projectIds.flatMap((id) => {
+    const project = projects.find((p) => p.id === id)
+    return project ? [project.name] : []
+  })
+}
+
 export function useRailController({
   projects,
   activeProjectId,
@@ -77,6 +86,7 @@ export function useRailController({
   const [groupDeleteConfirm, setGroupDeleteConfirm] = useState<{
     group: ProjectGroup
     deleteProjects: boolean
+    projectNames: string[]
   } | null>(null)
 
   // Last right-click coordinates, captured so the `ColorPickerPopover` (a
@@ -209,7 +219,7 @@ export function useRailController({
 
   const handleConfirmDeleteGroup = useCallback(
     (group: ProjectGroup, deleteProjects: boolean): void => {
-      setGroupDeleteConfirm({ group, deleteProjects })
+      setGroupDeleteConfirm({ group, deleteProjects, projectNames: projectNamesOf(group) })
     },
     []
   )
@@ -221,7 +231,7 @@ export function useRailController({
       if (deleteProjects && now && now.projectIds.join('\n') !== group.projectIds.join('\n')) {
         // Another device changed the group while its delete was open: show its projects now
         // and ask again.
-        setGroupDeleteConfirm({ group: now, deleteProjects })
+        setGroupDeleteConfirm({ group: now, deleteProjects, projectNames: projectNamesOf(now) })
         return
       }
       removeGroup(group.id, deleteProjects)

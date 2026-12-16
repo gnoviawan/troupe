@@ -244,7 +244,7 @@ fn the_peeks_show_more_is_its_own_and_resets_when_the_peek_closes() {
     assert!(present(&rt, "rail-peek-chat-chat-6"));
     assert_eq!(label(&rt, "rail-peek-show-more-p-a"), "Show less");
     // The collapsed rail's own list stays folded.
-    assert!(!rt.state.rail.shown_all.contains("p-a"));
+    assert!(!rt.state.rail.shown_all.contains("project:p-a"));
     assert!(!present(&rt, "rail-chat-chat-6"));
     rt.state.rail.peek.close();
     leave(&mut rt);
@@ -253,7 +253,7 @@ fn the_peeks_show_more_is_its_own_and_resets_when_the_peek_closes() {
     // And the collapsed rail's "···" leaves the peek folded.
     rt.state.rail.peek.close();
     leave(&mut rt);
-    rt.state.rail.shown_all.insert("p-a".into());
+    rt.state.rail.shown_all.insert("project:p-a".into());
     rt.frame(0.2);
     rest_on(&mut rt, "rail-chat-chat-0", 30.0);
     assert_eq!(label(&rt, "rail-peek-show-more-p-a"), "Show 2 more");
