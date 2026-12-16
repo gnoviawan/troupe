@@ -310,8 +310,17 @@ impl DesktopBrowserHost {
     /// request no longer stops it: closing the record makes a late
     /// `finish_create` refuse it, so it neither goes live nor is announced.
     async fn abandon_agent_tab(&self, label: &str) {
-        self.registry.lock().forget_pending(label);
-        self.destroy_tab_inner(label).await;
+        if self.mark_agent_tab_abandoned(label) {
+            self.surface.close(label).await;
+        }
+    }
+
+    /// The registry half of [`Self::abandon_agent_tab`], for a caller that
+    /// cannot await. Returns whether the webview still needs closing.
+    fn mark_agent_tab_abandoned(&self, label: &str) -> bool {
+        let mut registry = self.registry.lock();
+        registry.forget_pending(label);
+        registry.begin_close(label)
     }
 
     async fn destroy_tab_inner(&self, label: &str) {

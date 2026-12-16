@@ -1101,6 +1101,39 @@ async fn a_windowless_agent_tab_still_building_when_stop_lands_is_closed_unannou
     assert_eq!(registry.default_tab("s1"), None);
 }
 
+/// Dropping the open's guard closes the record before the build's next
+/// poll, so a build that resumes right after Stop cannot go live.
+#[tokio::test]
+async fn a_dropped_agent_tab_open_closes_its_build_before_the_build_resumes() {
+    let h = harness_windowless(FakeEngine::new(webview2_like()));
+    let label = tabs::mint_agent_label();
+    let _opened = h
+        .host
+        .registry
+        .lock()
+        .expect_agent_tab(&label, "s1", "https://example.com/one", super::ports::TabProfile::Ephemeral)
+        .unwrap();
+    h.host.registry.lock().begin_create(&label, "about:blank").unwrap();
+    drop(actions::AbandonOnDrop {
+        host: Arc::downgrade(&h.host),
+        label: Some(label.clone()),
+    });
+    let mut registry = h.host.registry.lock();
+    assert!(!registry.finish_create(&label), "the build is refused");
+    assert_eq!(registry.default_tab("s1"), None);
+}
+
+/// A user tab opened at about:blank loads nothing, so it is not left loading.
+#[tokio::test]
+async fn a_user_tab_opened_at_about_blank_is_not_left_loading() {
+    let h = harness_with(FakeEngine::new(webview2_like()));
+    let user = "tab-3e0f5a41-8293-4d5e-8f60-6b7c8d9e0f1a";
+    h.host.create_tab(user, "about:blank", bounds()).await.unwrap();
+    h.settle_events().await;
+    let view = h.host.registry.lock().view(user).unwrap();
+    assert_eq!((view.url.as_str(), view.loading), ("about:blank", false));
+}
+
 /// The desktop pane announces first: its renderer builds the tab on the event.
 #[tokio::test]
 async fn a_pane_host_announces_its_agent_tab_for_the_renderer_to_build() {

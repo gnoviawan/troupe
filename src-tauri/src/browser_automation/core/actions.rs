@@ -613,9 +613,9 @@ impl DesktopBrowserHost {
 mod tests;
 
 /// Abandons an agent tab whose open was dropped before it finished.
-struct AbandonOnDrop {
-    host: std::sync::Weak<DesktopBrowserHost>,
-    label: Option<String>,
+pub(super) struct AbandonOnDrop {
+    pub(super) host: std::sync::Weak<DesktopBrowserHost>,
+    pub(super) label: Option<String>,
 }
 
 impl Drop for AbandonOnDrop {
@@ -623,6 +623,11 @@ impl Drop for AbandonOnDrop {
         let (Some(label), Some(host)) = (self.label.take(), self.host.upgrade()) else {
             return;
         };
-        super::spawn(async move { host.abandon_agent_tab(&label).await });
+        // Closed here, not in the spawned task: a build polled before that
+        // task runs would otherwise go live and be announced.
+        if host.mark_agent_tab_abandoned(&label) {
+            let surface = host.surface.clone();
+            super::spawn(async move { surface.close(&label).await });
+        }
     }
 }
