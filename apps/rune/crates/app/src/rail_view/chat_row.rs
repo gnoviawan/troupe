@@ -267,6 +267,27 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
             }
         })
         .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
+            // The rail's rows (not the peek's): Left goes to the project, P pins or unpins and E
+            // archives (`rail_keys`).
+            if let (Some(row_key), Some(project)) = (crate::rail_keys::row_key(key), move_project.as_deref())
+                && let Some(arrange) = s.chat_arrange(project, &move_id)
+            {
+                match row_key {
+                    crate::rail_keys::RowKey::Fold => {
+                        tx.focus_when_shown(format!("project-item-{project}"), false);
+                        return true;
+                    }
+                    crate::rail_keys::RowKey::Pin if !arrange.archived => {
+                        s.pin_chat(project, &move_id, !arrange.pinned);
+                        return true;
+                    }
+                    crate::rail_keys::RowKey::Archive => {
+                        s.archive_chat(&move_id, !arrange.archived);
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
             // Alt+Up / Alt+Down moves a project chat one row (`chatMoveKey`).
             if let (Some(step), Some(project)) = (crate::rail_arrange::move_key(key), move_project.as_deref()) {
                 if s.chat_arrange(project, &move_id).is_some() {
@@ -431,6 +452,17 @@ fn folder_row(
     let (row_project, row_id) = (project.to_owned(), id.to_owned());
     e.child(trailing)
         .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
+            match crate::rail_keys::row_key(key) {
+                Some(crate::rail_keys::RowKey::Fold) if !collapsed => {
+                    s.set_chat_folder_collapsed(&key_id, true);
+                    return true;
+                }
+                Some(crate::rail_keys::RowKey::Unfold) if collapsed => {
+                    s.set_chat_folder_collapsed(&key_id, false);
+                    return true;
+                }
+                _ => {}
+            }
             if key.key != rune::Key::Function(2) || key.mods != rune::Mods::default() {
                 return false;
             }

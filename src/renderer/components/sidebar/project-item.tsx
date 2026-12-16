@@ -2,6 +2,7 @@ import type { GitDiffStat } from '@shared/types/ipc.types'
 import { type KeyboardEvent, memo, useEffect, useRef } from 'react'
 import { ChevronRight, MoreHorizontal, Plus, Settings } from '@/components/icons'
 import { ProjectIcon } from '@/components/ProjectIcon'
+import { moveRailFocus, RAIL_ROW_ATTR, railRowKey } from '@/components/shell/rail/rail-keys'
 import { RAIL_LABEL_FADE_CLASS } from '@/components/shell/rail/rail-motion'
 import { RailTooltip } from '@/components/shell/rail-button'
 import { RAIL_ICON_BOX_CLASS, RAIL_ROW_INSET_CLASS } from '@/components/shell/rail-layout'
@@ -129,7 +130,20 @@ export const ProjectItem = memo(function ProjectItem({
             <button
               type="button"
               onClick={isEditing ? undefined : onClick}
+              {...{ [RAIL_ROW_ATTR]: 'project' }}
               onKeyDown={(e) => {
+                // Up and Down move between the Rail's rows; Left and Right fold the chats.
+                const key = railRowKey(e)
+                if (key === 'up' || key === 'down') {
+                  if (moveRailFocus(e.currentTarget, key === 'up' ? -1 : 1)) e.preventDefault()
+                  return
+                }
+                if ((key === 'fold' && chatsExpanded) || (key === 'unfold' && !chatsExpanded)) {
+                  if (!onToggleChats) return
+                  e.preventDefault()
+                  onToggleChats()
+                  return
+                }
                 if (!isContextMenuKey(e)) return
                 e.preventDefault()
                 openContextMenuFrom(e.currentTarget)

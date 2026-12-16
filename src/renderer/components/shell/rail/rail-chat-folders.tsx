@@ -18,6 +18,7 @@ import { dispatchSidebarOp } from '@/stores/sidebar-layout-store'
 import { logRailEvent } from '../shell-log'
 import { isRenameKey } from './rail-chat-rename'
 import { RailChatRowFrame, RailChatRowMore } from './rail-chats'
+import { moveRailFocus, RAIL_ROW_ATTR, railRowKey } from './rail-keys'
 
 /**
  * Chat folders in a project's chat list (issue #2957): a folder row that
@@ -211,10 +212,20 @@ export function RailChatFolderRow({
         aria-expanded={!collapsed}
         aria-label={`${name}, folder, ${count} ${count === 1 ? 'chat' : 'chats'}`}
         data-testid="rail-chat-folder"
-        {...{ [FOLDER_ROW_ATTR]: id }}
+        {...{ [FOLDER_ROW_ATTR]: id, [RAIL_ROW_ATTR]: 'folder' }}
         onClick={() => setChatFolderCollapsed(id, !collapsed)}
         onKeyDown={(event) => {
           if (readOnly) return
+          const key = railRowKey(event)
+          if (key === 'up' || key === 'down') {
+            if (moveRailFocus(event.currentTarget, key === 'up' ? -1 : 1)) event.preventDefault()
+            return
+          }
+          if ((key === 'fold' && !collapsed) || (key === 'unfold' && collapsed)) {
+            event.preventDefault()
+            setChatFolderCollapsed(id, key === 'fold')
+            return
+          }
           if (isRenameKey(event)) {
             event.preventDefault()
             useRailFolderRename.getState().start(id)

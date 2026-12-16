@@ -240,6 +240,7 @@ export function ProjectList({
     <div
       className={cn('flex-1 overflow-y-auto px-2 pt-0.5 pb-1', collapsed && 'scrollbar-hide')}
       data-group-id="root"
+      data-rail-rows
     >
       {projects.length === 0 ? (
         collapsed ? null : (

@@ -61,6 +61,19 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
             .min_w(0.0)
             .grow(1.0),
     )
+    .on_key({
+        let id = id.clone();
+        move |s: &mut State, key: &rune::KeyEvent, _tx: &mut Tx| {
+            // Left and Right fold and unfold the group (`rail_keys`).
+            let fold = match crate::rail_keys::row_key(key) {
+                Some(crate::rail_keys::RowKey::Fold) if !folded => true,
+                Some(crate::rail_keys::RowKey::Unfold) if folded => false,
+                _ => return false,
+            };
+            s.group_step(ProjectEvent::UpdateGroup(id.clone(), GroupUpdates { is_collapsed: Some(fold), ..Default::default() }));
+            true
+        }
+    })
     .on_press(move |s: &mut State| {
         s.group_step(ProjectEvent::UpdateGroup(
             id.clone(),
@@ -173,7 +186,19 @@ pub(super) fn project_rows(
                     s.peek_hover(Target::Card(card_id.clone()), on);
                 });
             }
+            let key_id = project.id.clone();
+            let expanded = !hidden;
+            let has_chats = !chats.is_empty();
             project_row
+            .on_key(move |s: &mut State, key: &rune::KeyEvent, _tx: &mut Tx| {
+                // Left and Right fold and unfold the project's chats (`rail_keys`).
+                match crate::rail_keys::row_key(key) {
+                    Some(crate::rail_keys::RowKey::Fold) if has_chats && expanded => s.toggle_project_chats(&key_id),
+                    Some(crate::rail_keys::RowKey::Unfold) if has_chats && !expanded => s.toggle_project_chats(&key_id),
+                    _ => return false,
+                }
+                true
+            })
             .on_press(move |s: &mut State| {
                 if toggles {
                     s.toggle_project_chats(&id);

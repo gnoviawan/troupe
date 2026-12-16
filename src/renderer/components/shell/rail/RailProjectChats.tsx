@@ -69,6 +69,7 @@ import {
   RailHoverPanelProjectRow,
   RailHoverPanelTrigger
 } from './rail-hover-panel'
+import { focusRailRowAbove, moveRailFocus, RAIL_ROW_ATTR, railRowKey } from './rail-keys'
 import { RailWorktreeBranch } from './worktree-switcher'
 
 /**
@@ -222,8 +223,31 @@ function RailProjectChatRow({
               if (endedAt !== null && performance.now() - endedAt < CLICK_AFTER_DRAG_MS) return
               onOpenChat(entry)
             }}
-            {...{ [RAIL_CHAT_ROW_ATTR]: entry.id }}
+            {...{ [RAIL_CHAT_ROW_ATTR]: entry.id, [RAIL_ROW_ATTR]: arrange ? 'chat' : undefined }}
             onKeyDown={(event) => {
+              // The Rail's rows (not the peek's): Up and Down move between them, Left goes to the
+              // project, P pins or unpins and E archives (an archived row unarchives).
+              const rowKey = arrange ? railRowKey(event) : null
+              if (rowKey === 'up' || rowKey === 'down') {
+                if (moveRailFocus(event.currentTarget, rowKey === 'up' ? -1 : 1)) {
+                  event.preventDefault()
+                }
+                return
+              }
+              if (rowKey === 'fold') {
+                if (focusRailRowAbove(event.currentTarget, 'project')) event.preventDefault()
+                return
+              }
+              if (rowKey === 'pin' && arrange && !arrange.archived) {
+                event.preventDefault()
+                arrange.pin(!arrange.pinned)
+                return
+              }
+              if (rowKey === 'archive' && arrange) {
+                event.preventDefault()
+                arrange.archive(!arrange.archived)
+                return
+              }
               if (isRenameKey(event)) {
                 event.preventDefault()
                 onRequestRename(entry)

@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight, Folder, MoreHorizontal } from '@/components/icons'
 import { useRailCollapsed } from '@/components/shell/rail/rail-density'
+import { moveRailFocus, RAIL_ROW_ATTR, railRowKey } from '@/components/shell/rail/rail-keys'
 import {
   RAIL_COLLAPSED_ROW_CLASS,
   RAIL_LABEL_FADE_CLASS
@@ -163,6 +164,16 @@ function RailGroupLabelRow({
             <button
               type="button"
               onClick={onToggle}
+              {...{ [RAIL_ROW_ATTR]: 'group' }}
+              onKeyDown={(e) => {
+                const key = railRowKey(e)
+                if (key === 'up' || key === 'down') {
+                  if (moveRailFocus(e.currentTarget, key === 'up' ? -1 : 1)) e.preventDefault()
+                } else if ((key === 'fold' && !isCollapsed) || (key === 'unfold' && isCollapsed)) {
+                  e.preventDefault()
+                  onToggle()
+                }
+              }}
               aria-expanded={!isCollapsed}
               className={cn(
                 RAIL_ROW_INSET_CLASS,

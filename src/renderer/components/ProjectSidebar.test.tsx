@@ -1246,3 +1246,18 @@ describe('ProjectSidebar inline filter', () => {
     expect(screen.getByText('Project Two')).toBeInTheDocument()
   })
 })
+
+describe('ProjectSidebar keyboard', () => {
+  it('moves focus between project rows on Up and Down', () => {
+    renderWithRouter()
+    const one = screen.getByRole('button', { name: /^Project: Project One/ })
+    const two = screen.getByRole('button', { name: /^Project: Project Two/ })
+    one.focus()
+    fireEvent.keyDown(one, { key: 'ArrowDown' })
+    expect(two).toHaveFocus()
+    fireEvent.keyDown(two, { key: 'ArrowDown' })
+    expect(two).toHaveFocus()
+    fireEvent.keyDown(two, { key: 'ArrowUp' })
+    expect(one).toHaveFocus()
+  })
+})

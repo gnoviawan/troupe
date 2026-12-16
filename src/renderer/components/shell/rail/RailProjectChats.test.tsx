@@ -414,6 +414,41 @@ describe('RailProjectChats', () => {
     useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   })
 
+  it('moves between rows on Up and Down, pins on P and archives on E', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2), entry('c', 1)] })
+    useSidebarLayoutStore.setState({
+      layout: emptySidebarLayout(),
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+    render(
+      <div data-rail-rows>
+        <RailProjectChats project={project} isOpenProject />
+      </div>
+    )
+    const chatA = screen.getByRole('button', { name: 'Chat a' })
+    chatA.focus()
+    fireEvent.keyDown(chatA, { key: 'ArrowDown' })
+    expect(screen.getByRole('button', { name: 'Chat b' })).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat b' }), { key: 'ArrowUp' })
+    expect(chatA).toHaveFocus()
+    fireEvent.keyDown(chatA, { key: 'ArrowUp' })
+    expect(chatA).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat c' }), { key: 'p' })
+    expect(useSidebarLayoutStore.getState().layout?.chats.c?.pinKey).toBeDefined()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat b' }), { key: 'e' })
+    expect(useSidebarLayoutStore.getState().layout?.chats.b?.archivedAt).toBeDefined()
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Chat c, pinned',
+      'Chat a'
+    ])
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
   it('takes no drop on a row while nothing of this list is dragged', () => {
     useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
     useSidebarLayoutStore.setState({ layout: emptySidebarLayout(), dispatch: () => true })
