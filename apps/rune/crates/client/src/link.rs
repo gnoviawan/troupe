@@ -26,6 +26,9 @@ pub const PROBE_S: f64 = 5.0;
 pub const STALL_S: f64 = SILENCE_S + PROBE_S;
 /// Keepalive `ping` cadence while live, under the host's 75 s idle timeout.
 pub const PING_EVERY_S: f64 = 30.0;
+/// The host's idle timeout for a socket that sent no `background` frame. A
+/// hidden browser page's timers can be throttled past it (a minute or more).
+pub const HOST_IDLE_S: f64 = 75.0;
 /// WebSocket close code the host sends when it stops (`CLOSE_GOING_AWAY`).
 pub const HOST_GOING_AWAY: u16 = 1001;
 
@@ -115,6 +118,10 @@ pub enum LinkEvent {
         fatal: bool,
     },
     Tick,
+    /// The page was hidden (`true`) or shown again (`false`).
+    Visibility {
+        hidden: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +132,14 @@ pub enum LinkEffect {
     Authenticate(Attempt),
     /// Send a `ping` request on `socket`.
     Ping(Attempt),
+    /// Send the id-less `background` (or `foreground`) frame on `socket`. While
+    /// a socket is backgrounded the host waits 5 minutes for a frame instead of
+    /// [`HOST_IDLE_S`]; any other frame ends that, so a hidden page sends
+    /// `background` again after each one.
+    Lifecycle {
+        socket: Attempt,
+        background: bool,
+    },
     WakeAt(f64),
     /// `socket` is authenticated: resubscribe everything.
     Up(Attempt),
@@ -153,6 +168,8 @@ pub struct LinkMachine {
     rng: u64,
     /// When the machine last ran a step, to tell a client stall from host silence.
     stepped: f64,
+    /// The page is hidden, so its timers may be throttled.
+    hidden: bool,
 }
 
 impl LinkMachine {
@@ -164,7 +181,14 @@ impl LinkMachine {
             seq: Seq::default(),
             rng: seed | 1,
             stepped: 0.0,
+            hidden: false,
         }
+    }
+
+    /// Whether the page is hidden.
+    #[must_use]
+    pub fn hidden(&self) -> bool {
+        self.hidden
     }
 
     /// The socket a frame must arrive on to count, while one is open.
@@ -275,6 +299,12 @@ impl LinkMachine {
                 fx.push(LinkEffect::Status(Status::Live));
                 fx.push(LinkEffect::Up(socket));
                 if self.liveness == Liveness::Heartbeat {
+                    if self.hidden {
+                        fx.push(LinkEffect::Lifecycle {
+                            socket,
+                            background: true,
+                        });
+                    }
                     fx.push(LinkEffect::WakeAt(next_ping.min(now + SILENCE_S)));
                 }
                 fx
@@ -302,8 +332,41 @@ impl LinkMachine {
                 )
             }
             (_, LinkEvent::Tick) => self.tick(now, previous),
+            (_, LinkEvent::Visibility { hidden }) => self.visibility(hidden, now),
             _ => Effects::none(),
         }
+    }
+
+    /// The page was hidden or shown. A live `/ws` socket tells the host, and a
+    /// page shown again asks the host at once whether the socket outlived the
+    /// throttled stretch, rather than waiting out [`SILENCE_S`].
+    fn visibility(&mut self, hidden: bool, now: f64) -> Effects<LinkEffect> {
+        if self.hidden == hidden {
+            return Effects::none();
+        }
+        self.hidden = hidden;
+        let heartbeat = self.liveness == Liveness::Heartbeat;
+        let Link::Live { socket, probe, .. } = &mut self.state else {
+            return Effects::none();
+        };
+        if !heartbeat {
+            return Effects::none();
+        }
+        let socket = *socket;
+        let mut fx = Effects::one(LinkEffect::Lifecycle {
+            socket,
+            background: hidden,
+        });
+        if !hidden && *probe == Probe::Quiet {
+            let deadline = now + PROBE_S;
+            *probe = Probe::Waiting {
+                deadline,
+                stalled: false,
+            };
+            fx.push(LinkEffect::Ping(socket));
+            fx.push(LinkEffect::WakeAt(deadline));
+        }
+        fx
     }
 
     fn tick(&mut self, now: f64, previous: f64) -> Effects<LinkEffect> {

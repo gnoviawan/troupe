@@ -71,6 +71,9 @@ pub enum Command {
     CancelPendingDevice,
     /// Ask again after the host stopped (`Close` 1001). No-op in any other state.
     RetryHost,
+    /// The page was hidden (`true`) or shown again (`false`). The browser throttles a
+    /// hidden page's timers, so the host is asked to wait longer for its frames.
+    Visibility { hidden: bool },
 }
 
 /// What the machine hands the app.
@@ -154,6 +157,10 @@ pub enum Output {
 }
 
 type Fx = Effects<Effect<Output>>;
+
+/// CAP-3 lifecycle frames: id-less, unanswered, read by the host's watchdog only.
+pub const BACKGROUND_FRAME: &str = r#"{"type":"background"}"#;
+pub const FOREGROUND_FRAME: &str = r#"{"type":"foreground"}"#;
 
 /// How long a signed-device client waits for `authChallenge` before treating
 /// the host as a pre-credential server. Mirrors the React transport.
@@ -321,6 +328,7 @@ impl Machine for WsClient {
             Event::Socket(SocketEvent::Signed { .. }) => {}
             Event::Command(command) => self.command(command, now, &mut fx),
         }
+        self.keep_background(&mut fx);
         fx
     }
 }
@@ -393,6 +401,10 @@ impl WsClient {
                         fx,
                     );
                 }
+                LinkEffect::Lifecycle { socket, background } => fx.push(Effect::Send {
+                    socket,
+                    text: if background { BACKGROUND_FRAME } else { FOREGROUND_FRAME }.to_owned(),
+                }),
                 LinkEffect::WakeAt(due) => fx.push(Effect::WakeAt(due)),
                 LinkEffect::Up(socket) => self.up(socket, now, fx),
                 LinkEffect::Down => self.down(fx),
@@ -706,6 +718,31 @@ impl WsClient {
                     self.link_step(LinkEvent::Start, now, fx);
                 }
             }
+            Command::Visibility { hidden } => {
+                self.link_step(LinkEvent::Visibility { hidden }, now, fx);
+            }
+        }
+    }
+
+    /// While the page is hidden, a step that put frames on the live socket ends them
+    /// with `background`: the host drops its 5-minute ceiling on any other frame,
+    /// keepalive pings included, and would judge throttled timers against 75 s again.
+    fn keep_background(&self, fx: &mut Fx) {
+        let Some(live) = self.link.live().filter(|_| self.link.hidden()) else {
+            return;
+        };
+        let effects: Vec<&Effect<Output>> = match &*fx {
+            Effects::None => Vec::new(),
+            Effects::One(a) => vec![a],
+            Effects::Two(a, b) => vec![a, b],
+            Effects::Many(v) => v.iter().collect(),
+        };
+        let last = effects.into_iter().rev().find_map(|effect| match effect {
+            Effect::Send { socket, text } if *socket == live => Some(text.as_str()),
+            _ => None,
+        });
+        if last.is_some_and(|text| text != BACKGROUND_FRAME) {
+            fx.push(Effect::Send { socket: live, text: BACKGROUND_FRAME.to_owned() });
         }
     }
 

@@ -26,6 +26,7 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 
 import { MAX_CLIENT_ID_LEN, WS_PROTOCOL_VERSION } from '@shared/types/web-protocol.types'
 import { logFrontendError } from '@/lib/log-api'
+import { writeStoredConnectSession } from '@/lib/troupe-connect/session-cache'
 import { flagWebAuthUnauthorized } from '@/lib/web-auth-gate'
 import {
   _resetAcpTransportForTests,
@@ -3071,21 +3072,65 @@ describe('WsAcpTransport host-offline (Close 1001)', () => {
     transport.dispose()
   })
 
-  it('retryHostOffline asks /health at once', async () => {
+  it('retryHostOffline opens the socket again at once instead of waiting on /health', async () => {
     vi.useFakeTimers()
-    const health = vi.fn(async () => ({ ok: true }) as Response)
+    // A /health that never answers (an edge refusal, a dead tunnel): the user's
+    // Reconnect must still reach the host over the socket.
+    const health = vi.fn(async () => ({ ok: false }) as Response)
     vi.stubGlobal('fetch', health)
     const transport = new WsAcpTransport({
       url: 'ws://test/ws',
       WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
     })
     await transport.connect()
+    const dropped = (transport as unknown as { socket: FakeWebSocket }).socket
     closeWith1001(transport)
-    expect(health).not.toHaveBeenCalled()
+    expect(transport.getConnectionState()).toBe('host-offline')
     transport.retryHostOffline()
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(health).toHaveBeenCalledTimes(1)
+    expect(health).not.toHaveBeenCalled()
+    expect((transport as unknown as { socket: FakeWebSocket }).socket).not.toBe(dropped)
     expect(transport.getConnectionState()).toBe('connected')
+    transport.dispose()
+  })
+
+  it('probes a relay route at its /v1/relay/<hostId> endpoint with the Connect edge header', async () => {
+    writeStoredConnectSession({ connectUrl: 'https://connect.example', sessionToken: 'tcs_probe' })
+    const calls: Array<{ url: string; headers: Record<string, string> }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, headers: (init?.headers ?? {}) as Record<string, string> })
+        return { ok: true } as Response
+      })
+    )
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    const internals = transport as unknown as {
+      offlineTargetHost: unknown
+      probeOfflineTargetHealth(): Promise<boolean>
+    }
+    internals.offlineTargetHost = {
+      id: 'host-vps',
+      publicSpki: 'spki',
+      displayName: 'vps',
+      archived: false,
+      routes: [
+        {
+          url: 'https://connect.example',
+          kind: 'relay',
+          source: 'advertised',
+          firstSeenAt: 1,
+          lastSeenAt: 1
+        }
+      ]
+    }
+    expect(await internals.probeOfflineTargetHealth()).toBe(true)
+    expect(calls.map((c) => c.url)).toEqual(['https://connect.example/v1/relay/host-vps/health'])
+    expect(calls[0].headers['X-Troupe-Connect-Authorization']).toBe('Bearer tcs_probe')
+    writeStoredConnectSession(null)
     transport.dispose()
   })
 
@@ -4979,6 +5024,29 @@ describe('WsAcpTransport background/foreground lifecycle signals (CAP-3)', () =>
         return false
       }
     })
+
+  it('re-sends background after every request while hidden, so a ping keeps the 5-min ceiling', async () => {
+    vi.useFakeTimers()
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    const socket = (transport as unknown as TransportInternals).socket
+
+    dispatchVisibility('hidden')
+    socket.sent.length = 0
+    await vi.advanceTimersByTimeAsync(30_000)
+    const types = socket.sent.map((raw) => (JSON.parse(raw) as { type?: string }).type)
+    expect(types).toEqual(['ping', 'background'])
+
+    dispatchVisibility('visible')
+    socket.sent.length = 0
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(sentType(socket, 'ping')).toBe(true)
+    expect(sentType(socket, 'background')).toBe(false)
+    transport.dispose()
+  })
 
   it('sends a background frame on tab hide and foreground on return', async () => {
     vi.useFakeTimers()

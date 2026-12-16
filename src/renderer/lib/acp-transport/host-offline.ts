@@ -37,8 +37,15 @@ export const HOST_OFFLINE_FAST_PROBE_INTERVAL_MS = 1_500
 /** Budget of one health request. */
 export const HOST_OFFLINE_PROBE_TIMEOUT_MS = 5_000
 
-/** Ask the host `GET /health`. True when it answers with a 2xx status. */
-export async function probeHostHealth(baseUrl?: string | null): Promise<boolean> {
+/**
+ * Ask the host `GET /health`. True when it answers with a 2xx status. `extraHeaders`
+ * carries a relay route's Connect edge credential, which the edge needs before it
+ * forwards anything to the host.
+ */
+export async function probeHostHealth(
+  baseUrl?: string | null,
+  extraHeaders?: Record<string, string>
+): Promise<boolean> {
   if (typeof fetch !== 'function') return false
   const origin = baseUrl ?? serverBase()
   if (!origin) return false
@@ -51,6 +58,9 @@ export async function probeHostHealth(baseUrl?: string | null): Promise<boolean>
       headers = cached ? { Authorization: `Bearer ${cached}` } : undefined
     } else {
       headers = authHeader(origin)
+    }
+    if (extraHeaders && Object.keys(extraHeaders).length > 0) {
+      headers = { ...headers, ...extraHeaders }
     }
     const res = await fetch(`${origin}/health`, {
       method: 'GET',
