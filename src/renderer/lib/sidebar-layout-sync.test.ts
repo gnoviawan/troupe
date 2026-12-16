@@ -2,7 +2,11 @@ import type { IpcResult, PersistenceKeyChange } from '@shared/types/ipc.types'
 import type { SidebarArrangement } from '@shared/types/sidebar-layout.types'
 import { describe, expect, it } from 'vitest'
 import { applySidebarOp, arrangementFromGroups, emptySidebarLayout } from './sidebar-layout'
-import { createSidebarLayoutSync, type SidebarStoreView } from './sidebar-layout-sync'
+import {
+  createSidebarLayoutSync,
+  isSharedSidebarLayoutActive,
+  type SidebarStoreView
+} from './sidebar-layout-sync'
 
 const KEY = 'sidebar/layout'
 
@@ -90,7 +94,7 @@ function setup(initial: unknown, arrangement: SidebarArrangement, projectIds: st
     log: (level, message) => logs.push(`${level}: ${message}`),
     delay: async () => {}
   })
-  return { host, store, sync, logs }
+  return { host, store, sync, logs, persistence }
 }
 
 const groupsAB = arrangementFromGroups(
@@ -143,29 +147,88 @@ describe('createSidebarLayoutSync', () => {
     expect(sync.current()).toEqual(host.stored)
   })
 
-  it('applies the op again on top of another device write that came first', async () => {
+  it('shows the other device order when its arrangement landed first, and does not write over it', async () => {
     const shared = applySidebarOp(emptySidebarLayout(), {
       op: 'arrangeProjects',
       arrangement: groupsAB
     })
     const { host, store, sync, logs } = setup(shared, groupsAB, ['a', 'b', 'c'])
     await sync.start()
-    // Another device pins a chat; this device has not seen it yet (no watch delivery).
-    host.stored = applySidebarOp(shared, {
-      op: 'setPinned',
-      id: 'chat',
-      pinned: true,
-      lower: null,
-      upper: null
+    // Another device adds a group; this device has not seen it yet (no watch delivery).
+    const theirs = applySidebarOp(shared, {
+      op: 'addGroup',
+      id: 'g9',
+      name: 'Theirs',
+      after: null,
+      before: null
     })
+    host.stored = theirs
     store.set({ groups: [], ungrouped: ['c', 'b', 'a'] })
     sync.storeChanged()
     await sync.idle()
+    expect(host.writes).toEqual([])
+    expect(host.stored).toEqual(theirs)
+    expect(store.applied.at(-1)?.groups.map((g) => g.id)).toEqual(['g', 'g9'])
+    expect(logs.some((line) => line.includes('changed the project list first'))).toBe(true)
+  })
+
+  it('takes the shared arrangement when the project set changes instead of writing', async () => {
+    const withNew = arrangementFromGroups(
+      [{ id: 'g', name: 'Work', projectIds: ['b', 'n'] }],
+      ['a', 'b', 'c', 'n']
+    )
+    const shared = applySidebarOp(emptySidebarLayout(), {
+      op: 'arrangeProjects',
+      arrangement: withNew
+    })
+    const { host, store, sync } = setup(shared, groupsAB, ['a', 'b', 'c'])
+    await sync.start()
+    // The registry lists `n`, which another device grouped; this store has it ungrouped.
+    store.view = {
+      projectIds: ['a', 'b', 'c', 'n'],
+      arrangement: arrangementFromGroups(
+        [{ id: 'g', name: 'Work', projectIds: ['b'] }],
+        ['a', 'b', 'c', 'n']
+      )
+    }
+    sync.storeChanged()
+    await sync.idle()
+    expect(host.writes).toEqual([])
+    expect(store.applied.at(-1)?.groups[0]?.projectIds).toEqual(['b', 'n'])
+  })
+
+  it('tries a failed first import again on the next edit, reading first', async () => {
+    const { host, store, sync, persistence } = setup(undefined, groupsAB, ['a', 'b', 'c'])
+    const write = persistence.write
+    let refuse = true
+    persistence.write = async <T>(key: string, data: T) =>
+      refuse
+        ? { success: false as const, error: 'socket closed', code: 'STORE_WRITE_FAILED' }
+        : write(key, data)
+    await sync.start()
+    await sync.idle()
+    expect(sync.current()).toBeNull()
+    refuse = false
+    store.set(arrangementFromGroups([], ['c', 'b', 'a']))
+    sync.storeChanged()
+    await sync.idle()
     expect(host.writes).toHaveLength(1)
-    const stored = host.stored as typeof shared
-    expect(stored.chats.chat).toEqual({ pinKey: 'V' })
-    expect(stored.groups).toEqual({})
-    expect(logs.some((line) => line.includes('wrote the sidebar layout first'))).toBe(true)
+    expect(sync.current()).not.toBeNull()
+  })
+
+  it('stops touching the store once stopped, and gives the shared groups back to device prefs', async () => {
+    const shared = applySidebarOp(emptySidebarLayout(), {
+      op: 'arrangeProjects',
+      arrangement: { groups: [], ungrouped: ['c', 'b', 'a'] }
+    })
+    const { host, store, sync } = setup(shared, groupsAB, ['a', 'b', 'c'])
+    await sync.start()
+    expect(isSharedSidebarLayoutActive()).toBe(true)
+    const applied = store.applied.length
+    sync.stop()
+    expect(isSharedSidebarLayoutActive()).toBe(false)
+    host.remoteWrite(shared)
+    expect(store.applied).toHaveLength(applied)
   })
 
   it('shows the other device import when both imported at once', async () => {
