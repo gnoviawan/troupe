@@ -71,8 +71,9 @@ pub enum Command {
     CancelPendingDevice,
     /// Ask again after the host stopped (`Close` 1001). No-op in any other state.
     RetryHost,
-    /// The page was hidden (`true`) or shown again (`false`). The browser throttles a
-    /// hidden page's timers, so the host is asked to wait longer for its frames.
+    /// The page was hidden (`true`) or shown again (`false`). A hidden page's timers
+    /// can be throttled or frozen past the host's 75 s, so the host is asked to wait
+    /// up to 5 minutes for its frames.
     Visibility { hidden: bool },
 }
 
@@ -726,7 +727,8 @@ impl WsClient {
 
     /// While the page is hidden, a step that put frames on the live socket ends them
     /// with `background`: the host drops its 5-minute ceiling on any other frame,
-    /// keepalive pings included, and would judge throttled timers against 75 s again.
+    /// keepalive pings included, and would judge a throttled or frozen page against
+    /// 75 s again.
     fn keep_background(&self, fx: &mut Fx) {
         let Some(live) = self.link.live().filter(|_| self.link.hidden()) else {
             return;

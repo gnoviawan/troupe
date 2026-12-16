@@ -15,7 +15,7 @@ import {
   getCachedDeviceSession,
   hasStoredDeviceCredential
 } from '../device-session'
-import { serverBase } from '../ipc/http'
+import { E2EE_ONLY_CODE, serverBase } from '../ipc/http'
 import { authHeader } from '../web-auth-token'
 
 /** WebSocket close code the host sends when it stops (`CLOSE_GOING_AWAY`). */
@@ -41,6 +41,10 @@ export const HOST_OFFLINE_PROBE_TIMEOUT_MS = 5_000
  * Ask the host `GET /health`. True when it answers with a 2xx status. `extraHeaders`
  * carries a relay route's Connect edge credential, which the edge needs before it
  * forwards anything to the host.
+ *
+ * Also true for the Connect edge's `403 E2EE_ONLY`: an E2EE-only host never gets
+ * plaintext HTTP forwarded, so `/health` cannot tell whether it is up. That answer
+ * is inconclusive, and only the (end-to-end encrypted) socket race can find out.
  */
 export async function probeHostHealth(
   baseUrl?: string | null,
@@ -68,11 +72,21 @@ export async function probeHostHealth(
       cache: 'no-store',
       signal: controller.signal
     })
-    return res.ok
+    if (res.ok) return true
+    return res.status === 403 && (await responseCode(res)) === E2EE_ONLY_CODE
   } catch {
     return false
   } finally {
     clearTimeout(timer)
+  }
+}
+
+async function responseCode(res: Response): Promise<string | null> {
+  try {
+    const body = (await res.json()) as { code?: unknown } | null
+    return typeof body?.code === 'string' ? body.code : null
+  } catch {
+    return null
   }
 }
 

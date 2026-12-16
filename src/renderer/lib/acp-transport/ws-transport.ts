@@ -4727,8 +4727,9 @@ export class WsAcpTransport implements AcpTransport {
       }
       this.socket.send(JSON.stringify(frame))
       // CAP-3: the host drops its 5-min background ceiling on any normal frame,
-      // keepalive pings included. While hidden, re-assert it after every request so
-      // throttled timers are judged against 5 min, not 75 s.
+      // keepalive pings included. While hidden, re-assert it after every request:
+      // a hidden page's timers can be throttled or frozen past 75 s (#2983 lost a
+      // relayed socket that way).
       if (this.authed && pageHidden()) this.sendLifecycleSignal('background')
     })
   }

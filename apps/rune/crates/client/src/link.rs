@@ -27,7 +27,10 @@ pub const STALL_S: f64 = SILENCE_S + PROBE_S;
 /// Keepalive `ping` cadence while live, under the host's 75 s idle timeout.
 pub const PING_EVERY_S: f64 = 30.0;
 /// The host's idle timeout for a socket that sent no `background` frame. A
-/// hidden browser page's timers can be throttled past it (a minute or more).
+/// hidden page can go quiet longer: Chrome's budget throttling, when the page
+/// works in the background, stretched a 30 s ping to 76 s, and a frozen page
+/// sends nothing until it thaws. A direct socket survived a 2-minute freeze on
+/// the browser's protocol pongs; the relayed socket in #2983 did not.
 pub const HOST_IDLE_S: f64 = 75.0;
 /// WebSocket close code the host sends when it stops (`CLOSE_GOING_AWAY`).
 pub const HOST_GOING_AWAY: u16 = 1001;
