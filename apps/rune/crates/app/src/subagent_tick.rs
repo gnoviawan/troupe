@@ -16,21 +16,33 @@ impl State {
     /// Whether a drawn chat's running subagent timer turned over since the last poll, and when
     /// (in `now`'s clock) the next one does. Nothing while the window is not `visible`.
     pub(crate) fn subagent_clock_tick(&mut self, now: f64, visible: bool) -> (bool, Option<f64>) {
-        self.settle_subagents_panel();
+        self.settle_agents_tray();
         if !visible {
             return (false, None);
         }
         let wall = ui::chat::subagents::now_ms();
+        // A stop the agent never confirmed frees its button (15 s); a detail line held back for
+        // 500 ms shows its newest text; a reveal ring that ran its course leaves the card.
+        let stops_expired = self.session.chat.reader.expire_stops(wall) | self.session.chat.reader.expire_ring(wall);
+        let open = self.open_tray_sessions();
+        if open.is_empty() {
+            // No rows on screen: nothing holds a detail line back.
+            self.session.chat.reader.forget_details();
+        }
         let (mut shown, mut next_ms): (Vec<u64>, Option<f64>) = (Vec::new(), None);
         for session_id in self.drawn_chats() {
-            let (seconds, next) = ui::chat::subagents::clock(&self.session.chat.acp, &session_id, wall);
+            let (seconds, next) = ui::chat::agents_tray::clock(&self.session.chat.acp, &session_id, wall, open.contains(&session_id));
             shown.extend(seconds);
             next_ms = match (next_ms, next) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
         }
-        let changed = shown != self.session.chat.subagent_clock;
+        let due = [self.session.chat.reader.stop_due(wall), self.session.chat.reader.detail_throttle_due(wall), self.session.chat.reader.ring_due(wall)];
+        for due in due.into_iter().flatten() {
+            next_ms = Some(next_ms.map_or(due, |n| n.min(due)));
+        }
+        let changed = stops_expired || shown != self.session.chat.subagent_clock || self.session.chat.reader.detail_throttle_due(wall).is_some_and(|ms| ms <= 0.0);
         if shown.is_empty() != self.session.chat.subagent_clock.is_empty() {
             log::debug!("[subagents] running timers on screen: {}", shown.len());
         }

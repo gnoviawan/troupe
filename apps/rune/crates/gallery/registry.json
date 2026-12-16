@@ -270,18 +270,6 @@
     "height": 432
   },
   {
-    "id": "chat.status-rail",
-    "name": "Status rail in a chat",
-    "width": 760,
-    "height": 420
-  },
-  {
-    "id": "chat.status-rail.states",
-    "name": "Status rail segment states",
-    "width": 320,
-    "height": 200
-  },
-  {
     "id": "chat.model-selector.v1",
     "name": "Model selector v1 (current)",
     "width": 720,

@@ -43,11 +43,11 @@ fn the_index_keys_names_case_insensitively_and_keeps_the_first_path() {
 fn the_shown_chat_reads_its_projects_index_once_and_its_chips_resolve() {
     let mut rt = claude_chat();
     rt.state.session.host = Some(crate::host::Host::quiet());
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(rt.state.session.chat.skill_index.contains_key(ROOT), "the chat's project root is being indexed");
     assert_eq!(rt.state.skills_index_root(CHAT), ROOT);
     rt.state.skill_index_read(ROOT.into(), Ok(json!([{ "name": "review", "path": "/s/review/SKILL.md" }])));
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert_eq!(rt.state.session.chat.skill_index.len(), 1, "a second tick reads nothing more");
     let chips = hooks(&rt.state, Some(CHAT));
     assert_eq!((chips.skill_file)("Review").as_deref(), Some("/s/review/SKILL.md"));
@@ -59,14 +59,14 @@ fn the_shown_chat_reads_its_projects_index_once_and_its_chips_resolve() {
 fn a_failed_read_leaves_every_chip_static_until_a_chat_is_shown_again() {
     let mut rt = claude_chat();
     rt.state.session.host = Some(crate::host::Host::quiet());
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     rt.state.skill_index_read(ROOT.into(), Ok(json!({ "unexpected": true })));
     let chips = hooks(&rt.state, Some(CHAT));
     assert_eq!((chips.skill_file)("review"), None);
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(!loading(&rt), "it is not retried every frame");
     show_chat_of_the_project(&mut rt, "chat-2");
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(loading(&rt), "showing a chat of the project reads it again");
     rt.state.skill_index_read(ROOT.into(), Ok(json!([{ "name": "review", "path": "/s/review/SKILL.md" }])));
     assert_eq!((hooks(&rt.state, Some(CHAT)).skill_file)("review").as_deref(), Some("/s/review/SKILL.md"));
@@ -76,18 +76,18 @@ fn a_failed_read_leaves_every_chip_static_until_a_chat_is_shown_again() {
 fn a_stale_index_is_read_again_on_the_next_mount_only() {
     let mut rt = claude_chat();
     rt.state.session.host = Some(crate::host::Host::quiet());
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     rt.state.skill_index_read(ROOT.into(), Ok(json!([{ "name": "review", "path": "/s/review/SKILL.md" }])));
     rt.state.now += INDEX_TTL_SECS - 1.0;
     show_chat_of_the_project(&mut rt, "chat-2");
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(!loading(&rt), "a fresh index is reused");
     rt.state.now += 2.0;
     settle(&mut rt);
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(!loading(&rt), "a shown chat does not poll its index");
     show_chat_of_the_project(&mut rt, "chat-3");
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(loading(&rt), "the next mount reads the stale index again");
     assert_eq!(
         (hooks(&rt.state, Some(CHAT)).skill_file)("review").as_deref(),
@@ -122,12 +122,12 @@ fn a_note_chip_only_resolves_its_own_chats_notes() {
 fn a_new_host_drops_a_cached_index_before_its_ttl() {
     let mut rt = claude_chat();
     rt.state.session.host = Some(crate::host::Host::quiet());
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     rt.state.skill_index_read(ROOT.into(), Ok(json!([{ "name": "review", "path": "/old/review/SKILL.md" }])));
     assert_eq!((hooks(&rt.state, Some(CHAT)).skill_file)("review").as_deref(), Some("/old/review/SKILL.md"));
     rt.state.skill_index_host_replaced();
     assert_eq!((hooks(&rt.state, Some(CHAT)).skill_file)("review"), None, "the old host's paths never resolve on the new host");
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(loading(&rt), "the drawn chat reads the new host's index at once");
     rt.state.skill_index_read(ROOT.into(), Ok(json!([{ "name": "review", "path": "/new/review/SKILL.md" }])));
     assert_eq!((hooks(&rt.state, Some(CHAT)).skill_file)("review").as_deref(), Some("/new/review/SKILL.md"));
@@ -138,14 +138,14 @@ fn a_read_out_is_never_repeated_until_a_new_host_drops_it() {
     let mut rt = claude_chat();
     rt.state.session.host = Some(crate::host::Host::quiet());
     let start = rt.state.now;
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(loading(&rt));
     rt.state.now += INDEX_TTL_SECS + 1.0;
     show_chat_of_the_project(&mut rt, "chat-2");
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert_eq!(fetched_at(&rt), start, "a slow read on the live host is not sent twice");
     rt.state.skill_index_host_replaced();
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert_eq!(fetched_at(&rt), rt.state.now, "the new host reads it again for the drawn chat");
     assert!(loading(&rt));
 }

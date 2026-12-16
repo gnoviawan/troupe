@@ -98,12 +98,12 @@ fn a_running_background_command_ticks_the_chat_clock() {
     let mut acp = model::acp::State::default();
     let session = |state: &str| serde_json::from_value(json!({ "id": "c1", "agentId": "a1", "cwd": "/w", "status": "active", "activeTurn": false, "backgroundCommands": held(state) })).unwrap();
     acp.sessions.insert("c1".into(), session("running"));
-    assert_eq!(super::subagents::clock(&acp, "c1", 43_400.0), (vec![42], Some(600.0)));
+    assert_eq!(super::agents_tray::clock(&acp, "c1", 43_400.0, false), (vec![42], Some(600.0)));
     let unstamped = json!({ "agentId": "a1", "commands": [{ "toolCallId": "x", "title": "Dev", "state": "running" }] });
     acp.sessions.insert("c1".into(), serde_json::from_value(json!({ "id": "c1", "agentId": "a1", "cwd": "/w", "status": "active", "activeTurn": false, "backgroundCommands": unstamped })).unwrap());
-    assert_eq!(super::subagents::clock(&acp, "c1", 43_400.0), (Vec::new(), None), "no start stamp, no tick");
+    assert_eq!(super::agents_tray::clock(&acp, "c1", 43_400.0, false), (Vec::new(), None), "no start stamp, no tick");
     acp.sessions.insert("c1".into(), session("ended"));
-    assert_eq!(super::subagents::clock(&acp, "c1", 43_400.0), (Vec::new(), None));
+    assert_eq!(super::agents_tray::clock(&acp, "c1", 43_400.0, false), (Vec::new(), None));
 }
 
 mod drawn {

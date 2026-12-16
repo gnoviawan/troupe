@@ -111,17 +111,6 @@ pub fn fold_body(still: bool) -> Transition {
     Transition::identity().hold_layout().springs(SpringPair::new(spring, spring))
 }
 
-/// What shows under a folded turn's header once its steps have left (`stepsFolded`): it waits
-/// out the body's 250 ms exit, then shows at once, so a subagent group never shows twice. It
-/// goes at once when the turn opens. A turn drawn folded (history, a remount) shows it at once.
-#[must_use]
-pub fn after_fold(still: bool) -> (Transition, f32) {
-    if still {
-        return (Transition::none(), 0.0);
-    }
-    (Transition::opacity().springs(SpringPair::NONE), FOLD_SECS)
-}
-
 /// `Show N earlier step(s)`.
 #[must_use]
 pub fn show_earlier_label(hidden: usize) -> String {

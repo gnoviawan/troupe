@@ -1,6 +1,7 @@
-//! Subagents in the transcript (`SubagentGroup`, `SubagentRow`) and the record helpers the panel
-//! a row opens (`subagent_panel`) shares. The host's record rides on the dispatch tool call as
-//! `subagent`.
+//! Subagent records (`subagent-strip.ts`) and the rows nested inside the subagent panel
+//! (`SubagentRow`), with the record helpers the panel (`subagent_panel`) and the agents tray
+//! (`agents_tray*.rs`) share. The host's record rides on the dispatch tool call as `subagent`. A
+//! dispatch draws nothing in the transcript: its row is the tray's.
 
 use rune::{El, col, el, icon, row, text};
 use serde_json::Value;
@@ -103,50 +104,6 @@ pub fn dispatches<'a>(state: &'a model::acp::State, session_id: &str) -> Vec<Dis
         .into_iter()
         .map(|(i, parent, turn)| Dispatch { tool: &tools[i], parent, turn })
         .collect()
-}
-
-/// What the session's ticking timers show at `now` (epoch ms): per subagent group with a running
-/// member (`SubagentGroup`, split at narration), what each running row's elapsed label reads
-/// and, for a group of two or more, its span's (`background::elapsed_step`: seconds under an
-/// hour, minutes after); and the milliseconds until the next label changes. Settled rows show a fixed total and a settled group a fixed span, so they
-/// add nothing, even in a turn that still runs. A running background command ticks its card
-/// and its Background row. Nothing running, nothing ticks.
-pub fn clock(state: &model::acp::State, session_id: &str, now: f64) -> (Vec<u64>, Option<f64>) {
-    let messages = state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
-    let tools = state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
-    let switches = state.agent_switches.get(session_id).map_or(&[][..], Vec::as_slice);
-    // The poll asks every frame. Only a dispatch whose record says running or requires_action can
-    // be `Status::Running`, so a session without one skips building its timeline.
-    let may_run = tools.iter().any(|tool| matches!(record_str(tool, &["activity"]), Some("running" | "requires_action")));
-    let rows = if may_run { super::timeline::rows(messages, tools, switches, super::turn_active(state, session_id)) } else { Vec::new() };
-    let agent_live = state.session_agent_live(session_id);
-    let mut ticking: Vec<f64> = Vec::new();
-    for row in &rows {
-        let super::timeline::RowKind::Activity(a) = &row.kind else { continue };
-        for slot in super::rows::layout(&a.items, |n| super::rows::is_dispatch(tools, n)) {
-            let super::rows::Slot::Group(calls) = slot else { continue };
-            let members: Vec<_> = calls.iter().filter_map(|n| tools.get(*n)).map(|tool| (tool, status(tool, a.parent_turn, agent_live))).collect();
-            if !members.iter().any(|(_, st)| *st == Status::Running) {
-                continue;
-            }
-            ticking.extend(members.iter().filter(|(_, st)| *st == Status::Running).filter_map(|(tool, st)| duration_ms(tool, *st, now)));
-            if members.len() > 1 {
-                ticking.extend(span_ms(&members, now));
-            }
-        }
-    }
-    // A running background command's card and Background row tick too (`BackgroundCommandElapsed`);
-    // one with no start stamp has no elapsed time to count.
-    if let Some(session) = state.sessions.get(session_id) {
-        ticking.extend(super::background::commands(session).iter().filter(|c| c.running && c.started_ms > 0.0).map(|c| now - c.started_ms));
-    }
-    let (mut shown, mut next): (Vec<u64>, Option<f64>) = (Vec::new(), None);
-    for ms in ticking {
-        let (label, due) = super::background::elapsed_step(ms);
-        shown.push(label);
-        next = Some(next.map_or(due, |n: f64| n.min(due)));
-    }
-    (shown, next)
 }
 
 /// `subagentTitle`.
@@ -312,16 +269,6 @@ pub fn duration_ms(tool: &model::acp::types::Object, status: Status, now: f64) -
     record_num(tool, "/endedAt").map(|end| (end - started).max(0.0)).or(total)
 }
 
-/// `SubagentSpanElapsed`: first start to last end across a group.
-pub fn span_ms(members: &[(&model::acp::types::Object, Status)], now: f64) -> Option<f64> {
-    let mut span: Option<(f64, f64)> = None;
-    for (tool, status) in members {
-        let (Some(start), Some(ms)) = (started_at(tool), duration_ms(tool, *status, now)) else { continue };
-        span = Some(span.map_or((start, start + ms), |(a, b)| (a.min(start), b.max(start + ms))));
-    }
-    span.map(|(a, b)| b - a)
-}
-
 /// `SubagentElapsed`: `42s`, `3m 05s`, `1h 02m` in the muted tabular tone.
 pub(super) fn elapsed_text(t: &Tokens, ms: Option<f64>) -> Option<El> {
     let label = super::background::elapsed(ms?);
@@ -478,13 +425,6 @@ pub fn detail(tool: &model::acp::types::Object, status: Status, children: &[&mod
     (!parts.is_empty()).then(|| (parts.join(" · "), failed))
 }
 
-/// `SubagentRow`: avatar, title with its chips over one detail line, status, elapsed time, and
-/// the chevron that opens the panel.
-#[allow(clippy::too_many_arguments)]
-fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, session: &str, tool: &model::acp::types::Object, parent: ParentTurn, agent_live: bool, lenses: Lenses<S>, now: f64, siblings: std::rc::Rc<[String]>) -> El {
-    row_view(t, state, session, tool, status(tool, parent, agent_live), lenses, now, Opens { siblings, before: None, popover: false })
-}
-
 /// What a row opening the panel runs first: the status pill closes its popover
 /// (`SubagentRow`'s `onOpen`); a row inside a panel stacks that panel.
 pub(crate) type BeforeOpen<S> = std::rc::Rc<dyn Fn(&mut S)>;
@@ -578,9 +518,6 @@ pub(crate) fn row_view<S: 'static>(
 }
 
 
-/// Avatars a group header shows before its "+N".
-const MAX_AVATARS: usize = 3;
-
 /// The non-zero counts, in `COUNT_ORDER` (working, done, failed, stopped).
 pub(crate) fn count_parts(statuses: &[Status]) -> Vec<(Status, usize)> {
     [Status::Running, Status::Done, Status::Failed, Status::Stopped]
@@ -596,105 +533,6 @@ pub(crate) fn count_parts(statuses: &[Status]) -> Vec<(Status, usize)> {
 pub fn count_summary(statuses: &[Status]) -> String {
     count_parts(statuses).into_iter().map(|(s, n)| format!("{n} {}", s.count_word())).collect::<Vec<_>>().join(", ")
 }
-
-/// `SubagentGroup`: one card per launch batch. Several get a header with their avatars (three,
-/// then "+N"), the counts and the span they ran; the list stays open while any runs and folds,
-/// dimmed, once all settle. `key` is the group's first dispatch.
-pub fn group<S: 'static>(t: &'static Tokens, state: &S, session: &str, tools: &[&model::acp::types::Object], parent: ParentTurn, lenses: Lenses<S>) -> El {
-    let c = &t.colors;
-    let now = now_ms();
-    // The group's rows step among themselves (`SubagentGroup`'s `siblings`).
-    let siblings: std::rc::Rc<[String]> = tools.iter().map(|tool| tool_id(tool)).collect();
-    let agent_live = (lenses.acp)(state).session_agent_live(session);
-    let rows: Vec<El> = tools.iter().map(|tool| subagent_row(t, state, session, tool, parent, agent_live, lenses, now, siblings.clone())).collect();
-    let card = col().w_full().gap(2.0).padding(4.0).radius(12.0).border(1.0, c.border).fill(c.card).children(rows);
-    if tools.len() < 2 {
-        return col().w_full().my(6.0).child(card);
-    }
-    let statuses: Vec<Status> = tools.iter().map(|tool| status(tool, parent, agent_live)).collect();
-    let live = statuses.contains(&Status::Running);
-    // Dispatch ids are per session, and the reader is shared across chats.
-    let key = format!("subagent-group-{session}-{}", tools.first().map(|t| tool_id(t)).unwrap_or_default());
-    let open = (lenses.reader)(state).is_subagent_group_open(&key, live);
-    let mut avatars = row().items_center().children(tools.iter().zip(&statuses).take(MAX_AVATARS).enumerate().map(|(n, (tool, st))| {
-        let a = avatar(t, state, session, tool, lenses, *st, true);
-        if n > 0 { a.ml(-8.0) } else { a }
-    }));
-    let extra = tools.len().saturating_sub(MAX_AVATARS);
-    if extra > 0 {
-        avatars = avatars.child(
-            row()
-                .size(28.0, 28.0)
-                .ml(-8.0)
-                .center()
-                .radius(14.0)
-                .border(1.0, c.border)
-                .fill(c.muted)
-                .child(text(format!("+{extra}")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
-        );
-    }
-    let mut counts = row().gap(4.0).items_center().min_w(0.0);
-    for (n, (st, count)) in count_parts(&statuses).into_iter().enumerate() {
-        let part = format!("{count} {}", st.count_word());
-        if n > 0 {
-            counts = counts.child(text("·").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).a11y_hidden());
-        }
-        let ink = match st {
-            Status::Done => c.muted_foreground,
-            other => tone(t, other, false),
-        };
-        counts = counts.child(text(part).font(sans(12.0, 400.0, 16.0)).color(ink));
-    }
-    let members: Vec<_> = tools.iter().copied().zip(statuses.iter().copied()).collect();
-    let mut header = row()
-        .key(format!("{key}-toggle"))
-        .role("button")
-        .label(format!("{} subagents: {}", tools.len(), count_summary(&statuses)))
-        .expanded(open)
-        .w_full()
-        .min_h(44.0)
-        .gap(12.0)
-        .px(10.0)
-        .py(6.0)
-        .items_center()
-        .radius(8.0)
-        .hover(c.foreground.alpha(0.03))
-        .focusable(true)
-        .child(avatars.a11y_hidden())
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(text(format!("{} subagents", tools.len())).font(sans(14.0, 500.0, 20.0)).color(c.foreground))
-                .child(counts),
-        );
-    if let Some(time) = elapsed_text(t, span_ms(&members, now)) {
-        header = header.child(time.key(format!("{key}-elapsed")));
-    }
-    // The chevron turns a quarter on the accordion tween (`CHEVRON_TRANSITION`).
-    header = header.child(super::turn::chevron(open, 14.0, c.muted_foreground).key(format!("{key}-chevron")));
-    let toggled = key.clone();
-    let header = header.on_press(move |s: &mut S, tx: &mut rune::Tx| {
-        (lenses.reader_mut)(s).toggle_subagent_group(&toggled, live);
-        super::turn::glide(tx, crate::base::shimmer_text::reduced_motion());
-    });
-    let still = crate::base::shimmer_text::reduced_motion();
-    let mut frame = col().key(key.clone()).w_full().my(6.0).min_w(0.0).child(header);
-    if open {
-        // `CollapseExpandMotion motion="chat"`: the list opens and shuts on the 250 ms tween.
-        frame = frame.child(card.key(format!("{key}-body")).mt(4.0).transition(super::turn::fold_body(still)));
-    }
-    // A folded, settled group dims to 0.6 (`transition-opacity`, 150 ms).
-    let dim = if !open && !live { DIMMED } else { 1.0 };
-    let frame = frame.opacity(dim);
-    let fade = if still { rune::Anim::INSTANT } else { rune::Anim::new(rune::Curve::tween(DIM_SECS, rune::Easing::cubic(0.4, 0.0, 0.2, 1.0))) };
-    frame.opacity_motion(fade)
-}
-
-/// A folded, settled group's opacity (`opacity-60`).
-pub const DIMMED: f32 = 0.6;
-/// Tailwind's `transition-opacity`: 150 ms on `cubic-bezier(0.4, 0, 0.2, 1)`.
-pub const DIM_SECS: f32 = 0.15;
 
 impl super::Reader {
     /// Whether the subagent row `row` in `session` last laid out under 36rem (576 pt). A row

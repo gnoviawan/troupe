@@ -4,8 +4,8 @@
 //! when scrolled up (`ScrollSpec::stick_bottom`; virtual rows keep their first visible row),
 //! with `MessageScrollerButton`'s "Scroll to latest" over the bottom while it is scrolled up.
 //!
-//! Tool calls draw as `ToolCallCard`s, subagent dispatches as their group and thought runs as
-//! `ThoughtGroup`s. Scrolling up to the first row pages older messages in
+//! Tool calls draw as `ToolCallCard`s and thought runs as `ThoughtGroup`s; a subagent dispatch
+//! draws nothing here, its row is in the agents tray above the composer (`agents_tray*.rs`). Scrolling up to the first row pages older messages in
 //! (`loadOlderMessages`); the virtual rows keep the reader's row in place across the prepend.
 //! Back at the end, the window drops its backfill allowance (`clearSessionBackfill`).
 
@@ -20,7 +20,6 @@ pub mod page;
 pub mod playable;
 pub mod background;
 mod cache;
-pub mod changes;
 pub mod comu_consent;
 pub mod consent;
 pub mod diff;
@@ -42,7 +41,6 @@ pub mod subagent_update;
 pub mod strips;
 pub mod suggestion;
 pub mod subagents;
-pub mod subagents_pill;
 mod switch;
 pub mod thought;
 pub use switch::strip_handoff_header;
@@ -208,9 +206,6 @@ pub struct Reader {
     thoughts_overflow: BTreeSet<String>,
     /// Thought boxes the reader scrolled up from their end.
     thoughts_away: BTreeSet<String>,
-    /// Subagent groups the reader folded or opened, and whether one ran then. The view drops a
-    /// pick once it sees the group start or stop running, as `SubagentGroup`'s effect resets it.
-    subagent_folds: std::cell::RefCell<BTreeMap<String, (bool, bool)>>,
     /// Chats whose agents tray the reader expanded (local UI state, not persisted).
     tray_open: BTreeSet<String>,
     /// Per running subagent row, the detail line the tray shows, when it last changed and the
@@ -375,26 +370,6 @@ impl Reader {
     #[must_use]
     pub fn stop_due(&self, now: f64) -> Option<f64> {
         self.stopping.values().map(|sent| (sent + subagents::STOP_CONFIRM_TIMEOUT_MS - now).max(0.0)).reduce(f64::min)
-    }
-
-    /// `SubagentGroup`'s open state: open while one runs, folded once all settle, else the
-    /// reader's pick until the group starts or stops running again. Seeing that change forgets
-    /// the pick, so a group opened while settled, then run and settled again, folds.
-    pub fn is_subagent_group_open(&self, key: &str, live: bool) -> bool {
-        let mut folds = self.subagent_folds.borrow_mut();
-        match folds.get(key) {
-            Some(&(open, was_live)) if was_live == live => open,
-            Some(_) => {
-                folds.remove(key);
-                live
-            }
-            None => live,
-        }
-    }
-
-    pub fn toggle_subagent_group(&mut self, key: &str, live: bool) {
-        let open = self.is_subagent_group_open(key, live);
-        self.subagent_folds.get_mut().insert(key.to_owned(), (!open, live));
     }
 
     /// Whether the agents tray of `session_id` is expanded.

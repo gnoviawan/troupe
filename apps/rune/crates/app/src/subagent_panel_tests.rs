@@ -30,6 +30,17 @@ fn chat() -> Runtime<State> {
     rt
 }
 
+/// Taps a subagent's row. The agents tray holds the chat's rows now, so a collapsed tray opens
+/// first (a row inside the panel needs no opening).
+fn tap_row(rt: &mut Runtime<State>, key: &str) {
+    if !present(rt, key) && present(rt, "agents-tray-chat-1-toggle") {
+        tap(rt, "agents-tray-chat-1-toggle");
+        rt.frame(0.1);
+        rt.frame(0.5);
+    }
+    tap(rt, key);
+}
+
 fn step(rt: &mut Runtime<State>, event: Value) {
     rt.update_if(|s, _| {
         s.acp_step(serde_json::from_value::<Event>(event.clone()).expect("an event"));
@@ -113,7 +124,7 @@ fn working_first() -> Runtime<State> {
 #[test]
 fn the_panel_reads_like_a_chat_with_its_follow_ups_and_tool_calls() {
     let mut rt = working_first();
-    tap(&mut rt, &format!("subagent-row-{FIRST}"));
+    tap_row(&mut rt, &format!("subagent-row-{FIRST}"));
     assert!(present(&rt, &format!("subagent-panel-{FIRST}")));
     let meta = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("subagent-meta-{FIRST}"))).and_then(|e| e.text);
     assert_eq!(meta.as_deref(), Some("Explore · sonnet · 1 tool · 12.5k tok"), "the role, model, tool count and tokens");
@@ -139,7 +150,7 @@ fn the_panel_reads_like_a_chat_with_its_follow_ups_and_tool_calls() {
 #[test]
 fn a_long_task_clamps_until_show_full_prompt() {
     let mut rt = working_first();
-    tap(&mut rt, &format!("subagent-row-{FIRST}"));
+    tap_row(&mut rt, &format!("subagent-row-{FIRST}"));
     let more = format!("subagent-prompt-{FIRST}-more");
     assert!(has_text(&rt, "Show full prompt"));
     tap(&mut rt, &more);
@@ -161,7 +172,7 @@ fn a_settled_run_shows_its_result_and_diff() {
     call["_onToolCall"][0]["toolCall"]["status"] = json!("completed");
     call["_onToolCall"][0]["toolCall"]["content"] = json!([{ "type": "content", "content": { "type": "text", "text": "Mapped 3 routes." } }]);
     step(&mut rt, call);
-    tap(&mut rt, &format!("subagent-row-{FIRST}"));
+    tap_row(&mut rt, &format!("subagent-row-{FIRST}"));
     assert!(has_text(&rt, "The agent reports only this subagent's result, not its steps.") || has_text(&rt, "reports only this subagent's result"), "{:?}", texts(&rt));
     assert!(present(&rt, &format!("subagent-result-section-{FIRST}")), "the result section");
     assert!(has_text(&rt, "Mapped 3 routes."));
@@ -173,7 +184,7 @@ fn a_settled_run_shows_its_result_and_diff() {
 fn escape_closes_and_up_down_step_between_subagents() {
     let mut rt = working_first();
     step(&mut rt, dispatch(SECOND, "Review the router", json!({}), 30));
-    tap(&mut rt, &format!("subagent-row-{FIRST}"));
+    tap_row(&mut rt, &format!("subagent-row-{FIRST}"));
     assert!(has_text(&rt, "Subagent of this chat · 1 of 2"), "{:?}", texts(&rt));
     tap(&mut rt, &format!("subagent-prompt-{FIRST}-more"));
     key(&mut rt, Key::Down);
@@ -211,9 +222,9 @@ fn a_nested_subagent_opens_over_its_parent_and_back_returns() {
     let mut rt = working_first();
     let nested = "termul-subagent:child-nested";
     step(&mut rt, dispatch(nested, "Read the tests", json!({ "parent": FIRST }), 25));
-    tap(&mut rt, &format!("subagent-row-{FIRST}"));
+    tap_row(&mut rt, &format!("subagent-row-{FIRST}"));
     assert!(present(&rt, &format!("subagent-row-{nested}")), "the nested subagent shows as a row in its parent's work");
-    tap(&mut rt, &format!("subagent-row-{nested}"));
+    tap_row(&mut rt, &format!("subagent-row-{nested}"));
     assert!(present(&rt, &format!("subagent-panel-{nested}")), "its panel opens over the parent's");
     assert_eq!(rt.state.session.chat.reader.subagent_stack("chat-1"), [FIRST]);
     tap(&mut rt, "subagent-back-chat-1");
@@ -223,19 +234,25 @@ fn a_nested_subagent_opens_over_its_parent_and_back_returns() {
 }
 
 #[test]
-fn previous_and_next_walk_only_the_group_the_row_sat_in() {
+fn previous_and_next_walk_every_row_of_the_tray_narration_or_not() {
     let mut rt = working_first();
     step(&mut rt, dispatch(SECOND, "Review the router", json!({}), 30));
-    // The agent's own narration ends the group (`TurnSteps` splits at narration).
+    // The agent's own narration used to end the inline group; the tray lists them all together.
     step(&mut rt, json!({ "_onMessageChunk": [{ "agentId": "agent-1", "sessionId": "chat-1", "role": "agent", "content": { "type": "text", "text": "Now the docs." } }, 40] }));
     let later = "termul-subagent:child-docs";
     step(&mut rt, dispatch(later, "Read the docs", json!({}), 41));
-    tap(&mut rt, &format!("subagent-row-{SECOND}"));
-    assert!(has_text(&rt, "Subagent of this chat · 2 of 2"), "a subagent past the narration is not a sibling: {:?}", texts(&rt));
-    tap(&mut rt, &format!("subagent-row-{later}"));
-    assert!(has_text(&rt, "Subagent of this chat") && !has_text(&rt, " of 2"), "a lone row has no place to step: {:?}", texts(&rt));
-    key(&mut rt, Key::Up);
-    assert_eq!(panel_open(&rt).as_deref(), Some(later), "nothing to step to");
+    tap_row(&mut rt, &format!("subagent-row-{SECOND}"));
+    assert!(has_text(&rt, "Subagent of this chat · 2 of 3"), "the tray's rows are one set of siblings: {:?}", texts(&rt));
+    rt.update_if(|_, tx| {
+        tx.focus("subagent-close-chat-1", false);
+        true
+    });
+    rt.frame(0.1);
+    key(&mut rt, Key::Down);
+    assert_eq!(panel_open(&rt).as_deref(), Some(later), "Down steps to the last row");
+    assert!(has_text(&rt, "3 of 3"));
+    key(&mut rt, Key::Down);
+    assert_eq!(panel_open(&rt).as_deref(), Some(later), "nothing past the last row");
 }
 
 /// The status pill lists nested subagents too: opened from there, with no panel under it, a
@@ -258,7 +275,7 @@ fn a_nested_subagent_opened_from_the_pill_shows() {
 fn a_sibling_the_chat_no_longer_holds_is_skipped() {
     let mut rt = working_first();
     step(&mut rt, dispatch(SECOND, "Review the router", json!({}), 30));
-    tap(&mut rt, &format!("subagent-row-{SECOND}"));
+    tap_row(&mut rt, &format!("subagent-row-{SECOND}"));
     assert!(has_text(&rt, "Subagent of this chat · 2 of 2"));
     rt.update_if(|s, _| {
         let calls = s.session.chat.acp.tool_calls.get_mut("chat-1").expect("calls");
@@ -369,7 +386,7 @@ fn a_prompt_that_wraps_past_three_lines_clamps() {
     let prompt = "Map every route in the router, list each handler with its file and line, note which ones read the session, and flag any that skip the auth guard so we can fix them.";
     assert!(prompt.chars().count() < 240 && prompt.lines().count() == 1, "short by the old heuristic");
     step(&mut rt, dispatch(FIRST, "Map the routes", json!({ "prompt": prompt }), 20));
-    tap(&mut rt, &format!("subagent-row-{FIRST}"));
+    tap_row(&mut rt, &format!("subagent-row-{FIRST}"));
     rt.frame(0.4);
     rt.frame(0.5);
     assert!(rt.state.session.chat.reader.subagent_prompt_width().is_some(), "the panel reported its width");
@@ -386,7 +403,7 @@ fn a_plan_call_is_no_step_but_still_counts_as_a_tool() {
             "_meta": { "claudeCode": { "parentToolUseId": FIRST, "toolName": "TodoWrite" } },
         } }, 25] }),
     );
-    tap(&mut rt, &format!("subagent-row-{FIRST}"));
+    tap_row(&mut rt, &format!("subagent-row-{FIRST}"));
     assert!(present(&rt, "tool-child-read"), "an ordinary call is a step");
     assert!(!present(&rt, "tool-child-plan"), "`buildTimeline` drops a plan call: the plan lives in the plan panel");
     let meta = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("subagent-meta-{FIRST}"))).and_then(|e| e.text);
@@ -396,7 +413,7 @@ fn a_plan_call_is_no_step_but_still_counts_as_a_tool() {
 #[test]
 fn the_header_actions_are_44px_touch_slots() {
     let mut rt = working_first();
-    tap(&mut rt, &format!("subagent-row-{FIRST}"));
+    tap_row(&mut rt, &format!("subagent-row-{FIRST}"));
     for key in ["subagent-back-chat-1", "subagent-close-chat-1"] {
         let rect = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect;
         assert_eq!((rect[2], rect[3]), (44.0, 44.0), "{key}: React's IconActionButton default slot");

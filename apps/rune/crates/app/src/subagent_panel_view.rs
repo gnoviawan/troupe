@@ -37,7 +37,7 @@ pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, ph
             let root = root.or_else(|| s.session.chat.reader.subagent_stack(session_id).first().and_then(|id| at(id)));
             let parent = match root {
                 Some(root) => dispatches[root].parent,
-                None => ui::chat::subagents_pill::parent_turn_of(&s.session.chat.acp, session_id, tool),
+                None => ui::chat::agents_tray::parent_turn_of(&s.session.chat.acp, session_id, tool),
             };
             (tool, parent)
         }
