@@ -107,7 +107,14 @@ function sameOpencodeNotice(
 ): boolean {
   if (left == null && right == null) return true
   if (left == null || right == null) return false
-  return left.compaction === right.compaction && left.retryAttempt === right.retryAttempt
+  return (
+    left.compaction === right.compaction &&
+    left.retryAttempt === right.retryAttempt &&
+    left.retryAt === right.retryAt &&
+    left.retryError === right.retryError &&
+    left.compactionReason === right.compactionReason &&
+    left.compactionError === right.compactionError
+  )
 }
 
 /** Apply one session-info marker. Absent fields keep the previous notice. */
@@ -116,24 +123,46 @@ export function nextOpencodeNotice(
   event: Pick<SessionInfoUpdateEvent, 'compaction' | 'retry'>
 ): OpenCodeSessionNotice | undefined {
   let compaction = prev?.compaction ?? null
+  let compactionReason = prev?.compactionReason
+  let compactionError = prev?.compactionError
   let retryAttempt = prev?.retryAttempt ?? null
+  let retryAt = prev?.retryAt
+  let retryError = prev?.retryError
   let changed = false
   if (event.compaction) {
     changed = true
-    if (event.compaction.status === 'completed') compaction = null
-    else if (event.compaction.status === 'started') compaction = 'started'
-    else if (event.compaction.status === 'failed') compaction = 'failed'
+    const status = event.compaction.status
+    if (status === 'completed') {
+      compaction = null
+      compactionReason = undefined
+      compactionError = undefined
+    } else if (status === 'started' || status === 'failed') {
+      compaction = status
+      compactionReason = event.compaction.reason || undefined
+      compactionError = status === 'failed' ? event.compaction.errorMessage || undefined : undefined
+    }
   }
   if (event.retry === null) {
     changed = true
     retryAttempt = null
+    retryAt = undefined
+    retryError = undefined
   } else if (event.retry) {
     changed = true
     retryAttempt = event.retry.attempt
+    const at = event.retry.nextRetryAt ? Date.parse(event.retry.nextRetryAt) : Number.NaN
+    retryAt = Number.isFinite(at) ? at : undefined
+    retryError = event.retry.errorMessage || undefined
   }
   if (!changed) return prev
   if (compaction == null && retryAttempt == null) return undefined
-  return { compaction, retryAttempt }
+  // Optional fields are present only when known, so a plain notice keeps its shape.
+  const next: OpenCodeSessionNotice = { compaction, retryAttempt }
+  if (retryAttempt != null && retryAt !== undefined) next.retryAt = retryAt
+  if (retryAttempt != null && retryError !== undefined) next.retryError = retryError
+  if (compaction != null && compactionReason !== undefined) next.compactionReason = compactionReason
+  if (compaction != null && compactionError !== undefined) next.compactionError = compactionError
+  return next
 }
 
 /**
