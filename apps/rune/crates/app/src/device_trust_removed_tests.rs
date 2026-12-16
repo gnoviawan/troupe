@@ -42,6 +42,19 @@ fn with_removed() -> Runtime<State> {
     ]))
 }
 
+/// Scroll a removed row's button into the page: denied devices sort above revoked ones, so a
+/// revoked row can sit below the 2600 pt window, where a tap hits nothing.
+fn tap_revealed(rt: &mut Runtime<State>, key: &str) {
+    rt.update_if(|_, tx| {
+        tx.scroll_into_view_in(crate::settings_search::PAGE_SCROLL, key);
+        true
+    });
+    for _ in 0..8 {
+        rt.frame(0.05);
+    }
+    tap(rt, key);
+}
+
 #[test]
 fn removed_and_denied_devices_are_listed_collapsed_under_their_own_header() {
     let mut rt = with_removed();
@@ -70,7 +83,7 @@ fn restore_sends_devices_restore_and_refreshes_the_list() {
     let mut rt = with_removed();
     tap(&mut rt, "remote-access-removed-toggle");
     let lists = calls_of(&rt, WsRequestType::DevicesList).len();
-    tap(&mut rt, "removed-device-restore-dev-revoked");
+    tap_revealed(&mut rt, "removed-device-restore-dev-revoked");
     let (call, payload) = last_call_of(&rt, WsRequestType::DevicesRestore).expect("devices.restore sent");
     assert_eq!(payload, json!({ "deviceId": "dev-revoked" }));
     let mut restored = device("dev-revoked", "HOME desktop", "approved", false, "connect");
@@ -83,7 +96,7 @@ fn restore_sends_devices_restore_and_refreshes_the_list() {
 fn a_refused_restore_shows_the_error_on_its_row() {
     let mut rt = with_removed();
     tap(&mut rt, "remote-access-removed-toggle");
-    tap(&mut rt, "removed-device-restore-dev-revoked");
+    tap_revealed(&mut rt, "removed-device-restore-dev-revoked");
     let (call, _) = last_call_of(&rt, WsRequestType::DevicesRestore).unwrap();
     reply_err(&mut rt, call, "AUTH_UNAVAILABLE", "device registry unavailable");
     assert!(rt.state.device_trust.list.action_error.as_ref().is_some_and(|(id, _)| id == "dev-revoked"));
