@@ -6,7 +6,7 @@ import type {
   SidebarProjectEntry,
   SidebarSectionEntry
 } from '@shared/types/sidebar-layout.types'
-import { emptySidebarLayout } from './ops'
+import { emptySidebarLayout, RESERVED_ID } from './ops'
 import { isOrderKey } from './order-key'
 
 type Raw = Record<string, unknown>
@@ -28,7 +28,9 @@ function table<T>(value: unknown, read: (raw: Raw) => T | null): Record<string, 
   const out: Record<string, T> = {}
   if (!isRecord(value)) return out
   for (const [id, raw] of Object.entries(value)) {
-    if (id.length === 0 || !isRecord(raw)) continue
+    // `__proto__` would set the table's prototype instead of adding an entry; the Rune model
+    // drops it the same way.
+    if (id.length === 0 || id === RESERVED_ID || !isRecord(raw)) continue
     const entry = read(raw)
     if (entry !== null) out[id] = entry
   }

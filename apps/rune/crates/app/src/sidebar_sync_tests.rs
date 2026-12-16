@@ -98,20 +98,70 @@ fn a_reorder_is_written_against_what_the_host_holds_and_retried_after_a_lost_rac
     let (write, payload) = last_call(&s, WsRequestType::StoreWrite);
     assert_eq!(payload["expected"], stored(&layout), "the precondition is the value read");
 
-    // Another device pinned a chat first: read again and apply the reorder to its record.
+    // Another device reordered first: its order is shown, and this one is not written over it.
     s.apply(cas_failed(write));
-    let mut theirs = layout.clone();
-    apply(&mut theirs, &Op::SetPinned { id: "chat".into(), pinned: true, lower: None, upper: None });
+    let theirs = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-a".into(), "p-b".into()] });
     let (reread, _) = last_call(&s, WsRequestType::StoreRead);
     s.apply(read_reply(reread, stored(&theirs)));
-    let (retry, payload) = last_call(&s, WsRequestType::StoreWrite);
-    assert_ne!(retry, write);
-    assert_eq!(payload["expected"], stored(&theirs));
-    let next = sidebar_layout::parse(&payload["value"]["data"]);
-    assert!(next.chats.contains_key("chat"), "the other device's pin is kept");
-    assert_eq!(sidebar_layout::project_arrangement(&next, &names(&s)).ungrouped, ["p-b", "p-a", "p-c"]);
-    s.apply(written(retry, &payload["value"]));
-    assert_eq!(s.session.sidebar.layout.as_ref(), Some(&next));
+    assert_eq!(names(&s), ["p-c", "p-a", "p-b"]);
+    assert_eq!(last_call(&s, WsRequestType::StoreWrite).0, write, "no second write");
+}
+
+#[test]
+fn writes_carry_a_command_id_through_the_ledgered_path() {
+    let mut s = loaded();
+    s.apply(first_frame(None));
+    let ledgered = s.session.sync.sent.iter().any(|c| {
+        matches!(c, Command::Call { kind: WsRequestType::StoreWrite, payload, ledgered: true, .. } if payload["key"] == KEY)
+    });
+    assert!(ledgered, "a shared/cas write without a commandId is refused by the host");
+}
+
+#[test]
+fn a_failed_import_is_tried_again_on_the_next_frame() {
+    let mut s = loaded();
+    s.apply(first_frame(None));
+    let (import, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(Output::Reply { call: import, result: Err(WsError { code: "closed".into(), message: "socket closed".into(), details: None }) });
+    assert!(!s.session.sidebar.settled);
+    s.apply(first_frame(None));
+    let (again, _) = last_call(&s, WsRequestType::StoreWrite);
+    assert_ne!(again, import);
+}
+
+#[test]
+fn a_new_project_from_the_registry_takes_the_shared_arrangement_instead_of_writing() {
+    let mut s = loaded();
+    let layout = shared(Arrangement {
+        groups: vec![model::sidebar_layout::ArrangedGroup { id: "g".into(), name: "G".into(), color: None, collapsed: false, project_ids: vec!["p-d".into()] }],
+        ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()],
+    });
+    s.apply(first_frame(Some(&layout)));
+    let writes_before = layout_calls(&s).iter().filter(|(_, k, _)| *k == WsRequestType::StoreWrite).count();
+    let project = |id: &str| json!({ "id": id, "name": id, "color": "blue", "path": format!("/w/{id}"), "isArchived": false, "isDefault": false });
+    s.apply(Output::WatchState {
+        watch: WsWatchName::Projects,
+        scope: String::new(),
+        state: json!({ "projects": [project("p-a"), project("p-b"), project("p-c"), project("p-d")], "defaultProjectId": "p-a" }),
+    });
+    let writes_after = layout_calls(&s).iter().filter(|(_, k, _)| *k == WsRequestType::StoreWrite).count();
+    assert_eq!(writes_after, writes_before, "a registry refresh is not an edit");
+    let group = s.session.projects.store.groups.iter().find(|g| g.id == "g").expect("the shared group");
+    assert_eq!(group.project_ids, ["p-d"], "the other device's grouping holds");
+}
+
+#[test]
+fn a_frame_missed_while_writing_is_read_after_the_write() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    let (write, payload) = last_call(&s, WsRequestType::StoreWrite);
+    let reads_before = layout_calls(&s).iter().filter(|(_, k, _)| *k == WsRequestType::StoreRead).count();
+    s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": true, "value": payload["value"] }) });
+    s.apply(written(write, &payload["value"]));
+    let reads_after = layout_calls(&s).iter().filter(|(_, k, _)| *k == WsRequestType::StoreRead).count();
+    assert_eq!(reads_after, reads_before + 1, "the host is read once the write settles");
 }
 
 #[test]

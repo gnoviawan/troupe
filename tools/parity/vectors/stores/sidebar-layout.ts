@@ -266,6 +266,16 @@ export const sidebarLayoutScenarios: Scenario[] = [
         sections: { s: { showAll: true }, t: {} },
         extra: true
       }),
+      // JSON.parse: an object literal's `__proto__` would set the prototype, not a key.
+      ev(
+        'parse',
+        JSON.parse(
+          '{"version":1,"groups":{"__proto__":{"name":"G","key":"V"}},"projects":{"p":{"groupId":"__proto__","key":"V"}}}'
+        )
+      ),
+      op({ op: 'addGroup', id: '__proto__', name: 'X', after: null, before: null }),
+      op({ op: 'placeProjects', ids: ['ok', '__proto__'] }),
+      q('layoutProjects', ['p']),
       ev('prune', { projectIds: ['q'], chatIds: ['c', 'd'] }),
       ev(
         'fromProjectPrefs',

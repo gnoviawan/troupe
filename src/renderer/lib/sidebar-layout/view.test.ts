@@ -233,3 +233,18 @@ describe('chat pins and moves', () => {
     expect(planChatMove(layout, 'p', chats, 'c2', 1)).toBeNull()
   })
 })
+
+describe('the reserved id', () => {
+  it('is never a table entry, read or written', () => {
+    const layout = parseSidebarLayout(
+      JSON.parse(
+        '{"version":1,"groups":{"__proto__":{"name":"G","key":"V"}},"projects":{"p":{"groupId":"__proto__","key":"V"}}}'
+      )
+    )
+    expect(Object.keys(layout.groups)).toEqual([])
+    expect(Object.getPrototypeOf(layout.groups)).toBe(Object.prototype)
+    expect(layoutSidebarProjects(layout, ['p'])).toEqual({ groups: [], ungrouped: ['p'] })
+    const same = applySidebarOp(layout, { op: 'placeProjects', ids: ['x', '__proto__'] })
+    expect(same).toBe(layout)
+  })
+})
