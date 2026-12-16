@@ -13,6 +13,7 @@ import { FIELD_FOCUS_CLASS, FOCUS_RING_CLASS } from '@/components/ui/panel-style
 import { isContextMenuKey, openContextMenuFrom } from '@/lib/context-menu-key'
 import { sortByKey } from '@/lib/sidebar-layout'
 import { cn } from '@/lib/utils'
+import { randomUUID } from '@/lib/uuid'
 import { dispatchSidebarOp } from '@/stores/sidebar-layout-store'
 import { logRailEvent } from '../shell-log'
 import { isRenameKey } from './rail-chat-rename'
@@ -52,7 +53,7 @@ export function createChatFolder(
 ): string | null {
   if (!layout) return null
   const last = sortByKey(layout.folders, (folder) => folder.projectId === projectId).at(-1)
-  const id = crypto.randomUUID()
+  const id = randomUUID()
   const added = dispatchSidebarOp({
     op: 'addFolder',
     id,

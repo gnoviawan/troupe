@@ -10,10 +10,12 @@ import {
   hover,
   id,
   label,
+  press,
   rclick,
   see,
   step,
-  txt
+  txt,
+  type
 } from './dsl'
 
 const betaMenu = rclick(id('project-item-matrix-beta'))
@@ -224,6 +226,30 @@ export const RAIL: Surface[] = [
         'b-menu',
         [click(css('button[aria-label^="More actions for How does"]'))],
         see('Copy chat ID', 'Delete chat')
+      )
+    ]
+  },
+  {
+    id: 'rail.chat-folder-menu',
+    area: 'rail',
+    title: 'Chat folder row and its menu',
+    source: { overlay: ['components/shell/rail/rail-chat-folders.tsx'] },
+    steps: [
+      DASHBOARD,
+      step(
+        'b-folder',
+        [
+          rclick(id('project-item-matrix-alpha')),
+          click(txt('New chat folder', false)),
+          type('Specs'),
+          press('Enter')
+        ],
+        see('Specs')
+      ),
+      step(
+        'b-menu',
+        [click(label('More actions for folder Specs'))],
+        see('Rename', 'Delete folder')
       )
     ]
   },
