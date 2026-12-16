@@ -17,6 +17,10 @@
  *   with its diff, a command with output, a terminal, a failed call), then
  *   replies `TOOLS_REPLY`.
  * - `matrix error` fails the turn with `TURN_ERROR` (the error notice).
+ * - `matrix retry` reports an OpenCode retry (`session_info_update` with
+ *   `_meta["opencode/retry"]`, the provider error and no retry time, so the
+ *   line has no countdown), keeps the turn open for `HOLD_MS`, then clears it
+ *   and replies (#2951).
  * - `matrix form` asks a form elicitation (`elicitation/create`: a required
  *   whole number and an optional pick), then replies with the answer.
  * - `matrix suggest` replies, and after the turn's result predicts the next
@@ -74,11 +78,13 @@ export const MATRIX_PROMPTS = {
   form: 'matrix form',
   media: 'matrix media',
   image: 'matrix image',
-  suggest: 'matrix suggest'
+  suggest: 'matrix suggest',
+  retry: 'matrix retry'
 } as const
 export const SUGGEST_REPLY = 'The router tests are written.'
 export const SUGGESTION = 'Run the router tests and fix what breaks'
-
+export const RETRY_ERROR = 'Rate limit exceeded'
+export const RETRY_LINE = `Retrying, attempt 1 \u00b7 ${RETRY_ERROR}`
 export const FORM_MESSAGE = 'How many test runs should I do?'
 export const TOOLS_REPLY = 'The tool calls are done.'
 export const TURN_ERROR = 'Stream closed: NGHTTP2_INTERNAL_ERROR'
@@ -206,6 +212,23 @@ function withSteering(line: string, initializeIds: Set<Id>): string {
     ...frame,
     result: { ...frame.result, _meta: { ...meta, steering: { supported: true } } }
   })
+}
+
+/** An OpenCode retry line while the turn waits, then the reply. */
+async function retry(sessionId: string): Promise<void> {
+  update(sessionId, {
+    sessionUpdate: 'session_info_update',
+    _meta: {
+      'opencode/retry': {
+        attempt: 1,
+        error: { type: 'provider.rate-limit', message: RETRY_ERROR, status: 429 }
+      }
+    }
+  })
+  const until = Date.now() + HOLD_MS
+  while (!cancelled && Date.now() < until) await sleep(100)
+  update(sessionId, { sessionUpdate: 'session_info_update', _meta: { 'opencode/retry': null } })
+  say(sessionId, 'Retried and answered.')
 }
 
 async function question(sessionId: string): Promise<void> {
@@ -552,7 +575,8 @@ const HANDLERS: Record<string, (sessionId: string) => Promise<void>> = {
   [MATRIX_PROMPTS.form]: form,
   [MATRIX_PROMPTS.media]: media,
   [MATRIX_PROMPTS.image]: image,
-  [MATRIX_PROMPTS.suggest]: suggestReply
+  [MATRIX_PROMPTS.suggest]: suggestReply,
+  [MATRIX_PROMPTS.retry]: retry
 }
 
 async function answer(

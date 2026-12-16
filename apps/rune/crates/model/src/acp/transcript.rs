@@ -86,12 +86,20 @@ pub struct CommandsUpdateEvent {
 #[serde(rename_all = "camelCase")]
 pub struct CompactionNotice {
     pub status: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub error_message: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetryNotice {
     pub attempt: f64,
+    #[serde(default)]
+    pub next_retry_at: Option<String>,
+    #[serde(default)]
+    pub error_message: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -313,15 +321,29 @@ fn next_notice(
     prev: Option<&OpencodeNotice>,
     event: &SessionInfoUpdateEvent,
 ) -> Option<OpencodeNotice> {
+    // `x || undefined`: an empty string is no value.
+    let text = |value: &Option<String>| value.clone().filter(|v| !v.is_empty());
     let mut compaction = prev.and_then(|notice| notice.compaction);
+    let mut compaction_reason = prev.and_then(|notice| notice.compaction_reason.clone());
+    let mut compaction_error = prev.and_then(|notice| notice.compaction_error.clone());
     let mut retry_attempt = prev.and_then(|notice| notice.retry_attempt);
+    let mut retry_at = prev.and_then(|notice| notice.retry_at);
+    let mut retry_error = prev.and_then(|notice| notice.retry_error.clone());
     let mut changed = false;
     if let Some(notice) = &event.compaction {
         changed = true;
         match notice.status.as_str() {
-            "completed" => compaction = None,
-            "started" => compaction = Some(Compaction::Started),
-            "failed" => compaction = Some(Compaction::Failed),
+            "completed" => {
+                compaction = None;
+                compaction_reason = None;
+                compaction_error = None;
+            }
+            status @ ("started" | "failed") => {
+                let failed = status == "failed";
+                compaction = Some(if failed { Compaction::Failed } else { Compaction::Started });
+                compaction_reason = text(&notice.reason);
+                compaction_error = if failed { text(&notice.error_message) } else { None };
+            }
             _ => {}
         }
     }
@@ -329,10 +351,20 @@ fn next_notice(
         Some(None) => {
             changed = true;
             retry_attempt = None;
+            retry_at = None;
+            retry_error = None;
         }
         Some(Some(retry)) => {
             changed = true;
             retry_attempt = Some(retry.attempt);
+            // `Date.parse`: a time that does not parse is no time.
+            retry_at = retry
+                .next_retry_at
+                .as_deref()
+                .filter(|at| !at.is_empty())
+                .and_then(super::date_parse)
+                .map(|ms| ms as f64);
+            retry_error = text(&retry.error_message);
         }
         None => {}
     }
@@ -342,9 +374,16 @@ fn next_notice(
     if compaction.is_none() && retry_attempt.is_none() {
         return None;
     }
+    // Optional fields are present only when known, so a plain notice keeps its shape.
+    let retrying = retry_attempt.is_some();
+    let compacting = compaction.is_some();
     Some(OpencodeNotice {
         compaction,
         retry_attempt,
+        retry_at: retry_at.filter(|_| retrying),
+        retry_error: retry_error.filter(|_| retrying),
+        compaction_reason: compaction_reason.filter(|_| compacting),
+        compaction_error: compaction_error.filter(|_| compacting),
     })
 }
 
