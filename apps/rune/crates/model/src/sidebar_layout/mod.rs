@@ -24,6 +24,9 @@ pub use view::{
     chat_sort_key, from_project_prefs, is_project_expanded, layout_chats, layout_projects, prune,
 };
 
+/// The one id no table holds (`RESERVED_ID` in `parse.ts`).
+pub const RESERVED_ID: &str = "__proto__";
+
 /// The store key, a `shared/cas` scope key (`KEY_SCOPES` in `persistence.types.ts`).
 pub const STORE_KEY: &str = "sidebar/layout";
 
