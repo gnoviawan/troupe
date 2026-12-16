@@ -270,6 +270,39 @@ export const sidebarLayoutScenarios: Scenario[] = [
     ]
   },
   {
+    name: 'chat_folders',
+    steps: [
+      op({ op: 'addFolder', id: 'f1', projectId: 'p', name: 'Docs', before: null, after: null }),
+      op({ op: 'addFolder', id: 'f2', projectId: 'p', name: 'Ops', before: null, after: 'f1' }),
+      ev('applyPlan', 'pin', 'p', chats, 'c2', true),
+      op({ op: 'fileChat', id: 'c1', folderId: 'f1' }),
+      op({ op: 'fileChat', id: 'c3', folderId: 'f1' }),
+      // Filing a pinned chat takes it out of Pinned.
+      op({ op: 'fileChat', id: 'c2', folderId: 'f1' }),
+      // Already there, or a folder the layout does not hold: nothing changes.
+      op({ op: 'fileChat', id: 'c3', folderId: 'f1' }),
+      op({ op: 'fileChat', id: 'c4', folderId: 'gone' }),
+      op({ op: 'fileChat', id: 'c5', folderId: null }),
+      q('layoutChats', 'p', chats),
+      q('planChatMove', 'p', chats, 'c1', -1),
+      q('planChatMove', 'p', chats, 'c2', -1),
+      ev('applyPlan', 'move', 'p', chats, 'c1', 1),
+      q('layoutChats', 'p', chats),
+      // Into a folder at a slot, out of one into the unpinned, and a folder of no project of p.
+      q('planChatPlace', 'p', chats, 'c4', 'recent', 0, 'f2'),
+      ev('applyPlan', 'place', 'p', chats, 'c4', ['recent', 0, 'f2']),
+      ev('applyPlan', 'place', 'p', chats, 'c1', ['recent', 1, 'f2']),
+      ev('applyPlan', 'place', 'p', chats, 'c3', ['recent', 0]),
+      q('planChatPlace', 'p', chats, 'c5', 'recent', 0, 'nope'),
+      q('layoutChats', 'p', chats),
+      // Out of its folder: back to its place among the unpinned (its `orderKey` kept).
+      op({ op: 'fileChat', id: 'c2', folderId: null }),
+      ev('applyPlan', 'move', 'p', chats, 'c1', -1),
+      op({ op: 'removeFolder', id: 'f2' }),
+      q('layoutChats', 'p', chats)
+    ]
+  },
+  {
     name: 'chat_drops_between_tied_rows',
     steps: [
       q('orderedChatIds', 'p', tied),
@@ -429,7 +462,7 @@ export const sidebarLayoutRecorder: StoreRecorder = {
                   projectId,
                   list,
                   id,
-                  ...(arg as ['pinned' | 'recent', number])
+                  ...(arg as ['pinned' | 'recent', number, (string | null)?])
                 )
               : planChatMove(layout.current, projectId, list, id, arg as -1 | 1)
         for (const op of [plan ?? []].flat()) layout.current = applySidebarOp(layout.current, op)
@@ -442,7 +475,8 @@ export const sidebarLayoutRecorder: StoreRecorder = {
           args[1] as SidebarChat[],
           args[2] as string,
           args[3] as 'pinned' | 'recent',
-          args[4] as number
+          args[4] as number,
+          (args[5] as string | undefined) ?? null
         )
       case 'planChatPin':
         return planChatPin(

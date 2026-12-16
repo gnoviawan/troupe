@@ -216,7 +216,15 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             let trail = worktree_branch(s, t, project).into_iter().collect();
             let panel = panel(t, "rail-chat-peek", project)
                 .child(panel_project_row(s, t, project, trail))
-                .children(crate::rail_view::chat_list(ix, t, &project.id, chats, true, true, false));
+                .children(crate::rail_view::chat_list(
+                    ix,
+                    t,
+                    &project.id,
+                    crate::rail_arrange::list_rows(&chats, s.session.sidebar.shown(), &project.id, false),
+                    true,
+                    true,
+                    false,
+                ));
             crate::view::push_floating(layer, if hidden_drag_source { panel.opacity(0.0).a11y_hidden() } else { panel });
         }
         Some(Target::Card(id)) => {

@@ -127,3 +127,176 @@ fn an_archived_chat_leaves_the_list_for_the_shelf_and_comes_back_on_unarchive() 
     let project = rt.state.session.projects.store.projects.iter().find(|p| p.id == "p-a").expect("alpha").clone();
     assert!(crate::rail_live::RailIndex::new(&rt.state).project_archived(&project).is_empty(), "the shelf is empty");
 }
+
+fn add_folder(s: &mut crate::State, id: &str, name: &str) {
+    s.sidebar_apply(model::sidebar_layout::Op::AddFolder {
+        id: id.into(),
+        project_id: "p-a".into(),
+        name: name.into(),
+        color: None,
+        before: None,
+        after: None,
+    });
+    confirm_write(s);
+}
+
+fn label(rt: &rune::Runtime<crate::State>, key: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .and_then(|e| e.label)
+}
+
+/// A menu's item labelled `label`, among the items of the menu keyed `menu`.
+fn menu_item(rt: &rune::Runtime<crate::State>, menu: &str, label: &str) -> String {
+    rt.elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with(&format!("{menu}-item")))
+        })
+        .find(|e| e.label.as_deref() == Some(label) || e.text.as_deref() == Some(label))
+        .and_then(|e| e.key)
+        .unwrap_or_else(|| panic!("no {label} in {menu}"))
+}
+
+#[test]
+fn a_folder_row_folds_its_chats_and_a_chat_files_in_and_back_out_to_its_place() {
+    let mut s = shared_layout_state(3);
+    add_folder(&mut s, "f", "Docs");
+    s.file_chat("chat-1", Some("f"));
+    confirm_write(&mut s);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert_eq!(
+        order(&rt),
+        ["chat-1", "chat-0", "chat-2"],
+        "the folder lists above the rest"
+    );
+    assert_eq!(
+        label(&rt, "rail-chat-folder-f").as_deref(),
+        Some("Docs, folder, 1 chat")
+    );
+    let arrange = rt.state.chat_arrange("p-a", "chat-1").expect("arrange");
+    assert_eq!(arrange.folder_id.as_deref(), Some("f"));
+    assert_eq!(arrange.folders, [("f".to_owned(), "Docs".to_owned())]);
+    assert!(
+        !arrange.can_move_up && !arrange.can_move_down,
+        "alone in its folder"
+    );
+    tap(&mut rt, "rail-chat-folder-f");
+    confirm_layout_write(&mut rt);
+    assert!(
+        !present(&rt, "rail-chat-chat-1"),
+        "a folded folder hides its chats"
+    );
+    assert!(present(&rt, "rail-chat-chat-0"));
+    let (_, value) = layout_write(&rt.state).expect("the fold is written");
+    assert_eq!(value["data"]["folders"]["f"]["collapsed"], json!(true));
+    rt.update(|s, _| s.file_chat("chat-1", None));
+    confirm_layout_write(&mut rt);
+    rt.update(|_, _| {});
+    rt.frame(0.016);
+    assert_eq!(
+        order(&rt),
+        ["chat-0", "chat-1", "chat-2"],
+        "back where it was by activity"
+    );
+    assert_eq!(
+        label(&rt, "rail-chat-folder-f").as_deref(),
+        Some("Docs, folder, 0 chats")
+    );
+}
+
+#[test]
+fn a_chat_dropped_on_a_folder_row_is_filed_there() {
+    let mut s = shared_layout_state(3);
+    add_folder(&mut s, "f", "Docs");
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    rt.frame(0.016);
+    let folder = row_point(&rt, "rail-chat-folder-f", 0.5);
+    drag_to(&mut rt, "rail-chat-chat-2", folder);
+    assert!(rt.state.session.workspace.dragged_chat().is_none());
+    let (_, value) = layout_write(&rt.state).expect("the filing is written");
+    assert_eq!(value["data"]["chats"]["chat-2"], json!({ "folderId": "f" }));
+}
+
+#[test]
+fn a_new_folder_from_the_chat_menu_takes_the_chat_and_a_name_then_deletes_back() {
+    let mut rt = with_shared_layout(3);
+    let row = rt
+        .state
+        .session
+        .chats
+        .get("chat-0")
+        .expect("the chat")
+        .clone();
+    rt.update(|s, _| s.open_chat_dropdown(&row));
+    rt.frame(0.016);
+    let move_to = menu_item(&rt, crate::rail::CHAT_MENU, "Move to folder");
+    tap(&mut rt, &move_to);
+    let new_folder = menu_item(&rt, crate::rail::CHAT_FOLDER_MOVE_MENU, "New folder");
+    tap(&mut rt, &new_folder);
+    let folder = rt
+        .state
+        .session
+        .sidebar
+        .shown()
+        .and_then(|l| l.folders.keys().next().cloned())
+        .expect("a folder");
+    assert_eq!(
+        rt.state
+            .session
+            .sidebar
+            .shown()
+            .and_then(|l| l.chats.get("chat-0"))
+            .and_then(|c| c.folder_id.clone()),
+        Some(folder.clone())
+    );
+    let editing = rt
+        .state
+        .rail
+        .rename
+        .as_ref()
+        .map(|r| (r.target.clone(), r.edit.text.clone()));
+    assert_eq!(
+        editing,
+        Some((
+            crate::rail::Paint::Folder(folder.clone()),
+            "New folder".to_owned()
+        ))
+    );
+    assert!(present(&rt, crate::rail_forms::RENAME_FIELD));
+    rt.state.rail.rename.as_mut().expect("the field").edit = rune::TextEdit::new("  Specs ");
+    rt.frame(0.016);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state
+            .session
+            .sidebar
+            .shown()
+            .and_then(|l| l.folders.get(&folder))
+            .map(|f| f.name.clone())
+            .as_deref(),
+        Some("Specs")
+    );
+    rt.frame(0.016);
+    let opened = folder.clone();
+    rt.update(move |s, _| s.open_folder_menu(&opened, None));
+    rt.frame(0.016);
+    let delete = menu_item(&rt, crate::rail::CHAT_FOLDER_MENU, "Delete folder");
+    tap(&mut rt, &delete);
+    assert!(
+        rt.state
+            .session
+            .sidebar
+            .shown()
+            .is_some_and(|l| l.folders.is_empty())
+    );
+    assert_eq!(order(&rt), ["chat-0", "chat-1", "chat-2"]);
+}

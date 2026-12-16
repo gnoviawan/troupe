@@ -80,11 +80,12 @@ function folderSortKey(layout: SidebarLayoutRecord, chat: SidebarChat): string {
 export function chatDropBounds(
   layout: SidebarLayoutRecord,
   rows: readonly SidebarChat[],
-  index: number
+  index: number,
+  keyOf: (layout: SidebarLayoutRecord, chat: SidebarChat) => string = chatSortKey
 ): { lower: string | null; upper: string | null } {
   const at = Math.min(Math.max(index, 0), rows.length)
-  const upper = at < rows.length ? chatSortKey(layout, rows[at]!) : null
-  if (at > 0) return { lower: chatSortKey(layout, rows[at - 1]!), upper }
+  const upper = at < rows.length ? keyOf(layout, rows[at]!) : null
+  if (at > 0) return { lower: keyOf(layout, rows[at - 1]!), upper }
   if (rows.length === 0) return { lower: null, upper: null }
   const newest = Math.max(...rows.map((row) => row.lastActivityAt))
   const lower = impliedKey(newest + 1)
@@ -318,13 +319,14 @@ export function planChatPin(
 }
 
 /**
- * The ops that place a chat at `index` of a block of its project (Pinned, or
- * the chats in no folder), `index` counted with the chat itself left out:
- * the Rail's drop slot. Usually one `moveChat`. When the slot's neighbours
+ * The ops that place a chat at `index` of a block of its project (Pinned, the
+ * chats in no folder, or with `folderId` the chats of that folder of the
+ * project), `index` counted with the chat itself left out: the Rail's drop slot. Usually one `moveChat`. When the slot's neighbours
  * share a key (two chats with the same activity, to the millisecond, or a
  * tie another device wrote), no key fits between them, so the rows of the
  * tie from the slot down get keys of their own first, in their order, and
- * the chat goes above them. `null` for a chat the project does not list.
+ * the chat goes above them. `null` for a chat the project does not list, or
+ * a folder that is not one of the project's.
  */
 export function planChatPlace(
   layout: SidebarLayoutRecord,
@@ -332,19 +334,26 @@ export function planChatPlace(
   chats: readonly SidebarChat[],
   id: string,
   to: 'pinned' | 'recent',
-  index: number
+  index: number,
+  folderId: string | null = null
 ): SidebarOp[] | null {
   const { pinned, folders, recent } = layoutSidebarChats(layout, projectId, chats)
   const listed =
     pinned.includes(id) || recent.includes(id) || folders.some((f) => f.chatIds.includes(id))
   if (!listed) return null
-  const block = (to === 'pinned' ? pinned : recent).filter((other) => other !== id)
+  const into = to === 'recent' && folderId !== null ? folderId : null
+  const folder = into === null ? undefined : folders.find((f) => f.id === into)
+  if (into !== null && !folder) return null
+  const block = (to === 'pinned' ? pinned : (folder?.chatIds ?? recent)).filter(
+    (other) => other !== id
+  )
   const at = Math.min(Math.max(index, 0), block.length)
   const byId = new Map(chats.map((chat) => [chat.id, chat]))
+  const sortKey = folder ? folderSortKey : chatSortKey
   const keyOf = (other: string): string | null => {
     if (to === 'pinned') return ownEntry(layout.chats, other)?.pinKey ?? null
     const chat = byId.get(other)
-    return chat ? chatSortKey(layout, chat) : null
+    return chat ? sortKey(layout, chat) : null
   }
   let lower: string | null
   let upper: string | null
@@ -353,7 +362,7 @@ export function planChatPlace(
       const chat = byId.get(other)
       return chat ? [chat] : []
     })
-    ;({ lower, upper } = chatDropBounds(layout, rows, at))
+    ;({ lower, upper } = chatDropBounds(layout, rows, at, sortKey))
   } else {
     lower = at > 0 ? keyOf(block[at - 1]!) : null
     upper = at < block.length ? keyOf(block[at]!) : null
@@ -374,7 +383,7 @@ export function planChatPlace(
         op: 'moveChat',
         id: block[row]!,
         to,
-        folderId: null,
+        folderId: into,
         lower: previous,
         upper: bound
       })
@@ -382,14 +391,14 @@ export function planChatPlace(
       if (row === at) upper = previous
     }
   }
-  ops.push({ op: 'moveChat', id, to, folderId: null, lower, upper })
+  ops.push({ op: 'moveChat', id, to, folderId: into, lower, upper })
   return ops
 }
 
 /**
  * The ops that move a chat one row up (`-1`) or down (`1`) inside its block
- * (Pinned, or the chats in no folder). `null` at the block's edge, or for a
- * chat the project does not list.
+ * (Pinned, its folder, or the chats in no folder). `null` at the block's
+ * edge, or for a chat the project does not list.
  */
 export function planChatMove(
   layout: SidebarLayoutRecord,
@@ -398,12 +407,21 @@ export function planChatMove(
   id: string,
   step: -1 | 1
 ): SidebarOp[] | null {
-  const { pinned, recent } = layoutSidebarChats(layout, projectId, chats)
+  const { pinned, folders, recent } = layoutSidebarChats(layout, projectId, chats)
   const inPinned = pinned.includes(id)
-  const block = inPinned ? pinned : recent
+  const folder = inPinned ? undefined : folders.find((f) => f.chatIds.includes(id))
+  const block = inPinned ? pinned : (folder?.chatIds ?? recent)
   const at = block.indexOf(id)
   if (at === -1) return null
   const target = at + step
   if (target < 0 || target >= block.length) return null
-  return planChatPlace(layout, projectId, chats, id, inPinned ? 'pinned' : 'recent', target)
+  return planChatPlace(
+    layout,
+    projectId,
+    chats,
+    id,
+    inPinned ? 'pinned' : 'recent',
+    target,
+    folder?.id ?? null
+  )
 }

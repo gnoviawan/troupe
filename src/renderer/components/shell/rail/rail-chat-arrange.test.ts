@@ -10,8 +10,10 @@ import {
   chatMoveKey,
   orderChatCards,
   planChatDrop,
+  railChatListRows,
   useChatArrange
 } from './rail-chat-arrange'
+import { useRailFolderRename } from './rail-chat-folders'
 
 const card = (id: string, lastActivityAt: number): ChatCardData =>
   ({ entry: { id, title: id, lastActivityAt } }) as unknown as ChatCardData
@@ -110,6 +112,100 @@ describe('chat arrange', () => {
     act(() => hook.result.current('c2')?.archive(false))
     expect(ids(orderChatCards(cards, layout(), 'p'))).toEqual(['c1', 'c2', 'c3'])
     expect(sent.map((op) => op.op)).toEqual(['setArchived', 'setArchived'])
+  })
+
+  it('files a chat into a folder, moves it there, and takes it back out to its place', () => {
+    const sent = shared()
+    const hook = renderHook(() => useChatArrange('p', cards))
+    const layout = () => useSidebarLayoutStore.getState().layout
+    act(() => hook.result.current('c2')?.move(1))
+    act(() => hook.result.current('c3')?.fileNew())
+    const folderId = Object.keys(layout()?.folders ?? {})[0]!
+    expect(layout()?.folders[folderId]).toMatchObject({ projectId: 'p', name: 'New folder' })
+    expect(useRailFolderRename.getState().editingId).toBe(folderId)
+    act(() => hook.result.current('c1')?.file(folderId))
+    expect(hook.result.current('c1')).toMatchObject({
+      folderId,
+      folders: [{ id: folderId, name: 'New folder' }],
+      canMoveUp: false,
+      canMoveDown: true
+    })
+    // Inside the folder, the chats keep their own order.
+    expect(
+      railChatListRows(cards, layout(), 'p').map((row) =>
+        row.kind === 'chat' ? row.card.entry.id : `folder ${row.count}`
+      )
+    ).toEqual(['folder 2', 'c1', 'c3', 'c2'])
+    act(() => hook.result.current('c1')?.move(1))
+    expect(hook.result.current('c1')?.placed).toBe(true)
+    expect(ids(orderChatCards(cards, layout(), 'p'))).toEqual(['c3', 'c1', 'c2'])
+    // Out of the folder, c1 is back where it was among the unpinned.
+    act(() => hook.result.current('c1')?.file(null))
+    expect(hook.result.current('c1')?.folderId).toBeNull()
+    expect(ids(orderChatCards(cards, layout(), 'p'))).toEqual(['c3', 'c1', 'c2'])
+    expect(sent.map((op) => op.op)).toEqual([
+      'moveChat',
+      'addFolder',
+      'fileChat',
+      'fileChat',
+      'moveChat',
+      'fileChat'
+    ])
+    useRailFolderRename.getState().stop()
+  })
+
+  it('drops a chat between the rows of a folder, filing it there', () => {
+    let layout = emptySidebarLayout()
+    layout = applySidebarOp(layout, {
+      op: 'addFolder',
+      id: 'f',
+      projectId: 'p',
+      name: 'F',
+      before: null,
+      after: null
+    })
+    layout = applySidebarOp(layout, { op: 'fileChat', id: 'c1', folderId: 'f' })
+    const chats = cards.map((c) => ({ id: c.entry.id, lastActivityAt: c.entry.lastActivityAt }))
+    const ops = planChatDrop(layout, 'p', chats, 'c3', 'c1', 'before')
+    expect(ops).toEqual([
+      expect.objectContaining({ op: 'moveChat', id: 'c3', to: 'recent', folderId: 'f' })
+    ])
+    for (const op of ops ?? []) layout = applySidebarOp(layout, op)
+    expect(ids(orderChatCards(cards, layout, 'p'))).toEqual(['c3', 'c1', 'c2'])
+    expect(layout.chats.c3).toMatchObject({ folderId: 'f' })
+  })
+
+  it('lists folder rows between Pinned and the rest, a folded one without its chats', () => {
+    let layout = emptySidebarLayout()
+    layout = applySidebarOp(layout, {
+      op: 'addFolder',
+      id: 'f',
+      projectId: 'p',
+      name: 'F',
+      before: null,
+      after: null
+    })
+    layout = applySidebarOp(layout, { op: 'fileChat', id: 'c3', folderId: 'f' })
+    layout = applySidebarOp(layout, {
+      op: 'setPinned',
+      id: 'c2',
+      pinned: true,
+      lower: null,
+      upper: null
+    })
+    const shape = (list: ReturnType<typeof railChatListRows>) =>
+      list.map((row) => (row.kind === 'chat' ? row.card.entry.id : `folder ${row.name}`))
+    expect(shape(railChatListRows(cards, layout, 'p'))).toEqual(['c2', 'folder F', 'c3', 'c1'])
+    layout = applySidebarOp(layout, {
+      op: 'setCollapsed',
+      target: 'folder',
+      id: 'f',
+      collapsed: true
+    })
+    expect(shape(railChatListRows(cards, layout, 'p'))).toEqual(['c2', 'folder F', 'c1'])
+    // The collapsed Rail, and no layout: the chats alone.
+    expect(shape(railChatListRows(cards, layout, 'p', true))).toEqual(['c1', 'c2', 'c3'])
+    expect(shape(railChatListRows(cards, null, 'p'))).toEqual(['c1', 'c2', 'c3'])
   })
 
   it('reads the half of the row the pointer is over', () => {

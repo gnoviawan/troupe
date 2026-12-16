@@ -439,10 +439,10 @@
     },
     "sidebar-layout": {
       "sources": {
-        "src/renderer/lib/sidebar-layout/ops.ts": "dc465c77fd4c3c0446f6a5269413650fa773b030",
+        "src/renderer/lib/sidebar-layout/ops.ts": "257fdd9c8692ffa076cabdd9b797dc46c72b6dfe",
         "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
         "src/renderer/lib/sidebar-layout/parse.ts": "0f367bbf29febb8b65c73b9470ae40c55644f220",
-        "src/renderer/lib/sidebar-layout/view.ts": "10f10001cff31c8dab0f84f9bae656ebd38c0bf0"
+        "src/renderer/lib/sidebar-layout/view.ts": "f5ce4b4fea7c39085ee71de9b37822d1f7fccc89"
       },
       "vectors": [
         "order_keys",
@@ -451,6 +451,7 @@
         "chats_pins_moves_folders_archive",
         "project_arrangement",
         "chat_pins_and_moves",
+        "chat_folders",
         "chat_drops_between_tied_rows",
         "parse_prune_and_import",
         "reserved_and_odd_ids"

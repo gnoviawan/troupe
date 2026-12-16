@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render as rtlRender,
   screen,
@@ -331,6 +332,62 @@ describe('RailProjectChats', () => {
     expect(useSidebarLayoutStore.getState().layout?.sections['archived:p1']).toEqual({
       collapsed: false
     })
+  })
+
+  it('draws a folder row that folds its chats and files a chat dropped on it', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2), entry('c', 1)] })
+    useSidebarLayoutStore.setState({
+      layout: emptySidebarLayout(),
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+    render(<RailProjectChats project={project} isOpenProject />)
+    act(() => {
+      const { dispatch } = useSidebarLayoutStore.getState()
+      dispatch({
+        op: 'addFolder',
+        id: 'f',
+        projectId: 'p1',
+        name: 'Docs',
+        before: null,
+        after: null
+      })
+      dispatch({ op: 'fileChat', id: 'b', folderId: 'f' })
+    })
+    const folder = screen.getByRole('button', { name: 'Docs, folder, 1 chat' })
+    expect(folder).toHaveAttribute('aria-expanded', 'true')
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Docs, folder, 1 chat',
+      'Chat b',
+      'Chat a',
+      'Chat c'
+    ])
+    fireEvent.click(folder)
+    expect(folder).toHaveAttribute('aria-expanded', 'false')
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Docs, folder, 1 chat',
+      'Chat a',
+      'Chat c'
+    ])
+    expect(useSidebarLayoutStore.getState().layout?.folders.f?.collapsed).toBe(true)
+    mocks.paneDnd.dragPayload = { type: 'chat', sessionId: 'c' }
+    cleanup()
+    render(<RailProjectChats project={project} isOpenProject />)
+    const target = screen.getByRole('button', { name: 'Docs, folder, 1 chat' })
+    fireEvent.dragOver(target, { dataTransfer: { dropEffect: 'none' } })
+    expect(target.closest('[data-drop-into]')).not.toBeNull()
+    fireEvent.drop(target, { dataTransfer: { dropEffect: 'move' } })
+    expect(useSidebarLayoutStore.getState().layout?.chats.c).toEqual({ folderId: 'f' })
+    expect(screen.getByRole('button', { name: 'Docs, folder, 2 chats' })).toBeInTheDocument()
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Docs, folder, 2 chats',
+      'Chat a'
+    ])
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   })
 
   it('takes no drop on a row while nothing of this list is dragged', () => {

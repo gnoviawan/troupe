@@ -16,12 +16,14 @@ use ui::workspace::Geometry;
 use crate::State;
 use crate::rail_arrange::{DropEdge, drop_edge};
 
-/// Where a dragged chat would land among its project's rows: above or below `target`.
+/// Where a dragged chat would land among its project's rows: above or below `target`, or
+/// into the folder `target` names (`into_folder`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ChatDrop {
     pub project: String,
     pub target: String,
     pub edge: DropEdge,
+    pub into_folder: bool,
 }
 
 /// What a rail chat drag reads from the last frame, and the chat peek it left.
@@ -42,6 +44,8 @@ pub struct RailDrag {
     pub from_peek_all: bool,
     /// The rail's chat rows (not the peek's) from the last layout, by chat id, for the drop.
     pub chat_rows: BTreeMap<String, (String, [f32; 4])>,
+    /// The rail's chat folder rows from the last layout, by folder id, for a drop into one.
+    pub folder_rows: BTreeMap<String, (String, [f32; 4])>,
     /// The row the dragged chat is over, and its half: the insertion line shows there and the
     /// release reorders instead of placing the chat in a pane.
     pub drop: Option<ChatDrop>,
@@ -85,17 +89,55 @@ pub(crate) fn watch_chat_row(s: &mut State, id: &str, project: &str, rect: [f32;
     tx.live_only();
 }
 
+/// A rail chat folder row's rect from the last layout (`project` is the folder's), for a drop.
+pub(crate) fn watch_folder_row(
+    s: &mut State,
+    id: &str,
+    project: &str,
+    rect: [f32; 4],
+    tx: &mut Tx,
+) {
+    if s.rail
+        .drag
+        .folder_rows
+        .get(id)
+        .is_none_or(|(p, r)| p != project || *r != rect)
+    {
+        s.rail
+            .drag
+            .folder_rows
+            .insert(id.to_owned(), (project.to_owned(), rect));
+    }
+    tx.live_only();
+}
+
+fn inside(point: [f32; 2], [x, y, w, h]: [f32; 4]) -> bool {
+    point[0] >= x && point[0] <= x + w && point[1] >= y && point[1] <= y + h
+}
+
 impl State {
-    /// The row under `point` that the dragged chat could drop on, with the half it is in.
+    /// The row under `point` that the dragged chat could drop on, with the half it is in, or
+    /// the folder row of its project it would be filed into.
     fn chat_drop_at(&self, dragged: &str, point: [f32; 2]) -> Option<ChatDrop> {
         let (project, _) = self.rail.drag.chat_rows.get(dragged)?;
-        self.rail.drag.chat_rows.iter().find_map(|(id, (row_project, rect))| {
-            let [x, y, w, h] = *rect;
-            let inside = point[0] >= x && point[0] <= x + w && point[1] >= y && point[1] <= y + h;
-            (inside && row_project == project && self.chat_takes_drop(project, id, dragged)).then(|| ChatDrop {
+        // A rect a deleted folder left from an older frame takes nothing.
+        let held = |id: &str| self.session.sidebar.shown().and_then(|l| l.folders.get(id)).is_some_and(|f| f.project_id == *project);
+        let into = self.rail.drag.folder_rows.iter().find_map(|(id, (row_project, rect))| {
+            (inside(point, *rect) && row_project == project && held(id) && self.chat_arrange(project, dragged).is_some()).then(|| ChatDrop {
                 project: project.clone(),
                 target: id.clone(),
-                edge: drop_edge(point[1], *rect),
+                edge: DropEdge::After,
+                into_folder: true,
+            })
+        });
+        into.or_else(|| {
+            self.rail.drag.chat_rows.iter().find_map(|(id, (row_project, rect))| {
+                (inside(point, *rect) && row_project == project && self.chat_takes_drop(project, id, dragged)).then(|| ChatDrop {
+                    project: project.clone(),
+                    target: id.clone(),
+                    edge: drop_edge(point[1], *rect),
+                    into_folder: false,
+                })
             })
         })
     }
@@ -127,9 +169,14 @@ impl State {
                 if let Some(drop) = self.rail.drag.drop.take()
                     && !d.cancelled()
                 {
-                    // Released over a row of its own list: reorder, place nothing in a pane.
+                    // Released over a row of its own list: reorder (or file into the folder),
+                    // place nothing in a pane.
                     self.session.workspace.end_chat_drag(true);
-                    self.drop_chat(&drop.project, session_id, &drop.target, drop.edge);
+                    if drop.into_folder {
+                        self.file_chat(session_id, Some(&drop.target));
+                    } else {
+                        self.drop_chat(&drop.project, session_id, &drop.target, drop.edge);
+                    }
                     return;
                 }
                 match self.session.workspace.end_chat_drag(d.cancelled()) {

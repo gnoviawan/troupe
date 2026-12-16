@@ -257,6 +257,29 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       settleChat(layout, op.id, entry)
       return layout
     }
+    case 'fileChat': {
+      const current = ownEntry(layout.chats, op.id)
+      const entry: SidebarChatEntry = { ...current }
+      if (op.folderId === null) {
+        if (current?.folderId === undefined) return input
+        delete entry.folderId
+        delete entry.folderKey
+      } else {
+        if (!Object.hasOwn(layout.folders, op.folderId)) return input
+        if (
+          current?.folderId === op.folderId &&
+          current.folderKey === undefined &&
+          current.pinKey === undefined
+        ) {
+          return input
+        }
+        delete entry.pinKey
+        delete entry.folderKey
+        entry.folderId = op.folderId
+      }
+      settleChat(layout, op.id, entry)
+      return layout
+    }
     case 'setArchived': {
       const entry: SidebarChatEntry = { ...ownEntry(layout.chats, op.id) }
       if (op.archived) entry.archivedAt = op.at

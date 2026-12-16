@@ -16,10 +16,81 @@ pub(crate) struct Arrange {
     pub pinned: bool,
     /// In the Archived shelf, out of the lists (Unarchive brings it back where it was).
     pub archived: bool,
-    /// A manual place among the unpinned chats (Reset position applies).
+    /// A manual place in its list, its folder or the unpinned (Reset position applies).
     pub placed: bool,
     pub can_move_up: bool,
     pub can_move_down: bool,
+    /// The folder holding the chat.
+    pub folder_id: Option<String>,
+    /// The project's folders in order, `(id, name)`: "Move to folder" offers them.
+    pub folders: Vec<(String, String)>,
+}
+
+/// One row of a project's chat list (`RailChatListRow`): a chat, or a folder row above its
+/// chats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ListRow<'a> {
+    Chat(&'a Chat),
+    Folder {
+        id: &'a str,
+        name: &'a str,
+        count: usize,
+        collapsed: bool,
+    },
+}
+
+/// The name a new folder gets until it is renamed (`NEW_FOLDER_NAME`).
+pub(crate) const NEW_FOLDER_NAME: &str = "New folder";
+
+/// `railChatListRows`: the Pinned block, each folder's row with its chats under it (none while
+/// folded), then the rest. With no layout, or `flat` (the collapsed rail), `chats` in order.
+pub(crate) fn list_rows<'a>(
+    chats: &[&'a Chat],
+    layout: Option<&'a Layout>,
+    project_id: &str,
+    flat: bool,
+) -> Vec<ListRow<'a>> {
+    let Some(layout) = layout.filter(|_| !flat) else {
+        return chats.iter().map(|c| ListRow::Chat(c)).collect();
+    };
+    let rows: Vec<sidebar_layout::Chat> = chats
+        .iter()
+        .map(|c| sidebar_layout::Chat {
+            id: c.session_id.clone(),
+            last_activity_at: c.last_activity_at,
+        })
+        .collect();
+    let sidebar_layout::ChatLayout {
+        pinned,
+        folders,
+        recent,
+        ..
+    } = sidebar_layout::layout_chats(layout, project_id, &rows);
+    let take = |ids: &[String]| -> Vec<ListRow<'a>> {
+        ids.iter()
+            .filter_map(|id| chats.iter().find(|c| c.session_id == *id))
+            .map(|c| ListRow::Chat(c))
+            .collect()
+    };
+    let mut out = take(&pinned);
+    for folder in &folders {
+        // The row borrows the layout's own folder entry, which outlives this list.
+        let Some((id, entry)) = layout.folders.get_key_value(&folder.id) else {
+            continue;
+        };
+        let collapsed = entry.collapsed == Some(true);
+        out.push(ListRow::Folder {
+            id,
+            name: &entry.name,
+            count: folder.chat_ids.len(),
+            collapsed,
+        });
+        if !collapsed {
+            out.extend(take(&folder.chat_ids));
+        }
+    }
+    out.extend(take(&recent));
+    out
 }
 
 fn layout_chats(chats: &[Cow<'_, Chat>]) -> Vec<sidebar_layout::Chat> {
@@ -64,8 +135,8 @@ pub(crate) fn drop_edge(y: f32, rect: [f32; 4]) -> DropEdge {
 }
 
 /// `planChatDrop`: the ops that drop `dragged` above or below `target` in the target's block (a
-/// pinned row pins it there). `None` when the drop changes nothing or either chat is not one of
-/// the project's.
+/// pinned row pins it there, a row in a folder files it there). `None` when the drop changes
+/// nothing or either chat is not one of the project's.
 pub(crate) fn plan_chat_drop(
     layout: &Layout,
     project_id: &str,
@@ -77,9 +148,13 @@ pub(crate) fn plan_chat_drop(
     if dragged == target {
         return None;
     }
-    let sidebar_layout::ChatLayout { pinned, recent, .. } = sidebar_layout::layout_chats(layout, project_id, chats);
+    let sidebar_layout::ChatLayout { pinned, folders, recent, .. } = sidebar_layout::layout_chats(layout, project_id, chats);
+    let folder = folders.into_iter().find(|f| f.chat_ids.iter().any(|c| c == target));
+    let folder_id = folder.as_ref().map(|f| f.id.clone());
     let (to, block) = if pinned.iter().any(|c| c == target) {
         (ChatBlock::Pinned, pinned)
+    } else if let Some(folder) = folder {
+        (ChatBlock::Recent, folder.chat_ids)
     } else if recent.iter().any(|c| c == target) {
         (ChatBlock::Recent, recent)
     } else {
@@ -91,7 +166,7 @@ pub(crate) fn plan_chat_drop(
     if block.iter().position(|c| c == dragged) == Some(index) {
         return None;
     }
-    sidebar_layout::plan_chat_place(layout, project_id, chats, dragged, to, i64::try_from(index).ok()?)
+    sidebar_layout::plan_chat_place(layout, project_id, chats, dragged, to, i64::try_from(index).ok()?, folder_id.as_deref())
 }
 
 /// Alt+Up / Alt+Down on a chat row (`chatMoveKey`).
@@ -121,12 +196,18 @@ impl State {
     pub(crate) fn chat_arrange(&self, project_id: &str, chat_id: &str) -> Option<Arrange> {
         let (layout, chats) = self.arrange_chats(project_id)?;
         let entry = layout.chats.get(chat_id);
+        let folders = sidebar_layout::layout_chats(&layout, project_id, &chats).folders;
+        let in_folder = entry
+            .and_then(|e| e.folder_id.as_ref())
+            .is_some_and(|f| layout.folders.contains_key(f));
         Some(Arrange {
             pinned: entry.is_some_and(|e| e.pin_key.is_some()),
             archived: entry.is_some_and(|e| e.archived_at.is_some()),
-            placed: entry.is_some_and(|e| e.order_key.is_some()),
+            placed: entry.is_some_and(|e| if in_folder { e.folder_key.is_some() } else { e.order_key.is_some() }),
             can_move_up: sidebar_layout::plan_chat_move(&layout, project_id, &chats, chat_id, -1).is_some(),
             can_move_down: sidebar_layout::plan_chat_move(&layout, project_id, &chats, chat_id, 1).is_some(),
+            folder_id: folders.iter().find(|f| f.chat_ids.iter().any(|c| c == chat_id)).map(|f| f.id.clone()),
+            folders: folders.into_iter().map(|f| (f.id, f.folder.name)).collect(),
         })
     }
 
@@ -188,6 +269,92 @@ impl State {
             self.sidebar_apply(op);
         }
         true
+    }
+
+    /// File a chat into a folder, or take it out of its folder (`None`) (`file`).
+    pub(crate) fn file_chat(&mut self, chat_id: &str, folder_id: Option<&str>) {
+        match folder_id {
+            Some(folder) => log::info!("[rail] file chat into folder {folder}"),
+            None => log::info!("[rail] unfile chat"),
+        }
+        self.sidebar_apply(Op::FileChat {
+            id: chat_id.to_owned(),
+            folder_id: folder_id.map(str::to_owned),
+        });
+    }
+
+    /// `createChatFolder`: add a folder after the project's last one and open its name field;
+    /// `chat_id` is filed into it in the same step. `None` without a shared layout.
+    pub(crate) fn create_chat_folder(
+        &mut self,
+        project_id: &str,
+        chat_id: Option<&str>,
+        tx: &mut rune::Tx,
+    ) -> Option<String> {
+        let layout = self.session.sidebar.shown()?;
+        let last = sidebar_layout::layout_chats(layout, project_id, &[])
+            .folders
+            .pop()
+            .map(|f| f.id);
+        let id = crate::ids::uuid();
+        log::info!("[rail] add chat folder {id}");
+        self.sidebar_apply(Op::AddFolder {
+            id: id.clone(),
+            project_id: project_id.to_owned(),
+            name: NEW_FOLDER_NAME.to_owned(),
+            color: None,
+            before: None,
+            after: last,
+        });
+        if let Some(chat_id) = chat_id {
+            self.sidebar_apply(Op::FileChat {
+                id: chat_id.to_owned(),
+                folder_id: Some(id.clone()),
+            });
+        }
+        self.start_rename(crate::rail::Paint::Folder(id.clone()), tx);
+        Some(id)
+    }
+
+    /// Fold or unfold a folder's chats, on every device.
+    pub(crate) fn set_chat_folder_collapsed(&mut self, folder_id: &str, collapsed: bool) {
+        log::info!(
+            "[rail] {} chat folder {folder_id}",
+            if collapsed { "collapse" } else { "expand" }
+        );
+        self.sidebar_apply(Op::SetCollapsed {
+            target: sidebar_layout::ops::FoldTarget::Folder,
+            id: folder_id.to_owned(),
+            collapsed,
+        });
+    }
+
+    /// Delete a folder: its chats go back to the project's list, where they were.
+    pub(crate) fn remove_chat_folder(&mut self, folder_id: &str) {
+        log::info!("[rail] remove chat folder {folder_id}");
+        self.sidebar_apply(Op::RemoveFolder {
+            id: folder_id.to_owned(),
+        });
+    }
+
+    /// `renameChatFolder`: a blank or unchanged name keeps the one the folder has.
+    pub(crate) fn rename_chat_folder(&mut self, folder_id: &str, draft: &str) {
+        let name = draft.trim();
+        let current = self
+            .session
+            .sidebar
+            .shown()
+            .and_then(|l| l.folders.get(folder_id))
+            .map(|f| f.name.as_str());
+        if name.is_empty() || current.is_none_or(|current| current == name) {
+            return;
+        }
+        log::info!("[rail] rename chat folder {folder_id}");
+        self.sidebar_apply(Op::UpdateFolder {
+            id: folder_id.to_owned(),
+            name: Some(name.to_owned()),
+            color: None,
+        });
     }
 
     pub(crate) fn reset_chat_position(&mut self, chat_id: &str) {

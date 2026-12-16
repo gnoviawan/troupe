@@ -8,7 +8,9 @@ import {
   Columns2,
   Copy,
   Edit,
+  Folder,
   FolderOpen,
+  FolderPlus,
   Hash,
   Pin,
   PopOut,
@@ -21,7 +23,12 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger
 } from '@/components/ui/context-menu'
 import { isThreadWindowSupported, popOutThread } from '@/lib/thread-window'
@@ -121,6 +128,32 @@ export function RailChatMenu({
                 <RotateCcw className={ICON} /> Reset position
               </ContextMenuItem>
             )}
+            <ContextMenuSub>
+              <ContextMenuSubTrigger data-testid="rail-chat-move-to-folder">
+                <Folder className={ICON} /> Move to folder
+              </ContextMenuSubTrigger>
+              <ContextMenuSubContent className="w-48">
+                {arrange.folders.length > 0 && (
+                  <>
+                    <ContextMenuRadioGroup
+                      value={arrange.folderId ?? ''}
+                      onValueChange={(folderId: string) => arrange.file(folderId || null)}
+                    >
+                      <ContextMenuRadioItem value="">No folder</ContextMenuRadioItem>
+                      {arrange.folders.map((folder) => (
+                        <ContextMenuRadioItem key={folder.id} value={folder.id}>
+                          {folder.name}
+                        </ContextMenuRadioItem>
+                      ))}
+                    </ContextMenuRadioGroup>
+                    <ContextMenuSeparator />
+                  </>
+                )}
+                <ContextMenuItem onSelect={arrange.fileNew} data-testid="rail-chat-new-folder">
+                  <FolderPlus className={ICON} /> New folder
+                </ContextMenuItem>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
             <ContextMenuItem onSelect={() => arrange.archive(true)} data-testid="rail-chat-archive">
               <Archive className={ICON} /> Archive
             </ContextMenuItem>

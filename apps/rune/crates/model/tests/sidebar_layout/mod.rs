@@ -49,8 +49,10 @@ impl Store for SidebarLayout {
                     "pin" => plan_chat_pin(state, &project, &chats, &id, arg(event, 4).as_bool().ok_or("pin flag")?)
                         .map(|op| vec![op]),
                     "place" => {
-                        let (to, index) = parse::<(ChatBlock, i64)>(arg(event, 4))?;
-                        plan_chat_place(state, &project, &chats, &id, to, index)
+                        let place = arg(event, 4);
+                        let to = parse::<ChatBlock>(&place[0])?;
+                        let index = place[1].as_i64().ok_or("index")?;
+                        plan_chat_place(state, &project, &chats, &id, to, index, place[2].as_str())
                     }
                     _ => plan_chat_move(state, &project, &chats, &id, arg(event, 4).as_i64().ok_or("step")?),
                 };
@@ -104,6 +106,7 @@ impl Store for SidebarLayout {
                 &text(event, 2)?,
                 parse::<ChatBlock>(arg(event, 3))?,
                 arg(event, 4).as_i64().ok_or("index")?,
+                arg(event, 5).as_str(),
             )),
             "orderedChatIds" => json!(ordered_chat_ids(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)),
             "layoutChats" => to_value(&layout_chats(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)),

@@ -26,6 +26,7 @@ pub fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     project_menu(s, t, layer);
     group_menu(s, t, layer);
     chat_menu(s, t, layer);
+    folder_menu(s, t, layer);
     colour_picker(s, t, layer);
     confirms(s, t, layer);
 }
@@ -214,7 +215,18 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                     .icon(glyph("Folder"))
                     .submenu(moves)
                     .on_select(|s: &mut State| s.overlays.open(MOVE_MENU)),
-            )
+            );
+    // A chat folder lives in the shared sidebar layout: offered once the record is read.
+    let menu = if s.session.sidebar.shown().is_some() {
+        let folder_project = id.clone();
+        menu.item(MenuItem::new("New chat folder").icon(glyph("FolderPlus")).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            s.close(PROJECT_MENU);
+            s.create_chat_folder(&folder_project, None, tx);
+        }))
+    } else {
+        menu
+    };
+    let menu = menu
             .separator()
             .item(
                 MenuItem::new("Switch worktree…")
@@ -429,6 +441,12 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 s.reset_chat_position(&reset_c);
             }));
         }
+        menu = menu.item(move_to_folder(
+            s,
+            &chat.session_id,
+            project.as_deref().unwrap_or_default(),
+            &arrange,
+        ));
         let archive_c = chat.session_id.clone();
         menu = menu.item(MenuItem::new("Archive").icon(glyph("Archive")).on_select(move |s: &mut State| {
             s.close(CHAT_MENU);
@@ -528,6 +546,95 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
 
 /// `formatChatReference`: a labeled plain-text block another agent can read the chat from;
 /// `chat` is the row the user chose, as its list shows it.
+/// The chat menu's "Move to folder" submenu: No folder and the project's folders, checked where
+/// the chat is, then New folder (which files it into a new folder and opens its name).
+fn move_to_folder(
+    s: &State,
+    chat_id: &str,
+    project_id: &str,
+    arrange: &crate::rail_arrange::Arrange,
+) -> MenuItem {
+    let mut moves = Menu::new(CHAT_FOLDER_MOVE_MENU)
+        .width(192.0)
+        .open(s.overlays.is_open(CHAT_FOLDER_MOVE_MENU));
+    if !arrange.folders.is_empty() {
+        let none = chat_id.to_owned();
+        moves = moves.item(
+            MenuItem::new("No folder")
+                .checked(arrange.folder_id.is_none())
+                .on_select(move |s: &mut State| {
+                    s.close(CHAT_MENU);
+                    s.file_chat(&none, None);
+                }),
+        );
+        for (folder, name) in &arrange.folders {
+            let (chat, folder_id) = (chat_id.to_owned(), folder.clone());
+            moves = moves.item(
+                MenuItem::new(name.clone())
+                    .checked(arrange.folder_id.as_deref() == Some(folder))
+                    .on_select(move |s: &mut State| {
+                        s.close(CHAT_MENU);
+                        s.file_chat(&chat, Some(&folder_id));
+                    }),
+            );
+        }
+        moves = moves.separator();
+    }
+    let (chat, project) = (chat_id.to_owned(), project_id.to_owned());
+    moves = moves.item(
+        MenuItem::new("New folder")
+            .icon(glyph("FolderPlus"))
+            .on_select_tx(move |s: &mut State, tx: &mut Tx| {
+                s.close(CHAT_MENU);
+                s.create_chat_folder(&project, Some(&chat), tx);
+            }),
+    );
+    MenuItem::new("Move to folder")
+        .icon(glyph("Folder"))
+        .submenu(moves)
+        .on_select(|s: &mut State| s.overlays.open(CHAT_FOLDER_MOVE_MENU))
+}
+
+/// A chat folder row's menu, from its "More actions" button or a secondary press: Rename, then
+/// Delete folder (its chats go back to the project's list).
+fn folder_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
+    let Some(folder) = s.rail.folder.clone() else {
+        return;
+    };
+    if !s.overlays.is_open(CHAT_FOLDER_MENU)
+        || s.session
+            .sidebar
+            .shown()
+            .is_none_or(|l| !l.folders.contains_key(&folder))
+    {
+        return;
+    }
+    let (rename, remove) = (folder.clone(), folder);
+    let menu = Menu::new(CHAT_FOLDER_MENU)
+        .width(192.0)
+        .at(s.rail.at)
+        .placement(ui::overlay::Placement::BottomEnd)
+        .open(true)
+        .item(MenuItem::new("Rename").icon(glyph("Edit")).on_select_tx(
+            move |s: &mut State, tx: &mut Tx| {
+                s.close(CHAT_FOLDER_MENU);
+                s.start_rename(Paint::Folder(rename.clone()), tx);
+            },
+        ))
+        .separator()
+        .item(
+            MenuItem::new("Delete folder")
+                .icon(glyph("Trash2"))
+                .destructive()
+                .on_select(move |s: &mut State| {
+                    s.close(CHAT_FOLDER_MENU);
+                    s.remove_chat_folder(&remove);
+                }),
+        )
+        .on_close(|s: &mut State| s.close(CHAT_FOLDER_MENU));
+    let _ = menu.build(t, layer, el());
+}
+
 pub fn chat_reference(s: &State, chat: &Chat) -> String {
     let session_id = chat.session_id.as_str();
     let title = chat
@@ -588,7 +695,7 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             .iter()
             .find(|g| g.id == *id)
             .and_then(|g| g.color.clone()),
-        Paint::Chat(_) => None,
+        Paint::Chat(_) | Paint::Folder(_) => None,
     }
     .unwrap_or_else(|| "blue".to_owned());
     let swatches = COLOURS.map(|colour| {
@@ -822,7 +929,7 @@ impl State {
                     ..Default::default()
                 },
             )),
-            Paint::Chat(_) => {}
+            Paint::Chat(_) | Paint::Folder(_) => {}
         }
     }
 
@@ -853,6 +960,13 @@ impl State {
         self.rail.chat_row = Some(row.clone());
         self.rail.at = None;
         self.overlays.open(CHAT_MENU);
+    }
+
+    /// Opens a chat folder row's menu at a secondary press, or under its "More actions" button.
+    pub fn open_folder_menu(&mut self, id: &str, at: Option<rune::PointerPress>) {
+        self.rail.folder = Some(id.to_owned());
+        self.rail.at = at;
+        self.overlays.open(CHAT_FOLDER_MENU);
     }
 
     /// Opens a chat row's menu at a secondary press.

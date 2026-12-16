@@ -83,7 +83,20 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
     // `useProjectChats`: scoped by the project's worktree pick.
     let folded = ix.project_chats(project);
     let chats: Vec<&Chat> = folded.iter().map(|c| &**c).collect();
-    let hidden = !s.project_chats_expanded(&project.id);
+    // A folder of this project being named keeps the list open, so its field shows.
+    let naming_folder = match s.rail.rename.as_ref().map(|r| &r.target) {
+        Some(Paint::Folder(folder)) => s
+            .session
+            .sidebar
+            .shown()
+            .and_then(|l| l.folders.get(folder))
+            .is_some_and(|f| f.project_id == project.id),
+        _ => false,
+    };
+    let hidden = !s.project_chats_expanded(&project.id) && !naming_folder;
+    // The collapsed rail draws no folder rows: its chats stand in a flat column.
+    let rows =
+        crate::rail_arrange::list_rows(&chats, s.session.sidebar.shown(), &project.id, collapsed);
     let id = project.id.clone();
     let menu_id = project.id.clone();
     let key = format!("project-item-{}", project.id);
@@ -167,7 +180,7 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
     let archived_rows = if collapsed { Vec::new() } else { ix.project_archived(project) };
     let archived: Vec<&Chat> = archived_rows.iter().map(|c| &**c).collect();
     // The collapsed rail has no chevron: a folded list is simply not drawn.
-    if hidden || (chats.is_empty() && archived.is_empty()) {
+    if hidden || (rows.is_empty() && archived.is_empty()) {
         return out;
     }
     if collapsed {
@@ -182,7 +195,7 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
         .gap(1.0)
         // The chat list's `pb-1` under its last row.
         .pb(4.0)
-        .children(chat_list(ix, t, &project.id, chats, true, false, false));
+        .children(chat_list(ix, t, &project.id, rows, true, false, false));
     if let Some(shelf) = super::chat_row::archived_shelf(ix, t, &project.id, &archived) {
         list = list.child(shelf);
     }

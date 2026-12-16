@@ -1,6 +1,7 @@
 import type { SidebarLayoutRecord, SidebarOp } from '@shared/types/sidebar-layout.types'
 import { useMemo } from 'react'
 import {
+  inHeldFolder,
   layoutSidebarChats,
   orderedChatIds,
   ownEntry,
@@ -12,6 +13,7 @@ import {
 import { dispatchSidebarOp, useSidebarLayout } from '@/stores/sidebar-layout-store'
 import type { ChatCardData } from '../chat-cards'
 import { logRailEvent } from '../shell-log'
+import { createChatFolder } from './rail-chat-folders'
 
 /**
  * Pins and manual order of a project's chats (issue #2957), on the shared
@@ -47,9 +49,10 @@ export function chatDropEdge(clientY: number, rect: { top: number; height: numbe
 
 /**
  * The ops that drop `draggedId` above or below `targetId`, in the target's
- * block: a drop on a pinned row pins the chat there, a drop on another row
- * unpins it there. `null` when the drop changes nothing or either chat is
- * not one of the project's (a chat in a folder takes no drop yet).
+ * block: a drop on a pinned row pins the chat there, a drop on a row in a
+ * folder files it there, a drop on another row puts it among the unpinned
+ * there. `null` when the drop changes nothing or either chat is not one of
+ * the project's.
  */
 export function planChatDrop(
   layout: SidebarLayoutRecord,
@@ -60,15 +63,63 @@ export function planChatDrop(
   edge: ChatDropEdge
 ): SidebarOp[] | null {
   if (draggedId === targetId) return null
-  const { pinned, recent } = layoutSidebarChats(layout, projectId, chats)
-  const to = pinned.includes(targetId) ? 'pinned' : recent.includes(targetId) ? 'recent' : null
+  const { pinned, folders, recent } = layoutSidebarChats(layout, projectId, chats)
+  const folder = folders.find((f) => f.chatIds.includes(targetId))
+  const to = pinned.includes(targetId)
+    ? 'pinned'
+    : folder || recent.includes(targetId)
+      ? 'recent'
+      : null
   if (!to) return null
-  const block = to === 'pinned' ? pinned : recent
+  const block = to === 'pinned' ? pinned : (folder?.chatIds ?? recent)
   const rest = block.filter((id) => id !== draggedId)
   const index = rest.indexOf(targetId) + (edge === 'after' ? 1 : 0)
   // Dropped back where it is: nothing to write.
   if (block.includes(draggedId) && block.indexOf(draggedId) === index) return null
-  return planChatPlace(layout, projectId, chats, draggedId, to, index)
+  return planChatPlace(layout, projectId, chats, draggedId, to, index, folder?.id ?? null)
+}
+
+/** One row of a project's chat list: a chat, or a folder row above its chats. */
+export type RailChatListRow =
+  | { kind: 'chat'; card: ChatCardData }
+  | { kind: 'folder'; id: string; name: string; count: number; collapsed: boolean }
+
+/**
+ * A project's chat list as the Rail draws it: the Pinned block, each folder's
+ * row with its chats under it (none while it is folded), then the rest. With
+ * no layout, or `flat` (the collapsed Rail, which has no folder rows), the
+ * chats in `cards`' order. `cards` holds the project's listed chats.
+ */
+export function railChatListRows(
+  cards: readonly ChatCardData[],
+  layout: SidebarLayoutRecord | null,
+  projectId: string,
+  flat = false
+): RailChatListRow[] {
+  const chat = (card: ChatCardData): RailChatListRow => ({ kind: 'chat', card })
+  if (!layout || flat) return cards.map(chat)
+  const byId = new Map(cards.map((card) => [card.entry.id, card]))
+  const chatRows = (ids: readonly string[]): RailChatListRow[] =>
+    ids.flatMap((id) => {
+      const card = byId.get(id)
+      return card ? [chat(card)] : []
+    })
+  const { pinned, folders, recent } = layoutSidebarChats(layout, projectId, chatsOf(cards))
+  return [
+    ...chatRows(pinned),
+    ...folders.flatMap((f): RailChatListRow[] => {
+      const collapsed = f.folder.collapsed === true
+      const row: RailChatListRow = {
+        kind: 'folder',
+        id: f.id,
+        name: f.folder.name,
+        count: f.chatIds.length,
+        collapsed
+      }
+      return [row, ...(collapsed ? [] : chatRows(f.chatIds))]
+    }),
+    ...chatRows(recent)
+  ]
 }
 
 /**
@@ -93,8 +144,16 @@ export interface ChatArrange {
   pinned: boolean
   /** In the Archived shelf, out of the lists (Unarchive brings it back where it was). */
   archived: boolean
-  /** The chat has a manual place among the unpinned ones (Reset position applies). */
+  /** The chat has a manual place in its list, its folder or the unpinned (Reset position applies). */
   placed: boolean
+  /** The folder holding the chat, or `null`. */
+  folderId: string | null
+  /** The project's folders, in order: "Move to folder" offers them. */
+  folders: { id: string; name: string }[]
+  /** File the chat into a folder, or take it out of its folder (`null`). */
+  file: (folderId: string | null) => void
+  /** File the chat into a new folder, whose name field opens. */
+  fileNew: () => void
   canMoveUp: boolean
   canMoveDown: boolean
   pin: (pinned: boolean) => void
@@ -120,12 +179,24 @@ export function useChatArrange(
   return useMemo(() => {
     if (!layout) return () => undefined
     const chats = chatsOf(cards)
+    const { folders } = layoutSidebarChats(layout, projectId, chats)
+    const folderList = folders.map((f) => ({ id: f.id, name: f.folder.name }))
     return (chatId: string): ChatArrange => {
       const entry = ownEntry(layout.chats, chatId)
+      const inFolder = inHeldFolder(layout, entry)
       return {
         pinned: entry?.pinKey !== undefined,
         archived: entry?.archivedAt !== undefined,
-        placed: entry?.orderKey !== undefined,
+        placed: (inFolder ? entry?.folderKey : entry?.orderKey) !== undefined,
+        folderId: folders.find((f) => f.chatIds.includes(chatId))?.id ?? null,
+        folders: folderList,
+        file: (folderId) => {
+          logRailEvent(folderId === null ? 'unfile chat' : `file chat into folder ${folderId}`)
+          dispatchSidebarOp({ op: 'fileChat', id: chatId, folderId })
+        },
+        fileNew: () => {
+          createChatFolder(layout, projectId, chatId)
+        },
         canMoveUp: planChatMove(layout, projectId, chats, chatId, -1) !== null,
         canMoveDown: planChatMove(layout, projectId, chats, chatId, 1) !== null,
         pin: (pinned) => {

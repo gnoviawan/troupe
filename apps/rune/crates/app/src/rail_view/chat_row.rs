@@ -6,6 +6,7 @@ use theme::Tokens;
 use ui::type_::sans;
 
 use crate::rail::Paint;
+use crate::rail_arrange::ListRow;
 use crate::rail_live::RailIndex;
 use crate::{State, rail_menus};
 
@@ -34,14 +35,14 @@ pub(crate) fn chat_list(
     ix: &RailIndex,
     t: &'static Tokens,
     key: &str,
-    chats: Vec<&Chat>,
+    rows: Vec<ListRow<'_>>,
     nested: bool,
     peek: bool,
     quick: bool,
 ) -> Vec<El> {
     let s = ix.s;
     let open = crate::view::active_chat_session(s);
-    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
+    let pinned = open.as_deref().and_then(|id| rows.iter().position(|r| matches!(r, ListRow::Chat(c) if c.shows(id))));
     // The peek's list keeps its own "Show more", which goes with the peek (no `expandedKey`).
     // A project's list keeps it in the shared sidebar layout; Quick chats keep it on this device.
     let all = if peek {
@@ -51,13 +52,19 @@ pub(crate) fn chat_list(
     } else {
         s.chats_shown_all(key)
     };
-    let hidden = hidden_count(chats.len(), pinned);
-    let mut out: Vec<El> = chats
+    let hidden = hidden_count(rows.len(), pinned);
+    let mut out: Vec<El> = rows
         .iter()
         .enumerate()
-        // A row being renamed stays, past the limit too (React's `keepShown`).
-        .filter(|(i, chat)| row_shown(*i, pinned, all) || renaming(s, &Paint::Chat(chat.session_id.clone())).is_some())
-        .map(|(i, chat)| chat_row(ix, t, chat, Some(i) == pinned, peek))
+        // A chat row being renamed stays, past the limit too (React's `keepShown`).
+        .filter(|(i, row)| {
+            row_shown(*i, pinned, all)
+                || matches!(row, ListRow::Chat(chat) if renaming(s, &Paint::Chat(chat.session_id.clone())).is_some())
+        })
+        .map(|(i, row)| match *row {
+            ListRow::Chat(chat) => chat_row(ix, t, chat, Some(i) == pinned, peek),
+            ListRow::Folder { id, name, count, collapsed } => folder_row(s, t, key, id, name, count, collapsed, peek),
+        })
         .collect();
     if hidden > 0 || all {
         out.push(show_more(t, key, hidden, all, nested, peek, quick));
@@ -299,6 +306,140 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
     };
     let e = crate::rail_drag::draggable(s, chat, peek, e);
     crate::rail_live_view::with_tooltip(e, chat, &facts)
+}
+
+/// `RailChatFolderRow`: a folder in a project's chat list, under the Pinned block. Chevron,
+/// folder glyph, name and how many chats it holds; a press folds or unfolds its chats. The
+/// rail's row (not the peek's) opens Rename and Delete folder from "More actions" or a
+/// secondary press, renames on F2, and files a chat of the project dropped on it.
+#[allow(clippy::too_many_arguments)]
+fn folder_row(
+    s: &State,
+    t: &'static Tokens,
+    project: &str,
+    id: &str,
+    name: &str,
+    count: usize,
+    collapsed: bool,
+    peek: bool,
+) -> El {
+    let c = &t.colors;
+    if !peek && let Some(r) = renaming(s, &Paint::Folder(id.to_owned())) {
+        return crate::rail_forms::folder_rename_field(t, &r.edit, name);
+    }
+    let chats = if count == 1 { "chat" } else { "chats" };
+    let drop_into = !peek
+        && s.rail
+            .drag
+            .drop
+            .as_ref()
+            .is_some_and(|d| d.into_folder && d.target == id);
+    let (toggle, menu_id, more_id, key_id) =
+        (id.to_owned(), id.to_owned(), id.to_owned(), id.to_owned());
+    let mut e = row()
+        .key(format!(
+            "rail-{}chat-folder-{id}",
+            if peek { "peek-" } else { "" }
+        ))
+        .role("button")
+        .label(format!("{name}, folder, {count} {chats}"))
+        .expanded(!collapsed)
+        .w_full()
+        .h(30.0)
+        .pl(34.0)
+        .pr(12.0)
+        .gap(6.0)
+        .items_center()
+        .radius(8.0)
+        .hover(c.row_hover)
+        .hover_group()
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(
+            icon(glyph("ChevronRight"), 12.0)
+                .color(c.muted_foreground)
+                .icon_rotation(if collapsed {
+                    0.0
+                } else {
+                    std::f32::consts::FRAC_PI_2
+                })
+                .a11y_hidden(),
+        )
+        .child(
+            icon(glyph("Folder"), 14.0)
+                .color(c.muted_foreground)
+                .a11y_hidden(),
+        )
+        .child(
+            text(name.to_owned())
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .group_color(c.foreground)
+                .single_line()
+                .truncate_fade_width(2.0)
+                .min_w(0.0)
+                .grow(1.0),
+        )
+        .on_press(move |s: &mut State| s.set_chat_folder_collapsed(&toggle, !collapsed));
+    if drop_into {
+        e = e.border(2.0, c.primary);
+    }
+    let count = text(count.to_string())
+        .key("rail-chat-folder-count")
+        .font(sans(12.0, 400.0, 16.0))
+        .color(c.muted_foreground)
+        .single_line()
+        .a11y_hidden();
+    if peek {
+        return e.child(count);
+    }
+    // The open dropdown anchors to this button (`{menu}-trigger`), as a chat row's does.
+    let menu_open =
+        s.overlays.is_open(crate::rail::CHAT_FOLDER_MENU) && s.rail.folder.as_deref() == Some(id);
+    let more = row()
+        .key(if menu_open && s.rail.at.is_none() {
+            "chat-folder-menu-trigger"
+        } else {
+            "more"
+        })
+        .role("button")
+        .label(format!("More actions for folder {name}"))
+        .size(20.0, 20.0)
+        .center()
+        .radius(4.0)
+        .hover(c.row_hover)
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground))
+        .on_press(move |s: &mut State| s.open_folder_menu(&more_id, None));
+    // The count gives way to "More actions" under the pointer (`group-hover:invisible`), as
+    // a chat row's trail does; the button stays reachable by Tab.
+    let trailing = row()
+        .key("rail-chat-folder-actions")
+        .items_center()
+        .child(count.group_opacity(1.0, 0.0))
+        .child(
+            row()
+                .items_center()
+                .pin(None, Some(-2.0), Some(0.0), None)
+                .group_opacity(0.0, 1.0)
+                .child(more),
+        );
+    let (row_project, row_id) = (project.to_owned(), id.to_owned());
+    e.child(trailing)
+        .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
+            if key.key != rune::Key::Function(2) || key.mods != rune::Mods::default() {
+                return false;
+            }
+            s.start_rename(Paint::Folder(key_id.clone()), tx);
+            true
+        })
+        .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| {
+            s.open_folder_menu(&menu_id, Some(at))
+        })
+        .on_layout_tx(move |s: &mut State, rect, tx| {
+            crate::rail_drag::watch_folder_row(s, &row_id, &row_project, rect, tx)
+        })
 }
 
 /// The peek's `--rail-row-hover-solid` (`RAIL_HOVER_PANEL_GROUND_CLASS`): the row wash flattened

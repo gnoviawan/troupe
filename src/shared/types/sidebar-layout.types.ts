@@ -122,6 +122,12 @@ export type SidebarOp =
       upper: string | null
     }
   | { op: 'resetChatPosition'; id: string }
+  /**
+   * File a chat into a folder of the layout (it sorts there by its activity,
+   * and leaves Pinned), or take it out of its folder (`null`): it goes back to
+   * its place among the unpinned.
+   */
+  | { op: 'fileChat'; id: string; folderId: string | null }
   | { op: 'setArchived'; id: string; archived: boolean; at: number }
   | { op: 'forgetChat'; id: string }
   | {

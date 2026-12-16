@@ -85,6 +85,12 @@ pub enum Op {
     ResetChatPosition {
         id: String,
     },
+    /// File a chat into a folder (it sorts there by activity and leaves Pinned), or take it out
+    /// of its folder (`None`): it goes back to its place among the unpinned.
+    FileChat {
+        id: String,
+        folder_id: Option<String>,
+    },
     SetArchived {
         id: String,
         archived: bool,
@@ -349,6 +355,35 @@ pub fn apply(layout: &mut Layout, op: &Op) {
             if field.take().is_some() {
                 settle_chat(layout, id, entry);
             }
+        }
+        Op::FileChat { id, folder_id } => {
+            let current = layout.chats.get(id);
+            let mut entry = current.cloned().unwrap_or_default();
+            match folder_id {
+                None => {
+                    if current.is_none_or(|c| c.folder_id.is_none()) {
+                        return;
+                    }
+                    entry.folder_id = None;
+                    entry.folder_key = None;
+                }
+                Some(folder) => {
+                    if !layout.folders.contains_key(folder) {
+                        return;
+                    }
+                    if current.is_some_and(|c| {
+                        c.folder_id.as_deref() == Some(folder)
+                            && c.folder_key.is_none()
+                            && c.pin_key.is_none()
+                    }) {
+                        return;
+                    }
+                    entry.pin_key = None;
+                    entry.folder_key = None;
+                    entry.folder_id = Some(folder.clone());
+                }
+            }
+            settle_chat(layout, id, entry);
         }
         Op::SetArchived { id, archived, at } => {
             let mut entry = layout.chats.get(id).cloned().unwrap_or_default();

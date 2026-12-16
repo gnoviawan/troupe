@@ -32,7 +32,11 @@ pub const GROUP_ADD_MENU: &str = "group-add-project-menu";
 pub const DELETE_GROUP: &str = "delete-group";
 /// A chat row's "More actions" menu (`RailChatMenu`).
 pub const CHAT_MENU: &str = "chat-menu";
+/// Its "Move to folder" submenu.
+pub const CHAT_FOLDER_MOVE_MENU: &str = "chat-move-to-folder-menu";
 pub const DELETE_CHAT: &str = "delete-chat";
+/// A chat folder row's menu: Rename, Delete folder.
+pub const CHAT_FOLDER_MENU: &str = "chat-folder-menu";
 
 /// The swatches `ColorPickerPopover` offers, in its order (`availableColors`).
 pub const COLOURS: [&str; 9] = [
@@ -46,6 +50,8 @@ pub enum Paint {
     Group(String),
     /// A quick chat, by session id: renamed only, never recoloured.
     Chat(String),
+    /// A chat folder of the shared sidebar layout: renamed only.
+    Folder(String),
 }
 
 /// The inline rename field on a project, group or quick chat row.
@@ -67,6 +73,8 @@ pub struct RailUi {
     pub group_members: Vec<String>,
     /// The chat a chat menu or the chat delete confirm acts on.
     pub chat: Option<String>,
+    /// The chat folder a folder menu acts on.
+    pub folder: Option<String>,
     /// The row that opened it, as its list rendered it (folded or not).
     pub chat_row: Option<model::chats::Chat>,
     /// Where the secondary press opened the context menu; the colour picker opens there too.
@@ -279,6 +287,7 @@ impl State {
                     self.session.worktrees.dialog = None;
                 }
             }
+            CHAT_FOLDER_MENU => r.folder = None,
             CHAT_MENU | DELETE_CHAT => {
                 r.chat = None;
                 r.chat_row = None;
