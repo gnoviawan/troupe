@@ -8,7 +8,8 @@
         "linked": false,
         "online": false,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "offline",
       "word": "Offline",
@@ -21,7 +22,22 @@
         "linked": false,
         "online": false,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
@@ -33,8 +49,23 @@
         "adminOff": false,
         "linked": false,
         "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "offline",
       "word": "Offline",
@@ -47,7 +78,22 @@
         "linked": false,
         "online": false,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
@@ -58,9 +104,24 @@
         "isThisComputer": false,
         "adminOff": false,
         "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
         "online": true,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "online",
       "word": "Online",
@@ -73,7 +134,22 @@
         "linked": false,
         "online": true,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
@@ -85,8 +161,23 @@
         "adminOff": false,
         "linked": false,
         "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "online",
       "word": "Online",
@@ -99,10 +190,39 @@
         "linked": false,
         "online": true,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
       "lamp": "warning"
     },
     {
@@ -112,7 +232,8 @@
         "linked": true,
         "online": false,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "offline",
       "word": "Offline",
@@ -125,7 +246,22 @@
         "linked": true,
         "online": false,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
@@ -137,8 +273,23 @@
         "adminOff": false,
         "linked": true,
         "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "offline",
       "word": "Offline",
@@ -151,7 +302,22 @@
         "linked": true,
         "online": false,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
@@ -162,9 +328,24 @@
         "isThisComputer": false,
         "adminOff": false,
         "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
         "online": true,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "online",
       "word": "Online",
@@ -177,7 +358,22 @@
         "linked": true,
         "online": true,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
@@ -189,8 +385,23 @@
         "adminOff": false,
         "linked": true,
         "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "online",
       "word": "Online",
@@ -203,10 +414,39 @@
         "linked": true,
         "online": true,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
       "lamp": "warning"
     },
     {
@@ -216,7 +456,8 @@
         "linked": false,
         "online": false,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -229,7 +470,36 @@
         "linked": false,
         "online": false,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -242,7 +512,8 @@
         "linked": false,
         "online": false,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -255,7 +526,36 @@
         "linked": false,
         "online": false,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -268,7 +568,8 @@
         "linked": false,
         "online": true,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -281,7 +582,36 @@
         "linked": false,
         "online": true,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -294,7 +624,8 @@
         "linked": false,
         "online": true,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -307,7 +638,36 @@
         "linked": false,
         "online": true,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -320,7 +680,8 @@
         "linked": true,
         "online": false,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -333,7 +694,36 @@
         "linked": true,
         "online": false,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -346,7 +736,8 @@
         "linked": true,
         "online": false,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -359,7 +750,36 @@
         "linked": true,
         "online": false,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -372,7 +792,8 @@
         "linked": true,
         "online": true,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -385,7 +806,36 @@
         "linked": true,
         "online": true,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -398,7 +848,8 @@
         "linked": true,
         "online": true,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -411,7 +862,36 @@
         "linked": true,
         "online": true,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -424,7 +904,8 @@
         "linked": false,
         "online": false,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "not_set_up",
       "word": "Not set up",
@@ -437,7 +918,22 @@
         "linked": false,
         "online": false,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
@@ -449,8 +945,23 @@
         "adminOff": false,
         "linked": false,
         "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "connecting",
       "word": "Connecting",
@@ -463,7 +974,22 @@
         "linked": false,
         "online": false,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
@@ -474,9 +1000,24 @@
         "isThisComputer": true,
         "adminOff": false,
         "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
         "online": true,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "online",
       "word": "Online",
@@ -489,7 +1030,22 @@
         "linked": false,
         "online": true,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
@@ -501,8 +1057,23 @@
         "adminOff": false,
         "linked": false,
         "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "online",
       "word": "Online",
@@ -515,10 +1086,39 @@
         "linked": false,
         "online": true,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
       "lamp": "warning"
     },
     {
@@ -528,7 +1128,8 @@
         "linked": true,
         "online": false,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "connecting",
       "word": "Connecting",
@@ -541,7 +1142,22 @@
         "linked": true,
         "online": false,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
@@ -553,8 +1169,23 @@
         "adminOff": false,
         "linked": true,
         "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "connecting",
       "word": "Connecting",
@@ -567,7 +1198,22 @@
         "linked": true,
         "online": false,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
@@ -578,9 +1224,24 @@
         "isThisComputer": true,
         "adminOff": false,
         "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
         "online": true,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "online",
       "word": "Online",
@@ -593,7 +1254,22 @@
         "linked": true,
         "online": true,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
@@ -605,8 +1281,23 @@
         "adminOff": false,
         "linked": true,
         "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "online",
       "word": "Online",
@@ -619,10 +1310,39 @@
         "linked": true,
         "online": true,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
       },
       "status": "needs_you",
       "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
+      },
+      "status": "link_lost",
+      "word": "Link lost",
       "lamp": "warning"
     },
     {
@@ -632,7 +1352,8 @@
         "linked": false,
         "online": false,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -645,7 +1366,36 @@
         "linked": false,
         "online": false,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -658,7 +1408,8 @@
         "linked": false,
         "online": false,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -671,7 +1422,36 @@
         "linked": false,
         "online": false,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -684,7 +1464,8 @@
         "linked": false,
         "online": true,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -697,7 +1478,36 @@
         "linked": false,
         "online": true,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -710,7 +1520,8 @@
         "linked": false,
         "online": true,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -723,7 +1534,36 @@
         "linked": false,
         "online": true,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -736,7 +1576,8 @@
         "linked": true,
         "online": false,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -749,7 +1590,36 @@
         "linked": true,
         "online": false,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -762,7 +1632,8 @@
         "linked": true,
         "online": false,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -775,7 +1646,36 @@
         "linked": true,
         "online": false,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -788,7 +1688,8 @@
         "linked": true,
         "online": true,
         "directRoute": false,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -801,7 +1702,36 @@
         "linked": true,
         "online": true,
         "directRoute": false,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",
@@ -814,7 +1744,8 @@
         "linked": true,
         "online": true,
         "directRoute": true,
-        "needsYou": false
+        "needsYou": false,
+        "linkLost": false
       },
       "status": "off",
       "word": "Off",
@@ -827,7 +1758,36 @@
         "linked": true,
         "online": true,
         "directRoute": true,
-        "needsYou": true
+        "needsYou": false,
+        "linkLost": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true,
+        "linkLost": true
       },
       "status": "off",
       "word": "Off",

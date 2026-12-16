@@ -573,6 +573,11 @@
         "lastError": {
           "type": "string"
         },
+        "linkLost": {
+          "default": false,
+          "description": "Troupe Connect answered `HOST_NOT_LINKED`: it has no record of this\nlinked host. Linking again restores it.",
+          "type": "boolean"
+        },
         "linked": {
           "type": "boolean"
         },

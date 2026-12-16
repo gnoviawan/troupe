@@ -177,6 +177,16 @@ fn status_card(s: &State, t: &'static Tokens, phone: bool) -> El {
                     .on_press(|s: &mut State| s.troupe_connect_sign_in_oauth()),
             );
         }
+        Card::LinkLost => {
+            action = Some(
+                Button::new(copy("status.linkLost.action"))
+                    .size(ButtonSize::Sm)
+                    .disabled(s.troupe_connect.model.linking_host)
+                    .build(t)
+                    .key("remote-access-status-link-again")
+                    .on_press(|s: &mut State| s.troupe_connect_link()),
+            );
+        }
         Card::Limit { .. } => {
             body = body.child(
                 link(t, copy("status.limit.link"), "remote-access-status-computers-link")
@@ -320,7 +330,11 @@ fn this_computer(s: &State, t: &'static Tokens, phone: bool) -> El {
         lines.push(muted(t, fill("thisComputer.reachable.on", &[("name", &name)])));
     }
     if linked && let Some(status) = &m.host_status {
-        let word = if status.relay_connected { model::remote_access::Status::Online } else { model::remote_access::Status::Connecting };
+        let word = match (status.link_lost, status.relay_connected) {
+            (true, _) => model::remote_access::Status::LinkLost,
+            (false, true) => model::remote_access::Status::Online,
+            (false, false) => model::remote_access::Status::Connecting,
+        };
         let route = match s.about.tunnel.status.as_ref().and_then(|v| v["tunnel"].as_str()).filter(|_| s.about.tunnel.running) {
             Some(url) => fill("thisComputer.route.url", &[("url", url)]),
             None => copy("thisComputer.route.connect").to_owned(),

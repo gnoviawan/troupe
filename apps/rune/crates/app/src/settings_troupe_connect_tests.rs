@@ -47,6 +47,7 @@ pub(crate) fn sample_host_status(connect_url: &str) -> ConnectLinkStatus {
         max_hosts: None,
         active_hosts: None,
         last_error: None,
+        link_lost: false,
     }
 }
 

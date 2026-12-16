@@ -337,6 +337,7 @@ impl State {
             signed_in: m.session.is_some(),
             linked: status.is_some_and(|s| s.linked),
             relay_connected: status.is_some_and(|s| s.relay_connected),
+            link_lost: status.is_some_and(|s| s.link_lost),
             limit: self.remote_access_limit(),
             writes: self.troupe_connect.notice_host_writes == Some(true),
             web_url,
@@ -366,6 +367,7 @@ impl State {
             online: host.online,
             direct_route: host.managed_hostname.is_some(),
             needs_you: false,
+            link_lost: false,
         })
     }
 }

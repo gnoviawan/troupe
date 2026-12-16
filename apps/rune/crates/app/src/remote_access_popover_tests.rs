@@ -320,3 +320,28 @@ fn the_button_is_named_remote_access_and_says_the_status_while_online() {
     assert_eq!(info.label.as_deref(), Some("Remote access"), "the name stays the page's");
     assert_eq!(info.description.as_deref(), Some("HOME is online"), "React's sr-only title");
 }
+
+#[test]
+fn a_lost_link_offers_link_again_which_relinks() {
+    let mut rt = popover(|s| {
+        s.troupe_connect.model.session = Some(sample_session());
+        linked(s, false);
+        s.troupe_connect.model.host_status.as_mut().unwrap().link_lost = true;
+    });
+    rt.update_if(|s, _| {
+        s.troupe_connect.model.loading = false;
+        s.troupe_connect.model.linking_host = false;
+        true
+    });
+    redraw(&mut rt);
+    let model = rt.state.remote_popover_model();
+    assert_eq!(model.state_name, "link-lost");
+    assert_eq!(model.action, Some(crate::remote_access_popover::Action::LinkAgain { loading: false }));
+    assert_eq!(text_of(&rt, "remote-access-popover-status"), "Troupe Connect lost HOME's link");
+    assert!(shows(&rt, "Your devices cannot reach it through Troupe Connect until you link it again."));
+
+    rt.state.troupe_connect.sent.clear();
+    tap(&mut rt, "remote-access-popover-link-again");
+    let sent: Vec<_> = rt.state.troupe_connect.sent.iter().map(|(tag, req)| (tag.clone(), req.path.clone())).collect();
+    assert_eq!(sent, vec![(ConnectFetch::LinkHost, "/connect/link".to_owned())]);
+}

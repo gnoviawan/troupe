@@ -249,6 +249,27 @@ describe('Remote access page', () => {
     expect(screen.queryByRole('button', { name: /Refresh/ })).toBeNull()
   })
 
+  it('a link Connect forgot shows Link lost and Link again relinks this computer', () => {
+    signedInLinked({
+      relayConnected: false,
+      linkLost: true,
+      lastError: 'Troupe Connect no longer has this computer linked. Link it again.'
+    })
+    render(<RemoteAccessSettings />)
+    const card = document.getElementById('remote-access-status')!
+    expect(card).toHaveAttribute('data-state', 'link-lost')
+    expect(within(card).getByRole('status')).toHaveTextContent("Troupe Connect lost HOME's link")
+    expect(
+      within(card).getByText(
+        'Your devices cannot reach it through Troupe Connect until you link it again.'
+      )
+    ).toBeInTheDocument()
+    expect(within(card).queryByText('Connecting HOME…')).toBeNull()
+    fireEvent.click(within(card).getByRole('button', { name: 'Link again' }))
+    expect(actions.linkCurrentHost).toHaveBeenCalledWith({ displayName: 'HOME' })
+    expect(actions.unlinkCurrentHost).not.toHaveBeenCalled()
+  })
+
   it('signed out: Remote access is off, with Set up remote access as the one next action', () => {
     render(<RemoteAccessSettings />)
     const card = document.getElementById('remote-access-status')!
@@ -508,6 +529,7 @@ describe('statusCardState', () => {
     signedIn: true,
     linked: true,
     relayConnected: true,
+    linkLost: false,
     limitReached: false,
     webUrl: null,
     hostWrites: false
@@ -516,6 +538,8 @@ describe('statusCardState', () => {
     [{}, 'online-view-only'],
     [{ hostWrites: true }, 'online-changes'],
     [{ relayConnected: false }, 'connecting'],
+    [{ relayConnected: false, linkLost: true }, 'link-lost'],
+    [{ signedIn: false, linkLost: true }, 'signed-out'],
     [{ signedIn: false }, 'signed-out'],
     [{ linked: false, limitReached: true }, 'limit'],
     [{ linked: false, webUrl: 'https://x.trycloudflare.com' }, 'online-web-only'],

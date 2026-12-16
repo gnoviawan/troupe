@@ -23,6 +23,8 @@ export interface RemoteAccessSummary {
   signedIn: boolean
   linked: boolean
   relayConnected: boolean
+  /** Linked, but Troupe Connect no longer has a record of this computer. */
+  linkLost: boolean
   e2eeOnly: boolean
   login: string | null
   hostId: string | null
@@ -74,6 +76,7 @@ export function useRemoteAccessSummary(): RemoteAccessSummary {
     signedIn,
     linked,
     relayConnected: Boolean(hostStatus?.relayConnected),
+    linkLost: Boolean(hostStatus?.linkLost),
     e2eeOnly: Boolean(hostStatus?.e2eeOnly),
     login: session?.user?.githubLogin ?? hostStatus?.githubLogin ?? null,
     hostId,

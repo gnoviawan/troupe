@@ -139,6 +139,13 @@ fn body(s: &State, t: &'static Tokens) -> El {
                     .on_press(|s: &mut State| s.remote_popover_start_setup()),
             );
         }
+        Some(Action::LinkAgain { loading }) => {
+            surface = surface.child(
+                full_width(t, copy("status.linkLost.action"), ButtonVariant::Default, "remote-access-popover-link-again")
+                    .disabled(loading)
+                    .on_press(|s: &mut State| s.troupe_connect_link()),
+            );
+        }
         None => {}
     }
     if m.open_on_device {

@@ -84,6 +84,10 @@ export const REMOTE_ACCESS_COPY = {
   'status.limit.body':
     "You've linked {n} of {max} computers. Disconnect one below or upgrade to Pro.",
   'status.limit.link': 'Show my computers',
+  'status.linkLost.title': "Troupe Connect lost {name}'s link",
+  'status.linkLost.body':
+    'Your devices cannot reach it through Troupe Connect until you link it again.',
+  'status.linkLost.action': 'Link again',
   'status.adminOff.title': 'Remote access is turned off',
   'status.adminOff.body': 'Your administrator turned it off on this computer.',
 

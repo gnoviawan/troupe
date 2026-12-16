@@ -218,6 +218,7 @@ export function RemoteAccessSettings({
   const name = hostStatus?.displayName?.trim() || 'This computer'
   const linked = Boolean(hostStatus?.linked)
   const relayConnected = Boolean(hostStatus?.relayConnected)
+  const linkLost = Boolean(hostStatus?.linkLost)
   const e2eeOnly = Boolean(hostStatus?.e2eeOnly)
   const login = session?.user?.githubLogin ?? hostStatus?.githubLogin ?? null
   const maxHosts = entitlement?.maxHosts ?? meta?.defaultMaxHosts ?? 3
@@ -347,6 +348,7 @@ export function RemoteAccessSettings({
           signedIn={signedIn || !isDesktop}
           linked={linked}
           relayConnected={relayConnected}
+          linkLost={linkLost}
           limitReached={limit !== null}
           webUrl={webUrl}
           hostWrites={hostWrites}
@@ -356,6 +358,10 @@ export function RemoteAccessSettings({
           busy={loading || linkingHost}
           onSetUp={setUp}
           onSignIn={signIn}
+          onLinkAgain={() => {
+            log('info', 'Link again')
+            void connect.linkCurrentHost({ displayName: name })
+          }}
           onOpenOnAnotherDevice={() => setAddOpen(true)}
           onFocus={focus}
         />
@@ -392,6 +398,7 @@ export function RemoteAccessSettings({
         signedIn={signedIn}
         linked={linked}
         relayConnected={relayConnected}
+        linkLost={linkLost}
         adminOff={adminOff}
         limit={limit}
         webUrl={webUrl}

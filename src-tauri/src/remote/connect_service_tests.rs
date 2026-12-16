@@ -887,3 +887,95 @@ async fn a_link_url_that_is_not_http_is_never_printed() {
         .expect_err("an unusable link is refused");
     assert_eq!(code, "CONNECT_PROTOCOL_ERROR");
 }
+
+async fn serve_heartbeat(reply: (StatusCode, Value)) -> String {
+    let app = Router::new().route(
+        "/v1/hosts/heartbeat",
+        post(move || {
+            let reply = reply.clone();
+            async move { (reply.0, Json(reply.1)) }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    url
+}
+
+fn linked_to(dir: &TempDir, url: &str) {
+    ConnectConfigFile {
+        linked: true,
+        connect_url: url.to_string(),
+        host_link_token: Some("thl_forgotten".into()),
+        ..Default::default()
+    }
+    .save(dir.path())
+    .unwrap();
+}
+
+#[tokio::test]
+async fn heartbeat_404_host_not_linked_marks_the_link_lost() {
+    let url = serve_heartbeat((
+        StatusCode::NOT_FOUND,
+        json!({ "error": "Host not linked", "code": "HOST_NOT_LINKED" }),
+    ))
+    .await;
+    let dir = TempDir::new().unwrap();
+    linked_to(&dir, &url);
+
+    let err = send_heartbeat(dir.path(), None).await.expect_err("Connect forgot the host");
+    assert_eq!(err, HeartbeatError::HostNotLinked);
+    assert_eq!(*runtime_for_dir(dir.path()).link_health.lock(), LinkHealth::Lost { failed_beats: 1 });
+    send_heartbeat(dir.path(), None).await.expect_err("still forgotten");
+    assert_eq!(*runtime_for_dir(dir.path()).link_health.lock(), LinkHealth::Lost { failed_beats: 2 });
+
+    let status = current_status(dir.path());
+    assert!(status.linked);
+    assert!(status.link_lost);
+    assert_eq!(
+        status.last_error.as_deref(),
+        Some("Troupe Connect no longer has this computer linked. Link it again.")
+    );
+    let wire = serde_json::to_value(&status).unwrap();
+    assert_eq!(wire["linkLost"], json!(true));
+
+    unlink_host(dir.path()).await.ok();
+    let status = current_status(dir.path());
+    assert!(!status.link_lost);
+    assert_eq!(status.last_error, None);
+}
+
+#[tokio::test]
+async fn other_heartbeat_failures_keep_the_link_and_name_the_code() {
+    let url = serve_heartbeat((
+        StatusCode::UNAUTHORIZED,
+        json!({ "error": "Invalid host token", "code": "HOST_TOKEN_INVALID" }),
+    ))
+    .await;
+    let dir = TempDir::new().unwrap();
+    linked_to(&dir, &url);
+
+    let err = send_heartbeat(dir.path(), None).await.expect_err("refused");
+    assert_eq!(
+        err,
+        HeartbeatError::Other("heartbeat returned HTTP 401 Unauthorized HOST_TOKEN_INVALID".into())
+    );
+    assert!(!current_status(dir.path()).link_lost);
+}
+
+#[tokio::test]
+async fn a_successful_heartbeat_clears_a_lost_link() {
+    let url = serve_heartbeat((StatusCode::OK, json!({}))).await;
+    let dir = TempDir::new().unwrap();
+    linked_to(&dir, &url);
+    let rt = runtime_for_dir(dir.path());
+    *rt.link_health.lock() = LinkHealth::Lost { failed_beats: 3 };
+    *rt.last_error.lock() = Some(LINK_LOST_MESSAGE.into());
+
+    send_heartbeat(dir.path(), None).await.expect("Connect knows the host again");
+    let status = current_status(dir.path());
+    assert!(!status.link_lost);
+    assert_eq!(status.last_error, None);
+}

@@ -47,6 +47,7 @@ pub(crate) struct PopoverModel {
 pub(crate) enum Action {
     SetUp,
     SignIn { loading: bool },
+    LinkAgain { loading: bool },
 }
 
 /// The "Let my devices make changes" row.
@@ -66,6 +67,7 @@ fn state_name(card: &Card) -> &'static str {
         Card::OnlineChanges => "online-changes",
         Card::OnlineWebOnly { .. } => "online-web-only",
         Card::SignedOut => "signed-out",
+        Card::LinkLost => "link-lost",
         Card::Limit { .. } => "limit",
         Card::AdminOff => "admin-off",
     }
@@ -101,6 +103,7 @@ impl State {
         let action = match card {
             Card::NotSetUp => Some(Action::SetUp),
             Card::SignedOut => Some(Action::SignIn { loading: tc.model.loading || tc.model.linking_host }),
+            Card::LinkLost => Some(Action::LinkAgain { loading: tc.model.loading || tc.model.linking_host }),
             _ => None,
         };
         let writes = (!matches!(card, Card::NotSetUp | Card::AdminOff)).then(|| {

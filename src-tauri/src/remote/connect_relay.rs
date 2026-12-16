@@ -23,7 +23,7 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use crate::remote::connect_service::{
     allowed_app_origins_for_config, clear_pending_headless_if_matching, normalized_key, now_ms,
     poll_headless_link_once, retry_pending_unlink, runtime_for_dir, send_heartbeat,
-    sign_relay_host_auth,
+    sign_relay_host_auth, LinkHealth,
 };
 use crate::remote::connect_relay_auth::{RelayAuthWatch, RELAY_AUTH_DEADLINE};
 use crate::remote::e2ee::{E2eeClientFrame, HostE2eePending};
@@ -53,6 +53,24 @@ const TRANSIENT_POLL_BACKOFF_SECS: &[u64] = &[2, 4, 8, 15];
 const RELAY_FORWARDED_IP: &str = "203.0.113.1";
 const RELAY_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 const PENDING_UNLINK_RETRY: Duration = Duration::from_secs(60);
+/// Heartbeat spacing while Connect has forgotten this host: a relink, not a
+/// retry, is what fixes it, so the beats only notice a restored record.
+const LINK_LOST_RETRY_SECS: &[u64] = &[30, 60, 120, 300, 600];
+
+pub(crate) fn link_lost_retry_delay(failed_beats: u32) -> Duration {
+    let idx = (failed_beats.max(1) as usize - 1).min(LINK_LOST_RETRY_SECS.len() - 1);
+    Duration::from_secs(LINK_LOST_RETRY_SECS[idx])
+}
+
+/// Store a relay-loop error, logging it only when it differs from the last one.
+pub(crate) fn record_relay_error(state_dir: &Path, err: String) {
+    let rt = runtime_for_dir(state_dir);
+    let mut last = rt.last_error.lock();
+    if last.as_deref() != Some(err.as_str()) {
+        log::warn!("Troupe Connect relay session failed: {err}");
+    }
+    *last = Some(err);
+}
 
 struct AbortOnDrop(Option<JoinHandle<()>>);
 
@@ -343,6 +361,17 @@ async fn run_daemon_loop(
             _ = send_heartbeat(&state_dir, Some(&registry)) => {}
         }
 
+        let health = *rt.link_health.lock();
+        if let LinkHealth::Lost { failed_beats } = health {
+            rt.relay_connected.store(false, Ordering::Relaxed);
+            let wait = link_lost_retry_delay(failed_beats);
+            tokio::select! {
+                _ = wait_stopped(&mut stop_rx) => break,
+                _ = wake_rx.changed() => continue,
+                _ = tokio::time::sleep(wait) => continue,
+            }
+        }
+
         let cfg = ConnectConfigFile::load_or_default(&state_dir);
         *rt.linked_app_origins.lock() = allowed_app_origins_for_config(&cfg);
         if !cfg.linked || cfg.host_link_token.is_none() {
@@ -375,9 +404,7 @@ async fn run_daemon_loop(
             None => break,
             Some(Ok(RelayExit::ConfigChanged)) => continue,
             Some(Ok(RelayExit::Closed)) => {}
-            Some(Err(err)) => {
-                *rt.last_error.lock() = Some(err);
-            }
+            Some(Err(err)) => record_relay_error(&state_dir, err),
         }
         tokio::select! {
             _ = wait_stopped(&mut stop_rx) => break,
