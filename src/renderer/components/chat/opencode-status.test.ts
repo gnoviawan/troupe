@@ -131,6 +131,26 @@ describe('useOpencodeStatusLine', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('never paints a stale countdown, even for one frame, when a retry time arrives', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(AT - 600_000)
+    const painted: Array<string | null> = []
+    const { rerender } = renderHook(
+      ({ notice }: { notice: Parameters<typeof useOpencodeStatusLine>[0] }) => {
+        const line = useOpencodeStatusLine(notice)
+        painted.push(line)
+        return line
+      },
+      { initialProps: { notice: { compaction: 'started' as const, retryAttempt: null } } }
+    )
+    // Minutes later a retry arrives 5 s ahead: no render may read the mount time.
+    vi.setSystemTime(AT - 5000)
+    painted.length = 0
+    rerender({ notice: { compaction: null, retryAttempt: 1, retryAt: AT } as never })
+    expect(painted.length).toBeGreaterThan(0)
+    expect(painted.every((line) => line === 'Retrying in 5s, attempt 1')).toBe(true)
+  })
+
   it('runs no timer without a retry time', () => {
     vi.useFakeTimers()
     renderHook(() => useOpencodeStatusLine({ compaction: 'started', retryAttempt: null }))

@@ -45,21 +45,20 @@ export function opencodeStatusLine(
 
 /**
  * {@link opencodeStatusLine}, re-rendered each second while a retry counts
- * down. No timer runs without a future retry time.
+ * down. No timer runs without a future retry time. The line always reads the
+ * clock at render, so a retry that just arrived never paints a stale countdown;
+ * the state is only a tick that asks for the next render.
  */
 export function useOpencodeStatusLine(notice: OpenCodeSessionNotice | undefined): string | null {
   const retryAt = notice?.retryAttempt != null ? (notice.retryAt ?? null) : null
-  const [now, setNow] = useState(() => Date.now())
+  const [, setTick] = useState(0)
   useEffect(() => {
-    if (retryAt == null) return
-    setNow(Date.now())
-    if (retryAt <= Date.now()) return
+    if (retryAt == null || retryAt <= Date.now()) return
     const timer = setInterval(() => {
-      const tick = Date.now()
-      setNow(tick)
-      if (tick >= retryAt) clearInterval(timer)
+      setTick((tick) => tick + 1)
+      if (Date.now() >= retryAt) clearInterval(timer)
     }, 1000)
     return () => clearInterval(timer)
   }, [retryAt])
-  return opencodeStatusLine(notice, retryAt == null ? Date.now() : now)
+  return opencodeStatusLine(notice, Date.now())
 }
