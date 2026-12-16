@@ -66,10 +66,13 @@ Each finding is labeled measured or inferred.
   400-word reply. Each chunk is still its own `/ws` frame (the fake agent's
   1000 chunks arrived as 1003 frames). For OpenCode, merging chunks on the
   server is low value; it matters for agents that stream per token.
-- **The model list is large and repeated (measured).** OpenCode advertises 181
-  models. Each new session persists a `session_created` record of about 37 KB,
-  and a `config_options_update` of about 19.5 KB can arrive mid-turn even when
-  nothing changed. That one update is larger than the rest of a short turn.
+- **The model list is large (measured).** OpenCode advertises 181 models.
+  Each new session persists a `session_created` record of about 37 KB. One
+  run also persisted a `config_options_update` of about 19.5 KB mid-turn. That
+  was a real change: OpenCode moved the session's default model. OpenCode did
+  not echo the options after `session/set_config_option` (model and mode), or
+  after a prompt. Dropping repeated option updates on the host would therefore
+  not help OpenCode.
 - **Built-in commands (measured):** OpenCode's `available_commands_update`
   already carries `init`, `review`, `goal`, `automation`, `compact`,
   `opencode`, `report` and `browser`. Troupe does not need its own `/init`.
