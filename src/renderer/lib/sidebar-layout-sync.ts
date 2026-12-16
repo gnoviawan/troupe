@@ -11,6 +11,8 @@
  *   again and the op applied to it, up to {@link WRITE_ATTEMPTS} times;
  * - another device's write, reported by the store watch, replaces the store's
  *   arrangement.
+ * - a Rail op (a fold, Show more, focus mode) the host refuses because this
+ *   connection is view-only stays on this device instead of reverting.
  *
  * The record and the CAS loop live here; the store and the persistence API
  * come in as dependencies so the loop can be tested without either.
@@ -42,6 +44,20 @@ export const READ_RETRY_MS = [1000, 5000, 30000]
 
 /** Reads again after a watch frame overlapped a read, before the watched value is taken. */
 const OVERLAP_READS = 3
+
+/**
+ * The ops a view-only connection keeps on this device when the host refuses
+ * them: how the Rail is folded, not what it holds (the server lets only a
+ * device that can make changes write the shared record).
+ */
+export function isDeviceOnlyOp(op: SidebarOp): boolean {
+  return (
+    op.op === 'setCollapsed' ||
+    op.op === 'setShowAll' ||
+    op.op === 'foldProjects' ||
+    op.op === 'setFocusMode'
+  )
+}
 
 const retryWait = (attempt: number): number =>
   READ_RETRY_MS[Math.min(attempt, READ_RETRY_MS.length - 1)]!
@@ -114,6 +130,12 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
   /** Ops shown but not confirmed yet, oldest first. */
   const pending: SidebarOp[] = []
   /**
+   * Folds the host refused because this connection is view-only: they stay on
+   * this device, shown over the record, until a write of this device lands
+   * (it may change the shared record then, which every device follows).
+   */
+  const deviceOnly: SidebarOp[] = []
+  /**
    * The value the host holds, as this client last saw it (a read, its own
    * write or a watch frame): every write's compare-and-set precondition.
    * `null`: the key is absent. The persistence facade's own cache misses
@@ -173,7 +195,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
 
   function notify(): void {
     if (stopped) return
-    deps.onLayout?.(layout && pending.reduce(applySidebarOp, layout))
+    deps.onLayout?.(layout && [...deviceOnly, ...pending].reduce(applySidebarOp, layout))
   }
 
   function setLayout(next: SidebarLayoutRecord | null): void {
@@ -312,7 +334,17 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
       })
       inFlight = null
       if (stopped) return
-      if (written.success) return landed(next, seq)
+      if (written.success) {
+        // This device can change the shared record: the folds it kept to itself give way to it.
+        deviceOnly.length = 0
+        return landed(next, seq)
+      }
+      if (written.code === 'forbidden' && isDeviceOnlyOp(op)) {
+        // A view-only connection: the fold holds on this device instead of reverting.
+        deps.log('info', `this device is view-only; keeping ${op.op} on this device`)
+        deviceOnly.push(op)
+        return
+      }
       if (written.code !== 'STORE_CAS_FAILED') {
         deps.log(
           'warn',
@@ -365,6 +397,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     const written = await deps.persistence.write(KEY, next, { expected: null, retrying: true })
     if (stopped) return
     if (written.success) {
+      deviceOnly.length = 0
       await landed(next, seq)
       const store = deps.readStore()
       if (store) knownIds = idsOf(store.projectIds)
