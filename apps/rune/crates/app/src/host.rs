@@ -121,6 +121,8 @@ mod imp {
         refused: (Sender<Refused>, Receiver<Refused>),
         /// Whether the `/ws` link is signed in.
         link_live: bool,
+        /// Requests waiting for the `/ws` sign-in (`host_session_wait`).
+        session_wait: crate::host_session_wait::SessionWait,
     }
 
     impl Host {
@@ -226,6 +228,7 @@ mod imp {
                 lock(&(previews.0)).closed = true;
             }
             log::info!("[app] connecting to {url}");
+            let session_wait = crate::host_session_wait::SessionWait::for_config(&config);
             Host {
                 commands,
                 outputs,
@@ -241,6 +244,7 @@ mod imp {
                 socket: Default::default(),
                 refused: mpsc::channel(),
                 link_live: false,
+                session_wait,
             }
         }
 
@@ -274,6 +278,7 @@ mod imp {
                 socket: Default::default(),
                 refused: mpsc::channel(),
                 link_live: false,
+                session_wait: Default::default(),
             }
         }
 
@@ -396,6 +401,7 @@ mod imp {
         pub fn drain(&mut self, _now: f64) -> Vec<ws::Output> {
             let outputs: Vec<ws::Output> = self.outputs.try_iter().collect();
             crate::host_session_backstop::track_link(&mut self.link_live, &outputs);
+            crate::host_session_wait::follow(self, &outputs);
             // Bridged workspace replies (`host_socket_http`) join the HTTP queues.
             let (outputs, replies) = self.socket.intercept(outputs);
             for frame in replies.streamed {
@@ -414,6 +420,9 @@ mod imp {
     impl crate::host_plaintext::GatedHost for Host {
         fn gate(&mut self) -> &mut crate::host_plaintext::PlaintextGate {
             &mut self.plaintext
+        }
+        fn session_wait(&mut self) -> &mut crate::host_session_wait::SessionWait {
+            &mut self.session_wait
         }
         fn send_request(&mut self, request: HttpRequest, tag: Fetch) {
             if !self.live {

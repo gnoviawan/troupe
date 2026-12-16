@@ -320,6 +320,44 @@ export async function handleDeviceSessionRefusal(
   return true
 }
 
+/**
+ * How long an HTTP request with no device session waits for a `/ws`
+ * handshake still in flight (it may be enrolling this device) before it falls
+ * back to the legacy token path. Matches the transport's handshake budget.
+ */
+export const DEVICE_HANDSHAKE_WAIT_MS = 10_000
+
+const deviceHandshakes = new Set<Promise<void>>()
+
+/**
+ * Register a `/ws` connect that may enroll this device. Until it settles,
+ * `deviceFetch` waits for it instead of sending a request the host refuses as
+ * `credential=none`.
+ */
+export function trackDeviceHandshake(handshake: Promise<unknown>): void {
+  const settled = handshake.then(
+    () => undefined,
+    () => undefined
+  )
+  deviceHandshakes.add(settled)
+  void settled.then(() => deviceHandshakes.delete(settled))
+}
+
+/** Wait (bounded) for in-flight handshakes. `false` when none was in flight. */
+async function waitForDeviceHandshake(signal?: AbortSignal | null): Promise<boolean> {
+  if (deviceHandshakes.size === 0) return false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const budget = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, DEVICE_HANDSHAKE_WAIT_MS)
+  })
+  try {
+    await awaitWithAbort(Promise.race([Promise.all([...deviceHandshakes]), budget]), signal)
+  } finally {
+    clearTimeout(timer)
+  }
+  return true
+}
+
 /** Whether this runtime can hold and sign with a browser device credential. */
 export function canUseDeviceSession(): boolean {
   return !isTauriContext() && deviceSecurityState() === 'ready' && typeof indexedDB !== 'undefined'
@@ -766,6 +804,9 @@ async function fetchWithDeviceSession(
   let binding: SessionBinding | null
   try {
     binding = await getDeviceSessionBinding({ signal: effectiveSignal })
+    if (!binding && (await waitForDeviceHandshake(effectiveSignal))) {
+      binding = await getDeviceSessionBinding({ signal: effectiveSignal })
+    }
   } catch (err) {
     if (err instanceof DeviceSessionError) {
       return errorJsonResponse(err.code, err.message)
@@ -888,6 +929,7 @@ export async function hasHttpAuth(): Promise<boolean> {
 export function __resetDeviceSessionsForTesting(): void {
   sessions.clear()
   inFlight.clear()
+  deviceHandshakes.clear()
   authenticatedChannels.clear()
   hostGenerations.clear()
   globalGeneration = 0

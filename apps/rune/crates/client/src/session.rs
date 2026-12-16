@@ -99,6 +99,21 @@ pub fn uses_session(config: &Config) -> bool {
     config.device.is_some() && config.token.is_none() && config.host_local.is_none()
 }
 
+/// Whether `config`'s HTTP has to wait for the `/ws` sign-in before it can carry a session:
+/// a device-session config with no enrolled credential for the host it is pinned to (or with
+/// no pin, so the host is not known yet). Such a request would otherwise go out with no
+/// bearer while `/ws` is still enrolling the device, and the host refuses it.
+#[must_use]
+pub fn awaits_enrollment(config: &Config) -> bool {
+    if !uses_session(config) {
+        return false;
+    }
+    let Some(device) = config.device.as_ref() else {
+        return false;
+    };
+    crate::host_pin::expected_host_id(config).is_none_or(|host| !device.has_stored_credential_for(&host))
+}
+
 /// A device-trust or administrator refusal: its handling stays with the caller, and a session
 /// refresh would not change it (React's `isDeviceTrustErrorCode`).
 #[must_use]

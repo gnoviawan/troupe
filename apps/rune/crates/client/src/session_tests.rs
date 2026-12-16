@@ -515,3 +515,37 @@ fn a_host_clock_ahead_of_the_client_does_not_delay_the_refresh() {
     assert_eq!(host.exchange_count(), 4, "refreshed at the client's issue time plus the host's TTL minus 30 s");
     assert_eq!(host.headers(), vec![bearer("s1"), bearer("s2")]);
 }
+
+#[test]
+fn http_waits_for_enrollment_until_the_pinned_host_holds_a_credential() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let device = DeviceAuth::new(store.clone());
+    let relay = "https://connect.example/v1/relay/host-1";
+    let config = config(relay, Some(device));
+    assert!(awaits_enrollment(&config), "no credential for host-1 yet: the first request waits");
+
+    // `/ws` enrolls the device for host-1.
+    let mut record = generate_device_key().unwrap();
+    record.host_public_spki = Some("host-key".into());
+    record.credential = Some("cred-1".into());
+    record.device_id = Some("dev-1".into());
+    let spki = record.public_spki.clone();
+    store.install(HOST, record);
+    assert!(!awaits_enrollment(&config));
+
+    let host = FakeHost::new(relay, &spki);
+    assert_eq!(get_status(&Sessions::default(), &config, &host).unwrap(), json!({"branch": "dev"}));
+    assert_eq!(host.headers(), vec![bearer("s1")], "the first request carries a session, never no bearer");
+}
+
+#[test]
+fn only_device_session_configs_wait_for_enrollment() {
+    let (device, _) = enrolled_device();
+    assert!(!awaits_enrollment(&config_for(A, Some(device.clone()), HOST)), "enrolled on the pinned host");
+    assert!(awaits_enrollment(&config(A, Some(device.clone()))), "no pin: the host is not known before /ws");
+    assert!(awaits_enrollment(&config_for(A, Some(device.clone()), "host-2")), "enrolled elsewhere only");
+    let mut legacy = config(A, Some(device));
+    legacy.token = Some("legacy".into());
+    assert!(!awaits_enrollment(&legacy));
+    assert!(!awaits_enrollment(&config(A, None)));
+}
