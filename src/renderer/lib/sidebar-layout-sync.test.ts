@@ -615,3 +615,114 @@ describe('createSidebarLayoutSync review round 3', () => {
     expect(store.view?.arrangement).toEqual(ordered(['b', 'c', 'a']))
   })
 })
+
+describe('createSidebarLayoutSync review round 4', () => {
+  const ordered = (ungrouped: string[]): SidebarArrangement => ({ groups: [], ungrouped })
+  const recordOf = (arrangement: SidebarArrangement) =>
+    applySidebarOp(emptySidebarLayout(), { op: 'arrangeProjects', arrangement })
+  const abc = ['a', 'b', 'c']
+
+  it('reads again when a frame overlapped a read, and shows the newer read', async () => {
+    const { host, store, sync } = setup(recordOf(ordered(abc)), ordered(abc), abc)
+    await sync.start()
+    host.stored = recordOf(ordered(['c', 'b', 'a']))
+    const watched = recordOf(ordered(['b', 'c', 'a']))
+    const newest = recordOf(ordered(['c', 'a', 'b']))
+    host.duringRead = () => {
+      host.remoteWrite(watched)
+      // Another device commits again; its frame is not out yet when the next read answers.
+      host.stored = newest
+    }
+    store.set(ordered(['a', 'c', 'b']))
+    sync.storeChanged()
+    await sync.idle()
+    expect(sync.current()).toEqual(newest)
+  })
+
+  it('does not take an absent read that a frame overlapped', async () => {
+    const { host, sync } = setup(recordOf(ordered(abc)), ordered(abc), abc)
+    await sync.start()
+    host.exists = false
+    const theirs = recordOf(ordered(['b', 'a', 'c']))
+    host.duringRead = () => host.remoteWrite(theirs)
+    // An absent frame's confirming read overlaps another device's new record.
+    host.watcher?.({ exists: false })
+    await sync.idle()
+    expect(sync.current()).toEqual(theirs)
+    expect(host.writes).toHaveLength(0)
+  })
+
+  it('keeps reading when the import read after a confirmed deletion fails', async () => {
+    const { host, sync } = setup(recordOf(ordered(abc)), ordered(abc), abc)
+    await sync.start()
+    host.exists = false
+    host.duringRead = () => {
+      host.readFailures = 2
+    }
+    host.watcher?.({ exists: false })
+    await sync.idle()
+    expect(host.writes).toHaveLength(1)
+    expect(host.exists).toBe(true)
+  })
+
+  it('writes a move of a project listed while a reorder was queued', async () => {
+    const record = recordOf(
+      arrangementFromGroups([{ id: 'g', name: 'Work', projectIds: ['c'] }], ['a', 'b', 'd', 'c'])
+    )
+    const { host, store, sync } = setup(record, ordered(['a', 'b', 'd']), ['a', 'b', 'd'])
+    await sync.start()
+    const shown = store.view!.arrangement
+    host.afterWrite = () => {
+      host.afterWrite = null
+      // The registry lists c (passive), then the user moves c out of its group to the top.
+      store.view = {
+        projectIds: ['a', 'b', 'd', 'c'],
+        arrangement: { ...shown, ungrouped: ['b', 'a', 'd'] }
+      }
+      sync.storeChanged()
+      store.view = {
+        projectIds: ['a', 'b', 'd', 'c'],
+        arrangement: {
+          groups: [{ ...shown.groups[0]!, projectIds: [] }],
+          ungrouped: ['c', 'b', 'a', 'd']
+        }
+      }
+      sync.storeChanged()
+    }
+    store.set({ ...shown, ungrouped: ['b', 'a', 'd'] })
+    sync.storeChanged()
+    await sync.idle()
+    const written = parseSidebarLayout(host.stored)
+    expect(written.projects.c?.groupId).toBeNull()
+    expect(projectArrangement(written, ['a', 'b', 'd', 'c']).ungrouped).toEqual([
+      'c',
+      'b',
+      'a',
+      'd'
+    ])
+  })
+
+  it('drops an edit made on an arrangement a newer remote one had replaced', async () => {
+    const work = arrangementFromGroups([{ id: 'g', name: 'Work', projectIds: ['b'] }], abc)
+    const { host, store, sync } = setup(recordOf(work), work, abc)
+    await sync.start()
+    host.afterWrite = (written) => {
+      host.afterWrite = null
+      // Another device renames the group; its push waits on the queue, and the user edits the
+      // arrangement still shown (the old name) meanwhile.
+      host.remoteWrite(
+        applySidebarOp(parseSidebarLayout(written), { op: 'updateGroup', id: 'g', name: 'Home' })
+      )
+      store.set(
+        arrangementFromGroups([{ id: 'g', name: 'Work', projectIds: ['b'] }], ['a', 'c', 'b'])
+      )
+      sync.storeChanged()
+    }
+    store.set(
+      arrangementFromGroups([{ id: 'g', name: 'Work', projectIds: ['b'] }], ['c', 'a', 'b'])
+    )
+    sync.storeChanged()
+    await sync.idle()
+    expect(parseSidebarLayout(host.stored).groups.g?.name).toBe('Home')
+  })
+})
