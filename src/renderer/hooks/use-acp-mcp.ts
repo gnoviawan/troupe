@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { logFrontendError } from '@/lib/log-api'
+import { isHostedFleetLobbyActive } from '@/lib/troupe-connect/hosted-mode'
 import { mcpServerDeletionCount, useAcpStore } from '@/stores/acp-store'
 
 /**
@@ -54,6 +55,16 @@ export function useAcpMcp(): void {
   // (toast + boundary log), and the `.catch` here guards a transport-level
   // rejection from surfacing as an unhandled rejection.
   useEffect(() => {
+    // The hosted Connect home has no computer open, so there is no registry to
+    // read; picking a computer reloads the page and mounts this again.
+    if (isHostedFleetLobbyActive()) {
+      void logFrontendError({
+        level: 'info',
+        source: 'acp.useAcpMcp',
+        message: 'MCP registry not read: no computer is open on the Troupe Connect home'
+      })
+      return
+    }
     loadMcpServers().catch((err: unknown) => {
       void logFrontendError({
         source: 'acp.useAcpMcp',
