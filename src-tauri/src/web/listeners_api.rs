@@ -247,8 +247,10 @@ impl Listeners {
                     .map(|url| lan.auth.share_url(url))
                     .collect(),
             }),
+            // A listener with no public address (withdrawn by End-to-end
+            // encrypted only, or cloudflared died) is not a running tunnel.
+            tunnel_running: external_enabled || (tunnel.running && tunnel.tunnel_url.is_some()),
             tunnel: external.or_else(|| self.tunnel.current_public_url().and(tunnel.tunnel_url)),
-            tunnel_running: external_enabled || tunnel.running,
             connect_tunnel: ConnectTunnelChoice::load(&self.parts.state_dir),
             remote_writes: self.access().allows_writes(),
         }
@@ -388,8 +390,9 @@ impl Listeners {
         }
         let lan = self.lan.lock().await;
         let (mode, changed) = self.resolve_tunnel_mode(replacement)?;
-        if self.tunnel.status().running {
-            if !changed {
+        let current = self.tunnel.status();
+        if current.running {
+            if !changed && current.tunnel_url.is_some() {
                 return Ok(self.status_with(lan.as_ref()));
             }
             let _ = self.tunnel.stop().await;
@@ -448,6 +451,51 @@ impl Listeners {
     }
 
     async fn open_tunnel(&self, mode: &TunnelMode) -> Result<(), RemoteStartError> {
+        let port = self.start_tunnel_listener().await?;
+        match cloudflared::start_configured_tunnel(mode, port).await {
+            Ok(tunnel) => {
+                self.attach_or_stop(tunnel.url, tunnel.child).await?;
+                info!(
+                    target: "termul::web::listeners",
+                    port,
+                    access = self.access().as_str(),
+                    "tunnel on"
+                );
+                Ok(())
+            }
+            Err(error) => {
+                let _ = self.tunnel.stop().await;
+                warn!(target: "termul::web::listeners", "tunnel failed to start: {error}");
+                Err(RemoteStartError::Operation(error))
+            }
+        }
+    }
+
+    /// A refused attach (End-to-end encrypted only switched on while
+    /// cloudflared started) must not leave the tunnel-only listener up, or
+    /// the next start fails with "already running".
+    async fn attach_or_stop(
+        &self,
+        url: String,
+        child: Option<tokio::process::Child>,
+    ) -> Result<(), RemoteStartError> {
+        if let Err(error) = self.tunnel.attach_tunnel(url, child) {
+            let _ = self.tunnel.stop().await;
+            return Err(RemoteStartError::Operation(error));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn open_tunnel_without_cloudflared_for_test(
+        &self,
+        url: &str,
+    ) -> Result<(), RemoteStartError> {
+        self.start_tunnel_listener().await?;
+        self.attach_or_stop(url.to_string(), None).await
+    }
+
+    async fn start_tunnel_listener(&self) -> Result<u16, RemoteStartError> {
         let parts = &self.parts;
         let started = self
             .tunnel
@@ -472,25 +520,7 @@ impl Listeners {
             let _ = self.tunnel.stop().await;
             return Err("the tunnel listener reported no port".to_string().into());
         };
-        match cloudflared::start_configured_tunnel(mode, port).await {
-            Ok(tunnel) => {
-                self.tunnel
-                    .attach_tunnel(tunnel.url, tunnel.child)
-                    .map_err(RemoteStartError::Operation)?;
-                info!(
-                    target: "termul::web::listeners",
-                    port,
-                    access = self.access().as_str(),
-                    "tunnel on"
-                );
-                Ok(())
-            }
-            Err(error) => {
-                let _ = self.tunnel.stop().await;
-                warn!(target: "termul::web::listeners", "tunnel failed to start: {error}");
-                Err(RemoteStartError::Operation(error))
-            }
-        }
+        Ok(port)
     }
 
     /// Stop cloudflared and the tunnel listener, closing its sockets and the

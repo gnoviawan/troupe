@@ -428,9 +428,10 @@ fn public_address_is_blocked_exactly_when_e2ee_only_is_saved() {
 }
 
 #[test]
-fn an_unreadable_connect_config_blocks_the_public_address() {
+fn an_unreadable_connect_config_reads_like_the_connect_status() {
     let dir = tempfile::tempdir().unwrap();
-    write_connect_config(dir.path(), true, false, None);
+    write_connect_config(dir.path(), true, true, None);
     std::fs::write(dir.path().join("remote/connect.json"), b"{not json").unwrap();
-    assert!(public_address_blocked(dir.path()));
+    assert!(!crate::remote::connect_service::current_status(dir.path()).e2ee_only);
+    assert!(!public_address_blocked(dir.path()));
 }

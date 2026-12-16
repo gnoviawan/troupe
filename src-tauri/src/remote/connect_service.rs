@@ -495,6 +495,9 @@ pub async fn unlink_host(state_dir: &Path) -> Result<ConnectLinkStatus, (String,
             }
         }
         cfg.linked = false;
+        // Both clients only let a linked computer turn it on; a leftover switch would refuse
+        // every public address with no way to clear it.
+        cfg.e2ee_only = false;
         cfg.app_public_url = None;
         cfg.host_link_token = None;
         cfg.managed_hostname = None;

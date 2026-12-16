@@ -145,8 +145,14 @@ pub async fn remote_server_start(
                     let probe_url = tunnel.url.clone();
                     let uses_cloudflared = tunnel.uses_cloudflared;
                     if let Err(e) = remote_state.attach_tunnel(tunnel.url, tunnel.child) {
-                        // Server stopped between start and attach; attach already
-                        // killed the orphan child. Surface the error.
+                        // attach killed the child. End-to-end encrypted only was
+                        // switched on meanwhile: keep the relay listener, as the
+                        // check above does. Otherwise the server stopped between
+                        // start and attach; make sure it is down.
+                        if e == remote::tunnel_config::E2EE_ONLY_NO_PUBLIC_ADDRESS {
+                            return Ok(IpcResult::success(remote_state.status()));
+                        }
+                        let _ = remote_state.stop().await;
                         return Ok(IpcResult::error(e, "REMOTE_TUNNEL_FAILED"));
                     }
                     // Best-effort reachability probe in the background — logs

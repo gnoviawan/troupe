@@ -2850,3 +2850,82 @@ async fn e2ee_only_refuses_a_public_tunnel_and_withdraws_an_external_address() {
     assert!(!listeners.tunnel_listener_running_for_test());
     listeners.stop_all().await;
 }
+
+fn save_e2ee_only_for_test(state_dir: &std::path::Path, on: bool) {
+    crate::web::auth::connect_grant::ConnectConfigFile {
+        linked: true,
+        e2ee_only: on,
+        ..Default::default()
+    }
+    .save(state_dir)
+    .expect("save connect config");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_withdrawn_tunnel_reports_off_while_its_listener_stays_up() {
+    let dir = TempDir::new("tunnel-e2ee-withdraw-static");
+    let state_dir = TempDir::new("tunnel-e2ee-withdraw-state");
+    let (_app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        false,
+    );
+    save_e2ee_only_for_test(state_dir.path(), false);
+    listeners
+        .open_tunnel_without_cloudflared_for_test("https://random-words.trycloudflare.com")
+        .await
+        .expect("open tunnel");
+    let status = listeners.status().await;
+    assert!(status.tunnel_running);
+    assert!(status
+        .tunnel
+        .as_deref()
+        .is_some_and(|url| url.starts_with("https://random-words.trycloudflare.com")));
+
+    save_e2ee_only_for_test(state_dir.path(), true);
+    crate::remote::connect_service::notify_config_changed(state_dir.path());
+    let mut status = listeners.status().await;
+    for _ in 0..40 {
+        if status.tunnel.is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        status = listeners.status().await;
+    }
+
+    assert!(listeners.tunnel_listener_running_for_test());
+    assert_eq!(status.tunnel, None);
+    assert!(!status.tunnel_running);
+    listeners.stop_all().await;
+}
+
+#[tokio::test]
+async fn a_refused_tunnel_attach_stops_the_tunnel_listener() {
+    let dir = TempDir::new("tunnel-e2ee-attach-static");
+    let state_dir = TempDir::new("tunnel-e2ee-attach-state");
+    let (_app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        false,
+    );
+    save_e2ee_only_for_test(state_dir.path(), true);
+
+    let Err(refused) = listeners
+        .open_tunnel_without_cloudflared_for_test("https://random-words.trycloudflare.com")
+        .await
+    else {
+        panic!("E2EE-only must refuse the attach");
+    };
+
+    assert_eq!(
+        refused.to_string(),
+        "The web address is off while End-to-end encrypted only is on."
+    );
+    assert!(!listeners.tunnel_listener_running_for_test());
+    let status = listeners.status().await;
+    assert_eq!(status.tunnel, None);
+    assert!(!status.tunnel_running);
+    listeners.stop_all().await;
+}
