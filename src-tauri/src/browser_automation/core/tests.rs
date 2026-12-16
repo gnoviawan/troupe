@@ -1075,6 +1075,32 @@ async fn a_windowless_agent_tab_built_after_its_open_timed_out_is_closed_unannou
     assert_eq!(registry.default_tab("s1"), None);
 }
 
+/// Stop drops the open mid-wait; the build still in flight must not go
+/// live as the session's default and be announced after the stopped reply.
+#[tokio::test(start_paused = true)]
+async fn a_windowless_agent_tab_still_building_when_stop_lands_is_closed_unannounced() {
+    let h = harness_windowless(FakeEngine::new(webview2_like()));
+    let slow = std::time::Duration::from_secs(5);
+    *h.pane.create_delay.lock() = slow;
+    let host = h.host.clone();
+    let stopper = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        host.stop("s1");
+    });
+    let budget = crate::browser_automation::budgets::ACTION_NAVIGATE;
+    let reply = h
+        .call_within("navigate", json!({ "url": "https://example.com/one" }), budget)
+        .await;
+    stopper.await.unwrap();
+    assert_eq!(reply["reason"], "stopped_by_user", "{reply}");
+    tokio::time::sleep(slow * 2).await;
+    assert!(h.sink.live_at_open.lock().is_empty(), "never announced");
+    assert!(h.pane.tabs.lock().is_empty(), "the late webview was closed");
+    let registry = h.host.registry.lock();
+    assert!(registry.session_tabs("s1").is_empty());
+    assert_eq!(registry.default_tab("s1"), None);
+}
+
 /// The desktop pane announces first: its renderer builds the tab on the event.
 #[tokio::test]
 async fn a_pane_host_announces_its_agent_tab_for_the_renderer_to_build() {

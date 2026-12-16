@@ -481,9 +481,16 @@ impl DesktopBrowserHost {
                 BrowserError::capability("the agent browser profile is being cleared; try again in a moment")
                     .with_reason("agent_profile_clearing")
             })?;
+        // Stop drops this future mid-wait (`StopToken::guard`); the build
+        // must not outlive the open that asked for it.
+        let mut abandon = AbandonOnDrop {
+            host: self.me.clone(),
+            label: Some(label.clone()),
+        };
         self.announce_agent_tab(session_id, &label, url);
         match tokio::time::timeout(budgets::TAB_OPEN, opened).await {
             Ok(Ok(Ok(first_nav))) => {
+                abandon.label = None;
                 log::info!(
                     "[browser-agent] opened agent tab {} for session {}",
                     label_prefix(&label),
@@ -493,6 +500,7 @@ impl DesktopBrowserHost {
             }
             Ok(Ok(Err(why))) => Err(BrowserError::internal(why).with_reason("tab_not_created")),
             _ => {
+                abandon.label = None;
                 self.abandon_agent_tab(&label).await;
                 Err(BrowserError::capability(
                     "renderer did not open the agent tab (no desktop UI attached?)",
@@ -603,3 +611,18 @@ impl DesktopBrowserHost {
 #[cfg(test)]
 #[path = "actions_tests.rs"]
 mod tests;
+
+/// Abandons an agent tab whose open was dropped before it finished.
+struct AbandonOnDrop {
+    host: std::sync::Weak<DesktopBrowserHost>,
+    label: Option<String>,
+}
+
+impl Drop for AbandonOnDrop {
+    fn drop(&mut self) {
+        let (Some(label), Some(host)) = (self.label.take(), self.host.upgrade()) else {
+            return;
+        };
+        super::spawn(async move { host.abandon_agent_tab(&label).await });
+    }
+}
