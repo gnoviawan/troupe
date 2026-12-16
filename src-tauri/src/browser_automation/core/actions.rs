@@ -461,8 +461,8 @@ impl DesktopBrowserHost {
         })
     }
 
-    /// Ask the renderer to mount a new agent tab at `url`, and wait for the
-    /// engine to confirm it. Returns the waiter for its first navigation.
+    /// Open a new agent tab at `url` (`announce_agent_tab`), and wait for
+    /// the engine to confirm it. Returns the waiter for its first navigation.
     pub(super) async fn open_agent_tab(
         &self,
         session_id: &str,
@@ -481,16 +481,7 @@ impl DesktopBrowserHost {
                 BrowserError::capability("the agent browser profile is being cleared; try again in a moment")
                     .with_reason("agent_profile_clearing")
             })?;
-        self.emit(
-            Some(session_id),
-            super::tabs::EVENT_AGENT_TAB,
-            &super::tabs::BrowserAgentTabEvent {
-                action: "open",
-                tab_id: label.clone(),
-                url: Some(url.to_string()),
-                session_id: session_id.to_string(),
-            },
-        );
+        self.announce_agent_tab(session_id, &label, url);
         match tokio::time::timeout(budgets::TAB_OPEN, opened).await {
             Ok(Ok(Ok(first_nav))) => {
                 log::info!(

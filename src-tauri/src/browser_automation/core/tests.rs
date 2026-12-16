@@ -47,6 +47,8 @@ pub(super) struct FakePane {
     /// The data store each tab was built on, by label.
     pub(super) stores: Mutex<HashMap<String, DataStore>>,
     persistent_profile: Support,
+    /// Plays the server's windowless surface: no renderer builds agent tabs.
+    windowless: bool,
 }
 
 /// The app's own dev server: the fake perimeter denies every hop to it.
@@ -187,6 +189,9 @@ impl TabSurface for FakePane {
             self.closes.lock().push(format!("wipe open={open}"));
             Ok(())
         })
+    }
+    fn builds_agent_tabs(&self) -> bool {
+        self.windowless
     }
 }
 
@@ -528,11 +533,15 @@ impl BrowserEngine for FakeEngine {
     }
 }
 
-/// Plays the renderer: mounts every requested agent tab, and records every
-/// event the host fans out.
+/// Plays the renderer: mounts every requested agent tab (unless the surface
+/// is windowless), and records every event the host fans out.
 struct AutoMountSink {
     host: OnceLock<Weak<DesktopBrowserHost>>,
     seen: Mutex<Vec<AcpEvent>>,
+    mounts: bool,
+    /// Per agent tab "open" event: whether a pane attaching then would find
+    /// the tab live (`agent_tab_owner`).
+    live_at_open: Mutex<Vec<bool>>,
 }
 
 impl EventSink for AutoMountSink {
@@ -546,6 +555,12 @@ impl EventSink for AutoMountSink {
         let Some(host) = self.host.get().and_then(Weak::upgrade) else {
             return;
         };
+        self.live_at_open
+            .lock()
+            .push(host.agent_tab_owner(&label).is_some());
+        if !self.mounts {
+            return;
+        }
         tokio::spawn(async move {
             let _ = host.create_tab(&label, &url, bounds()).await;
         });
@@ -604,6 +619,27 @@ pub(super) fn harness_parts(
     services: HostServices,
     persistent_profile: Support,
 ) -> Harness {
+    harness_surface(engine, fail_create, services, persistent_profile, false)
+}
+
+/// The server's windowless surface: the host builds agent tabs, no renderer does.
+fn harness_windowless(engine: FakeEngine) -> Harness {
+    let services = HostServices {
+        permissions: Arc::new(AllowSession),
+        policy: Arc::new(super::test_support::InMemoryPolicyStore::default()),
+        project_of: Arc::new(|_| "p1".to_string()),
+        root_of: Arc::new(|_| None),
+    };
+    harness_surface(engine, false, services, Support::Trusted, true)
+}
+
+fn harness_surface(
+    engine: FakeEngine,
+    fail_create: bool,
+    services: HostServices,
+    persistent_profile: Support,
+    windowless: bool,
+) -> Harness {
     let root = tempfile::tempdir().unwrap();
     let pane = Arc::new(FakePane {
         tabs: Mutex::new(HashMap::new()),
@@ -614,10 +650,13 @@ pub(super) fn harness_parts(
         published: Mutex::new(Vec::new()),
         stores: Mutex::new(HashMap::new()),
         persistent_profile,
+        windowless,
     });
     let sink = Arc::new(AutoMountSink {
         host: OnceLock::new(),
         seen: Mutex::new(Vec::new()),
+        mounts: !windowless,
+        live_at_open: Mutex::new(Vec::new()),
     });
     let engine = Arc::new(engine);
     let host = DesktopBrowserHost::with_parts(pane.clone(), engine.clone(), vec![sink.clone()], services);
@@ -993,6 +1032,28 @@ async fn an_agent_tab_is_built_blank_and_neither_agent_nor_renderer_sees_the_bla
     );
     assert!(!shown.is_empty());
     assert!(shown.iter().all(|url| url == "https://example.com/one"), "{shown:?}");
+}
+
+/// troupe-server (#2971): no renderer builds agent tabs there, so the host
+/// builds the tab and announces it live, where an attaching pane finds it.
+#[tokio::test]
+async fn a_windowless_host_builds_its_agent_tab_and_announces_it_live() {
+    let h = harness_windowless(FakeEngine::new(webview2_like()));
+    let reply = h.call("navigate", json!({ "url": "https://example.com/one" })).await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(epoch_and_url(&reply), (Some(1), Some("https://example.com/one")));
+    let tab = tab_of(&reply);
+    assert!(h.pane.tabs.lock().contains_key(&tab), "the host built the tab");
+    assert_eq!(*h.sink.live_at_open.lock(), [true], "announced once, after it went live");
+}
+
+/// The desktop pane announces first: its renderer builds the tab on the event.
+#[tokio::test]
+async fn a_pane_host_announces_its_agent_tab_for_the_renderer_to_build() {
+    let h = harness_with(FakeEngine::new(webview2_like()));
+    let reply = h.call("navigate", json!({ "url": "https://example.com/one" })).await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(*h.sink.live_at_open.lock(), [false]);
 }
 
 pub(super) fn tab_of(reply: &Value) -> String {

@@ -66,6 +66,9 @@ use surface::{PaneSurface, TabSurface};
 use tabs::{FirstLoad, TabRegistry};
 
 const EVENT_STOP_CHANGED: &str = "acp:browser_stop_changed";
+/// The viewport an agent tab the host builds itself starts at, as the
+/// pane's `browser_tab_open` default; an attached pane resizes it.
+const HOSTED_AGENT_TAB_SIZE: (f64, f64) = (1280.0, 800.0);
 
 /// The session's host-stamped project id.
 pub type ProjectResolver = Arc<dyn Fn(&str) -> String + Send + Sync>;
@@ -262,6 +265,44 @@ impl DesktopBrowserHost {
         );
         log::info!("[browser-tab] tab {} live", events::label_prefix(label));
         Ok(view)
+    }
+
+    /// Tell the clients that agent tab `label` of `session_id` opens at
+    /// `url`. On the desktop pane the renderer builds the tab when it hears
+    /// this. A windowless surface has no renderer: the host builds the tab
+    /// itself and announces it once it is live, so a pane's attach finds it.
+    /// The open's waiter (`expect_agent_tab`) hears the outcome either way.
+    fn announce_agent_tab(&self, session_id: &str, label: &str, url: &str) {
+        let event = tabs::BrowserAgentTabEvent {
+            action: "open",
+            tab_id: label.to_string(),
+            url: Some(url.to_string()),
+            session_id: session_id.to_string(),
+        };
+        if !self.surface.builds_agent_tabs() {
+            self.emit(Some(session_id), tabs::EVENT_AGENT_TAB, &event);
+            return;
+        }
+        let Some(host) = self.me.upgrade() else {
+            return;
+        };
+        spawn(async move {
+            let bounds = BrowserBounds {
+                x: 0.0,
+                y: 0.0,
+                width: HOSTED_AGENT_TAB_SIZE.0,
+                height: HOSTED_AGENT_TAB_SIZE.1,
+            };
+            let url = event.url.clone().unwrap_or_default();
+            match host.create_tab_inner(&event.tab_id, &url, bounds).await {
+                Ok(_) => host.emit(Some(&event.session_id), tabs::EVENT_AGENT_TAB, &event),
+                Err(e) => log::warn!(
+                    "[browser-agent] hosted agent tab {} not built: {}",
+                    events::label_prefix(&event.tab_id),
+                    e.code
+                ),
+            }
+        });
     }
 
     async fn destroy_tab_inner(&self, label: &str) {
