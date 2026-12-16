@@ -4,7 +4,8 @@ import type {
   SidebarArrangement,
   SidebarFolderEntry,
   SidebarGroupEntry,
-  SidebarLayoutRecord
+  SidebarLayoutRecord,
+  SidebarOp
 } from '@shared/types/sidebar-layout.types'
 import { emptySidebarLayout, sortByKey } from './ops'
 import { impliedKey, spreadKeys } from './order-key'
@@ -265,4 +266,85 @@ export function arrangementFromGroups(
 /** The two arrangements list the same groups and projects in the same order. */
 export function sameArrangement(left: SidebarArrangement, right: SidebarArrangement): boolean {
   return JSON.stringify(left) === JSON.stringify(right)
+}
+
+/** The chats of one project in the order the Rail lists them: Pinned, folders, the rest. */
+export function orderedChatIds(
+  layout: SidebarLayoutRecord,
+  projectId: string,
+  chats: readonly SidebarChat[]
+): string[] {
+  const { pinned, folders, recent } = layoutSidebarChats(layout, projectId, chats)
+  return [...pinned, ...folders.flatMap((folder) => folder.chatIds), ...recent]
+}
+
+/**
+ * The op that pins a chat at the end of its project's Pinned block, or
+ * unpins it (back to its place among the rest). `null` when it already is.
+ */
+export function planChatPin(
+  layout: SidebarLayoutRecord,
+  projectId: string,
+  chats: readonly SidebarChat[],
+  id: string,
+  pinned: boolean
+): SidebarOp | null {
+  const isPinned = layout.chats[id]?.pinKey !== undefined
+  if (isPinned === pinned) return null
+  if (!pinned) return { op: 'setPinned', id, pinned: false, lower: null, upper: null }
+  const block = layoutSidebarChats(layout, projectId, chats).pinned
+  const last = block.at(-1)
+  return {
+    op: 'setPinned',
+    id,
+    pinned: true,
+    lower: last === undefined ? null : (layout.chats[last]?.pinKey ?? null),
+    upper: null
+  }
+}
+
+/**
+ * The op that moves a chat one row up (`-1`) or down (`1`) inside its block
+ * (Pinned, or the chats in no folder). `null` at the block's edge, or for a
+ * chat the project does not list.
+ */
+export function planChatMove(
+  layout: SidebarLayoutRecord,
+  projectId: string,
+  chats: readonly SidebarChat[],
+  id: string,
+  step: -1 | 1
+): SidebarOp | null {
+  const { pinned, recent } = layoutSidebarChats(layout, projectId, chats)
+  const inPinned = pinned.includes(id)
+  const block = inPinned ? pinned : recent
+  const at = block.indexOf(id)
+  if (at === -1) return null
+  const target = at + step
+  if (target < 0 || target >= block.length) return null
+  const rest = block.filter((other) => other !== id)
+  if (inPinned) {
+    const keyOf = (other: string | undefined) =>
+      other === undefined ? null : (layout.chats[other]?.pinKey ?? null)
+    return {
+      op: 'moveChat',
+      id,
+      to: 'pinned',
+      folderId: null,
+      lower: keyOf(rest[target - 1]),
+      upper: keyOf(rest[target])
+    }
+  }
+  const byId = new Map(chats.map((chat) => [chat.id, chat]))
+  const rows = rest.flatMap((other) => {
+    const chat = byId.get(other)
+    return chat ? [chat] : []
+  })
+  return {
+    op: 'moveChat',
+    id,
+    to: 'recent',
+    folderId: null,
+    ...chatDropBounds(layout, rows, target)
+  }
 }

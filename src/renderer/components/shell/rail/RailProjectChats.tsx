@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { ChatDeleteConfirmDialog } from '@/components/chat/ChatHistoryTab'
+import { Pin } from '@/components/icons'
 import { ProjectIcon } from '@/components/ProjectIcon'
 import {
   CHAT_LIVE_STATE_WORD,
@@ -24,6 +25,7 @@ import { useChatCardActions } from '../use-chat-card-actions'
 import { type ChatRowMenuActions, useChatRowMenuActions } from '../use-chat-row-menu-actions'
 import { isOpenChatCard, useChatLiveState, useProjectChats } from '../use-project-chats'
 import { RailChatAgents, stackAgentIds } from './rail-agent-stack'
+import { type ChatArrange, chatMoveKey, useChatArrange } from './rail-chat-arrange'
 import { RailChatMenu } from './rail-chat-menu'
 import {
   isRenameKey,
@@ -83,6 +85,8 @@ interface RailProjectChatRowProps extends React.ComponentPropsWithoutRef<'button
   /** Opens the row's inline rename field (menu "Rename" or F2). */
   onRequestRename: (entry: ProjectChatEntry) => void
   onMenuOpenChange: (open: boolean) => void
+  /** Pin and move this chat (shared sidebar layout); absent on the peek or before it is read. */
+  arrange?: ChatArrange
 }
 
 /**
@@ -106,6 +110,7 @@ function RailProjectChatRow({
   onRequestDelete,
   onRequestRename,
   onMenuOpenChange,
+  arrange,
   ...props
 }: RailProjectChatRowProps): React.JSX.Element {
   const { entry } = card
@@ -123,6 +128,7 @@ function RailProjectChatRow({
       onRequestDelete={onRequestDelete}
       onRename={onRequestRename}
       onOpenChange={onMenuOpenChange}
+      arrange={arrange}
     >
       <RailChatRowFrame>
         <RailChatTooltip
@@ -164,6 +170,12 @@ function RailProjectChatRow({
                 onRequestRename(entry)
                 return
               }
+              const step = arrange ? chatMoveKey(event) : null
+              if (step !== null) {
+                event.preventDefault()
+                arrange?.move(step)
+                return
+              }
               // WebKit sends no contextmenu event for Shift+F10.
               if (!isContextMenuKey(event)) return
               event.preventDefault()
@@ -171,6 +183,7 @@ function RailProjectChatRow({
             }}
             aria-label={[
               entry.title,
+              arrange?.pinned ? 'pinned' : null,
               agentCount >= 2 ? `${agentCount} agents` : null,
               entry.startedByLabel,
               statusWord
@@ -188,6 +201,14 @@ function RailProjectChatRow({
               {collapsed && <RailChatStatusDot state={liveState} />}
             </RailChatIcon>
             <RailChatTitle>{entry.title}</RailChatTitle>
+            {arrange?.pinned && !collapsed && (
+              <Pin
+                size={10}
+                aria-hidden="true"
+                className="shrink-0 text-muted-foreground"
+                data-testid="rail-chat-pinned"
+              />
+            )}
             {!collapsed && (
               <RailChatTrailSlot>
                 <ChatRowTrail
@@ -314,6 +335,7 @@ export function RailProjectChats({
   const hidden = !useProjectChatsExpanded(project.id) && !peek
   const { onOpen } = useChatCardActions()
   const { onDelete, ...menuActions } = useChatRowMenuActions(project.id)
+  const arrangeFor = useChatArrange(project.id, cards)
   const [deleteTarget, setDeleteTarget] = useState<ProjectChatEntry | null>(null)
   const [chatMenuOpen, setChatMenuOpen] = useState(false)
   const groupRef = useRef<HTMLDivElement>(null)
@@ -426,6 +448,7 @@ export function RailProjectChats({
                   onRequestDelete={requestDelete}
                   onRequestRename={rename.onStart}
                   onMenuOpenChange={changeChatMenuOpen}
+                  arrange={peek ? undefined : arrangeFor(id)}
                   data-highlighted={(peek && id === highlightedChatId) || undefined}
                   className={cn(
                     peek &&

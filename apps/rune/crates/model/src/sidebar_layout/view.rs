@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::ops::{ChatBlock, Op};
 use super::order_key::{implied_key, spread_keys};
 use super::{FolderEntry, GroupEntry, Layout, ProjectEntry, sort_by_key};
 
@@ -321,4 +322,58 @@ pub fn arrangement_from_groups(groups: &[StoreGroup], order: &[String]) -> Arran
     }
     let ungrouped = order.iter().filter(|id| !grouped.contains(id.as_str())).cloned().collect();
     Arrangement { groups: arranged, ungrouped }
+}
+
+/// `orderedChatIds`: one project's chats as the Rail lists them (Pinned, folders, the rest).
+#[must_use]
+pub fn ordered_chat_ids(layout: &Layout, project_id: &str, chats: &[Chat]) -> Vec<String> {
+    let ChatLayout { pinned, folders, recent, .. } = layout_chats(layout, project_id, chats);
+    pinned.into_iter().chain(folders.into_iter().flat_map(|f| f.chat_ids)).chain(recent).collect()
+}
+
+/// `planChatPin`: pin a chat at the end of its project's Pinned block, or unpin it; `None`
+/// when it already is.
+#[must_use]
+pub fn plan_chat_pin(layout: &Layout, project_id: &str, chats: &[Chat], id: &str, pinned: bool) -> Option<Op> {
+    let is_pinned = layout.chats.get(id).is_some_and(|c| c.pin_key.is_some());
+    if is_pinned == pinned {
+        return None;
+    }
+    if !pinned {
+        return Some(Op::SetPinned { id: id.to_owned(), pinned: false, lower: None, upper: None });
+    }
+    let block = layout_chats(layout, project_id, chats).pinned;
+    let lower = block.last().and_then(|last| layout.chats.get(last)).and_then(|c| c.pin_key.clone());
+    Some(Op::SetPinned { id: id.to_owned(), pinned: true, lower, upper: None })
+}
+
+/// `planChatMove`: move a chat one row up (`-1`) or down (`1`) inside its block; `None` at the
+/// block's edge or for a chat the project does not list.
+#[must_use]
+pub fn plan_chat_move(layout: &Layout, project_id: &str, chats: &[Chat], id: &str, step: i64) -> Option<Op> {
+    let ChatLayout { pinned, recent, .. } = layout_chats(layout, project_id, chats);
+    let in_pinned = pinned.iter().any(|c| c == id);
+    let block = if in_pinned { pinned } else { recent };
+    let at = block.iter().position(|c| c == id)?;
+    let target = i64::try_from(at).ok()? + step;
+    if target < 0 || target >= i64::try_from(block.len()).ok()? {
+        return None;
+    }
+    let target = usize::try_from(target).ok()?;
+    let rest: Vec<&String> = block.iter().filter(|c| *c != id).collect();
+    if in_pinned {
+        let key_of = |at: Option<usize>| {
+            at.and_then(|i| rest.get(i)).and_then(|other| layout.chats.get(*other)).and_then(|c| c.pin_key.clone())
+        };
+        return Some(Op::MoveChat {
+            id: id.to_owned(),
+            to: ChatBlock::Pinned,
+            folder_id: None,
+            lower: key_of(target.checked_sub(1)),
+            upper: key_of(Some(target)),
+        });
+    }
+    let rows: Vec<Chat> = rest.iter().filter_map(|other| chats.iter().find(|c| c.id == **other).cloned()).collect();
+    let DropBounds { lower, upper } = chat_drop_bounds(layout, &rows, i64::try_from(target).ok()?);
+    Some(Op::MoveChat { id: id.to_owned(), to: ChatBlock::Recent, folder_id: None, lower, upper })
 }

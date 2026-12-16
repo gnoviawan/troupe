@@ -8,7 +8,10 @@ import {
   keyBetween,
   layoutSidebarChats,
   layoutSidebarProjects,
+  orderedChatIds,
   parseSidebarLayout,
+  planChatMove,
+  planChatPin,
   projectArrangement,
   pruneSidebarLayout,
   type SidebarChat,
@@ -214,6 +217,30 @@ export const sidebarLayoutScenarios: Scenario[] = [
     ]
   },
   {
+    name: 'chat_pins_and_moves',
+    steps: [
+      q('planChatMove', 'p', chats, 'c1', -1),
+      q('planChatMove', 'p', chats, 'c5', 1),
+      q('planChatMove', 'p', chats, 'gone', 1),
+      q('planChatMove', 'p', chats, 'c3', -1),
+      ev('applyPlan', 'move', 'p', chats, 'c3', -1),
+      ev('applyPlan', 'move', 'p', chats, 'c3', -1),
+      ev('applyPlan', 'move', 'p', chats, 'c1', 1),
+      q('orderedChatIds', 'p', chats),
+      q('planChatPin', 'p', chats, 'c4', false),
+      ev('applyPlan', 'pin', 'p', chats, 'c4', true),
+      ev('applyPlan', 'pin', 'p', chats, 'c2', true),
+      ev('applyPlan', 'pin', 'p', chats, 'c5', true),
+      q('planChatPin', 'p', chats, 'c2', true),
+      ev('applyPlan', 'move', 'p', chats, 'c5', -1),
+      ev('applyPlan', 'move', 'p', chats, 'c5', -1),
+      q('planChatMove', 'p', chats, 'c5', -1),
+      q('orderedChatIds', 'p', chats),
+      ev('applyPlan', 'pin', 'p', chats, 'c2', false),
+      q('orderedChatIds', 'p', chats)
+    ]
+  },
+  {
     name: 'parse_prune_and_import',
     steps: [
       ev('parse', null),
@@ -292,6 +319,39 @@ export const sidebarLayoutRecorder: StoreRecorder = {
           args[1] as string[]
         )
         return undefined
+      case 'applyPlan': {
+        const [kind, projectId, list, id, arg] = args as [
+          string,
+          string,
+          SidebarChat[],
+          string,
+          unknown
+        ]
+        const op =
+          kind === 'pin'
+            ? planChatPin(layout.current, projectId, list, id, arg as boolean)
+            : planChatMove(layout.current, projectId, list, id, arg as -1 | 1)
+        if (op) layout.current = applySidebarOp(layout.current, op)
+        return undefined
+      }
+      case 'planChatPin':
+        return planChatPin(
+          layout.current,
+          args[0] as string,
+          args[1] as SidebarChat[],
+          args[2] as string,
+          args[3] as boolean
+        )
+      case 'planChatMove':
+        return planChatMove(
+          layout.current,
+          args[0] as string,
+          args[1] as SidebarChat[],
+          args[2] as string,
+          args[3] as -1 | 1
+        )
+      case 'orderedChatIds':
+        return orderedChatIds(layout.current, args[0] as string, args[1] as SidebarChat[])
       case 'keyBetween':
         try {
           return keyBetween(args[0] as string | null, args[1] as string | null)

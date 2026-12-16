@@ -5261,6 +5261,1060 @@
  },
  {
   "store": "sidebar-layout",
+  "name": "chat_pins_and_moves",
+  "initial": {
+   "version": 1,
+   "groups": {},
+   "projects": {},
+   "folders": {},
+   "chats": {},
+   "sections": {},
+   "focusMode": true
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "planChatMove",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c1",
+      -1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatMove",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c5",
+      1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatMove",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "gone",
+      1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatMove",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c3",
+      -1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "op": "moveChat",
+     "id": "c3",
+     "to": "recent",
+     "folderId": null,
+     "lower": "zW4NBE0dV",
+     "upper": "zW4NBEGlV"
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c3",
+      -1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE8"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c3",
+      -1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c1",
+      1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "c3",
+     "c2",
+     "c1",
+     "c4",
+     "c5"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatPin",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c4",
+      false
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "pin",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c4",
+      true
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "pin",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c2",
+      true
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "pin",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c5",
+      true
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "t"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatPin",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c2",
+      true
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "t"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c5",
+      -1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "d"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c5",
+      -1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatMove",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c5",
+      -1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "c5",
+     "c4",
+     "c2",
+     "c3",
+     "c1"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "pin",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c2",
+      false
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "c5",
+     "c4",
+     "c3",
+     "c2",
+     "c1"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   }
+  ]
+ },
+ {
+  "store": "sidebar-layout",
   "name": "parse_prune_and_import",
   "initial": {
    "version": 1,

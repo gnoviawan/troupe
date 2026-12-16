@@ -1,12 +1,16 @@
 import type { ReactNode } from 'react'
 import { ReloadChatMenuItem } from '@/components/chat/ReloadChatMenuItem'
 import {
+  ArrowDown,
+  ArrowUp,
   Columns2,
   Copy,
   Edit,
   FolderOpen,
   Hash,
+  Pin,
   PopOut,
+  RotateCcw,
   Terminal,
   Trash2
 } from '@/components/icons'
@@ -20,6 +24,7 @@ import {
 } from '@/components/ui/context-menu'
 import { isThreadWindowSupported, popOutThread } from '@/lib/thread-window'
 import type { ChatRowMenuActions } from '../use-chat-row-menu-actions'
+import type { ChatArrange } from './rail-chat-arrange'
 
 const ICON = 'size-3.5'
 
@@ -36,6 +41,8 @@ interface RailChatMenuProps {
    */
   noProject?: boolean
   onOpenChange?: (open: boolean) => void
+  /** Pin and move a project chat (shared sidebar layout); absent: no such items. */
+  arrange?: ChatArrange
   /** The row's `RailChatRowFrame` (`asChild` trigger). */
   children: ReactNode
 }
@@ -54,6 +61,7 @@ export function RailChatMenu({
   onRename,
   noProject = false,
   onOpenChange,
+  arrange,
   children
 }: RailChatMenuProps): React.JSX.Element {
   const { cwd } = entry
@@ -71,6 +79,36 @@ export function RailChatMenu({
           <ContextMenuItem onSelect={() => popOutThread(entry.id, 'rail-chat-menu')}>
             <PopOut className={ICON} /> Open in new window
           </ContextMenuItem>
+        )}
+        {arrange && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              onSelect={() => arrange.pin(!arrange.pinned)}
+              data-testid="rail-chat-pin"
+            >
+              <Pin className={ICON} /> {arrange.pinned ? 'Unpin' : 'Pin'}
+            </ContextMenuItem>
+            <ContextMenuItem
+              disabled={!arrange.canMoveUp}
+              onSelect={() => arrange.move(-1)}
+              data-testid="rail-chat-move-up"
+            >
+              <ArrowUp className={ICON} /> Move up
+            </ContextMenuItem>
+            <ContextMenuItem
+              disabled={!arrange.canMoveDown}
+              onSelect={() => arrange.move(1)}
+              data-testid="rail-chat-move-down"
+            >
+              <ArrowDown className={ICON} /> Move down
+            </ContextMenuItem>
+            {arrange.placed && !arrange.pinned && (
+              <ContextMenuItem onSelect={arrange.reset} data-testid="rail-chat-reset-position">
+                <RotateCcw className={ICON} /> Reset position
+              </ContextMenuItem>
+            )}
+          </>
         )}
         <ContextMenuSeparator />
         {!noProject && (

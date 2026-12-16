@@ -22,7 +22,7 @@ pub use parse::parse;
 pub use view::{
     ArrangedGroup, Arrangement, Chat, ChatLayout, DropBounds, FolderRows, GroupRows, Live, PrefsGroup, ProjectLayout,
     StoreGroup, arrangement_from_groups, chat_drop_bounds, chat_sort_key, from_project_prefs, is_project_expanded,
-    layout_chats, layout_projects, project_arrangement, prune,
+    layout_chats, layout_projects, ordered_chat_ids, plan_chat_move, plan_chat_pin, project_arrangement, prune,
 };
 
 /// The store key, a `shared/cas` scope key (`KEY_SCOPES` in `persistence.types.ts`).

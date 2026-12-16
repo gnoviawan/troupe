@@ -5,7 +5,8 @@
 use model::Effect;
 use model::sidebar_layout::{
     self, Chat, Layout, Live, Op, PrefsGroup, StoreGroup, arrangement_from_groups, chat_drop_bounds, from_project_prefs,
-    implied_key, is_project_expanded, key_between, layout_chats, layout_projects, project_arrangement, spread_keys,
+    implied_key, is_project_expanded, key_between, layout_chats, layout_projects, ordered_chat_ids, plan_chat_move,
+    plan_chat_pin, project_arrangement, spread_keys,
 };
 use serde_json::{Value, json};
 
@@ -41,6 +42,17 @@ impl Store for SidebarLayout {
             "fromProjectPrefs" => {
                 *state = from_project_prefs(&parse::<Vec<PrefsGroup>>(arg(event, 0))?, &parse::<Vec<String>>(arg(event, 1))?);
             }
+            "applyPlan" => {
+                let (project, chats, id) = (text(event, 1)?, parse::<Vec<Chat>>(arg(event, 2))?, text(event, 3)?);
+                let op = if text(event, 0)? == "pin" {
+                    plan_chat_pin(state, &project, &chats, &id, arg(event, 4).as_bool().ok_or("pin flag")?)
+                } else {
+                    plan_chat_move(state, &project, &chats, &id, arg(event, 4).as_i64().ok_or("step")?)
+                };
+                if let Some(op) = op {
+                    sidebar_layout::apply(state, &op);
+                }
+            }
             other => return Err(format!("no sidebar-layout action {other}")),
         }
         Ok((Vec::new(), None))
@@ -66,6 +78,21 @@ impl Store for SidebarLayout {
                 &parse::<Vec<StoreGroup>>(arg(event, 0))?,
                 &parse::<Vec<String>>(arg(event, 1))?,
             )),
+            "planChatPin" => to_value(&plan_chat_pin(
+                state,
+                &text(event, 0)?,
+                &parse::<Vec<Chat>>(arg(event, 1))?,
+                &text(event, 2)?,
+                arg(event, 3).as_bool().ok_or("pin flag")?,
+            )),
+            "planChatMove" => to_value(&plan_chat_move(
+                state,
+                &text(event, 0)?,
+                &parse::<Vec<Chat>>(arg(event, 1))?,
+                &text(event, 2)?,
+                arg(event, 3).as_i64().ok_or("step")?,
+            )),
+            "orderedChatIds" => json!(ordered_chat_ids(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)),
             "layoutChats" => to_value(&layout_chats(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)),
             #[allow(clippy::cast_possible_truncation)]
             "dropBounds" => to_value(&chat_drop_bounds(
