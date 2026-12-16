@@ -283,7 +283,20 @@ pub(super) fn run_agent(
         // Agent-level lifecycle event → sid = None.
         events::fan_out(&sinks, None, events::EVENT_AGENT_DISCONNECTED, &event);
     }
+
+    // tokio reads Windows pipes on this runtime's blocking pool, and a read
+    // returns only once every writer has closed the pipe. A worker that broke
+    // away from the agent's job can hold stderr open long after the agent is
+    // gone; dropping the runtime would wait on that read with no bound and
+    // hold this thread past `kill`'s join bound. The read thread is left to
+    // finish when the worker closes the pipe.
+    runtime.shutdown_timeout(RUNTIME_SHUTDOWN_GRACE);
 }
+
+/// How long the driver runtime waits for its blocking pool on the way out.
+/// Reads of exited processes return at once, so only a pipe still held by an
+/// outside process ever uses it up.
+const RUNTIME_SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
 
 /// Handle an inbound `session/update` notification from the agent: drop a
 /// repeated command list, nudge the active turn's idle deadline, apply the
