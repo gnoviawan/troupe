@@ -295,6 +295,8 @@ impl DesktopBrowserHost {
             };
             let url = event.url.clone().unwrap_or_default();
             match host.create_tab_inner(&event.tab_id, &url, bounds).await {
+                // A Stop that landed after the build went live closed it.
+                Ok(_) if !host.registry.lock().get(&event.tab_id).is_some_and(|r| r.is_live()) => {}
                 Ok(_) => host.emit(Some(&event.session_id), tabs::EVENT_AGENT_TAB, &event),
                 Err(e) => log::warn!(
                     "[browser-agent] hosted agent tab {} not built: {}",
