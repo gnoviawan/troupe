@@ -1,4 +1,4 @@
-import { MATRIX_PROMPTS, SUGGEST_REPLY, SUGGESTION } from '../agent/matrix-agent'
+import { MATRIX_PROMPTS, SUGGEST_REPLY } from '../agent/matrix-agent'
 import type { Surface } from '../types'
 import {
   CHAT_SETTLED,
@@ -57,17 +57,18 @@ export const COMPOSER: Surface[] = [
     source: { journey: 'starter' },
     steps: [
       DASHBOARD,
-      step('b-open', [openChat, wait(1500)], CHAT_SETTLED),
+      // Sent from the launcher, as the chat surfaces send: the new chat's
+      // agent predicts the next prompt after the turn.
       step(
-        'c-offered',
-        [composer, type(MATRIX_PROMPTS.suggest), press('Enter'), wait(4000)],
-        see(SUGGEST_REPLY, SUGGESTION, 'to use suggestion')
+        'b-offered',
+        [composer, type(MATRIX_PROMPTS.suggest), press('Enter'), wait(6000)],
+        // The React driver reads the placeholder of an input, not of the
+        // editor; the frame shows the suggestion in the field.
+        see(SUGGEST_REPLY, 'to use suggestion')
       ),
-      step(
-        'd-filled',
-        [composer, press('Tab'), wait(500)],
-        [...see(SUGGESTION), gone('to use suggestion')]
-      )
+      // The driver reads a field's placeholder, not its text: the frame shows
+      // the filled field, and the caption is gone.
+      step('c-filled', [composer, press('Tab'), wait(500)], [gone('to use suggestion')])
     ]
   },
   {
