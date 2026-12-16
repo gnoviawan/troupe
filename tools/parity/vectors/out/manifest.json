@@ -76,7 +76,7 @@
     },
     "projects": {
       "sources": {
-        "src/renderer/stores/project-store.ts": "d0435cf8d23d84fde360d7b169e539f278fd7f92",
+        "src/renderer/stores/project-store.ts": "4955cb4cd5c39628d882c5451007653856aae51e",
         "src/renderer/stores/project-registry-feed.ts": "902f5b3a3b44b0b2ab6545a5eefa4d084007db2d",
         "src/renderer/lib/project-prefs.ts": "2aaf8786414dc3adb4234a705f5bf4858c1486e1"
       },
@@ -439,7 +439,7 @@
     },
     "sidebar-layout": {
       "sources": {
-        "src/renderer/lib/sidebar-layout/ops.ts": "8127493debed9373bd71380bd21392c1455060b2",
+        "src/renderer/lib/sidebar-layout/ops.ts": "dc465c77fd4c3c0446f6a5269413650fa773b030",
         "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
         "src/renderer/lib/sidebar-layout/parse.ts": "0f367bbf29febb8b65c73b9470ae40c55644f220",
         "src/renderer/lib/sidebar-layout/view.ts": "b680a998b99112cd55bbcd5843c36ba379e2576d"

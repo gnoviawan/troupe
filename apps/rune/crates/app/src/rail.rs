@@ -62,6 +62,9 @@ pub struct RailUi {
     /// The group a group menu or the group delete confirm acts on; the bool asks to delete
     /// its projects too.
     pub group: Option<(String, bool)>,
+    /// The projects "Delete group and all projects" named when its confirm opened. Another
+    /// device can change the group meanwhile: the confirm then shows the new count and asks again.
+    pub group_members: Vec<String>,
     /// The chat a chat menu or the chat delete confirm acts on.
     pub chat: Option<String>,
     /// The row that opened it, as its list rendered it (folded or not).
@@ -140,29 +143,13 @@ impl State {
         }
     }
 
-    /// A project the shared layout has no entry for gets one first, or its fold would not hold.
-    fn sidebar_place(&mut self, ids: &[String]) {
-        let missing: Vec<String> = match self.session.sidebar.shown() {
-            Some(layout) => ids.iter().filter(|id| !layout.projects.contains_key(*id)).cloned().collect(),
-            None => return,
-        };
-        if !missing.is_empty() {
-            self.sidebar_apply(model::sidebar_layout::Op::PlaceProjects { ids: missing });
-        }
-    }
-
     /// Folds or unfolds a project's chat list under its row (`setProjectChatsExpanded`).
+    /// `FoldProjects` gives a project with no entry one in the same write, so the fold holds.
     pub fn toggle_project_chats(&mut self, project: &str) {
         let expanded = self.project_chats_expanded(project);
         log::info!("[rail] {} chats {project}", if expanded { "collapse" } else { "expand" });
-        if self.session.sidebar.shown().is_some() {
-            self.sidebar_place(&[project.to_owned()]);
-            let op = model::sidebar_layout::Op::SetCollapsed {
-                target: model::sidebar_layout::ops::FoldTarget::Project,
-                id: project.to_owned(),
-                collapsed: expanded,
-            };
-            self.sidebar_apply(op);
+        let op = model::sidebar_layout::Op::FoldProjects { ids: vec![project.to_owned()], collapsed: Some(expanded) };
+        if self.sidebar_apply(op) {
             return;
         }
         self.layout_step(model::shell_layout::Event::SetProjectChatsHidden(project.to_owned(), serde_json::Value::Bool(expanded)));
@@ -172,7 +159,6 @@ impl State {
     pub(crate) fn fold_all_projects(&mut self, collapsed: bool) {
         let ids: Vec<String> = self.session.projects.store.projects.iter().map(|p| p.id.clone()).collect();
         log::info!("[rail] {} all chats ({} projects)", if collapsed { "collapse" } else { "expand" }, ids.len());
-        self.sidebar_place(&ids);
         self.sidebar_apply(model::sidebar_layout::Op::FoldProjects { ids, collapsed: Some(collapsed) });
     }
 
@@ -183,12 +169,11 @@ impl State {
     }
 
     /// A chat list's Show more (`useShowAllChats`): kept in the shared layout under
-    /// `project:<id>`, else on this device until the record is read.
+    /// `project:<id>`, else on this device until the record is read. A record that never set it
+    /// keeps this device's choice (Show more pressed before the record was read stays pressed).
     pub(crate) fn chats_shown_all(&self, list: &str) -> bool {
-        match self.session.sidebar.shown() {
-            Some(layout) => layout.sections.get(&format!("project:{list}")).and_then(|s| s.show_all) == Some(true),
-            None => self.rail.shown_all.contains(list),
-        }
+        let saved = self.session.sidebar.shown().and_then(|layout| layout.sections.get(&format!("project:{list}"))).and_then(|s| s.show_all);
+        saved.unwrap_or_else(|| self.rail.shown_all.contains(list))
     }
 
     pub(crate) fn toggle_chats_shown_all(&mut self, list: &str) {

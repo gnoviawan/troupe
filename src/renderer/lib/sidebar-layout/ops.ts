@@ -332,8 +332,14 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
     case 'foldProjects': {
       let changed = false
       for (const id of op.ids) {
-        const entry = ownEntry(layout.projects, id)
-        if (!entry) continue
+        let entry = ownEntry(layout.projects, id)
+        if (!entry) {
+          // A fold needs an entry to hold: an unplaced project takes one first, after the
+          // ungrouped projects, in the same write as its fold.
+          if (op.collapsed === null) continue
+          entry = { groupId: null, key: placeLast(ungroupedSiblings(layout)) }
+          layout.projects[id] = entry
+        }
         if (op.collapsed === null) {
           if (entry.collapsed === undefined) continue
           delete entry.collapsed

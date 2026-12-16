@@ -585,3 +585,24 @@ fn tap_text(rt: &mut Runtime<State>, label: &str) {
     let key = el.key.unwrap_or_else(|| panic!("{label} has no key"));
     tap(rt, &key);
 }
+
+#[test]
+fn a_fold_made_while_the_link_settles_again_is_kept_and_written_once_it_has() {
+    let mut rt = with_shared_layout(3);
+    // A new link: the record held from the last one stays shown until the watch reads it again.
+    rt.state.sidebar_begin();
+    tap(&mut rt, "project-chats-toggle-p-a");
+    assert_eq!(listed(&rt), 0, "the fold shows at once");
+    assert!(rt.state.layout.record.chats_hidden_by_project.is_empty(), "not a device fold");
+    let before = layout_write(&rt.state).map(|(call, _)| call);
+    let held = rt.state.session.sidebar.layout.clone().expect("the record held");
+    let value = json!({ "_version": 1, "data": held });
+    rt.state.apply(Output::WatchState {
+        watch: troupe_protocol::ws::WsWatchName::Store,
+        scope: crate::sidebar_sync::KEY.into(),
+        state: json!({ "exists": true, "value": value }),
+    });
+    let (call, value) = layout_write(&rt.state).expect("the fold is written once settled");
+    assert_ne!(Some(call), before);
+    assert_eq!(value["data"]["projects"]["p-a"]["collapsed"], json!(true));
+}

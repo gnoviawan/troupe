@@ -332,8 +332,10 @@ impl State {
     /// Show `op` at once and write it after the ops before it. `false` when there is no record
     /// to apply it to yet: the caller keeps its device-only behaviour.
     pub(crate) fn sidebar_apply(&mut self, op: Op) -> bool {
+        // A record held from the last link counts while the new link settles: the op shows at
+        // once and goes when the record is read again (`sidebar_settle` flushes it).
         let sync = &mut self.session.sidebar;
-        if !sync.settled || sync.layout.is_none() {
+        if sync.layout.is_none() {
             return false;
         }
         sync.pending.push_back(op);
