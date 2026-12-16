@@ -132,6 +132,14 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
   /** Bumped by every watch frame, with the value it brought. */
   let watchSeq = 0
   let lastWatched: unknown
+  /** What this client is writing now: a watch frame bringing it is its echo, not another device. */
+  let inFlight: SidebarLayoutRecord | null = null
+  /**
+   * Bumped when another device's record changes the project arrangement. An
+   * arrangement edit queued before that is not written over it: the host's
+   * arrangement shows instead (Rune drops it the same way).
+   */
+  let remoteArrangementSeq = 0
   let unwatch: (() => void) | undefined
   let queue: Promise<void> = Promise.resolve()
 
@@ -166,6 +174,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
 
   /** Hold `value` (the host's, present) as the record, unless this build cannot read it. */
   function holdHostValue(value: unknown): 'read' | 'unsupported' {
+    const before = layout
     hostValue = value
     if (!isSupportedSidebarLayout(value)) {
       if (!unsupported) {
@@ -179,7 +188,21 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
       return 'unsupported'
     }
     unsupported = false
-    setLayout(parseSidebarLayout(value))
+    const next = parseSidebarLayout(value)
+    setLayout(next)
+    const store = deps.readStore()
+    const echo = inFlight !== null && JSON.stringify(inFlight) === JSON.stringify(next)
+    if (
+      !echo &&
+      before &&
+      store &&
+      !sameArrangement(
+        projectArrangement(before, store.projectIds),
+        projectArrangement(next, store.projectIds)
+      )
+    ) {
+      remoteArrangementSeq += 1
+    }
     return 'read'
   }
 
@@ -258,11 +281,13 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     for (let attempt = 0; attempt < WRITE_ATTEMPTS && !stopped; attempt++) {
       const next = applySidebarOp(current, op)
       const seq = watchSeq
+      inFlight = next
       const written: IpcResult<void> = await deps.persistence.write(KEY, next, {
         expected: hostValue,
         // Only the last lost race reaches the user's error bus.
         retrying: attempt < WRITE_ATTEMPTS - 1
       })
+      inFlight = null
       if (stopped) return
       if (written.success) return landed(next, seq)
       if (written.code !== 'STORE_CAS_FAILED') {
@@ -336,11 +361,13 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
    * then, instead of showing `next` over it.
    */
   async function landed(next: SidebarLayoutRecord, seq: number): Promise<void> {
+    if (watchSeq !== seq && JSON.stringify(lastWatched) !== JSON.stringify(next)) {
+      // The watched value stays shown (it may be newer) until the read says what the host holds.
+      await reconcile()
+      return
+    }
     hostValue = next
     setLayout(next)
-    if (watchSeq !== seq && JSON.stringify(lastWatched) !== JSON.stringify(next)) {
-      await reconcile()
-    }
   }
 
   /** The record may be gone (or the host failed to read it for the watch): a read tells which. */
@@ -389,11 +416,19 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
       return
     }
     if (sameArrangement(projectArrangement(layout, store.projectIds), store.arrangement)) return
+    const remoteSeq = remoteArrangementSeq
     enqueue(async () => {
       // An earlier queued write may have landed this arrangement already.
       const now = deps.readStore()
       if (!layout || !now) return
       if (sameArrangement(projectArrangement(layout, now.projectIds), now.arrangement)) return
+      if (remoteArrangementSeq !== remoteSeq) {
+        // Another device changed the arrangement after this edit was made: written now it would
+        // undo that change, so the host's arrangement shows instead (once the queue drains).
+        deps.log('warn', 'another device changed the project list first; showing its order')
+        push()
+        return
+      }
       await commit({ op: 'arrangeProjects', arrangement: now.arrangement }, layout)
     })
   }
@@ -430,7 +465,11 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
         'info',
         `no shared sidebar layout yet; importing this device's ${store.projectIds.length} projects`
       )
-      enqueue(() => importArrangement(store.arrangement))
+      // The store is read when the import runs: prefs recovered meanwhile bring their groups.
+      enqueue(async () => {
+        const now = deps.readStore()
+        if (now) await importArrangement(now.arrangement)
+      })
       return
     }
     const store = deps.readStore()

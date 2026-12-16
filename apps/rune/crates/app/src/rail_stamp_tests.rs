@@ -282,7 +282,7 @@ fn a_plain_memo_counts_a_lists_build_when_an_input_moves() {
     let mut rt = open_chat(&mut t);
     let (moved, builds) = watch(&mut rt, &mut t, 1, |rt, _| {
         rt.update_if(|s, _| {
-            s.rail.shown_all.insert("p-a".to_owned());
+            s.rail.shown_all.insert("project:p-a".to_owned());
             true
         });
     });

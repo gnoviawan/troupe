@@ -171,19 +171,23 @@ impl State {
     /// A chat list's Show more (`useShowAllChats`): kept in the shared layout under
     /// `project:<id>`, else on this device until the record is read. A record that never set it
     /// keeps this device's choice (Show more pressed before the record was read stays pressed).
+    /// This device's key is `project:<id>` too, apart from Quick chats' `quick-chats` (a
+    /// project may have that id).
     pub(crate) fn chats_shown_all(&self, list: &str) -> bool {
-        let saved = self.session.sidebar.shown().and_then(|layout| layout.sections.get(&format!("project:{list}"))).and_then(|s| s.show_all);
-        saved.unwrap_or_else(|| self.rail.shown_all.contains(list))
+        let section = format!("project:{list}");
+        let saved = self.session.sidebar.shown().and_then(|layout| layout.sections.get(&section)).and_then(|s| s.show_all);
+        saved.unwrap_or_else(|| self.rail.shown_all.contains(&section))
     }
 
     pub(crate) fn toggle_chats_shown_all(&mut self, list: &str) {
         let next = !self.chats_shown_all(list);
-        let op = model::sidebar_layout::Op::SetShowAll { section: format!("project:{list}"), show_all: next };
+        let section = format!("project:{list}");
+        let op = model::sidebar_layout::Op::SetShowAll { section: section.clone(), show_all: next };
         if self.session.sidebar.shown().is_some() && self.sidebar_apply(op) {
             return;
         }
-        if !self.rail.shown_all.remove(list) {
-            self.rail.shown_all.insert(list.to_owned());
+        if !self.rail.shown_all.remove(&section) {
+            self.rail.shown_all.insert(section);
         }
     }
 

@@ -903,3 +903,20 @@ fn a_project_is_not_moved_into_a_group_that_is_gone() {
     s.projects_step(model::projects::Event::MoveProjectToGroup("p-b".into(), Some("gone".into()), None));
     assert_eq!(s.session.projects.store.groups, vec![group("h", &["p-b"])]);
 }
+
+#[test]
+fn a_group_delete_names_its_projects_so_a_swap_shows() {
+    use crate::rail_menus::group_projects_phrase;
+    assert_eq!(group_projects_phrase(&[]), "no projects");
+    assert_eq!(group_projects_phrase(&["Alpha"]), "its project Alpha");
+    assert_eq!(group_projects_phrase(&["Alpha", "Beta"]), "its 2 projects (Alpha, Beta)");
+}
+
+#[test]
+fn a_project_with_the_id_quick_chats_keeps_its_own_show_more_on_this_device() {
+    let mut s = loaded();
+    assert!(s.session.sidebar.shown().is_none(), "no shared layout: this device's state");
+    s.toggle_chats_shown_all("quick-chats");
+    assert!(s.chats_shown_all("quick-chats"), "the project's list shows all");
+    assert!(!s.rail.shown_all.contains("quick-chats"), "Quick chats' own Show more is untouched");
+}
