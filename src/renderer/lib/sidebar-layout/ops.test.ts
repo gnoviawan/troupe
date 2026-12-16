@@ -226,6 +226,36 @@ describe('applySidebarOp: chats', () => {
     expect(layoutSidebarChats(layout, 'p', chats).recent).toEqual(['old', 'new', 'mid'])
   })
 
+  it('leaves a chat where it is when its destination folder is gone', () => {
+    const layout = apply(
+      emptySidebarLayout(),
+      { op: 'addFolder', id: 'g', projectId: 'p', name: 'From', after: null, before: null },
+      { op: 'moveChat', id: 'old', to: 'recent', folderId: 'g', lower: null, upper: null }
+    )
+    // Another device removed `f` before this retried drop landed: no Recent move instead.
+    const moved = applySidebarOp(layout, {
+      op: 'moveChat',
+      id: 'old',
+      to: 'recent',
+      folderId: 'f',
+      lower: null,
+      upper: 'V'
+    })
+    expect(moved).toBe(layout)
+    expect(moved.chats.old).toEqual({ folderId: 'g', folderKey: 'V' })
+    // An explicit move out of folders still lands in Recent.
+    const out = applySidebarOp(layout, {
+      op: 'moveChat',
+      id: 'old',
+      to: 'recent',
+      folderId: null,
+      lower: null,
+      upper: 'V'
+    })
+    expect(out.chats.old?.folderId).toBeUndefined()
+    expect(out.chats.old?.orderKey).toBeDefined()
+  })
+
   it('archives and restores, newest archive first in the shelf', () => {
     let layout = apply(
       emptySidebarLayout(),

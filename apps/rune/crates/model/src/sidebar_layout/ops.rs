@@ -311,13 +311,19 @@ pub fn apply(layout: &mut Layout, op: &Op) {
             settle_chat(layout, id, entry);
         }
         Op::MoveChat { id, to, folder_id, lower, upper } => {
+            // A folder that is gone by now (another device removed it before this write landed)
+            // is no Recent destination: moving the chat out of where it is was never asked for.
+            let gone = folder_id.as_ref().is_some_and(|f| !layout.folders.contains_key(f));
+            if matches!(to, ChatBlock::Recent) && gone {
+                return;
+            }
             let mut entry = layout.chats.get(id).cloned().unwrap_or_default();
             let key = chat_key(lower.as_deref(), upper.as_deref());
             match to {
                 ChatBlock::Pinned => entry.pin_key = Some(key),
                 ChatBlock::Recent => {
                     entry.pin_key = None;
-                    match folder_id.clone().filter(|f| layout.folders.contains_key(f)) {
+                    match folder_id.clone() {
                         // Into a folder: its place there is `folder_key`; `order_key` keeps its
                         // place outside.
                         Some(folder) => {
