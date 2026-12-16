@@ -26,18 +26,32 @@ export function isOrderKey(key: unknown): key is string {
   return true
 }
 
-/** `a` and `b` are digit strings with `a < b` (`''` is 0, `null` is 1). */
-function midpoint(a: string, b: string | null): string {
-  if (b !== null) {
-    let shared = 0
-    while ((a[shared] ?? '0') === b[shared]) shared += 1
-    if (shared > 0) return b.slice(0, shared) + midpoint(a.slice(shared), b.slice(shared))
+/**
+ * `a` and `b` are digit strings with `a < b` (`''` is 0, `null` is 1). A loop,
+ * not recursion: a key's length has no bound, so a long run of shared or
+ * leading `z` digits must not grow the stack.
+ */
+function midpoint(lowerKey: string, upperKey: string | null): string {
+  let a = 0 // `lowerKey` from here on
+  let b = 0 // `upperKey` from here on (unused once it is the open end)
+  let upper = upperKey
+  let prefix = ''
+  for (;;) {
+    if (upper !== null) {
+      let shared = 0
+      while ((lowerKey[a + shared] ?? '0') === upper[b + shared]) shared += 1
+      prefix += upper.slice(b, b + shared)
+      a += shared
+      b += shared
+    }
+    const low = a < lowerKey.length ? digit(lowerKey[a]!) : 0
+    const high = upper !== null ? digit(upper[b]!) : BASE
+    if (high - low > 1) return prefix + DIGITS[Math.round((low + high) / 2)]!
+    if (upper !== null && upper.length - b > 1) return prefix + upper[b]!
+    prefix += DIGITS[low]!
+    a += 1
+    upper = null
   }
-  const low = a.length > 0 ? digit(a[0]!) : 0
-  const high = b !== null ? digit(b[0]!) : BASE
-  if (high - low > 1) return DIGITS[Math.round((low + high) / 2)]!
-  if (b !== null && b.length > 1) return b.slice(0, 1)
-  return DIGITS[low]! + midpoint(a.slice(1), null)
 }
 
 /**

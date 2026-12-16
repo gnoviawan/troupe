@@ -21,6 +21,11 @@ export function emptySidebarLayout(): SidebarLayoutRecord {
   }
 }
 
+/** `table[id]` when `id` is the table's own entry: an inherited `toString` or `constructor` is none. */
+export function ownEntry<T>(table: Record<string, T>, id: string): T | undefined {
+  return Object.hasOwn(table, id) ? table[id] : undefined
+}
+
 interface Keyed {
   key: string
 }
@@ -110,7 +115,7 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       return layout
     }
     case 'updateGroup': {
-      const group = layout.groups[op.id]
+      const group = ownEntry(layout.groups, op.id)
       if (!group) return input
       if (op.name !== undefined) group.name = op.name
       if (op.color !== undefined) group.color = op.color
@@ -130,7 +135,7 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       return layout
     }
     case 'moveGroup': {
-      const group = layout.groups[op.id]
+      const group = ownEntry(layout.groups, op.id)
       if (!group) return input
       group.key = place(
         sortByKey(layout.groups).filter(([id]) => id !== op.id),
@@ -149,7 +154,7 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
               ([id]) => id !== op.id
             )
       layout.projects[op.id] = {
-        ...layout.projects[op.id],
+        ...ownEntry(layout.projects, op.id),
         groupId,
         key: place(siblings, op.after, op.before)
       }
@@ -180,7 +185,7 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       return layout
     }
     case 'setPinned': {
-      const entry: SidebarChatEntry = { ...layout.chats[op.id] }
+      const entry: SidebarChatEntry = { ...ownEntry(layout.chats, op.id) }
       if (op.pinned) entry.pinKey = chatKey(op.lower, op.upper)
       else if (entry.pinKey === undefined) return input
       else delete entry.pinKey
@@ -188,29 +193,35 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       return layout
     }
     case 'moveChat': {
-      const entry: SidebarChatEntry = { ...layout.chats[op.id] }
+      const entry: SidebarChatEntry = { ...ownEntry(layout.chats, op.id) }
       if (op.to === 'pinned') {
         entry.pinKey = chatKey(op.lower, op.upper)
+      } else if (op.folderId !== null && Object.hasOwn(layout.folders, op.folderId)) {
+        // Into a folder: its place there is `folderKey`; `orderKey` keeps its place outside.
+        delete entry.pinKey
+        entry.folderId = op.folderId
+        entry.folderKey = chatKey(op.lower, op.upper)
       } else {
         delete entry.pinKey
+        delete entry.folderId
+        delete entry.folderKey
         entry.orderKey = chatKey(op.lower, op.upper)
-        if (op.folderId !== null && Object.hasOwn(layout.folders, op.folderId))
-          entry.folderId = op.folderId
-        else delete entry.folderId
       }
       settleChat(layout, op.id, entry)
       return layout
     }
     case 'resetChatPosition': {
-      const current = layout.chats[op.id]
-      if (current?.orderKey === undefined) return input
+      // The place the chat lists by: inside its folder, or among the unpinned.
+      const current = ownEntry(layout.chats, op.id)
+      const field = inHeldFolder(layout, current) ? 'folderKey' : 'orderKey'
+      if (current?.[field] === undefined) return input
       const entry: SidebarChatEntry = { ...current }
-      delete entry.orderKey
+      delete entry[field]
       settleChat(layout, op.id, entry)
       return layout
     }
     case 'setArchived': {
-      const entry: SidebarChatEntry = { ...layout.chats[op.id] }
+      const entry: SidebarChatEntry = { ...ownEntry(layout.chats, op.id) }
       if (op.archived) entry.archivedAt = op.at
       else if (entry.archivedAt === undefined) return input
       else delete entry.archivedAt
@@ -234,7 +245,7 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       return layout
     }
     case 'updateFolder': {
-      const folder = layout.folders[op.id]
+      const folder = ownEntry(layout.folders, op.id)
       if (!folder) return input
       if (op.name !== undefined) folder.name = op.name
       if (op.color !== undefined) folder.color = op.color
@@ -247,7 +258,7 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       return layout
     }
     case 'moveFolder': {
-      const folder = layout.folders[op.id]
+      const folder = ownEntry(layout.folders, op.id)
       if (!folder) return input
       folder.key = place(
         sortByKey(layout.folders, (other) => other.projectId === folder.projectId).filter(
@@ -260,7 +271,7 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
     }
     case 'setCollapsed': {
       if (op.target === 'section') {
-        layout.sections[op.id] = { ...layout.sections[op.id], collapsed: op.collapsed }
+        layout.sections[op.id] = { ...ownEntry(layout.sections, op.id), collapsed: op.collapsed }
         return layout
       }
       const table =
@@ -269,13 +280,16 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
           : op.target === 'project'
             ? layout.projects
             : layout.folders
-      const entry = table[op.id]
+      const entry = ownEntry<{ collapsed?: boolean }>(table, op.id)
       if (!entry) return input
       entry.collapsed = op.collapsed
       return layout
     }
     case 'setShowAll': {
-      layout.sections[op.section] = { ...layout.sections[op.section], showAll: op.showAll }
+      layout.sections[op.section] = {
+        ...ownEntry(layout.sections, op.section),
+        showAll: op.showAll
+      }
       return layout
     }
     case 'setFocusMode': {
@@ -286,22 +300,44 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
   }
 }
 
-/** Chats in a removed folder go back to their project's unpinned list, keeping their place. */
+/** Whether `entry` sits in a folder the layout holds (it then lists, and sorts, there). */
+export function inHeldFolder(
+  layout: SidebarLayoutRecord,
+  entry: SidebarChatEntry | undefined
+): boolean {
+  return entry?.folderId !== undefined && Object.hasOwn(layout.folders, entry.folderId)
+}
+
+/**
+ * Chats in a removed folder go back to their project's unpinned list, where
+ * they were before the folder: their own `orderKey`, else their activity.
+ */
 function clearFolder(layout: SidebarLayoutRecord, folderId: string): void {
   for (const [chatId, chat] of Object.entries(layout.chats)) {
     if (chat.folderId !== folderId) continue
     const entry = { ...chat }
     delete entry.folderId
+    delete entry.folderKey
     settleChat(layout, chatId, entry)
   }
 }
 
-/** Whether any string `op` carries, nested ones included, is `__proto__` (the Rune model walks it the same way). */
+/** Display text an op carries: any string is a valid name or colour. */
+const DISPLAY_FIELDS = new Set(['name', 'color'])
+
+/**
+ * Whether an id `op` carries, nested ones included, is `__proto__`; names and
+ * colours are display text and may be anything (the Rune model walks it the
+ * same way).
+ */
 function namesReservedId(op: SidebarOp): boolean {
   const walk = (value: unknown): boolean => {
     if (typeof value === 'string') return value === RESERVED_ID
     if (Array.isArray(value)) return value.some(walk)
-    if (typeof value === 'object' && value !== null) return Object.values(value).some(walk)
+    if (typeof value === 'object' && value !== null)
+      return Object.entries(value).some(
+        ([field, inner]) => !DISPLAY_FIELDS.has(field) && walk(inner)
+      )
     return false
   }
   return walk(op)

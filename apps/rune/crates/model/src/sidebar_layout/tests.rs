@@ -73,3 +73,51 @@ fn the_record_round_trips_through_json_and_parse() {
     assert_eq!(parse(&stored), layout);
     assert_eq!(parse(&json!({ "version": 2 })), Layout::default());
 }
+
+#[test]
+fn a_key_after_a_very_long_run_of_z_takes_no_recursion() {
+    let long = "z".repeat(20_000);
+    assert_eq!(key_between(Some(&long), None), Some(format!("{long}V")));
+}
+
+#[test]
+fn ids_tie_break_in_utf16_order_like_typescript() {
+    let value = json!({ "version": 1, "groups": { "\u{E000}": { "name": "A", "key": "V" }, "\u{10000}": { "name": "B", "key": "V" } } });
+    let ids: Vec<String> = layout_projects(&parse(&value), &[]).groups.into_iter().map(|g| g.id).collect();
+    assert_eq!(ids, ["\u{10000}", "\u{E000}"]);
+}
+
+#[test]
+fn proto_may_be_a_name_but_not_an_id() {
+    let mut layout = Layout::default();
+    apply(&mut layout, &Op::AddGroup { id: "g".into(), name: RESERVED_ID.into(), color: None, after: None, before: None });
+    apply(&mut layout, &group(RESERVED_ID, None, None));
+    assert_eq!(layout.groups.keys().collect::<Vec<_>>(), ["g"]);
+    assert_eq!(layout.groups["g"].name, RESERVED_ID);
+}
+
+#[test]
+fn a_chat_keeps_its_unpinned_place_while_in_a_folder() {
+    let mut layout = Layout::default();
+    let chats = [
+        Chat { id: "new".into(), last_activity_at: 3_000.0 },
+        Chat { id: "mid".into(), last_activity_at: 2_000.0 },
+        Chat { id: "old".into(), last_activity_at: 1_000.0 },
+    ];
+    let folder = Op::AddFolder { id: "f".into(), project_id: "p".into(), name: "F".into(), color: None, before: None, after: None };
+    let to = |folder_id: Option<&str>, upper: Option<&str>| Op::MoveChat {
+        id: "old".into(),
+        to: ChatBlock::Recent,
+        folder_id: folder_id.map(Into::into),
+        lower: None,
+        upper: upper.map(Into::into),
+    };
+    apply(&mut layout, &folder);
+    apply(&mut layout, &to(None, Some("V")));
+    apply(&mut layout, &to(Some("f"), None));
+    assert_eq!(layout.chats["old"].folder_key.as_deref(), Some("V"));
+    apply(&mut layout, &Op::ResetChatPosition { id: "old".into() });
+    assert!(layout.chats["old"].folder_key.is_none() && layout.chats["old"].order_key.is_some());
+    apply(&mut layout, &Op::RemoveFolder { id: "f".into() });
+    assert_eq!(layout_chats(&layout, "p", &chats).recent, ["old", "new", "mid"]);
+}

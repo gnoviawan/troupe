@@ -439,17 +439,18 @@
     },
     "sidebar-layout": {
       "sources": {
-        "src/renderer/lib/sidebar-layout/ops.ts": "9f872929c272d1cf19774153075319ee20c15495",
-        "src/renderer/lib/sidebar-layout/order-key.ts": "186c04ea8da5532eb5bb93119e474c713c54125f",
-        "src/renderer/lib/sidebar-layout/parse.ts": "624bf2990b00cc855e7c5c96e7df91b55f38b040",
-        "src/renderer/lib/sidebar-layout/view.ts": "008b4534da54dde76468b7874ad64185980a35ac"
+        "src/renderer/lib/sidebar-layout/ops.ts": "2d2ce232a1b880bef1562519a2b76aa1c88c993f",
+        "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
+        "src/renderer/lib/sidebar-layout/parse.ts": "bce54fe7ed712e4246c1c04cb2ee84f89db58d89",
+        "src/renderer/lib/sidebar-layout/view.ts": "a0a54cf5d373a16e32c638d3825f56cb4b48defc"
       },
       "vectors": [
         "order_keys",
         "groups_and_projects",
         "folds_and_focus",
         "chats_pins_moves_folders_archive",
-        "parse_prune_and_import"
+        "parse_prune_and_import",
+        "reserved_and_odd_ids"
       ]
     }
   }
