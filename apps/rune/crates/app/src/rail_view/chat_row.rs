@@ -124,7 +124,8 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
     // The menu acts on this row as the list rendered it (folded or not).
     let (hover_id, focus_id, open_id, menu_row, more_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.session_id.clone(), chat.clone(), chat.clone());
     // F2 renames the focused row (`isRenameKey`), for chats the menu offers Rename on.
-    let rename_id = rail_menus::can_rename(chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
+    let rename_id = (rail_menus::can_rename(chat) && !s.chat_archived(&chat.session_id))
+        .then(|| (chat.session_id.clone(), chat.label().to_owned()));
     // The peek offers no pin or move, as React's (`arrange` absent).
     let move_project = if peek { None } else { chat.project().map(str::to_owned) };
     let move_id = chat.session_id.clone();

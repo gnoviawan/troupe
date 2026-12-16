@@ -89,8 +89,11 @@ interface RailProjectChatRowProps extends React.ComponentPropsWithoutRef<'button
   onDragChatEnd: () => void
   menuActions: Omit<ChatRowMenuActions, 'onDelete'>
   onRequestDelete: (entry: ProjectChatEntry) => void
-  /** Opens the row's inline rename field (menu "Rename" or F2). */
-  onRequestRename: (entry: ProjectChatEntry) => void
+  /**
+   * Opens the row's inline rename field (menu "Rename" or F2). Absent on an
+   * archived row: the Archived shelf has no rename field, so it offers none.
+   */
+  onRequestRename?: (entry: ProjectChatEntry) => void
   onMenuOpenChange: (open: boolean) => void
   /** Pin and move this chat (shared sidebar layout); absent on the peek or before it is read. */
   arrange?: ChatArrange
@@ -219,7 +222,7 @@ function RailProjectChatRow({
             }}
             {...{ [RAIL_CHAT_ROW_ATTR]: entry.id }}
             onKeyDown={(event) => {
-              if (isRenameKey(event)) {
+              if (onRequestRename && isRenameKey(event)) {
                 event.preventDefault()
                 onRequestRename(entry)
                 return
@@ -559,7 +562,6 @@ export function RailProjectChats({
                 onDragChatEnd={endDragChat}
                 menuActions={menuActions}
                 onRequestDelete={requestDelete}
-                onRequestRename={rename.onStart}
                 onMenuOpenChange={changeChatMenuOpen}
                 arrange={arrangeFor(card.entry.id)}
               />

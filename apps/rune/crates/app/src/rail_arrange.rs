@@ -163,6 +163,12 @@ impl State {
         self.sidebar_apply(Op::SetArchived { id: chat_id.to_owned(), archived, at });
     }
 
+    /// Whether the shared layout has `chat_id` archived. The Archived shelf draws no rename
+    /// field, so an archived row offers no Rename (menu item or F2), as React's.
+    pub(crate) fn chat_archived(&self, chat_id: &str) -> bool {
+        self.session.sidebar.shown().and_then(|l| l.chats.get(chat_id)).is_some_and(|e| e.archived_at.is_some())
+    }
+
     /// Whether a project's Archived shelf is open (`useArchivedShelfOpen`): shut unless opened.
     pub(crate) fn archived_shelf_open(&self, project_id: &str) -> bool {
         self.session.sidebar.shown().and_then(|l| l.sections.get(&format!("archived:{project_id}"))).and_then(|s| s.collapsed)

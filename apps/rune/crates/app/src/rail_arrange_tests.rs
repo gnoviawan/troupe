@@ -127,3 +127,32 @@ fn an_archived_chat_leaves_the_list_for_the_shelf_and_comes_back_on_unarchive() 
     let project = rt.state.session.projects.store.projects.iter().find(|p| p.id == "p-a").expect("alpha").clone();
     assert!(crate::rail_live::RailIndex::new(&rt.state).project_archived(&project).is_empty(), "the shelf is empty");
 }
+
+#[test]
+fn an_archived_chat_offers_no_rename() {
+    let mut s = shared_layout_state(3);
+    s.archive_chat("chat-1", true);
+    confirm_write(&mut s);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, "rail-archived-toggle-p-a");
+    confirm_layout_write(&mut rt);
+    // F2 on the focused archived row opens no field.
+    tap(&mut rt, "rail-chat-chat-1");
+    rt.key(rune::KeyEvent { key: rune::Key::Function(2), mods: rune::Mods::default() });
+    rt.frame(0.016);
+    assert!(rt.state.rail.rename.is_none(), "F2 renames nothing on an archived row");
+    // Its menu offers Unarchive and no Rename.
+    let (x, y) = rt.find("rail-chat-chat-1").expect("the archived row");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.032);
+    let labels: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item")))
+        .filter_map(|e| e.label.or(e.text))
+        .collect();
+    assert!(labels.iter().any(|l| l == "Unarchive"), "{labels:?}");
+    assert!(!labels.iter().any(|l| l == "Rename"), "{labels:?}");
+}
