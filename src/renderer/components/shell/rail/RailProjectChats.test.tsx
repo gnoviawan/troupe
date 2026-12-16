@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   paneDnd: {
     startChatDrag: vi.fn(),
+    endChatDrag: vi.fn(),
     dragPayload: null as { type: 'chat'; sessionId: string } | null
   }
 }))
@@ -287,12 +288,15 @@ describe('RailProjectChats', () => {
     // (`chatDropEdge` has its own test).
     fireEvent.dragOver(target, { clientY: -1, dataTransfer: { dropEffect: 'none' } })
     expect(target.closest('[data-drop-edge]')).toHaveAttribute('data-drop-edge', 'after')
+    mocks.paneDnd.endChatDrag.mockClear()
     fireEvent.drop(target, { clientY: -1, dataTransfer: { dropEffect: 'move' } })
     expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
       'Chat a',
       'Chat c',
       'Chat b'
     ])
+    // The drop ends the pane drag itself: a moved row may get no dragend.
+    expect(mocks.paneDnd.endChatDrag).toHaveBeenCalledTimes(1)
     expect(document.querySelector('[data-drop-edge]')).toBeNull()
     expect(mocks.logFrontendError).toHaveBeenCalledWith({
       level: 'info',

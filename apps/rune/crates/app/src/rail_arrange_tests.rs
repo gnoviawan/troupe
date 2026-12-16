@@ -104,3 +104,20 @@ fn a_drop_plan_needs_another_row_of_the_project_and_a_change() {
     assert_eq!(drop_edge(104.0, [0.0, 100.0, 10.0, 28.0]), DropEdge::Before);
     assert_eq!(drop_edge(120.0, [0.0, 100.0, 10.0, 28.0]), DropEdge::After);
 }
+
+#[test]
+fn a_row_show_fewer_took_off_the_rail_takes_no_drop() {
+    let mut rt = with_shared_layout(7);
+    rt.frame(0.016);
+    tap(&mut rt, "rail-show-more-p-a");
+    confirm_layout_write(&mut rt);
+    let at_last = row_point(&rt, "rail-chat-chat-6", 0.8);
+    tap(&mut rt, "rail-show-more-p-a");
+    confirm_layout_write(&mut rt);
+    assert!(!present(&rt, "rail-chat-chat-6"), "Show fewer hides the row");
+    assert!(rt.state.rail.drag.chat_rows.contains_key("chat-6"), "its last rect stays");
+    drag_to(&mut rt, "rail-chat-chat-0", at_last);
+    assert_eq!(order(&rt), ["chat-0", "chat-1", "chat-2", "chat-3", "chat-4", "chat-5", "chat-6"], "no reorder next to a hidden row");
+    assert!(rt.state.rail.drag.drop.is_none());
+    assert!(rt.state.session.workspace.dragged_chat().is_none());
+}

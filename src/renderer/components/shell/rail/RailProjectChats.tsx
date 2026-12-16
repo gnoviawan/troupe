@@ -179,7 +179,9 @@ function RailProjectChatRow({
                 event.preventDefault()
                 const rect = event.currentTarget.getBoundingClientRect()
                 arrange.drop(reorderDraggedId, chatDropEdge(event.clientY, rect))
-                onDropMark?.(null)
+                // The move can take the dragged row out of the list, and an unmounted
+                // drag source gets no dragend: end the drag here, as a pane drop does.
+                onDragChatEnd()
               }
             : undefined
         }
@@ -408,7 +410,7 @@ export function RailProjectChats({
   const rename = renameProp ?? ownRename
   // A collapsed row is a bare icon: its rename field shows in the peek.
   const showRenameField = (id: string): boolean => rename.editingId === id && (!collapsed || peek)
-  const { startChatDrag, dragPayload } = usePaneDnd()
+  const { startChatDrag, endChatDrag, dragPayload } = usePaneDnd()
   const [hoveredChatId, setHoveredChatId] = useState<string | null>(null)
   const [peekOpen, setPeekOpen] = useState(false)
   // A drag from the peek keeps the peek mounted (hidden) until the drag
@@ -448,8 +450,9 @@ export function RailProjectChats({
   const [dropMark, setDropMark] = useState<{ id: string; edge: ChatDropEdge } | null>(null)
   const endDragChat = useCallback(() => {
     setDropMark(null)
+    endChatDrag()
     onChatDragEnd?.()
-  }, [onChatDragEnd])
+  }, [endChatDrag, onChatDragEnd])
   // A chat of this list being dragged can be dropped between its rows to reorder them.
   const reorderDraggedId =
     !peek && draggedChatId && cards.some((card) => card.entry.id === draggedChatId)
