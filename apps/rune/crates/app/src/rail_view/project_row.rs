@@ -83,7 +83,7 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
     // `useProjectChats`: scoped by the project's worktree pick.
     let folded = ix.project_chats(project);
     let chats: Vec<&Chat> = folded.iter().map(|c| &**c).collect();
-    let hidden = s.layout.record.chats_hidden_by_project.get(&project.id) == Some(&true);
+    let hidden = !s.project_chats_expanded(&project.id);
     let id = project.id.clone();
     let menu_id = project.id.clone();
     let key = format!("project-item-{}", project.id);
@@ -102,15 +102,13 @@ pub(super) fn project_rows(ix: &RailIndex, t: &'static Tokens, project: &Project
             // The pointer's hover is drawn (`hover_group`), as React's `group-hover` is CSS;
             // keyboard focus and an open menu show the row's controls from state.
             let shown = s.rail.focused_project.as_deref() == Some(project.id.as_str()) || menu_open_on(s, &project.id);
-            let lead = if collapsed || chats.is_empty() {
-                icon
-            } else {
-                chats_toggle(t, project, icon, !hidden, shown)
-            };
+            // The project icon stays; the fold chevron sits at the row's end (`fold_toggle`).
+            let lead = icon;
+            let fold = (!collapsed && !chats.is_empty()).then_some((!hidden, chats.len()));
             let status = crate::rail_live_view::row_status(ix, project, &chats, hidden);
             let marks = crate::rail_live_view::status_marks(t, project, &status);
             let row_label = crate::rail_live_view::project_label(project, is_active, status.crashed);
-            let trailing = (!collapsed).then(|| row_actions(s, t, project, is_active, shown, marks));
+            let trailing = (!collapsed).then(|| row_actions(s, t, project, is_active, shown, marks, fold));
             let pick = s.layout.record.worktree_pick_by_project.get(&project.id).map(String::as_str);
             let worktree = model::worktrees::active_worktree(project, pick).map(model::worktrees::worktree_label);
             let switch = project.id.clone();
@@ -213,11 +211,9 @@ fn menu_open_on(s: &State, project: &str) -> bool {
         && (s.overlays.is_open(crate::rail::PROJECT_MENU) || s.overlays.is_open(crate::rail::COLOUR))
 }
 
-/// The icon box of a project with chats: the project icon at rest; hovered, the chevron that
-/// folds or unfolds its chat list (right when folded, turned down when open). The chevron is
-/// always in the tree, so keyboards and screen readers reach it.
-fn chats_toggle(t: &'static Tokens, project: &Project, lead: El, open: bool, shown: bool) -> El {
-    let rest = if shown { 1.0 } else { 0.0 };
+/// The fold chevron at the end of a project row with chats, always visible: right when
+/// folded, turned down when open; a folded list shows its chat count before it.
+fn fold_toggle(t: &'static Tokens, project: &Project, open: bool, count: usize) -> El {
     let c = &t.colors;
     let id = project.id.clone();
     let chevron = row()
@@ -225,26 +221,31 @@ fn chats_toggle(t: &'static Tokens, project: &Project, lead: El, open: bool, sho
         .role("button")
         .label(format!("{} chats in {}", if open { "Hide" } else { "Show" }, project.name))
         .expanded(open)
-        .absolute(-2.0, -2.0)
         .size(20.0, 20.0)
         .center()
         .radius(4.0)
         .hover(c.row_hover)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .group_opacity(rest, 1.0)
         .child(
-            icon(glyph("ChevronRight"), 14.0)
+            icon(glyph("ChevronRight"), 12.0)
                 .color(c.muted_foreground)
                 .key(format!("project-chats-chevron-{}", project.id))
                 .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
                 .a11y_hidden(),
         )
         .on_press(move |s: &mut State| s.toggle_project_chats(&id));
-    row()
-        .size(16.0, 16.0)
-        .child(lead.group_opacity(1.0 - rest, 0.0))
-        .child(chevron)
+    let mut out = row().gap(4.0).items_center().shrink();
+    if !open && count > 0 {
+        out = out.child(
+            text(count.to_string())
+                .key(format!("project-chats-count-{}", project.id))
+                .font(sans(11.0, 400.0, 14.0))
+                .color(c.muted_foreground)
+                .single_line(),
+        );
+    }
+    out.child(chevron)
 }
 
 /// A 20 px icon action at the end of a project row.
@@ -272,7 +273,15 @@ fn row_action(t: &'static Tokens, key: String, glyph_name: &str, label: String, 
 /// project keeps at rest. As in React, the hover actions sit over the name's end (`absolute
 /// inset-y-0 right-0` on the name box) on a wash the name fades into, so nothing reflows and
 /// the pointer's hover needs no commit: they hang from a zero-size anchor at the marks' left.
-fn row_actions(s: &State, t: &'static Tokens, project: &Project, is_active: bool, shown: bool, marks: Option<El>) -> El {
+fn row_actions(
+    s: &State,
+    t: &'static Tokens,
+    project: &Project,
+    is_active: bool,
+    shown: bool,
+    marks: Option<El>,
+    fold: Option<(bool, usize)>,
+) -> El {
     let (more_id, settings_id, chat_in) = (project.id.clone(), project.id.clone(), project.id.clone());
     let more_key = if menu_open_on(s, &project.id) {
         crate::rail::PROJECT_MENU_TRIGGER.to_owned()
@@ -301,7 +310,7 @@ fn row_actions(s: &State, t: &'static Tokens, project: &Project, is_active: bool
     if let Some(marks) = marks {
         actions = actions.child(marks);
     }
-    actions.child(
+    actions = actions.child(
         row_action(
             t,
             format!("rail-new-chat-in-{}", project.id),
@@ -310,5 +319,9 @@ fn row_actions(s: &State, t: &'static Tokens, project: &Project, is_active: bool
             if is_active || shown { 1.0 } else { 0.0 },
         )
         .on_press(move |s: &mut State| s.open_new_chat(Some(&chat_in), None, "project-row")),
-    )
+    );
+    match fold {
+        Some((open, count)) => actions.child(fold_toggle(t, project, open, count)),
+        None => actions,
+    }
 }

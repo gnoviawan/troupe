@@ -61,8 +61,8 @@ pub(crate) enum Pending {
     ReadSidebarLayout,
     /// A sidebar layout write: the record written and what it is for.
     WriteSidebarLayout(Box<(model::sidebar_layout::Layout, crate::sidebar_sync::Write)>),
-    /// The sidebar layout read again after a lost race, with the edit and its attempt.
-    RereadSidebarLayout(Box<(model::sidebar_layout::Arrangement, u32)>),
+    /// The sidebar layout read again after a lost race, with the next attempt of the oldest op.
+    RereadSidebarLayout(u32),
     /// The tool strip's `pairing.create`. The generation drops a reply from an
     /// earlier opening or request.
     StripPairing(u64),
@@ -948,10 +948,7 @@ impl State {
                 let (next, write) = *write;
                 self.sidebar_written(next, write, result);
             }
-            Pending::RereadSidebarLayout(edit) => {
-                let (arrangement, attempt) = *edit;
-                self.sidebar_reread(arrangement, attempt, result);
-            }
+            Pending::RereadSidebarLayout(attempt) => self.sidebar_reread(attempt, result),
             Pending::ReadLayout => {
                 let outcome = match result {
                     Ok(reply) => stored_value(reply).map(|data| ReadOutcome::Found { data }),

@@ -678,6 +678,34 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     }
 }
 
+/// The Projects header's fold menu (`RailFoldMenu`): Collapse all, Expand all and Focus mode,
+/// on the shared sidebar layout; `None` before that record is read.
+pub fn fold_menu(s: &State, t: &Tokens, layer: &mut Vec<El>, trigger: El) -> Option<El> {
+    let focus = s.session.sidebar.shown()?.focus_mode;
+    let menu = Menu::new(crate::rail::FOLD_MENU)
+        .width(160.0)
+        .placement(ui::overlay::Placement::BottomEnd)
+        .open(s.overlays.is_open(crate::rail::FOLD_MENU))
+        .item(MenuItem::new("Collapse all").icon(glyph("ChevronsDownUp")).on_select(|s: &mut State| {
+            s.close(crate::rail::FOLD_MENU);
+            s.fold_all_projects(true);
+        }))
+        .item(MenuItem::new("Expand all").icon(glyph("Eye")).on_select(|s: &mut State| {
+            s.close(crate::rail::FOLD_MENU);
+            s.fold_all_projects(false);
+        }))
+        .separator()
+        .item(MenuItem::new("Focus mode").checked(focus).on_select(move |s: &mut State| {
+            s.close(crate::rail::FOLD_MENU);
+            s.set_focus_mode(!focus);
+        }));
+    Some(menu.on_close(|s: &mut State| s.close(crate::rail::FOLD_MENU)).build(
+        t,
+        layer,
+        trigger.on_press(|s: &mut State| s.overlays.open(crate::rail::FOLD_MENU)),
+    ))
+}
+
 /// The `+` in the Projects header and its menu (`AddProjectMenu`), anchored under it.
 pub fn add_menu(s: &State, t: &Tokens, layer: &mut Vec<El>, trigger: El) -> El {
     let import = s.import_target().is_some();

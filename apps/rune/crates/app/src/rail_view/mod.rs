@@ -101,7 +101,20 @@ pub fn body(
             s.overlays.is_open(crate::rail::ADD_MENU),
         )
         .key("rail-add-project");
-        rail_menus::add_menu(s, t, layer, add)
+        let add = rail_menus::add_menu(s, t, layer, add);
+        let fold = shell::rail_button(
+            t,
+            glyph("MoreHorizontal"),
+            "Fold project chats",
+            20.0,
+            12.0,
+            s.overlays.is_open(crate::rail::FOLD_MENU),
+        )
+        .key("rail-fold-menu");
+        match rail_menus::fold_menu(s, t, layer, fold) {
+            Some(fold) => row().gap(2.0).items_center().child(fold).child(add),
+            None => add,
+        }
     });
     // A commit that changes nothing the lists read (typing, a streamed reply, a toast) reuses
     // them whole; `rail_stamp::inputs` names everything they read.

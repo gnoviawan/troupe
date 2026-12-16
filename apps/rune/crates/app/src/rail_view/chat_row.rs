@@ -32,7 +32,14 @@ pub(crate) fn chat_list(ix: &RailIndex, t: &'static Tokens, key: &str, chats: Ve
     let open = crate::view::active_chat_session(s);
     let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     // The peek's list keeps its own "Show more", which goes with the peek (no `expandedKey`).
-    let all = if peek { s.rail.peek.shown_all() || s.rail.drag.peek_shows_all() } else { s.rail.shown_all.contains(key) };
+    // A project's list keeps it in the shared sidebar layout; Quick chats keep it on this device.
+    let all = if peek {
+        s.rail.peek.shown_all() || s.rail.drag.peek_shows_all()
+    } else if key == super::QUICK_LIST {
+        s.rail.shown_all.contains(key)
+    } else {
+        s.chats_shown_all(key)
+    };
     let hidden = hidden_count(chats.len(), pinned);
     let mut out: Vec<El> = chats
         .iter()
@@ -76,6 +83,8 @@ fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bo
         .on_press(move |s: &mut State| {
             if peek {
                 s.rail.peek.toggle_shown_all();
+            } else if list != super::QUICK_LIST {
+                s.toggle_chats_shown_all(&list);
             } else if !s.rail.shown_all.remove(&list) {
                 s.rail.shown_all.insert(list.clone());
             }

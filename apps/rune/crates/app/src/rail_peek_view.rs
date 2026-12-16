@@ -45,7 +45,7 @@ pub(crate) fn collapsed_chats(ix: &RailIndex, t: &'static Tokens, project: &Proj
     let s = ix.s;
     let open = crate::view::active_chat_session(s);
     let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
-    let all = s.rail.shown_all.contains(&project.id);
+    let all = s.chats_shown_all(&project.id);
     let hidden = hidden_count(chats.len(), pinned);
     let pid = project.id.clone();
     let mut list = col()
@@ -67,11 +67,7 @@ pub(crate) fn collapsed_chats(ix: &RailIndex, t: &'static Tokens, project: &Proj
                 .label(if all { "Show fewer chats".to_owned() } else { format!("Show {hidden} more chats") })
                 .expanded(all)
                 .child(text("···").font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).a11y_hidden())
-                .on_press(move |s: &mut State| {
-                    if !s.rail.shown_all.remove(&key) {
-                        s.rail.shown_all.insert(key.clone());
-                    }
-                }),
+                .on_press(move |s: &mut State| s.toggle_chats_shown_all(&key)),
         );
     }
     list

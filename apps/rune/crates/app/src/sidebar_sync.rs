@@ -7,14 +7,16 @@
 //!   record and the store's first project list are in, the record's arrangement replaces the
 //!   store's; a host without a record gets this device's arrangement (the import from
 //!   `project-prefs`).
-//! - After that, a group or order edit is written as an `arrangeProjects` op with
-//!   compare-and-set. A write another device beat is read again and the op applied to what it
-//!   holds, up to [`WRITE_ATTEMPTS`] times. One write is on the wire at a time; the newest
-//!   arrangement edited meanwhile goes next.
+//! - After that, a group or order edit (an `arrangeProjects` op) and the Rail's own ops (folds,
+//!   Show more, focus mode) are shown at once and written in order with compare-and-set, one
+//!   on the wire at a time. A write another device beat is read again and its op applied to
+//!   what it holds, up to [`WRITE_ATTEMPTS`] times; a refused op drops out of what is shown.
 //! - A watched write of another device replaces the store's arrangement.
 
 use model::persistence;
 use model::projects::{Event as ProjectEvent, Group, Project};
+use std::collections::VecDeque;
+
 use model::sidebar_layout::{
     self, Arrangement, Layout, Op, StoreGroup, apply, arrangement_from_groups, project_arrangement,
 };
@@ -46,24 +48,46 @@ pub(crate) enum Read {
 pub(crate) enum Write {
     /// The first record of the host, from this device. Losing the race shows the winner's.
     Import,
-    /// An edit: on a lost race the arrangement is applied again to what the host holds.
-    Edit(Arrangement, u32),
+    /// The oldest pending op, at this attempt.
+    Op(u32),
 }
 
 #[derive(Debug, Default)]
 pub struct SidebarSync {
     pub(crate) read: Read,
-    /// The record as last read, watched or written; `None` while the host has none.
+    /// The record as the host last confirmed it; `None` while the host has none.
     pub(crate) layout: Option<Layout>,
     /// The stored value the host holds, as a write's precondition (`Null`: the key is absent).
     expected: Value,
     /// The record has been shown in, or imported from, the store on this link.
     pub(crate) settled: bool,
     pub(crate) writing: bool,
-    /// The newest arrangement edited while a write was on the wire.
-    queued: Option<Arrangement>,
+    /// Ops shown but not confirmed yet, oldest first; the oldest is the one on the wire.
+    pending: VecDeque<Op>,
+    /// `layout` with `pending` applied: what the Rail draws.
+    shown: Option<Layout>,
+    /// Bumped whenever `shown` changes, for the rail's list stamp.
+    pub(crate) generation: u64,
     /// The store is taking the record's arrangement: its step must not write back.
     applying: bool,
+}
+
+impl SidebarSync {
+    fn refresh(&mut self) {
+        self.shown = self.layout.as_ref().map(|layout| {
+            let mut shown = layout.clone();
+            for op in &self.pending {
+                apply(&mut shown, op);
+            }
+            shown
+        });
+        self.generation += 1;
+    }
+
+    /// The layout the Rail shows, `None` before the record is read (or while the host has none).
+    pub(crate) fn shown(&self) -> Option<&Layout> {
+        self.shown.as_ref()
+    }
 }
 
 /// A read reply's stored value as the host keeps it (the envelope), `None` when the key is
@@ -126,28 +150,7 @@ impl State {
         sync.read = Read::Reading;
         sync.settled = false;
         sync.writing = false;
-        sync.queued = None;
         self.send(client::ws::Command::Watch { watch: WsWatchName::Store, scope: KEY.to_owned() });
-    }
-
-    /// A read of the record answered (after a lost import).
-    pub(crate) fn sidebar_read(&mut self, result: Result<Option<Value>, WsError>) {
-        match result {
-            Ok(reply) => {
-                self.sidebar_hold(stored_raw(reply.as_ref()));
-                self.session.sidebar.read = Read::Done;
-                if self.session.sidebar.settled {
-                    // A read after a lost import: show what the other device wrote.
-                    self.sidebar_push();
-                } else {
-                    self.sidebar_settle();
-                }
-            }
-            Err(e) => {
-                log::warn!("[sidebar-layout] reading the shared layout failed: {}", e.code);
-                self.session.sidebar.read = Read::Failed;
-            }
-        }
     }
 
     /// Hold `stored` (the host's stored value, `None` when the key is absent) as the record.
@@ -155,6 +158,24 @@ impl State {
         let sync = &mut self.session.sidebar;
         sync.layout = stored.as_ref().map(|value| sidebar_layout::parse(&persistence::unwrap_stored(value.clone())));
         sync.expected = stored.unwrap_or(Value::Null);
+        sync.refresh();
+    }
+
+    /// A read of the record answered (after a lost import).
+    pub(crate) fn sidebar_read(&mut self, result: Result<Option<Value>, WsError>) {
+        self.session.sidebar.writing = false;
+        match result {
+            Ok(reply) => {
+                self.sidebar_hold(stored_raw(reply.as_ref()));
+                self.session.sidebar.read = Read::Done;
+                self.sidebar_push();
+                self.sidebar_flush();
+            }
+            Err(e) => {
+                log::warn!("[sidebar-layout] reading the shared layout failed: {}", e.code);
+                self.session.sidebar.read = Read::Failed;
+            }
+        }
     }
 
     /// The first time the record is read and the store has its first list: show the record's
@@ -167,6 +188,7 @@ impl State {
         self.session.sidebar.settled = true;
         if self.session.sidebar.layout.is_some() {
             self.sidebar_push();
+            self.sidebar_flush();
             return;
         }
         let (ids, arrangement) = store_arrangement(&self.session.projects.store);
@@ -178,7 +200,7 @@ impl State {
 
     /// Show the record's arrangement in the store, unless the store already has it.
     fn sidebar_push(&mut self) {
-        let Some(layout) = &self.session.sidebar.layout else { return };
+        let Some(layout) = self.session.sidebar.shown() else { return };
         let store = &self.session.projects.store;
         if !store.is_loaded {
             return;
@@ -195,7 +217,7 @@ impl State {
         self.session.sidebar.applying = false;
     }
 
-    /// After a project store step: settle on the first list, then write an edit.
+    /// After a project store step: settle on the first list, then send an edit.
     pub(crate) fn sidebar_store_changed(&mut self) {
         if self.session.sidebar.applying {
             return;
@@ -203,19 +225,37 @@ impl State {
         if !self.session.sidebar.settled {
             return self.sidebar_settle();
         }
-        let Some(layout) = &self.session.sidebar.layout else { return };
-        let store = &self.session.projects.store;
-        let (ids, current) = store_arrangement(store);
+        let Some(layout) = self.session.sidebar.shown() else { return };
+        let (ids, current) = store_arrangement(&self.session.projects.store);
         if project_arrangement(layout, &ids) == current {
             return;
         }
-        if self.session.sidebar.writing {
-            self.session.sidebar.queued = Some(current);
+        self.sidebar_apply(Op::ArrangeProjects { arrangement: current });
+    }
+
+    /// Show `op` at once and write it after the ops before it. `false` when there is no record
+    /// to apply it to yet: the caller keeps its device-only behaviour.
+    pub(crate) fn sidebar_apply(&mut self, op: Op) -> bool {
+        let sync = &mut self.session.sidebar;
+        if !sync.settled || sync.layout.is_none() {
+            return false;
+        }
+        sync.pending.push_back(op);
+        sync.refresh();
+        self.sidebar_flush();
+        true
+    }
+
+    /// Write the oldest pending op unless a write is on the wire.
+    fn sidebar_flush(&mut self) {
+        let sync = &self.session.sidebar;
+        if sync.writing || !sync.settled {
             return;
         }
+        let (Some(op), Some(layout)) = (sync.pending.front(), &sync.layout) else { return };
         let mut next = layout.clone();
-        apply(&mut next, &Op::ArrangeProjects { arrangement: current.clone() });
-        self.sidebar_write(next, Write::Edit(current, 1));
+        apply(&mut next, op);
+        self.sidebar_write(next, Write::Op(1));
     }
 
     fn sidebar_write(&mut self, next: Layout, write: Write) {
@@ -225,55 +265,70 @@ impl State {
         self.call(WsRequestType::StoreWrite, payload, Pending::WriteSidebarLayout(Box::new((next, write))));
     }
 
+    /// The oldest pending op is done with (written, refused or given up): it leaves what is shown.
+    fn sidebar_drop_front(&mut self) {
+        let sync = &mut self.session.sidebar;
+        sync.pending.pop_front();
+        sync.refresh();
+    }
+
     /// A write answered.
     pub(crate) fn sidebar_written(&mut self, next: Layout, write: Write, result: Result<Option<Value>, WsError>) {
         self.session.sidebar.writing = false;
-        match result {
-            Ok(reply) => {
+        match (result, write) {
+            (Ok(reply), write) => {
                 let stored = reply.as_ref().and_then(|r| r.get("value")).cloned().unwrap_or_else(|| persistence::stored(json!(next)));
-                self.session.sidebar.layout = Some(next);
-                self.session.sidebar.expected = stored;
+                let sync = &mut self.session.sidebar;
+                sync.layout = Some(next);
+                sync.expected = stored;
+                if write == Write::Import {
+                    sync.refresh();
+                } else {
+                    self.sidebar_drop_front();
+                }
             }
-            Err(e) if e.code == CAS_FAILED => match write {
-                Write::Import => {
-                    log::info!("[sidebar-layout] another device imported the shared layout first; showing its order");
-                    self.call(WsRequestType::StoreRead, json!({ "key": KEY }), Pending::ReadSidebarLayout);
-                    return;
+            (Err(e), Write::Import) if e.code == CAS_FAILED => {
+                log::info!("[sidebar-layout] another device imported the shared layout first; showing its order");
+                self.session.sidebar.writing = true;
+                self.call(WsRequestType::StoreRead, json!({ "key": KEY }), Pending::ReadSidebarLayout);
+                return;
+            }
+            (Err(e), Write::Op(attempt)) if e.code == CAS_FAILED && attempt < WRITE_ATTEMPTS => {
+                log::info!("[sidebar-layout] another device wrote the shared layout first; applying the op again");
+                self.session.sidebar.writing = true;
+                self.call(WsRequestType::StoreRead, json!({ "key": KEY }), Pending::RereadSidebarLayout(attempt + 1));
+                return;
+            }
+            (Err(e), Write::Op(_)) => {
+                if e.code == CAS_FAILED {
+                    log::warn!("[sidebar-layout] gave up an op after {WRITE_ATTEMPTS} lost races");
+                } else {
+                    log::warn!("[sidebar-layout] writing the shared layout failed: {}", e.code);
                 }
-                Write::Edit(arrangement, attempt) if attempt < WRITE_ATTEMPTS => {
-                    log::info!("[sidebar-layout] another device wrote the shared layout first; applying arrangeProjects again");
-                    self.session.sidebar.writing = true;
-                    self.call(
-                        WsRequestType::StoreRead,
-                        json!({ "key": KEY }),
-                        Pending::RereadSidebarLayout(Box::new((arrangement, attempt + 1))),
-                    );
-                    return;
-                }
-                Write::Edit(..) => {
-                    log::warn!("[sidebar-layout] gave up writing arrangeProjects after {WRITE_ATTEMPTS} lost races");
-                    self.sidebar_push();
-                }
-            },
-            Err(e) => log::warn!("[sidebar-layout] writing the shared layout failed: {}", e.code),
+                self.sidebar_drop_front();
+                self.sidebar_push();
+            }
+            (Err(e), Write::Import) => log::warn!("[sidebar-layout] importing the shared layout failed: {}", e.code),
         }
-        // An edit made while this write was out goes now, as the store holds it.
-        if self.session.sidebar.queued.take().is_some() {
-            self.sidebar_store_changed();
-        }
+        self.sidebar_flush();
     }
 
-    /// The read after a lost race: apply the edit again to what the host holds.
-    pub(crate) fn sidebar_reread(&mut self, arrangement: Arrangement, attempt: u32, result: Result<Option<Value>, WsError>) {
+    /// The read after a lost race: apply the oldest pending op again to what the host holds.
+    pub(crate) fn sidebar_reread(&mut self, attempt: u32, result: Result<Option<Value>, WsError>) {
         self.session.sidebar.writing = false;
         match result {
             Ok(reply) => {
                 self.sidebar_hold(stored_raw(reply.as_ref()));
+                let Some(op) = self.session.sidebar.pending.front().cloned() else { return };
                 let mut next = self.session.sidebar.layout.clone().unwrap_or_default();
-                apply(&mut next, &Op::ArrangeProjects { arrangement: arrangement.clone() });
-                self.sidebar_write(next, Write::Edit(arrangement, attempt));
+                apply(&mut next, &op);
+                self.sidebar_write(next, Write::Op(attempt));
             }
-            Err(e) => log::warn!("[sidebar-layout] reading the shared layout again failed: {}", e.code),
+            Err(e) => {
+                log::warn!("[sidebar-layout] reading the shared layout again failed: {}", e.code);
+                self.sidebar_drop_front();
+                self.sidebar_flush();
+            }
         }
     }
 

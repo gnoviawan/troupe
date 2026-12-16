@@ -5,7 +5,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useState,
   useSyncExternalStore
 } from 'react'
 import { MoreHorizontal, PopOut } from '@/components/icons'
