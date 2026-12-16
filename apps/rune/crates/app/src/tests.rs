@@ -93,9 +93,26 @@ pub(crate) fn shared_layout_state(n: usize) -> State {
     s
 }
 
-/// Confirm the newest layout write on `s`, as the host would.
+/// Confirm the newest layout write on `s` that still waits for its reply, as the host would.
+/// A write the test already confirmed does not count: an action that sends no write fails here
+/// rather than passing on the last one's reply, which the host would ignore.
 pub(crate) fn confirm_write(s: &mut State) {
-    let (call, value) = layout_write(s).expect("a layout write");
+    let (call, value) = s
+        .session
+        .sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::StoreWrite, payload, .. }
+                if payload["key"] == crate::sidebar_sync::KEY
+                    && matches!(s.session.sync.pending.get(call), Some(crate::sync::Pending::WriteSidebarLayout(_))) =>
+            {
+                Some((*call, payload["value"].clone()))
+            }
+            _ => None,
+        })
+        .expect("an outstanding layout write");
     s.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 2, "value": value }))) });
 }
 
@@ -111,10 +128,9 @@ pub(crate) fn layout_write(s: &State) -> Option<(u64, serde_json::Value)> {
     })
 }
 
-/// Confirm the newest layout write, as the host would, then draw again.
+/// [`confirm_write`] on a runtime, then draw again.
 pub(crate) fn confirm_layout_write(rt: &mut Runtime<State>) {
-    let (call, value) = layout_write(&rt.state).expect("a layout write");
-    rt.state.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 2, "value": value }))) });
+    confirm_write(&mut rt.state);
     rt.frame(0.016);
 }
 

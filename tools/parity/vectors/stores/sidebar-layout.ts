@@ -2,6 +2,7 @@ import {
   applySidebarOp,
   arrangementFromGroups,
   chatDropBounds,
+  chatMoveBlocks,
   emptySidebarLayout,
   impliedKey,
   isProjectExpanded,
@@ -186,6 +187,7 @@ export const sidebarLayoutScenarios: Scenario[] = [
       op({ op: 'moveChat', id: 'c2', to: 'recent', folderId: 'f3', lower: null, upper: null }),
       op({ op: 'moveChat', id: 'c3', to: 'recent', folderId: 'gone', lower: 'W', upper: 'V' }),
       q('layoutChats', 'p', chats),
+      q('chatMoveBlocks', 'p', chats),
       op({ op: 'setArchived', id: 'c5', archived: true, at: 100 }),
       op({ op: 'setArchived', id: 'c4', archived: true, at: 200 }),
       op({ op: 'setArchived', id: 'c1', archived: false, at: 300 }),
@@ -252,6 +254,7 @@ export const sidebarLayoutScenarios: Scenario[] = [
       ev('applyPlan', 'move', 'p', chats, 'c5', -1),
       q('planChatMove', 'p', chats, 'c5', -1),
       q('orderedChatIds', 'p', chats),
+      q('chatMoveBlocks', 'p', chats),
       ev('applyPlan', 'pin', 'p', chats, 'c2', false),
       q('orderedChatIds', 'p', chats)
     ]
@@ -433,6 +436,10 @@ export const sidebarLayoutRecorder: StoreRecorder = {
         return isProjectExpanded(layout.current, args[0] as string, args[1] as string | null)
       case 'layoutChats':
         return layoutSidebarChats(layout.current, args[0] as string, args[1] as SidebarChat[])
+      case 'chatMoveBlocks':
+        return chatMoveBlocks(
+          layoutSidebarChats(layout.current, args[0] as string, args[1] as SidebarChat[])
+        )
       case 'projectArrangement':
         return projectArrangement(layout.current, args[0] as string[])
       case 'arrangementFromGroups':

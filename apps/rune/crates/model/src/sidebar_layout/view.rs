@@ -352,13 +352,21 @@ pub fn plan_chat_pin(layout: &Layout, project_id: &str, chats: &[Chat], id: &str
     Some(Op::SetPinned { id: id.to_owned(), pinned: true, lower, upper: None })
 }
 
+/// `chatMoveBlocks`: the blocks a chat moves one row at a time within, Pinned and the chats in
+/// no folder. A row can move up unless it is first in its block, and down unless it is last, so
+/// a list can tell that from these without a plan.
+#[must_use]
+pub fn chat_move_blocks(arrangement: &ChatLayout) -> [&[String]; 2] {
+    [&arrangement.pinned, &arrangement.recent]
+}
+
 /// `planChatMove`: move a chat one row up (`-1`) or down (`1`) inside its block; `None` at the
 /// block's edge or for a chat the project does not list.
 #[must_use]
 pub fn plan_chat_move(layout: &Layout, project_id: &str, chats: &[Chat], id: &str, step: i64) -> Option<Op> {
-    let ChatLayout { pinned, recent, .. } = layout_chats(layout, project_id, chats);
-    let in_pinned = pinned.iter().any(|c| c == id);
-    let block = if in_pinned { pinned } else { recent };
+    let arrangement = layout_chats(layout, project_id, chats);
+    let block = chat_move_blocks(&arrangement).into_iter().find(|rows| rows.iter().any(|c| c == id))?;
+    let in_pinned = arrangement.pinned.iter().any(|c| c == id);
     let at = block.iter().position(|c| c == id)?;
     let target = i64::try_from(at).ok()? + step;
     if target < 0 || target >= i64::try_from(block.len()).ok()? {

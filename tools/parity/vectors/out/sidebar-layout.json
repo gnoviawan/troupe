@@ -4440,6 +4440,95 @@
    },
    {
     "event": {
+     "action": "chatMoveBlocks",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     [
+      "c5"
+     ],
+     [
+      "c3",
+      "c2"
+     ]
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Releases",
+       "key": "V",
+       "color": "red"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ideas",
+       "color": "blue",
+       "key": "l"
+      },
+      "f3": {
+       "projectId": "q",
+       "name": "Other",
+       "key": "V"
+      }
+     },
+     "chats": {
+      "c4": {
+       "orderKey": "zW4NBE0d",
+       "folderId": "f1"
+      },
+      "c1": {
+       "orderKey": "p",
+       "folderId": "f1",
+       "folderKey": "V"
+      },
+      "c3": {
+       "orderKey": "l"
+      },
+      "c5": {
+       "pinKey": "G"
+      },
+      "c2": {
+       "folderId": "f3",
+       "folderKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
      "action": "apply",
      "args": [
       {
@@ -6537,6 +6626,75 @@
      "c2",
      "c3",
      "c1"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "chatMoveBlocks",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     [
+      "c5",
+      "c4",
+      "c2"
+     ],
+     [
+      "c3",
+      "c1"
+     ]
     ],
     "state": {
      "version": 1,

@@ -22,7 +22,7 @@ pub use order_key::{implied_key, is_order_key, key_between, spread_keys};
 pub use parse::{is_supported, parse};
 pub use view::{
     ArrangedGroup, Arrangement, Chat, ChatLayout, DropBounds, FolderRows, GroupRows, Live, PrefsGroup, ProjectLayout,
-    StoreGroup, arrangement_from_groups, chat_drop_bounds, chat_sort_key, from_project_prefs, is_project_expanded,
+    StoreGroup, arrangement_from_groups, chat_drop_bounds, chat_move_blocks, chat_sort_key, from_project_prefs, is_project_expanded,
     layout_chats, layout_projects, ordered_chat_ids, plan_chat_move, plan_chat_pin, project_arrangement, prune,
 };
 

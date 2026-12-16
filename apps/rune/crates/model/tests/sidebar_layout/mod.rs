@@ -4,7 +4,7 @@
 
 use model::Effect;
 use model::sidebar_layout::{
-    self, Chat, Layout, Live, Op, PrefsGroup, StoreGroup, arrangement_from_groups, chat_drop_bounds, from_project_prefs,
+    self, Chat, Layout, Live, Op, PrefsGroup, StoreGroup, arrangement_from_groups, chat_drop_bounds, chat_move_blocks, from_project_prefs,
     implied_key, is_project_expanded, key_between, layout_chats, layout_projects, ordered_chat_ids, plan_chat_move,
     plan_chat_pin, project_arrangement, spread_keys,
 };
@@ -94,6 +94,9 @@ impl Store for SidebarLayout {
             )),
             "orderedChatIds" => json!(ordered_chat_ids(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)),
             "layoutChats" => to_value(&layout_chats(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)),
+            "chatMoveBlocks" => {
+                json!(chat_move_blocks(&layout_chats(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)))
+            }
             #[allow(clippy::cast_possible_truncation)]
             "dropBounds" => to_value(&chat_drop_bounds(
                 state,
