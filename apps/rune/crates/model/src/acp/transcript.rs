@@ -255,8 +255,13 @@ fn append_block(blocks: &mut Vec<Value>, incoming: Value) {
     if is_text(&incoming)
         && let Some(last) = blocks.last_mut().filter(|last| is_text(last))
     {
-        let merged = format!("{}{}", text_of(last), text_of(&incoming));
-        last["text"] = json!(merged);
+        // Grow the text in place: rebuilding it per chunk copied the whole reply
+        // on every chunk (O(n²) over a long stream, #2951).
+        let addition = text_of(&incoming);
+        match last.get_mut("text") {
+            Some(Value::String(text)) => text.push_str(addition),
+            _ => last["text"] = json!(addition),
+        }
         return;
     }
     blocks.push(incoming);
@@ -754,3 +759,7 @@ impl State {
         self.book.rebase_seq(watermark.max(payload.seq_floor()));
     }
 }
+
+#[cfg(test)]
+#[path = "transcript_tests.rs"]
+mod tests;
