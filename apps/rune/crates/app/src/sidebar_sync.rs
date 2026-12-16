@@ -309,8 +309,10 @@ impl State {
                 } else {
                     self.sidebar_drop_front();
                 }
-                if std::mem::take(&mut self.session.sidebar.missed) {
-                    // Another device wrote while this write was out: read what the host holds.
+                // Another device wrote while this write was out: read what the host holds. If the
+                // store change above already sent a write, the read waits for that write's reply
+                // (`missed` stays set), so it cannot overlap it.
+                if !self.session.sidebar.writing && std::mem::take(&mut self.session.sidebar.missed) {
                     return self.sidebar_reconcile();
                 }
             }
