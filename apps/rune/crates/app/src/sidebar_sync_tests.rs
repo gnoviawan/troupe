@@ -395,3 +395,51 @@ fn a_refused_arrangement_leaves_the_store_before_the_read_lands() {
     s.apply(read_reply(reread, stored(&theirs)));
     assert_eq!(last_call(&s, WsRequestType::StoreWrite).0, write, "nothing is written over their group");
 }
+
+#[test]
+fn a_lost_race_reread_that_finds_a_later_version_writes_nothing_over_it() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    s.sidebar_apply(Op::SetFocusMode { on: false });
+    let (write, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(cas_failed(write));
+    let (reread, _) = last_call(&s, WsRequestType::StoreRead);
+    s.apply(read_reply(reread, json!({ "_version": 1, "data": { "version": 2, "new": true } })));
+    assert_eq!(last_call(&s, WsRequestType::StoreWrite).0, write, "nothing is written over the later version");
+    assert!(s.session.sidebar.shown().is_none());
+}
+
+#[test]
+fn an_edit_reads_again_after_a_lost_imports_read_failed() {
+    let mut s = loaded();
+    s.apply(first_frame(None));
+    let (import, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(cas_failed(import));
+    let (read, _) = last_call(&s, WsRequestType::StoreRead);
+    s.apply(read_failed(read));
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    let (again, _) = last_call(&s, WsRequestType::StoreRead);
+    assert_ne!(again, read, "the edit reads the record again");
+    let theirs = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-b".into(), "p-a".into()] });
+    s.apply(read_reply(again, stored(&theirs)));
+    assert_eq!(names(&s), ["p-c", "p-b", "p-a"]);
+}
+
+#[test]
+fn a_queued_arrangement_is_not_written_over_another_devices_arrangement_change() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    let (write, payload) = last_call(&s, WsRequestType::StoreWrite);
+    // A second reorder waits; another device reorders while the first write is out.
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-a".into(), "p-c".into(), "p-b".into()]));
+    let theirs = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-a".into(), "p-b".into()] });
+    s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": true, "value": stored(&theirs) }) });
+    s.apply(written(write, &payload["value"]));
+    let (read, _) = last_call(&s, WsRequestType::StoreRead);
+    s.apply(read_reply(read, stored(&theirs)));
+    assert_eq!(last_call(&s, WsRequestType::StoreWrite).0, write, "the queued reorder is not written");
+    assert_eq!(names(&s), ["p-c", "p-a", "p-b"]);
+}
