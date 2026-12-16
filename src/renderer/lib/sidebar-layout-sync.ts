@@ -40,6 +40,9 @@ export const WRITE_ATTEMPTS = 3
 /** Waits between reads of a record that could not be read; the last one repeats. */
 export const READ_RETRY_MS = [1000, 5000, 30000]
 
+/** Reads again after a watch frame overlapped a read, before the watched value is taken. */
+const OVERLAP_READS = 3
+
 const retryWait = (attempt: number): number =>
   READ_RETRY_MS[Math.min(attempt, READ_RETRY_MS.length - 1)]!
 
@@ -145,6 +148,8 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
    * that leaves it as it is (a selection, a field) is no arrangement edit.
    */
   let observed: SidebarArrangement | null = null
+  /** {@link remoteArrangementSeq} as of the arrangement the store last showed. */
+  let shownRemoteSeq = 0
   let unwatch: (() => void) | undefined
   let queue: Promise<void> = Promise.resolve()
 
@@ -212,13 +217,20 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
   }
 
   async function read(): Promise<ReadOutcome> {
-    const seq = watchSeq
-    const result = await deps.persistence.read<unknown>(KEY)
+    let seq = watchSeq
+    let result = await deps.persistence.read<unknown>(KEY)
+    // A watch frame that came while the read was out may be newer than its snapshot, and the
+    // read may be newer than that frame (whose own later frame the facade then drops): read
+    // again, keeping the watched value shown, until a read no frame overlapped. A host that
+    // keeps writing gets the watched value after a few tries.
+    const settled = (r: IpcResult<unknown>): boolean => r.success || r.code === 'KEY_NOT_FOUND'
+    for (let again = 0; !stopped && watchSeq !== seq && settled(result); again++) {
+      if (again === OVERLAP_READS) return holdHostValue(lastWatched)
+      seq = watchSeq
+      result = await deps.persistence.read<unknown>(KEY)
+    }
     if (stopped) return 'failed'
-    // A watch frame that came while the read was out may be newer than the read's snapshot
-    // (the host can commit another device's write in between): the watched value stays. A
-    // later commit still sends its own frame.
-    if (result.success) return holdHostValue(watchSeq !== seq ? lastWatched : result.data)
+    if (result.success) return holdHostValue(result.data)
     if (result.code === 'KEY_NOT_FOUND') {
       hostValue = null
       unsupported = false
@@ -249,6 +261,7 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     knownIds = idsOf(store.projectIds)
     const wanted = projectArrangement(layout, store.projectIds)
     observed = wanted
+    shownRemoteSeq = remoteArrangementSeq
     if (sameArrangement(wanted, store.arrangement)) return
     applying = true
     try {
@@ -410,12 +423,14 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
       importNeeded = true
       return
     }
-    const outcome = await read()
-    if (stopped || outcome === 'unsupported') return
-    if (outcome === 'failed') {
-      importNeeded = true
-      return
+    let outcome = await read()
+    // A failed read leaves the key unhydrated: read again with the usual waits.
+    for (let attempt = 0; outcome === 'failed' && !stopped; attempt++) {
+      await delay(retryWait(attempt))
+      if (stopped) return
+      outcome = await read()
     }
+    if (stopped || outcome === 'unsupported') return
     if (outcome === 'read') return push()
     const store = deps.readStore()
     if (store) await importArrangement(store.arrangement)
@@ -435,6 +450,10 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     // The project set changed (a registry list, an add or a delete): take the
     // record's arrangement, so a project another device grouped keeps its group.
     if (idsOf(store.projectIds) !== knownIds) {
+      // A registry arrival is not an edit. Taken as seen now, so a move the user then makes
+      // of a project listed meanwhile queues as an edit of its own (with that project).
+      knownIds = idsOf(store.projectIds)
+      observed = store.arrangement
       push()
       return
     }
@@ -451,7 +470,9 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     ) {
       return
     }
-    const remoteSeq = remoteArrangementSeq
+    // An edit is made on what the store shows: a remote arrangement that came after that (its
+    // push waiting on the queue) makes the edit stale, even if it came before this change.
+    const remoteSeq = shownRemoteSeq
     const editIds = new Set(store.projectIds)
     enqueue(async () => {
       // An earlier queued write may have landed this arrangement already.
