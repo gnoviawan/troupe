@@ -246,8 +246,13 @@ impl State {
             },
             Err(e) => return log::warn!("[sidebar-layout] reading this device's prefs again failed: {}", e.code),
         };
-        self.session.sidebar.prefs_unread = false;
-        self.sidebar_merge_recovered(record.as_ref());
+        // Only the read that turns them readable brings their groups and order back: a second
+        // reply (the link's boot read and the read again can both be out) must not undo a
+        // reorder made after the first.
+        let recovered = std::mem::replace(&mut self.session.sidebar.prefs_unread, false);
+        if recovered {
+            self.sidebar_merge_recovered(record.as_ref());
+        }
         self.projects_step(model::projects::Event::LoadProjectPrefs(record));
         self.hydrate_project_secrets();
         self.sidebar_settle();
@@ -333,7 +338,12 @@ impl State {
                 if self.session.sidebar.layout.is_none() && self.session.sidebar.settled {
                     // The record is gone (deleted on the host): settle again, which imports.
                     log::info!("[sidebar-layout] the shared layout is gone; importing this device's order");
-                    self.session.sidebar.settled = false;
+                    // Edits made on the gone record are not written over its replacement (this
+                    // device's import, or another device's that wins it).
+                    let sync = &mut self.session.sidebar;
+                    sync.pending.clear();
+                    sync.refresh();
+                    sync.settled = false;
                     return self.sidebar_settle();
                 }
                 self.sidebar_push();
@@ -587,7 +597,12 @@ impl State {
                 // The op goes; what is held may be stale (a frame may have been missed while the
                 // write was out): the next edit or link reads again first.
                 log::warn!("[sidebar-layout] reading the shared layout again failed: {}", e.code);
-                self.sidebar_drop_front();
+                // Every queued edit goes, not only the lost one: none of them can be shown as the
+                // host's or written until a read lands (the next edit or link reads first).
+                let sync = &mut self.session.sidebar;
+                sync.pending.clear();
+                sync.refresh();
+                self.sidebar_push();
                 self.session.sidebar.reread_owed = true;
                 self.session.sidebar.missed = false;
             }

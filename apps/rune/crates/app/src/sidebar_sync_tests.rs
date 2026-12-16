@@ -562,3 +562,38 @@ fn another_devices_frame_drops_an_arrangement_still_queued() {
     assert!(s.session.sidebar.pending.iter().all(|op| !matches!(op, Op::ArrangeProjects { .. })));
     assert_eq!(names(&s), ["p-c", "p-b", "p-a"]);
 }
+
+#[test]
+fn a_new_links_boot_prefs_read_merges_before_the_import_and_a_second_reply_changes_nothing() {
+    let mut s = prefs_unread_state();
+    let before = last_call_id(&s);
+    // A new link: its boot calls go out (the prefs among them), and the read again too.
+    s.begin();
+    s.apply(Output::Status(client::link::Status::Live));
+    s.apply(first_frame(None));
+    let reads = prefs_reads(&s, before);
+    assert!(reads.len() >= 2, "the boot read and the read again are both out: {reads:?}");
+    s.apply(Output::Reply { call: reads[0], result: Ok(Some(json!({ "value": saved_prefs(&["p-c", "p-a", "p-b"]), "revision": 2 }))) });
+    let (_, payload) = last_call(&s, WsRequestType::StoreWrite);
+    let imported = sidebar_layout::parse(&payload["value"]["data"]);
+    assert!(imported.groups.contains_key("g"), "the saved group is imported");
+    assert_eq!(names(&s), ["p-c", "p-a", "p-b"]);
+    // The user reorders; the second prefs reply must not undo it.
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    s.apply(Output::Reply { call: reads[1], result: Ok(Some(json!({ "value": saved_prefs(&["p-c", "p-a", "p-b"]), "revision": 2 }))) });
+    assert_eq!(names(&s), ["p-b", "p-a", "p-c"]);
+}
+
+#[test]
+fn a_confirmed_deletion_drops_edits_made_on_the_gone_record() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    s.session.sidebar.pending.push_back(Op::ArrangeProjects {
+        arrangement: Arrangement { groups: vec![], ungrouped: vec!["p-b".into(), "p-a".into(), "p-c".into()] },
+    });
+    s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": false }) });
+    let (read, _) = last_call(&s, WsRequestType::StoreRead);
+    s.apply(read_reply(read, Value::Null));
+    assert!(s.session.sidebar.pending.iter().all(|op| !matches!(op, Op::ArrangeProjects { .. })));
+}
