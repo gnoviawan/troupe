@@ -351,43 +351,58 @@ export function createWebPersistenceApi(opts?: {
   }
 
   async function readRaw<T>(logicalKey: string): Promise<IpcResult<StampedValue<T>>> {
-    return serialized(logicalKey, async () => {
-      const resolved = await resolveHostKey(logicalKey)
-      if (!resolved.success) {
-        unhydrated.add(logicalKey)
-        return resolved
+    return serialized(logicalKey, () => readNow<T>(logicalKey))
+  }
+
+  /**
+   * A device key whose read failed (often only because the page was still
+   * connecting) is read again before a write or delete, so one failed read
+   * does not refuse it for the life of the page. Shared keys are not: a
+   * fresh base would let a value built without the stored one merge over it.
+   */
+  async function rehydrateDeviceKey(logicalKey: string): Promise<void> {
+    if (unhydrated.has(logicalKey) && scopeOf(logicalKey) === 'device') {
+      await readNow(logicalKey)
+    }
+  }
+
+  /** `readRaw` without the per-key chain: for callers already running on it. */
+  async function readNow<T>(logicalKey: string): Promise<IpcResult<StampedValue<T>>> {
+    const resolved = await resolveHostKey(logicalKey)
+    if (!resolved.success) {
+      unhydrated.add(logicalKey)
+      return resolved
+    }
+    const hostKey = resolved.data
+    const result = await toResult(() =>
+      socket.request<StoreReadReply>('store_read', { key: hostKey })
+    )
+    if (!result.success) {
+      unhydrated.add(logicalKey)
+      watchTracker.readFailed(hostKey)
+      return result
+    }
+    const reply = result.data
+    const revision = typeof reply?.revision === 'number' ? reply.revision : 0
+    const raw = reply?.value ?? null
+    unhydrated.delete(logicalKey)
+    revisions.set(logicalKey, raw === null ? 0 : revision)
+    if (scopeOf(logicalKey) === 'sharedCas') casValues.set(logicalKey, raw)
+    watchTracker.read(
+      hostKey,
+      raw === null ? { exists: false } : { exists: true, data: unwrap(raw) }
+    )
+    if (raw === null) {
+      return failure('KEY_NOT_FOUND', `Key not found: ${logicalKey}`)
+    }
+    return {
+      success: true as const,
+      data: {
+        value: unwrap<T>(raw),
+        revision,
+        clientInstanceId: reply?.clientInstanceId ?? null
       }
-      const hostKey = resolved.data
-      const result = await toResult(() =>
-        socket.request<StoreReadReply>('store_read', { key: hostKey })
-      )
-      if (!result.success) {
-        unhydrated.add(logicalKey)
-        watchTracker.readFailed(hostKey)
-        return result
-      }
-      const reply = result.data
-      const revision = typeof reply?.revision === 'number' ? reply.revision : 0
-      const raw = reply?.value ?? null
-      unhydrated.delete(logicalKey)
-      revisions.set(logicalKey, raw === null ? 0 : revision)
-      if (scopeOf(logicalKey) === 'sharedCas') casValues.set(logicalKey, raw)
-      watchTracker.read(
-        hostKey,
-        raw === null ? { exists: false } : { exists: true, data: unwrap(raw) }
-      )
-      if (raw === null) {
-        return failure('KEY_NOT_FOUND', `Key not found: ${logicalKey}`)
-      }
-      return {
-        success: true as const,
-        data: {
-          value: unwrap<T>(raw),
-          revision,
-          clientInstanceId: reply?.clientInstanceId ?? null
-        }
-      }
-    })
+    }
   }
 
   async function persist<T>(
@@ -450,6 +465,7 @@ export function createWebPersistenceApi(opts?: {
       )
     }
     return serialized(logicalKey, async () => {
+      await rehydrateDeviceKey(logicalKey)
       const blocked = blockedWrite(logicalKey)
       if (blocked) return blocked
       const resolved = await resolveHostKey(logicalKey)
@@ -493,6 +509,8 @@ export function createWebPersistenceApi(opts?: {
         data: scope === 'device' || reply?.value === undefined ? data : unwrap(reply.value)
       })
       if (typeof reply?.revision === 'number') revisions.set(logicalKey, reply.revision)
+      // What is stored is now what this page wrote, so it is known again.
+      unhydrated.delete(logicalKey)
       if (scope === 'sharedCas') casValues.set(logicalKey, reply?.value ?? wrapped)
       if (scope === 'sharedLww' && reply?.value !== undefined) {
         const changed =
@@ -510,6 +528,7 @@ export function createWebPersistenceApi(opts?: {
   function attemptDelete(logicalKey: string): Promise<IpcResult<void>> {
     const scope = scopeOf(logicalKey)
     return serialized(logicalKey, async () => {
+      await rehydrateDeviceKey(logicalKey)
       const blocked = blockedWrite(logicalKey)
       if (blocked) return blocked
       const resolved = await resolveHostKey(logicalKey)

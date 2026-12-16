@@ -5,11 +5,14 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { switchHost } from '@/lib/host-context'
-import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
+import { isFleetLoading, useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { cn } from '@/lib/utils'
 import { SettingsCard, SettingsGroup } from '../SettingsGroup'
 import { SettingsNotice } from '../SettingsNotice'
 import { humanFleetStatus, planSummaryLabel } from './troupe-connect-copy'
+
+/** The computer list before its first read (Rune `first_run_fleet::FLEET_LOADING`). */
+export const FLEET_LOADING = 'Loading your computers…'
 
 export function HostedFleetLobby(): React.JSX.Element {
   const {
@@ -20,6 +23,7 @@ export function HostedFleetLobby(): React.JSX.Element {
     session,
     entitlement,
     fleetHosts,
+    fleetReadFor,
     pendingRequests,
     githubRepos,
     error,
@@ -52,6 +56,7 @@ export function HostedFleetLobby(): React.JSX.Element {
   const login = session?.user?.githubLogin ?? 'you'
   const firstOnlineId = fleetHosts.find((h) => h.online)?.hostId ?? null
   const isDefaultConnectUrl = connectUrl === 'https://connect.usetroupe.dev'
+  const fleetLoading = isFleetLoading({ session, fleetHosts, fleetReadFor })
 
   if (!initialized && !session) {
     return (
@@ -111,7 +116,11 @@ export function HostedFleetLobby(): React.JSX.Element {
 
         <SettingsGroup
           title="Account"
-          meta={session ? planSummaryLabel(planName, activeCount, maxHosts) : undefined}
+          meta={
+            session && (!fleetLoading || entitlement)
+              ? planSummaryLabel(planName, activeCount, maxHosts)
+              : undefined
+          }
         >
           <SettingsCard>
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
@@ -182,10 +191,19 @@ export function HostedFleetLobby(): React.JSX.Element {
         <SettingsGroup
           title="Your computers"
           description="Computers linked to your GitHub account appear here automatically."
-          meta={`${fleetHosts.length} of ${maxHosts}`}
+          meta={fleetLoading ? undefined : `${fleetHosts.length} of ${maxHosts}`}
         >
           <SettingsCard>
-            {fleetHosts.length === 0 ? (
+            {fleetLoading ? (
+              <div
+                className="flex items-center gap-2 px-4 py-4 text-xs text-muted-foreground"
+                role="status"
+                data-testid="hosted-fleet-lobby-fleet-loading"
+              >
+                <Spinner size={14} decorative />
+                <span>{FLEET_LOADING}</span>
+              </div>
+            ) : fleetHosts.length === 0 ? (
               <div className="flex flex-col gap-3 px-4 py-4">
                 <span className="text-sm font-medium text-foreground">No computers linked yet</span>
                 <div className="flex flex-col gap-2 text-xs text-muted-foreground">

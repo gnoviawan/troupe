@@ -5,9 +5,9 @@ use rune::{Env, Runtime, TextEdit};
 use serde_json::json;
 
 use crate::first_run::{Ask, Gate};
-use crate::first_run_fleet::{TOKEN_FLEET_REFRESH_SECS, connect_request_command};
+use crate::first_run_fleet::{FLEET_LOADING, TOKEN_FLEET_REFRESH_SECS, connect_request_command};
 use crate::settings_troupe_connect_api::ConnectControlAsk;
-use crate::settings_troupe_connect_tests::{sample_session, with_remote_fleet_target};
+use crate::settings_troupe_connect_tests::{fleet_reply, sample_session, with_remote_fleet_target};
 use crate::tests::{present, tap};
 use crate::{State, view};
 
@@ -137,6 +137,7 @@ fn the_token_screen_lists_requests_waiting_for_approval_and_approves_one() {
 fn no_waiting_requests_shows_no_approval_group() {
     let mut s = token_screen();
     s.troupe_connect.model.session = Some(sample_session());
+    s.troupe_connect.fleet_read_generation = Some(s.troupe_connect.model.sign_in_generation);
     let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
     draw(&mut rt, 0.0);
     assert!(!present(&rt, "token-fleet-pending-heading"));
@@ -180,6 +181,7 @@ fn token_screen_errors_are_toned_notices_and_the_quota_warning_wins() {
 fn the_account_row_shows_the_connect_server_and_plan() {
     let mut s = token_screen();
     s.troupe_connect.model.session = Some(sample_session());
+    s.troupe_connect.fleet_read_generation = Some(s.troupe_connect.model.sign_in_generation);
     let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
     draw(&mut rt, 0.0);
     assert!(present(&rt, "token-fleet-connect-url"));
@@ -209,5 +211,108 @@ fn the_token_screen_refreshes_the_fleet_every_five_seconds_until_it_is_left() {
     s.troupe_connect_sign_out();
     assert_eq!(s.first_run_token_fleet_tick(40.0), None);
     assert_eq!(fleet_reads(&s), 1);
+    done_with(tmp);
+}
+
+fn has_text(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| e.text.as_deref() == Some(words) && !e.exiting)
+}
+
+fn reply_fleet(s: &mut State, hosts: &[&str]) {
+    let connect_url = s.troupe_connect.model.connect_url.clone();
+    let (seq, generation) = (s.troupe_connect.fleet_seq, s.troupe_connect.model.sign_in_generation);
+    s.troupe_connect_control_replied(ConnectControlAsk::Fleet { connect_url, seq, generation }, Ok(fleet_reply(hosts)));
+}
+
+/// #2983: after a reload the list said "0 of 3 · No computers linked yet" for seconds before
+/// the real computers arrived. Until the first fleet reply it is loading, not empty.
+#[test]
+fn a_signed_in_fleet_shows_loading_until_its_first_read_then_lists_the_computers() {
+    let tmp = with_temp_session_file();
+    let mut s = token_screen();
+    s.troupe_connect.model.session = Some(sample_session());
+    s.first_run_token_gate_fleet();
+    assert_eq!(fleet_reads(&s), 1);
+    let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
+    draw(&mut rt, 0.0);
+    assert!(present(&rt, "token-fleet-loading"), "the unread list is loading");
+    assert!(has_text(&rt, FLEET_LOADING));
+    assert!(!present(&rt, "token-fleet-empty"), "no empty state before the first read");
+    assert!(!has_text(&rt, "No computers linked yet"));
+    assert!(!has_text(&rt, "0 of 3"), "no count before the first read");
+    assert!(!present(&rt, "token-fleet-plan"), "no host count in the plan line either");
+
+    reply_fleet(&mut rt.state, &["host-a", "host-b"]);
+    draw(&mut rt, 1.0);
+    assert!(!present(&rt, "token-fleet-loading"));
+    assert!(present(&rt, "token-fleet-host-a"));
+    assert!(present(&rt, "token-fleet-host-b"));
+    assert!(has_text(&rt, "2 of 3"));
+    assert!(has_text(&rt, "Free · 2 of 3 computers"));
+    done_with(tmp);
+}
+
+#[test]
+fn a_first_read_that_finds_no_computers_shows_the_empty_state() {
+    let tmp = with_temp_session_file();
+    let mut s = token_screen();
+    s.troupe_connect.model.session = Some(sample_session());
+    s.first_run_token_gate_fleet();
+    reply_fleet(&mut s, &[]);
+    let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
+    draw(&mut rt, 0.0);
+    assert!(!present(&rt, "token-fleet-loading"));
+    assert!(has_text(&rt, "No computers linked yet"));
+    assert!(has_text(&rt, "0 of 3"));
+    done_with(tmp);
+}
+
+/// A failed first read leaves the list unknown: the error shows beside the loading row (the
+/// 5 s refresh retries), never "0 of 3 · No computers linked yet".
+#[test]
+fn a_failed_first_read_shows_the_error_without_claiming_there_are_no_computers() {
+    let tmp = with_temp_session_file();
+    let mut s = token_screen();
+    s.troupe_connect.model.session = Some(sample_session());
+    s.first_run_token_gate_fleet();
+    let connect_url = s.troupe_connect.model.connect_url.clone();
+    let (seq, generation) = (s.troupe_connect.fleet_seq, s.troupe_connect.model.sign_in_generation);
+    s.troupe_connect_control_replied(
+        ConnectControlAsk::Fleet { connect_url, seq, generation },
+        Err(crate::settings_troupe_connect_api::ConnectApiError {
+            status: 503,
+            code: None,
+            message: "Connect is down".into(),
+            details: None,
+        }),
+    );
+    let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
+    draw(&mut rt, 0.0);
+    assert!(present(&rt, "token-fleet-error"));
+    assert!(present(&rt, "token-fleet-loading"), "the list is still unknown");
+    assert!(!present(&rt, "token-fleet-empty"));
+    assert!(!has_text(&rt, "No computers linked yet"));
+    assert!(!has_text(&rt, "0 of 3"));
+    assert!(!present(&rt, "token-fleet-plan"));
+
+    rt.state.troupe_connect.fleet_seq += 1;
+    reply_fleet(&mut rt.state, &["host-a"]);
+    draw(&mut rt, 1.0);
+    assert!(!present(&rt, "token-fleet-loading"));
+    assert!(present(&rt, "token-fleet-host-a"));
+    assert!(has_text(&rt, "1 of 3"));
+    done_with(tmp);
+}
+
+#[test]
+fn signing_out_and_in_again_shows_loading_until_the_new_sessions_fleet_arrives() {
+    let tmp = with_temp_session_file();
+    let mut s = token_screen();
+    s.troupe_connect.model.session = Some(sample_session());
+    s.first_run_token_gate_fleet();
+    reply_fleet(&mut s, &[]);
+    assert!(s.troupe_connect_fleet_read());
+    s.troupe_connect.model.bump_sign_in_generation();
+    assert!(!s.troupe_connect_fleet_read(), "a new session has not read its fleet yet");
     done_with(tmp);
 }
