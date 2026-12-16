@@ -47,6 +47,12 @@ const chats: SidebarChat[] = [
   { id: 'c5', lastActivityAt: 1_700_000_001_000 }
 ]
 const rowsWithout = (id: string) => chats.filter((chat) => chat.id !== id)
+/** Chats in the order given: rows as the Rail shows them after a move. */
+const rows = (...ids: string[]) => ids.map((id) => chats.find((chat) => chat.id === id)!)
+/** Where the Rail drops `c4` at the top of the untouched list. */
+const topBounds = chatDropBounds(emptySidebarLayout(), rowsWithout('c4'), 0)
+/** A chat newer than every other: it rises above chats with no manual place. */
+const newer: SidebarChat = { id: 'c6', lastActivityAt: 1_700_000_006_000 }
 
 export const sidebarLayoutScenarios: Scenario[] = [
   {
@@ -138,16 +144,22 @@ export const sidebarLayoutScenarios: Scenario[] = [
     steps: [
       q('layoutChats', 'p', chats),
       q('dropBounds', rowsWithout('c4'), 0),
+      op({ op: 'moveChat', id: 'c4', to: 'recent', folderId: null, ...topBounds }),
+      // c4 now shows first.
+      q('layoutChats', 'p', chats),
+      // Between c3 and c5 as shown: [c4, c2, c3, c5] without the dragged c1.
+      q('dropBounds', rows('c4', 'c2', 'c3', 'c5'), 2),
+      q('dropBounds', rows('c4', 'c2', 'c3', 'c5'), 99),
+      // Crossed bounds (another device moved a neighbour): the chat lands right under `lower`.
       op({
         op: 'moveChat',
-        id: 'c4',
+        id: 'c1',
         to: 'recent',
         folderId: null,
         lower: 'eFNBmUpnV',
         upper: 'eFNBmUpmV'
       }),
-      q('dropBounds', rowsWithout('c1'), 2),
-      q('dropBounds', rowsWithout('c1'), 99),
+      q('layoutChats', 'p', chats),
       q('dropBounds', [], 0),
       op({ op: 'setPinned', id: 'c3', pinned: true, lower: null, upper: null }),
       op({ op: 'setPinned', id: 'c5', pinned: true, lower: 'V', upper: null }),
@@ -169,6 +181,8 @@ export const sidebarLayoutScenarios: Scenario[] = [
       op({ op: 'moveFolder', id: 'f2', after: 'f1', before: null }),
       op({ op: 'updateFolder', id: 'f1', name: 'Releases', color: 'red' }),
       op({ op: 'moveChat', id: 'c1', to: 'recent', folderId: 'f1', lower: null, upper: null }),
+      op({ op: 'moveChat', id: 'c4', to: 'recent', folderId: 'f1', lower: null, upper: null }),
+      op({ op: 'resetChatPosition', id: 'c4' }),
       op({ op: 'moveChat', id: 'c2', to: 'recent', folderId: 'f3', lower: null, upper: null }),
       op({ op: 'moveChat', id: 'c3', to: 'recent', folderId: 'gone', lower: 'W', upper: 'V' }),
       q('layoutChats', 'p', chats),
@@ -182,7 +196,9 @@ export const sidebarLayoutScenarios: Scenario[] = [
       op({ op: 'setArchived', id: 'c5', archived: false, at: 400 }),
       op({ op: 'forgetChat', id: 'c4' }),
       op({ op: 'forgetChat', id: 'c4' }),
-      q('layoutChats', 'p', chats),
+      // c1 left f1 with its own place among the unpinned again; c6 is newer and lists above
+      // the chats with no manual place.
+      q('layoutChats', 'p', [...chats, newer]),
       op({ op: 'forgetProject', id: 'q' })
     ]
   },
@@ -286,6 +302,45 @@ export const sidebarLayoutScenarios: Scenario[] = [
         ['c', 'a', 'b', 'd']
       ),
       q('layoutProjects', ['a', 'b', 'c', 'd', 'e', 'new'])
+    ]
+  },
+  {
+    name: 'reserved_and_odd_ids',
+    steps: [
+      // A display name may be `__proto__`; only ids are reserved.
+      op({ op: 'addGroup', id: 'g', name: '__proto__', after: null, before: null }),
+      op({ op: 'updateGroup', id: 'g', name: '__proto__', color: '__proto__' }),
+      // Inherited names are no entries: these change nothing.
+      op({ op: 'updateGroup', id: 'toString', name: 'X' }),
+      op({ op: 'moveGroup', id: 'constructor', after: null, before: null }),
+      op({ op: 'setCollapsed', target: 'group', id: 'constructor', collapsed: true }),
+      op({ op: 'setCollapsed', target: 'folder', id: 'toString', collapsed: true }),
+      op({ op: 'updateFolder', id: 'hasOwnProperty', name: 'X' }),
+      op({ op: 'moveFolder', id: 'valueOf', after: null, before: null }),
+      // ...but own entries with those ids work.
+      op({ op: 'addGroup', id: 'toString', name: 'T', after: 'g', before: null }),
+      op({ op: 'updateGroup', id: 'toString', name: 'Tools' }),
+      op({ op: 'setCollapsed', target: 'group', id: 'toString', collapsed: true }),
+      op({ op: 'placeProjects', ids: ['p'] }),
+      q('layoutProjects', ['p']),
+      // Ids tie-break by UTF-16 code unit (U+10000 is D800 DC00, before U+E000).
+      ev(
+        'parse',
+        JSON.parse(
+          '{"version":1,"groups":{"\\uE000":{"name":"A","key":"V"},"\\uD800\\uDC00":{"name":"B","key":"V"}},"projects":{}}'
+        )
+      ),
+      q('layoutProjects', []),
+      // The import drops a `__proto__` group and project too.
+      ev(
+        'fromProjectPrefs',
+        [
+          { id: '__proto__', name: 'Bad', projectIds: ['a'] },
+          { id: 'g', name: 'Good', projectIds: ['b', '__proto__'] }
+        ],
+        ['__proto__', 'a', 'b']
+      ),
+      q('layoutProjects', ['a', 'b'])
     ]
   }
 ]

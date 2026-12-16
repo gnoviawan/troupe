@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::ops::{ChatBlock, Op};
 use super::order_key::{implied_key, spread_keys};
-use super::{FolderEntry, GroupEntry, Layout, ProjectEntry, sort_by_key};
+use super::ops::in_held_folder;
+use super::{FolderEntry, GroupEntry, Layout, ProjectEntry, RESERVED_ID, cmp_ids, sort_by_key};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,14 +72,17 @@ pub struct Chat {
     pub last_activity_at: f64,
 }
 
-/// `chatSortKey`: an unpinned chat's manual place, else its activity.
+/// `chatSortKey`: an unpinned chat's manual place in the list it shows in (`folder_key` in its
+/// folder, `order_key` among the unpinned), else its activity.
 #[must_use]
 pub fn chat_sort_key(layout: &Layout, chat: &Chat) -> String {
-    layout
-        .chats
-        .get(&chat.id)
-        .and_then(|entry| entry.order_key.clone())
-        .unwrap_or_else(|| implied_key(chat.last_activity_at))
+    let entry = layout.chats.get(&chat.id);
+    let manual = if in_held_folder(layout, entry) {
+        entry.and_then(|entry| entry.folder_key.clone())
+    } else {
+        entry.and_then(|entry| entry.order_key.clone())
+    };
+    manual.unwrap_or_else(|| implied_key(chat.last_activity_at))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,7 +128,7 @@ pub struct ChatLayout {
 }
 
 fn by_key_then_id(rows: &mut [(String, String)]) -> Vec<String> {
-    rows.sort_by(|(a_id, a), (b_id, b)| a.cmp(b).then_with(|| a_id.cmp(b_id)));
+    rows.sort_by(|(a_id, a), (b_id, b)| a.cmp(b).then_with(|| cmp_ids(a_id, b_id)));
     rows.iter().map(|(id, _)| id.clone()).collect()
 }
 
@@ -153,7 +157,7 @@ pub fn layout_chats(layout: &Layout, project_id: &str, chats: &[Chat]) -> ChatLa
             None => recent.push(row),
         }
     }
-    archived.sort_by(|(a_id, a), (b_id, b)| b.total_cmp(a).then_with(|| a_id.cmp(b_id)));
+    archived.sort_by(|(a_id, a), (b_id, b)| b.total_cmp(a).then_with(|| cmp_ids(a_id, b_id)));
     ChatLayout {
         pinned: by_key_then_id(&mut pinned),
         folders: folders
@@ -191,6 +195,7 @@ pub fn prune(layout: &mut Layout, live: &Live) {
         }
         if chat.folder_id.as_ref().is_some_and(|f| !folders.contains_key(f)) {
             chat.folder_id = None;
+            chat.folder_key = None;
         }
         !chat.is_empty()
     });
@@ -215,7 +220,9 @@ pub struct PrefsGroup {
 pub fn from_project_prefs(groups: &[PrefsGroup], order: &[String]) -> Layout {
     let mut layout = Layout::default();
     let mut group_of: BTreeMap<&str, &str> = BTreeMap::new();
-    for (group, key) in groups.iter().zip(spread_keys(groups.len())) {
+    // No table holds `__proto__` (`parse`), as in TypeScript.
+    let kept: Vec<&PrefsGroup> = groups.iter().filter(|group| group.id != RESERVED_ID).collect();
+    for (group, key) in kept.iter().zip(spread_keys(kept.len())) {
         layout.groups.insert(
             group.id.clone(),
             GroupEntry {
@@ -233,7 +240,7 @@ pub fn from_project_prefs(groups: &[PrefsGroup], order: &[String]) -> Layout {
     let ordered: Vec<&String> = order
         .iter()
         .chain(groups.iter().flat_map(|group| &group.project_ids))
-        .filter(|id| seen.insert(id.as_str()))
+        .filter(|id| id.as_str() != RESERVED_ID && seen.insert(id.as_str()))
         .collect();
     for (id, key) in ordered.iter().zip(spread_keys(ordered.len())) {
         let group_id = group_of.get(id.as_str()).map(|g| (*g).to_string());

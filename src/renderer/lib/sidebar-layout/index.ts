@@ -3,7 +3,7 @@
  * `sidebar/layout` record. The Rune model ports them one to one
  * (`model::sidebar_layout`), pinned by the `sidebar-layout` store vectors.
  */
-export { applySidebarOp, emptySidebarLayout, sortByKey } from './ops'
+export { applySidebarOp, emptySidebarLayout, ownEntry, sortByKey } from './ops'
 export { impliedKey, isOrderKey, keyBetween, spreadKeys } from './order-key'
 export { parseSidebarLayout } from './parse'
 export {

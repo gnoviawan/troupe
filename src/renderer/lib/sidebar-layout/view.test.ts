@@ -96,7 +96,8 @@ describe('pruneSidebarLayout', () => {
     const pruned = pruneSidebarLayout(layout, { projectIds: ['keep'], chatIds: ['c1'] })
     expect(Object.keys(pruned.projects)).toEqual(['keep'])
     expect(pruned.folders).toEqual({})
-    expect(pruned.chats).toEqual({ c1: { orderKey: 'V' } })
+    // c1 leaves the gone folder with no place of its own: it sorts by activity again.
+    expect(pruned.chats).toEqual({})
   })
 })
 

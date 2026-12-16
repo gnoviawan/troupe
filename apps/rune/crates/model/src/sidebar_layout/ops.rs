@@ -186,7 +186,13 @@ fn settle_chat(layout: &mut Layout, id: &str, entry: ChatEntry) {
     }
 }
 
-/// Chats in a removed folder go back to their project's unpinned list, keeping their place.
+/// Whether `entry` sits in a folder the layout holds (`inHeldFolder`): it then lists, and sorts, there.
+pub(crate) fn in_held_folder(layout: &Layout, entry: Option<&ChatEntry>) -> bool {
+    entry.and_then(|entry| entry.folder_id.as_ref()).is_some_and(|f| layout.folders.contains_key(f))
+}
+
+/// Chats in a removed folder go back to their project's unpinned list, where they were before
+/// the folder: their own `order_key`, else their activity.
 fn clear_folder(layout: &mut Layout, folder_id: &str) {
     let held: Vec<String> = layout
         .chats
@@ -197,17 +203,21 @@ fn clear_folder(layout: &mut Layout, folder_id: &str) {
     for id in held {
         let mut entry = layout.chats[&id].clone();
         entry.folder_id = None;
+        entry.folder_key = None;
         settle_chat(layout, &id, entry);
     }
 }
 
-/// Whether `op` names `__proto__` anywhere (`namesReservedId`): such an op changes nothing.
+/// Whether an id `op` carries is `__proto__` (`namesReservedId`): such an op changes nothing.
+/// Names and colours are display text and may be anything.
 fn names_reserved_id(op: &Op) -> bool {
     fn walk(value: &serde_json::Value) -> bool {
         match value {
             serde_json::Value::String(s) => s == super::RESERVED_ID,
             serde_json::Value::Array(items) => items.iter().any(walk),
-            serde_json::Value::Object(map) => map.values().any(walk),
+            serde_json::Value::Object(map) => {
+                map.iter().any(|(field, inner)| field != "name" && field != "color" && walk(inner))
+            }
             _ => false,
         }
     }
@@ -314,15 +324,29 @@ pub fn apply(layout: &mut Layout, op: &Op) {
                 ChatBlock::Pinned => entry.pin_key = Some(key),
                 ChatBlock::Recent => {
                     entry.pin_key = None;
-                    entry.order_key = Some(key);
-                    entry.folder_id = folder_id.clone().filter(|f| layout.folders.contains_key(f));
+                    match folder_id.clone().filter(|f| layout.folders.contains_key(f)) {
+                        // Into a folder: its place there is `folder_key`; `order_key` keeps its
+                        // place outside.
+                        Some(folder) => {
+                            entry.folder_id = Some(folder);
+                            entry.folder_key = Some(key);
+                        }
+                        None => {
+                            entry.folder_id = None;
+                            entry.folder_key = None;
+                            entry.order_key = Some(key);
+                        }
+                    }
                 }
             }
             settle_chat(layout, id, entry);
         }
         Op::ResetChatPosition { id } => {
+            // The place the chat lists by: inside its folder, or among the unpinned.
             let Some(mut entry) = layout.chats.get(id).cloned() else { return };
-            if entry.order_key.take().is_some() {
+            let field =
+                if in_held_folder(layout, Some(&entry)) { &mut entry.folder_key } else { &mut entry.order_key };
+            if field.take().is_some() {
                 settle_chat(layout, id, entry);
             }
         }

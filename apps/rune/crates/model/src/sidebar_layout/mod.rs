@@ -4,8 +4,9 @@
 //! `src/shared/types/sidebar-layout.types.ts`; the `sidebar-layout` store
 //! vectors pin both to the same output.
 //!
-//! Ids and keys sort by bytes here and by UTF-16 code units in TypeScript:
-//! the same order for the ASCII ids and keys the layout holds.
+//! Keys are ASCII digits, so bytes and UTF-16 code units order them alike. Ids
+//! are any string: they break ties by UTF-16 code units (`cmp_ids`), the order
+//! TypeScript compares strings in, which differs from byte order past U+FFFF.
 
 pub mod ops;
 pub mod order_key;
@@ -100,6 +101,9 @@ pub struct ChatEntry {
     pub order_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_id: Option<String>,
+    /// The manual place inside the folder (`folderKey`), apart from `order_key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_key: Option<String>,
     /// Epoch ms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived_at: Option<f64>,
@@ -109,7 +113,11 @@ impl ChatEntry {
     /// Holds nothing: the layout drops it.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.pin_key.is_none() && self.order_key.is_none() && self.folder_id.is_none() && self.archived_at.is_none()
+        self.pin_key.is_none()
+            && self.order_key.is_none()
+            && self.folder_id.is_none()
+            && self.folder_key.is_none()
+            && self.archived_at.is_none()
     }
 }
 
@@ -145,6 +153,11 @@ impl Keyed for FolderEntry {
     }
 }
 
+/// Ids in TypeScript's string order: by UTF-16 code unit.
+pub(crate) fn cmp_ids(a: &str, b: &str) -> std::cmp::Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
 /// `sortByKey`: the entries `keep` admits, by key then id.
 pub(crate) fn sort_by_key<'a, T: Keyed>(
     entries: &'a BTreeMap<String, T>,
@@ -152,7 +165,7 @@ pub(crate) fn sort_by_key<'a, T: Keyed>(
 ) -> Vec<(&'a str, &'a T)> {
     let mut sorted: Vec<(&str, &T)> =
         entries.iter().filter(|(_, entry)| keep(entry)).map(|(id, entry)| (id.as_str(), entry)).collect();
-    sorted.sort_by(|(a_id, a), (b_id, b)| a.key().cmp(b.key()).then_with(|| a_id.cmp(b_id)));
+    sorted.sort_by(|(a_id, a), (b_id, b)| a.key().cmp(b.key()).then_with(|| cmp_ids(a_id, b_id)));
     sorted
 }
 

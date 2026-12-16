@@ -1,6 +1,12 @@
 import type { SidebarLayoutRecord } from '@shared/types/sidebar-layout.types'
 import { useMemo } from 'react'
-import { orderedChatIds, planChatMove, planChatPin, type SidebarChat } from '@/lib/sidebar-layout'
+import {
+  orderedChatIds,
+  ownEntry,
+  planChatMove,
+  planChatPin,
+  type SidebarChat
+} from '@/lib/sidebar-layout'
 import { dispatchSidebarOp, useSidebarLayout } from '@/stores/sidebar-layout-store'
 import type { ChatCardData } from '../chat-cards'
 import { logRailEvent } from '../shell-log'
@@ -54,7 +60,7 @@ export function useChatArrange(
     if (!layout) return () => undefined
     const chats = chatsOf(cards)
     return (chatId: string): ChatArrange => {
-      const entry = layout.chats[chatId]
+      const entry = ownEntry(layout.chats, chatId)
       return {
         pinned: entry?.pinKey !== undefined,
         placed: entry?.orderKey !== undefined,

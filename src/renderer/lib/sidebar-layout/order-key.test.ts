@@ -84,6 +84,12 @@ describe('impliedKey', () => {
   })
 })
 
+it('takes a key after a very long run of `z` without recursing per digit', () => {
+  const long = 'z'.repeat(20_000)
+  expect(keyBetween(long, null)).toBe(`${long}V`)
+  expect(keyBetween(null, `${'0'.repeat(20_000)}1`)).toBe(`${'0'.repeat(20_000)}0V`)
+})
+
 it('uses digits in code-unit order', () => {
   expect([...DIGITS].sort().join('')).toBe(DIGITS)
 })

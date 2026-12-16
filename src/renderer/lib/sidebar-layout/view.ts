@@ -7,7 +7,7 @@ import type {
   SidebarLayoutRecord,
   SidebarOp
 } from '@shared/types/sidebar-layout.types'
-import { emptySidebarLayout, sortByKey } from './ops'
+import { emptySidebarLayout, inHeldFolder, ownEntry, RESERVED_ID, sortByKey } from './ops'
 import { impliedKey, spreadKeys } from './order-key'
 
 export interface SidebarProjectLayout {
@@ -45,7 +45,7 @@ export function isProjectExpanded(
   projectId: string,
   activeProjectId: string | null
 ): boolean {
-  const collapsed = layout.projects[projectId]?.collapsed
+  const collapsed = ownEntry(layout.projects, projectId)?.collapsed
   if (collapsed !== undefined) return !collapsed
   return layout.focusMode ? projectId === activeProjectId : true
 }
@@ -56,9 +56,15 @@ export interface SidebarChat {
   lastActivityAt: number
 }
 
-/** The key an unpinned chat sorts by: its manual place, else its activity. */
+/**
+ * The key an unpinned chat sorts by in the list it shows in: its manual place
+ * in its folder (`folderKey`) or among the unpinned (`orderKey`), else its
+ * activity.
+ */
 export function chatSortKey(layout: SidebarLayoutRecord, chat: SidebarChat): string {
-  return layout.chats[chat.id]?.orderKey ?? impliedKey(chat.lastActivityAt)
+  const entry = ownEntry(layout.chats, chat.id)
+  const manual = inHeldFolder(layout, entry) ? entry?.folderKey : entry?.orderKey
+  return manual ?? impliedKey(chat.lastActivityAt)
 }
 
 /**
@@ -117,7 +123,7 @@ export function layoutSidebarChats(
   const recent: [string, string][] = []
   const archived: [string, number][] = []
   for (const chat of chats) {
-    const entry = layout.chats[chat.id]
+    const entry = ownEntry(layout.chats, chat.id)
     if (entry?.archivedAt !== undefined) {
       archived.push([chat.id, entry.archivedAt])
       continue
@@ -167,6 +173,7 @@ export function pruneSidebarLayout(
     }
     if (chat.folderId !== undefined && !Object.hasOwn(next.folders, chat.folderId)) {
       delete chat.folderId
+      delete chat.folderKey
       if (Object.keys(chat).length === 0) delete next.chats[id]
     }
   }
@@ -183,9 +190,11 @@ export function sidebarLayoutFromProjectPrefs(
   order: readonly string[]
 ): SidebarLayoutRecord {
   const layout = emptySidebarLayout()
-  const groupKeys = spreadKeys(groups.length)
+  // No table holds `__proto__` (`parseSidebarLayout`): assigning it would set the prototype.
+  const kept = groups.filter((group) => group.id !== RESERVED_ID)
+  const groupKeys = spreadKeys(kept.length)
   const groupOf = new Map<string, string>()
-  groups.forEach((group, index) => {
+  kept.forEach((group, index) => {
     layout.groups[group.id] = {
       name: group.name,
       ...(group.color !== undefined ? { color: group.color } : {}),
@@ -195,7 +204,9 @@ export function sidebarLayoutFromProjectPrefs(
     for (const projectId of group.projectIds)
       if (!groupOf.has(projectId)) groupOf.set(projectId, group.id)
   })
-  const ordered = [...new Set([...order, ...groups.flatMap((group) => group.projectIds)])]
+  const ordered = [...new Set([...order, ...groups.flatMap((group) => group.projectIds)])].filter(
+    (projectId) => projectId !== RESERVED_ID
+  )
   const keys = spreadKeys(ordered.length)
   ordered.forEach((projectId, index) => {
     layout.projects[projectId] = { groupId: groupOf.get(projectId) ?? null, key: keys[index]! }
@@ -289,7 +300,7 @@ export function planChatPin(
   id: string,
   pinned: boolean
 ): SidebarOp | null {
-  const isPinned = layout.chats[id]?.pinKey !== undefined
+  const isPinned = ownEntry(layout.chats, id)?.pinKey !== undefined
   if (isPinned === pinned) return null
   if (!pinned) return { op: 'setPinned', id, pinned: false, lower: null, upper: null }
   const block = layoutSidebarChats(layout, projectId, chats).pinned
@@ -298,7 +309,7 @@ export function planChatPin(
     op: 'setPinned',
     id,
     pinned: true,
-    lower: last === undefined ? null : (layout.chats[last]?.pinKey ?? null),
+    lower: last === undefined ? null : (ownEntry(layout.chats, last)?.pinKey ?? null),
     upper: null
   }
 }
@@ -325,7 +336,7 @@ export function planChatMove(
   const rest = block.filter((other) => other !== id)
   if (inPinned) {
     const keyOf = (other: string | undefined) =>
-      other === undefined ? null : (layout.chats[other]?.pinKey ?? null)
+      other === undefined ? null : (ownEntry(layout.chats, other)?.pinKey ?? null)
     return {
       op: 'moveChat',
       id,

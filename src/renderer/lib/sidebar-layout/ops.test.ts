@@ -114,7 +114,8 @@ describe('applySidebarOp: groups and projects', () => {
     )
     expect(layout.projects).toEqual({})
     expect(layout.folders).toEqual({})
-    expect(layout.chats).toEqual({ c: { orderKey: 'V' } })
+    // The chat had no place of its own outside the folder: nothing is left to hold.
+    expect(layout.chats).toEqual({})
   })
 })
 
@@ -203,7 +204,26 @@ describe('applySidebarOp: chats', () => {
     // Another project does not list the folder.
     expect(layoutSidebarChats(layout, 'q', chats).folders).toEqual([])
     layout = applySidebarOp(layout, { op: 'removeFolder', id: 'f' })
-    expect(layout.chats.mid).toEqual({ orderKey: 'V' })
+    // No manual place before the folder: it sorts by its activity again.
+    expect(layout.chats.mid).toBeUndefined()
+    expect(layoutSidebarChats(layout, 'p', chats).recent).toEqual(['new', 'mid', 'old'])
+  })
+
+  it("keeps a chat's place among the unpinned while it sits in a folder", () => {
+    let layout = apply(
+      emptySidebarLayout(),
+      { op: 'addFolder', id: 'f', projectId: 'p', name: 'Release', after: null, before: null },
+      // `old` placed at the top of the unpinned, then filed.
+      { op: 'moveChat', id: 'old', to: 'recent', folderId: null, lower: null, upper: 'V' },
+      { op: 'moveChat', id: 'old', to: 'recent', folderId: 'f', lower: null, upper: null }
+    )
+    expect(layout.chats.old).toMatchObject({ folderId: 'f', folderKey: 'V' })
+    // Reset in the folder clears the folder place only.
+    layout = applySidebarOp(layout, { op: 'resetChatPosition', id: 'old' })
+    expect(layout.chats.old?.folderKey).toBeUndefined()
+    expect(layout.chats.old?.orderKey).toBeDefined()
+    layout = applySidebarOp(layout, { op: 'removeFolder', id: 'f' })
+    expect(layoutSidebarChats(layout, 'p', chats).recent).toEqual(['old', 'new', 'mid'])
   })
 
   it('archives and restores, newest archive first in the shelf', () => {
@@ -266,5 +286,38 @@ describe('applySidebarOp: collapse all, expand all, focus mode', () => {
     layout = applySidebarOp(layout, { op: 'setFocusMode', on: true })
     expect(layout.projects.a!.collapsed).toBeUndefined()
     expect(applySidebarOp(layout, { op: 'setFocusMode', on: true })).toBe(layout)
+  })
+})
+
+describe('applySidebarOp: ids', () => {
+  it('allows `__proto__` as a name but not as an id', () => {
+    const layout = apply(
+      emptySidebarLayout(),
+      { op: 'addGroup', id: 'g', name: '__proto__', after: null, before: null },
+      { op: 'addGroup', id: '__proto__', name: 'G', after: null, before: null }
+    )
+    expect(Object.keys(layout.groups)).toEqual(['g'])
+    expect(layout.groups.g?.name).toBe('__proto__')
+  })
+
+  it('treats inherited names as missing entries, and own ones as entries', () => {
+    const empty = emptySidebarLayout()
+    for (const op of [
+      { op: 'updateGroup', id: 'toString', name: 'X' },
+      { op: 'moveGroup', id: 'constructor', after: null, before: null },
+      { op: 'updateFolder', id: 'toString', name: 'X' },
+      { op: 'moveFolder', id: 'valueOf', after: null, before: null },
+      { op: 'setCollapsed', target: 'group', id: 'constructor', collapsed: true },
+      { op: 'setCollapsed', target: 'project', id: 'toString', collapsed: true }
+    ] as SidebarOp[]) {
+      expect(applySidebarOp(empty, op)).toBe(empty)
+    }
+    expect(({} as { collapsed?: boolean }).constructor).toBe(Object)
+    const owned = apply(
+      empty,
+      { op: 'addGroup', id: 'toString', name: 'T', after: null, before: null },
+      { op: 'updateGroup', id: 'toString', name: 'Tools' }
+    )
+    expect(owned.groups.toString?.name).toBe('Tools')
   })
 })

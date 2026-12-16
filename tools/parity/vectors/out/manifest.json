@@ -439,10 +439,10 @@
     },
     "sidebar-layout": {
       "sources": {
-        "src/renderer/lib/sidebar-layout/ops.ts": "e8337120231f15f804a5a953f1521ab6e3ced9cb",
-        "src/renderer/lib/sidebar-layout/order-key.ts": "186c04ea8da5532eb5bb93119e474c713c54125f",
-        "src/renderer/lib/sidebar-layout/parse.ts": "624bf2990b00cc855e7c5c96e7df91b55f38b040",
-        "src/renderer/lib/sidebar-layout/view.ts": "f90aa7bffa0e544942f3ce5f3be2e8c9c5d4a349"
+        "src/renderer/lib/sidebar-layout/ops.ts": "8127493debed9373bd71380bd21392c1455060b2",
+        "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
+        "src/renderer/lib/sidebar-layout/parse.ts": "bce54fe7ed712e4246c1c04cb2ee84f89db58d89",
+        "src/renderer/lib/sidebar-layout/view.ts": "def675fd59bfa79a0137fa970f5a1d58e2cb410c"
       },
       "vectors": [
         "order_keys",
@@ -451,7 +451,8 @@
         "chats_pins_moves_folders_archive",
         "project_arrangement",
         "chat_pins_and_moves",
-        "parse_prune_and_import"
+        "parse_prune_and_import",
+        "reserved_and_odd_ids"
       ]
     }
   }
