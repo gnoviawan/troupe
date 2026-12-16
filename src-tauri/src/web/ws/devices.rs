@@ -2,15 +2,16 @@
 
 use super::*;
 use crate::web::auth::devices::{
-    approval_code_hash, approve_device, emit_device_access_changed, ensure_manager, list_devices, reject_device, request_device_changes, revoke_device,
-    set_device_access_and_wake, ManagementError, RejectOutcome,
+    approval_code_hash, approve_device, emit_device_access_changed, ensure_manager, forget_device, list_devices, reject_device,
+    request_device_changes, restore_device, revoke_device, set_device_access_and_wake, ManagementError, RejectOutcome,
 };
 use crate::web::auth::principal::RemoteAuth;
 use crate::web::auth::registry::Access;
 use troupe_protocol::ws::{
     DeviceAccess, DeviceApprovedEvent, DeviceRevokedEvent, DevicesApprovePayload, DevicesListPayload,
     DevicesListReply, DevicesRejectPayload, DevicesRejectReply, DevicesRevokePayload, DevicesRevokeReply,
-    DevicesRequestChangesPayload, DevicesRequestChangesReply, DevicesSetAccessPayload,
+    DevicesForgetPayload, DevicesForgetReply, DevicesRequestChangesPayload, DevicesRequestChangesReply,
+    DevicesRestorePayload, DevicesSetAccessPayload,
 };
 
 fn refusal(id: String, error: ManagementError) -> WsReply {
@@ -180,6 +181,56 @@ pub(super) async fn handle_devices_reject(id: String, payload: &Value, env: &Han
         &DevicesRejectReply {
             device_id: payload.device_id,
             rejected: troupe_protocol::True,
+        },
+    )
+}
+
+/// `devices.restore`: undo a removal. Open device lists refresh on the same
+/// `device.approved` event an access change sends.
+pub(super) async fn handle_devices_restore(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
+    let (auth, _) = match authorized(&id, env) {
+        Ok(value) => value,
+        Err(reply) => return *reply,
+    };
+    let payload: DevicesRestorePayload = match parse_payload(&id, payload, "devices.restore") {
+        Ok(payload) => payload,
+        Err(reply) => return *reply,
+    };
+    match restore_device(&auth, &payload.device_id) {
+        Ok(device) => {
+            emit_device_access_changed(&auth, &device);
+            ok_with_payload(id, &device)
+        }
+        Err(error) => refusal(id, error),
+    }
+}
+
+/// `devices.forget`: delete a removed or rejected device's record. A removed
+/// device has no live sockets left to close.
+pub(super) async fn handle_devices_forget(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
+    let (auth, _) = match authorized(&id, env) {
+        Ok(value) => value,
+        Err(reply) => return *reply,
+    };
+    let payload: DevicesForgetPayload = match parse_payload(&id, payload, "devices.forget") {
+        Ok(payload) => payload,
+        Err(reply) => return *reply,
+    };
+    if let Err(error) = forget_device(&auth, &payload.device_id) {
+        return refusal(id, error);
+    }
+    auth.emit_device_management_event(
+        "device.revoked",
+        serde_json::to_value(DeviceRevokedEvent {
+            device_id: payload.device_id.clone(),
+        })
+        .expect("device revoked event serializes"),
+    );
+    ok_with_payload(
+        id,
+        &DevicesForgetReply {
+            device_id: payload.device_id,
+            forgotten: troupe_protocol::True,
         },
     )
 }

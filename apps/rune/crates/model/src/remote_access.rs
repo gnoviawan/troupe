@@ -10,6 +10,10 @@
 //! `{code}`, `{platform}`, `{rel}`, `{server}`, `{hostId}` and `{app}` (the Troupe Connect app
 //! address without its scheme); fill them with [`fill`].
 
+use troupe_protocol::ws::DeviceAccess;
+
+use crate::device_trust::RemotePolicy;
+
 /// The page id (`REMOTE_ACCESS_PAGE_ID`).
 pub const PAGE: &str = "remote-access";
 /// The retired page id; it stays an alias so old links and search hits work.
@@ -64,6 +68,7 @@ pub const REMOTE_ACCESS_COPY: &[(&str, &str)] = &[
     ("status.connecting.title", "Connecting {name}…"),
     ("status.connecting.body", "This takes a few seconds."),
     ("status.online.title", "{name} is online"),
+    ("status.online.body", "Your devices can open it at app.usetroupe.dev."),
     ("status.onlineViewOnly.body", "Your devices can open it at app.usetroupe.dev. They can only view."),
     ("status.onlineViewOnly.link", "Let devices make changes"),
     ("status.onlineChanges.body", "Your devices can open it at app.usetroupe.dev and make changes."),
@@ -129,6 +134,13 @@ pub const REMOTE_ACCESS_COPY: &[(&str, &str)] = &[
     ("devices.remove.confirmLegacy", "Remove {device}? It uses the server token, so it can join again until you rotate that token."),
     ("devices.legacy.pairAgain", "Pair again"),
     ("devices.lower.confirm", "Change this device to View only? You'll lose full control here, including managing devices. Only another device that can make changes can undo this."),
+    ("devices.removed.title", "Removed devices ({n})"),
+    ("devices.removed.body", "They can't connect. Restore one to let it back in as view only, or delete it."),
+    ("devices.removed.tag", "Removed"),
+    ("devices.removed.deniedTag", "Denied"),
+    ("devices.removed.restore", "Restore"),
+    ("devices.removed.delete", "Delete"),
+    ("devices.removed.deleteConfirm", "Delete {device}? It disappears from this list. If it signs in through Troupe Connect again, it shows up as a new device."),
     ("devices.empty.title", "No devices yet"),
     ("devices.empty.body", "Sign in with GitHub on your phone at app.usetroupe.dev. It shows up here."),
     ("notice.enrolled.title", "New device signed in"),
@@ -411,8 +423,8 @@ pub struct CardInput {
     pub relay_connected: bool,
     /// The account is at its computer limit and this computer could not link: `(n, max)`.
     pub limit: Option<(u32, u32)>,
-    /// The host lets devices make changes ("Let my devices make changes").
-    pub writes: bool,
+    /// Whether devices may make changes ([`effective_writes`]); `None` while unknown.
+    pub writes: Option<bool>,
     /// The running web address, when one is up.
     pub web_url: Option<String>,
 }
@@ -422,6 +434,8 @@ pub struct CardInput {
 pub enum Card {
     NotSetUp,
     Connecting,
+    /// Online, and whether devices may make changes is not known yet.
+    Online,
     OnlineViewOnly,
     OnlineChanges,
     OnlineWebOnly { url: String },
@@ -445,7 +459,11 @@ pub fn status_card(input: &CardInput) -> Card {
         return Card::Limit { n, max };
     }
     if input.linked && input.relay_connected {
-        return if input.writes { Card::OnlineChanges } else { Card::OnlineViewOnly };
+        return match input.writes {
+            None => Card::Online,
+            Some(true) => Card::OnlineChanges,
+            Some(false) => Card::OnlineViewOnly,
+        };
     }
     if input.linked {
         return Card::Connecting;
@@ -463,7 +481,7 @@ impl Card {
         match self {
             Card::NotSetUp => Lamp::None,
             Card::Connecting => Lamp::Spinner,
-            Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. } => Lamp::Connection,
+            Card::Online | Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. } => Lamp::Connection,
             Card::SignedOut | Card::Limit { .. } => Lamp::Warning,
             Card::AdminOff => Lamp::Muted,
         }
@@ -475,7 +493,9 @@ impl Card {
         let key = match self {
             Card::NotSetUp => "status.notSetUp.title",
             Card::Connecting => "status.connecting.title",
-            Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. } => "status.online.title",
+            Card::Online | Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. } => {
+                "status.online.title"
+            }
             Card::SignedOut => "status.signedOut.title",
             Card::Limit { .. } => "status.limit.title",
             Card::AdminOff => "status.adminOff.title",
@@ -489,6 +509,7 @@ impl Card {
         match self {
             Card::NotSetUp => copy("status.notSetUp.body").to_owned(),
             Card::Connecting => copy("status.connecting.body").to_owned(),
+            Card::Online => copy("status.online.body").to_owned(),
             Card::OnlineViewOnly => copy("status.onlineViewOnly.body").to_owned(),
             Card::OnlineChanges => copy("status.onlineChanges.body").to_owned(),
             Card::OnlineWebOnly { url } => fill("status.onlineWebOnly.body", &[("url", url)]),
@@ -499,6 +520,26 @@ impl Card {
             Card::AdminOff => copy("status.adminOff.body").to_owned(),
         }
     }
+}
+
+/// Whether devices may make changes: the one value the status card, the "Let my devices make
+/// changes" switch and every device row show (React `effectiveHostWrites`). The host's setting
+/// already includes `--allow-remote-writes` and a saved choice that overrides it; administrator
+/// policy caps it. `None` while either is unknown.
+#[must_use]
+pub fn effective_writes(policy: RemotePolicy, host_writes: Option<bool>) -> Option<bool> {
+    match policy {
+        RemotePolicy::Off | RemotePolicy::ViewOnly => Some(false),
+        RemotePolicy::Unrestricted => host_writes,
+        RemotePolicy::Unresolved => None,
+    }
+}
+
+/// The access a device row shows: Make changes only while the host allows it
+/// (React `shownDeviceAccess`).
+#[must_use]
+pub fn shown_device_access(access: DeviceAccess, writes: Option<bool>) -> DeviceAccess {
+    if writes == Some(true) { access } else { DeviceAccess::ViewOnly }
 }
 
 /// The meta line's "how it joined" part (`devices.joined.*`): signed in through Troupe

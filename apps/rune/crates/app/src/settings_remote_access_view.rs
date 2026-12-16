@@ -166,7 +166,7 @@ fn status_card(s: &State, t: &'static Tokens, phone: bool) -> El {
             );
             action = Some(open_on_another_device(t));
         }
-        Card::OnlineChanges | Card::OnlineWebOnly { .. } => action = Some(open_on_another_device(t)),
+        Card::Online | Card::OnlineChanges | Card::OnlineWebOnly { .. } => action = Some(open_on_another_device(t)),
         Card::SignedOut => {
             action = Some(
                 Button::new(copy("status.signedOut.action"))

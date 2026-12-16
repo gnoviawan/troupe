@@ -71,6 +71,7 @@ export const REMOTE_ACCESS_COPY = {
   'status.connecting.title': 'Connecting {name}…',
   'status.connecting.body': 'This takes a few seconds.',
   'status.online.title': '{name} is online',
+  'status.online.body': 'Your devices can open it at app.usetroupe.dev.',
   'status.onlineViewOnly.body':
     'Your devices can open it at app.usetroupe.dev. They can only view.',
   'status.onlineViewOnly.link': 'Let devices make changes',
@@ -152,6 +153,15 @@ export const REMOTE_ACCESS_COPY = {
   'devices.legacy.pairAgain': 'Pair again',
   'devices.lower.confirm':
     "Change this device to View only? You'll lose full control here, including managing devices. Only another device that can make changes can undo this.",
+  'devices.removed.title': 'Removed devices ({n})',
+  'devices.removed.body':
+    "They can't connect. Restore one to let it back in as view only, or delete it.",
+  'devices.removed.tag': 'Removed',
+  'devices.removed.deniedTag': 'Denied',
+  'devices.removed.restore': 'Restore',
+  'devices.removed.delete': 'Delete',
+  'devices.removed.deleteConfirm':
+    'Delete {device}? It disappears from this list. If it signs in through Troupe Connect again, it shows up as a new device.',
   'devices.empty.title': 'No devices yet',
   'devices.empty.body': 'Sign in with GitHub on your phone at app.usetroupe.dev. It shows up here.',
 

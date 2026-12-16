@@ -320,3 +320,30 @@ fn the_button_is_named_remote_access_and_says_the_status_while_online() {
     assert_eq!(info.label.as_deref(), Some("Remote access"), "the name stays the page's");
     assert_eq!(info.description.as_deref(), Some("HOME is online"), "React's sr-only title");
 }
+
+/// #2983: the status line and the switch read one value, so a view-only policy never leaves the
+/// line saying devices can make changes while the switch is off.
+#[test]
+fn the_status_line_follows_the_switch_under_a_view_only_policy() {
+    let rt = popover(|s| {
+        s.first_run.remote_policy = Some("view-only".into());
+        signed_in(s);
+        linked(s, true);
+        s.troupe_connect.notice_host_writes = Some(true);
+    });
+    assert!(shows(&rt, "Your devices can open it at app.usetroupe.dev. They can only view."));
+    assert!(!shows(&rt, "and make changes."));
+    assert!(!rt.state.remote_popover_model().writes.unwrap().checked);
+}
+
+#[test]
+fn while_the_host_setting_is_unread_the_status_line_makes_no_claim() {
+    let rt = popover(|s| {
+        signed_in(s);
+        linked(s, true);
+        s.troupe_connect.notice_host_writes = None;
+    });
+    assert!(shows(&rt, "Your devices can open it at app.usetroupe.dev."));
+    assert!(!shows(&rt, "They can only view."));
+    assert!(!shows(&rt, "and make changes."));
+}

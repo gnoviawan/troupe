@@ -903,6 +903,31 @@
       "required": ["deviceId", "approvalCode", "access"],
       "type": "object"
     },
+    "DevicesForgetPayload": {
+      "additionalProperties": false,
+      "description": "`devices.forget` request payload.",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId"],
+      "type": "object"
+    },
+    "DevicesForgetReply": {
+      "description": "`devices.forget` reply payload.",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        },
+        "forgotten": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": ["deviceId", "forgotten"],
+      "type": "object"
+    },
     "DevicesListPayload": {
       "additionalProperties": false,
       "description": "`devices.list` request payload: no fields.",
@@ -956,6 +981,17 @@
         }
       },
       "required": ["deviceId", "approvalCode"],
+      "type": "object"
+    },
+    "DevicesRestorePayload": {
+      "additionalProperties": false,
+      "description": "`devices.restore` request payload.",
+      "properties": {
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId"],
       "type": "object"
     },
     "DevicesRevokePayload": {
@@ -3298,6 +3334,8 @@
         "devices.reject",
         "devices.set_access",
         "devices.request_changes",
+        "devices.restore",
+        "devices.forget",
         "authenticate_agent",
         "logout_agent",
         "delete_agent_session",

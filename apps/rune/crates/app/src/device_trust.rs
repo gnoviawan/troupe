@@ -43,6 +43,8 @@ pub(crate) enum DeviceTrustCall {
     Reject(String),
     Revoke(String),
     SetAccess(String),
+    Restore(String),
+    Forget(String),
     /// THIS device's `devices.request_changes`.
     RequestChanges,
 }
@@ -63,6 +65,10 @@ pub struct DeviceTrustUi {
     pub manual_codes: BTreeMap<String, TextEdit>,
     /// The approved device awaiting revoke confirmation before `devices.revoke` sends.
     pub revoke_target: Option<DevicePublic>,
+    /// The removed device awaiting delete confirmation before `devices.forget` sends.
+    pub forget_target: Option<DevicePublic>,
+    /// Remote access → Devices shows its Removed devices rows.
+    pub removed_open: bool,
     /// THIS device awaiting confirmation before it lowers itself to view-only.
     pub access_confirm_target: Option<DevicePublic>,
     /// Full-screen gate for THIS device when pending approval or rejected.
@@ -376,6 +382,8 @@ impl State {
         self.device_trust_unmount_pairing();
         self.device_trust.revoke_target = None;
         self.close(REVOKE_CONFIRM);
+        self.device_trust.forget_target = None;
+        self.close(crate::device_trust_removed::FORGET_CONFIRM);
         self.dismiss_device_access_confirm();
     }
 
@@ -385,6 +393,8 @@ impl State {
         self.device_trust_unmount_pairing();
         self.device_trust.revoke_target = None;
         self.close(REVOKE_CONFIRM);
+        self.device_trust.forget_target = None;
+        self.close(crate::device_trust_removed::FORGET_CONFIRM);
         self.dismiss_device_access_confirm();
     }
 
@@ -675,6 +685,8 @@ impl State {
                 }
             },
             DeviceTrustCall::SetAccess(id) => self.device_access_replied(&id, result),
+            DeviceTrustCall::Restore(id) => self.device_restore_replied(&id, result),
+            DeviceTrustCall::Forget(id) => self.device_forget_replied(&id, result),
             DeviceTrustCall::RequestChanges => self.device_changes_replied(result),
             DeviceTrustCall::Revoke(id) => match decode_devices_revoke_reply(result) {
                 Ok(_) => {

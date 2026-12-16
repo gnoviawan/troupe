@@ -545,3 +545,52 @@ fn an_access_change_settles_an_open_change_request() {
     assert!(memory.approval_code_hash.is_none());
     assert!(!memory.changes_requested());
 }
+
+#[test]
+fn restore_brings_a_revoked_device_back_view_only_and_persists() {
+    let (dir, auth) = auth_with(vec![device("device-restore", Access::FullControl, Approval::Approved, None)]);
+    revoke_device(&auth, "device-restore").unwrap();
+    assert_eq!(auth.live_state("device-restore"), crate::web::auth::principal::LiveDeviceState::Revoked);
+    let restored = restore_device(&auth, "device-restore").unwrap();
+    assert!(!restored.revoked);
+    assert_eq!(restored.access, troupe_protocol::ws::DeviceAccess::ViewOnly);
+    assert_eq!(auth.live_state("device-restore"), crate::web::auth::principal::LiveDeviceState::Approved);
+    let disk = assert_memory_matches_disk(&auth, &dir, "device-restore");
+    assert!(!disk.revoked);
+    assert_eq!(disk.access, Access::ViewOnly);
+}
+
+#[test]
+fn restore_refuses_active_compat_and_unknown_devices() {
+    let mut compat = device("device-compat", Access::ViewOnly, Approval::Approved, None);
+    compat.origin = DeviceOrigin::Compat;
+    compat.revoked = true;
+    let (_dir, auth) = auth_with(vec![
+        device("device-active", Access::ViewOnly, Approval::Approved, None),
+        compat,
+    ]);
+    assert_eq!(restore_device(&auth, "device-active").unwrap_err().code, DEVICE_NOT_REVOKED_CODE);
+    assert_eq!(restore_device(&auth, "device-compat").unwrap_err().code, DEVICE_RESTORE_COMPAT_UNSUPPORTED_CODE);
+    assert!(auth.device("device-compat").unwrap().revoked);
+    assert_eq!(restore_device(&auth, "missing").unwrap_err().code, DEVICE_NOT_FOUND_CODE);
+}
+
+#[test]
+fn forget_deletes_only_removed_or_rejected_devices() {
+    let (dir, auth) = auth_with(vec![
+        device("device-active", Access::FullControl, Approval::Approved, None),
+        device("device-revoked", Access::FullControl, Approval::Approved, None),
+        device("device-rejected", Access::ViewOnly, Approval::Rejected, None),
+    ]);
+    assert_eq!(forget_device(&auth, "device-active").unwrap_err().code, DEVICE_NOT_REMOVED_CODE);
+    revoke_device(&auth, "device-revoked").unwrap();
+    forget_device(&auth, "device-revoked").unwrap();
+    forget_device(&auth, "device-rejected").unwrap();
+    assert!(auth.device("device-revoked").is_none());
+    assert!(auth.device("device-rejected").is_none());
+    // A forgotten id is never treated as live.
+    assert_eq!(auth.live_state("device-revoked"), crate::web::auth::principal::LiveDeviceState::Revoked);
+    let ids: Vec<String> = DeviceRegistry::load(dir.path()).unwrap().devices.into_iter().map(|d| d.id).collect();
+    assert_eq!(ids, vec!["device-active".to_string()]);
+    assert_eq!(forget_device(&auth, "device-revoked").unwrap_err().code, DEVICE_NOT_FOUND_CODE);
+}

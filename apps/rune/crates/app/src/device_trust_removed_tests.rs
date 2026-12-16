@@ -1,0 +1,121 @@
+//! Removed devices in Remote access → Devices (#2983): revoked and denied devices are listed
+//! apart, collapsed; Restore sends `devices.restore`, Delete confirms then sends `devices.forget`.
+
+use rune::Runtime;
+use serde_json::{Value, json};
+use troupe_protocol::ws::WsRequestType;
+
+use crate::State;
+use crate::device_trust_removed::FORGET_CONFIRM;
+use crate::device_trust_tests::{calls_of, desktop_about, last_call_of, reply_err, reply_ok, shows};
+use crate::tests::{present, tap};
+
+const NOW_MS: u64 = 1_700_000_000_000;
+
+fn device(id: &str, name: &str, approval: &str, revoked: bool, origin: &str) -> Value {
+    json!({
+        "id": id,
+        "name": name,
+        "platform": "windows",
+        "firstSeen": NOW_MS - 600_000,
+        "lastSeen": NOW_MS - 120_000,
+        "access": "full-control",
+        "approval": approval,
+        "revoked": revoked,
+        "origin": origin,
+    })
+}
+
+fn devices_page(list: Value) -> Runtime<State> {
+    let mut rt = desktop_about();
+    let (call, _) = last_call_of(&rt, WsRequestType::DevicesList).expect("devices.list on open");
+    reply_ok(&mut rt, call, list);
+    rt
+}
+
+fn with_removed() -> Runtime<State> {
+    devices_page(json!([
+        device("dev-live", "Studio iPad", "approved", false, "paired"),
+        device("dev-revoked", "HOME desktop", "approved", true, "connect"),
+        device("dev-denied", "Unknown phone", "rejected", false, "connect"),
+        device("dev-old-link", "Kitchen iPad", "approved", true, "compat"),
+    ]))
+}
+
+#[test]
+fn removed_and_denied_devices_are_listed_collapsed_under_their_own_header() {
+    let mut rt = with_removed();
+    assert!(present(&rt, "device-row-dev-live"));
+    assert!(present(&rt, "remote-access-removed-toggle"));
+    assert!(shows(&rt, "Removed devices (3)"));
+    assert!(!present(&rt, "removed-device-row-dev-revoked"), "collapsed at first");
+
+    tap(&mut rt, "remote-access-removed-toggle");
+    assert!(shows(&rt, "They can't connect. Restore one to let it back in as view only, or delete it."));
+    assert!(present(&rt, "removed-device-row-dev-revoked"));
+    assert!(shows(&rt, "HOME desktop"));
+    assert!(shows(&rt, "Removed"));
+    assert!(shows(&rt, "Denied"));
+    // A revoked signed device restores; a denied one or an old access link does not.
+    assert!(present(&rt, "removed-device-restore-dev-revoked"));
+    assert!(!present(&rt, "removed-device-restore-dev-denied"));
+    assert!(!present(&rt, "removed-device-restore-dev-old-link"));
+    assert!(present(&rt, "removed-device-delete-dev-old-link"));
+    // Removed devices never get an active row.
+    assert!(!present(&rt, "device-row-dev-revoked"));
+}
+
+#[test]
+fn restore_sends_devices_restore_and_refreshes_the_list() {
+    let mut rt = with_removed();
+    tap(&mut rt, "remote-access-removed-toggle");
+    let lists = calls_of(&rt, WsRequestType::DevicesList).len();
+    tap(&mut rt, "removed-device-restore-dev-revoked");
+    let (call, payload) = last_call_of(&rt, WsRequestType::DevicesRestore).expect("devices.restore sent");
+    assert_eq!(payload, json!({ "deviceId": "dev-revoked" }));
+    let mut restored = device("dev-revoked", "HOME desktop", "approved", false, "connect");
+    restored["access"] = json!("view-only");
+    reply_ok(&mut rt, call, restored);
+    assert_eq!(calls_of(&rt, WsRequestType::DevicesList).len(), lists + 1, "the list reloads");
+}
+
+#[test]
+fn a_refused_restore_shows_the_error_on_its_row() {
+    let mut rt = with_removed();
+    tap(&mut rt, "remote-access-removed-toggle");
+    tap(&mut rt, "removed-device-restore-dev-revoked");
+    let (call, _) = last_call_of(&rt, WsRequestType::DevicesRestore).unwrap();
+    reply_err(&mut rt, call, "AUTH_UNAVAILABLE", "device registry unavailable");
+    assert!(rt.state.device_trust.list.action_error.as_ref().is_some_and(|(id, _)| id == "dev-revoked"));
+    assert!(!rt.state.device_trust.list.is_busy("dev-revoked"));
+}
+
+#[test]
+fn delete_asks_first_then_sends_devices_forget() {
+    let mut rt = with_removed();
+    tap(&mut rt, "remote-access-removed-toggle");
+    tap(&mut rt, "removed-device-delete-dev-denied");
+    assert!(rt.state.overlays.is_open(FORGET_CONFIRM));
+    assert!(shows(&rt, "Delete Unknown phone?"));
+    assert!(shows(&rt, "It disappears from this list. If it signs in through Troupe Connect again, it shows up as a new device."));
+    assert!(calls_of(&rt, WsRequestType::DevicesForget).is_empty(), "nothing sent before confirming");
+
+    tap(&mut rt, "cancel");
+    assert!(!rt.state.overlays.is_open(FORGET_CONFIRM));
+    assert!(calls_of(&rt, WsRequestType::DevicesForget).is_empty());
+
+    tap(&mut rt, "removed-device-delete-dev-denied");
+    tap(&mut rt, "confirm");
+    let (call, payload) = last_call_of(&rt, WsRequestType::DevicesForget).expect("devices.forget sent");
+    assert_eq!(payload, json!({ "deviceId": "dev-denied" }));
+    reply_ok(&mut rt, call, json!({ "deviceId": "dev-denied", "forgotten": true }));
+    assert!(!rt.state.overlays.is_open(FORGET_CONFIRM));
+    assert!(rt.state.device_trust.forget_target.is_none());
+}
+
+#[test]
+fn no_removed_header_when_nothing_was_removed() {
+    let rt = devices_page(json!([device("dev-live", "Studio iPad", "approved", false, "paired")]));
+    assert!(present(&rt, "device-row-dev-live"));
+    assert!(!present(&rt, "remote-access-removed-toggle"));
+}

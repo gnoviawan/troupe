@@ -205,6 +205,26 @@ impl DeviceRegistry {
     pub fn revoke(&mut self, dir: &Path, id: &str) -> Result<()> {
         self.change(dir, |s| { s.device(id)?.revoked = true; s.settle_ceiling_cap(id); Ok(()) })
     }
+    /// Undo a revocation. The device comes back view-only so a restore never
+    /// hands out more than the owner then chooses to raise it to.
+    pub fn restore(&mut self, dir: &Path, id: &str) -> Result<()> {
+        self.change(dir, |s| {
+            let d = s.device(id)?;
+            d.revoked = false;
+            d.access = Access::ViewOnly;
+            d.approval_code_hash = None;
+            s.settle_ceiling_cap(id);
+            Ok(())
+        })
+    }
+    pub fn forget(&mut self, dir: &Path, id: &str) -> Result<()> {
+        self.change(dir, |s| {
+            s.device(id)?;
+            s.devices.retain(|d| d.id != id);
+            s.settle_ceiling_cap(id);
+            Ok(())
+        })
+    }
     pub fn approve(&mut self, dir: &Path, id: &str, access: Access) -> Result<()> {
         self.change(dir, |s| {
             let d = s.device(id)?;

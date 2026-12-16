@@ -1,14 +1,15 @@
 //! Typed `/ws` request builders and reply/event decoders for device trust
 //! administration (`pairing.create`, `devices.list`, `devices.approve`,
-//! `devices.reject`, `devices.revoke`, `devices.set_access`, `devices.request_changes`, and `device.*` live events).
+//! `devices.reject`, `devices.revoke`, `devices.restore`, `devices.forget`, `devices.set_access`,
+//! `devices.request_changes`, and `device.*` live events).
 
 use serde_json::{Value, json};
 use troupe_protocol::ws::{
     DeviceAccess, DeviceApprovedEvent, DeviceEnrolledEvent, DevicePairedEvent, DevicePublic,
     DeviceRevokedEvent,
-    DevicesApprovePayload, DevicesListPayload, DevicesListReply, DevicesRejectPayload,
+    DevicesApprovePayload, DevicesForgetPayload, DevicesForgetReply, DevicesListPayload, DevicesListReply, DevicesRejectPayload,
     DevicesRejectReply, DevicesRequestChangesPayload, DevicesRequestChangesReply,
-    DevicesRevokePayload, DevicesRevokeReply, DevicesSetAccessPayload,
+    DevicesRestorePayload, DevicesRevokePayload, DevicesRevokeReply, DevicesSetAccessPayload,
     PairingCreatePayload,
     PairingCreateReply, WsError, WsEvent, WsEventType, WsRequestType,
 };
@@ -87,6 +88,36 @@ pub fn devices_revoke_command(call: CallId, device_id: impl Into<String>) -> Com
     Command::Call {
         call,
         kind: WsRequestType::DevicesRevoke,
+        payload,
+        ledgered: false,
+    }
+}
+
+/// Build a typed `devices.restore` `/ws` command.
+#[must_use]
+pub fn devices_restore_command(call: CallId, device_id: impl Into<String>) -> Command {
+    let payload = serde_json::to_value(DevicesRestorePayload {
+        device_id: device_id.into(),
+    })
+    .unwrap_or_else(|_| json!({}));
+    Command::Call {
+        call,
+        kind: WsRequestType::DevicesRestore,
+        payload,
+        ledgered: false,
+    }
+}
+
+/// Build a typed `devices.forget` `/ws` command.
+#[must_use]
+pub fn devices_forget_command(call: CallId, device_id: impl Into<String>) -> Command {
+    let payload = serde_json::to_value(DevicesForgetPayload {
+        device_id: device_id.into(),
+    })
+    .unwrap_or_else(|_| json!({}));
+    Command::Call {
+        call,
+        kind: WsRequestType::DevicesForget,
         payload,
         ledgered: false,
     }
@@ -184,6 +215,22 @@ pub fn decode_devices_revoke_reply(
 ) -> Result<DevicesRevokeReply, WsError> {
     let raw = result?.ok_or_else(|| bad_reply("devices.revoke", "missing payload"))?;
     serde_json::from_value(raw).map_err(|e| bad_reply("devices.revoke", e))
+}
+
+/// Decode a `devices.restore` reply payload: the restored public device.
+pub fn decode_devices_restore_reply(
+    result: Result<Option<Value>, WsError>,
+) -> Result<DevicePublic, WsError> {
+    let raw = result?.ok_or_else(|| bad_reply("devices.restore", "missing payload"))?;
+    serde_json::from_value(raw).map_err(|e| bad_reply("devices.restore", e))
+}
+
+/// Decode a `devices.forget` reply payload.
+pub fn decode_devices_forget_reply(
+    result: Result<Option<Value>, WsError>,
+) -> Result<DevicesForgetReply, WsError> {
+    let raw = result?.ok_or_else(|| bad_reply("devices.forget", "missing payload"))?;
+    serde_json::from_value(raw).map_err(|e| bad_reply("devices.forget", e))
 }
 
 /// Decode a `devices.set_access` reply payload: the updated public device.

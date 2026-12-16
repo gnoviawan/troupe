@@ -549,6 +549,72 @@ pub(crate) fn revoke_device(
     Ok(())
 }
 
+pub const DEVICE_NOT_REVOKED_CODE: &str = "DEVICE_NOT_REVOKED";
+pub const DEVICE_NOT_REVOKED_MESSAGE: &str = "only a removed device can be restored";
+pub const DEVICE_RESTORE_COMPAT_UNSUPPORTED_CODE: &str = "DEVICE_RESTORE_COMPAT_UNSUPPORTED";
+pub const DEVICE_RESTORE_COMPAT_UNSUPPORTED_MESSAGE: &str =
+    "an old access link cannot be restored; pair the device again";
+pub const DEVICE_NOT_REMOVED_CODE: &str = "DEVICE_NOT_REMOVED";
+pub const DEVICE_NOT_REMOVED_MESSAGE: &str = "remove the device before deleting it";
+
+/// Undo a revocation: the device may connect again with its own key, view-only
+/// until the owner raises it. A legacy compatibility device cannot come back
+/// this way; its bearer token is gone and it must pair again.
+pub(crate) fn restore_device(auth: &RemoteAuth, device_id: &str) -> Result<DevicePublic, ManagementError> {
+    let mut registry = auth.registry.write();
+    let current = registry
+        .devices
+        .iter()
+        .find(|device| device.id == device_id)
+        .cloned()
+        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
+    if !current.revoked {
+        return Err(error(DEVICE_NOT_REVOKED_CODE, DEVICE_NOT_REVOKED_MESSAGE));
+    }
+    if matches!(current.origin, DeviceOrigin::Compat) {
+        return Err(error(
+            DEVICE_RESTORE_COMPAT_UNSUPPORTED_CODE,
+            DEVICE_RESTORE_COMPAT_UNSUPPORTED_MESSAGE,
+        ));
+    }
+    registry.restore(auth.dir(), device_id).map_err(|_| {
+        error(DEVICE_MANAGEMENT_UNAVAILABLE_CODE, DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE)
+    })?;
+    let public = registry
+        .devices
+        .iter()
+        .find(|device| device.id == device_id)
+        .map(public_device)
+        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
+    drop(registry);
+    log::info!("Remote device restored (device_id={device_id}, view-only)");
+    Ok(public)
+}
+
+/// Delete a removed (revoked) or rejected device's record. An active device
+/// is removed first, so its sockets and sessions are torn down by revocation.
+/// A forgotten key is no longer refused by name: if it signs in through
+/// Troupe Connect again it enrolls as a new device under the host's approval
+/// setting.
+pub(crate) fn forget_device(auth: &RemoteAuth, device_id: &str) -> Result<(), ManagementError> {
+    let mut registry = auth.registry.write();
+    let current = registry
+        .devices
+        .iter()
+        .find(|device| device.id == device_id)
+        .cloned()
+        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
+    if !current.revoked && !matches!(current.approval, Approval::Rejected) {
+        return Err(error(DEVICE_NOT_REMOVED_CODE, DEVICE_NOT_REMOVED_MESSAGE));
+    }
+    registry.forget(auth.dir(), device_id).map_err(|_| {
+        error(DEVICE_MANAGEMENT_UNAVAILABLE_CODE, DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE)
+    })?;
+    drop(registry);
+    log::info!("Remote device deleted (device_id={device_id})");
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "devices_tests.rs"]
 mod tests;

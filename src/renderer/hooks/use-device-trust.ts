@@ -415,6 +415,10 @@ export interface DeviceListState {
   approve: (deviceId: string, approvalCode: string, access: DeviceAccess) => Promise<boolean>
   reject: (deviceId: string) => Promise<boolean>
   revoke: (deviceId: string) => Promise<boolean>
+  /** Undo a removal; the device comes back view-only. */
+  restore: (deviceId: string) => Promise<boolean>
+  /** Delete a removed or rejected device's record. */
+  forget: (deviceId: string) => Promise<boolean>
   /** Change an approved device's access. Full control is refused under a view-only policy. */
   setAccess: (deviceId: string, access: DeviceAccess) => Promise<boolean>
 }
@@ -636,6 +640,28 @@ export function useDeviceList({
     [remotePolicy, getTransport, runAction]
   )
 
+  const restore = useCallback(
+    async (deviceId: string): Promise<boolean> => {
+      if (remotePolicy === 'unresolved' || remotePolicy === 'off') return false
+      const transport = getTransport()
+      if (typeof transport.restoreDevice !== 'function') return false
+      const restoreDevice = transport.restoreDevice.bind(transport)
+      return runAction(deviceId, 'devices.restore', '', () => restoreDevice(deviceId))
+    },
+    [remotePolicy, getTransport, runAction]
+  )
+
+  const forget = useCallback(
+    async (deviceId: string): Promise<boolean> => {
+      if (remotePolicy === 'unresolved' || remotePolicy === 'off') return false
+      const transport = getTransport()
+      if (typeof transport.forgetDevice !== 'function') return false
+      const forgetDevice = transport.forgetDevice.bind(transport)
+      return runAction(deviceId, 'devices.forget', '', () => forgetDevice(deviceId))
+    },
+    [remotePolicy, getTransport, runAction]
+  )
+
   const setAccess = useCallback(
     async (deviceId: string, access: DeviceAccess): Promise<boolean> => {
       if (remotePolicy === 'unresolved' || remotePolicy === 'off') return false
@@ -674,6 +700,8 @@ export function useDeviceList({
     approve,
     reject,
     revoke,
+    restore,
+    forget,
     setAccess
   }
 }

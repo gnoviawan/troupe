@@ -1525,6 +1525,28 @@
       "rejected": true
     }
   },
+  "devices.restore": {
+    "id": "req-devices-restore",
+    "ok": true,
+    "payload": {
+      "id": "device-revoked",
+      "name": "Bob laptop",
+      "platform": "windows",
+      "firstSeen": 1500,
+      "lastSeen": 2500,
+      "access": "view-only",
+      "approval": "approved",
+      "revoked": false
+    }
+  },
+  "devices.forget": {
+    "id": "req-devices-forget",
+    "ok": true,
+    "payload": {
+      "deviceId": "device-revoked",
+      "forgotten": true
+    }
+  },
   "devices.request_changes": {
     "id": "req-devices-request-changes",
     "ok": true,

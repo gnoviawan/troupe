@@ -10,7 +10,7 @@ use model::device_trust::{
     DeviceDisplayState, DeviceTrustErrorKind, RemotePolicy, access_change_blocked, device_display_state,
     format_device_last_seen_with, is_compat_device,
 };
-use model::remote_access::{anchor, copy, fill, joined_label};
+use model::remote_access::{anchor, copy, fill, joined_label, shown_device_access};
 use ui::overlay::FieldMenu as _;
 use rune::{El, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -27,7 +27,7 @@ use crate::settings_remote_access_view::{glyph, icon_tile, muted, row_with, tag,
 const QR_SIDE: f32 = 128.0;
 
 /// The icon for a device's platform.
-fn platform_glyph(platform: &str) -> &'static str {
+pub(crate) fn platform_glyph(platform: &str) -> &'static str {
     let p = platform.to_ascii_lowercase();
     if p.contains("ipad") || p.contains("tablet") {
         "Tablet"
@@ -49,7 +49,7 @@ fn writes_row(s: &State, t: &'static Tokens) -> El {
     let policy = s.device_trust_policy();
     let unrestricted = policy == RemotePolicy::Unrestricted;
     let writes = host_writes(s);
-    let checked = unrestricted && writes == Some(true);
+    let checked = s.remote_access_writes() == Some(true);
     // Only this desktop (or a Rune web tab with its host-local credential) may change it
     // (React `writesUnavailable` = `HOST_REMOTE_WRITES_HOST_ONLY`).
     let changeable = s.full_control_changeable();
@@ -189,20 +189,11 @@ fn fill_text_device(words: &str, device: &str) -> String {
     model::remote_access::fill_text(words, &[("device", device)])
 }
 
-/// One approved device: icon, name, This device tag, meta line, access control and `…` menu.
-fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, layer: &mut Vec<El>, phone: bool) -> El {
-    let c = &t.colors;
-    let id = device.id.clone();
-    let now_ms = s.device_trust_now_ms();
-    let is_current = s.device_trust.list.current_device_id.as_deref() == Some(id.as_str());
-    let busy = s.device_trust.list.is_busy(&id);
-    // An old access link (legacy token) offers Pair again; it or a device whose token needs
-    // rotating carries the rotate warning (React `DevicesGroup`).
-    let legacy = is_compat_device(device);
-    let rotate = legacy || device.requires_token_rotation;
+/// "{platform} · {how it joined} · Last seen {rel}" (React `deviceMetaLine`).
+pub(crate) fn device_meta(s: &State, device: &DevicePublic, now_ms: u64) -> String {
     let rel = format_device_last_seen_with(device.last_seen, now_ms, |ms| crate::ids::short_date_with_year(ms as f64));
     let last_seen = fill("devices.lastSeen", &[("rel", &rel)]);
-    let meta = if legacy {
+    if is_compat_device(device) {
         // A legacy token keeps whatever access it was granted, Make changes included.
         let access = if device.access == DeviceAccess::FullControl {
             copy("devices.access.makeChanges")
@@ -214,7 +205,21 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, layer: &mut 
         let login = s.remote_access_login();
         let joined = joined_label(device.origin == DeviceOrigin::Connect, login.as_deref());
         format!("{} · {joined} · {last_seen}", device.platform)
-    };
+    }
+}
+
+/// One approved device: icon, name, This device tag, meta line, access control and `…` menu.
+fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, layer: &mut Vec<El>, phone: bool) -> El {
+    let c = &t.colors;
+    let id = device.id.clone();
+    let now_ms = s.device_trust_now_ms();
+    let is_current = s.device_trust.list.current_device_id.as_deref() == Some(id.as_str());
+    let busy = s.device_trust.list.is_busy(&id);
+    // An old access link (legacy token) offers Pair again; it or a device whose token needs
+    // rotating carries the rotate warning (React `DevicesGroup`).
+    let legacy = is_compat_device(device);
+    let rotate = legacy || device.requires_token_rotation;
+    let meta = device_meta(s, device, now_ms);
     let mut title = row().gap(8.0).items_center().child(text(device.name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate());
     if is_current {
         title = title.child(tag(t, format!("device-this-{id}"), copy("devices.thisDevice")));
@@ -247,10 +252,10 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, layer: &mut 
                 .on_press(|s: &mut State| s.remote_access_open_sheet()),
         );
     } else {
-        let writes_on = host_writes(s) == Some(true) && s.device_trust_policy() == RemotePolicy::Unrestricted;
+        let writes = s.remote_access_writes();
         let blocked = access_change_blocked(device.access, s.device_trust_policy());
-        let disabled = !writes_on || blocked || busy;
-        let chosen = usize::from(device.access == DeviceAccess::FullControl);
+        let disabled = writes != Some(true) || blocked || busy;
+        let chosen = usize::from(shown_device_access(device.access, writes) == DeviceAccess::FullControl);
         let target = device.clone();
         actions = actions.child(segmented(
             t,
@@ -380,6 +385,9 @@ pub(crate) fn devices(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
         }
     }
     let mut content = vec![card(t, "remote-access-devices-card", rows)];
+    if !list.loading && list.error_message.is_none() {
+        content.extend(crate::device_trust_removed::removed_card(s, t, &sorted));
+    }
     content.extend(after);
     content.extend(crate::settings_remote_access_approval::approval_error(s, t));
     let count = approved.len() + pending.len();

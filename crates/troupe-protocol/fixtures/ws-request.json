@@ -899,6 +899,20 @@
       "deviceId": "device-pending"
     }
   },
+  "devices.restore": {
+    "id": "req-devices-restore",
+    "type": "devices.restore",
+    "payload": {
+      "deviceId": "device-revoked"
+    }
+  },
+  "devices.forget": {
+    "id": "req-devices-forget",
+    "type": "devices.forget",
+    "payload": {
+      "deviceId": "device-revoked"
+    }
+  },
   "devices.request_changes": {
     "id": "req-devices-request-changes",
     "type": "devices.request_changes",

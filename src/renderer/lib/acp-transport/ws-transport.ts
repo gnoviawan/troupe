@@ -60,6 +60,7 @@ import type {
   AuthHost,
   DeviceAccess,
   DevicePublic,
+  DevicesForgetReply,
   DevicesListReply,
   DevicesRejectReply,
   DevicesRequestChangesReply,
@@ -2339,6 +2340,14 @@ export class WsAcpTransport implements AcpTransport {
 
   async revokeDevice(deviceId: string): Promise<DevicesRevokeReply> {
     return this.request<DevicesRevokeReply>('devices.revoke', { deviceId })
+  }
+
+  async restoreDevice(deviceId: string): Promise<DevicePublic> {
+    return this.request<DevicePublic>('devices.restore', { deviceId })
+  }
+
+  async forgetDevice(deviceId: string): Promise<DevicesForgetReply> {
+    return this.request<DevicesForgetReply>('devices.forget', { deviceId })
   }
 
   async setDeviceAccess(deviceId: string, access: DeviceAccess): Promise<DevicePublic> {
