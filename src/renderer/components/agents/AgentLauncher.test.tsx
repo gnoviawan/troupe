@@ -132,6 +132,7 @@ const {
   mockInstallAcpAgent,
   mockSaveFactoryKey,
   mockDetachAgentForNewCredentials,
+  mockRenewAgentCredentials,
   mockAddAgentChatTab,
   mockRemapAgentChatSession,
   mockHideAgentLauncher,
@@ -179,6 +180,7 @@ const {
   mockInstallAcpAgent: vi.fn(),
   mockSaveFactoryKey: vi.fn(),
   mockDetachAgentForNewCredentials: vi.fn(),
+  mockRenewAgentCredentials: vi.fn(),
   mockAddAgentChatTab: vi.fn(),
   mockRemapAgentChatSession: vi.fn(),
   mockHideAgentLauncher: vi.fn(),
@@ -752,7 +754,8 @@ vi.mock('@/stores/acp-store', async () => {
     prepareChatKey,
     agentReuseKey,
     hasModelRelevantOptionsCache,
-    persistComposerOptions: mockPersistComposerOptions
+    persistComposerOptions: mockPersistComposerOptions,
+    renewAgentCredentials: mockRenewAgentCredentials
   }
 })
 
@@ -1581,6 +1584,7 @@ describe('AgentLauncher ACP new thread', () => {
     await waitFor(() =>
       expect(mockDetachAgentForNewCredentials).toHaveBeenCalledWith(defaultAgent.configId, '/work')
     )
+    expect(mockRenewAgentCredentials).toHaveBeenCalledWith(defaultAgent.configId, 'p1')
     expect(mockAuthenticateAgent).not.toHaveBeenCalled()
     await waitFor(() =>
       expect(mockPrepareChat).toHaveBeenCalledWith(defaultAgent.configId, '/work', undefined, 'p1')

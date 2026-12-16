@@ -9,7 +9,13 @@ const mocks = vi.hoisted(() => ({
   onExit: vi.fn(),
   getExitCode: vi.fn(),
   toastError: vi.fn(),
-  log: vi.fn((_entry: { level: string; source: string; message: string }) => Promise.resolve())
+  log: vi.fn((_entry: { level: string; source: string; message: string }) => Promise.resolve()),
+  renew: vi.fn((_configId: string, _projectId: string) => {})
+}))
+
+vi.mock('@/stores/acp-store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/acp-store')>()),
+  renewAgentCredentials: mocks.renew
 }))
 
 vi.mock('@/lib/terminal-api', () => ({
@@ -32,6 +38,7 @@ const begin = (onSignedIn = vi.fn()) =>
     agentName: 'Devin',
     configId: 'devin-config',
     cwd: '/w/alpha',
+    projectId: 'p-alpha',
     onSignedIn
   })
 
@@ -41,6 +48,7 @@ describe('beginLoginTerminalSignIn', () => {
     exitListeners = []
     authenticateAgent.mockReset().mockResolvedValue(undefined)
     detachAgentForNewCredentials.mockReset()
+    mocks.renew.mockReset()
     mocks.toastError.mockReset()
     mocks.log.mockClear()
     mocks.onExit.mockReset().mockImplementation((cb: (id: string, code: number) => void) => {
@@ -118,6 +126,11 @@ describe('beginLoginTerminalSignIn', () => {
 
     emitExit('pty-1', 0)
     expect(detachAgentForNewCredentials).toHaveBeenCalledWith('devin-config', '/w/alpha')
+    // A warm spawn that started before the login ended must not become the next process.
+    expect(mocks.renew).toHaveBeenCalledWith('devin-config', 'p-alpha')
+    expect(mocks.renew.mock.invocationCallOrder[0]).toBeLessThan(
+      onSignedIn.mock.invocationCallOrder[0]
+    )
     expect(authenticateAgent).not.toHaveBeenCalled()
     expect(onSignedIn).toHaveBeenCalledTimes(1)
     expect(detachAgentForNewCredentials.mock.invocationCallOrder[0]).toBeLessThan(

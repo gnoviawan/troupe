@@ -146,6 +146,11 @@ fn the_login_terminal_opens_as_a_named_tab_and_exit_zero_reconnects_then_reads_t
     assert!(authenticates(&s).is_empty(), "a terminal method is never sent to authenticate");
     assert_eq!(s.agent_auth.login.method_of(AGENT), None, "the sign-in is over");
     assert!(!s.session.chat.acp.config_to_live_agent.contains_key(KEY), "the old process is no longer reused");
+    assert_eq!(
+        s.session.chat.acp.credential_epoch(CONFIG, "p-a"),
+        1,
+        "the credential epoch moved, so a warm spawn from before the login is not joined"
+    );
     assert!(
         s.session.chat.acp.config_to_live_agent.keys().any(|k| k.starts_with(KEY) && k.ends_with(AGENT)),
         "it stays resolvable under a detached key"

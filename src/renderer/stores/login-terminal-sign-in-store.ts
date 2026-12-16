@@ -2,7 +2,7 @@ import { toast } from 'sonner'
 import { create } from 'zustand'
 import { logFrontendError } from '@/lib/log-api'
 import { terminalApi } from '@/lib/terminal-api'
-import { useAcpStore } from '@/stores/acp-store'
+import { renewAgentCredentials, useAcpStore } from '@/stores/acp-store'
 
 /**
  * A terminal sign-in method's login terminal, from the press until its
@@ -61,12 +61,13 @@ export function beginLoginTerminalSignIn(opts: {
   agentId: string
   methodId: string
   agentName: string
-  /** The agent's config and folder: the reuse key whose process is replaced on success. */
+  /** The agent's config, folder and project: whose process is replaced on success. */
   configId: string
   cwd: string
+  projectId: string
   onSignedIn: () => void
 }): LoginTerminalWatch | null {
-  const { agentId, methodId, agentName, configId, cwd, onSignedIn } = opts
+  const { agentId, methodId, agentName, configId, cwd, projectId, onSignedIn } = opts
   if (useLoginTerminalSignInStore.getState().byAgent[agentId]) {
     void logFrontendError({
       level: 'info',
@@ -123,8 +124,11 @@ export function beginLoginTerminalSignIn(opts: {
     }
     // Reconnect (ACP terminal auth): keep the old process for its live chats
     // under a detached key, so the next prepare spawns a fresh agent that
-    // initializes with the new credentials. No `authenticate` is sent.
+    // initializes with the new credentials. No `authenticate` is sent. The
+    // credential epoch moves too: a warm spawn that started before the login
+    // ended then neither joins the next prepare nor keeps the reuse key.
     try {
+      renewAgentCredentials(configId, projectId)
       useAcpStore.getState().detachAgentForNewCredentials(configId, cwd)
       void logFrontendError({
         level: 'info',

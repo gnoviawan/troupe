@@ -202,6 +202,11 @@ impl State {
     fn login_terminal_signed_in(&mut self, agent_id: &str) {
         let Some(run) = self.agent_auth.login.runs.remove(agent_id) else { return };
         let cwd = self.selector_ctx(&run.host).cwd;
+        // The credential epoch moves first: a warm spawn that started before the login ended
+        // then neither joins the next prepare nor keeps the reuse key.
+        if let Some(project) = self.project_of(&run.host) {
+            self.acp_step(model::acp::Event::RenewAgentCredentials(run.config_id.clone(), project));
+        }
         if !cwd.is_empty() {
             self.session.chat.acp.detach_for_new_credentials(&run.config_id, &cwd);
         }

@@ -144,6 +144,7 @@ export function useAgentSignIn({
         agentName,
         configId: config.id,
         cwd,
+        projectId,
         onSignedIn
       })
       if (!watch) return
