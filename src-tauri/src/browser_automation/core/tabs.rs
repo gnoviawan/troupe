@@ -497,7 +497,11 @@ impl TabRegistry {
                 return Ok(FirstLoad::ViaBlank(pending.url));
             }
         };
-        self.tabs.insert(label.to_string(), TabRecord::new(owner, &url, opened));
+        let mut record = TabRecord::new(owner, &url, opened);
+        // No engine starts a load for a webview built at about:blank, so
+        // no load-finished would ever clear the flag.
+        record.loading = url != blank::BLANK;
+        self.tabs.insert(label.to_string(), record);
         Ok(FirstLoad::Direct(url))
     }
 

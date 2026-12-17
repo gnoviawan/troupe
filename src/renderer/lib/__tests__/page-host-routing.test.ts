@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WsAcpTransport } from '../acp-transport/ws-transport'
 import { __resetActiveHostRouteForTesting, resolveActiveHostWsUrl } from '../active-host-route'
+import { setActiveRemoteRoute } from '../active-remote-route'
 import {
   __resetHostAuthenticationForTesting,
   getActiveHostId,
@@ -303,5 +304,81 @@ describe('a page served by host H stays on the page origin for H', () => {
     await transport.connect()
     expect(probed).toEqual(['https://connect.usetroupe.dev'])
     transport.dispose()
+  })
+})
+
+describe('the terminal channel on a relay host follows the route the control channel adopts', () => {
+  const RELAY_TERMINAL_WS = 'wss://connect.usetroupe.dev/v1/relay/host-h/terminal/ws'
+
+  /** The Connect edge: its own /health is public; the host behind it is down. */
+  function stubConnectEdge(): string[] {
+    const asked: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        asked.push(url)
+        if (url === `${RELAY}/health`) return new Response('{"ok":true}', { status: 200 })
+        return new Response('{"code":"HOST_OFFLINE"}', { status: 503 })
+      })
+    )
+    return asked
+  }
+
+  async function hostedRelayHost(): Promise<void> {
+    vi.stubEnv('VITE_TROUPE_HOSTED_WEB', 'true')
+    stubOrigin('https://app.usetroupe.dev/')
+    await saveRelayHost('host-h')
+    setActiveHostId('host-h')
+  }
+
+  function adoptRelayRoute(): void {
+    setActiveRemoteRoute({
+      hostId: 'host-h',
+      hostPublicSpki: 'spki-host-h',
+      route: { url: RELAY, kind: 'relay' }
+    })
+  }
+
+  it('waits for the relay route instead of dialling the Connect origin', async () => {
+    await hostedRelayHost()
+    stubConnectEdge()
+    const client = new WebTerminalClient(undefined, WS)
+    const connecting = client.connect().catch(() => {})
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(RecordingWebSocket.instances.map((ws) => ws.url)).toEqual([])
+
+    adoptRelayRoute()
+    await vi.waitFor(() => expect(RecordingWebSocket.instances.length).toBe(1))
+    expect(RecordingWebSocket.instances[0].url).toBe(RELAY_TERMINAL_WS)
+    client.dispose()
+    void connecting
+  })
+
+  it('offline Reconnect reaches the host once the control channel adopts the relay route again', async () => {
+    await hostedRelayHost()
+    const asked = stubConnectEdge()
+    const client = new WebTerminalClient(undefined, WS)
+    const states: string[] = []
+    client.setConnectionStateListener((state) => states.push(state))
+    const internals = client as unknown as {
+      trackers: Map<string, { lastSeq: number; exited: boolean; refCount: number; claim: string }>
+      enterHostOffline(): void
+    }
+    internals.trackers.set('t1', { lastSeq: 0, exited: false, refCount: 1, claim: 'claim-t1' })
+    internals.enterHostOffline()
+    expect(states.at(-1)).toBe('host-offline')
+
+    // The edge's public /health would have counted as the host answering.
+    client.retryHostOffline()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(asked).toEqual([])
+    expect(RecordingWebSocket.instances).toEqual([])
+    expect(states.at(-1)).toBe('host-offline')
+
+    adoptRelayRoute()
+    await vi.waitFor(() => expect(RecordingWebSocket.instances.length).toBe(1))
+    expect(RecordingWebSocket.instances[0].url).toBe(RELAY_TERMINAL_WS)
+    expect(states.slice(-2)).toEqual(['reconnecting', 'connecting'])
+    client.dispose()
   })
 })

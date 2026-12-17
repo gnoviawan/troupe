@@ -40,6 +40,22 @@ export async function resolveSelectedSavedHost(): Promise<SavedHost | null> {
   )
 }
 
+/**
+ * True when the active remote host has a saved relay route. Such a host is reached
+ * only through the control channel's route race, which adopts the relay endpoint
+ * (`/v1/relay/<hostId>`) and its end-to-end encryption; the route's bare origin is
+ * the Connect service, so a socket must never fall back to it.
+ */
+export async function activeHostHasRelayRoute(): Promise<boolean> {
+  if (isTauriContext()) return false
+  await ensurePageHostKnown()
+  const activeId = getActiveHostId()
+  if (activeId === 'local' || isPageHost(activeId)) return false
+  await ensureRelayPairingHost(activeId)
+  const host = await savedHostsStore().getHost(activeId)
+  return host?.routes.some((route) => route.kind === 'relay') ?? false
+}
+
 /** Pick the preferred permitted HTTP(S) base URL for the active remote host. */
 export async function resolveActiveHostBaseUrl(epoch?: number): Promise<string | null> {
   if (isTauriContext()) return null

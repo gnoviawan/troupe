@@ -212,3 +212,73 @@ fn true_silence_still_fails_the_link() {
     assert!(reconnecting(&fx), "{fx:?}");
     assert_eq!(link.live(), None);
 }
+
+#[test]
+fn a_hidden_page_tells_the_host_and_a_shown_page_probes_at_once() {
+    let (mut link, socket) = live(Liveness::Heartbeat);
+
+    let hidden: Vec<_> = link
+        .step(LinkEvent::Visibility { hidden: true }, 1.0)
+        .into_iter()
+        .collect();
+    assert_eq!(
+        hidden,
+        vec![LinkEffect::Lifecycle {
+            socket,
+            background: true
+        }]
+    );
+    assert!(link.hidden());
+
+    let shown: Vec<_> = link
+        .step(LinkEvent::Visibility { hidden: false }, 3.0)
+        .into_iter()
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            LinkEffect::Lifecycle {
+                socket,
+                background: false
+            },
+            LinkEffect::Ping(socket),
+            LinkEffect::WakeAt(3.0 + PROBE_S),
+        ]
+    );
+}
+
+#[test]
+fn a_link_that_goes_live_while_hidden_signals_background() {
+    let mut link = LinkMachine::new(1, Liveness::Heartbeat);
+    assert!(
+        link.step(LinkEvent::Visibility { hidden: true }, 0.0)
+            .is_empty()
+    );
+    let socket = opened(&mut link, 0.1);
+
+    let fx: Vec<_> = link
+        .step(LinkEvent::AuthOk(socket), 0.2)
+        .into_iter()
+        .collect();
+
+    assert!(
+        fx.contains(&LinkEffect::Lifecycle {
+            socket,
+            background: true
+        }),
+        "{fx:?}"
+    );
+}
+
+#[test]
+fn a_close_only_link_sends_no_lifecycle_frames() {
+    let (mut link, _) = live(Liveness::CloseOnly);
+    assert!(
+        link.step(LinkEvent::Visibility { hidden: true }, 1.0)
+            .is_empty()
+    );
+    assert!(
+        link.step(LinkEvent::Visibility { hidden: false }, 2.0)
+            .is_empty()
+    );
+}

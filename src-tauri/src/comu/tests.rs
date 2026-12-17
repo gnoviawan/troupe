@@ -301,6 +301,40 @@ async fn self_guard_blocks_own_pid_window_desktop_click_and_run_steps() {
     assert_eq!(tickets.prompt_count(), 0);
 }
 
+/// Rune desktop (#2971): the host runs in `troupe-server`, and Troupe's
+/// window belongs to its parent `troupe-rune.exe`, another pid. The window
+/// is still Troupe's own.
+#[tokio::test]
+async fn self_guard_blocks_the_rune_window_of_another_pid() {
+    const RUNE_PID: i64 = 777;
+    let mut windows = sample_windows();
+    windows[0].pid = RUNE_PID;
+    windows[0].app_name = "troupe-rune.exe".to_string();
+    windows[0].bundle_id = None;
+    let dir = TempDir::new().unwrap();
+    let policy = Arc::new(ComuPolicyService::new(dir.path().to_path_buf(), vec![]));
+    let tickets = ScriptedTickets::new([TicketOutcome::Answered(ConsentOption::AllowSession)]);
+    let backend = FakeComuBackend::new(windows);
+    let host = DesktopComuHost::with_backend(
+        backend.clone(),
+        vec![],
+        tickets.clone(),
+        policy,
+        Arc::new(|_| "proj-1".to_string()),
+        OWN_PID,
+    );
+    for (tool, args) in [
+        ("comu_click", json!({ "window_id": 100, "x": 50.0, "y": 50.0 })),
+        ("comu_click", json!({ "x": 200.0, "y": 200.0 })),
+        ("comu_launch_app", json!({ "name": "troupe-rune.exe" })),
+        ("comu_kill_app", json!({ "name": "troupe-server.exe" })),
+    ] {
+        let out = host.execute("s1", "a1", tool, args.clone()).await;
+        assert_eq!(refusal_code(&out), Some("self_target_blocked"), "{tool} {args}");
+    }
+    assert_eq!(backend.call_count(), 0);
+}
+
 #[tokio::test]
 async fn consent_caches_session_grant_and_persists_project_approval() {
     let dir = TempDir::new().unwrap();
