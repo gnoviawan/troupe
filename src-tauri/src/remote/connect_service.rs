@@ -758,8 +758,11 @@ fn record_host_not_linked(state_dir: &Path, sent_token: &str, sent_url: &str) ->
             *health = LinkHealth::Lost { failed_beats: failed_beats.saturating_add(1) };
             failed_beats == 0
         };
-        if first {
+        // Retried on every lost beat so a failed first write still reaches the status CLI.
+        if !link_lost_marked(state_dir) {
             set_link_lost_marker(state_dir, true);
+        }
+        if first {
             log::warn!(
                 "Troupe Connect heartbeat failed: {HOST_NOT_LINKED}; Connect has no record of this computer. \
                  Marking the link lost; link it again from Remote access"
@@ -1090,6 +1093,9 @@ pub async fn poll_headless_link_once(
                 }
                 cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
                 PendingHeadlessRequest::clear(state_dir);
+                let rt = runtime_for_dir(state_dir);
+                mark_link_healthy(state_dir, &rt);
+                *rt.last_error.lock() = None;
                 Ok(())
             })?;
             notify_config_changed(state_dir);

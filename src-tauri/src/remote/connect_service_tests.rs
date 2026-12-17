@@ -1022,3 +1022,60 @@ async fn a_host_not_linked_reply_for_a_replaced_token_does_not_mark_the_new_link
     assert!(record_host_not_linked(dir.path(), "thl_fresh", "https://connect.example"));
     assert!(current_status(dir.path()).link_lost);
 }
+
+#[tokio::test]
+async fn a_headless_relink_clears_a_lost_link() {
+    let issuer_dir = TempDir::new().unwrap();
+    let issuer_spki = crate::web::auth::identity::HostIdentity::load_or_create(issuer_dir.path(), "issuer")
+        .expect("issuer identity")
+        .public_spki;
+    let app = Router::new().route(
+        "/v1/host-requests/{id}",
+        get(move || {
+            let spki = issuer_spki.clone();
+            async move {
+                Json(json!({
+                    "status": "approved",
+                    "hostLinkToken": "thl_relinked",
+                    "issuerPublicSpki": spki,
+                    "githubUserId": 77,
+                    "githubLogin": "octo"
+                }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let dir = TempDir::new().unwrap();
+    linked_to(&dir, &url);
+    assert!(record_host_not_linked(dir.path(), "thl_forgotten", &url));
+    // `troupe-server connect` relinks in its own process: only the on-disk marker says lost.
+    *runtime_for_dir(dir.path()).link_health.lock() = LinkHealth::Healthy;
+    assert!(current_status(dir.path()).link_lost);
+
+    PendingHeadlessRequest {
+        version: 1,
+        connect_url: url.clone(),
+        request_id: "req-relink".into(),
+        code: "123456".into(),
+        target_github_login: None,
+        link_url: None,
+        display_name: None,
+        expires_at_ms: now_ms() + 120_000,
+    }
+    .save(dir.path())
+    .unwrap();
+    let status = poll_headless_link_once(dir.path(), &url, "req-relink", None)
+        .await
+        .expect("approved")
+        .expect("status present");
+
+    assert!(status.linked);
+    assert!(!status.link_lost);
+    assert_eq!(status.last_error, None);
+    assert!(!current_status(dir.path()).link_lost);
+}
