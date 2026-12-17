@@ -381,6 +381,11 @@ jobs:
 
       - name: Test
         working-directory: apps/rune
+        # Windows test threads start at 1 MiB. A debug build of the full shell
+        # overflows that in composer_selector_tests (the model-pick slide).
+        # Linux threads start at 8 MiB, which the same test fits in.
+        env:
+          RUST_MIN_STACK: ${{ runner.os == 'Windows' && '8388608' || '' }}
         run: cargo test --workspace --all-features
 
       # GitHub's Ubuntu image names lavapipe's ICD lvp_icd.<arch>.json.
