@@ -110,7 +110,7 @@ export const RAIL: Surface[] = [
     id: 'rail.delete-project',
     area: 'rail',
     title: 'Delete project confirm',
-    source: { overlay: ['components/ProjectSidebar.tsx'] },
+    source: { overlay: ['components/sidebar/rail-dialogs.tsx'] },
     steps: [
       DASHBOARD,
       step(
@@ -124,7 +124,7 @@ export const RAIL: Surface[] = [
     id: 'rail.delete-group',
     area: 'rail',
     title: 'Delete group confirm',
-    source: { overlay: ['components/ProjectSidebar.tsx'] },
+    source: { overlay: ['components/sidebar/rail-dialogs.tsx'] },
     blocked: NO_GROUP,
     steps: []
   },

@@ -1,323 +1,28 @@
-import type { DetectedShells } from '@shared/types/ipc.types'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { toast } from 'sonner'
 import { OlderChatsGroup } from '@/components/shell/OlderChatsGroup'
 import { QuickChatsGroup } from '@/components/shell/QuickChatsGroup'
-import { shellApi } from '@/lib/api'
-import { pickFolderAsProject } from '@/lib/project-folder'
 import { cn } from '@/lib/utils'
-import { useProjectActions, useProjectStore } from '@/stores/project-store'
-import type { Project, ProjectColor, ProjectGroup } from '@/types/project'
-import { ColorPickerPopover } from './ColorPickerPopover'
-import { ConfirmDialog } from './ConfirmDialog'
-import { NewGroupModal } from './NewGroupModal'
-import { NewWorktreeModal } from './NewWorktreeModal'
 import { useRailCollapsed } from './shell/rail/rail-density'
 import { RAIL_BLOCK_FADE_CLASS } from './shell/rail/rail-motion'
-import { useOpenRailWorktreeSwitcher } from './shell/rail/worktree-switcher'
 import { AddProjectMenu } from './sidebar/add-project-menu'
-import { GroupContextMenuContent } from './sidebar/group-context-menu'
-import {
-  ArchivedProjectContextMenuContent,
-  ProjectContextMenuContent
-} from './sidebar/project-context-menu'
 import { ProjectList } from './sidebar/project-list'
-import { layoutRailProjects } from './sidebar/rail-project-order'
+import { RailDialogs } from './sidebar/rail-dialogs'
 import { RAIL_SECTION_BUTTON_CLASS, RailSectionHeader } from './sidebar/rail-section-header'
 import { SSHResizableSection } from './sidebar/ssh-section'
-import type { ColorPickerState, ProjectSidebarProps } from './sidebar/types'
-import { useProjectRail } from './sidebar/use-project-rail'
-import { useRailImportChats } from './sidebar/use-rail-import-chats'
+import type { ProjectSidebarProps } from './sidebar/types'
+import { useRailController } from './sidebar/use-rail-controller'
 
 /**
- * The shell Rail's Projects section: header with one `+` menu, search, the
- * project list (diff stat on each row, no chat lists) and the SSH section. The
- * Rail container runs the worktree reconciler itself so it keeps running while
- * collapsed, and owns the footer.
+ * The shell Rail's Projects section: header with one `+` menu, the project
+ * list (each project's row, then the chats `renderProjectContent` puts under
+ * it), Quick chats, the SSH section and Older chats. State and handlers live
+ * in `useRailController`; this view only lays them out. The Rail container
+ * runs the worktree reconciler itself so it keeps running while collapsed,
+ * and owns the footer.
  */
-export function ProjectSidebar({
-  projects,
-  activeProjectId,
-  onSelectProject,
-  onNewProject,
-  onUpdateProject,
-  onDeleteProject,
-  onArchiveProject,
-  onRestoreProject,
-  onReorderProjects,
-  onSSHConnect,
-  onSelectSSHProfile,
-  activeSSHProfileId,
-  renderProjectContent
-}: ProjectSidebarProps): React.JSX.Element {
+export function ProjectSidebar(props: ProjectSidebarProps): React.JSX.Element {
+  const { onSSHConnect, onSelectSSHProfile, activeSSHProfileId, renderProjectContent } = props
   const collapsed = useRailCollapsed()
-  const {
-    addGroup,
-    removeGroup,
-    renameGroup,
-    toggleGroupCollapse,
-    moveProjectToGroup,
-    reorderGroups,
-    reorderProjectInGroup,
-    updateGroup
-  } = useProjectActions()
-  const storeGroups = useProjectStore((state) => state.groups)
-  const groups = useMemo(() => storeGroups ?? [], [storeGroups])
-
-  // Show archived toggle state
-  const [showArchived, setShowArchived] = useState(false)
-
-  // Group management states
-  const [editingGroupId, setEditingGroupId] = useState<string | null>(null)
-  const [editGroupName, setEditGroupName] = useState('')
-  // Open when non-null; `projectIdToMove` moves that project into the new group.
-  const [newGroupModal, setNewGroupModal] = useState<{ projectIdToMove?: string } | null>(null)
-  const [groupDeleteConfirm, setGroupDeleteConfirm] = useState<{
-    group: ProjectGroup
-    deleteProjects: boolean
-  } | null>(null)
-
-  // Last right-click coordinates, captured so the `ColorPickerPopover` (a
-  // Popover, not a Radix context menu) can open near the pointer after a
-  // "Change Color" menu item is selected. The Radix `<ContextMenuTrigger>`
-  // wrapping each row owns menu open/positioning.
-  const contextMenuPosRef = useRef({ x: 0, y: 0 })
-
-  const [activeDragOverGroupId, setActiveDragOverGroupId] = useState<string | null>(null)
-  const activeDragOverGroupIdRef = useRef<string | null>(null)
-
-  // Inline editing state
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [editName, setEditName] = useState('')
-
-  // Dialog targets: each dialog is open while its target is non-null.
-  const [colorPicker, setColorPicker] = useState<ColorPickerState | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<Project | null>(null)
-  const [worktreeProjectId, setWorktreeProjectId] = useState<string | null>(null)
-  const openWorktreeSwitcher = useOpenRailWorktreeSwitcher()
-
-  // Import chats (the `+` menu) into the open project's working copy.
-  const { onImportChats, dialog: importChatsDialog } = useRailImportChats(projects, activeProjectId)
-
-  const handleOpenColorPicker = useCallback(
-    (targetId: string, targetType: 'project' | 'group'): void => {
-      setColorPicker({ ...contextMenuPosRef.current, targetId, targetType })
-    },
-    []
-  )
-
-  const closeColorPicker = useCallback((): void => {
-    setColorPicker(null)
-  }, [])
-
-  const handleColorChange = useCallback(
-    (color: ProjectColor): void => {
-      if (!colorPicker) return
-      if (colorPicker.targetType === 'project') {
-        onUpdateProject(colorPicker.targetId, { color })
-      } else {
-        updateGroup(colorPicker.targetId, { color })
-      }
-    },
-    [colorPicker, onUpdateProject, updateGroup]
-  )
-
-  // Available shells state
-  const [availableShells, setAvailableShells] = useState<DetectedShells | null>(null)
-
-  // Fetch available shells on mount
-  useEffect(() => {
-    const fetchShells = async () => {
-      try {
-        const result = await shellApi.getAvailableShells()
-        if (result.success) {
-          setAvailableShells(result.data)
-        }
-      } catch {
-        // Ignore errors
-      }
-    }
-    void fetchShells()
-  }, [])
-
-  const {
-    status: projectStatus,
-    openProject,
-    openNeedsYou
-  } = useProjectRail({ activeProjectId, onSelectProject })
-  const handleCreateGroupSubmit = useCallback(
-    (name: string) => {
-      const newGroupId = addGroup(name)
-      if (newGroupModal?.projectIdToMove) {
-        moveProjectToGroup(newGroupModal.projectIdToMove, newGroupId)
-      }
-    },
-    [addGroup, moveProjectToGroup, newGroupModal]
-  )
-
-  const handleAddNewProjectToGroup = useCallback(
-    async (groupId: string) => {
-      try {
-        const result = await pickFolderAsProject()
-        if (result.kind === 'cancelled' || result.kind === 'restore-failed') return
-        moveProjectToGroup(result.project.id, groupId)
-        toast(
-          result.kind === 'added' ? 'Project created' : 'Project moved',
-          result.kind === 'added'
-            ? { description: `Created project "${result.project.name}" and added to group.` }
-            : {
-                description: `"${result.project.name}" was already a project. Moved it to the group.`
-              }
-        )
-      } catch (err) {
-        console.error('Failed to create project:', err)
-        toast.error('Error', {
-          description: `Failed to create project from folder: ${err instanceof Error ? err.message : String(err)}`
-        })
-      }
-    },
-    [moveProjectToGroup]
-  )
-
-  // Shared by project and group rows.
-  const handleRowContextMenu = useCallback((e: React.MouseEvent): void => {
-    // F1: no preventDefault() — Radix's `<ContextMenuTrigger asChild>` composes
-    // this handler ahead of its own handleOpen (checkForDefaultPrevented: true);
-    // a preventDefault here would make Radix skip opening the menu. Radix's
-    // own handleContextMenu already suppresses the native menu.
-    e.stopPropagation()
-    // Capture the pointer for the ColorPickerPopover.
-    contextMenuPosRef.current = { x: e.clientX, y: e.clientY }
-  }, [])
-
-  const handleStartRenameGroup = useCallback((group: ProjectGroup): void => {
-    setEditingGroupId(group.id)
-    setEditGroupName(group.name)
-  }, [])
-
-  const handleConfirmDeleteGroup = useCallback(
-    (group: ProjectGroup, deleteProjects: boolean): void => {
-      setGroupDeleteConfirm({ group, deleteProjects })
-    },
-    []
-  )
-
-  const handleDeleteGroup = useCallback((): void => {
-    if (groupDeleteConfirm) {
-      removeGroup(groupDeleteConfirm.group.id, groupDeleteConfirm.deleteProjects)
-    }
-    setGroupDeleteConfirm(null)
-  }, [groupDeleteConfirm, removeGroup])
-
-  // Split active and archived projects
-  const activeProjects = useMemo(() => projects.filter((p) => !p.isArchived), [projects])
-  const archivedProjects = useMemo(() => projects.filter((p) => p.isArchived), [projects])
-
-  const renderGroupContextMenu = useCallback(
-    (group: ProjectGroup): React.ReactNode => (
-      <GroupContextMenuContent
-        group={group}
-        activeProjects={activeProjects}
-        onStartRename={handleStartRenameGroup}
-        onOpenColorPicker={handleOpenColorPicker}
-        moveProjectToGroup={moveProjectToGroup}
-        onImportProject={(groupId) => void handleAddNewProjectToGroup(groupId)}
-        onConfirmDelete={handleConfirmDeleteGroup}
-      />
-    ),
-    [
-      activeProjects,
-      handleStartRenameGroup,
-      handleOpenColorPicker,
-      moveProjectToGroup,
-      handleAddNewProjectToGroup,
-      handleConfirmDeleteGroup
-    ]
-  )
-
-  const handleStartRename = useCallback((project: Project): void => {
-    setEditingId(project.id)
-    setEditName(project.name)
-  }, [])
-
-  const handleSaveRename = useCallback(
-    (projectId: string): void => {
-      if (editName.trim()) {
-        onUpdateProject(projectId, { name: editName.trim() })
-      }
-      setEditingId(null)
-      setEditName('')
-    },
-    [editName, onUpdateProject]
-  )
-
-  const handleCancelRename = useCallback((): void => {
-    setEditingId(null)
-    setEditName('')
-  }, [])
-
-  const handleDelete = useCallback((): void => {
-    if (deleteTarget) {
-      onDeleteProject(deleteTarget.id)
-    }
-    setDeleteTarget(null)
-  }, [deleteTarget, onDeleteProject])
-
-  const renderProjectContextMenu = useCallback(
-    (project: Project): React.ReactNode => (
-      <ProjectContextMenuContent
-        project={project}
-        groups={groups}
-        availableShells={availableShells}
-        onStartRename={handleStartRename}
-        onOpenColorPicker={handleOpenColorPicker}
-        onUpdateProject={onUpdateProject}
-        moveProjectToGroup={moveProjectToGroup}
-        onCreateGroupForProject={(projectId) => setNewGroupModal({ projectIdToMove: projectId })}
-        onNewWorktree={setWorktreeProjectId}
-        onSwitchWorktree={openWorktreeSwitcher}
-        onArchiveProject={onArchiveProject}
-        onConfirmDelete={setDeleteTarget}
-      />
-    ),
-    [
-      availableShells,
-      handleStartRename,
-      handleOpenColorPicker,
-      onUpdateProject,
-      onArchiveProject,
-      groups,
-      moveProjectToGroup,
-      openWorktreeSwitcher
-    ]
-  )
-
-  const renderArchivedProjectContextMenu = useCallback(
-    (project: Project): React.ReactNode => (
-      <ArchivedProjectContextMenuContent
-        project={project}
-        onRestoreProject={onRestoreProject}
-        onConfirmDelete={setDeleteTarget}
-      />
-    ),
-    [onRestoreProject]
-  )
-
-  const colorPickerTarget =
-    colorPicker?.targetType === 'project'
-      ? projects.find((p) => p.id === colorPicker.targetId)
-      : groups.find((g) => g.id === colorPicker?.targetId)
-
-  // Groups in group order, then the ungrouped projects (both Rail densities).
-  const { groups: visibleGroups, ungrouped: ungroupedActiveProjects } = useMemo(
-    () => layoutRailProjects(projects, groups),
-    [projects, groups]
-  )
-
-  // With groups, "Groups" and "Projects" headers sit inside the list, so the
-  // sidebar's own Projects header steps aside. With no group (or nothing to
-  // list) it stays, and so does its + menu, the path to the first group.
-  const railSections = visibleGroups.length > 0 && projects.length > 0
+  const { railSections, header, list, dialogs } = useRailController(props)
 
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col">
@@ -328,9 +33,9 @@ export function ProjectSidebar({
         <div className="px-2">
           <RailSectionHeader label="Projects">
             <AddProjectMenu
-              onNewProject={onNewProject}
-              onNewGroup={() => setNewGroupModal({})}
-              onImportChats={onImportChats}
+              onNewProject={header.onNewProject}
+              onNewGroup={header.onNewGroup}
+              onImportChats={header.onImportChats}
               buttonClassName={RAIL_SECTION_BUTTON_CLASS}
             />
           </RailSectionHeader>
@@ -339,43 +44,7 @@ export function ProjectSidebar({
 
       {/* Project List */}
       <ProjectList
-        projects={projects}
-        activeProjectId={activeProjectId}
-        groups={groups}
-        visibleGroups={visibleGroups}
-        activeDragOverGroupId={activeDragOverGroupId}
-        activeDragOverGroupIdRef={activeDragOverGroupIdRef}
-        setActiveDragOverGroupId={setActiveDragOverGroupId}
-        editingGroupId={editingGroupId}
-        editGroupName={editGroupName}
-        setEditGroupName={setEditGroupName}
-        setEditingGroupId={setEditingGroupId}
-        renameGroup={renameGroup}
-        toggleGroupCollapse={toggleGroupCollapse}
-        reorderGroups={reorderGroups}
-        reorderProjectInGroup={reorderProjectInGroup}
-        moveProjectToGroup={moveProjectToGroup}
-        renderGroupContextMenu={renderGroupContextMenu}
-        ungroupedActiveProjects={ungroupedActiveProjects}
-        editingId={editingId}
-        editName={editName}
-        projectStatus={projectStatus}
-        setEditName={setEditName}
-        handleSaveRename={handleSaveRename}
-        handleCancelRename={handleCancelRename}
-        onRowContextMenu={handleRowContextMenu}
-        renderProjectContextMenu={renderProjectContextMenu}
-        openNeedsYou={openNeedsYou}
-        openProject={openProject}
-        onReorderProjects={onReorderProjects}
-        archivedProjects={archivedProjects}
-        showArchived={showArchived}
-        setShowArchived={setShowArchived}
-        renderArchivedProjectContextMenu={renderArchivedProjectContextMenu}
-        railSections={railSections}
-        onNewProject={onNewProject}
-        onNewGroup={() => setNewGroupModal({})}
-        onImportChats={onImportChats}
+        {...list}
         renderProjectContent={renderProjectContent}
         trailing={<QuickChatsGroup />}
       />
@@ -393,60 +62,7 @@ export function ProjectSidebar({
 
       <OlderChatsGroup />
 
-      {/* Group Delete Confirmation Dialog */}
-      <ConfirmDialog
-        isOpen={groupDeleteConfirm !== null}
-        title="Delete group folder"
-        message={
-          groupDeleteConfirm?.deleteProjects
-            ? `Delete the group folder "${groupDeleteConfirm.group.name}" and all projects inside it? This action cannot be undone.`
-            : `Delete the group folder "${groupDeleteConfirm?.group.name ?? ''}"? Projects inside this group will be moved to the root folder list.`
-        }
-        confirmLabel="Delete"
-        cancelLabel="Cancel"
-        variant="danger"
-        onConfirm={handleDeleteGroup}
-        onCancel={() => setGroupDeleteConfirm(null)}
-      />
-
-      {/* Color Picker Popover */}
-      {colorPicker && colorPickerTarget && (
-        <ColorPickerPopover
-          x={colorPicker.x}
-          y={colorPicker.y}
-          currentColor={colorPickerTarget.color || 'blue'}
-          onSelectColor={handleColorChange}
-          onClose={closeColorPicker}
-        />
-      )}
-
-      {/* Delete Confirmation Dialog */}
-      <ConfirmDialog
-        isOpen={deleteTarget !== null}
-        title="Delete project"
-        message={`Delete "${deleteTarget?.name ?? ''}"? This action cannot be undone.`}
-        confirmLabel="Delete"
-        cancelLabel="Cancel"
-        variant="danger"
-        onConfirm={handleDelete}
-        onCancel={() => setDeleteTarget(null)}
-      />
-
-      {/* New Worktree Modal */}
-      <NewWorktreeModal
-        isOpen={worktreeProjectId !== null}
-        onClose={() => setWorktreeProjectId(null)}
-        projectId={worktreeProjectId ?? ''}
-      />
-
-      {importChatsDialog}
-
-      {/* New Group Modal */}
-      <NewGroupModal
-        isOpen={newGroupModal !== null}
-        onClose={() => setNewGroupModal(null)}
-        onSubmit={handleCreateGroupSubmit}
-      />
+      <RailDialogs {...dialogs} />
     </div>
   )
 }
