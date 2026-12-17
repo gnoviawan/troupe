@@ -60,7 +60,8 @@ import {
   deviceFetch,
   handleDeviceSessionRefusal,
   isDeviceTrustErrorCode,
-  SESSION_EXCHANGE_TIMEOUT_MS
+  SESSION_EXCHANGE_TIMEOUT_MS,
+  waitForDeviceHandshake
 } from '../device-session'
 import { isTauriContext } from '../tauri-runtime'
 import { flagRemotePolicyOff, getWebAuthGateState } from '../web-auth-gate'
@@ -108,8 +109,12 @@ async function noteDeviceTrustRefusal(
 }
 
 /** The in-flight exchange and the route it mints for; only that route joins it. */
-let inFlightDeviceSession: { route: ActiveRemoteRouteState; promise: Promise<boolean> } | null =
-  null
+let inFlightDeviceSession: {
+  route: ActiveRemoteRouteState
+  promise: Promise<DeviceSessionMintOutcome>
+} | null = null
+
+type DeviceSessionMintOutcome = 'minted' | 'failed' | 'timed-out'
 
 /**
  * Mint a memory-only device session for the active remote route (a Troupe
@@ -122,8 +127,15 @@ async function mintActiveRemoteDeviceSession(
   signal?: AbortSignal | null,
   route: ActiveRemoteRouteState | null = getActiveRemoteRoute()
 ): Promise<boolean> {
+  return (await mintActiveRemoteDeviceSessionOutcome(signal, route)) === 'minted'
+}
+
+async function mintActiveRemoteDeviceSessionOutcome(
+  signal?: AbortSignal | null,
+  route: ActiveRemoteRouteState | null = getActiveRemoteRoute()
+): Promise<DeviceSessionMintOutcome> {
   const remote = route
-  if (!remote || !isActiveRemoteRoute(remote)) return false
+  if (!remote || !isActiveRemoteRoute(remote)) return 'failed'
   const joined = inFlightDeviceSession
   if (
     joined &&
@@ -134,17 +146,17 @@ async function mintActiveRemoteDeviceSession(
   }
   const targetHostId = remote.hostId
   const endpointBase = remote.endpointBase
-  if (!targetHostId || !endpointBase) return false
+  if (!targetHostId || !endpointBase) return 'failed'
 
   const controller = new AbortController()
   let deadline: ReturnType<typeof setTimeout> | undefined
-  const timedOut = new Promise<boolean>((resolve) => {
+  const timedOut = new Promise<DeviceSessionMintOutcome>((resolve) => {
     deadline = setTimeout(() => {
       controller.abort(new Error('Remote device session exchange timed out'))
-      resolve(false)
+      resolve('timed-out')
     }, SESSION_EXCHANGE_TIMEOUT_MS)
   })
-  const exchange = (async () => {
+  const exchange = (async (): Promise<boolean> => {
     try {
       const [{ loadDeviceCredential }, { signDeviceChallenge }] = await Promise.all([
         import('../device-credential-store'),
@@ -212,7 +224,10 @@ async function mintActiveRemoteDeviceSession(
       return false
     }
   })()
-  const shared: Promise<boolean> = Promise.race([exchange, timedOut]).finally(() => {
+  const shared: Promise<DeviceSessionMintOutcome> = Promise.race([
+    exchange.then((minted): DeviceSessionMintOutcome => (minted ? 'minted' : 'failed')),
+    timedOut
+  ]).finally(() => {
     clearTimeout(deadline)
     if (inFlightDeviceSession?.promise === shared) inFlightDeviceSession = null
   })
@@ -459,7 +474,6 @@ export async function fetchServerWithAuth(
   signal?: AbortSignal | null,
   opts?: {
     requireSecureTransport?: boolean
-    ensureDeviceSession?: boolean
     refreshAuthOn401?: boolean
   }
 ): Promise<Response> {
@@ -487,9 +501,21 @@ export async function fetchServerWithAuth(
       : relayAdmissionUnknownResponse()
   }
   if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
-  if (opts?.ensureDeviceSession && !getActiveRemoteAuthHeaders().Authorization) {
-    await mintActiveRemoteDeviceSession(signal, remote)
+  // A pre-send exchange that hit its deadline is not retried on 401: that would
+  // hold the request for a second full deadline. Any other failure (no
+  // credential yet, a transient relay error) is retried, since enrollment or
+  // the relay may have recovered by the time the 401 comes back.
+  let preSendMintTimedOut = false
+  if (!getActiveRemoteAuthHeaders().Authorization) {
+    // Session first: a `/ws` handshake in flight may be enrolling this device,
+    // and a request sent before it lands is refused as `credential=none`.
+    await waitForDeviceHandshake(signal)
     if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
+    if (!getActiveRemoteAuthHeaders().Authorization) {
+      preSendMintTimedOut =
+        (await mintActiveRemoteDeviceSessionOutcome(signal, remote)) === 'timed-out'
+      if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
+    }
   }
   let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
   if (await noteE2eeOnlyRefusal(remote, res)) {
@@ -507,9 +533,11 @@ export async function fetchServerWithAuth(
   ) {
     return res
   }
-  if (res.status === 401 && opts?.refreshAuthOn401 !== false) {
+  if (res.status === 401 && opts?.refreshAuthOn401 !== false && !preSendMintTimedOut) {
     if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
     clearActiveRemoteDeviceSession()
+    await waitForDeviceHandshake(signal)
+    if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
     if (await mintActiveRemoteDeviceSession(signal, remote)) {
       if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
       res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
@@ -644,7 +672,7 @@ export async function postJsonOnce<T>(
         signal
       }),
       signal,
-      isFrontendLog ? { ensureDeviceSession: true, refreshAuthOn401: false } : undefined
+      isFrontendLog ? { refreshAuthOn401: false } : undefined
     )
     return await parseBody<T>(res, { suppressPolicyFlag: isFrontendLog })
   } catch (err) {

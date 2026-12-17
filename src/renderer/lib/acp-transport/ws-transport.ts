@@ -1,5 +1,9 @@
 import { toast } from 'sonner'
-import { setActiveRemoteRoute } from '../active-remote-route'
+import {
+  getRemoteRouteConnectHeaders,
+  routeEndpointBase,
+  setActiveRemoteRoute
+} from '../active-remote-route'
 import {
   DEVICE_CHALLENGE_WAIT_MS,
   DeviceApprovalRefusal,
@@ -16,10 +20,12 @@ import { recordDeviceEnrollment, recordDeviceRefusal } from '../device-auth-pers
 import { noteDeviceAuthenticated } from '../device-changes-request'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
 import {
+  canUseDeviceSession,
   hasStoredDeviceCredential,
   recordDeviceChannelMigration,
   resetDeviceMigrationState,
-  resolveKnownDeviceHostId
+  resolveKnownDeviceHostId,
+  trackDeviceHandshake
 } from '../device-session'
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from '../host-context'
 import { isActiveHostOnPage, notePageOriginHandshake } from '../page-host'
@@ -632,9 +638,22 @@ export class WsAcpTransport implements AcpTransport {
     return this.connectionState
   }
 
-  /** User retry (or a wake signal) while `host-offline`: ask `/health` now. */
+  /**
+   * The user's Reconnect. In `host-offline` it opens the socket again through the
+   * route race, as opening the host from the Connect list does, instead of waiting
+   * on `/health`: a route whose `/health` cannot answer (an edge refusal, a dead
+   * tunnel next to a live relay) must not leave the button doing nothing. Inside
+   * the quiet unreachable window it probes now and cuts the backoff short.
+   */
   retryHostOffline(): void {
+    if (this.disposed || this.tokenHalted) return
+    if (this.hostOffline) {
+      this.hostProbe.stop()
+      this.onHostAnswered()
+      return
+    }
     this.hostProbe.probeNow()
+    this.expediteReconnect()
   }
 
   /** Record + emit a connection-health transition (single funnel so the
@@ -860,6 +879,7 @@ export class WsAcpTransport implements AcpTransport {
     }
     if (this.connecting) return this.connecting
     this.connecting = this.openSocket()
+    if (canUseDeviceSession()) trackDeviceHandshake(this.connecting)
     try {
       await this.connecting
     } finally {
@@ -3504,7 +3524,19 @@ export class WsAcpTransport implements AcpTransport {
     for (let i = 0; i < plan.candidates.length; i += ROUTE_MAX_CONCURRENT_PROBES) {
       const batch = plan.candidates.slice(i, i + ROUTE_MAX_CONCURRENT_PROBES)
       const results = await Promise.all(
-        batch.map((candidate) => probeHostHealth(candidate.route.url))
+        batch.map((candidate) => {
+          // A relay route reaches the host only under `/v1/relay/<hostId>` and with
+          // the Connect edge header; its bare origin is the Connect service itself.
+          const endpointBase = routeEndpointBase(candidate.route, target.id)
+          if (!endpointBase) return Promise.resolve(false)
+          const headers = getRemoteRouteConnectHeaders({
+            hostId: target.id,
+            hostPublicSpki: target.publicSpki,
+            route: candidate.route,
+            endpointBase
+          })
+          return probeHostHealth(endpointBase, headers)
+        })
       )
       if (results.some(Boolean)) return true
     }
@@ -4711,8 +4743,17 @@ export class WsAcpTransport implements AcpTransport {
         return
       }
       this.socket.send(JSON.stringify(frame))
+      // CAP-3: the host drops its 5-min background ceiling on any normal frame,
+      // keepalive pings included. While hidden, re-assert it after every request:
+      // a hidden page's timers can be throttled or frozen past 75 s (#2983 lost a
+      // relayed socket that way).
+      if (this.authed && pageHidden()) this.sendLifecycleSignal('background')
     })
   }
+}
+
+function pageHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden'
 }
 
 /** The host's `{ receipt: "in_progress" }` answer to a resend of a running command. */

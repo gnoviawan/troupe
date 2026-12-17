@@ -687,6 +687,19 @@ fn main() -> ExitCode {
                 warn!("troupe-server: browser host not started: {error}");
             }
         }
+        // Computer Use: Rune desktop runs this server in the user's desktop
+        // session, so it hosts the `comu_*` tools as the Tauri app does. A
+        // headless server leaves them failing closed.
+        if launch.desktop {
+            match termul_manager_lib::comu::server::install(
+                &data_paths.state_dir,
+                &ws_relay,
+                &persistence,
+            ) {
+                Ok(()) => info!("troupe-server: desktop Computer Use host registered"),
+                Err(error) => warn!("troupe-server: Computer Use host not started: {error}"),
+            }
+        }
         // The MCP server list is one host-wide store value; a host that kept
         // one list per project file merges them into it once.
         termul_manager_lib::host_mcp::mcp_install::install_live(Arc::clone(&store));

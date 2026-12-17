@@ -336,8 +336,8 @@ impl TerminalClient {
                     fx.push(Effect::WakeAt(self.challenge_deadline));
                 }
                 LinkEffect::Authenticate(socket) => self.send_token_authenticate(socket, fx),
-                // `Liveness::CloseOnly` never probes: the protocol has no ping.
-                LinkEffect::Ping(_) => {}
+                // `Liveness::CloseOnly` never probes or signals: the protocol has neither.
+                LinkEffect::Ping(_) | LinkEffect::Lifecycle { .. } => {}
                 LinkEffect::WakeAt(due) => fx.push(Effect::WakeAt(due)),
                 LinkEffect::Up(socket) => {
                     let ids: Vec<String> = self.terminals.keys().cloned().collect();

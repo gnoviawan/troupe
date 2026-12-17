@@ -10,6 +10,7 @@ use crate::host_plaintext::{PlaintextGate, PlaintextHttp, admit};
 #[derive(Default)]
 struct FakeHost {
     gate: PlaintextGate,
+    session_wait: crate::host_session_wait::SessionWait,
     socket: SocketHttp,
     live: bool,
     http: Vec<String>,
@@ -21,6 +22,9 @@ struct FakeHost {
 impl GatedHost for FakeHost {
     fn gate(&mut self) -> &mut PlaintextGate {
         &mut self.gate
+    }
+    fn session_wait(&mut self) -> &mut crate::host_session_wait::SessionWait {
+        &mut self.session_wait
     }
     fn send_request(&mut self, request: HttpRequest, _tag: Fetch) {
         self.http.push(request.path);
