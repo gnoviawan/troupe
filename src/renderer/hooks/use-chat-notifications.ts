@@ -19,6 +19,11 @@
  * uses), falling back to `activeSessionId` on desktop. While the user is
  * watching, the in-app card / activity spinner is the UX — no OS ping.
  *
+ * A turn-end ping needs one more condition (#2940): the terminator must close
+ * the newest prompt turn THIS renderer opened. Replayed terminators (resubscribe
+ * after a dropped socket, restart/reload, history import) are not news, so an
+ * already-finished chat does not ping again on every replay.
+ *
  * Delivery goes through `sendDesktopNotification` (Tauri plugin on desktop,
  * Web Notifications API in the browser): permission denial is a silent no-op
  * there. NOTE (secure context): the Web Notifications API requires a secure
@@ -89,14 +94,30 @@ function chatNotificationTitle(sessionId: string): string {
 }
 
 /**
+ * True when `turnId` is the newest prompt turn THIS renderer opened for the
+ * session (`latestPromptTurnId`, the wire turn id the host echoes back).
+ *
+ * A terminator for any other turn is a replay, not news: a resubscribe after a
+ * dropped socket, a restart/reload, or a history import re-delivers turn ends
+ * that already happened (the transport's own `seenTurnIds` guard is per
+ * connection and is cleared on recovery). Notifying for those pings a chat
+ * that finished long ago — once per open chat tab, every replay.
+ */
+function closesNewestLocalTurn(sessionId: string, turnId: string | undefined): boolean {
+  if (!turnId) return false
+  return useAcpStore.getState().sessions[sessionId]?.latestPromptTurnId === turnId
+}
+
+/**
  * Gate + fire one chat notification. Never throws into the event handler.
  * `stopReason` (turn-finished notifications only) additionally suppresses a
- * notification for a user-initiated cancel.
+ * notification for a user-initiated cancel and for a turn end that does not
+ * close the session's newest locally opened turn.
  */
 function notifyChatEvent(
   sessionId: string,
   body: string,
-  opts: { stopReason?: string; eventId?: string } = {}
+  opts: { stopReason?: string; turnId?: string; eventId?: string } = {}
 ): void {
   const state = useAcpStore.getState()
   // Entrance warm-ups (warm-pool prepared sessions) are not real chats.
@@ -105,7 +126,8 @@ function notifyChatEvent(
   const sessionVisible = visibleChatSessionId() === sessionId
   const warranted =
     opts.stopReason !== undefined
-      ? shouldNotifyForTurnEnd({ pageHidden, sessionVisible, stopReason: opts.stopReason })
+      ? closesNewestLocalTurn(sessionId, opts.turnId) &&
+        shouldNotifyForTurnEnd({ pageHidden, sessionVisible, stopReason: opts.stopReason })
       : pageHidden || !sessionVisible
   if (!warranted) return
   if (!claimNotificationEventId(opts.eventId)) return
@@ -151,6 +173,7 @@ export function useChatNotifications(): void {
       acpApi.onEvent<PromptCompleteEvent>(ACP_EVENTS.promptComplete, (e) => {
         notifyChatEvent(e.sessionId, 'Agent finished', {
           stopReason: e.stopReason,
+          turnId: e.turnId,
           eventId: e.turnId
         })
       }),
