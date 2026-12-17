@@ -419,6 +419,7 @@ async fn tunnel_death_cannot_race_a_route_republication() {
         tunnel_dead: None,
         tunnel_generation: 0,
         tunnel_watchdog: None,
+        e2ee_guard: None,
     });
 
     let mut command = long_lived_command();
@@ -1525,5 +1526,124 @@ async fn current_public_url_is_none_after_the_listener_task_ends() {
     );
     assert_eq!(state.current_public_url(), None);
 
+    let _ = state.stop().await;
+}
+
+fn save_e2ee_only(dir: &std::path::Path, on: bool) {
+    crate::web::auth::connect_grant::ConnectConfigFile {
+        linked: true,
+        e2ee_only: on,
+        ..Default::default()
+    }
+    .save(dir)
+    .expect("save connect config");
+}
+
+/// A killed child that tokio has not reaped yet is a zombie: count it gone.
+#[cfg(target_os = "linux")]
+fn process_alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .is_some_and(|state| state != "Z")
+    })
+}
+
+async fn start_gated(state: &RemoteServerState, data: &SharedLiveData) {
+    let (acp, pty, relay, registry) = lifecycle_fixtures();
+    state
+        .start(
+            acp,
+            pty,
+            relay,
+            registry,
+            RemoteBindMode::Localhost,
+            true,
+            false,
+            data,
+            None,
+            None,
+        )
+        .await
+        .expect("start");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switching_e2ee_only_on_stops_a_running_quick_tunnel() {
+    let (data, _data_dir) = shared_live_fixture();
+    save_e2ee_only(&data.data_dir, false);
+    let state = RemoteServerState::new();
+    start_gated(&state, &data).await;
+    let child = long_lived_command().spawn().expect("spawn tunnel child");
+    #[cfg(target_os = "linux")]
+    let pid = child.id().expect("child pid");
+    state
+        .attach_tunnel("https://random-words.trycloudflare.com".to_string(), Some(child))
+        .expect("attach");
+    assert_eq!(
+        state.current_public_url().as_deref(),
+        Some("https://random-words.trycloudflare.com")
+    );
+
+    save_e2ee_only(&data.data_dir, true);
+    crate::remote::connect_service::notify_config_changed(&data.data_dir);
+
+    let mut withdrawn = false;
+    for _ in 0..40 {
+        if state.current_public_url().is_none() {
+            withdrawn = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(withdrawn, "E2EE-only must withdraw the public tunnel");
+    let status = state.status();
+    assert!(status.running, "the listener stays up for the Connect relay");
+    assert_eq!(status.tunnel_url, None);
+    #[cfg(target_os = "linux")]
+    {
+        let mut gone = false;
+        for _ in 0..40 {
+            if !process_alive(pid) {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(gone, "the cloudflared child must be killed");
+    }
+    let _ = state.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tunnel_cannot_attach_while_e2ee_only_is_on() {
+    let (data, _data_dir) = shared_live_fixture();
+    save_e2ee_only(&data.data_dir, true);
+    let state = RemoteServerState::new();
+    start_gated(&state, &data).await;
+    let child = long_lived_command().spawn().expect("spawn tunnel child");
+    #[cfg(target_os = "linux")]
+    let pid = child.id().expect("child pid");
+
+    let refused = state.attach_tunnel("https://random-words.trycloudflare.com".to_string(), Some(child));
+
+    assert_eq!(
+        refused,
+        Err("The web address is off while End-to-end encrypted only is on.".to_string())
+    );
+    assert_eq!(state.status().tunnel_url, None);
+    assert!(state.status().running);
+    #[cfg(target_os = "linux")]
+    {
+        let mut gone = false;
+        for _ in 0..40 {
+            if !process_alive(pid) {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(gone, "the refused child must be killed");
+    }
     let _ = state.stop().await;
 }

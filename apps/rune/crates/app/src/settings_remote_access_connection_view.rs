@@ -56,7 +56,7 @@ fn web_address_row(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let state = &s.about.tunnel;
     let name = s.remote_access_name();
     let admin = s.remote_policy_message();
-    let relay_only = state.relay_only;
+    let relay_only = s.web_address_blocked();
     let disabled = !s.tunnel_allowed() || state.loading || state.busy || state.load_failed || relay_only;
     let mut lines = vec![muted(t, fill("connection.webAddress.description", &[("name", &name)]))];
     if relay_only {
@@ -78,7 +78,7 @@ fn web_address_row(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         .on_pick(|s: &mut State, i| {
             s.close_select();
             let t = &s.about.tunnel;
-            if s.tunnel_allowed() && !t.busy && !t.loading && !t.load_failed && !t.relay_only {
+            if s.tunnel_allowed() && !t.busy && !t.loading && !t.load_failed && !s.web_address_blocked() {
                 s.about.tunnel.pick_web_address(i);
             }
         })
