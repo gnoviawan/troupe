@@ -535,6 +535,20 @@ fn agent_tab_ownership_follows_core_tab_registry_rules() {
         )
         .is_ok());
 
+        // Rune desktop's socket holds the host-local credential, not the
+        // host token (#2971): the owning chat attaches there too.
+        let (local_env, _local_tx, _rx3) = rig.client_env(&["chat-a"], Some("device-b"));
+        assert_eq!(caller_principal(&local_env).as_deref(), Some("host-local"));
+        let local_reply = handle_with_host(
+            "a3".into(),
+            "browser_tab_attach",
+            &json!({ "tabId": AGENT_TAB }),
+            &local_env,
+            &rig.host,
+        )
+        .await;
+        assert!(local_reply.ok, "a host-local owning chat must attach to its agent tab");
+
         // An unknown/unowned tab id is refused (never falls back to another tab).
         let unknown_reply = handle_with_host(
             "a2".into(),

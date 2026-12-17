@@ -80,11 +80,11 @@ pub async fn install(
     crate::browser_host::install(processes);
     let sinks: Vec<Arc<dyn EventSink>> = vec![relay.clone()];
 
-    let tickets = Arc::new(HostTickets::for_relay(Arc::clone(relay)));
-    match relay.rendezvous() {
-        Some(rendezvous) => rendezvous.set_host_tickets(Arc::clone(&tickets)),
+    let tickets = match relay.rendezvous() {
+        Some(rendezvous) => rendezvous
+            .host_tickets_or_attach(|| Arc::new(HostTickets::for_relay(Arc::clone(relay)))),
         None => return Err("the permission rendezvous is not attached".to_string()),
-    }
+    };
     let profile_control = Arc::new(LateProfileControl::default());
     let policy_service = Arc::new(BrowserPolicyService::new(
         root.join("policy"),
