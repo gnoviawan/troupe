@@ -624,7 +624,16 @@ impl State {
                 // The store shows what was read (with the edits still pending), so a step made
                 // before the retry lands (a project selected) has the host's arrangement under it.
                 self.sidebar_push();
-                let Some(op) = self.session.sidebar.pending.front().cloned() else { return self.sidebar_flush() };
+                let Some(op) = self.session.sidebar.pending.front().cloned() else {
+                    // The lost arrangement was dropped, so nothing is written. A frame that
+                    // arrived during the read was kept only as `missed`. Read it now, or the
+                    // rail stays on the older snapshot until the next edit.
+                    self.sidebar_flush();
+                    if !self.session.sidebar.writing && std::mem::take(&mut self.session.sidebar.missed) {
+                        return self.sidebar_reconcile();
+                    }
+                    return;
+                };
                 // An op behind a dropped arrangement starts its own attempts.
                 let attempt = if lost_arrangement && !matches!(op, Op::ArrangeProjects { .. }) { 1 } else { attempt };
                 let mut next = self.session.sidebar.layout.clone().unwrap_or_default();

@@ -257,6 +257,30 @@ fn arrangements_queued_behind_a_lost_one_are_dropped_too() {
 }
 
 #[test]
+fn a_frame_missed_while_a_dropped_arrangement_is_reread_is_read_again() {
+    let mut s = loaded();
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    s.projects_step(ProjectEvent::ReorderProjects(vec!["p-b".into(), "p-a".into(), "p-c".into()]));
+    let (write, _) = last_call(&s, WsRequestType::StoreWrite);
+    s.apply(cas_failed(write));
+    let (reread, _) = last_call(&s, WsRequestType::StoreRead);
+    let sampled = shared(Arrangement {
+        groups: vec![model::sidebar_layout::ArrangedGroup { id: "g".into(), name: "G".into(), color: None, collapsed: false, project_ids: vec!["p-c".into()] }],
+        ungrouped: vec!["p-a".into(), "p-b".into()],
+    });
+    let newer = shared(Arrangement { groups: vec![], ungrouped: vec!["p-c".into(), "p-b".into(), "p-a".into()] });
+    // The host commits a newer order after it samples the read, and the watch frame arrives first.
+    s.apply(Output::WatchDelta { watch: WsWatchName::Store, scope: KEY.into(), delta: json!({ "exists": true, "value": stored(&newer) }) });
+    s.apply(read_reply(reread, stored(&sampled)));
+    let (second, _) = last_call(&s, WsRequestType::StoreRead);
+    assert_ne!(second, reread, "the dropped arrangement leaves no write, so the missed frame is read");
+    s.apply(read_reply(second, stored(&newer)));
+    assert_eq!(names(&s), ["p-c", "p-b", "p-a"]);
+    assert_eq!(last_call(&s, WsRequestType::StoreWrite).0, write, "the dropped arrangement is not written");
+}
+
+#[test]
 fn a_frame_missed_during_a_read_is_read_again() {
     let mut s = loaded();
     s.apply(first_frame(None));
