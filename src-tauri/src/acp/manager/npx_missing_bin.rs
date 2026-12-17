@@ -17,8 +17,10 @@
 //! validates it and confirms on disk that the shim really is missing before
 //! removing the entry.
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use sha2::{Digest, Sha512};
 
@@ -288,7 +290,10 @@ pub(super) fn effective_npx_root(
         }
         default_npm_cache(config)
     };
-    let cache = from_config.or_else(from_process).or_else(from_default)?;
+    let cache = npm_reported_cache(config)
+        .or(from_config)
+        .or_else(from_process)
+        .or_else(from_default)?;
     let root = std::fs::canonicalize(cache.join("_npx")).ok()?;
     npx_roots.contains(&root).then_some(root)
 }
@@ -457,6 +462,104 @@ pub(super) fn is_bin_shim_missing(entry_dir: &Path, bin: &str) -> bool {
         bin_dir.join(bin)
     };
     matches!(std::fs::metadata(shim), Err(error) if error.kind() == ErrorKind::NotFound)
+}
+
+const NPM_CONFIG_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[cfg(test)]
+thread_local! {
+    /// What `npm config get cache` reports in tests; no npm is run.
+    pub(super) static NPM_CACHE_FOR_TEST: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The cache npm itself reports for this launch's environment (`npm config
+/// get cache`), which honours every `.npmrc` (project, user, global and the
+/// one bundled with npm). Without it a cache moved off the OS default is
+/// never found and a damaged entry there is never repaired (#2935). A repair
+/// asks several times, so one answer is reused briefly.
+pub(super) fn npm_reported_cache(config: &AgentConfig) -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        let _ = config;
+        NPM_CACHE_FOR_TEST.with(|cell| cell.borrow().clone())
+    }
+    #[cfg(not(test))]
+    {
+        use std::sync::Mutex;
+        use std::time::Instant;
+        const REUSE_FOR: Duration = Duration::from_secs(60);
+        type Answer = (Instant, Vec<(String, String)>, Option<PathBuf>);
+        static LAST: Mutex<Option<Answer>> = Mutex::new(None);
+        let mut key: Vec<(String, String)> = config
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        key.sort();
+        let mut last = LAST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((at, env, cache)) = last.as_ref() {
+            if *env == key && at.elapsed() < REUSE_FOR {
+                return cache.clone();
+            }
+        }
+        let cache = query_npm_cache(config);
+        match &cache {
+            Some(path) => log::info!(
+                "[acp] npx self-heal: npm reports its cache at {}",
+                path.display()
+            ),
+            None => log::info!("[acp] npx self-heal: could not read the npm cache from npm"),
+        }
+        *last = Some((Instant::now(), key, cache.clone()));
+        cache
+    }
+}
+
+/// Run `npm config get cache` the way the agent is launched: same env and
+/// PATH, with the Windows `.cmd` shim resolved.
+#[cfg_attr(test, allow(dead_code))]
+fn query_npm_cache(config: &AgentConfig) -> Option<PathBuf> {
+    use agent_client_protocol::schema::v1::McpServer;
+    let probe = AgentConfig {
+        config_id: None,
+        name: "npm".to_string(),
+        command: "npm".to_string(),
+        args: vec!["config".to_string(), "get".to_string(), "cache".to_string()],
+        env: config.env.clone(),
+        allow_terminal: false,
+    };
+    let McpServer::Stdio(stdio) = probe.to_mcp_server(None) else {
+        return None;
+    };
+    let mut command = Command::new(&stdio.command);
+    crate::process_util::background_command_hygiene(&mut command);
+    command
+        .args(&stdio.args)
+        .envs(stdio.env.iter().map(|var| (&var.name, &var.value)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stdout.read_to_string(&mut text);
+        let _ = tx.send(text);
+    });
+    let Ok(text) = rx.recv_timeout(NPM_CONFIG_TIMEOUT) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    if !child.wait().is_ok_and(|status| status.success()) {
+        return None;
+    }
+    let path = PathBuf::from(text.trim());
+    path.is_absolute().then_some(path)
 }
 
 #[cfg(test)]

@@ -171,6 +171,9 @@ pub(super) fn find_valid_candidate_path(config: &AgentConfig, diagnostic: &str) 
     }
     let allowed_roots = canonical_allowed_npx_roots(config);
     if allowed_roots.is_empty() {
+        log::warn!(
+            "[acp] npx self-heal skipped: no existing allowed npm _npx cache root was found"
+        );
         return None;
     }
     let candidates = all_candidates(config, diagnostic, &allowed_roots);
@@ -178,11 +181,15 @@ pub(super) fn find_valid_candidate_path(config: &AgentConfig, diagnostic: &str) 
     let removable = candidates
         .iter()
         .find_map(|candidate| validate_removal(candidate, &allowed_roots, &packages).ok());
-    removable.or_else(|| {
+    let found = removable.or_else(|| {
         candidates.iter().find_map(|candidate| {
             validate_candidate_location(&candidate.entry_dir, &allowed_roots).ok()
         })
-    })
+    });
+    if found.is_none() {
+        log::info!("[acp] npx self-heal: no cache entry location matches this failure");
+    }
+    found
 }
 
 /// Inspect a failed `npx` spawn diagnostic under the per-entry repair gate,
@@ -845,6 +852,10 @@ fn raw_allowed_npx_roots(config: &AgentConfig) -> Vec<PathBuf> {
                 push_cache(PathBuf::from(value));
             }
         }
+    }
+
+    if let Some(cache) = npx_missing_bin::npm_reported_cache(config) {
+        push_cache(cache);
     }
 
     #[cfg(not(target_os = "windows"))]
