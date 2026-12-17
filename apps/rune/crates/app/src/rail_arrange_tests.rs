@@ -467,6 +467,22 @@ fn a_row_show_fewer_took_off_the_rail_takes_no_drop() {
 }
 
 #[test]
+fn a_chat_archived_before_an_agent_switch_reads_archived_and_unarchives() {
+    let mut s = shared_layout_state(3);
+    s.archive_chat("chat-2", true);
+    confirm_write(&mut s);
+    // The switch continues chat-2 in chat-3: the archived row is keyed by the newest session.
+    let next = json!({ "sessionId": "chat-3", "projectId": "p-a", "title": "Chat 3", "continuedFrom": "chat-2", "createdAt": 5.0, "lastActivityAt": 2000.0 });
+    s.session.chats.list_mut().push(serde_json::from_value(next).expect("chat"));
+    assert!(s.chat_arrange("p-a", "chat-3").expect("arrange").archived, "the menu offers Unarchive");
+    assert!(s.chat_archived("chat-3"), "and no Rename");
+    s.archive_chat("chat-3", false);
+    let (_, value) = layout_write(&s).expect("the unarchive is written");
+    assert_eq!(value["data"]["chats"]["chat-2"]["archivedAt"], json!(null), "it reaches the entry the archive is under");
+    assert_eq!(value["data"]["chats"]["chat-3"], json!(null));
+}
+
+#[test]
 fn a_chat_an_agent_switch_moved_to_a_new_session_keeps_its_pin() {
     let mut s = shared_layout_state(3);
     s.pin_chat("p-a", "chat-2", true);
