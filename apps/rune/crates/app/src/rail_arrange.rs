@@ -130,7 +130,11 @@ impl State {
         let project = self.session.projects.store.projects.iter().find(|p| p.id == project_id)?;
         let ix = crate::rail_live::RailIndex::new(self);
         let rows = ix.project_chats(project);
-        let id = rows.iter().find(|c| c.session_id == chat_id).map_or(chat_id, |c| layout_chat_id(&layout, c)).to_owned();
+        // An archived row resolves its entry too (as React's arrange takes archived cards), so a
+        // chat archived before an agent switch still reads as archived under its new session.
+        let archived = ix.project_archived(project);
+        let row = rows.iter().chain(&archived).find(|c| c.session_id == chat_id);
+        let id = row.map_or(chat_id, |c| layout_chat_id(&layout, c)).to_owned();
         let chats = layout_chats(&layout, &rows);
         Some((layout, chats, id))
     }
