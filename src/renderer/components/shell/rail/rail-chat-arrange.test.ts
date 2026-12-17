@@ -160,5 +160,8 @@ describe('chat arrange', () => {
     expect(chatMoveKey({ altKey: true, key: 'ArrowDown' })).toBe(1)
     expect(chatMoveKey({ altKey: false, key: 'ArrowUp' })).toBeNull()
     expect(chatMoveKey({ altKey: true, key: 'Enter' })).toBeNull()
+    expect(chatMoveKey({ altKey: true, shiftKey: true, key: 'ArrowUp' })).toBeNull()
+    expect(chatMoveKey({ altKey: true, ctrlKey: true, key: 'ArrowDown' })).toBeNull()
+    expect(chatMoveKey({ altKey: true, metaKey: true, key: 'ArrowUp' })).toBeNull()
   })
 })
