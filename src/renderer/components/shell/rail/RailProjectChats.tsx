@@ -534,7 +534,12 @@ export function RailProjectChats({
                   collapsed={row.collapsed}
                   readOnly={peek}
                   draggedChatId={reorderDraggedId}
-                  onFileChat={(chatId) => arrangeFor(chatId)?.file(row.id)}
+                  onFileChat={(chatId) => {
+                    arrangeFor(chatId)?.file(row.id)
+                    // Filing into a folded folder takes the dragged row off the list, so the
+                    // browser's dragend never reaches the document: end the drag here.
+                    endChatDrag()
+                  }}
                 />
               </RailChatItem>
             )

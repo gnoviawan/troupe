@@ -404,8 +404,10 @@ describe('RailProjectChats', () => {
     const target = screen.getByRole('button', { name: 'Docs, folder, 1 chat' })
     fireEvent.dragOver(target, { dataTransfer: { dropEffect: 'none' } })
     expect(target.closest('[data-drop-into]')).not.toBeNull()
+    mocks.paneDnd.endChatDrag.mockClear()
     fireEvent.drop(target, { dataTransfer: { dropEffect: 'move' } })
     expect(useSidebarLayoutStore.getState().layout?.chats.c).toEqual({ folderId: 'f' })
+    expect(mocks.paneDnd.endChatDrag).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: 'Docs, folder, 2 chats' })).toBeInTheDocument()
     expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
       'Docs, folder, 2 chats',
