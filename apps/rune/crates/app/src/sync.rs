@@ -57,11 +57,19 @@ impl Shared {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Pending {
     ReadLayout,
+    /// The shared sidebar layout (`sidebar_sync`).
+    ReadSidebarLayout,
+    /// A sidebar layout write: the record written and what it is for.
+    WriteSidebarLayout(Box<(model::sidebar_layout::Layout, crate::sidebar_sync::Write)>),
+    /// The sidebar layout read again after a lost race, with the next attempt of the oldest op.
+    RereadSidebarLayout(u32),
     /// The tool strip's `pairing.create`. The generation drops a reply from an
     /// earlier opening or request.
     StripPairing(u64),
     ReadActiveProject,
     ReadPrefs,
+    /// `project-prefs` read again on a new link after they were unreadable (`sidebar_sync`).
+    RereadPrefs,
     ReadShared(Shared),
     /// This device's recent palette commands.
     ReadRecentCommands,
@@ -440,6 +448,8 @@ impl State {
         }
         self.layout_step(LayoutEvent::StartHydrate);
         self.palette_link_reset();
+        // Last, so the boot reads keep their call numbers.
+        self.sidebar_begin();
     }
 
     /// A watched store key changed (`StoreWatchState`: `exists` and the stored `value`). While
@@ -447,6 +457,9 @@ impl State {
     fn store_watched(&mut self, scope: &str, state: &Value) {
         if scope == model::settings::mcp::KEY {
             return self.mcp_watched(state);
+        }
+        if scope == crate::sidebar_sync::KEY {
+            return self.sidebar_watched(state);
         }
         let shared = Shared::PinnedCommands;
         if scope != shared.host_key() || self.session.sync.writing.contains(&shared) {
@@ -573,6 +586,11 @@ impl State {
                 Pending::MigrateLegacyDevice,
             );
         }
+    }
+
+    /// The boot read of `project-prefs` has answered (read or failed).
+    pub(crate) fn prefs_answered(&self) -> bool {
+        self.session.sync.prefs == Read::Read(())
     }
 
     pub(crate) fn device_key(&self, key: &str) -> String {
@@ -792,6 +810,7 @@ impl State {
                     self.browser_reconnected();
                     self.explorer_retry_root();
                     self.unread_reconnected();
+                    self.sidebar_reconnected();
                 }
             }
             Output::WatchState {
@@ -932,6 +951,12 @@ impl State {
         };
         match pending {
             Pending::StripPairing(generation) => self.strip_pairing_replied(generation, result),
+            Pending::ReadSidebarLayout => self.sidebar_read(result),
+            Pending::WriteSidebarLayout(write) => {
+                let (next, write) = *write;
+                self.sidebar_written(next, write, result);
+            }
+            Pending::RereadSidebarLayout(attempt) => self.sidebar_reread(attempt, result),
             Pending::ReadLayout => {
                 let outcome = match result {
                     Ok(reply) => stored_value(reply).map(|data| ReadOutcome::Found { data }),
@@ -952,26 +977,38 @@ impl State {
                 self.release_held();
             }
             Pending::ReadPrefs => {
+                let mut unread = false;
                 let record = match result {
                     Ok(reply) => stored_value(reply).and_then(|v| {
                         match serde_json::from_value::<Record>(v) {
                             Ok(record) => Some(record),
                             Err(e) => {
                                 log::warn!("[app] unreadable project prefs: {e}");
+                                unread = true;
                                 None
                             }
                         }
                     }),
                     Err(e) => {
                         log::warn!("[app] reading the project prefs failed: {}", e.code);
+                        unread = true;
                         None
                     }
                 };
+                // Saved groups unknown: the shared sidebar layout is not imported from this device.
+                let recovered = self.session.sidebar.prefs_unread && !unread;
+                self.session.sidebar.prefs_unread = unread;
+                if recovered && self.session.projects.store.is_loaded {
+                    // A new link read the prefs an earlier one could not: their groups and order
+                    // join the store before anything imports it.
+                    self.sidebar_merge_recovered(record.as_ref());
+                }
                 self.projects_step(ProjectEvent::LoadProjectPrefs(record));
                 self.session.sync.prefs = Read::Read(());
                 self.release_held();
                 self.hydrate_project_secrets();
             }
+            Pending::RereadPrefs => self.sidebar_prefs_reread(result),
             Pending::ReadRecentCommands => match result {
                 Ok(reply) => self.recent_commands_loaded(stored_value(reply)),
                 Err(e) => self.recent_commands_unread(&e.code),
@@ -1344,7 +1381,12 @@ impl State {
     }
 
     pub fn projects_step(&mut self, event: ProjectEvent) {
+        if self.session.sidebar.prefs_unread && matches!(event, ProjectEvent::ReorderProjects(_) | ProjectEvent::MoveProjectToGroup(..)) {
+            self.session.sidebar.reordered_unread = true;
+        }
         let active = self.session.projects.store.active_project_id.clone();
+        // What the step changed, not how the store differs from the record, makes an edit.
+        let arrangement = crate::sidebar_sync::store_arrangement(&self.session.projects.store).1;
         let out = projects::step(&mut self.session.projects, event, &mut Uuid);
         self.run(out.effects);
         if self.session.projects.store.active_project_id != active {
@@ -1353,6 +1395,7 @@ impl State {
         }
         self.show_active_project();
         self.project_settings_check_target();
+        self.sidebar_store_changed(Some(&arrangement));
     }
 
     /// Activate a project workspace. A bulk close's writes may still be on the wire when its

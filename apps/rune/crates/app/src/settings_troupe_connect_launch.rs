@@ -400,6 +400,9 @@ impl State {
             &self.troupe_connect.local_host_repos,
         );
         self.session.sync = Default::default();
+        // The sidebar layout's record, queued edits and read flags were the last host's: the
+        // next host's first frame must not replay them (a same-host reconnect keeps them).
+        self.session.sidebar = Default::default();
         self.unread_note_screens();
         self.device_approval_reset_for_host_switch();
     }

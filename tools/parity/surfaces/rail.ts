@@ -10,15 +10,18 @@ import {
   hover,
   id,
   label,
+  press,
   rclick,
   see,
   step,
-  txt
+  txt,
+  type
 } from './dsl'
 
 const betaMenu = rclick(id('project-item-matrix-beta'))
 const collapse = click(label('Expand or collapse projects'))
 const addMenu = click(label('Add project or folder group'))
+const foldMenu = click(label('Fold project chats'))
 const switchWorktree = [
   rclick(id('project-item-matrix-alpha')),
   click(txt('Switch worktree', false))
@@ -137,6 +140,14 @@ export const RAIL: Surface[] = [
     steps: []
   },
   {
+    id: 'rail.fold-menu',
+    area: 'rail',
+    title: 'Fold project chats menu (Collapse all, Expand all, Focus mode)',
+    source: { overlay: ['components/sidebar/rail-fold-menu.tsx'] },
+    roi: '[role="menu"]',
+    steps: [DASHBOARD, step('b-menu', [foldMenu], see('Collapse all', 'Expand all', 'Focus mode'))]
+  },
+  {
     id: 'rail.new-project',
     area: 'rail',
     title: 'Add project menu and new project modal',
@@ -216,6 +227,52 @@ export const RAIL: Surface[] = [
         [click(css('button[aria-label^="More actions for How does"]'))],
         see('Copy chat ID', 'Delete chat')
       )
+    ]
+  },
+  {
+    id: 'rail.chat-folder-menu',
+    area: 'rail',
+    title: 'Chat folder row and its menu',
+    source: { overlay: ['components/shell/rail/rail-chat-folders.tsx'] },
+    steps: [
+      DASHBOARD,
+      step(
+        'b-folder',
+        [
+          rclick(id('project-item-matrix-alpha')),
+          click(txt('New chat folder', false)),
+          type('Specs'),
+          press('Enter')
+        ],
+        see('Specs')
+      ),
+      step(
+        'b-menu',
+        [click(label('More actions for folder Specs'))],
+        see('Rename', 'Delete folder')
+      )
+    ]
+  },
+  {
+    id: 'rail.keyboard',
+    area: 'rail',
+    title: 'Rail row keys: Up and Down between rows, P pins, E archives',
+    source: { journey: 'starter' },
+    roi: '[data-testid="shell-rail"]',
+    steps: [
+      DASHBOARD,
+      // A click on the seeded chat's row opens it and leaves the row focused.
+      step(
+        'b-chat-row',
+        [click(css('[data-testid="rail-project-chats"] button[aria-label^="How does the web"]'))],
+        see('Where else is the chat route parsed?')
+      ),
+      // Up goes to alpha's row, Down comes back to the chat (the focus ring shows where).
+      step('c-up', [press('ArrowUp')]),
+      step('d-down', [press('ArrowDown')]),
+      // The pin shows as the row's pin mark (its name says "pinned", which no check reads).
+      step('e-pin', [press('p')]),
+      step('f-archive', [press('e')], see('Archived (1)'))
     ]
   },
   {

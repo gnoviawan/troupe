@@ -17,7 +17,7 @@ use crate::{State, keys, rail_menus, theme_picker};
 mod chat_row;
 mod project_row;
 
-pub(crate) use chat_row::{chat_list, hidden_count, row_shown};
+pub(crate) use chat_row::{chat_list, hidden_count, open_row, row_shown};
 pub(crate) use project_row::fold_motion;
 use project_row::{group_row, project_rows};
 
@@ -101,7 +101,31 @@ pub fn body(
             s.overlays.is_open(crate::rail::ADD_MENU),
         )
         .key("rail-add-project");
-        rail_menus::add_menu(s, t, layer, add)
+        let add = rail_menus::add_menu(s, t, layer, add);
+        let fold = shell::rail_button(
+            t,
+            glyph("MoreHorizontal"),
+            "Fold project chats",
+            20.0,
+            12.0,
+            s.overlays.is_open(crate::rail::FOLD_MENU),
+        )
+        .key("rail-fold-menu");
+        // With no project there is no list to filter, and no field (React draws it in the list).
+        let filter = (!s.session.projects.store.projects.is_empty()).then(|| shell::rail_button(
+            t,
+            glyph("Search"),
+            "Filter projects and chats",
+            20.0,
+            12.0,
+            s.rail.filter.is_some(),
+        )
+        .key(crate::rail_filter::FILTER_TOGGLE)
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.toggle_rail_filter(tx)));
+        match rail_menus::fold_menu(s, t, layer, fold) {
+            Some(fold) => row().gap(2.0).items_center().children(filter).child(fold).child(add),
+            None => row().gap(2.0).items_center().children(filter).child(add),
+        }
     });
     // A commit that changes nothing the lists read (typing, a streamed reply, a toast) reuses
     // them whole; `rail_stamp::inputs` names everything they read.
@@ -195,6 +219,9 @@ thread_local! {
 fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Option<El>) -> El {
     #[cfg(test)]
     LIST_BUILDS.with(|n| n.set(n.get() + 1));
+    // The rows below note themselves as they are drawn (`rail_keys`).
+    s.rail.rows.clear();
+    s.rail.drag.clear_drawn();
     let ix = &RailIndex::new(s);
     let mut projects = col()
         .w_full()
@@ -203,18 +230,30 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
         .role("list")
         .label("Projects");
     let (groups, ungrouped) = layout(&s.session.projects.store.projects, &s.session.projects.store.groups);
+    // The inline filter (expanded rail only): the projects it keeps, by id.
+    let hits = if collapsed { None } else { crate::rail_filter::hits(ix) };
+    let kept = |project: &Project| hits.as_ref().is_none_or(|h| h.contains_key(&project.id));
+    let hit = |project: &Project| hits.as_ref().and_then(|h| h.get(&project.id));
+    let groups: Vec<_> = groups
+        .into_iter()
+        .map(|(group, members)| (group, members.into_iter().filter(|p| kept(p)).collect::<Vec<_>>()))
+        .filter(|(_, members)| hits.is_none() || !members.is_empty())
+        .collect();
+    let ungrouped: Vec<_> = ungrouped.into_iter().filter(|p| kept(p)).collect();
     let drag_preview = crate::rail_project_drag::preview_ids(s);
     let mut grouped = col().w_full().px(8.0).gap(4.0).role("list").label("Groups");
-    let has_groups = !groups.is_empty();
+    let has_groups = !s.session.projects.store.groups.is_empty();
+    let groups_empty = groups.is_empty();
     for (group, members) in groups {
-        let folded = group.is_collapsed == Some(true);
+        // A group the filter keeps shows its projects, whatever its saved fold.
+        let folded = group.is_collapsed == Some(true) && hits.is_none();
         if collapsed {
             for project in members {
                 projects = projects.child(crate::rail_project_drag::project_frame(
                     s,
                     t,
                     &project.id,
-                    project_rows(ix, t, project, true, still),
+                    project_rows(ix, t, project, true, still, None),
                     &drag_preview,
                 ));
             }
@@ -228,7 +267,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             .px(4.0)
             .gap(1.0)
             .radius(10.0)
-            .child(group_row(s, t, group, folded));
+            .child(group_row(s, t, group, folded, hits.is_some()));
         if !folded {
             block = block.pb(4.0).fill(t.colors.row_hover);
             for project in members {
@@ -236,7 +275,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
                         s,
                         t,
                         &project.id,
-                        project_rows(ix, t, project, false, still),
+                        project_rows(ix, t, project, false, still, hit(project)),
                         &drag_preview,
                     ));
             }
@@ -248,11 +287,11 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
                 s,
                 t,
                 &project.id,
-                project_rows(ix, t, project, collapsed, still),
+                project_rows(ix, t, project, collapsed, still, hit(project)),
                 &drag_preview,
             ));
     }
-    if !collapsed {
+    if !collapsed && hits.is_none() {
         projects = projects.child(crate::rail_archive::projects_tail(s, t));
     }
 
@@ -267,13 +306,16 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             .child(crate::rail_hosts_view::sections(s, t, projects, true));
     } else {
         body = body.child(el().h(22.0));
+        if let Some(edit) = s.rail.filter.as_ref().filter(|_| !s.session.projects.store.projects.is_empty()) {
+            body = body.child(crate::rail_filter::field(t, edit, hits.as_ref().map(std::collections::BTreeMap::len)));
+        }
         let quick = col()
             .w_full()
             .px(8.0)
             .gap(1.0)
             .role("list")
             .label("Quick chats")
-            .children(chat_list(ix, t, QUICK_LIST, s.session.chats.quick().collect(), false, false));
+            .children(chat_list(ix, t, QUICK_LIST, s.session.chats.quick().map(crate::rail_arrange::ListRow::Chat).collect(), false, false, true, false));
         // With more than one computer, the shown computer's groups go in its own
         // section, as a parked computer's projects do, so folding it hides them and
         // switching computers does not move them. New folder group stays in the
@@ -284,7 +326,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
         } else {
             (Some(grouped), projects)
         };
-        if let Some(grouped) = grouped.filter(|_| has_groups) {
+        if let Some(grouped) = grouped.filter(|_| has_groups && (hits.is_none() || !groups_empty)) {
             let new_group = shell::rail_button(
                 t,
                 glyph("FolderPlus"),
@@ -364,6 +406,14 @@ pub(crate) fn drawn_projects(s: &State, collapsed: bool) -> Vec<&Project> {
 
 fn renaming<'a>(s: &'a State, target: &Paint) -> Option<&'a Rename> {
     s.rail.rename.as_ref().filter(|r| r.target == *target)
+}
+
+/// The chat whose rename field is open, if any: its row stays listed under a folded folder.
+pub(crate) fn renaming_chat(s: &State) -> Option<&str> {
+    match s.rail.rename.as_ref().map(|r| &r.target) {
+        Some(Paint::Chat(id)) => Some(id.as_str()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

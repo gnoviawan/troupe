@@ -300,6 +300,55 @@ describe('applySidebarOp: folds', () => {
   })
 })
 
+describe('applySidebarOp: collapse all, expand all, focus mode', () => {
+  it('folds and unfolds placed projects, and focus mode drops their folds', () => {
+    let layout = applySidebarOp(emptySidebarLayout(), { op: 'placeProjects', ids: ['a', 'b'] })
+    layout = applySidebarOp(layout, {
+      op: 'foldProjects',
+      ids: ['a', 'b', 'gone'],
+      collapsed: true
+    })
+    expect(layout.projects.a!.collapsed).toBe(true)
+    // A project with no entry gets one with its fold and no place.
+    expect(layout.projects.gone).toEqual({ groupId: null, collapsed: true })
+    // Dropping a fold places nothing.
+    expect(
+      applySidebarOp(layout, { op: 'foldProjects', ids: ['never'], collapsed: null }).projects.never
+    ).toBeUndefined()
+    expect(applySidebarOp(layout, { op: 'foldProjects', ids: ['a'], collapsed: true })).toBe(layout)
+    layout = applySidebarOp(layout, { op: 'foldProjects', ids: ['b'], collapsed: null })
+    expect(layout.projects.b!.collapsed).toBeUndefined()
+    layout = applySidebarOp(layout, { op: 'setFocusMode', on: true })
+    expect(layout.projects.a!.collapsed).toBeUndefined()
+    expect(applySidebarOp(layout, { op: 'setFocusMode', on: true })).toBe(layout)
+    // The entry that held only a fold went with it.
+    expect(layout.projects.gone).toBeUndefined()
+  })
+
+  it('keeps the project order when an unplaced project is folded', () => {
+    const order = ['a', 'b', 'c']
+    let layout = applySidebarOp(emptySidebarLayout(), {
+      op: 'foldProjects',
+      ids: ['b'],
+      collapsed: true
+    })
+    expect(layoutSidebarProjects(layout, order).ungrouped).toEqual(['a', 'b', 'c'])
+    // Placing it later keeps its fold; dropping the fold of an unplaced project drops its entry.
+    expect(applySidebarOp(layout, { op: 'placeProjects', ids: ['b'] }).projects.b).toMatchObject({
+      collapsed: true,
+      key: expect.any(String)
+    })
+    layout = applySidebarOp(layout, { op: 'foldProjects', ids: ['b'], collapsed: null })
+    expect(layout.projects).toEqual({})
+    // A placed project keeps its key.
+    layout = applySidebarOp(emptySidebarLayout(), { op: 'placeProjects', ids: ['c'] })
+    const key = layout.projects.c!.key
+    layout = applySidebarOp(layout, { op: 'foldProjects', ids: ['c', 'b'], collapsed: true })
+    expect(layout.projects.c).toEqual({ groupId: null, key, collapsed: true })
+    expect(layoutSidebarProjects(layout, order).ungrouped).toEqual(['c', 'a', 'b'])
+  })
+})
+
 describe('applySidebarOp: ids', () => {
   it('allows `__proto__` as a name but not as an id', () => {
     const layout = apply(

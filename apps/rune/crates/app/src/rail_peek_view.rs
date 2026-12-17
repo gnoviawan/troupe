@@ -45,7 +45,7 @@ pub(crate) fn collapsed_chats(ix: &RailIndex, t: &'static Tokens, project: &Proj
     let s = ix.s;
     let open = crate::view::active_chat_session(s);
     let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
-    let all = s.rail.shown_all.contains(&project.id);
+    let all = s.chats_shown_all(&project.id);
     let hidden = hidden_count(chats.len(), pinned);
     let pid = project.id.clone();
     let mut list = col()
@@ -67,11 +67,7 @@ pub(crate) fn collapsed_chats(ix: &RailIndex, t: &'static Tokens, project: &Proj
                 .label(if all { "Show fewer chats".to_owned() } else { format!("Show {hidden} more chats") })
                 .expanded(all)
                 .child(text("···").font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).a11y_hidden())
-                .on_press(move |s: &mut State| {
-                    if !s.rail.shown_all.remove(&key) {
-                        s.rail.shown_all.insert(key.clone());
-                    }
-                }),
+                .on_press(move |s: &mut State| s.toggle_chats_shown_all(&key)),
         );
     }
     list
@@ -101,8 +97,13 @@ fn chat_icon_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, st
     let (hover_id, open_id, menu_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.clone());
     // F2 on the focused icon renames the chat in the peek, as on the expanded row.
     let rename = crate::rail_menus::can_rename(chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
+    let row_key = format!("rail-chat-{}", chat.session_id);
+    let (key_project, key_chat) = (chat.project().map(str::to_owned), chat.session_id.clone());
+    if key_project.is_some() {
+        s.rail.rows.drew(row_key.clone());
+    }
     let icon_row = square(t)
-        .key(format!("rail-chat-{}", chat.session_id))
+        .key(row_key.clone())
         .label(crate::rail_live_view::chat_label(chat, &facts))
         .fill(if open { c.rail_keycap_fill } else { rune::Color::TRANSPARENT })
         .hover(if open { c.rail_keycap_fill } else { c.row_hover })
@@ -115,6 +116,12 @@ fn chat_icon_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, st
             }
         })
         .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
+            // The collapsed rail's chats take the expanded rows' keys (`rail_keys`).
+            if let Some(project) = key_project.as_deref()
+                && crate::rail_keys::chat_row_key(s, key, &row_key, project, &key_chat, tx)
+            {
+                return true;
+            }
             let Some((id, shown)) = rename.as_ref() else { return false };
             if key.key != rune::Key::Function(2) || key.mods != rune::Mods::default() {
                 return false;
@@ -127,7 +134,7 @@ fn chat_icon_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, st
             // A chat opened from the collapsed rail closes its peek, as the peek's rows do.
             s.rail.peek.close();
         })
-        .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.open_chat_menu(&menu_row, at));
+        .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.open_chat_menu(&menu_row, at, false));
     let icon_row = if open { ui::paint::shadows(icon_row, &t.shadows.rail_keycap_shadow) } else { icon_row };
     crate::rail_drag::draggable(s, chat, false, icon_row)
 }
@@ -212,14 +219,26 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             let ix = &RailIndex::new(s);
             let folded = ix.project_chats(project);
             let chats: Vec<&Chat> = folded.iter().map(|c| &**c).collect();
-            let hidden = s.layout.record.chats_hidden_by_project.get(&project.id) == Some(&true);
-            if chats.is_empty() || hidden {
+            // The fold the collapsed rail draws its icons by: shared, else this device's.
+            let hidden = !s.project_chats_expanded(&project.id);
+            // A peek a drag started in stays mounted (unseen) until the drag ends, even if the
+            // shared layout folds the project meanwhile: an unmounted source cancels the drag.
+            if chats.is_empty() || (hidden && !hidden_drag_source) {
                 return;
             }
             let trail = worktree_branch(s, t, project).into_iter().collect();
             let panel = panel(t, "rail-chat-peek", project)
                 .child(panel_project_row(s, t, project, trail))
-                .children(crate::rail_view::chat_list(ix, t, &project.id, chats, true, true));
+                .children(crate::rail_view::chat_list(
+                    ix,
+                    t,
+                    &project.id,
+                    crate::rail_arrange::list_rows(&chats, s.session.sidebar.shown(), &project.id, false, None, crate::rail_view::renaming_chat(s)),
+                    true,
+                    true,
+                    false,
+                    false,
+                ));
             crate::view::push_floating(layer, if hidden_drag_source { panel.opacity(0.0).a11y_hidden() } else { panel });
         }
         Some(Target::Card(id)) => {

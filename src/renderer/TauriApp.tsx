@@ -61,6 +61,7 @@ import { useRemoteProjects } from './hooks/use-remote-projects'
 import { useRenameNotice } from './hooks/use-rename-notice'
 import { useRuneBootFallbackNotice } from './hooks/use-rune-boot-fallback-notice'
 import { useShellLayoutHydration } from './hooks/use-shell-layout-hydration'
+import { useSidebarLayoutSync } from './hooks/use-sidebar-layout-sync'
 import { useSmoothWheelScroll } from './hooks/use-smooth-wheel-scroll'
 import { useSSHSessionEvents } from './hooks/use-ssh-session-events'
 import { useTerminalDetachedOutput } from './hooks/use-terminal-detached-output'
@@ -113,6 +114,7 @@ function AppEffects(): null {
   useTranslucentRailSync()
   useKeyboardShortcutsLoader()
   useProjectRegistry()
+  useSidebarLayoutSync()
   useShellLayoutHydration()
   useMenuUpdaterListener()
   useUpdateCheck()

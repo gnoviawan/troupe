@@ -3,7 +3,7 @@ import type {
   SidebarLayoutRecord,
   SidebarOp
 } from '@shared/types/sidebar-layout.types'
-import { isOrderKey, keyBetween } from './order-key'
+import { isOrderKey, keyBetween, spreadKeys } from './order-key'
 
 /** The one id no table holds: in JavaScript it would set a table's prototype. */
 export const RESERVED_ID = '__proto__'
@@ -30,12 +30,16 @@ interface Keyed {
   key: string
 }
 
-/** Sibling entries sorted by key, then id. */
-export function sortByKey<T extends Keyed>(
+/**
+ * Sibling entries sorted by key, then id. A project entry with no key (only
+ * a fold) has no place among them.
+ */
+export function sortByKey<T extends { key?: string }>(
   entries: Record<string, T>,
   keep?: (entry: T) => boolean
-): [string, T][] {
+): [string, T & Keyed][] {
   return Object.entries(entries)
+    .filter((pair): pair is [string, T & Keyed] => pair[1].key !== undefined)
     .filter(([, entry]) => keep?.(entry) ?? true)
     .sort(([leftId, left], [rightId, right]) =>
       left.key < right.key
@@ -160,11 +164,54 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       }
       return layout
     }
+    case 'arrangeProjects': {
+      const { groups, ungrouped } = op.arrangement
+      const placed = new Set<string>()
+      const arrange = (ids: readonly string[], groupId: string | null): void => {
+        const members: string[] = []
+        for (const id of ids) {
+          if (placed.has(id)) continue
+          placed.add(id)
+          members.push(id)
+        }
+        const keys = spreadKeys(members.length)
+        members.forEach((id, index) => {
+          const collapsed = ownEntry(layout.projects, id)?.collapsed
+          layout.projects[id] = {
+            groupId,
+            key: keys[index]!,
+            ...(collapsed !== undefined ? { collapsed } : {})
+          }
+        })
+      }
+      const listed = groups.filter(
+        (group, index) => groups.findIndex((other) => other.id === group.id) === index
+      )
+      const groupKeys = spreadKeys(listed.length)
+      layout.groups = {}
+      listed.forEach((group, index) => {
+        layout.groups[group.id] = {
+          name: group.name,
+          ...(group.color !== undefined ? { color: group.color } : {}),
+          key: groupKeys[index]!,
+          ...(group.collapsed ? { collapsed: true } : {})
+        }
+      })
+      for (const group of listed) arrange(group.projectIds, group.id)
+      arrange(ungrouped, null)
+      return layout
+    }
     case 'placeProjects': {
       let changed = false
       for (const id of op.ids) {
-        if (Object.hasOwn(layout.projects, id)) continue
-        layout.projects[id] = { groupId: null, key: placeLast(ungroupedSiblings(layout)) }
+        const entry = ownEntry(layout.projects, id)
+        if (entry?.key !== undefined) continue
+        // An entry with only a fold keeps it.
+        layout.projects[id] = {
+          ...entry,
+          groupId: null,
+          key: placeLast(ungroupedSiblings(layout))
+        }
         changed = true
       }
       return changed ? layout : input
@@ -226,6 +273,29 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       if (current?.[field] === undefined) return input
       const entry: SidebarChatEntry = { ...current }
       delete entry[field]
+      settleChat(layout, op.id, entry)
+      return layout
+    }
+    case 'fileChat': {
+      const current = ownEntry(layout.chats, op.id)
+      const entry: SidebarChatEntry = { ...current }
+      if (op.folderId === null) {
+        if (current?.folderId === undefined) return input
+        delete entry.folderId
+        delete entry.folderKey
+      } else {
+        if (!Object.hasOwn(layout.folders, op.folderId)) return input
+        if (
+          current?.folderId === op.folderId &&
+          current.folderKey === undefined &&
+          current.pinKey === undefined
+        ) {
+          return input
+        }
+        delete entry.pinKey
+        delete entry.folderKey
+        entry.folderId = op.folderId
+      }
       settleChat(layout, op.id, entry)
       return layout
     }
@@ -301,9 +371,39 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
       }
       return layout
     }
+    case 'foldProjects': {
+      let changed = false
+      for (const id of op.ids) {
+        let entry = ownEntry(layout.projects, id)
+        if (!entry) {
+          // A fold needs an entry to hold. An unplaced project's has no key: a place after the
+          // ungrouped projects would list it above unplaced ones that came before it.
+          if (op.collapsed === null) continue
+          entry = { groupId: null }
+          layout.projects[id] = entry
+        }
+        if (op.collapsed === null) {
+          if (entry.collapsed === undefined) continue
+          delete entry.collapsed
+          if (entry.key === undefined) delete layout.projects[id]
+        } else {
+          if (entry.collapsed === op.collapsed) continue
+          entry.collapsed = op.collapsed
+        }
+        changed = true
+      }
+      return changed ? layout : input
+    }
     case 'setFocusMode': {
-      if (layout.focusMode === op.on) return input
+      const folded = Object.values(layout.projects).some((entry) => entry.collapsed !== undefined)
+      if (layout.focusMode === op.on && !(op.on && folded)) return input
       layout.focusMode = op.on
+      if (!op.on) return layout
+      for (const [id, entry] of Object.entries(layout.projects)) {
+        delete entry.collapsed
+        // An entry that held only a fold holds nothing now.
+        if (entry.key === undefined) delete layout.projects[id]
+      }
       return layout
     }
   }

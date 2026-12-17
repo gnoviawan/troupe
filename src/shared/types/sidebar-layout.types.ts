@@ -35,7 +35,12 @@ export interface SidebarGroupEntry {
 export interface SidebarProjectEntry {
   /** The group holding the project; `null` lists it with the ungrouped projects. */
   groupId: string | null
-  key: string
+  /**
+   * The project's place among its group's (or the ungrouped) projects.
+   * Absent: the entry holds only a fold, and the project lists with the
+   * unplaced ones, in the host's order.
+   */
+  key?: string
   /** The project's chat list is folded. Absent: focus mode decides. */
   collapsed?: boolean
 }
@@ -102,6 +107,12 @@ export type SidebarOp =
       before: string | null
       after: string | null
     }
+  /**
+   * Replace the groups and place every listed project as `arrangement` lists
+   * it: the project list's group and order edits, made as a whole. Projects
+   * the arrangement does not list keep their entries.
+   */
+  | { op: 'arrangeProjects'; arrangement: SidebarArrangement }
   /** Give the projects without an entry one, after the ungrouped projects, in this order. */
   | { op: 'placeProjects'; ids: string[] }
   | { op: 'forgetProject'; id: string }
@@ -116,6 +127,12 @@ export type SidebarOp =
       upper: string | null
     }
   | { op: 'resetChatPosition'; id: string }
+  /**
+   * File a chat into a folder of the layout (it sorts there by its activity,
+   * and leaves Pinned), or take it out of its folder (`null`): it goes back to
+   * its place among the unpinned.
+   */
+  | { op: 'fileChat'; id: string; folderId: string | null }
   | { op: 'setArchived'; id: string; archived: boolean; at: number }
   | { op: 'forgetChat'; id: string }
   | {
@@ -137,4 +154,30 @@ export type SidebarOp =
       collapsed: boolean
     }
   | { op: 'setShowAll'; section: string; showAll: boolean }
+  /**
+   * Fold (`true`) or unfold (`false`) the chats of these projects, or drop
+   * their fold (`null`) so focus mode decides: a row's chevron, Collapse all
+   * and Expand all. A project with no entry gets one with no place, so its
+   * fold holds and the project lists where it did.
+   */
+  | { op: 'foldProjects'; ids: string[]; collapsed: boolean | null }
+  /** Turning focus mode on drops every project fold, so only the open project shows its chats. */
   | { op: 'setFocusMode'; on: boolean }
+
+/**
+ * The project list as the store holds it: groups in order with their
+ * projects, then the projects in no group. Both clients compare the store's
+ * arrangement with the layout's and write `arrangeProjects` when they differ.
+ */
+export interface SidebarArrangement {
+  groups: SidebarArrangedGroup[]
+  ungrouped: string[]
+}
+
+export interface SidebarArrangedGroup {
+  id: string
+  name: string
+  color?: string
+  collapsed: boolean
+  projectIds: string[]
+}

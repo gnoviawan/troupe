@@ -2,10 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { applySidebarOp, emptySidebarLayout } from './ops'
 import { parseSidebarLayout } from './parse'
 import {
+  arrangementFromGroups,
   isProjectExpanded,
   layoutSidebarChats,
   layoutSidebarProjects,
+  orderedChatIds,
+  planChatMove,
+  planChatPin,
+  planChatPlace,
+  projectArrangement,
   pruneSidebarLayout,
+  sameArrangement,
   sidebarLayoutFromProjectPrefs
 } from './view'
 
@@ -138,6 +145,134 @@ describe('parseSidebarLayout', () => {
       { op: 'setArchived', id: 'c', archived: true, at: 5 }
     )
     expect(parseSidebarLayout(JSON.parse(JSON.stringify(layout)))).toEqual(layout)
+  })
+})
+
+describe('arrangements', () => {
+  const store = [
+    { id: 'g2', name: 'Home', projectIds: ['c', 'gone'], isCollapsed: true },
+    { id: 'g1', name: 'Work', color: 'red', projectIds: ['a', 'c'] },
+    { id: 'g2', name: 'Dup', projectIds: ['b'] }
+  ]
+
+  it('reads the store: listed projects only, first group wins, the rest ungrouped in order', () => {
+    expect(arrangementFromGroups(store, ['d', 'c', 'b', 'a'])).toEqual({
+      groups: [
+        { id: 'g2', name: 'Home', collapsed: true, projectIds: ['c'] },
+        { id: 'g1', name: 'Work', color: 'red', collapsed: false, projectIds: ['a'] }
+      ],
+      ungrouped: ['d', 'b']
+    })
+  })
+
+  it('round-trips through arrangeProjects and keeps a project fold', () => {
+    const arrangement = arrangementFromGroups(store, ['d', 'c', 'b', 'a'])
+    let layout = applySidebarOp(emptySidebarLayout(), { op: 'placeProjects', ids: ['a'] })
+    layout = applySidebarOp(layout, {
+      op: 'setCollapsed',
+      target: 'project',
+      id: 'a',
+      collapsed: true
+    })
+    layout = applySidebarOp(layout, { op: 'arrangeProjects', arrangement })
+    expect(sameArrangement(projectArrangement(layout, ['d', 'c', 'b', 'a']), arrangement)).toBe(
+      true
+    )
+    expect(layout.projects.a).toMatchObject({ groupId: 'g1', collapsed: true })
+    expect(layout.groups.g2).toEqual({ name: 'Home', key: 'K', collapsed: true })
+  })
+
+  it('tells a moved project apart', () => {
+    const before = arrangementFromGroups([], ['a', 'b'])
+    expect(sameArrangement(before, arrangementFromGroups([], ['b', 'a']))).toBe(false)
+    expect(sameArrangement(before, arrangementFromGroups([], ['a', 'b']))).toBe(true)
+  })
+})
+
+describe('chat pins and moves', () => {
+  const chats = [
+    { id: 'c1', lastActivityAt: 5_000 },
+    { id: 'c2', lastActivityAt: 4_000 },
+    { id: 'c3', lastActivityAt: 3_000 },
+    { id: 'c4', lastActivityAt: 2_000 }
+  ]
+  const run = (
+    layout: ReturnType<typeof emptySidebarLayout>,
+    op: SidebarOp | SidebarOp[] | null
+  ) => (op ? [op].flat().reduce(applySidebarOp, layout) : layout)
+
+  it('pins at the end of the Pinned block and unpins back to its place', () => {
+    let layout = emptySidebarLayout()
+    layout = run(layout, planChatPin(layout, 'p', chats, 'c3', true))
+    layout = run(layout, planChatPin(layout, 'p', chats, 'c1', true))
+    expect(orderedChatIds(layout, 'p', chats)).toEqual(['c3', 'c1', 'c2', 'c4'])
+    expect(planChatPin(layout, 'p', chats, 'c3', true)).toBeNull()
+    layout = run(layout, planChatPin(layout, 'p', chats, 'c3', false))
+    expect(orderedChatIds(layout, 'p', chats)).toEqual(['c1', 'c2', 'c3', 'c4'])
+  })
+
+  it('moves a chat one row inside its block and stops at the edges', () => {
+    let layout = emptySidebarLayout()
+    expect(planChatMove(layout, 'p', chats, 'c1', -1)).toBeNull()
+    expect(planChatMove(layout, 'p', chats, 'c4', 1)).toBeNull()
+    expect(planChatMove(layout, 'p', chats, 'gone', 1)).toBeNull()
+    layout = run(layout, planChatMove(layout, 'p', chats, 'c3', -1))
+    expect(orderedChatIds(layout, 'p', chats)).toEqual(['c1', 'c3', 'c2', 'c4'])
+    layout = run(layout, planChatMove(layout, 'p', chats, 'c3', -1))
+    expect(orderedChatIds(layout, 'p', chats)).toEqual(['c3', 'c1', 'c2', 'c4'])
+    layout = run(layout, planChatMove(layout, 'p', chats, 'c1', 1))
+    expect(orderedChatIds(layout, 'p', chats)).toEqual(['c3', 'c2', 'c1', 'c4'])
+    // Newer activity still rises above a chat moved to the top.
+    const later = [{ id: 'c4', lastActivityAt: 9_000 }, ...chats.slice(0, 3)]
+    expect(orderedChatIds(layout, 'p', later)[0]).toBe('c4')
+  })
+
+  it('moves inside the Pinned block without leaving it', () => {
+    let layout = emptySidebarLayout()
+    for (const id of ['c4', 'c2', 'c3'])
+      layout = run(layout, planChatPin(layout, 'p', chats, id, true))
+    layout = run(layout, planChatMove(layout, 'p', chats, 'c3', -1))
+    expect(orderedChatIds(layout, 'p', chats)).toEqual(['c4', 'c3', 'c2', 'c1'])
+    expect(planChatMove(layout, 'p', chats, 'c2', 1)).toBeNull()
+  })
+
+  it('drops a chat into any slot of its block, between tied rows too', () => {
+    // Three chats active in the same millisecond share one implied key.
+    const tied = [
+      { id: 'a', lastActivityAt: 5_000 },
+      { id: 'b', lastActivityAt: 5_000 },
+      { id: 'c', lastActivityAt: 5_000 },
+      { id: 'd', lastActivityAt: 1_000 }
+    ]
+    let layout = emptySidebarLayout()
+    expect(orderedChatIds(layout, 'p', tied)).toEqual(['a', 'b', 'c', 'd'])
+    const ops = planChatPlace(layout, 'p', tied, 'd', 'recent', 1)!
+    // b and c take keys of their own under a, then d lands between a and b.
+    expect(ops.map((op) => ('id' in op ? op.id : ''))).toEqual(['b', 'c', 'd'])
+    layout = run(layout, ops)
+    expect(orderedChatIds(layout, 'p', tied)).toEqual(['a', 'd', 'b', 'c'])
+    layout = run(layout, planChatMove(layout, 'p', tied, 'c', -1))
+    expect(orderedChatIds(layout, 'p', tied)).toEqual(['a', 'd', 'c', 'b'])
+    // A slot past the end is the end; a chat the project does not list has no plan.
+    layout = run(layout, planChatPlace(layout, 'p', tied, 'a', 'recent', 99))
+    expect(orderedChatIds(layout, 'p', tied)).toEqual(['d', 'c', 'b', 'a'])
+    expect(planChatPlace(layout, 'p', tied, 'gone', 'recent', 0)).toBeNull()
+    // The re-keyed tie stays above a chat with older activity than it.
+    const older = { id: 'e', lastActivityAt: 4_000 }
+    const fresh = run(
+      emptySidebarLayout(),
+      planChatPlace(emptySidebarLayout(), 'p', tied, 'd', 'recent', 1)
+    )
+    expect(orderedChatIds(fresh, 'p', [...tied, older])).toEqual(['a', 'd', 'b', 'c', 'e'])
+  })
+
+  it('drops a chat into the Pinned block, pinning it there', () => {
+    let layout = emptySidebarLayout()
+    for (const id of ['c4', 'c2']) layout = run(layout, planChatPin(layout, 'p', chats, id, true))
+    layout = run(layout, planChatPlace(layout, 'p', chats, 'c1', 'pinned', 1))
+    expect(orderedChatIds(layout, 'p', chats)).toEqual(['c4', 'c1', 'c2', 'c3'])
+    layout = run(layout, planChatPlace(layout, 'p', chats, 'c1', 'recent', 0))
+    expect(orderedChatIds(layout, 'p', chats)).toEqual(['c4', 'c2', 'c1', 'c3'])
   })
 })
 

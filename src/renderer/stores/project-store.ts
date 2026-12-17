@@ -376,6 +376,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   moveProjectToGroup: (projectId: string, targetGroupId: string | null, index?: number): void => {
     set((state) => {
+      // A group gone meanwhile (another device deleted it) takes nothing: the project stays
+      // in the group it is in.
+      if (targetGroupId !== null && !state.groups.some((g) => g.id === targetGroupId)) return state
       // 1. Remove from all existing groups
       const cleanedGroups = state.groups.map((g) => ({
         ...g,

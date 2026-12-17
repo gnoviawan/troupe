@@ -2620,6 +2620,821 @@
      },
      "focusMode": false
     }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "foldProjects",
+       "ids": [
+        "a",
+        "b",
+        "missing"
+       ],
+       "collapsed": true
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": true
+      },
+      "b": {
+       "groupId": null,
+       "key": "l",
+       "collapsed": true
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "isExpanded",
+     "args": [
+      "b",
+      "a"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": false,
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": true
+      },
+      "b": {
+       "groupId": null,
+       "key": "l",
+       "collapsed": true
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "foldProjects",
+       "ids": [
+        "a"
+       ],
+       "collapsed": false
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l",
+       "collapsed": true
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "foldProjects",
+       "ids": [
+        "a"
+       ],
+       "collapsed": false
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l",
+       "collapsed": true
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "foldProjects",
+       "ids": [
+        "b"
+       ],
+       "collapsed": null
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "isExpanded",
+     "args": [
+      "b",
+      "a"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": true,
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "foldProjects",
+       "ids": [
+        "n2",
+        "n1"
+       ],
+       "collapsed": true
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      },
+      "n2": {
+       "groupId": null,
+       "collapsed": true
+      },
+      "n1": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "layoutProjects",
+     "args": [
+      [
+       "a",
+       "b",
+       "n1",
+       "n2",
+       "n3"
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "groups": [
+      {
+       "id": "g",
+       "group": {
+        "name": "G",
+        "key": "V",
+        "collapsed": true
+       },
+       "projectIds": []
+      }
+     ],
+     "ungrouped": [
+      "a",
+      "b",
+      "n1",
+      "n2",
+      "n3"
+     ]
+    },
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      },
+      "n2": {
+       "groupId": null,
+       "collapsed": true
+      },
+      "n1": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "placeProjects",
+       "ids": [
+        "n2"
+       ]
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      },
+      "n2": {
+       "groupId": null,
+       "collapsed": true,
+       "key": "t"
+      },
+      "n1": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "layoutProjects",
+     "args": [
+      [
+       "a",
+       "b",
+       "n1",
+       "n2",
+       "n3"
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "groups": [
+      {
+       "id": "g",
+       "group": {
+        "name": "G",
+        "key": "V",
+        "collapsed": true
+       },
+       "projectIds": []
+      }
+     ],
+     "ungrouped": [
+      "a",
+      "b",
+      "n2",
+      "n1",
+      "n3"
+     ]
+    },
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "missing": {
+       "groupId": null,
+       "collapsed": true
+      },
+      "n2": {
+       "groupId": null,
+       "collapsed": true,
+       "key": "t"
+      },
+      "n1": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "foldProjects",
+       "ids": [
+        "missing"
+       ],
+       "collapsed": null
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": false
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "n2": {
+       "groupId": null,
+       "collapsed": true,
+       "key": "t"
+      },
+      "n1": {
+       "groupId": null,
+       "collapsed": true
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": false
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "setFocusMode",
+       "on": true
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V"
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "n2": {
+       "groupId": null,
+       "key": "t"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "isExpanded",
+     "args": [
+      "a",
+      "b"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": false,
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V"
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "n2": {
+       "groupId": null,
+       "key": "t"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "isExpanded",
+     "args": [
+      "b",
+      "b"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": true,
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V"
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "n2": {
+       "groupId": null,
+       "key": "t"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "setFocusMode",
+       "on": true
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g": {
+       "name": "G",
+       "key": "V",
+       "collapsed": true
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V"
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      },
+      "n2": {
+       "groupId": null,
+       "key": "t"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {
+      "quick-chats": {
+       "collapsed": true,
+       "showAll": true
+      }
+     },
+     "focusMode": true
+    }
    }
   ]
  },
@@ -3950,6 +4765,100 @@
    },
    {
     "event": {
+     "action": "chatMoveBlocks",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     [
+      "c5",
+      "c3"
+     ],
+     [
+      "c1",
+      "c4"
+     ],
+     [],
+     [
+      "c2"
+     ]
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Releases",
+       "key": "V",
+       "color": "red"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ideas",
+       "color": "blue",
+       "key": "l"
+      },
+      "f3": {
+       "projectId": "q",
+       "name": "Other",
+       "key": "V"
+      }
+     },
+     "chats": {
+      "c4": {
+       "orderKey": "zW4NBE0d",
+       "folderId": "f1"
+      },
+      "c1": {
+       "orderKey": "p",
+       "folderId": "f1",
+       "folderKey": "V"
+      },
+      "c3": {
+       "pinKey": "V"
+      },
+      "c5": {
+       "pinKey": "G"
+      },
+      "c2": {
+       "folderId": "f3",
+       "folderKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
      "action": "apply",
      "args": [
       {
@@ -4724,6 +5633,4444 @@
  },
  {
   "store": "sidebar-layout",
+  "name": "project_arrangement",
+  "initial": {
+   "version": 1,
+   "groups": {},
+   "projects": {},
+   "folders": {},
+   "chats": {},
+   "sections": {},
+   "focusMode": true
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "placeProjects",
+       "ids": [
+        "a",
+        "b"
+       ]
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V"
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "setCollapsed",
+       "target": "project",
+       "id": "a",
+       "collapsed": true
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": true
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "arrangementFromGroups",
+     "args": [
+      [
+       {
+        "id": "g2",
+        "name": "Home",
+        "projectIds": [
+         "c",
+         "gone"
+        ],
+        "isCollapsed": true
+       },
+       {
+        "id": "g1",
+        "name": "Work",
+        "color": "red",
+        "projectIds": [
+         "a",
+         "c"
+        ]
+       },
+       {
+        "id": "g2",
+        "name": "Dup",
+        "projectIds": [
+         "b"
+        ]
+       }
+      ],
+      [
+       "d",
+       "c",
+       "b",
+       "a"
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "groups": [
+      {
+       "id": "g2",
+       "name": "Home",
+       "collapsed": true,
+       "projectIds": [
+        "c"
+       ]
+      },
+      {
+       "id": "g1",
+       "name": "Work",
+       "color": "red",
+       "collapsed": false,
+       "projectIds": [
+        "a"
+       ]
+      }
+     ],
+     "ungrouped": [
+      "d",
+      "b"
+     ]
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {
+      "a": {
+       "groupId": null,
+       "key": "V",
+       "collapsed": true
+      },
+      "b": {
+       "groupId": null,
+       "key": "l"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "arrangeProjects",
+       "arrangement": {
+        "groups": [
+         {
+          "id": "g2",
+          "name": "Home",
+          "collapsed": true,
+          "projectIds": [
+           "c"
+          ]
+         },
+         {
+          "id": "g1",
+          "name": "Work",
+          "color": "red",
+          "collapsed": false,
+          "projectIds": [
+           "a",
+           "c"
+          ]
+         },
+         {
+          "id": "g2",
+          "name": "Dup",
+          "collapsed": false,
+          "projectIds": [
+           "b"
+          ]
+         }
+        ],
+        "ungrouped": [
+         "d",
+         "b",
+         "a"
+        ]
+       }
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {
+      "g2": {
+       "name": "Home",
+       "key": "K",
+       "collapsed": true
+      },
+      "g1": {
+       "name": "Work",
+       "color": "red",
+       "key": "f"
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": "g1",
+       "key": "V",
+       "collapsed": true
+      },
+      "b": {
+       "groupId": null,
+       "key": "f"
+      },
+      "c": {
+       "groupId": "g2",
+       "key": "V"
+      },
+      "d": {
+       "groupId": null,
+       "key": "K"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "projectArrangement",
+     "args": [
+      [
+       "a",
+       "b",
+       "c",
+       "d",
+       "e"
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "groups": [
+      {
+       "id": "g2",
+       "name": "Home",
+       "collapsed": true,
+       "projectIds": [
+        "c"
+       ]
+      },
+      {
+       "id": "g1",
+       "name": "Work",
+       "color": "red",
+       "collapsed": false,
+       "projectIds": [
+        "a"
+       ]
+      }
+     ],
+     "ungrouped": [
+      "d",
+      "b",
+      "e"
+     ]
+    },
+    "state": {
+     "version": 1,
+     "groups": {
+      "g2": {
+       "name": "Home",
+       "key": "K",
+       "collapsed": true
+      },
+      "g1": {
+       "name": "Work",
+       "color": "red",
+       "key": "f"
+      }
+     },
+     "projects": {
+      "a": {
+       "groupId": "g1",
+       "key": "V",
+       "collapsed": true
+      },
+      "b": {
+       "groupId": null,
+       "key": "f"
+      },
+      "c": {
+       "groupId": "g2",
+       "key": "V"
+      },
+      "d": {
+       "groupId": null,
+       "key": "K"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "arrangeProjects",
+       "arrangement": {
+        "groups": [],
+        "ungrouped": [
+         "e",
+         "d"
+        ]
+       }
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {
+      "a": {
+       "groupId": "g1",
+       "key": "V",
+       "collapsed": true
+      },
+      "b": {
+       "groupId": null,
+       "key": "f"
+      },
+      "c": {
+       "groupId": "g2",
+       "key": "V"
+      },
+      "d": {
+       "groupId": null,
+       "key": "f"
+      },
+      "e": {
+       "groupId": null,
+       "key": "K"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "projectArrangement",
+     "args": [
+      [
+       "a",
+       "b",
+       "c",
+       "d",
+       "e"
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "groups": [],
+     "ungrouped": [
+      "e",
+      "a",
+      "c",
+      "b",
+      "d"
+     ]
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {
+      "a": {
+       "groupId": "g1",
+       "key": "V",
+       "collapsed": true
+      },
+      "b": {
+       "groupId": null,
+       "key": "f"
+      },
+      "c": {
+       "groupId": "g2",
+       "key": "V"
+      },
+      "d": {
+       "groupId": null,
+       "key": "f"
+      },
+      "e": {
+       "groupId": null,
+       "key": "K"
+      }
+     },
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   }
+  ]
+ },
+ {
+  "store": "sidebar-layout",
+  "name": "chat_pins_and_moves",
+  "initial": {
+   "version": 1,
+   "groups": {},
+   "projects": {},
+   "folders": {},
+   "chats": {},
+   "sections": {},
+   "focusMode": true
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "planChatMove",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c1",
+      -1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatMove",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c5",
+      1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatMove",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "gone",
+      1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatMove",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c3",
+      -1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     {
+      "op": "moveChat",
+      "id": "c3",
+      "to": "recent",
+      "folderId": null,
+      "lower": "zW4NBE0dV",
+      "upper": "zW4NBEGlV"
+     }
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c3",
+      -1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE8"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c3",
+      -1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c1",
+      1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "c3",
+     "c2",
+     "c1",
+     "c4",
+     "c5"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatPin",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c4",
+      false
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "pin",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c4",
+      true
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "pin",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c2",
+      true
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "pin",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c5",
+      true
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "t"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatPin",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c2",
+      true
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "t"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c5",
+      -1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "d"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c5",
+      -1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatMove",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c5",
+      -1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "c5",
+     "c4",
+     "c2",
+     "c3",
+     "c1"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "chatMoveBlocks",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     [
+      "c5",
+      "c4",
+      "c2"
+     ],
+     [
+      "c3",
+      "c1"
+     ]
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c2": {
+       "pinKey": "l"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "pin",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c2",
+      false
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "c5",
+     "c4",
+     "c3",
+     "c2",
+     "c1"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatPlace",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c1",
+      "pinned",
+      1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     {
+      "op": "moveChat",
+      "id": "c1",
+      "to": "pinned",
+      "folderId": null,
+      "lower": "G",
+      "upper": "V"
+     }
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "place",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c1",
+      [
+       "pinned",
+       1
+      ]
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX",
+       "pinKey": "O"
+      },
+      "c4": {
+       "pinKey": "V"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "place",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c4",
+      [
+       "recent",
+       99
+      ]
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX",
+       "pinKey": "O"
+      },
+      "c4": {
+       "orderKey": "zl"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatPlace",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "gone",
+      "recent",
+      0
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX",
+       "pinKey": "O"
+      },
+      "c4": {
+       "orderKey": "zl"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "c5",
+     "c1",
+     "c3",
+     "c2",
+     "c4"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBE0d"
+      },
+      "c1": {
+       "orderKey": "zW4NBEX",
+       "pinKey": "O"
+      },
+      "c4": {
+       "orderKey": "zl"
+      },
+      "c5": {
+       "pinKey": "G"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   }
+  ]
+ },
+ {
+  "store": "sidebar-layout",
+  "name": "chat_folders",
+  "initial": {
+   "version": 1,
+   "groups": {},
+   "projects": {},
+   "folders": {},
+   "chats": {},
+   "sections": {},
+   "focusMode": true
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "addFolder",
+       "id": "f1",
+       "projectId": "p",
+       "name": "Docs",
+       "before": null,
+       "after": null
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      }
+     },
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "addFolder",
+       "id": "f2",
+       "projectId": "p",
+       "name": "Ops",
+       "before": null,
+       "after": "f1"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "pin",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c2",
+      true
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "pinKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "fileChat",
+       "id": "c1",
+       "folderId": "f1"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "pinKey": "V"
+      },
+      "c1": {
+       "folderId": "f1"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "fileChat",
+       "id": "c3",
+       "folderId": "f1"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "pinKey": "V"
+      },
+      "c1": {
+       "folderId": "f1"
+      },
+      "c3": {
+       "folderId": "f1"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "fileChat",
+       "id": "c2",
+       "folderId": "f1"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f1"
+      },
+      "c3": {
+       "folderId": "f1"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "fileChat",
+       "id": "c3",
+       "folderId": "f1"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f1"
+      },
+      "c3": {
+       "folderId": "f1"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "fileChat",
+       "id": "c4",
+       "folderId": "gone"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f1"
+      },
+      "c3": {
+       "folderId": "f1"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "fileChat",
+       "id": "c5",
+       "folderId": null
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f1"
+      },
+      "c3": {
+       "folderId": "f1"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "layoutChats",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "pinned": [],
+     "folders": [
+      {
+       "id": "f1",
+       "folder": {
+        "projectId": "p",
+        "name": "Docs",
+        "key": "V"
+       },
+       "chatIds": [
+        "c1",
+        "c2",
+        "c3"
+       ]
+      },
+      {
+       "id": "f2",
+       "folder": {
+        "projectId": "p",
+        "name": "Ops",
+        "key": "l"
+       },
+       "chatIds": []
+      }
+     ],
+     "recent": [
+      "c4",
+      "c5"
+     ],
+     "archived": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f1"
+      },
+      "c3": {
+       "folderId": "f1"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatMove",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c1",
+      -1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f1"
+      },
+      "c3": {
+       "folderId": "f1"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatMove",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c2",
+      -1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     {
+      "op": "moveChat",
+      "id": "c2",
+      "to": "recent",
+      "folderId": "f1",
+      "lower": "zW4NBE0cV",
+      "upper": "zW4NBE0dV"
+     }
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f1"
+      },
+      "c3": {
+       "folderId": "f1"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c1",
+      1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f1",
+       "folderKey": "zW4NBEO"
+      },
+      "c3": {
+       "folderId": "f1"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "layoutChats",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "pinned": [],
+     "folders": [
+      {
+       "id": "f1",
+       "folder": {
+        "projectId": "p",
+        "name": "Docs",
+        "key": "V"
+       },
+       "chatIds": [
+        "c2",
+        "c1",
+        "c3"
+       ]
+      },
+      {
+       "id": "f2",
+       "folder": {
+        "projectId": "p",
+        "name": "Ops",
+        "key": "l"
+       },
+       "chatIds": []
+      }
+     ],
+     "recent": [
+      "c4",
+      "c5"
+     ],
+     "archived": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f1",
+       "folderKey": "zW4NBEO"
+      },
+      "c3": {
+       "folderId": "f1"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatPlace",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c4",
+      "recent",
+      0,
+      "f2"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     {
+      "op": "moveChat",
+      "id": "c4",
+      "to": "recent",
+      "folderId": "f2",
+      "lower": null,
+      "upper": null
+     }
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f1",
+       "folderKey": "zW4NBEO"
+      },
+      "c3": {
+       "folderId": "f1"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "place",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c4",
+      [
+       "recent",
+       0,
+       "f2"
+      ]
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f1",
+       "folderKey": "zW4NBEO"
+      },
+      "c3": {
+       "folderId": "f1"
+      },
+      "c4": {
+       "folderId": "f2",
+       "folderKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "place",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c1",
+      [
+       "recent",
+       1,
+       "f2"
+      ]
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f2",
+       "folderKey": "l"
+      },
+      "c3": {
+       "folderId": "f1"
+      },
+      "c4": {
+       "folderId": "f2",
+       "folderKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "place",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c3",
+      [
+       "recent",
+       0
+      ]
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f2",
+       "folderKey": "l"
+      },
+      "c3": {
+       "orderKey": "zW4NBF39"
+      },
+      "c4": {
+       "folderId": "f2",
+       "folderKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatPlace",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c5",
+      "recent",
+      0,
+      "nope"
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f2",
+       "folderKey": "l"
+      },
+      "c3": {
+       "orderKey": "zW4NBF39"
+      },
+      "c4": {
+       "folderId": "f2",
+       "folderKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "layoutChats",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "pinned": [],
+     "folders": [
+      {
+       "id": "f1",
+       "folder": {
+        "projectId": "p",
+        "name": "Docs",
+        "key": "V"
+       },
+       "chatIds": [
+        "c2"
+       ]
+      },
+      {
+       "id": "f2",
+       "folder": {
+        "projectId": "p",
+        "name": "Ops",
+        "key": "l"
+       },
+       "chatIds": [
+        "c4",
+        "c1"
+       ]
+      }
+     ],
+     "recent": [
+      "c3",
+      "c5"
+     ],
+     "archived": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c2": {
+       "folderId": "f1"
+      },
+      "c1": {
+       "folderId": "f2",
+       "folderKey": "l"
+      },
+      "c3": {
+       "orderKey": "zW4NBF39"
+      },
+      "c4": {
+       "folderId": "f2",
+       "folderKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "fileChat",
+       "id": "c2",
+       "folderId": null
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c1": {
+       "folderId": "f2",
+       "folderKey": "l"
+      },
+      "c3": {
+       "orderKey": "zW4NBF39"
+      },
+      "c4": {
+       "folderId": "f2",
+       "folderKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c1",
+      -1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      },
+      "f2": {
+       "projectId": "p",
+       "name": "Ops",
+       "key": "l"
+      }
+     },
+     "chats": {
+      "c1": {
+       "folderId": "f2",
+       "folderKey": "G"
+      },
+      "c3": {
+       "orderKey": "zW4NBF39"
+      },
+      "c4": {
+       "folderId": "f2",
+       "folderKey": "V"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "apply",
+     "args": [
+      {
+       "op": "removeFolder",
+       "id": "f2"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      }
+     },
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBF39"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "layoutChats",
+     "args": [
+      "p",
+      [
+       {
+        "id": "c1",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c2",
+        "lastActivityAt": 1700000004000
+       },
+       {
+        "id": "c3",
+        "lastActivityAt": 1700000003000
+       },
+       {
+        "id": "c4",
+        "lastActivityAt": 1700000002000
+       },
+       {
+        "id": "c5",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "pinned": [],
+     "folders": [
+      {
+       "id": "f1",
+       "folder": {
+        "projectId": "p",
+        "name": "Docs",
+        "key": "V"
+       },
+       "chatIds": []
+      }
+     ],
+     "recent": [
+      "c1",
+      "c2",
+      "c4",
+      "c3",
+      "c5"
+     ],
+     "archived": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {
+      "f1": {
+       "projectId": "p",
+       "name": "Docs",
+       "key": "V"
+      }
+     },
+     "chats": {
+      "c3": {
+       "orderKey": "zW4NBF39"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   }
+  ]
+ },
+ {
+  "store": "sidebar-layout",
+  "name": "rail_filter",
+  "initial": {
+   "version": 1,
+   "groups": {},
+   "projects": {},
+   "folders": {},
+   "chats": {},
+   "sections": {},
+   "focusMode": true
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "  RAIL ",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": false,
+     "chatIds": [
+      "a"
+     ],
+     "folderIds": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "﻿rail",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": false,
+     "chatIds": [
+      "a"
+     ],
+     "folderIds": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "rail",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": false,
+     "chatIds": [
+      "a"
+     ],
+     "folderIds": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "rail",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "écrits",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": false,
+     "chatIds": [
+      "b"
+     ],
+     "folderIds": [
+      "f1"
+     ]
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "specs",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": false,
+     "chatIds": [],
+     "folderIds": [
+      "f2"
+     ]
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "web",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": true,
+     "chatIds": [],
+     "folderIds": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "work",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": {
+     "all": true,
+     "chatIds": [],
+     "folderIds": []
+    },
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "nothing",
+      {
+       "name": "Troupe Web",
+       "groupName": "Work",
+       "chats": [
+        {
+         "id": "a",
+         "title": "Fix the Rail drag",
+         "folderName": null
+        },
+        {
+         "id": "b",
+         "title": "Release notes",
+         "folderName": "Écrits"
+        },
+        {
+         "id": "c",
+         "title": "Settle spec",
+         "folderName": null
+        }
+       ],
+       "folders": [
+        {
+         "id": "f1",
+         "name": "Écrits"
+        },
+        {
+         "id": "f2",
+         "name": "Specs"
+        }
+       ]
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "filter",
+     "args": [
+      "e",
+      {
+       "name": "X",
+       "groupName": null,
+       "chats": [],
+       "folders": []
+      }
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": null,
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   }
+  ]
+ },
+ {
+  "store": "sidebar-layout",
+  "name": "chat_drops_between_tied_rows",
+  "initial": {
+   "version": 1,
+   "groups": {},
+   "projects": {},
+   "folders": {},
+   "chats": {},
+   "sections": {},
+   "focusMode": true
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "a",
+     "b",
+     "c",
+     "d"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "planChatPlace",
+     "args": [
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "d",
+      "recent",
+      1
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     {
+      "op": "moveChat",
+      "id": "b",
+      "to": "recent",
+      "folderId": null,
+      "lower": "zW4NBE0dV",
+      "upper": "zW4NBE0dVW"
+     },
+     {
+      "op": "moveChat",
+      "id": "c",
+      "to": "recent",
+      "folderId": null,
+      "lower": "zW4NBE0dVG",
+      "upper": "zW4NBE0dVGW"
+     },
+     {
+      "op": "moveChat",
+      "id": "d",
+      "to": "recent",
+      "folderId": null,
+      "lower": "zW4NBE0dV",
+      "upper": "zW4NBE0dVG"
+     }
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {},
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "place",
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "d",
+      [
+       "recent",
+       1
+      ]
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVGG"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "a",
+     "d",
+     "b",
+     "c"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVGG"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "move",
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "c",
+      -1
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVC"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "a",
+     "d",
+     "c",
+     "b"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVC"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "applyPlan",
+     "args": [
+      "place",
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ],
+      "a",
+      [
+       "recent",
+       99
+      ]
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVC"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      },
+      "a": {
+       "orderKey": "zl"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "d",
+     "c",
+     "b",
+     "a"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVC"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      },
+      "a": {
+       "orderKey": "zl"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   },
+   {
+    "event": {
+     "action": "orderedChatIds",
+     "args": [
+      "p",
+      [
+       {
+        "id": "a",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "b",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "c",
+        "lastActivityAt": 1700000005000
+       },
+       {
+        "id": "d",
+        "lastActivityAt": 1700000001000
+       },
+       {
+        "id": "e",
+        "lastActivityAt": 1700000004000
+       }
+      ]
+     ]
+    },
+    "query": true,
+    "ids": [],
+    "effects": [],
+    "result": [
+     "d",
+     "c",
+     "b",
+     "e",
+     "a"
+    ],
+    "state": {
+     "version": 1,
+     "groups": {},
+     "projects": {},
+     "folders": {},
+     "chats": {
+      "b": {
+       "orderKey": "zW4NBE0dVG"
+      },
+      "c": {
+       "orderKey": "zW4NBE0dVC"
+      },
+      "d": {
+       "orderKey": "zW4NBE0dV8"
+      },
+      "a": {
+       "orderKey": "zl"
+      }
+     },
+     "sections": {},
+     "focusMode": true
+    }
+   }
+  ]
+ },
+ {
+  "store": "sidebar-layout",
   "name": "parse_prune_and_import",
   "initial": {
    "version": 1,
@@ -4806,6 +10153,14 @@
         },
         "r": {
          "key": 1
+        },
+        "s": {
+         "collapsed": false
+        },
+        "t": {
+         "groupId": "g",
+         "key": 1,
+         "collapsed": true
         }
        },
        "folders": {
@@ -4861,6 +10216,14 @@
       "q": {
        "groupId": null,
        "key": "b",
+       "collapsed": true
+      },
+      "s": {
+       "groupId": null,
+       "collapsed": false
+      },
+      "t": {
+       "groupId": null,
        "collapsed": true
       }
      },

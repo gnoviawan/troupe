@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::ops::{ChatBlock, Op};
 use super::order_key::{implied_key, spread_keys};
 use super::{FolderEntry, GroupEntry, Layout, ProjectEntry, RESERVED_ID, cmp_ids, sort_by_key};
 
@@ -47,7 +48,7 @@ pub fn layout_projects(layout: &Layout, project_ids: &[String]) -> ProjectLayout
         .filter(|(_, entry)| entry.group_id.as_ref().is_none_or(|g| !layout.groups.contains_key(g)))
         .map(|(id, _)| (*id).to_string())
         .collect();
-    ungrouped.extend(project_ids.iter().filter(|id| !layout.projects.contains_key(*id)).cloned());
+    ungrouped.extend(project_ids.iter().filter(|id| layout.projects.get(*id).is_none_or(|e| e.key.is_none())).cloned());
     ProjectLayout { groups, ungrouped }
 }
 
@@ -93,10 +94,20 @@ pub struct DropBounds {
 /// it lands just above the newest activity in the list.
 #[must_use]
 pub fn chat_drop_bounds(layout: &Layout, rows: &[Chat], index: i64) -> DropBounds {
+    drop_bounds_by(layout, rows, index, chat_sort_key)
+}
+
+/// `chatDropBounds` with the key the rows sort by (the unpinned's, or a folder's).
+fn drop_bounds_by(
+    layout: &Layout,
+    rows: &[Chat],
+    index: i64,
+    key_of: fn(&Layout, &Chat) -> String,
+) -> DropBounds {
     let at = usize::try_from(index.max(0)).unwrap_or(0).min(rows.len());
-    let upper = rows.get(at).map(|row| chat_sort_key(layout, row));
+    let upper = rows.get(at).map(|row| key_of(layout, row));
     if at > 0 {
-        return DropBounds { lower: Some(chat_sort_key(layout, &rows[at - 1])), upper };
+        return DropBounds { lower: Some(key_of(layout, &rows[at - 1])), upper };
     }
     let Some(newest) = rows.iter().map(|row| row.last_activity_at).reduce(f64::max) else {
         return DropBounds { lower: None, upper: None };
@@ -241,7 +252,227 @@ pub fn from_project_prefs(groups: &[PrefsGroup], order: &[String]) -> Layout {
         .collect();
     for (id, key) in ordered.iter().zip(spread_keys(ordered.len())) {
         let group_id = group_of.get(id.as_str()).map(|g| (*g).to_string());
-        layout.projects.insert((*id).clone(), ProjectEntry { group_id, key, collapsed: None });
+        layout.projects.insert((*id).clone(), ProjectEntry { group_id, key: Some(key), collapsed: None });
     }
     layout
+}
+
+/// `SidebarArrangedGroup`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArrangedGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    pub collapsed: bool,
+    pub project_ids: Vec<String>,
+}
+
+/// `SidebarArrangement`: the project list as the store holds it. Two arrangements are the
+/// same when they are equal.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Arrangement {
+    pub groups: Vec<ArrangedGroup>,
+    pub ungrouped: Vec<String>,
+}
+
+/// `projectArrangement`: what the layout gives `project_ids` (the store's projects).
+#[must_use]
+pub fn project_arrangement(layout: &Layout, project_ids: &[String]) -> Arrangement {
+    let ProjectLayout { groups, ungrouped } = layout_projects(layout, project_ids);
+    Arrangement {
+        groups: groups
+            .into_iter()
+            .map(|rows| ArrangedGroup {
+                id: rows.id,
+                name: rows.group.name,
+                color: rows.group.color,
+                collapsed: rows.group.collapsed == Some(true),
+                project_ids: rows.project_ids,
+            })
+            .collect(),
+        ungrouped,
+    }
+}
+
+/// A store group, as `arrangementFromGroups` reads it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub is_collapsed: Option<bool>,
+    pub project_ids: Vec<String>,
+}
+
+/// `arrangementFromGroups`: the store's groups in order with the listed projects each holds (a
+/// project in two groups counts for the first), then the projects of `order` in no group.
+#[must_use]
+pub fn arrangement_from_groups(groups: &[StoreGroup], order: &[String]) -> Arrangement {
+    let listed: HashSet<&str> = order.iter().map(String::as_str).collect();
+    let mut grouped: HashSet<&str> = HashSet::new();
+    let mut seen_groups: HashSet<&str> = HashSet::new();
+    let mut arranged = Vec::new();
+    for group in groups {
+        if !seen_groups.insert(group.id.as_str()) {
+            continue;
+        }
+        let project_ids = group
+            .project_ids
+            .iter()
+            .filter(|id| listed.contains(id.as_str()) && grouped.insert(id.as_str()))
+            .cloned()
+            .collect();
+        arranged.push(ArrangedGroup {
+            id: group.id.clone(),
+            name: group.name.clone(),
+            color: group.color.clone(),
+            collapsed: group.is_collapsed == Some(true),
+            project_ids,
+        });
+    }
+    let ungrouped = order.iter().filter(|id| !grouped.contains(id.as_str())).cloned().collect();
+    Arrangement { groups: arranged, ungrouped }
+}
+
+/// `orderedChatIds`: one project's chats as the Rail lists them (Pinned, folders, the rest).
+#[must_use]
+pub fn ordered_chat_ids(layout: &Layout, project_id: &str, chats: &[Chat]) -> Vec<String> {
+    let ChatLayout { pinned, folders, recent, .. } = layout_chats(layout, project_id, chats);
+    pinned.into_iter().chain(folders.into_iter().flat_map(|f| f.chat_ids)).chain(recent).collect()
+}
+
+/// `planChatPin`: pin a chat at the end of its project's Pinned block, or unpin it; `None`
+/// when it already is.
+#[must_use]
+pub fn plan_chat_pin(layout: &Layout, project_id: &str, chats: &[Chat], id: &str, pinned: bool) -> Option<Op> {
+    let is_pinned = layout.chats.get(id).is_some_and(|c| c.pin_key.is_some());
+    if is_pinned == pinned {
+        return None;
+    }
+    if !pinned {
+        return Some(Op::SetPinned { id: id.to_owned(), pinned: false, lower: None, upper: None });
+    }
+    let block = layout_chats(layout, project_id, chats).pinned;
+    let lower = block.last().and_then(|last| layout.chats.get(last)).and_then(|c| c.pin_key.clone());
+    Some(Op::SetPinned { id: id.to_owned(), pinned: true, lower, upper: None })
+}
+
+/// `planChatPlace`: the ops that place a chat at `index` of a block of its project (Pinned, the
+/// chats in no folder, or with `folder_id` the chats of that folder of the project), counted
+/// with the chat itself left out. Usually one `MoveChat`; when the slot's neighbours share a
+/// key, the rows of that tie from the slot down get keys of their own first, in their order.
+/// `None` for a chat the project does not list, or a folder that is not one of the project's.
+#[must_use]
+pub fn plan_chat_place(
+    layout: &Layout,
+    project_id: &str,
+    chats: &[Chat],
+    id: &str,
+    to: ChatBlock,
+    index: i64,
+    folder_id: Option<&str>,
+) -> Option<Vec<Op>> {
+    let ChatLayout { pinned, folders, recent, .. } = layout_chats(layout, project_id, chats);
+    let listed = pinned.iter().chain(&recent).chain(folders.iter().flat_map(|f| &f.chat_ids)).any(|c| c == id);
+    if !listed {
+        return None;
+    }
+    let into = folder_id.filter(|_| to == ChatBlock::Recent);
+    let folder = match into {
+        Some(into) => Some(folders.into_iter().find(|f| f.id == into)?),
+        None => None,
+    };
+    let into = into.map(str::to_owned);
+    let in_folder = folder.is_some();
+    let block = match (to, folder) {
+        (ChatBlock::Pinned, _) => pinned,
+        (ChatBlock::Recent, Some(folder)) => folder.chat_ids,
+        (ChatBlock::Recent, None) => recent,
+    };
+    let block: Vec<String> = block.into_iter().filter(|c| c != id).collect();
+    let at = usize::try_from(index.max(0)).unwrap_or(0).min(block.len());
+    let sort_key: fn(&Layout, &Chat) -> String = if in_folder {
+        folder_sort_key
+    } else {
+        chat_sort_key
+    };
+    let key_of = |other: &str| -> Option<String> {
+        if to == ChatBlock::Pinned {
+            return layout.chats.get(other).and_then(|c| c.pin_key.clone());
+        }
+        chats.iter().find(|c| c.id == other).map(|chat| sort_key(layout, chat))
+    };
+    let (lower, mut upper) = if to == ChatBlock::Recent {
+        let rows: Vec<Chat> = block.iter().filter_map(|other| chats.iter().find(|c| c.id == *other).cloned()).collect();
+        let DropBounds { lower, upper } = drop_bounds_by(layout, &rows, i64::try_from(at).unwrap_or(i64::MAX), sort_key);
+        (lower, upper)
+    } else {
+        (at.checked_sub(1).and_then(|i| key_of(&block[i])), block.get(at).and_then(|other| key_of(other)))
+    };
+    let mut ops = Vec::new();
+    if let (Some(low), Some(high)) = (&lower, &upper)
+        && low >= high
+    {
+        // A tie: the rows from the slot down that sort at or above `lower` move just under it,
+        // in their order, before the chat lands above them.
+        let mut end = at;
+        while end < block.len() && key_of(&block[end]).unwrap_or_default() <= *low {
+            end += 1;
+        }
+        let next = block.get(end).and_then(|other| key_of(other));
+        let mut previous = low.clone();
+        for (row, other) in block.iter().enumerate().take(end).skip(at) {
+            // With no row after the tie, the keys stay just above it (`previous` + one digit), so
+            // a chat with older activity, listed later, still sorts under the tie.
+            let bound = next.clone().unwrap_or_else(|| format!("{previous}W"));
+            ops.push(Op::MoveChat {
+                id: other.clone(),
+                to,
+                folder_id: into.clone(),
+                lower: Some(previous.clone()),
+                upper: Some(bound.clone()),
+            });
+            previous = super::order_key::between(Some(&previous), Some(&bound));
+            if row == at {
+                upper = Some(previous.clone());
+            }
+        }
+    }
+    ops.push(Op::MoveChat { id: id.to_owned(), to, folder_id: into, lower, upper });
+    Some(ops)
+}
+
+/// `chatMoveBlocks`: the blocks a chat moves one row at a time within, Pinned, each folder and
+/// the chats in no folder. A row can move up unless it is first in its block, and down unless it
+/// is last, so a list can tell that from these without a plan.
+#[must_use]
+pub fn chat_move_blocks(arrangement: &ChatLayout) -> Vec<&[String]> {
+    let mut blocks: Vec<&[String]> = vec![&arrangement.pinned];
+    blocks.extend(arrangement.folders.iter().map(|f| f.chat_ids.as_slice()));
+    blocks.push(&arrangement.recent);
+    blocks
+}
+
+/// `planChatMove`: the ops that move a chat one row up (`-1`) or down (`1`) inside its block
+/// (Pinned, its folder, or the chats in no folder); `None` at the block's edge or for a chat
+/// the project does not list.
+#[must_use]
+pub fn plan_chat_move(layout: &Layout, project_id: &str, chats: &[Chat], id: &str, step: i64) -> Option<Vec<Op>> {
+    let arrangement = layout_chats(layout, project_id, chats);
+    let block = chat_move_blocks(&arrangement).into_iter().find(|rows| rows.iter().any(|c| c == id))?;
+    let in_pinned = arrangement.pinned.iter().any(|c| c == id);
+    let folder_id =
+        if in_pinned { None } else { arrangement.folders.iter().find(|f| f.chat_ids.iter().any(|c| c == id)).map(|f| f.id.clone()) };
+    let at = block.iter().position(|c| c == id)?;
+    let target = i64::try_from(at).ok()? + step;
+    if target < 0 || target >= i64::try_from(block.len()).ok()? {
+        return None;
+    }
+    let to = if in_pinned { ChatBlock::Pinned } else { ChatBlock::Recent };
+    plan_chat_place(layout, project_id, chats, id, to, target, folder_id.as_deref())
 }

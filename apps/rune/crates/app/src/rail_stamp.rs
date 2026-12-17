@@ -106,12 +106,12 @@ pub(crate) fn parts(s: &State, t: &'static Tokens, collapsed: bool, still: bool,
         ("rename", part(|h| r.rename.as_ref().map(|r| (&r.target, &r.edit)).hash(h))),
         (
             "rail",
-            part(|h| (&r.project, &r.chat, r.at.is_none(), &r.hovered_chat, &r.focused_chat, &r.focused_project, &r.shown_all, r.show_archived).hash(h)),
+            part(|h| (&r.project, &r.chat, &r.folder, r.filter.as_ref().map(|f| f.text.as_str()), r.at.is_none(), &r.hovered_chat, &r.focused_chat, &r.focused_project, &r.shown_all, r.show_archived).hash(h)),
         ),
         (
             "drag",
             part(|h| {
-                (r.drag.desktop.get(), r.drag.still.get(), s.session.workspace.dragged_chat()).hash(h);
+                (r.drag.desktop.get(), r.drag.still.get(), s.session.workspace.dragged_chat(), &r.drag.drop).hash(h);
                 // A project drag moves rows every pointer move; it is rare, so it is hashed whole.
                 if let Some(drag) = &r.project_drag {
                     format!("{drag:?}{:?}", r.project_drag_geometry).hash(h);
@@ -121,7 +121,7 @@ pub(crate) fn parts(s: &State, t: &'static Tokens, collapsed: bool, still: bool,
         ("projects", r.stamps.projects(&s.session.projects.store)),
         (
             "layout",
-            part(|h| (&s.layout.record.chats_hidden_by_project, &s.layout.record.worktree_pick_by_project, s.session.status == Status::Live).hash(h)),
+            part(|h| (&s.layout.record.chats_hidden_by_project, &s.layout.record.worktree_pick_by_project, s.session.status == Status::Live, s.session.sidebar.generation).hash(h)),
         ),
         ("chats", s.session.chats.rev()),
         ("ages", part(|h| s.session.chats.list().iter().for_each(|chat| crate::ids::age_parts(now, chat.last_activity_at).hash(h)))),

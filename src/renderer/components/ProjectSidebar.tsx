@@ -2,10 +2,12 @@ import { OlderChatsGroup } from '@/components/shell/OlderChatsGroup'
 import { QuickChatsGroup } from '@/components/shell/QuickChatsGroup'
 import { cn } from '@/lib/utils'
 import { useRailCollapsed } from './shell/rail/rail-density'
+import { RailFilterButton } from './shell/rail/rail-filter'
 import { RAIL_BLOCK_FADE_CLASS } from './shell/rail/rail-motion'
 import { AddProjectMenu } from './sidebar/add-project-menu'
 import { ProjectList } from './sidebar/project-list'
 import { RailDialogs } from './sidebar/rail-dialogs'
+import { RailFoldMenu } from './sidebar/rail-fold-menu'
 import { RAIL_SECTION_BUTTON_CLASS, RailSectionHeader } from './sidebar/rail-section-header'
 import { SSHResizableSection } from './sidebar/ssh-section'
 import type { ProjectSidebarProps } from './sidebar/types'
@@ -32,6 +34,9 @@ export function ProjectSidebar(props: ProjectSidebarProps): React.JSX.Element {
       {!railSections && (
         <div className="px-2">
           <RailSectionHeader label="Projects">
+            {/* No project: no list to filter, so no field would open. */}
+            {list.projects.length > 0 && <RailFilterButton className={RAIL_SECTION_BUTTON_CLASS} />}
+            <RailFoldMenu buttonClassName={RAIL_SECTION_BUTTON_CLASS} />
             <AddProjectMenu
               onNewProject={header.onNewProject}
               onNewGroup={header.onNewGroup}

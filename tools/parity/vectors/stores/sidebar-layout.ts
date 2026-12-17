@@ -1,13 +1,22 @@
 import {
   applySidebarOp,
+  arrangementFromGroups,
   chatDropBounds,
+  chatMoveBlocks,
   emptySidebarLayout,
   impliedKey,
   isProjectExpanded,
   keyBetween,
   layoutSidebarChats,
   layoutSidebarProjects,
+  matchRailFilter,
+  normalizeRailFilter,
+  orderedChatIds,
   parseSidebarLayout,
+  planChatMove,
+  planChatPin,
+  planChatPlace,
+  projectArrangement,
   pruneSidebarLayout,
   type SidebarChat,
   sidebarLayoutFromProjectPrefs,
@@ -40,6 +49,13 @@ const chats: SidebarChat[] = [
   { id: 'c3', lastActivityAt: 1_700_000_003_000 },
   { id: 'c4', lastActivityAt: 1_700_000_002_000 },
   { id: 'c5', lastActivityAt: 1_700_000_001_000 }
+]
+/** Three chats active in the same millisecond: one implied key between them. */
+const tied: SidebarChat[] = [
+  { id: 'a', lastActivityAt: 1_700_000_005_000 },
+  { id: 'b', lastActivityAt: 1_700_000_005_000 },
+  { id: 'c', lastActivityAt: 1_700_000_005_000 },
+  { id: 'd', lastActivityAt: 1_700_000_001_000 }
 ]
 const rowsWithout = (id: string) => chats.filter((chat) => chat.id !== id)
 /** Chats in the order given: rows as the Rail shows them after a move. */
@@ -121,7 +137,24 @@ export const sidebarLayoutScenarios: Scenario[] = [
       q('isExpanded', 'b', 'a'),
       op({ op: 'setFocusMode', on: false }),
       op({ op: 'setFocusMode', on: false }),
-      q('isExpanded', 'c', 'a')
+      q('isExpanded', 'c', 'a'),
+      op({ op: 'foldProjects', ids: ['a', 'b', 'missing'], collapsed: true }),
+      q('isExpanded', 'b', 'a'),
+      op({ op: 'foldProjects', ids: ['a'], collapsed: false }),
+      op({ op: 'foldProjects', ids: ['a'], collapsed: false }),
+      op({ op: 'foldProjects', ids: ['b'], collapsed: null }),
+      q('isExpanded', 'b', 'a'),
+      // Folding unplaced projects gives them no place: they list where they did.
+      op({ op: 'foldProjects', ids: ['n2', 'n1'], collapsed: true }),
+      q('layoutProjects', ['a', 'b', 'n1', 'n2', 'n3']),
+      // Placing one later keeps its fold; dropping the fold of an unplaced one drops its entry.
+      op({ op: 'placeProjects', ids: ['n2'] }),
+      q('layoutProjects', ['a', 'b', 'n1', 'n2', 'n3']),
+      op({ op: 'foldProjects', ids: ['missing'], collapsed: null }),
+      op({ op: 'setFocusMode', on: true }),
+      q('isExpanded', 'a', 'b'),
+      q('isExpanded', 'b', 'b'),
+      op({ op: 'setFocusMode', on: true })
     ]
   },
   {
@@ -172,6 +205,7 @@ export const sidebarLayoutScenarios: Scenario[] = [
       // A folder that is gone by now: c3 stays where it is, no Recent move.
       op({ op: 'moveChat', id: 'c3', to: 'recent', folderId: 'gone', lower: 'W', upper: 'V' }),
       q('layoutChats', 'p', chats),
+      q('chatMoveBlocks', 'p', chats),
       op({ op: 'setArchived', id: 'c5', archived: true, at: 100 }),
       op({ op: 'setArchived', id: 'c4', archived: true, at: 200 }),
       op({ op: 'setArchived', id: 'c1', archived: false, at: 300 }),
@@ -189,6 +223,239 @@ export const sidebarLayoutScenarios: Scenario[] = [
     ]
   },
   {
+    name: 'project_arrangement',
+    steps: [
+      op({ op: 'placeProjects', ids: ['a', 'b'] }),
+      op({ op: 'setCollapsed', target: 'project', id: 'a', collapsed: true }),
+      q(
+        'arrangementFromGroups',
+        [
+          { id: 'g2', name: 'Home', projectIds: ['c', 'gone'], isCollapsed: true },
+          { id: 'g1', name: 'Work', color: 'red', projectIds: ['a', 'c'] },
+          { id: 'g2', name: 'Dup', projectIds: ['b'] }
+        ],
+        ['d', 'c', 'b', 'a']
+      ),
+      op({
+        op: 'arrangeProjects',
+        arrangement: {
+          groups: [
+            { id: 'g2', name: 'Home', collapsed: true, projectIds: ['c'] },
+            { id: 'g1', name: 'Work', color: 'red', collapsed: false, projectIds: ['a', 'c'] },
+            { id: 'g2', name: 'Dup', collapsed: false, projectIds: ['b'] }
+          ],
+          ungrouped: ['d', 'b', 'a']
+        }
+      }),
+      q('projectArrangement', ['a', 'b', 'c', 'd', 'e']),
+      op({ op: 'arrangeProjects', arrangement: { groups: [], ungrouped: ['e', 'd'] } }),
+      q('projectArrangement', ['a', 'b', 'c', 'd', 'e'])
+    ]
+  },
+  {
+    name: 'chat_pins_and_moves',
+    steps: [
+      q('planChatMove', 'p', chats, 'c1', -1),
+      q('planChatMove', 'p', chats, 'c5', 1),
+      q('planChatMove', 'p', chats, 'gone', 1),
+      q('planChatMove', 'p', chats, 'c3', -1),
+      ev('applyPlan', 'move', 'p', chats, 'c3', -1),
+      ev('applyPlan', 'move', 'p', chats, 'c3', -1),
+      ev('applyPlan', 'move', 'p', chats, 'c1', 1),
+      q('orderedChatIds', 'p', chats),
+      q('planChatPin', 'p', chats, 'c4', false),
+      ev('applyPlan', 'pin', 'p', chats, 'c4', true),
+      ev('applyPlan', 'pin', 'p', chats, 'c2', true),
+      ev('applyPlan', 'pin', 'p', chats, 'c5', true),
+      q('planChatPin', 'p', chats, 'c2', true),
+      ev('applyPlan', 'move', 'p', chats, 'c5', -1),
+      ev('applyPlan', 'move', 'p', chats, 'c5', -1),
+      q('planChatMove', 'p', chats, 'c5', -1),
+      q('orderedChatIds', 'p', chats),
+      q('chatMoveBlocks', 'p', chats),
+      ev('applyPlan', 'pin', 'p', chats, 'c2', false),
+      q('orderedChatIds', 'p', chats),
+      q('planChatPlace', 'p', chats, 'c1', 'pinned', 1),
+      ev('applyPlan', 'place', 'p', chats, 'c1', ['pinned', 1]),
+      ev('applyPlan', 'place', 'p', chats, 'c4', ['recent', 99]),
+      q('planChatPlace', 'p', chats, 'gone', 'recent', 0),
+      q('orderedChatIds', 'p', chats)
+    ]
+  },
+  {
+    name: 'chat_folders',
+    steps: [
+      op({ op: 'addFolder', id: 'f1', projectId: 'p', name: 'Docs', before: null, after: null }),
+      op({ op: 'addFolder', id: 'f2', projectId: 'p', name: 'Ops', before: null, after: 'f1' }),
+      ev('applyPlan', 'pin', 'p', chats, 'c2', true),
+      op({ op: 'fileChat', id: 'c1', folderId: 'f1' }),
+      op({ op: 'fileChat', id: 'c3', folderId: 'f1' }),
+      // Filing a pinned chat takes it out of Pinned.
+      op({ op: 'fileChat', id: 'c2', folderId: 'f1' }),
+      // Already there, or a folder the layout does not hold: nothing changes.
+      op({ op: 'fileChat', id: 'c3', folderId: 'f1' }),
+      op({ op: 'fileChat', id: 'c4', folderId: 'gone' }),
+      op({ op: 'fileChat', id: 'c5', folderId: null }),
+      q('layoutChats', 'p', chats),
+      q('planChatMove', 'p', chats, 'c1', -1),
+      q('planChatMove', 'p', chats, 'c2', -1),
+      ev('applyPlan', 'move', 'p', chats, 'c1', 1),
+      q('layoutChats', 'p', chats),
+      // Into a folder at a slot, out of one into the unpinned, and a folder of no project of p.
+      q('planChatPlace', 'p', chats, 'c4', 'recent', 0, 'f2'),
+      ev('applyPlan', 'place', 'p', chats, 'c4', ['recent', 0, 'f2']),
+      ev('applyPlan', 'place', 'p', chats, 'c1', ['recent', 1, 'f2']),
+      ev('applyPlan', 'place', 'p', chats, 'c3', ['recent', 0]),
+      q('planChatPlace', 'p', chats, 'c5', 'recent', 0, 'nope'),
+      q('layoutChats', 'p', chats),
+      // Out of its folder: back to its place among the unpinned (its `orderKey` kept).
+      op({ op: 'fileChat', id: 'c2', folderId: null }),
+      ev('applyPlan', 'move', 'p', chats, 'c1', -1),
+      op({ op: 'removeFolder', id: 'f2' }),
+      q('layoutChats', 'p', chats)
+    ]
+  },
+  {
+    name: 'rail_filter',
+    steps: [
+      q('filter', '  RAIL ', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      // JavaScript's trim strips U+FEFF but not U+0085 (NEL): Rust's trim differs on both.
+      q('filter', '\uFEFFrail', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      q('filter', 'rail', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      q('filter', '\u0085rail', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      q('filter', 'écrits', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      // An empty folder matches by its own name.
+      q('filter', 'specs', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      q('filter', 'web', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      q('filter', 'work', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      q('filter', 'nothing', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      q('filter', 'e', { name: 'X', groupName: null, chats: [], folders: [] })
+    ]
+  },
+  {
+    name: 'chat_drops_between_tied_rows',
+    steps: [
+      q('orderedChatIds', 'p', tied),
+      q('planChatPlace', 'p', tied, 'd', 'recent', 1),
+      ev('applyPlan', 'place', 'p', tied, 'd', ['recent', 1]),
+      q('orderedChatIds', 'p', tied),
+      ev('applyPlan', 'move', 'p', tied, 'c', -1),
+      q('orderedChatIds', 'p', tied),
+      ev('applyPlan', 'place', 'p', tied, 'a', ['recent', 99]),
+      q('orderedChatIds', 'p', tied),
+      // A chat with older activity than the tie still lists under it.
+      q('orderedChatIds', 'p', [...tied, { id: 'e', lastActivityAt: 1_700_000_004_000 }])
+    ]
+  },
+  {
     name: 'parse_prune_and_import',
     steps: [
       ev('parse', null),
@@ -203,7 +470,10 @@ export const sidebarLayoutScenarios: Scenario[] = [
         projects: {
           p: { groupId: 'g', key: 'a' },
           q: { groupId: '', key: 'b', collapsed: true },
-          r: { key: 1 }
+          r: { key: 1 },
+          // Only a fold: kept with no place and no group.
+          s: { collapsed: false },
+          t: { groupId: 'g', key: 1, collapsed: true }
         },
         folders: { f: { projectId: 'p', name: 'F', key: 'V' }, x: { name: 'X', key: 'V' } },
         chats: {
@@ -298,6 +568,7 @@ const layout: { current: SidebarLayoutRecord } = { current: emptySidebarLayout()
 export const sidebarLayoutRecorder: StoreRecorder = {
   store: 'sidebar-layout',
   sources: [
+    'src/renderer/lib/sidebar-layout/filter.ts',
     'src/renderer/lib/sidebar-layout/ops.ts',
     'src/renderer/lib/sidebar-layout/order-key.ts',
     'src/renderer/lib/sidebar-layout/parse.ts',
@@ -332,6 +603,57 @@ export const sidebarLayoutRecorder: StoreRecorder = {
           args[1] as string[]
         )
         return undefined
+      case 'applyPlan': {
+        const [kind, projectId, list, id, arg] = args as [
+          string,
+          string,
+          SidebarChat[],
+          string,
+          unknown
+        ]
+        const plan =
+          kind === 'pin'
+            ? planChatPin(layout.current, projectId, list, id, arg as boolean)
+            : kind === 'place'
+              ? planChatPlace(
+                  layout.current,
+                  projectId,
+                  list,
+                  id,
+                  ...(arg as ['pinned' | 'recent', number, (string | null)?])
+                )
+              : planChatMove(layout.current, projectId, list, id, arg as -1 | 1)
+        for (const op of [plan ?? []].flat()) layout.current = applySidebarOp(layout.current, op)
+        return undefined
+      }
+      case 'planChatPlace':
+        return planChatPlace(
+          layout.current,
+          args[0] as string,
+          args[1] as SidebarChat[],
+          args[2] as string,
+          args[3] as 'pinned' | 'recent',
+          args[4] as number,
+          (args[5] as string | undefined) ?? null
+        )
+      case 'planChatPin':
+        return planChatPin(
+          layout.current,
+          args[0] as string,
+          args[1] as SidebarChat[],
+          args[2] as string,
+          args[3] as boolean
+        )
+      case 'planChatMove':
+        return planChatMove(
+          layout.current,
+          args[0] as string,
+          args[1] as SidebarChat[],
+          args[2] as string,
+          args[3] as -1 | 1
+        )
+      case 'orderedChatIds':
+        return orderedChatIds(layout.current, args[0] as string, args[1] as SidebarChat[])
       case 'keyBetween':
         try {
           return keyBetween(args[0] as string | null, args[1] as string | null)
@@ -346,8 +668,24 @@ export const sidebarLayoutRecorder: StoreRecorder = {
         return layoutSidebarProjects(layout.current, args[0] as string[])
       case 'isExpanded':
         return isProjectExpanded(layout.current, args[0] as string, args[1] as string | null)
+      case 'filter':
+        return matchRailFilter(
+          normalizeRailFilter(args[0] as string),
+          args[1] as Parameters<typeof matchRailFilter>[1]
+        )
       case 'layoutChats':
         return layoutSidebarChats(layout.current, args[0] as string, args[1] as SidebarChat[])
+      case 'chatMoveBlocks':
+        return chatMoveBlocks(
+          layoutSidebarChats(layout.current, args[0] as string, args[1] as SidebarChat[])
+        )
+      case 'projectArrangement':
+        return projectArrangement(layout.current, args[0] as string[])
+      case 'arrangementFromGroups':
+        return arrangementFromGroups(
+          args[0] as Parameters<typeof arrangementFromGroups>[0],
+          args[1] as string[]
+        )
       case 'dropBounds':
         return chatDropBounds(layout.current, args[0] as SidebarChat[], args[1] as number)
       default:

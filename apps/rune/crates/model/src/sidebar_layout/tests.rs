@@ -160,3 +160,28 @@ fn a_chat_filed_in_another_projects_folder_sorts_by_its_unpinned_place() {
     let chats = [Chat { id: "x".into(), last_activity_at: 1.0 }, Chat { id: "y".into(), last_activity_at: 2.0 }];
     assert_eq!(layout_chats(&layout, "p", &chats).recent, ["x", "y"]);
 }
+
+#[test]
+fn folding_an_unplaced_project_keeps_the_project_order() {
+    let order: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+    let fold = |ids: &[&str], collapsed: Option<bool>| Op::FoldProjects {
+        ids: ids.iter().map(|id| (*id).to_string()).collect(),
+        collapsed,
+    };
+    let mut layout = Layout::default();
+    apply(&mut layout, &fold(&["b"], Some(true)));
+    assert_eq!(layout_projects(&layout, &order).ungrouped, ["a", "b", "c"]);
+    // The entry holds only the fold, and it survives the trip through JSON.
+    let json = serde_json::to_value(&layout).expect("json");
+    assert_eq!(json["projects"]["b"], json!({ "groupId": null, "collapsed": true }));
+    assert_eq!(parse(&json), layout);
+    // Dropping the fold of an unplaced project drops its entry.
+    apply(&mut layout, &fold(&["b"], None));
+    assert!(layout.projects.is_empty());
+    // A placed project keeps its key.
+    apply(&mut layout, &Op::PlaceProjects { ids: vec!["c".into()] });
+    let key = layout.projects["c"].key.clone();
+    apply(&mut layout, &fold(&["c", "b"], Some(true)));
+    assert_eq!(layout.projects["c"].key, key);
+    assert_eq!(layout_projects(&layout, &order).ungrouped, ["c", "a", "b"]);
+}

@@ -40,11 +40,12 @@ fn group(raw: &Map<String, Value>) -> Option<GroupEntry> {
 }
 
 fn project(raw: &Map<String, Value>) -> Option<ProjectEntry> {
-    Some(ProjectEntry {
-        group_id: text(raw, "groupId").filter(|g| !g.is_empty()),
-        key: key(raw, "key")?,
-        collapsed: flag(raw, "collapsed"),
-    })
+    let collapsed = flag(raw, "collapsed");
+    // With no key the entry holds only a fold (`FoldProjects` on an unplaced project).
+    let Some(key) = key(raw, "key") else {
+        return collapsed.map(|_| ProjectEntry { group_id: None, key: None, collapsed });
+    };
+    Some(ProjectEntry { group_id: text(raw, "groupId").filter(|g| !g.is_empty()), key: Some(key), collapsed })
 }
 
 fn folder(raw: &Map<String, Value>) -> Option<FolderEntry> {
@@ -72,6 +73,13 @@ fn chat(raw: &Map<String, Value>) -> Option<ChatEntry> {
 fn section(raw: &Map<String, Value>) -> Option<SectionEntry> {
     let entry = SectionEntry { collapsed: flag(raw, "collapsed"), show_all: flag(raw, "showAll") };
     (entry != SectionEntry::default()).then_some(entry)
+}
+
+/// Whether `value` is a record this build can read (`isSupportedSidebarLayout`): a version-1
+/// object. Another value under the key (a later version) is left alone, never written over.
+#[must_use]
+pub fn is_supported(value: &Value) -> bool {
+    value.as_object().is_some_and(|raw| raw.get("version").and_then(Value::as_f64) == Some(1.0))
 }
 
 /// Anything that is not a version-1 record reads as an empty layout; an entry

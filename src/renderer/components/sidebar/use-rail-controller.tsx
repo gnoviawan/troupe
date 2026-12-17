@@ -42,6 +42,15 @@ export interface RailController {
  * drag-over group, the archived toggle, and the targets of its dialogs. The
  * `ProjectSidebar` view only lays these out.
  */
+/** A group's projects by name, in its order (gone ones left out). */
+function projectNamesOf(group: ProjectGroup): string[] {
+  const { projects } = useProjectStore.getState()
+  return group.projectIds.flatMap((id) => {
+    const project = projects.find((p) => p.id === id)
+    return project ? [project.name] : []
+  })
+}
+
 export function useRailController({
   projects,
   activeProjectId,
@@ -77,6 +86,7 @@ export function useRailController({
   const [groupDeleteConfirm, setGroupDeleteConfirm] = useState<{
     group: ProjectGroup
     deleteProjects: boolean
+    projectNames: string[]
   } | null>(null)
 
   // Last right-click coordinates, captured so the `ColorPickerPopover` (a
@@ -162,6 +172,16 @@ export function useRailController({
       try {
         const result = await pickFolderAsProject()
         if (result.kind === 'cancelled' || result.kind === 'restore-failed') return
+        if (!useProjectStore.getState().groups.some((g) => g.id === groupId)) {
+          // Another device deleted the group while the folder picker was open.
+          toast.error('Group not found', {
+            description:
+              result.kind === 'added'
+                ? `Created project "${result.project.name}", but its group is gone. Move it to another group.`
+                : `"${result.project.name}" stays where it is: its group is gone.`
+          })
+          return
+        }
         moveProjectToGroup(result.project.id, groupId)
         toast(
           result.kind === 'added' ? 'Project created' : 'Project moved',
@@ -199,14 +219,27 @@ export function useRailController({
 
   const handleConfirmDeleteGroup = useCallback(
     (group: ProjectGroup, deleteProjects: boolean): void => {
-      setGroupDeleteConfirm({ group, deleteProjects })
+      setGroupDeleteConfirm({ group, deleteProjects, projectNames: projectNamesOf(group) })
     },
     []
   )
 
   const handleDeleteGroup = useCallback((): void => {
     if (groupDeleteConfirm) {
-      removeGroup(groupDeleteConfirm.group.id, groupDeleteConfirm.deleteProjects)
+      const { group, deleteProjects } = groupDeleteConfirm
+      const now = useProjectStore.getState().groups.find((g) => g.id === group.id)
+      // Compared id by id: ids are any text, so a joined string could match two different lists.
+      const same =
+        now !== undefined &&
+        now.projectIds.length === group.projectIds.length &&
+        now.projectIds.every((id, index) => id === group.projectIds[index])
+      if (deleteProjects && now && !same) {
+        // Another device changed the group while its delete was open: show its projects now
+        // and ask again.
+        setGroupDeleteConfirm({ group: now, deleteProjects, projectNames: projectNamesOf(now) })
+        return
+      }
+      removeGroup(group.id, deleteProjects)
     }
     setGroupDeleteConfirm(null)
   }, [groupDeleteConfirm, removeGroup])

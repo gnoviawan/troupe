@@ -312,6 +312,10 @@ mod mcp_card;
 mod mcp_card_tests;
 mod mcp_catalog;
 mod mcp_host;
+mod rail_arrange;
+mod rail_filter;
+mod rail_keys;
+mod sidebar_sync;
 mod mcp_icons;
 mod mcp_install;
 mod mcp_install_view;
@@ -797,6 +801,7 @@ impl Default for State {
                 secrets: project_secrets::Gate::default(),
                 project_ui: project_settings::ProjectSettingsUi::default(),
                 snapshots: snapshots::SnapshotsUi::default(),
+                sidebar: sidebar_sync::SidebarSync::default(),
                 #[cfg(test)]
                 race_host: None,
             },
@@ -1094,6 +1099,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.host_switcher_tick();
     changed |= state.worktree_autoname();
     let next_worktrees = state.worktree_reconcile_tick(now);
+    let next_prefs = state.sidebar_prefs_tick(now);
+    let next_import = state.sidebar_import_tick(now);
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
@@ -1250,6 +1257,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_read,
         next_html_preview,
         next_worktrees,
+        next_prefs,
+        next_import,
         state.toasts.next_expiry(),
         next_retry,
         state.next_icon_retry(),

@@ -44,9 +44,11 @@ function group(raw: Raw): SidebarGroupEntry | null {
 }
 
 function project(raw: Raw): SidebarProjectEntry | null {
-  if (!isOrderKey(raw.key)) return null
+  const collapsed = flag(raw.collapsed)
+  // With no key the entry holds only a fold (`foldProjects` on an unplaced project).
+  if (!isOrderKey(raw.key)) return collapsed === undefined ? null : { groupId: null, collapsed }
   const groupId = typeof raw.groupId === 'string' && raw.groupId.length > 0 ? raw.groupId : null
-  return defined({ groupId, key: raw.key, collapsed: flag(raw.collapsed) })
+  return defined({ groupId, key: raw.key, collapsed })
 }
 
 function folder(raw: Raw): SidebarFolderEntry | null {
@@ -79,6 +81,15 @@ function chat(raw: Raw): SidebarChatEntry | null {
 function section(raw: Raw): SidebarSectionEntry | null {
   const entry = defined({ collapsed: flag(raw.collapsed), showAll: flag(raw.showAll) })
   return Object.keys(entry).length > 0 ? entry : null
+}
+
+/**
+ * Whether `value` is a record this build can read: a version-1 object.
+ * Another value under the key (a later version) is left alone, never
+ * written over (the Rune model checks it the same way).
+ */
+export function isSupportedSidebarLayout(value: unknown): boolean {
+  return isRecord(value) && value.version === 1
 }
 
 /**
