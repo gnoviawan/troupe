@@ -19,10 +19,14 @@
  * uses), falling back to `activeSessionId` on desktop. While the user is
  * watching, the in-app card / activity spinner is the UX — no OS ping.
  *
- * A turn-end ping needs one more condition (#2940): the terminator must close
- * the newest prompt turn THIS renderer opened. Replayed terminators (resubscribe
- * after a dropped socket, restart/reload, history import) are not news, so an
- * already-finished chat does not ping again on every replay.
+ * A turn-end ping needs one more condition (#2940): the session must be working
+ * HERE when the terminator arrives, and the terminator must close the turn this
+ * renderer has open. Replayed terminators (resubscribe after a dropped socket,
+ * restart/reload, history import) arrive for an already-idle chat, so an
+ * already-finished chat does not ping again on every replay. A live turn this
+ * renderer did not start itself — another device, an automation, `start_chat`,
+ * a host-flushed prompt — is still news: its `user_prompt` echo adopts the wire
+ * turn id (`turn:<id>`), so the local and remote cases share one rule.
  *
  * Delivery goes through `sendDesktopNotification` (Tauri plugin on desktop,
  * Web Notifications API in the browser): permission denial is a silent no-op
@@ -94,25 +98,37 @@ function chatNotificationTitle(sessionId: string): string {
 }
 
 /**
- * True when `turnId` is the newest prompt turn THIS renderer opened for the
- * session (`latestPromptTurnId`, the wire turn id the host echoes back).
+ * True when `turnId` ends a turn this renderer was working on — i.e. the
+ * terminator is news here, not a replay.
  *
- * A terminator for any other turn is a replay, not news: a resubscribe after a
- * dropped socket, a restart/reload, or a history import re-delivers turn ends
- * that already happened (the transport's own `seenTurnIds` guard is per
- * connection and is cleared on recovery). Notifying for those pings a chat
- * that finished long ago — once per open chat tab, every replay.
+ * The session must still be busy (`activeTurn` / an `openTurnId`) when the
+ * terminator arrives: an idle session's terminator is a re-delivery of a turn
+ * that already happened (a resubscribe after a dropped socket, a restart /
+ * reload, a history import — the transport's own `seenTurnIds` guard is per
+ * connection and is cleared on recovery).
+ *
+ * When the terminator names its turn, it must be the turn this renderer has
+ * open. Two shapes exist:
+ * - a prompt this renderer dispatched: `latestPromptTurnId` is the wire id the
+ *   host echoes back;
+ * - a turn the host started elsewhere (another device, an automation,
+ *   `start_chat`, a queued flush, a sub-agent wake): the live `user_prompt`
+ *   echo adopts `openTurnId = 'turn:<wireId>'`.
+ * A terminator for any other turn is a stale replay and must not ping.
  */
-function closesNewestLocalTurn(sessionId: string, turnId: string | undefined): boolean {
-  if (!turnId) return false
-  return useAcpStore.getState().sessions[sessionId]?.latestPromptTurnId === turnId
+function turnEndIsNews(sessionId: string, turnId: string | undefined): boolean {
+  const session = useAcpStore.getState().sessions[sessionId]
+  if (!session) return false
+  if (!session.activeTurn && session.openTurnId == null) return false
+  if (!turnId) return true
+  return session.latestPromptTurnId === turnId || session.openTurnId === `turn:${turnId}`
 }
 
 /**
  * Gate + fire one chat notification. Never throws into the event handler.
  * `stopReason` (turn-finished notifications only) additionally suppresses a
- * notification for a user-initiated cancel and for a turn end that does not
- * close the session's newest locally opened turn.
+ * notification for a user-initiated cancel and for a terminator that is a
+ * replay rather than the end of a turn this renderer saw running.
  */
 function notifyChatEvent(
   sessionId: string,
@@ -126,7 +142,7 @@ function notifyChatEvent(
   const sessionVisible = visibleChatSessionId() === sessionId
   const warranted =
     opts.stopReason !== undefined
-      ? closesNewestLocalTurn(sessionId, opts.turnId) &&
+      ? turnEndIsNews(sessionId, opts.turnId) &&
         shouldNotifyForTurnEnd({ pageHidden, sessionVisible, stopReason: opts.stopReason })
       : pageHidden || !sessionVisible
   if (!warranted) return
