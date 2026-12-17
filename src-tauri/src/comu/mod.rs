@@ -2,16 +2,17 @@
 //!
 //! Exposes a runtime-neutral [`ComuHost`] trait mirroring `browser_automation`:
 //! the Tauri desktop app registers [`host::DesktopComuHost`] during startup
-//! (serving both local desktop chats and remote shared-live clients), whereas
-//! the headless standalone `troupe-server` leaves `COMU_HOST` unset so every
-//! call fails closed with `capability_unavailable` and `troupe-server` links
-//! zero desktop GUI / X11 / Wayland libraries.
+//! (serving both local desktop chats and remote shared-live clients), and so
+//! does the Rune desktop's `troupe-server --desktop` ([`server::install`]).
+//! A headless `troupe-server` leaves `COMU_HOST` unset so every call fails
+//! closed with `capability_unavailable`.
 
 pub mod consent;
 pub mod host;
 pub mod indicator;
 pub mod policy;
 pub mod self_guard;
+pub mod server;
 pub mod stop;
 
 use std::future::Future;
@@ -50,7 +51,7 @@ pub trait ComuHost: Send + Sync {
 
 static COMU_HOST: RwLock<Option<Arc<dyn ComuHost>>> = RwLock::new(None);
 
-/// Register the desktop Comu host (called once from `lib.rs` setup).
+/// Register the desktop Comu host (once, from `lib.rs` setup or [`server::install`]).
 pub fn set_comu_host(host: Arc<dyn ComuHost>) {
     *COMU_HOST.write().unwrap_or_else(|e| e.into_inner()) = Some(host);
 }

@@ -340,6 +340,16 @@ impl PermissionRendezvous {
         *self.host.lock() = Some(host);
     }
 
+    /// The attached host ticket resolver, attaching `make()` when there is
+    /// none. Answers reach only the attached one, so every host capability
+    /// on `troupe-server` (the browser host, Computer Use) shares it.
+    pub fn host_tickets_or_attach(
+        &self,
+        make: impl FnOnce() -> Arc<HostTickets>,
+    ) -> Arc<HostTickets> {
+        Arc::clone(self.host.lock().get_or_insert_with(make))
+    }
+
     /// Whether `request_id` names a host ticket rather than an agent's.
     #[must_use]
     pub fn is_host_ticket(request_id: &str) -> bool {
