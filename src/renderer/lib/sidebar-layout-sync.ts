@@ -501,7 +501,17 @@ export function createSidebarLayoutSync(deps: SidebarLayoutSyncDeps): SidebarLay
     if (before && sameArrangement(before, store.arrangement)) return
     // A project listed meanwhile that this edit moved is the user's to place from now on.
     if (before) {
-      for (const id of arrivals) if (movedAlone(before, store.arrangement, id)) arrivals.delete(id)
+      // Two neighbours that swap both look moved alone: when a project already listed did, it
+      // is the one the user moved, and an arrival it passed keeps the record's place.
+      const knownMoved = store.projectIds.some(
+        (id) => !arrivals.has(id) && movedAlone(before, store.arrangement, id)
+      )
+      for (const id of arrivals) {
+        const moved = knownMoved
+          ? placeOf(before, id).container !== placeOf(store.arrangement, id).container
+          : movedAlone(before, store.arrangement, id)
+        if (moved) arrivals.delete(id)
+      }
     }
     // With a write out, an edit back to the confirmed arrangement still goes: the write
     // in flight would otherwise leave the host on the arrangement in between.

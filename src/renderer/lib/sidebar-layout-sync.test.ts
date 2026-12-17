@@ -777,6 +777,36 @@ describe('createSidebarLayoutSync review round 5', () => {
     expect(written.projects.c?.groupId).toBe('g')
   })
 
+  it('keeps a project listed during a write in its shared group when another project moves past it', async () => {
+    const record = recordOf(
+      arrangementFromGroups([{ id: 'g', name: 'Work', projectIds: ['c'] }], abc)
+    )
+    const { host, store, sync } = setup(record, ordered(['a', 'b']), ['a', 'b'])
+    await sync.start()
+    const shown = store.view!.arrangement
+    host.afterWrite = () => {
+      host.afterWrite = null
+      // The registry lists c (ungrouped in the store until the record's place shows), then the
+      // user moves a past it: [b, a, c] -> [b, c, a]. c shifts, but a is what moved.
+      store.view = {
+        projectIds: ['a', 'b', 'c'],
+        arrangement: { ...shown, ungrouped: ['b', 'a', 'c'] }
+      }
+      sync.storeChanged()
+      store.view = {
+        projectIds: ['a', 'b', 'c'],
+        arrangement: { ...shown, ungrouped: ['b', 'c', 'a'] }
+      }
+      sync.storeChanged()
+    }
+    store.set({ ...shown, ungrouped: ['b', 'a'] })
+    sync.storeChanged()
+    await sync.idle()
+    const written = parseSidebarLayout(host.stored)
+    expect(written.projects.c?.groupId).toBe('g')
+    expect(written.projects.a?.groupId ?? null).toBeNull()
+  })
+
   it("does not write an edit made on a deleted record over another device's replacement", async () => {
     const { host, store, sync } = setup(recordOf(ordered(abc)), ordered(abc), abc)
     await sync.start()
