@@ -393,7 +393,7 @@ function peekSeq(): number {
   return (shared as unknown as { peekSeqCounter: () => number }).peekSeqCounter()
 }
 
-import { transcriptScenarios } from './acp-scenarios'
+import { opencodeNoticeScenarios, transcriptScenarios } from './acp-scenarios'
 import { agentCommandScenarios } from './acp-scenarios-agent-commands'
 import { agentScenarios } from './acp-scenarios-agents'
 import { authRetryScenarios } from './acp-scenarios-auth-retry'
@@ -456,5 +456,6 @@ export const acpScenarios = [
   ...pendingPickScenarios,
   ...launcherOptionScenarios,
   ...switchRunScenarios,
-  ...reopenSwitchScenarios
+  ...reopenSwitchScenarios,
+  ...opencodeNoticeScenarios
 ]

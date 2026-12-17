@@ -17,6 +17,10 @@
  *   with its diff, a command with output, a terminal, a failed call), then
  *   replies `TOOLS_REPLY`.
  * - `matrix error` fails the turn with `TURN_ERROR` (the error notice).
+ * - `matrix retry` reports an OpenCode retry (`session_info_update` with
+ *   `_meta["opencode/retry"]`, the provider error and no retry time, so the
+ *   line has no countdown), keeps the turn open for `HOLD_MS`, then clears it
+ *   and replies (#2951).
  * - `matrix form` asks a form elicitation (`elicitation/create`: a required
  *   whole number and an optional pick), then replies with the answer.
  *
@@ -66,8 +70,11 @@ export const MATRIX_PROMPTS = {
   error: 'matrix error',
   form: 'matrix form',
   media: 'matrix media',
-  image: 'matrix image'
+  image: 'matrix image',
+  retry: 'matrix retry'
 } as const
+export const RETRY_ERROR = 'Rate limit exceeded'
+export const RETRY_LINE = `Retrying, attempt 1 \u00b7 ${RETRY_ERROR}`
 export const FORM_MESSAGE = 'How many test runs should I do?'
 export const TOOLS_REPLY = 'The tool calls are done.'
 export const TURN_ERROR = 'Stream closed: NGHTTP2_INTERNAL_ERROR'
@@ -163,6 +170,23 @@ async function hold(sessionId: string): Promise<void> {
   say(sessionId, HOLD_REPLY)
   const until = Date.now() + HOLD_MS
   while (!cancelled && Date.now() < until) await sleep(100)
+}
+
+/** An OpenCode retry line while the turn waits, then the reply. */
+async function retry(sessionId: string): Promise<void> {
+  update(sessionId, {
+    sessionUpdate: 'session_info_update',
+    _meta: {
+      'opencode/retry': {
+        attempt: 1,
+        error: { type: 'provider.rate-limit', message: RETRY_ERROR, status: 429 }
+      }
+    }
+  })
+  const until = Date.now() + HOLD_MS
+  while (!cancelled && Date.now() < until) await sleep(100)
+  update(sessionId, { sessionUpdate: 'session_info_update', _meta: { 'opencode/retry': null } })
+  say(sessionId, 'Retried and answered.')
 }
 
 async function question(sessionId: string): Promise<void> {
@@ -487,7 +511,8 @@ const HANDLERS: Record<string, (sessionId: string) => Promise<void>> = {
   [MATRIX_PROMPTS.error]: failTurn,
   [MATRIX_PROMPTS.form]: form,
   [MATRIX_PROMPTS.media]: media,
-  [MATRIX_PROMPTS.image]: image
+  [MATRIX_PROMPTS.image]: image,
+  [MATRIX_PROMPTS.retry]: retry
 }
 
 async function answer(

@@ -114,6 +114,14 @@ export type SessionStatus = 'initializing' | 'active' | 'error' | 'closed'
 export interface OpenCodeSessionNotice {
   compaction: 'started' | 'failed' | null
   retryAttempt: number | null
+  /** Epoch ms of OpenCode's next retry (`nextRetryAt`), when it sent one that parses. */
+  retryAt?: number
+  /** The provider error that caused the retry. */
+  retryError?: string
+  /** `auto` or `manual`, while a compaction runs or after it failed. */
+  compactionReason?: string
+  /** Why the compaction failed. */
+  compactionError?: string
 }
 export type MessageRole = 'user' | 'agent' | 'thought'
 
