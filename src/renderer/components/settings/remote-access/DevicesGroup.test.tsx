@@ -81,6 +81,8 @@ interface FakeTransport extends Partial<AcpTransport> {
   rejectDevice: Fn<(id: string) => Promise<{ deviceId: string; rejected: true }>>
   revokeDevice: Fn<(id: string) => Promise<{ deviceId: string; revoked: true }>>
   setDeviceAccess: Fn<(id: string, access: DeviceAccess) => Promise<DevicePublic>>
+  restoreDevice: Fn<(id: string) => Promise<DevicePublic>>
+  forgetDevice: Fn<(id: string) => Promise<{ deviceId: string; forgotten: true }>>
   emit: (event: string, payload: unknown) => void
 }
 
@@ -109,6 +111,16 @@ function fakeTransport(devices: DevicePublic[], currentId: string | null = null)
     setDeviceAccess: vi.fn(async (id: string, access: DeviceAccess) => {
       list = list.map((d) => (d.id === id ? { ...d, access } : d))
       return find(id)
+    }),
+    restoreDevice: vi.fn(async (id: string) => {
+      list = list.map((d) =>
+        d.id === id ? { ...d, revoked: false, access: 'view-only' as const } : d
+      )
+      return find(id)
+    }),
+    forgetDevice: vi.fn(async (id: string) => {
+      list = list.filter((d) => d.id !== id)
+      return { deviceId: id, forgotten: true as const }
     }),
     getAuthenticatedDeviceId: vi.fn(() => currentId),
     getAuthenticatedDeviceAccess: vi.fn(() => null),
@@ -363,11 +375,122 @@ describe('Remote access > Devices', () => {
     ).toBeInTheDocument()
   })
 
-  it('hides revoked devices and counts the rest in the group meta', async () => {
+  it('lists removed devices apart, collapsed, and counts only active ones in the meta', async () => {
     renderGroup(fakeTransport([LAPTOP, TABLET, REVOKED]))
     await screen.findByTestId(`device-row-${LAPTOP.id}`)
-    expect(screen.queryByText('Old Browser')).toBeNull()
     expect(screen.getByText('2')).toBeInTheDocument()
+    expect(screen.queryByText('Old Browser')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Removed devices (1)' }))
+    const row = screen.getByTestId(`removed-device-row-${REVOKED.id}`)
+    expect(within(row).getByText('Old Browser')).toBeInTheDocument()
+    expect(within(row).getByText('Removed')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        "They can't connect. Restore one to let it back in as view only, or delete it."
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('restores a removed device with devices.restore; it comes back as an active row', async () => {
+    const transport = fakeTransport([LAPTOP, REVOKED])
+    renderGroup(transport)
+    fireEvent.click(await screen.findByRole('button', { name: 'Removed devices (1)' }))
+    const row = screen.getByTestId(`removed-device-row-${REVOKED.id}`)
+    fireEvent.click(within(row).getByRole('button', { name: 'Restore' }))
+    await waitFor(() => expect(transport.restoreDevice).toHaveBeenCalledWith(REVOKED.id))
+    expect(await screen.findByTestId(`device-row-${REVOKED.id}`)).toBeInTheDocument()
+    expect(screen.queryByTestId('removed-devices')).toBeNull()
+  })
+
+  it('deletes a removed device after confirming, with devices.forget', async () => {
+    const transport = fakeTransport([LAPTOP, REVOKED])
+    renderGroup(transport)
+    fireEvent.click(await screen.findByRole('button', { name: 'Removed devices (1)' }))
+    const row = screen.getByTestId(`removed-device-row-${REVOKED.id}`)
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete' }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(within(dialog).getByText('Delete Old Browser?')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'It disappears from this list and stays blocked. To let it back in, pair it again with a new code.'
+      )
+    ).toBeInTheDocument()
+    expect(transport.forgetDevice).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(transport.forgetDevice).toHaveBeenCalledWith(REVOKED.id))
+    await waitFor(() => expect(screen.queryByTestId('removed-devices')).toBeNull())
+  })
+
+  it('an old access link that was removed offers Delete but not Restore', async () => {
+    const removedLegacy: DevicePublic = { ...LEGACY, revoked: true }
+    renderGroup(fakeTransport([LAPTOP, removedLegacy]))
+    fireEvent.click(await screen.findByRole('button', { name: 'Removed devices (1)' }))
+    const row = screen.getByTestId(`removed-device-row-${removedLegacy.id}`)
+    expect(within(row).queryByRole('button', { name: 'Restore' })).toBeNull()
+    expect(within(row).getByRole('button', { name: 'Delete' })).toBeInTheDocument()
+  })
+
+  it('a removed device that was still pending or denied offers Delete but not Restore', async () => {
+    const removedPending: DevicePublic = { ...PENDING_PHONE, id: 'removed-pending', revoked: true }
+    const removedDenied: DevicePublic = {
+      ...PENDING_PHONE,
+      id: 'removed-denied',
+      approval: 'rejected',
+      revoked: true
+    }
+    renderGroup(fakeTransport([LAPTOP, removedPending, removedDenied]))
+    fireEvent.click(await screen.findByRole('button', { name: 'Removed devices (2)' }))
+    for (const id of [removedPending.id, removedDenied.id]) {
+      const row = screen.getByTestId(`removed-device-row-${id}`)
+      expect(within(row).queryByRole('button', { name: 'Restore' })).toBeNull()
+      expect(within(row).getByRole('button', { name: 'Delete' })).toBeInTheDocument()
+    }
+  })
+
+  it('with only removed devices, shows the removed card and no empty state', async () => {
+    renderGroup(fakeTransport([REVOKED]))
+    expect(await screen.findByRole('button', { name: 'Removed devices (1)' })).toBeInTheDocument()
+    expect(screen.queryByText('No devices yet')).toBeNull()
+  })
+
+  it('a denied device is listed with Denied and Delete only', async () => {
+    const denied: DevicePublic = { ...PENDING_PHONE, approval: 'rejected' }
+    renderGroup(fakeTransport([LAPTOP, denied]))
+    fireEvent.click(await screen.findByRole('button', { name: 'Removed devices (1)' }))
+    const row = screen.getByTestId(`removed-device-row-${denied.id}`)
+    expect(within(row).getByText('Denied')).toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: 'Restore' })).toBeNull()
+  })
+
+  it('rows never show Make changes while the host does not allow changes', async () => {
+    renderGroup(fakeTransport([LAPTOP]), { hostWrites: false })
+    const row = await screen.findByTestId(`device-row-${LAPTOP.id}`)
+    const group = accessGroup(row, 'MacBook Air')
+    expect(within(group).getByRole('radio', { name: 'View only' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    expect(within(group).getByRole('radio', { name: 'Make changes' })).toHaveAttribute(
+      'aria-checked',
+      'false'
+    )
+  })
+
+  it('while the policy is unresolved, the switch is off even if the host allows changes', async () => {
+    renderGroup(fakeTransport([LAPTOP]), { remotePolicy: 'unresolved', hostWrites: true })
+    const sw = await screen.findByRole('switch', { name: 'Let my devices make changes' })
+    expect(sw).not.toBeChecked()
+    expect(sw).toBeDisabled()
+  })
+
+  it('with the host allowing changes, the switch is on and a full-control row shows Make changes', async () => {
+    renderGroup(fakeTransport([LAPTOP]), { hostWrites: true })
+    const sw = await screen.findByRole('switch', { name: 'Let my devices make changes' })
+    expect(sw).toBeChecked()
+    const row = await screen.findByTestId(`device-row-${LAPTOP.id}`)
+    expect(
+      within(accessGroup(row, 'MacBook Air')).getByRole('radio', { name: 'Make changes' })
+    ).toHaveAttribute('aria-checked', 'true')
   })
 
   it('shows the empty state in the spec words', async () => {

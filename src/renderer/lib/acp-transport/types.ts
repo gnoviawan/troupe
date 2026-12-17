@@ -27,6 +27,7 @@ import type {
 import type {
   DeviceAccess,
   DevicePublic,
+  DevicesForgetReply,
   DevicesListReply,
   DevicesRejectReply,
   DevicesRequestChangesReply,
@@ -829,6 +830,10 @@ export interface AcpTransport {
   ): Promise<DevicePublic>
   rejectDevice?(deviceId: string): Promise<DevicesRejectReply>
   revokeDevice?(deviceId: string): Promise<DevicesRevokeReply>
+  /** `devices.restore`: undo a removal; the device comes back view-only. */
+  restoreDevice?(deviceId: string): Promise<DevicePublic>
+  /** `devices.forget`: delete a removed or rejected device's record. */
+  forgetDevice?(deviceId: string): Promise<DevicesForgetReply>
   /** `devices.set_access`: change an approved device's access. */
   setDeviceAccess?(deviceId: string, access: DeviceAccess): Promise<DevicePublic>
   /**

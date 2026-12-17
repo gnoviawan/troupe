@@ -554,6 +554,8 @@ impl RemoteAuth {
         };
         let mut next = registry.clone();
         next.devices.push(device.clone());
+        // An owner-issued code re-admits a key the owner once deleted.
+        next.forgotten_keys.retain(|key| key != public_spki);
         if next.save(&self.storage_dir).is_err() {
             // The atomic writer can report an error after its rename has
             // already landed (for example while syncing the parent). Treat a

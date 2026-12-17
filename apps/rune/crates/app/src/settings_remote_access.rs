@@ -338,9 +338,15 @@ impl State {
             linked: status.is_some_and(|s| s.linked),
             relay_connected: status.is_some_and(|s| s.relay_connected),
             limit: self.remote_access_limit(),
-            writes: self.troupe_connect.notice_host_writes == Some(true),
+            writes: self.remote_access_writes(),
             web_url,
         })
+    }
+
+    /// Whether devices may make changes, the one value the status card, the switch and the
+    /// device rows show: the host's setting capped by administrator policy.
+    pub(crate) fn remote_access_writes(&self) -> Option<bool> {
+        model::remote_access::effective_writes(self.device_trust_policy(), self.troupe_connect.notice_host_writes)
     }
 
     /// The account is at its computer limit and this computer isn't linked: a quota error,

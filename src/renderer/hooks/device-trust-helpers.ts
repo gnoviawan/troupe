@@ -214,6 +214,17 @@ export function isCompatDevice(device: Pick<DevicePublic, 'compat' | 'origin'>):
   return device.compat === true || device.origin === 'compat'
 }
 
+/**
+ * Whether a removed device can be restored. Mirrors the host's
+ * `devices.restore` rule: only a revoked, approved, signed device. A pending
+ * device has no approval code left and a denied one would stay refused.
+ */
+export function canRestoreDevice(
+  device: Pick<DevicePublic, 'revoked' | 'approval' | 'compat' | 'origin'>
+): boolean {
+  return device.revoked && device.approval === 'approved' && !isCompatDevice(device)
+}
+
 /** Label of the "Change access" action for a device that currently has `access`. */
 export function formatChangeAccessAction(access: DeviceAccess): string {
   return access === 'full-control'

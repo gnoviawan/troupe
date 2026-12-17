@@ -515,6 +515,7 @@ describe('statusCardState', () => {
   it.each([
     [{}, 'online-view-only'],
     [{ hostWrites: true }, 'online-changes'],
+    [{ hostWrites: null }, 'online'],
     [{ relayConnected: false }, 'connecting'],
     [{ signedIn: false }, 'signed-out'],
     [{ linked: false, limitReached: true }, 'limit'],

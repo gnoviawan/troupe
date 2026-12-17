@@ -167,6 +167,23 @@ describe('RemoteAccessPopover (compact status popover, #2840)', () => {
     expect(writes).toBeDisabled()
     expect(writes).not.toBeChecked()
     expect(popover).toHaveTextContent('Set to view only by your administrator.')
+    // The status line follows the same value as the switch (#2983).
+    expect(popover).toHaveTextContent(
+      'Your devices can open it at app.usetroupe.dev. They can only view.'
+    )
+    expect(popover).not.toHaveTextContent('and make changes')
+  })
+
+  it('while the host setting is unknown, the status line makes no claim about changes', () => {
+    hostWritesRef.current = null
+    state(ONLINE)
+    const popover = renderPopover()
+    expect(popover).toHaveTextContent('Your devices can open it at app.usetroupe.dev.')
+    expect(popover).not.toHaveTextContent('They can only view.')
+    expect(popover).not.toHaveTextContent('and make changes')
+    expect(
+      within(popover).getByRole('switch', { name: /Let my devices make changes/ })
+    ).not.toBeChecked()
   })
 
   it('signed out while linked: Sign in with GitHub opens the flow at sign-in', () => {

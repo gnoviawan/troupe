@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Lock, Monitor, QrCode } from '@/components/icons'
+import { effectiveHostWrites } from '@/components/settings/remote-access/effective-writes'
 import { InlineLink, Lamp } from '@/components/settings/remote-access/parts'
 import {
   fillCopy,
@@ -46,6 +47,11 @@ function statusLine(
       return {
         title: fillCopy('status.connecting.title', vars),
         body: REMOTE_ACCESS_COPY['status.connecting.body']
+      }
+    case 'online':
+      return {
+        title: fillCopy('status.online.title', vars),
+        body: REMOTE_ACCESS_COPY['status.online.body']
       }
     case 'online-view-only':
       return {
@@ -94,6 +100,7 @@ export function RemoteAccessPopover(): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const summary = useRemoteAccessSummary()
   const hostWrites = useHostRemoteWrites(open)
+  const writesOn = effectiveHostWrites(summary.remotePolicy, hostWrites)
   const writes = useSetHostRemoteWrites()
   const loading = useTroupeConnectStore((s) => s.loading || s.linkingHost)
 
@@ -104,7 +111,7 @@ export function RemoteAccessPopover(): React.JSX.Element {
     relayConnected: summary.relayConnected,
     limitReached: summary.limit !== null,
     webUrl: summary.webUrl,
-    hostWrites
+    hostWrites: writesOn
   }
   const state = statusCardState(input)
   const online = state.startsWith('online')
@@ -237,7 +244,7 @@ export function RemoteAccessPopover(): React.JSX.Element {
               </label>
               <Switch
                 id={WRITES_SWITCH_ID}
-                checked={hostWrites === true && summary.remotePolicy === 'unrestricted'}
+                checked={writesOn === true}
                 disabled={
                   summary.remotePolicy !== 'unrestricted' ||
                   hostWrites === null ||

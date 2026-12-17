@@ -62,6 +62,7 @@ fn state_name(card: &Card) -> &'static str {
     match card {
         Card::NotSetUp => "not-set-up",
         Card::Connecting => "connecting",
+        Card::Online => "online",
         Card::OnlineViewOnly => "online-view-only",
         Card::OnlineChanges => "online-changes",
         Card::OnlineWebOnly { .. } => "online-web-only",
@@ -94,7 +95,7 @@ impl State {
     pub(crate) fn remote_popover_model(&self) -> PopoverModel {
         let card = self.remote_access_card();
         let name = self.remote_access_name();
-        let online = matches!(card, Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. });
+        let online = matches!(card, Card::Online | Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. });
         let status = self.troupe_connect.model.host_status.as_ref();
         let tc = &self.troupe_connect;
         let policy = self.device_trust_policy();
@@ -105,6 +106,7 @@ impl State {
         };
         let writes = (!matches!(card, Card::NotSetUp | Card::AdminOff)).then(|| {
             let host_writes = tc.notice_host_writes;
+            let effective = model::remote_access::effective_writes(policy, host_writes);
             let unrestricted = policy == RemotePolicy::Unrestricted;
             let description = if policy == RemotePolicy::ViewOnly {
                 copy("devices.writes.adminViewOnly").to_owned()
@@ -112,7 +114,7 @@ impl State {
                 tc.full_control_error.clone().unwrap_or_else(|| copy("popover.writes.description").to_owned())
             };
             Writes {
-                checked: host_writes == Some(true) && unrestricted,
+                checked: effective == Some(true),
                 // `writes.unavailableReason`: only this desktop may change it.
                 disabled: !unrestricted || host_writes.is_none() || tc.full_control_saving || !self.full_control_changeable(),
                 description,
