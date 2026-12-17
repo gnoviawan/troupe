@@ -290,7 +290,7 @@ pub(super) fn effective_npx_root(
         }
         default_npm_cache(config)
     };
-    let cache = npm_reported_cache(config)
+    let cache = npm_reported_cache(config, cwd)
         .or(from_config)
         .or_else(from_process)
         .or_else(from_default)?;
@@ -478,10 +478,10 @@ thread_local! {
 /// one bundled with npm). Without it a cache moved off the OS default is
 /// never found and a damaged entry there is never repaired (#2935). A repair
 /// asks several times, so one answer is reused briefly.
-pub(super) fn npm_reported_cache(config: &AgentConfig) -> Option<PathBuf> {
+pub(super) fn npm_reported_cache(config: &AgentConfig, cwd: Option<&Path>) -> Option<PathBuf> {
     #[cfg(test)]
     {
-        let _ = config;
+        let _ = (config, cwd);
         NPM_CACHE_FOR_TEST.with(|cell| cell.borrow().clone())
     }
     #[cfg(not(test))]
@@ -489,7 +489,12 @@ pub(super) fn npm_reported_cache(config: &AgentConfig) -> Option<PathBuf> {
         use std::sync::Mutex;
         use std::time::Instant;
         const REUSE_FOR: Duration = Duration::from_secs(60);
-        type Answer = (Instant, Vec<(String, String)>, Option<PathBuf>);
+        type Answer = (
+            Instant,
+            Option<PathBuf>,
+            Vec<(String, String)>,
+            Option<PathBuf>,
+        );
         static LAST: Mutex<Option<Answer>> = Mutex::new(None);
         let mut key: Vec<(String, String)> = config
             .env
@@ -500,12 +505,13 @@ pub(super) fn npm_reported_cache(config: &AgentConfig) -> Option<PathBuf> {
         let mut last = LAST
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((at, env, cache)) = last.as_ref() {
-            if *env == key && at.elapsed() < REUSE_FOR {
+        let dir = cwd.map(Path::to_path_buf);
+        if let Some((at, at_dir, env, cache)) = last.as_ref() {
+            if *at_dir == dir && *env == key && at.elapsed() < REUSE_FOR {
                 return cache.clone();
             }
         }
-        let cache = query_npm_cache(config);
+        let cache = query_npm_cache(config, cwd);
         match &cache {
             Some(path) => log::info!(
                 "[acp] npx self-heal: npm reports its cache at {}",
@@ -513,15 +519,16 @@ pub(super) fn npm_reported_cache(config: &AgentConfig) -> Option<PathBuf> {
             ),
             None => log::info!("[acp] npx self-heal: could not read the npm cache from npm"),
         }
-        *last = Some((Instant::now(), key, cache.clone()));
+        *last = Some((Instant::now(), dir, key, cache.clone()));
         cache
     }
 }
 
-/// Run `npm config get cache` the way the agent is launched: same env and
-/// PATH, with the Windows `.cmd` shim resolved.
+/// Run `npm config get cache` the way the agent is launched: same env, PATH
+/// and working directory (npm reads the project `.npmrc` from there), with
+/// the Windows `.cmd` shim resolved.
 #[cfg_attr(test, allow(dead_code))]
-fn query_npm_cache(config: &AgentConfig) -> Option<PathBuf> {
+fn query_npm_cache(config: &AgentConfig, cwd: Option<&Path>) -> Option<PathBuf> {
     use agent_client_protocol::schema::v1::McpServer;
     let probe = AgentConfig {
         config_id: None,
@@ -542,6 +549,9 @@ fn query_npm_cache(config: &AgentConfig) -> Option<PathBuf> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if let Some(dir) = cwd {
+        command.current_dir(dir);
+    }
     let mut child = command.spawn().ok()?;
     let mut stdout = child.stdout.take()?;
     let (tx, rx) = std::sync::mpsc::channel();

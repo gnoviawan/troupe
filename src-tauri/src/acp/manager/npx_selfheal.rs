@@ -854,7 +854,8 @@ fn raw_allowed_npx_roots(config: &AgentConfig) -> Vec<PathBuf> {
         }
     }
 
-    if let Some(cache) = npx_missing_bin::npm_reported_cache(config) {
+    let cwd = std::env::current_dir().ok();
+    if let Some(cache) = npx_missing_bin::npm_reported_cache(config, cwd.as_deref()) {
         push_cache(cache);
     }
 
