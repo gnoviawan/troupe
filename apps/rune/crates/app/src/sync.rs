@@ -369,6 +369,7 @@ impl State {
             self.skill_index_host_replaced();
         }
         self.session.host = Some(host);
+        self.acp_catalog_link_replaced();
         self.reset_host_probe();
         self.whats_new_start();
         self.begin();
@@ -702,7 +703,6 @@ impl State {
             match tag {
                 crate::host::Fetch::Skills(root) => self.skills_listed(root, result),
                 crate::host::Fetch::SkillIndex(root) => self.skill_index_read(root, result),
-                crate::host::Fetch::AcpCatalog => self.acp_catalog_fetched(result),
                 crate::host::Fetch::FactoryKey => self.factory_key_fetched(result),
                 crate::host::Fetch::ReleaseNotes => self.whats_new_fetched(result),
                 crate::host::Fetch::LinkPreview(url) => self.link_preview_fetched(url, result),

@@ -22,7 +22,7 @@ use ui::composer::selector::{NavKey, SelectorAct};
 use crate::State;
 use crate::composer::Host;
 use crate::composer_selector_view::{SelectorCtx, model_config_id, tab_in};
-use crate::sync::{Pending, stored_value};
+use crate::sync::{CLOSED, Pending, stored_value};
 
 /// The selector's app-wide state: favorites, saved model lists, the host's agent catalog.
 #[derive(Default)]
@@ -39,7 +39,7 @@ pub struct SelectorUi {
     /// Toggles made while a write was out: the next write carries them.
     fav_queued: Vec<FavoriteWrite>,
     pub catalogs: PersistedCatalogs,
-    /// The host's `/acp/catalog` reply.
+    /// The host's agent catalog.
     pub acp_catalog: Option<Value>,
     pub(crate) acp_catalog_asked: bool,
     /// The launcher's picks before its chat exists, by host: (config, `LauncherPicks` JSON).
@@ -78,6 +78,7 @@ pub(crate) enum SelectorCall {
     ReadFavorites,
     WriteFavorites,
     ReadCatalog(String),
+    ReadAcpCatalog,
     /// The picker's `install_acp_agent`, by config.
     Install(String),
 }
@@ -924,9 +925,6 @@ impl State {
         let ui = &mut self.session.composer.selector;
         ui.favorites_asked = false;
         ui.catalogs.reading.clear();
-        if ui.acp_catalog.is_none() {
-            ui.acp_catalog_asked = false;
-        }
         if !ui.favorites_loaded && !ui.fav_queued.is_empty() {
             self.read_favorites();
         }
@@ -995,16 +993,39 @@ impl State {
     }
 
     pub(crate) fn fetch_acp_catalog(&mut self) {
-        if self.session.composer.selector.acp_catalog_asked {
+        if self.session.host.is_none() || self.session.composer.selector.acp_catalog_asked {
             return;
         }
-        if let Some(host) = &mut self.session.host {
-            self.session.composer.selector.acp_catalog_asked = true;
-            host.fetch("/acp/catalog".to_owned(), crate::host::Fetch::AcpCatalog);
+        self.session.composer.selector.acp_catalog_asked = true;
+        log::debug!("[composer] reading the agent catalog over the control socket");
+        self.call(
+            WsRequestType::ListAcpCatalog,
+            json!({}),
+            Pending::Selector(SelectorCall::ReadAcpCatalog),
+        );
+    }
+
+    pub(crate) fn refresh_acp_catalog(&mut self) {
+        self.clear_acp_catalog_request();
+        self.session.composer.selector.acp_catalog_asked = false;
+        self.fetch_acp_catalog();
+    }
+
+    pub(crate) fn acp_catalog_link_replaced(&mut self) {
+        if self.clear_acp_catalog_request() {
+            self.session.composer.selector.acp_catalog_asked = false;
+            self.fetch_acp_catalog();
         }
     }
 
-    pub(crate) fn acp_catalog_fetched(&mut self, result: Result<Value, client::http::HttpError>) {
+    fn clear_acp_catalog_request(&mut self) -> bool {
+        let pending = &mut self.session.sync.pending;
+        let before = pending.len();
+        pending.retain(|_, call| !matches!(call, Pending::Selector(SelectorCall::ReadAcpCatalog)));
+        before != pending.len()
+    }
+
+    pub(crate) fn acp_catalog_fetched(&mut self, result: Result<Value, String>) {
         self.onboarding_catalog_settled();
         match result {
             Ok(catalog) => {
@@ -1014,7 +1035,7 @@ impl State {
             Err(e) => {
                 log::warn!("[composer] the agent catalog read failed: {e}");
                 self.session.composer.selector.acp_catalog_asked = false;
-                self.agents_catalog_read(&Err(e.to_string()));
+                self.agents_catalog_read(&Err(e));
             }
         }
         self.folder_picker_catalog_settled();
@@ -1063,6 +1084,20 @@ impl State {
                 self.flush_favorites();
             }
             SelectorCall::Install(config_id) => self.selector_installed(&config_id, result),
+            SelectorCall::ReadAcpCatalog => match result {
+                Ok(Some(catalog)) if catalog["agents"].is_array() => {
+                    self.acp_catalog_fetched(Ok(catalog));
+                }
+                Ok(_) => {
+                    self.acp_catalog_fetched(Err("The host returned an unreadable agent catalog.".to_owned()));
+                }
+                Err(e) if e.code == CLOSED => {
+                    log::debug!("[composer] retrying the agent catalog after the control socket closed");
+                    self.session.composer.selector.acp_catalog_asked = false;
+                    self.fetch_acp_catalog();
+                }
+                Err(e) => self.acp_catalog_fetched(Err(e.code)),
+            },
             SelectorCall::ReadCatalog(config_id) => {
                 match result {
                     Ok(reply) => self

@@ -28,6 +28,42 @@ fn ok(s: &mut crate::State, call: u64) {
     s.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 1 }))) });
 }
 
+#[test]
+fn composer_loads_the_catalog_on_the_control_socket_and_can_retry() {
+    let mut s = loaded();
+    s.connect(crate::host::Host::quiet());
+    let catalog_calls = |s: &crate::State| store_calls(s, WsRequestType::ListAcpCatalog, 0);
+    s.fetch_acp_catalog();
+    let calls = catalog_calls(&s);
+    assert_eq!(calls.len(), 1, "the agent picker works without relay HTTP");
+
+    s.apply(Output::Status(client::link::Status::Live));
+    s.fetch_acp_catalog();
+    assert_eq!(catalog_calls(&s).len(), 1, "the read queued before sign-in is sent once");
+
+    s.apply(Output::Reply { call: calls[0].0, result: Ok(None) });
+    s.fetch_acp_catalog();
+    let calls = catalog_calls(&s);
+    assert_eq!(calls.len(), 2, "a missing catalog can be read again");
+
+    s.apply(Output::Reply {
+        call: calls[1].0,
+        result: Err(WsError {
+            code: "closed".into(),
+            message: "The control socket closed.".into(),
+            details: None,
+        }),
+    });
+    let calls = catalog_calls(&s);
+    assert_eq!(calls.len(), 3, "a dropped connection queues another read");
+
+    let catalog = json!({ "agents": [{ "id": "opencode", "status": "ready" }] });
+    s.apply(Output::Reply { call: calls[2].0, result: Ok(Some(catalog.clone())) });
+    assert_eq!(s.session.composer.selector.acp_catalog, Some(catalog));
+    s.fetch_acp_catalog();
+    assert_eq!(catalog_calls(&s).len(), 3, "a successful read stays cached");
+}
+
 /// Answers the pending favorites read with `stored` (`None`: nothing stored yet).
 fn answer_favorites_read(s: &mut crate::State, stored: Option<Value>) {
     let key = s.device_key("termul.favoriteModels.v1");
