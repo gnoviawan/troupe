@@ -35,8 +35,41 @@ pub struct Host {
     refused: Rc<RefCell<Vec<Refused>>>,
     /// Whether the `/ws` link is signed in.
     link_live: bool,
+    /// The page visibility the link was last told (`Command::Visibility`).
+    hidden: bool,
+    _visibility: Option<VisibilityListener>,
     /// Requests waiting for the `/ws` sign-in (`host_session_wait`).
     session_wait: crate::host_session_wait::SessionWait,
+}
+
+/// Wakes the page on `visibilitychange`, so the link hears a hide while the
+/// canvas draws nothing; removed when the link goes.
+struct VisibilityListener {
+    document: web_sys::Document,
+    on_change: Closure<dyn FnMut()>,
+}
+
+impl VisibilityListener {
+    fn install(wake: Waker) -> Option<Self> {
+        let document = web_sys::window()?.document()?;
+        let on_change = Closure::<dyn FnMut()>::new(move || wake());
+        document
+            .add_event_listener_with_callback("visibilitychange", on_change.as_ref().unchecked_ref())
+            .ok()?;
+        Some(Self { document, on_change })
+    }
+}
+
+impl Drop for VisibilityListener {
+    fn drop(&mut self) {
+        let _ = self
+            .document
+            .remove_event_listener_with_callback("visibilitychange", self.on_change.as_ref().unchecked_ref());
+    }
+}
+
+fn page_hidden() -> bool {
+    web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.hidden())
 }
 
 impl Host {
@@ -85,6 +118,7 @@ impl Host {
     ) -> Host {
         log::info!("[app] connecting to {}", config.base_url);
         let notify = wake.clone();
+        let visibility = VisibilityListener::install(wake.clone());
         let session_wait = crate::host_session_wait::SessionWait::for_config(&config);
         Host {
             driver: WebDriver::new(
@@ -104,6 +138,8 @@ impl Host {
             socket: Default::default(),
             refused: Rc::default(),
             link_live: false,
+            hidden: false,
+            _visibility: visibility,
             session_wait,
         }
     }
@@ -192,6 +228,11 @@ impl Host {
         if !self.started {
             self.started = true;
             outputs.extend(self.driver.pump(Some(Event::Start), now));
+        }
+        let hidden = page_hidden();
+        if hidden != self.hidden {
+            self.hidden = hidden;
+            outputs.extend(self.driver.pump(Some(Event::Command(ws::Command::Visibility { hidden })), now));
         }
         for command in std::mem::take(&mut self.queued) {
             outputs.extend(self.driver.pump(Some(Event::Command(command)), now));
