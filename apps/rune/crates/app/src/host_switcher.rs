@@ -281,8 +281,8 @@ impl State {
     }
 
     /// This desktop computer's own host id (its Troupe Connect link status), or `None` in a
-    /// browser, which has no "This computer" row. Read from the link status the local host
-    /// reported, kept across a switch to another computer.
+    /// browser, which has no "This computer" row. Seeded at launch from the managed server's
+    /// `/health`; without a seed, the local host's link status while it is shown.
     pub(crate) fn this_desktop_host_id(&self) -> Option<String> {
         if !self.host_switcher.is_desktop {
             return None;

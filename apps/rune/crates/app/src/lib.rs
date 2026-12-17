@@ -606,6 +606,8 @@ impl Route {
 #[derive(Clone, Debug, Default)]
 pub struct Launch {
     pub config: Option<Config>,
+    /// The durable identity reported by the managed desktop server's readiness probe.
+    pub local_host_id: Option<String>,
     pub route: Route,
     /// The browser device-key security state; `Ready` outside the browser.
     pub device_security: client::device::DeviceSecurityState,
@@ -999,15 +1001,13 @@ pub(crate) fn reload_for_host(
 }
 
 fn setup(state: &mut State, wake: Waker) {
-    let config = LAUNCH.get().and_then(|l| l.config.clone());
+    let launch = LAUNCH.get();
+    let config = launch.and_then(|l| l.config.clone());
     setup_with_config(state, wake, config);
     // Every saved computer connects in the background, so the Projects list can show its
     // projects without switching to it.
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        state.load_background_sync();
-        state.connect_saved_hosts();
-    }
+    state.start_saved_hosts(launch.and_then(|l| l.local_host_id.clone()));
 }
 
 fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {

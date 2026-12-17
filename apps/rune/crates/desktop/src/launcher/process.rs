@@ -61,20 +61,33 @@ pub fn pick_port(preferred: Option<u16>) -> std::io::Result<u16> {
     Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port())
 }
 
-/// `GET /health` answers 200 with `"status":"ok"`.
-pub fn healthy(port: u16) -> bool {
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Health {
+    status: String,
+    pub(super) host_id: Option<String>,
+}
+
+pub(super) fn healthy(port: u16) -> bool {
+    probe_health(port).is_some()
+}
+
+/// Read readiness and the durable host identity in the same loopback probe.
+pub(super) fn probe_health(port: u16) -> Option<Health> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
-        return false;
-    };
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let request = format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    if stream.write_all(request.as_bytes()).is_err() {
-        return false;
-    }
+    stream.write_all(request.as_bytes()).ok()?;
     let mut reply = String::new();
-    let _ = stream.take(64 * 1024).read_to_string(&mut reply);
-    reply.starts_with("HTTP/1.1 200") && reply.contains("\"status\":\"ok\"")
+    stream.take(64 * 1024).read_to_string(&mut reply).ok()?;
+    let (head, body) = reply.split_once("\r\n\r\n")?;
+    if head.lines().next()?.split_whitespace().nth(1)? != "200" {
+        return None;
+    }
+    let mut health: Health = serde_json::from_str(body).ok()?;
+    health.host_id = health.host_id.filter(|id| !id.trim().is_empty());
+    (health.status == "ok").then_some(health)
 }
 
 /// The server's flags for the desktop data dir: the Tauri app's stores (`lock_desktop_data`),
@@ -237,14 +250,14 @@ pub fn spawn(bin: &Path, paths: &Paths, port: u16, token: &str, keep_alive: bool
 }
 
 /// Waits for `/health` on `port` while `server` is alive.
-pub fn wait_ready(server: &mut Server, port: u16) -> Result<Duration, String> {
+pub(super) fn wait_ready(server: &mut Server, port: u16) -> Result<(Duration, Health), String> {
     let started = Instant::now();
     while started.elapsed() < READY_TIMEOUT {
         if let Some(status) = server.exited() {
             return Err(format!("the server exited before it was ready ({status}); see server.log"));
         }
-        if healthy(port) {
-            return Ok(started.elapsed());
+        if let Some(health) = probe_health(port) {
+            return Ok((started.elapsed(), health));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
