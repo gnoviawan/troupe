@@ -255,7 +255,7 @@ fn a_new_folder_from_the_chat_menu_takes_the_chat_and_a_name_then_deletes_back()
         .get("chat-0")
         .expect("the chat")
         .clone();
-    rt.update(|s, _| s.open_chat_dropdown(&row));
+    rt.update(|s, _| s.open_chat_dropdown(&row, false));
     rt.frame(0.016);
     let move_to = menu_item(&rt, crate::rail::CHAT_MENU, "Move to folder");
     tap(&mut rt, &move_to);
