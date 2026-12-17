@@ -520,6 +520,7 @@ impl State {
         };
         tx.copy_rich(ClipboardContent::default().with_image(image));
         log::info!("[ReportBugDialog] copied a screenshot");
+        self.toasts.push(self.now, ToastKind::Success, "Image copied — paste it into the GitHub issue", None);
     }
 
     fn bug_shot_rejected(&mut self) {
@@ -852,19 +853,21 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let c = &t.colors;
     let b = &s.bug;
     let busy = b.submitting || b.drafting;
-    let field = |edit: &TextEdit, name: &str, placeholder: &str| {
+    let input = |edit: &TextEdit, name: &str, placeholder: &str| {
         text_input(edit, sans(if phone { 16.0 } else { 14.0 }, 400.0, 20.0))
             .label(name.to_owned())
             .placeholder(placeholder.to_owned(), c.muted_foreground)
             .color(c.foreground)
             .w_full()
-            .px(12.0)
+    };
+    let boxed = |e: El| {
+        e.px(12.0)
             .radius(6.0)
             .fill(c.background)
             .border(1.0, c.input)
             .focus_within_ring(1.0, -1.0, c.focus_ring)
     };
-    let title = field(&b.title, "Title", "Short summary of the bug")
+    let title = boxed(input(&b.title, "Title", "Short summary of the bug"))
         .single_line()
         .key("bug-title")
         .h(36.0)
@@ -873,16 +876,18 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .on_edit_menu(|s: &mut State| &mut s.bug.title)
         // A change clears the error; Copy or Select All from the menu does not.
         .on_input_change(|s: &mut State, _| s.bug.field_error = None);
-    let description = field(
+    let description = input(
         &b.description,
         "What happened?",
         "Steps to reproduce, what you expected, and what actually happened.",
     )
     .key("bug-description")
-    .h(96.0)
-    .py(8.0)
     .on_input_paste(|s: &mut State, content, _| s.paste_bug_shot(content))
     .on_edit_menu(|s: &mut State| &mut s.bug.description);
+    // A fixed-height multi-line field paints its overflow over the rows below; the textarea's
+    // four rows scroll inside, as React's `rows={4}` does.
+    let description = boxed(col().key("bug-description-box").w_full().h(96.0).py(8.0))
+        .child(rune::auto_grow(description, 4, 4));
     let chevron = if b.preview_open {
         "ChevronUp"
     } else {

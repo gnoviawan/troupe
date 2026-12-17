@@ -474,3 +474,20 @@ fn a_right_click_on_the_title_keeps_its_error_and_typing_clears_it() {
     assert!(rt.state.bug.field_error.is_none(), "a change clears it");
     ui::overlay::text_menu::close();
 }
+
+/// #2962: a long description scrolls inside its four-row box instead of painting over the
+/// Screenshots block below it.
+#[test]
+fn a_long_description_scrolls_inside_its_box() {
+    let mut s = State::default();
+    s.open_bug_report();
+    s.bug.description = rune::TextEdit::new("A line of what happened.\n".repeat(30));
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    rt.settle_all();
+    let (boxed, _) = rt.presented("bug-description-box").expect("the description box");
+    let (field, _) = rt.presented("bug-description").expect("the description field");
+    let (shots, _) = rt.presented("bug-shots").expect("the screenshots block");
+    assert!((boxed[3] - 96.0).abs() < 1.0, "the box keeps four rows: {boxed:?}");
+    assert!(field[3] > boxed[3], "the text is taller than the box, so it scrolls: {field:?}");
+    assert!(shots[1] >= boxed[1] + boxed[3], "the screenshots sit below the box: {shots:?} {boxed:?}");
+}
