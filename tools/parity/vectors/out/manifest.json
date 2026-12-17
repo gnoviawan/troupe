@@ -436,6 +436,22 @@
         "agent_tabs_groups_and_capacity",
         "favorites_and_setup_phase"
       ]
+    },
+    "sidebar-layout": {
+      "sources": {
+        "src/renderer/lib/sidebar-layout/ops.ts": "ffd3beda588c849b7649197bcc70f654b1ef7fd5",
+        "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
+        "src/renderer/lib/sidebar-layout/parse.ts": "bce54fe7ed712e4246c1c04cb2ee84f89db58d89",
+        "src/renderer/lib/sidebar-layout/view.ts": "379489a82b2a579f175bf37f9211330dca8d21a6"
+      },
+      "vectors": [
+        "order_keys",
+        "groups_and_projects",
+        "folds_and_focus",
+        "chats_pins_moves_folders_archive",
+        "parse_prune_and_import",
+        "reserved_and_odd_ids"
+      ]
     }
   }
 }

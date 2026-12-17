@@ -1,0 +1,247 @@
+//! How the Rail lists the layout, and the whole-record changes (prune, the
+//! import from `project-prefs`). Port of `src/renderer/lib/sidebar-layout/view.ts`.
+
+use std::collections::{BTreeMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use super::order_key::{implied_key, spread_keys};
+use super::{FolderEntry, GroupEntry, Layout, ProjectEntry, RESERVED_ID, cmp_ids, sort_by_key};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupRows {
+    pub id: String,
+    pub group: GroupEntry,
+    pub project_ids: Vec<String>,
+}
+
+/// `SidebarProjectLayout`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectLayout {
+    pub groups: Vec<GroupRows>,
+    /// Placed ungrouped projects by key, then unplaced ones in input order.
+    pub ungrouped: Vec<String>,
+}
+
+/// `layoutSidebarProjects`: how the Rail lists `project_ids` (the open projects).
+#[must_use]
+pub fn layout_projects(layout: &Layout, project_ids: &[String]) -> ProjectLayout {
+    let listed: HashSet<&str> = project_ids.iter().map(String::as_str).collect();
+    let placed: Vec<(&str, &ProjectEntry)> =
+        sort_by_key(&layout.projects, |_| true).into_iter().filter(|(id, _)| listed.contains(id)).collect();
+    let groups = sort_by_key(&layout.groups, |_| true)
+        .into_iter()
+        .map(|(id, group)| GroupRows {
+            id: id.to_string(),
+            group: group.clone(),
+            project_ids: placed
+                .iter()
+                .filter(|(_, entry)| entry.group_id.as_deref() == Some(id))
+                .map(|(project, _)| (*project).to_string())
+                .collect(),
+        })
+        .collect();
+    let mut ungrouped: Vec<String> = placed
+        .iter()
+        .filter(|(_, entry)| entry.group_id.as_ref().is_none_or(|g| !layout.groups.contains_key(g)))
+        .map(|(id, _)| (*id).to_string())
+        .collect();
+    ungrouped.extend(project_ids.iter().filter(|id| !layout.projects.contains_key(*id)).cloned());
+    ProjectLayout { groups, ungrouped }
+}
+
+/// `isProjectExpanded`: a fold the user set wins; otherwise focus mode shows
+/// only the open project's chats, and without it every project's.
+#[must_use]
+pub fn is_project_expanded(layout: &Layout, project_id: &str, active_project_id: Option<&str>) -> bool {
+    match layout.projects.get(project_id).and_then(|entry| entry.collapsed) {
+        Some(collapsed) => !collapsed,
+        None => !layout.focus_mode || Some(project_id) == active_project_id,
+    }
+}
+
+/// `SidebarChat`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chat {
+    pub id: String,
+    /// Epoch ms of the last activity.
+    pub last_activity_at: f64,
+}
+
+/// `chatSortKey`: the key a chat sorts by among its project's unpinned chats in no folder (its
+/// `order_key`, else its activity), a chat listed there with another project's folder too.
+#[must_use]
+pub fn chat_sort_key(layout: &Layout, chat: &Chat) -> String {
+    layout.chats.get(&chat.id).and_then(|entry| entry.order_key.clone()).unwrap_or_else(|| implied_key(chat.last_activity_at))
+}
+
+/// `folderSortKey`: the key a chat sorts by inside its folder (`folder_key`, else its activity).
+fn folder_sort_key(layout: &Layout, chat: &Chat) -> String {
+    layout.chats.get(&chat.id).and_then(|entry| entry.folder_key.clone()).unwrap_or_else(|| implied_key(chat.last_activity_at))
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DropBounds {
+    pub lower: Option<String>,
+    pub upper: Option<String>,
+}
+
+/// `chatDropBounds`: the bounds of a chat dropped at `index` among `rows` (the
+/// unpinned chats of one list as shown, the dragged chat left out). At the top
+/// it lands just above the newest activity in the list.
+#[must_use]
+pub fn chat_drop_bounds(layout: &Layout, rows: &[Chat], index: i64) -> DropBounds {
+    let at = usize::try_from(index.max(0)).unwrap_or(0).min(rows.len());
+    let upper = rows.get(at).map(|row| chat_sort_key(layout, row));
+    if at > 0 {
+        return DropBounds { lower: Some(chat_sort_key(layout, &rows[at - 1])), upper };
+    }
+    let Some(newest) = rows.iter().map(|row| row.last_activity_at).reduce(f64::max) else {
+        return DropBounds { lower: None, upper: None };
+    };
+    let lower = implied_key(newest + 1.0);
+    let lower = upper.as_ref().is_none_or(|upper| lower < *upper).then_some(lower);
+    DropBounds { lower, upper }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRows {
+    pub id: String,
+    pub folder: FolderEntry,
+    pub chat_ids: Vec<String>,
+}
+
+/// `SidebarChatLayout`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChatLayout {
+    pub pinned: Vec<String>,
+    pub folders: Vec<FolderRows>,
+    pub recent: Vec<String>,
+    /// Newest archive first.
+    pub archived: Vec<String>,
+}
+
+fn by_key_then_id(rows: &mut [(String, String)]) -> Vec<String> {
+    rows.sort_by(|(a_id, a), (b_id, b)| a.cmp(b).then_with(|| cmp_ids(a_id, b_id)));
+    rows.iter().map(|(id, _)| id.clone()).collect()
+}
+
+/// `layoutSidebarChats`: one project's Pinned block, folders, unpinned chats and
+/// Archived shelf. A chat in a folder of another project, or of no folder the
+/// layout holds, lists with the unpinned.
+#[must_use]
+pub fn layout_chats(layout: &Layout, project_id: &str, chats: &[Chat]) -> ChatLayout {
+    let folders = sort_by_key(&layout.folders, |folder| folder.project_id == project_id);
+    let mut in_folder: BTreeMap<&str, Vec<(String, String)>> =
+        folders.iter().map(|(id, _)| (*id, Vec::new())).collect();
+    let (mut pinned, mut recent, mut archived) = (Vec::new(), Vec::new(), Vec::new());
+    for chat in chats {
+        let entry = layout.chats.get(&chat.id);
+        if let Some(at) = entry.and_then(|entry| entry.archived_at) {
+            archived.push((chat.id.clone(), at));
+            continue;
+        }
+        if let Some(pin) = entry.and_then(|entry| entry.pin_key.clone()) {
+            pinned.push((chat.id.clone(), pin));
+            continue;
+        }
+        // The list the chat shows in picks its key: a folder of this project, or the unpinned.
+        match entry.and_then(|entry| entry.folder_id.as_deref()).and_then(|f| in_folder.get_mut(f)) {
+            Some(folder) => folder.push((chat.id.clone(), folder_sort_key(layout, chat))),
+            None => recent.push((chat.id.clone(), chat_sort_key(layout, chat))),
+        }
+    }
+    archived.sort_by(|(a_id, a), (b_id, b)| b.total_cmp(a).then_with(|| cmp_ids(a_id, b_id)));
+    ChatLayout {
+        pinned: by_key_then_id(&mut pinned),
+        folders: folders
+            .iter()
+            .map(|(id, folder)| FolderRows {
+                id: (*id).to_string(),
+                folder: (*folder).clone(),
+                chat_ids: by_key_then_id(in_folder.get_mut(id).expect("a folder")),
+            })
+            .collect(),
+        recent: by_key_then_id(&mut recent),
+        archived: archived.into_iter().map(|(id, _)| id).collect(),
+    }
+}
+
+/// What the host still has, for [`prune`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Live {
+    pub project_ids: Vec<String>,
+    pub chat_ids: Vec<String>,
+}
+
+/// `pruneSidebarLayout`: without entries for gone projects and chats; folders
+/// of a gone project go too, and their chats leave them.
+pub fn prune(layout: &mut Layout, live: &Live) {
+    let projects: HashSet<&str> = live.project_ids.iter().map(String::as_str).collect();
+    let chats: HashSet<&str> = live.chat_ids.iter().map(String::as_str).collect();
+    layout.projects.retain(|id, _| projects.contains(id.as_str()));
+    layout.folders.retain(|_, folder| projects.contains(folder.project_id.as_str()));
+    let folders = &layout.folders;
+    layout.chats.retain(|id, chat| {
+        if !chats.contains(id.as_str()) {
+            return false;
+        }
+        if chat.folder_id.as_ref().is_some_and(|f| !folders.contains_key(f)) {
+            chat.folder_id = None;
+            chat.folder_key = None;
+        }
+        !chat.is_empty()
+    });
+}
+
+/// A `project-prefs` group (`PersistedProjectGroup`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefsGroup {
+    pub id: String,
+    pub name: String,
+    pub project_ids: Vec<String>,
+    #[serde(default)]
+    pub is_collapsed: Option<bool>,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// `sidebarLayoutFromProjectPrefs`: the first shared layout, from a device's
+/// groups and order.
+#[must_use]
+pub fn from_project_prefs(groups: &[PrefsGroup], order: &[String]) -> Layout {
+    let mut layout = Layout::default();
+    let mut group_of: BTreeMap<&str, &str> = BTreeMap::new();
+    // No table holds `__proto__` (`parse`), as in TypeScript.
+    let kept: Vec<&PrefsGroup> = groups.iter().filter(|group| group.id != RESERVED_ID).collect();
+    for (group, key) in kept.iter().zip(spread_keys(kept.len())) {
+        layout.groups.insert(
+            group.id.clone(),
+            GroupEntry {
+                name: group.name.clone(),
+                color: group.color.clone(),
+                key,
+                collapsed: (group.is_collapsed == Some(true)).then_some(true),
+            },
+        );
+        for project in &group.project_ids {
+            group_of.entry(project).or_insert(&group.id);
+        }
+    }
+    let mut seen = HashSet::new();
+    let ordered: Vec<&String> = order
+        .iter()
+        .chain(groups.iter().flat_map(|group| &group.project_ids))
+        .filter(|id| id.as_str() != RESERVED_ID && seen.insert(id.as_str()))
+        .collect();
+    for (id, key) in ordered.iter().zip(spread_keys(ordered.len())) {
+        let group_id = group_of.get(id.as_str()).map(|g| (*g).to_string());
+        layout.projects.insert((*id).clone(), ProjectEntry { group_id, key, collapsed: None });
+    }
+    layout
+}

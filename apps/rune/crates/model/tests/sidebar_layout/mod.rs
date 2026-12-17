@@ -1,0 +1,74 @@
+//! Replays the sidebar layout vectors (`tools/parity/vectors/stores/sidebar-layout.ts`)
+//! against `model::sidebar_layout`: `apply` runs an op, `parse`, `prune` and
+//! `fromProjectPrefs` replace the record, and the queries read it.
+
+use model::Effect;
+use model::sidebar_layout::{
+    self, Chat, Layout, Live, Op, PrefsGroup, chat_drop_bounds, from_project_prefs, implied_key, is_project_expanded,
+    key_between, layout_chats, layout_projects, spread_keys,
+};
+use serde_json::{Value, json};
+
+use crate::Store;
+use crate::common::{Replay, parse, to_value};
+
+pub struct SidebarLayout;
+
+fn arg(event: &Value, index: usize) -> &Value {
+    &event["args"][index]
+}
+
+fn text(event: &Value, index: usize) -> Result<String, String> {
+    arg(event, index).as_str().map(str::to_string).ok_or_else(|| format!("argument {index} is not a string"))
+}
+
+fn number(event: &Value, index: usize) -> Result<f64, String> {
+    arg(event, index).as_f64().ok_or_else(|| format!("argument {index} is not a number"))
+}
+
+impl Store for SidebarLayout {
+    type State = Layout;
+
+    fn setup(_: &Value, initial: &Value) -> Result<Layout, String> {
+        Ok(sidebar_layout::parse(initial))
+    }
+
+    fn step(state: &mut Layout, event: &Value, _: &mut Replay) -> Result<(Vec<Effect>, Option<Value>), String> {
+        match event["action"].as_str().unwrap_or_default() {
+            "apply" => sidebar_layout::apply(state, &parse::<Op>(arg(event, 0))?),
+            "parse" => *state = sidebar_layout::parse(arg(event, 0)),
+            "prune" => sidebar_layout::prune(state, &parse::<Live>(arg(event, 0))?),
+            "fromProjectPrefs" => {
+                *state = from_project_prefs(&parse::<Vec<PrefsGroup>>(arg(event, 0))?, &parse::<Vec<String>>(arg(event, 1))?);
+            }
+            other => return Err(format!("no sidebar-layout action {other}")),
+        }
+        Ok((Vec::new(), None))
+    }
+
+    fn query(state: &Layout, event: &Value) -> Result<Value, String> {
+        Ok(match event["action"].as_str().unwrap_or_default() {
+            "keyBetween" => {
+                let lower = arg(event, 0).as_str();
+                let upper = arg(event, 1).as_str();
+                key_between(lower, upper).map_or_else(|| json!({ "error": "invalid bounds" }), |key| json!(key))
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            "spreadKeys" => json!(spread_keys(number(event, 0)? as usize)),
+            "impliedKey" => json!(implied_key(number(event, 0)?)),
+            "layoutProjects" => to_value(&layout_projects(state, &parse::<Vec<String>>(arg(event, 0))?)),
+            "isExpanded" => {
+                let active = arg(event, 1).as_str();
+                json!(is_project_expanded(state, &text(event, 0)?, active))
+            }
+            "layoutChats" => to_value(&layout_chats(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)),
+            #[allow(clippy::cast_possible_truncation)]
+            "dropBounds" => to_value(&chat_drop_bounds(
+                state,
+                &parse::<Vec<Chat>>(arg(event, 0))?,
+                number(event, 1)? as i64,
+            )),
+            other => return Err(format!("no sidebar-layout read {other}")),
+        })
+    }
+}

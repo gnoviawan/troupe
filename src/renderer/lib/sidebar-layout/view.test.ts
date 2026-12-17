@@ -1,0 +1,201 @@
+import { describe, expect, it } from 'vitest'
+import { applySidebarOp, emptySidebarLayout } from './ops'
+import { parseSidebarLayout } from './parse'
+import {
+  isProjectExpanded,
+  layoutSidebarChats,
+  layoutSidebarProjects,
+  pruneSidebarLayout,
+  sidebarLayoutFromProjectPrefs
+} from './view'
+
+describe('isProjectExpanded', () => {
+  it('shows only the open project in focus mode unless the user folded one', () => {
+    let layout = applySidebarOp(emptySidebarLayout(), { op: 'placeProjects', ids: ['a', 'b'] })
+    expect(isProjectExpanded(layout, 'a', 'a')).toBe(true)
+    expect(isProjectExpanded(layout, 'b', 'a')).toBe(false)
+    layout = applySidebarOp(layout, {
+      op: 'setCollapsed',
+      target: 'project',
+      id: 'b',
+      collapsed: false
+    })
+    expect(isProjectExpanded(layout, 'b', 'a')).toBe(true)
+    layout = applySidebarOp(layout, {
+      op: 'setCollapsed',
+      target: 'project',
+      id: 'a',
+      collapsed: true
+    })
+    expect(isProjectExpanded(layout, 'a', 'a')).toBe(false)
+  })
+
+  it('shows every project without focus mode', () => {
+    const layout = applySidebarOp(emptySidebarLayout(), { op: 'setFocusMode', on: false })
+    expect(isProjectExpanded(layout, 'b', 'a')).toBe(true)
+  })
+})
+
+describe('sidebarLayoutFromProjectPrefs', () => {
+  it('keeps the device order, groups, colours and folds', () => {
+    const layout = sidebarLayoutFromProjectPrefs(
+      [
+        { id: 'g1', name: 'Work', projectIds: ['b', 'c'], isCollapsed: true, color: 'red' },
+        { id: 'g2', name: 'Home', projectIds: ['e'] }
+      ],
+      ['c', 'a', 'b', 'd']
+    )
+    expect(layout.groups).toEqual({
+      g1: { name: 'Work', color: 'red', key: 'K', collapsed: true },
+      g2: { name: 'Home', key: 'f' }
+    })
+    expect(layoutSidebarProjects(layout, ['a', 'b', 'c', 'd', 'e', 'new'])).toMatchObject({
+      groups: [
+        { id: 'g1', projectIds: ['c', 'b'] },
+        { id: 'g2', projectIds: ['e'] }
+      ],
+      ungrouped: ['a', 'd', 'new']
+    })
+  })
+})
+
+describe('pruneSidebarLayout', () => {
+  it('drops gone projects, their folders and gone chats', () => {
+    let layout = applySidebarOp(emptySidebarLayout(), {
+      op: 'placeProjects',
+      ids: ['keep', 'gone']
+    })
+    layout = applySidebarOp(layout, {
+      op: 'addFolder',
+      id: 'f',
+      projectId: 'gone',
+      name: 'F',
+      after: null,
+      before: null
+    })
+    layout = applySidebarOp(layout, {
+      op: 'moveChat',
+      id: 'c1',
+      to: 'recent',
+      folderId: 'f',
+      lower: null,
+      upper: null
+    })
+    layout = applySidebarOp(layout, {
+      op: 'setPinned',
+      id: 'c2',
+      pinned: true,
+      lower: null,
+      upper: null
+    })
+    const pruned = pruneSidebarLayout(layout, { projectIds: ['keep'], chatIds: ['c1'] })
+    expect(Object.keys(pruned.projects)).toEqual(['keep'])
+    expect(pruned.folders).toEqual({})
+    // c1 leaves the gone folder with no place of its own: it sorts by activity again.
+    expect(pruned.chats).toEqual({})
+  })
+})
+
+describe('parseSidebarLayout', () => {
+  it('reads anything that is not a version-1 record as empty', () => {
+    for (const value of [null, 'x', [], {}, { version: 2 }]) {
+      expect(parseSidebarLayout(value)).toEqual(emptySidebarLayout())
+    }
+  })
+
+  it('drops entries without a valid key and invalid optional fields', () => {
+    const layout = parseSidebarLayout({
+      version: 1,
+      focusMode: false,
+      groups: {
+        g: { name: 'G', key: 'V', color: 3, collapsed: 'yes' },
+        bad: { name: 'B', key: 'V0' }
+      },
+      projects: {
+        p: { groupId: 'g', key: 'a' },
+        q: { groupId: '', key: 'b', collapsed: true },
+        r: { key: 1 }
+      },
+      folders: { f: { projectId: 'p', name: 'F', key: 'V' }, x: { name: 'X', key: 'V' } },
+      chats: { c: { pinKey: 'V', orderKey: '!', archivedAt: 'later' }, empty: { orderKey: 'V0' } },
+      sections: { s: { showAll: true }, t: {} },
+      extra: true
+    })
+    expect(layout).toEqual({
+      version: 1,
+      focusMode: false,
+      groups: { g: { name: 'G', key: 'V' } },
+      projects: { p: { groupId: 'g', key: 'a' }, q: { groupId: null, key: 'b', collapsed: true } },
+      folders: { f: { projectId: 'p', name: 'F', key: 'V' } },
+      chats: { c: { pinKey: 'V' } },
+      sections: { s: { showAll: true } }
+    })
+  })
+
+  it('reads back what the ops write', () => {
+    const layout = applySidebarOp(
+      applySidebarOp(emptySidebarLayout(), { op: 'placeProjects', ids: ['p'] }),
+      { op: 'setArchived', id: 'c', archived: true, at: 5 }
+    )
+    expect(parseSidebarLayout(JSON.parse(JSON.stringify(layout)))).toEqual(layout)
+  })
+})
+
+describe('the reserved id', () => {
+  it('is never a table entry, read or written', () => {
+    const layout = parseSidebarLayout(
+      JSON.parse(
+        '{"version":1,"groups":{"__proto__":{"name":"G","key":"V"}},"projects":{"p":{"groupId":"__proto__","key":"V"}}}'
+      )
+    )
+    expect(Object.keys(layout.groups)).toEqual([])
+    expect(Object.getPrototypeOf(layout.groups)).toBe(Object.prototype)
+    expect(layoutSidebarProjects(layout, ['p'])).toEqual({ groups: [], ungrouped: ['p'] })
+    const same = applySidebarOp(layout, { op: 'placeProjects', ids: ['x', '__proto__'] })
+    expect(same).toBe(layout)
+  })
+})
+
+describe('chat keys by list', () => {
+  it('sorts a chat filed in another project’s folder by its place among the unpinned', () => {
+    let layout = applySidebarOp(emptySidebarLayout(), {
+      op: 'addFolder',
+      id: 'f',
+      projectId: 'q',
+      name: 'Elsewhere',
+      after: null,
+      before: null
+    })
+    layout = applySidebarOp(layout, {
+      op: 'moveChat',
+      id: 'x',
+      to: 'recent',
+      folderId: null,
+      lower: null,
+      upper: 'B'
+    })
+    layout = applySidebarOp(layout, {
+      op: 'moveChat',
+      id: 'y',
+      to: 'recent',
+      folderId: null,
+      lower: 'B',
+      upper: null
+    })
+    // x keeps its unpinned place (`orderKey`) and takes a folder place of another project.
+    layout = applySidebarOp(layout, {
+      op: 'moveChat',
+      id: 'x',
+      to: 'recent',
+      folderId: 'f',
+      lower: 'c',
+      upper: null
+    })
+    const chats = [
+      { id: 'x', lastActivityAt: 1 },
+      { id: 'y', lastActivityAt: 2 }
+    ]
+    expect(layout.chats.x).toMatchObject({ folderId: 'f' })
+    expect(layoutSidebarChats(layout, 'p', chats).recent).toEqual(['x', 'y'])
+  })
+})

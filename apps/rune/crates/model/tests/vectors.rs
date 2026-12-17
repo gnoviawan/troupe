@@ -12,6 +12,7 @@ mod github;
 mod selector;
 mod settings;
 mod setup;
+mod sidebar_layout;
 mod snapshots;
 mod ssh;
 mod terminal;
@@ -352,6 +353,7 @@ fn replays_every_vector() {
                 "browser-session" => replay::<browser::BrowserSession>(vector),
                 "browser-control" => replay::<browser::BrowserControl>(vector),
                 "selector" => selector::replay(vector),
+                "sidebar-layout" => replay::<sidebar_layout::SidebarLayout>(vector),
                 other => Err(format!("no replay for store {other}")),
             };
             match result {
