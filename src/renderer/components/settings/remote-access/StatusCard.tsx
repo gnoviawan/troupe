@@ -17,6 +17,7 @@ export type StatusCardState =
   | 'online-changes'
   | 'online-web-only'
   | 'signed-out'
+  | 'link-lost'
   | 'limit'
   | 'admin-off'
 
@@ -25,6 +26,8 @@ export interface StatusCardInput {
   signedIn: boolean
   linked: boolean
   relayConnected: boolean
+  /** Linked, but Troupe Connect no longer has a record of this computer. */
+  linkLost: boolean
   /** The account is at its computer limit and this computer is not linked. */
   limitReached: boolean
   /** A web address that opens this computer right now, if any. */
@@ -37,6 +40,7 @@ export interface StatusCardInput {
 export function statusCardState(input: StatusCardInput): StatusCardState {
   if (input.adminOff) return 'admin-off'
   if (input.linked && !input.signedIn) return 'signed-out'
+  if (input.linked && input.linkLost) return 'link-lost'
   if (!input.linked && input.signedIn && input.limitReached) return 'limit'
   if (input.linked) {
     if (!input.relayConnected) return 'connecting'
@@ -57,7 +61,8 @@ export function statusCardLamp(input: StatusCardInput): RemoteAccessLamp {
       linked: input.linked,
       online: (input.linked && input.relayConnected) || Boolean(input.webUrl),
       directRoute: Boolean(input.webUrl),
-      needsYou: state === 'signed-out' || state === 'limit'
+      needsYou: state === 'signed-out' || state === 'limit',
+      linkLost: state === 'link-lost'
     })
   )
 }
@@ -69,6 +74,8 @@ interface StatusCardProps extends StatusCardInput {
   busy?: boolean
   onSetUp: () => void
   onSignIn: () => void
+  /** Links this computer to Connect again, as Reachable off and on does. */
+  onLinkAgain: () => void
   onOpenOnAnotherDevice: () => void
   onFocus: (anchorId: string) => void
 }
@@ -140,6 +147,15 @@ export function StatusCard(props: StatusCardProps): React.JSX.Element {
       action = (
         <Button type="button" size="xs" disabled={props.busy} onClick={props.onSignIn}>
           {REMOTE_ACCESS_COPY['status.signedOut.action']}
+        </Button>
+      )
+      break
+    case 'link-lost':
+      title = fillCopy('status.linkLost.title', vars)
+      body = REMOTE_ACCESS_COPY['status.linkLost.body']
+      action = (
+        <Button type="button" size="xs" disabled={props.busy} onClick={props.onLinkAgain}>
+          {REMOTE_ACCESS_COPY['status.linkLost.action']}
         </Button>
       )
       break

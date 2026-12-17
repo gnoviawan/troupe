@@ -13,12 +13,13 @@ const base: RemoteAccessStatusInput = {
   linked: false,
   online: false,
   directRoute: false,
-  needsYou: false
+  needsYou: false,
+  linkLost: false
 }
 
 describe('remoteAccessStatus vectors (shared with Rune remote_access_status)', () => {
   it('covers every input combination', () => {
-    expect(vectors.cases).toHaveLength(64)
+    expect(vectors.cases).toHaveLength(128)
   })
 
   for (const v of vectors.cases) {
@@ -51,6 +52,18 @@ describe('remoteAccessStatus rules (spec 5.2)', () => {
     expect(remoteAccessStatus({ ...base, adminOff: true, online: true, needsYou: true })).toBe(
       'off'
     )
+  })
+  it('a link Connect forgot is Link lost, never Connecting', () => {
+    const status = remoteAccessStatus({ ...base, linked: true, linkLost: true })
+    expect(status).toBe('link_lost')
+    expect(remoteAccessStatusWord(status)).toBe('Link lost')
+    expect(remoteAccessStatusLamp(status)).toBe('warning')
+  })
+  it('link lost wins over needs you, administrator off wins over link lost', () => {
+    expect(remoteAccessStatus({ ...base, linked: true, linkLost: true, needsYou: true })).toBe(
+      'link_lost'
+    )
+    expect(remoteAccessStatus({ ...base, adminOff: true, linkLost: true })).toBe('off')
   })
   it('needs you wins over online', () => {
     expect(remoteAccessStatus({ ...base, online: true, needsYou: true })).toBe('needs_you')

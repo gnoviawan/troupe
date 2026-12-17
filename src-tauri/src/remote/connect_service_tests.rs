@@ -907,3 +907,195 @@ async fn a_link_url_that_is_not_http_is_never_printed() {
         .expect_err("an unusable link is refused");
     assert_eq!(code, "CONNECT_PROTOCOL_ERROR");
 }
+
+async fn serve_heartbeat(reply: (StatusCode, Value)) -> String {
+    let app = Router::new().route(
+        "/v1/hosts/heartbeat",
+        post(move || {
+            let reply = reply.clone();
+            async move { (reply.0, Json(reply.1)) }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    url
+}
+
+fn linked_to(dir: &TempDir, url: &str) {
+    ConnectConfigFile {
+        linked: true,
+        connect_url: url.to_string(),
+        host_link_token: Some("thl_forgotten".into()),
+        ..Default::default()
+    }
+    .save(dir.path())
+    .unwrap();
+}
+
+#[tokio::test]
+async fn heartbeat_404_host_not_linked_marks_the_link_lost() {
+    let url = serve_heartbeat((
+        StatusCode::NOT_FOUND,
+        json!({ "error": "Host not linked", "code": "HOST_NOT_LINKED" }),
+    ))
+    .await;
+    let dir = TempDir::new().unwrap();
+    linked_to(&dir, &url);
+
+    let err = send_heartbeat(dir.path(), None).await.expect_err("Connect forgot the host");
+    assert_eq!(err, HeartbeatError::HostNotLinked);
+    assert_eq!(*runtime_for_dir(dir.path()).link_health.lock(), LinkHealth::Lost { failed_beats: 1 });
+    send_heartbeat(dir.path(), None).await.expect_err("still forgotten");
+    assert_eq!(*runtime_for_dir(dir.path()).link_health.lock(), LinkHealth::Lost { failed_beats: 2 });
+
+    let status = current_status(dir.path());
+    assert!(status.linked);
+    assert!(status.link_lost);
+    assert_eq!(
+        status.last_error.as_deref(),
+        Some("Troupe Connect no longer has this computer linked. Link it again.")
+    );
+    let wire = serde_json::to_value(&status).unwrap();
+    assert_eq!(wire["linkLost"], json!(true));
+
+    unlink_host(dir.path()).await.ok();
+    let status = current_status(dir.path());
+    assert!(!status.link_lost);
+    assert_eq!(status.last_error, None);
+}
+
+#[tokio::test]
+async fn other_heartbeat_failures_keep_the_link_and_name_the_code() {
+    let url = serve_heartbeat((
+        StatusCode::UNAUTHORIZED,
+        json!({ "error": "Invalid host token", "code": "HOST_TOKEN_INVALID" }),
+    ))
+    .await;
+    let dir = TempDir::new().unwrap();
+    linked_to(&dir, &url);
+
+    let err = send_heartbeat(dir.path(), None).await.expect_err("refused");
+    assert_eq!(
+        err,
+        HeartbeatError::Other("heartbeat returned HTTP 401 Unauthorized HOST_TOKEN_INVALID".into())
+    );
+    assert!(!current_status(dir.path()).link_lost);
+}
+
+#[tokio::test]
+async fn a_successful_heartbeat_clears_a_lost_link() {
+    let url = serve_heartbeat((StatusCode::OK, json!({}))).await;
+    let dir = TempDir::new().unwrap();
+    linked_to(&dir, &url);
+    let rt = runtime_for_dir(dir.path());
+    *rt.link_health.lock() = LinkHealth::Lost { failed_beats: 3 };
+    *rt.last_error.lock() = Some(LINK_LOST_MESSAGE.into());
+
+    send_heartbeat(dir.path(), None).await.expect("Connect knows the host again");
+    let status = current_status(dir.path());
+    assert!(!status.link_lost);
+    assert_eq!(status.last_error, None);
+}
+
+#[tokio::test]
+async fn a_lost_link_is_visible_to_another_process_until_relinked() {
+    let url = serve_heartbeat((
+        StatusCode::NOT_FOUND,
+        json!({ "error": "Host not linked", "code": "HOST_NOT_LINKED" }),
+    ))
+    .await;
+    let dir = TempDir::new().unwrap();
+    linked_to(&dir, &url);
+    send_heartbeat(dir.path(), None).await.expect_err("Connect forgot the host");
+
+    // `troupe-server connect status` runs in its own process with a fresh runtime.
+    *runtime_for_dir(dir.path()).link_health.lock() = LinkHealth::Healthy;
+    assert!(current_status(dir.path()).link_lost);
+
+    unlink_host(dir.path()).await.ok();
+    linked_to(&dir, &url);
+    assert!(!current_status(dir.path()).link_lost);
+}
+
+#[tokio::test]
+async fn a_host_not_linked_reply_for_a_replaced_token_does_not_mark_the_new_link_lost() {
+    let dir = TempDir::new().unwrap();
+    // A relink stored a new token while the old token's heartbeat was in flight.
+    ConnectConfigFile {
+        linked: true,
+        connect_url: "https://connect.example".into(),
+        host_link_token: Some("thl_fresh".into()),
+        ..Default::default()
+    }
+    .save(dir.path())
+    .unwrap();
+
+    assert!(!record_host_not_linked(dir.path(), "thl_forgotten", "https://connect.example"));
+    assert_eq!(*runtime_for_dir(dir.path()).link_health.lock(), LinkHealth::Healthy);
+    let status = current_status(dir.path());
+    assert!(!status.link_lost);
+    assert_eq!(status.last_error, None);
+
+    assert!(record_host_not_linked(dir.path(), "thl_fresh", "https://connect.example"));
+    assert!(current_status(dir.path()).link_lost);
+}
+
+#[tokio::test]
+async fn a_headless_relink_clears_a_lost_link() {
+    let issuer_dir = TempDir::new().unwrap();
+    let issuer_spki = crate::web::auth::identity::HostIdentity::load_or_create(issuer_dir.path(), "issuer")
+        .expect("issuer identity")
+        .public_spki;
+    let app = Router::new().route(
+        "/v1/host-requests/{id}",
+        get(move || {
+            let spki = issuer_spki.clone();
+            async move {
+                Json(json!({
+                    "status": "approved",
+                    "hostLinkToken": "thl_relinked",
+                    "issuerPublicSpki": spki,
+                    "githubUserId": 77,
+                    "githubLogin": "octo"
+                }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let dir = TempDir::new().unwrap();
+    linked_to(&dir, &url);
+    assert!(record_host_not_linked(dir.path(), "thl_forgotten", &url));
+    // `troupe-server connect` relinks in its own process: only the on-disk marker says lost.
+    *runtime_for_dir(dir.path()).link_health.lock() = LinkHealth::Healthy;
+    assert!(current_status(dir.path()).link_lost);
+
+    PendingHeadlessRequest {
+        version: 1,
+        connect_url: url.clone(),
+        request_id: "req-relink".into(),
+        code: "123456".into(),
+        target_github_login: None,
+        link_url: None,
+        display_name: None,
+        expires_at_ms: now_ms() + 120_000,
+    }
+    .save(dir.path())
+    .unwrap();
+    let status = poll_headless_link_once(dir.path(), &url, "req-relink", None)
+        .await
+        .expect("approved")
+        .expect("status present");
+
+    assert!(status.linked);
+    assert!(!status.link_lost);
+    assert_eq!(status.last_error, None);
+    assert!(!current_status(dir.path()).link_lost);
+}

@@ -18,6 +18,7 @@ export type RemoteAccessStatus =
   | 'offline'
   | 'not_set_up'
   | 'needs_you'
+  | 'link_lost'
   | 'off'
 
 /** The lamp per `docs/design/status.md`. `spinner` is a muted spinner, `none` no lamp. */
@@ -36,10 +37,13 @@ export interface RemoteAccessStatusInput {
   directRoute: boolean
   /** Session expired, computer limit reached, or a device waits for approval. */
   needsYou: boolean
+  /** Linked, but Troupe Connect no longer has a record of the host. */
+  linkLost: boolean
 }
 
 export function remoteAccessStatus(host: RemoteAccessStatusInput): RemoteAccessStatus {
   if (host.adminOff) return 'off'
+  if (host.linkLost) return 'link_lost'
   if (host.needsYou) return 'needs_you'
   if (host.online) return 'online'
   if (!host.isThisComputer) return 'offline'
@@ -53,6 +57,7 @@ export const REMOTE_ACCESS_STATUS_WORD: Record<RemoteAccessStatus, string> = {
   offline: 'Offline',
   not_set_up: 'Not set up',
   needs_you: 'Needs you',
+  link_lost: 'Link lost',
   off: 'Off'
 }
 
@@ -62,6 +67,7 @@ export const REMOTE_ACCESS_STATUS_LAMP: Record<RemoteAccessStatus, RemoteAccessL
   offline: 'muted',
   not_set_up: 'none',
   needs_you: 'warning',
+  link_lost: 'warning',
   off: 'muted'
 }
 

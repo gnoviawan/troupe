@@ -73,6 +73,11 @@ function statusLine(
         title: fillCopy('status.signedOut.title', vars),
         body: REMOTE_ACCESS_COPY['status.signedOut.body']
       }
+    case 'link-lost':
+      return {
+        title: fillCopy('status.linkLost.title', vars),
+        body: REMOTE_ACCESS_COPY['status.linkLost.body']
+      }
     case 'limit':
       return {
         title: fillCopy('status.limit.title', vars),
@@ -109,6 +114,7 @@ export function RemoteAccessPopover(): React.JSX.Element {
     signedIn: summary.signedIn,
     linked: summary.linked,
     relayConnected: summary.relayConnected,
+    linkLost: summary.linkLost,
     limitReached: summary.limit !== null,
     webUrl: summary.webUrl,
     hostWrites: writesOn
@@ -215,6 +221,20 @@ export function RemoteAccessPopover(): React.JSX.Element {
               onClick={startSetup}
             >
               {REMOTE_ACCESS_COPY['status.signedOut.action']}
+            </Button>
+          )}
+          {state === 'link-lost' && (
+            <Button
+              type="button"
+              size="sm"
+              className="w-full"
+              disabled={loading}
+              onClick={() => {
+                log('Link again')
+                void useTroupeConnectStore.getState().linkCurrentHost({ displayName: summary.name })
+              }}
+            >
+              {REMOTE_ACCESS_COPY['status.linkLost.action']}
             </Button>
           )}
           {online && (

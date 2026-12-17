@@ -4184,8 +4184,24 @@ describe('Remote access copy and status parity (React, Rune)', () => {
   it('the status vectors live in src/shared/remote-access and cover every input', () => {
     const vectors = JSON.parse(
       readFileSync(join(ROOT, 'src', 'shared', 'remote-access', 'status-vectors.json'), 'utf-8')
-    ) as { cases: unknown[] }
-    expect(vectors.cases).toHaveLength(64)
+    ) as { cases: { input: Record<string, boolean> }[] }
+    const keys = [
+      'isThisComputer',
+      'adminOff',
+      'linked',
+      'online',
+      'directRoute',
+      'needsYou',
+      'linkLost'
+    ]
+    expect(vectors.cases).toHaveLength(2 ** keys.length)
+    const seen = new Set(
+      vectors.cases.map(({ input }) => {
+        expect(Object.keys(input).sort()).toEqual([...keys].sort())
+        return keys.map((key) => (input[key] ? '1' : '0')).join('')
+      })
+    )
+    expect(seen.size).toBe(2 ** keys.length)
   })
 
   it.skipIf(!existsSync(RUNE_REMOTE_ACCESS))(

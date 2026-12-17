@@ -80,6 +80,9 @@ pub const REMOTE_ACCESS_COPY: &[(&str, &str)] = &[
     ("status.limit.title", "{name} isn't linked"),
     ("status.limit.body", "You've linked {n} of {max} computers. Disconnect one below or upgrade to Pro."),
     ("status.limit.link", "Show my computers"),
+    ("status.linkLost.title", "Troupe Connect lost {name}'s link"),
+    ("status.linkLost.body", "Your devices cannot reach it through Troupe Connect until you link it again."),
+    ("status.linkLost.action", "Link again"),
     ("status.adminOff.title", "Remote access is turned off"),
     ("status.adminOff.body", "Your administrator turned it off on this computer."),
     ("account.title", "Account"),
@@ -309,6 +312,7 @@ pub enum Status {
     Offline,
     NotSetUp,
     NeedsYou,
+    LinkLost,
     Off,
 }
 
@@ -337,6 +341,8 @@ pub struct StatusInput {
     pub direct_route: bool,
     /// Session expired, computer limit reached, or a device waits for approval.
     pub needs_you: bool,
+    /// Linked, but Troupe Connect no longer has a record of the host.
+    pub link_lost: bool,
 }
 
 /// `remoteAccessStatus`: the one status function every surface uses.
@@ -344,6 +350,8 @@ pub struct StatusInput {
 pub const fn remote_access_status(host: StatusInput) -> Status {
     if host.admin_off {
         Status::Off
+    } else if host.link_lost {
+        Status::LinkLost
     } else if host.needs_you {
         Status::NeedsYou
     } else if host.online {
@@ -367,6 +375,7 @@ impl Status {
             Status::Offline => "Offline",
             Status::NotSetUp => "Not set up",
             Status::NeedsYou => "Needs you",
+            Status::LinkLost => "Link lost",
             Status::Off => "Off",
         }
     }
@@ -379,7 +388,7 @@ impl Status {
             Status::Connecting => Lamp::Spinner,
             Status::Offline | Status::Off => Lamp::Muted,
             Status::NotSetUp => Lamp::None,
-            Status::NeedsYou => Lamp::Warning,
+            Status::NeedsYou | Status::LinkLost => Lamp::Warning,
         }
     }
 
@@ -392,6 +401,7 @@ impl Status {
             Status::Offline => "offline",
             Status::NotSetUp => "not_set_up",
             Status::NeedsYou => "needs_you",
+            Status::LinkLost => "link_lost",
             Status::Off => "off",
         }
     }
@@ -422,6 +432,8 @@ pub struct CardInput {
     pub linked: bool,
     /// The relay is up for this computer.
     pub relay_connected: bool,
+    /// Linked, but Troupe Connect no longer has a record of this computer.
+    pub link_lost: bool,
     /// The account is at its computer limit and this computer could not link: `(n, max)`.
     pub limit: Option<(u32, u32)>,
     /// Whether devices may make changes ([`effective_writes`]); `None` while unknown.
@@ -441,6 +453,7 @@ pub enum Card {
     OnlineChanges,
     OnlineWebOnly { url: String },
     SignedOut,
+    LinkLost,
     Limit { n: u32, max: u32 },
     AdminOff,
 }
@@ -453,6 +466,9 @@ pub fn status_card(input: &CardInput) -> Card {
     }
     if input.linked && !input.signed_in {
         return Card::SignedOut;
+    }
+    if input.linked && input.link_lost {
+        return Card::LinkLost;
     }
     if let Some((n, max)) = input.limit
         && !input.linked
@@ -483,7 +499,7 @@ impl Card {
             Card::NotSetUp => Lamp::None,
             Card::Connecting => Lamp::Spinner,
             Card::Online | Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. } => Lamp::Connection,
-            Card::SignedOut | Card::Limit { .. } => Lamp::Warning,
+            Card::SignedOut | Card::LinkLost | Card::Limit { .. } => Lamp::Warning,
             Card::AdminOff => Lamp::Muted,
         }
     }
@@ -498,6 +514,7 @@ impl Card {
                 "status.online.title"
             }
             Card::SignedOut => "status.signedOut.title",
+            Card::LinkLost => "status.linkLost.title",
             Card::Limit { .. } => "status.limit.title",
             Card::AdminOff => "status.adminOff.title",
         };
@@ -515,6 +532,7 @@ impl Card {
             Card::OnlineChanges => copy("status.onlineChanges.body").to_owned(),
             Card::OnlineWebOnly { url } => fill("status.onlineWebOnly.body", &[("url", url)]),
             Card::SignedOut => copy("status.signedOut.body").to_owned(),
+            Card::LinkLost => copy("status.linkLost.body").to_owned(),
             Card::Limit { n, max } => {
                 fill("status.limit.body", &[("n", &n.to_string()), ("max", &max.to_string())])
             }

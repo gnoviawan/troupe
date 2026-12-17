@@ -354,3 +354,110 @@ async fn an_unauthenticated_send_cannot_outlast_the_auth_deadline() {
     };
     assert_eq!(until_authenticated(true, passed, slow).await, Some(true));
 }
+
+struct ForgetfulConnect {
+    url: String,
+    beats: Arc<AtomicUsize>,
+    relay_dials: Arc<AtomicUsize>,
+    forgot: Arc<std::sync::atomic::AtomicBool>,
+}
+
+async fn start_forgetful_connect() -> ForgetfulConnect {
+    let beats = Arc::new(AtomicUsize::new(0));
+    let relay_dials = Arc::new(AtomicUsize::new(0));
+    let forgot = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (b, f, r) = (Arc::clone(&beats), Arc::clone(&forgot), Arc::clone(&relay_dials));
+    let app = Router::new()
+        .route(
+            "/v1/hosts/heartbeat",
+            post(move || {
+                let (b, f) = (Arc::clone(&b), Arc::clone(&f));
+                async move {
+                    b.fetch_add(1, Ordering::SeqCst);
+                    if f.load(Ordering::SeqCst) {
+                        (
+                            axum::http::StatusCode::NOT_FOUND,
+                            Json(serde_json::json!({ "error": "Host not linked", "code": "HOST_NOT_LINKED" })),
+                        )
+                    } else {
+                        (axum::http::StatusCode::OK, Json(serde_json::json!({})))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/relay/{host_id}/host",
+            get(move |ws: WebSocketUpgrade| {
+                let r = Arc::clone(&r);
+                async move {
+                    r.fetch_add(1, Ordering::SeqCst);
+                    ws.on_upgrade(|mut socket| async move { while let Some(Ok(_)) = socket.recv().await {} })
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    ForgetfulConnect { url: format!("http://127.0.0.1:{}", addr.port()), beats, relay_dials, forgot }
+}
+
+#[tokio::test]
+async fn a_host_connect_forgot_is_marked_lost_and_stops_redialing() {
+    let connect = start_forgetful_connect().await;
+    let dir = TempDir::new().unwrap();
+    link(dir.path(), &connect.url);
+    let lease = ConnectDaemonLease::start(
+        dir.path(),
+        "127.0.0.1:18433".parse().unwrap(),
+        Arc::new(ProjectRegistry::new()),
+    );
+
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(connect.beats.load(Ordering::SeqCst), 1, "a lost link waits 30 s before the next beat");
+    assert_eq!(connect.relay_dials.load(Ordering::SeqCst), 0, "a lost link never dials the relay");
+    let status = crate::remote::connect_service::current_status(dir.path());
+    assert!(status.linked);
+    assert!(status.link_lost);
+    assert!(!status.relay_connected);
+    assert_eq!(
+        status.last_error.as_deref(),
+        Some("Troupe Connect no longer has this computer linked. Link it again.")
+    );
+
+    connect.forgot.store(false, Ordering::SeqCst);
+    edit_config(dir.path(), |cfg| cfg.host_link_token = Some("thl_relinked".into()));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while connect.relay_dials.load(Ordering::SeqCst) == 0 {
+        assert!(tokio::time::Instant::now() < deadline, "relay never dialed after the relink");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let status = crate::remote::connect_service::current_status(dir.path());
+    assert!(!status.link_lost);
+
+    lease.stop().await;
+}
+
+#[test]
+fn lost_link_beats_back_off_to_ten_minutes() {
+    let secs: Vec<u64> = (1..=7).map(|n| link_lost_retry_delay(n).as_secs()).collect();
+    assert_eq!(secs, vec![30, 60, 120, 300, 600, 600, 600]);
+    assert_eq!(link_lost_retry_delay(0).as_secs(), 30);
+}
+
+#[test]
+fn relay_errors_are_kept_and_only_change_the_record_when_they_differ() {
+    let dir = TempDir::new().unwrap();
+    record_relay_error(dir.path(), "relay socket closed".into());
+    record_relay_error(dir.path(), "relay socket closed".into());
+    assert_eq!(
+        runtime_for_dir(dir.path()).last_error.lock().as_deref(),
+        Some("relay socket closed")
+    );
+    record_relay_error(dir.path(), "relay socket write failed or timed out".into());
+    assert_eq!(
+        runtime_for_dir(dir.path()).last_error.lock().as_deref(),
+        Some("relay socket write failed or timed out")
+    );
+}

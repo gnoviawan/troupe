@@ -105,6 +105,17 @@ describe('RemoteAccessPopover (compact status popover, #2840)', () => {
     useSettingsModalStore.setState({ view: null, appPage: null })
   })
 
+  it('link lost: says so and Link again relinks this computer', () => {
+    const linkCurrentHost = vi.fn(async () => true)
+    state({ signedIn: true, host: { linked: true, relayConnected: false, linkLost: true } })
+    useTroupeConnectStore.setState({ linkCurrentHost })
+    const popover = renderPopover()
+    expect(popover).toHaveAttribute('data-state-name', 'link-lost')
+    expect(within(popover).getByRole('status')).toHaveTextContent("Troupe Connect lost HOME's link")
+    fireEvent.click(within(popover).getByRole('button', { name: 'Link again' }))
+    expect(linkCurrentHost).toHaveBeenCalledWith({ displayName: 'HOME' })
+  })
+
   it('off: the status line and Set up remote access, which starts the guided flow', () => {
     state({})
     const popover = renderPopover()
