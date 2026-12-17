@@ -65,14 +65,20 @@ pub(crate) fn with_chats_runtime(n: usize) -> Runtime<State> {
 }
 
 pub(crate) fn chats_state(n: usize) -> State {
+    chats_state_with(n, Vec::new())
+}
+
+/// `chats_state` with `others` (chat records) listed after alpha's chats.
+pub(crate) fn chats_state_with(n: usize, others: Vec<serde_json::Value>) -> State {
     let mut s = connected();
     for call in 1..=5 {
         s.apply(read_reply(call, serde_json::Value::Null));
     }
     s.apply(projects_frame());
-    let chats: Vec<_> = (0..n)
+    let mut chats: Vec<_> = (0..n)
         .map(|i| json!({ "sessionId": format!("chat-{i}"), "projectId": "p-a", "title": format!("Chat {i}"), "lastActivityAt": 1000.0 - i as f64 }))
         .collect();
+    chats.extend(others);
     s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
     s
 }
@@ -86,16 +92,44 @@ pub(crate) fn with_shared_layout(n: usize) -> Runtime<State> {
 /// `chats_state` once the shared sidebar layout's first watch frame has landed with no record,
 /// this device imported its order and the host confirmed the import.
 pub(crate) fn shared_layout_state(n: usize) -> State {
-    let mut s = chats_state(n);
+    shared_layout_from(chats_state(n))
+}
+
+/// `s` in a runtime once the shared sidebar layout's first watch frame has landed (as
+/// `with_shared_layout`).
+pub(crate) fn shared_layout_runtime(s: State) -> Runtime<State> {
+    runtime_with(shared_layout_from(s), (1280.0, 800.0))
+}
+
+/// `s` once the shared sidebar layout's first watch frame has landed with no record, this device
+/// imported its order and the host confirmed the import.
+fn shared_layout_from(mut s: State) -> State {
     let key = crate::sidebar_sync::KEY;
     s.apply(Output::WatchState { watch: WsWatchName::Store, scope: key.into(), state: json!({ "exists": false }) });
     confirm_write(&mut s);
     s
 }
 
-/// Confirm the newest layout write on `s`, as the host would.
+/// Confirm the newest layout write on `s` that still waits for its reply, as the host would.
+/// A write the test already confirmed does not count: an action that sends no write fails here
+/// rather than passing on the last one's reply, which the host would ignore.
 pub(crate) fn confirm_write(s: &mut State) {
-    let (call, value) = layout_write(s).expect("a layout write");
+    let (call, value) = s
+        .session
+        .sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::StoreWrite, payload, .. }
+                if payload["key"] == crate::sidebar_sync::KEY
+                    && matches!(s.session.sync.pending.get(call), Some(crate::sync::Pending::WriteSidebarLayout(_))) =>
+            {
+                Some((*call, payload["value"].clone()))
+            }
+            _ => None,
+        })
+        .expect("an outstanding layout write");
     s.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 2, "value": value }))) });
 }
 
@@ -111,10 +145,9 @@ pub(crate) fn layout_write(s: &State) -> Option<(u64, serde_json::Value)> {
     })
 }
 
-/// Confirm the newest layout write, as the host would, then draw again.
+/// [`confirm_write`] on a runtime, then draw again.
 pub(crate) fn confirm_layout_write(rt: &mut Runtime<State>) {
-    let (call, value) = layout_write(&rt.state).expect("a layout write");
-    rt.state.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 2, "value": value }))) });
+    confirm_write(&mut rt.state);
     rt.frame(0.016);
 }
 

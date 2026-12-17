@@ -238,6 +238,35 @@ describe('useProjectRegistry', () => {
       )
     }, 15000)
 
+    it('brings the saved order back when the registry listed a project while the prefs were unreadable', async () => {
+      h.store.set('project-prefs', {
+        projects: {},
+        groups: [],
+        order: ['b', 'a'],
+        updatedAt: 't'
+      } satisfies ProjectPrefsRecord)
+      for (let i = 0; i < 1 + 3; i++) {
+        vi.mocked(persistenceApi.read).mockImplementationOnce(async () => ({
+          success: false,
+          code: 'TIMEOUT',
+          error: 'store socket did not answer'
+        }))
+      }
+      mount()
+      await waitFor(() => expect(h.subscribe).toHaveBeenCalled(), { timeout: 8000 })
+      act(() => watchHandlers().onState(list([summary('a'), summary('b')])))
+      await waitFor(() => expect(useProjectStore.getState().isLoaded).toBe(true))
+      // Another client adds c before the prefs read again: a membership change, not a reorder.
+      act(() => watchHandlers().onDelta(list([summary('a'), summary('b'), summary('c')])))
+      await waitFor(() =>
+        expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['a', 'b', 'c'])
+      )
+      await waitFor(
+        () => expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['b', 'a', 'c']),
+        { timeout: 9000 }
+      )
+    }, 15000)
+
     it('keeps a reorder made while the prefs were unreadable once they recover', async () => {
       h.store.set('project-prefs', {
         projects: {},

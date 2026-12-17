@@ -366,7 +366,7 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let project = chat.project().map(str::to_owned);
     // Project and quick chats take a local title (`rename_session`); React's project and quick
     // lists pass `onRename`, the read-only Older list does not.
-    let rename = can_rename(&chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
+    let rename = (can_rename(&chat) && !s.chat_archived(&chat.session_id)).then(|| (chat.session_id.clone(), chat.label().to_owned()));
     let (id_copy, id) = (chat.session_id.clone(), chat.session_id.clone());
     let (split_id, reveal_cwd, terminal_cwd, copy_cwd) = (chat.session_id.clone(), cwd.clone(), cwd.clone(), cwd.clone());
     let mut menu = Menu::new(CHAT_MENU)
@@ -416,8 +416,8 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         let pid = project.clone().unwrap_or_default();
         let (pin_p, pin_c) = (pid.clone(), chat.session_id.clone());
         let (up_p, up_c) = (pid.clone(), chat.session_id.clone());
-        let (down_p, down_c) = (pid, chat.session_id.clone());
-        let reset_c = chat.session_id.clone();
+        let (down_p, down_c) = (pid.clone(), chat.session_id.clone());
+        let (reset_p, reset_c) = (pid, chat.session_id.clone());
         let pinned = arrange.pinned;
         menu = menu
             .separator()
@@ -438,7 +438,7 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         if arrange.placed && !arrange.pinned {
             menu = menu.item(MenuItem::new("Reset position").icon(glyph("RotateCcw")).on_select(move |s: &mut State| {
                 s.close(CHAT_MENU);
-                s.reset_chat_position(&reset_c);
+                s.reset_chat_position(&reset_p, &reset_c);
             }));
         }
         menu = menu.item(move_to_folder(

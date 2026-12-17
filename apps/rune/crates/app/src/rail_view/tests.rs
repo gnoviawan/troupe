@@ -5,8 +5,8 @@ use serde_json::json;
 use super::{hidden_count, row_shown};
 use crate::State;
 use crate::tests::{
-    chats_state, confirm_layout_write as confirm, connected, layout_write, present, projects_frame, read_reply, runtime_with, tap,
-    with_shared_layout,
+    chats_state, chats_state_with, confirm_layout_write as confirm, connected, layout_write, present, projects_frame, read_reply,
+    runtime_with, shared_layout_runtime, tap, with_shared_layout,
 };
 
 /// The seeded state with `n` chats in alpha, `chat-0` the newest.
@@ -483,9 +483,17 @@ fn a_chat_row_with_no_agent_icon_wears_bot_not_a_letter() {
 
 #[test]
 fn focus_mode_shows_only_the_open_projects_chats_and_a_folded_row_counts_them() {
-    let mut rt = with_shared_layout(3);
+    let beta = json!({ "sessionId": "chat-b", "projectId": "p-b", "title": "Beta chat", "lastActivityAt": 2000.0 });
+    let mut rt = shared_layout_runtime(chats_state_with(3, vec![beta]));
     assert!(rt.state.session.sidebar.shown().is_some_and(|l| l.focus_mode));
     assert_eq!(listed(&rt), 3, "alpha is the open project");
+    assert!(!present(&rt, "rail-chat-chat-b"), "beta is not open: its chat is hidden");
+    tap(&mut rt, "project-item-p-b");
+    assert!(present(&rt, "rail-chat-chat-b"), "beta is open now: its chat shows");
+    assert_eq!(listed(&rt), 0, "alpha's chats hide when it is no longer open");
+    tap(&mut rt, "project-item-p-a");
+    assert!(!present(&rt, "rail-chat-chat-b"));
+    assert_eq!(listed(&rt), 3);
     assert!(!present(&rt, "project-chats-count-p-a"));
     tap(&mut rt, "project-chats-toggle-p-a");
     assert_eq!(listed(&rt), 0, "shown at once, before the host confirms");

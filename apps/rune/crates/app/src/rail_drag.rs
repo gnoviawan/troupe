@@ -43,6 +43,7 @@ pub struct RailDrag {
     /// expansion, so the retained panel keeps it here, or a row past the first few would go.
     pub from_peek_all: bool,
     /// The rail's chat rows (not the peek's) from the last layout, by chat id, for the drop.
+    /// Layout reports only add and update rects, so a row that went away keeps its last one.
     pub chat_rows: BTreeMap<String, (String, [f32; 4])>,
     /// The rail's chat folder rows from the last layout, by folder id, for a drop into one.
     pub folder_rows: BTreeMap<String, (String, [f32; 4])>,
