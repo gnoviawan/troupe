@@ -1012,8 +1012,12 @@ impl State {
     }
 
     pub(crate) fn acp_catalog_link_replaced(&mut self) {
-        if self.clear_acp_catalog_request() {
-            self.session.composer.selector.acp_catalog_asked = false;
+        let had_read = self.clear_acp_catalog_request();
+        let ui = &mut self.session.composer.selector;
+        // A host switch drops the pending map but not the asked flag, so an asked read with no
+        // catalog is lost too.
+        if had_read || (ui.acp_catalog_asked && ui.acp_catalog.is_none()) {
+            ui.acp_catalog_asked = false;
             self.fetch_acp_catalog();
         }
     }

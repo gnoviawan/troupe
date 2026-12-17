@@ -64,6 +64,22 @@ fn composer_loads_the_catalog_on_the_control_socket_and_can_retry() {
     assert_eq!(catalog_calls(&s).len(), 3, "a successful read stays cached");
 }
 
+#[test]
+fn a_host_switch_while_the_catalog_read_is_out_asks_the_next_host() {
+    let mut s = loaded();
+    s.connect(crate::host::Host::quiet());
+    s.fetch_acp_catalog();
+    assert_eq!(store_calls(&s, WsRequestType::ListAcpCatalog, 0).len(), 1);
+
+    s.reset_for_host_switch();
+    s.connect(crate::host::Host::quiet());
+    assert_eq!(
+        store_calls(&s, WsRequestType::ListAcpCatalog, 0).len(),
+        1,
+        "the next computer is asked for its catalog after the switch drops the first read"
+    );
+}
+
 /// Answers the pending favorites read with `stored` (`None`: nothing stored yet).
 fn answer_favorites_read(s: &mut crate::State, stored: Option<Value>) {
     let key = s.device_key("termul.favoriteModels.v1");
