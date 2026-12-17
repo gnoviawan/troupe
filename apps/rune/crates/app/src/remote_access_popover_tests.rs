@@ -345,3 +345,30 @@ fn a_lost_link_offers_link_again_which_relinks() {
     let sent: Vec<_> = rt.state.troupe_connect.sent.iter().map(|(tag, req)| (tag.clone(), req.path.clone())).collect();
     assert_eq!(sent, vec![(ConnectFetch::LinkHost, "/connect/link".to_owned())]);
 }
+
+/// #2983: the status line and the switch read one value, so a view-only policy never leaves the
+/// line saying devices can make changes while the switch is off.
+#[test]
+fn the_status_line_follows_the_switch_under_a_view_only_policy() {
+    let rt = popover(|s| {
+        s.first_run.remote_policy = Some("view-only".into());
+        signed_in(s);
+        linked(s, true);
+        s.troupe_connect.notice_host_writes = Some(true);
+    });
+    assert!(shows(&rt, "Your devices can open it at app.usetroupe.dev. They can only view."));
+    assert!(!shows(&rt, "and make changes."));
+    assert!(!rt.state.remote_popover_model().writes.unwrap().checked);
+}
+
+#[test]
+fn while_the_host_setting_is_unread_the_status_line_makes_no_claim() {
+    let rt = popover(|s| {
+        signed_in(s);
+        linked(s, true);
+        s.troupe_connect.notice_host_writes = None;
+    });
+    assert!(shows(&rt, "Your devices can open it at app.usetroupe.dev."));
+    assert!(!shows(&rt, "They can only view."));
+    assert!(!shows(&rt, "and make changes."));
+}

@@ -148,8 +148,9 @@ fn the_status_card_picks_each_state_of_the_spec_table() {
     assert_eq!(status_card(&CardInput::default()), Card::NotSetUp);
     assert_eq!(status_card(&CardInput { linked: true, ..base.clone() }), Card::Connecting);
     let online = CardInput { linked: true, relay_connected: true, ..base.clone() };
-    assert_eq!(status_card(&online), Card::OnlineViewOnly);
-    assert_eq!(status_card(&CardInput { writes: true, ..online.clone() }), Card::OnlineChanges);
+    assert_eq!(status_card(&online), Card::Online);
+    assert_eq!(status_card(&CardInput { writes: Some(false), ..online.clone() }), Card::OnlineViewOnly);
+    assert_eq!(status_card(&CardInput { writes: Some(true), ..online.clone() }), Card::OnlineChanges);
     let web = CardInput { web_url: Some("https://x.example".into()), ..CardInput::default() };
     assert_eq!(status_card(&web), Card::OnlineWebOnly { url: "https://x.example".into() });
     assert_eq!(status_card(&CardInput { signed_in: false, ..online.clone() }), Card::SignedOut);
@@ -166,6 +167,8 @@ fn the_status_card_words() {
     assert_eq!(Card::Connecting.title("HOME"), "Connecting HOME…");
     assert_eq!(Card::OnlineViewOnly.title("HOME"), "HOME is online");
     assert_eq!(Card::OnlineViewOnly.body(), "Your devices can open it at app.usetroupe.dev. They can only view.");
+    assert_eq!(Card::Online.title("HOME"), "HOME is online");
+    assert_eq!(Card::Online.body(), "Your devices can open it at app.usetroupe.dev.");
     assert_eq!(Card::OnlineWebOnly { url: "https://a.b".into() }.body(), "Devices you pair can open it at https://a.b.");
     assert_eq!(Card::SignedOut.title("HOME"), "Sign in again to keep HOME online");
     assert_eq!(Card::Limit { n: 3, max: 3 }.title("HOME"), "HOME isn't linked");
@@ -183,4 +186,24 @@ fn joined_and_order() {
     assert_eq!(joined_label(true, None), "Paired with a code");
     let hosts = [(false, false, "build-box"), (false, true, "studio-mac"), (true, true, "HOME"), (false, true, "alpha")];
     assert_eq!(computer_order(&hosts), vec![2, 3, 1, 0]);
+}
+
+#[test]
+fn one_effective_writes_value_caps_the_host_setting_by_policy() {
+    use crate::device_trust::RemotePolicy;
+    assert_eq!(effective_writes(RemotePolicy::Unrestricted, Some(true)), Some(true));
+    assert_eq!(effective_writes(RemotePolicy::Unrestricted, Some(false)), Some(false));
+    assert_eq!(effective_writes(RemotePolicy::Unrestricted, None), None);
+    assert_eq!(effective_writes(RemotePolicy::ViewOnly, Some(true)), Some(false));
+    assert_eq!(effective_writes(RemotePolicy::Off, Some(true)), Some(false));
+    assert_eq!(effective_writes(RemotePolicy::Unresolved, Some(true)), None);
+}
+
+#[test]
+fn a_device_row_shows_make_changes_only_while_the_host_allows_it() {
+    use troupe_protocol::ws::DeviceAccess;
+    assert_eq!(shown_device_access(DeviceAccess::FullControl, Some(true)), DeviceAccess::FullControl);
+    assert_eq!(shown_device_access(DeviceAccess::FullControl, Some(false)), DeviceAccess::ViewOnly);
+    assert_eq!(shown_device_access(DeviceAccess::FullControl, None), DeviceAccess::ViewOnly);
+    assert_eq!(shown_device_access(DeviceAccess::ViewOnly, Some(true)), DeviceAccess::ViewOnly);
 }

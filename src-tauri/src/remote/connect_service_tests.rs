@@ -702,6 +702,26 @@ async fn unlink_reports_failure_when_the_pending_ticket_cannot_be_removed() {
 }
 
 #[tokio::test]
+async fn unlinking_clears_end_to_end_encrypted_only_so_a_web_address_can_start_again() {
+    let dir = TempDir::new().unwrap();
+    ConnectConfigFile {
+        linked: true,
+        e2ee_only: true,
+        ..Default::default()
+    }
+    .save(dir.path())
+    .unwrap();
+    assert!(crate::remote::tunnel_config::public_address_blocked(dir.path()));
+
+    let status = unlink_host(dir.path()).await.expect("unlink succeeds");
+
+    assert!(!status.linked);
+    assert!(!status.e2ee_only);
+    assert!(!ConnectConfigFile::load(dir.path()).unwrap().unwrap().e2ee_only);
+    assert!(!crate::remote::tunnel_config::public_address_blocked(dir.path()));
+}
+
+#[tokio::test]
 async fn update_settings_refuses_to_overwrite_an_unreadable_configuration() {
     let dir = TempDir::new().unwrap();
     ConnectConfigFile::default().save(dir.path()).unwrap();

@@ -12,6 +12,7 @@ import { fillCopy, REMOTE_ACCESS_ANCHORS, REMOTE_ACCESS_COPY } from './remote-ac
 export type StatusCardState =
   | 'not-set-up'
   | 'connecting'
+  | 'online'
   | 'online-view-only'
   | 'online-changes'
   | 'online-web-only'
@@ -31,7 +32,7 @@ export interface StatusCardInput {
   limitReached: boolean
   /** A web address that opens this computer right now, if any. */
   webUrl: string | null
-  /** The host-wide "Let my devices make changes" setting; `null` unknown. */
+  /** Whether devices may make changes ({@link effectiveHostWrites}); `null` unknown. */
   hostWrites: boolean | null
 }
 
@@ -43,7 +44,8 @@ export function statusCardState(input: StatusCardInput): StatusCardState {
   if (!input.linked && input.signedIn && input.limitReached) return 'limit'
   if (input.linked) {
     if (!input.relayConnected) return 'connecting'
-    return input.hostWrites === true ? 'online-changes' : 'online-view-only'
+    if (input.hostWrites === null) return 'online'
+    return input.hostWrites ? 'online-changes' : 'online-view-only'
   }
   if (input.webUrl) return 'online-web-only'
   return 'not-set-up'
@@ -111,6 +113,11 @@ export function StatusCard(props: StatusCardProps): React.JSX.Element {
     case 'connecting':
       title = fillCopy('status.connecting.title', vars)
       body = REMOTE_ACCESS_COPY['status.connecting.body']
+      break
+    case 'online':
+      title = fillCopy('status.online.title', vars)
+      body = REMOTE_ACCESS_COPY['status.online.body']
+      action = openButton
       break
     case 'online-view-only':
       title = fillCopy('status.online.title', vars)

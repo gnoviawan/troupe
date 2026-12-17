@@ -629,6 +629,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     crate::settings_browser::clear_confirm(s, t, layer);
     crate::device_trust_view::revoke_confirm(s, t, layer);
     crate::device_trust_view::access_confirm(s, t, layer);
+    crate::device_trust_removed::forget_confirm(s, t, layer);
     crate::settings_remote_access_devices_view::add_device_sheet(s, t, phone, layer);
     crate::push_view::move_confirm(s, t, layer);
     ConfirmDialog::new(

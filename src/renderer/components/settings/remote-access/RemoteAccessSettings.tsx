@@ -26,6 +26,7 @@ import { AdvancedGroup } from './AdvancedGroup'
 import { ComputersGroup } from './ComputersGroup'
 import { ConnectionGroup } from './ConnectionGroup'
 import { DevicesGroup } from './DevicesGroup'
+import { effectiveHostWrites } from './effective-writes'
 import {
   fillCopy,
   REMOTE_ACCESS_ANCHORS,
@@ -171,6 +172,7 @@ export function RemoteAccessSettings({
   const adminOff = remotePolicy === 'off'
   const admitsWrites = useServerAdmitsRemoteWrites()
   const hostWrites = useHostRemoteWrites(visible)
+  const writesOn = effectiveHostWrites(remotePolicy, hostWrites)
   const writes = useSetHostRemoteWrites()
   const requireApproval = useHostDeviceApproval(visible)
   const approval = useSetHostDeviceApproval()
@@ -321,8 +323,7 @@ export function RemoteAccessSettings({
   // Full-control pairing follows the host's "Let my devices make changes",
   // never this browser's own write admission (always true for a localhost
   // owner, even with remote writes off).
-  const pairAllowWrites =
-    remotePolicy === 'unrestricted' && hostWrites === true && (isDesktop || admitsWrites)
+  const pairAllowWrites = writesOn === true && (isDesktop || admitsWrites)
 
   const appUrl = (meta?.appPublicUrl || DEFAULT_APP_URL).replace(/\/+$/, '')
   const githubLink = linked && hostStatus?.hostId ? `${appUrl}/c/${hostStatus.hostId}` : null
@@ -351,7 +352,7 @@ export function RemoteAccessSettings({
           linkLost={linkLost}
           limitReached={limit !== null}
           webUrl={webUrl}
-          hostWrites={hostWrites}
+          hostWrites={writesOn}
           name={name}
           e2eeOnly={e2eeOnly}
           limit={limit}
@@ -418,7 +419,7 @@ export function RemoteAccessSettings({
       <DevicesGroup
         enabled={visible}
         remotePolicy={remotePolicy}
-        hostWrites={hostWrites}
+        hostWrites={writesOn}
         writesSaving={writes.saving}
         writesError={writes.error}
         writesUnavailable={writes.unavailableReason}

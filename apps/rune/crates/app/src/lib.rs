@@ -170,6 +170,9 @@ mod device_trust_changes;
 mod device_trust_changes_tests;
 mod device_trust_changes_view;
 mod device_trust_gate_view;
+mod device_trust_removed;
+#[cfg(test)]
+mod device_trust_removed_tests;
 #[cfg(test)]
 mod device_trust_tests;
 mod device_trust_view;

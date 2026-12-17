@@ -295,6 +295,9 @@ struct RemoteServer {
     /// is reaped via `kill_on_drop` — the child is NOT held here directly,
     /// which keeps `status()` sync (no try_wait-across-`.await` dance).
     tunnel_watchdog: Option<tokio::task::JoinHandle<()>>,
+    /// Withdraws the tunnel when End-to-end encrypted only is switched on
+    /// while it runs. Aborted with the server.
+    e2ee_guard: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl RemoteServer {
@@ -333,7 +336,37 @@ impl Drop for RemoteServer {
         if let Some(handle) = self.tunnel_watchdog.take() {
             handle.abort();
         }
+        if let Some(handle) = self.e2ee_guard.take() {
+            handle.abort();
+        }
     }
+}
+
+/// Kill the attached tunnel child and drop its URL and routes, keeping the
+/// listener (the Troupe Connect relay still forwards to it). `true` when a
+/// tunnel was attached.
+fn withdraw_tunnel(
+    inner: &std::sync::Mutex<Option<RemoteServer>>,
+    tunnel_active: &AtomicBool,
+    route_source: usize,
+) -> bool {
+    let mut slot = inner.lock().unwrap();
+    let Some(server) = slot.as_mut() else {
+        return false;
+    };
+    let had_tunnel = server.tunnel_url.is_some() || server.tunnel_watchdog.is_some();
+    if !had_tunnel {
+        return false;
+    }
+    if let Some(handle) = server.tunnel_watchdog.take() {
+        handle.abort();
+    }
+    server.tunnel_url = None;
+    server.tunnel_dead = None;
+    server.tunnel_generation = 0;
+    tunnel_active.store(false, Ordering::Relaxed);
+    crate::web::auth::routes::publish_source(&server.route_dir, route_source, Vec::new());
+    true
 }
 
 /// Longest [`RemoteServerState::stop`] waits for the serve task to drain.
@@ -650,6 +683,7 @@ impl RemoteServerState {
             return Err("Remote server is already running".to_string());
         }
         let listener_task = serve_handle.id();
+        let e2ee_guard = self.spawn_e2ee_guard(route_dir.clone());
         let weak = Arc::downgrade(&self.inner);
         let source = self.route_source;
         tokio::spawn(async move {
@@ -681,10 +715,35 @@ impl RemoteServerState {
             tunnel_dead: None,
             tunnel_generation: 0,
             tunnel_watchdog: None,
+            e2ee_guard: Some(e2ee_guard),
         });
         drop(slot);
         self.publish_routes();
         Ok(status)
+    }
+
+    /// Every Connect config change (`notify_config_changed`) re-reads
+    /// End-to-end encrypted only; switching it on withdraws a running tunnel.
+    fn spawn_e2ee_guard(&self, dir: PathBuf) -> tokio::task::JoinHandle<()> {
+        let mut changes = crate::remote::connect_service::runtime_for_dir(&dir)
+            .wake
+            .subscribe();
+        let inner = Arc::downgrade(&self.inner);
+        let tunnel_active = Arc::clone(&self.cloudflared_tunnel_active);
+        let route_source = self.route_source;
+        tokio::spawn(async move {
+            while changes.changed().await.is_ok() {
+                let Some(inner) = inner.upgrade() else { break };
+                if super::tunnel_config::public_address_blocked(&dir)
+                    && withdraw_tunnel(&inner, &tunnel_active, route_source)
+                {
+                    info!(
+                        target: "termul::remote::host",
+                        "End-to-end encrypted only switched on: public tunnel stopped"
+                    );
+                }
+            }
+        })
     }
 
     /// Stop the in-process web server if running.
@@ -792,6 +851,17 @@ impl RemoteServerState {
     pub fn attach_tunnel(&self, url: String, child: Option<Child>) -> Result<(), String> {
         let mut child = child;
         let mut slot = self.inner.lock().unwrap();
+        // Checked under the slot lock: a switch saved after this check wakes
+        // the guard, which needs the same lock and then withdraws this tunnel.
+        if slot
+            .as_ref()
+            .is_some_and(|server| super::tunnel_config::public_address_blocked(&server.route_dir))
+        {
+            if let Some(c) = child.as_mut() {
+                let _ = c.start_kill();
+            }
+            return Err(super::tunnel_config::E2EE_ONLY_NO_PUBLIC_ADDRESS.to_string());
+        }
         match slot.as_mut() {
             Some(server) if server.listener_live() => {
                 let generation = self
