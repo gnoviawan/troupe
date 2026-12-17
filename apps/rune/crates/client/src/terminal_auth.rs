@@ -134,6 +134,7 @@ impl TerminalClient {
     }
 
     pub(super) fn send_token_authenticate(&mut self, socket: Attempt, fx: &mut Fx) {
+        self.signed_host = None;
         let payload = AcpAuthenticatePayload {
             token: self.config.token.clone(),
             protocol_version: WS_PROTOCOL_VERSION,
@@ -154,6 +155,7 @@ impl TerminalClient {
         now: f64,
         fx: &mut Fx,
     ) {
+        self.signed_host = Some(challenge.host_id.clone());
         if payload.get("signature").and_then(Value::as_str)
             == Some(crate::device::WEBCRYPTO_SIGNATURE_PENDING)
         {

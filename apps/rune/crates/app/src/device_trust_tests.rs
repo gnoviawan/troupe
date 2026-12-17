@@ -927,6 +927,55 @@ fn tokenless_device_auth_unavailable_shows_recovery_screen_and_reaches_token_gat
     );
 }
 
+/// #2983 review: on web the first-run gate is Ok after boot, so a revoked halt brings the token
+/// screen up in place of the offline screen. It says why, and a computer on the signed-in
+/// Connect account offers Pair again with a fresh grant.
+#[test]
+fn a_revoked_key_on_web_says_why_on_the_token_screen_and_offers_pair_again_for_a_fleet_host() {
+    let mut s = loaded();
+    s.first_run.gate = Gate::Ok;
+    s.first_run.auth = AuthGate::Ok;
+    s.first_run.health_host_id = Some("host-web".into());
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    rt.update_if(|s, _| {
+        s.apply(Output::Status(Status::Halted { code: "AUTH_REVOKED".into(), message: "revoked".into() }));
+        true
+    });
+    settle(&mut rt);
+
+    assert_eq!(rt.state.first_run.auth, AuthGate::Unauthorized);
+    assert!(present(&rt, "token-gate"));
+    assert!(shows(&rt, "This computer no longer accepts this device's key. Pair again to connect with a new one."));
+    assert!(!present(&rt, "token-pair-again"), "not on a Connect account: the pairing link or token is the way back");
+
+    rt.update_if(|s, _| {
+        s.troupe_connect.model.session = Some(crate::settings_troupe_connect_tests::sample_session());
+        s.troupe_connect.model.fleet_hosts = vec![serde_json::from_value(json!({
+            "hostId": "host-web", "displayName": "Studio Mac", "publicSpki": "k"
+        }))
+        .unwrap()];
+        true
+    });
+    settle(&mut rt);
+    assert!(shows(&rt, "Studio Mac no longer accepts this device's key. Pair again to connect with a new one."));
+    assert!(present(&rt, "token-pair-again"));
+}
+
+#[test]
+fn a_token_refusal_on_web_shows_no_refused_key_line() {
+    let mut s = loaded();
+    s.first_run.gate = Gate::Ok;
+    s.first_run.auth = AuthGate::Ok;
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    rt.update_if(|s, _| {
+        s.apply(Output::Status(Status::Halted { code: "UNAUTHORIZED".into(), message: "no".into() }));
+        true
+    });
+    settle(&mut rt);
+    assert!(present(&rt, "token-gate"));
+    assert!(!present(&rt, "token-refused-key"));
+}
+
 #[test]
 fn tokenless_host_key_changed_shows_recovery_screen_and_clears_only_that_host_for_token_gate() {
     let mut s = loaded();

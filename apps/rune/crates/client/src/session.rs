@@ -49,6 +49,8 @@ pub const EXCHANGE_BACKOFF_MS: u64 = 30_000;
 struct Cached {
     bearer: String,
     refresh_at_ms: u64,
+    /// The host that issued it, whose key a device-trust refusal of the bearer drops.
+    host_id: String,
 }
 
 /// Sessions by the base URL ([`session_key`]) that issued them.
@@ -97,6 +99,21 @@ pub trait Exchange {
 #[must_use]
 pub fn uses_session(config: &Config) -> bool {
     config.device.is_some() && config.token.is_none() && config.host_local.is_none()
+}
+
+/// Whether `config`'s HTTP has to wait for the `/ws` sign-in before it can carry a session:
+/// a device-session config with no enrolled credential for the host it is pinned to (or with
+/// no pin, so the host is not known yet). Such a request would otherwise go out with no
+/// bearer while `/ws` is still enrolling the device, and the host refuses it.
+#[must_use]
+pub fn awaits_enrollment(config: &Config) -> bool {
+    if !uses_session(config) {
+        return false;
+    }
+    let Some(device) = config.device.as_ref() else {
+        return false;
+    };
+    crate::host_pin::expected_host_id(config).is_none_or(|host| !device.has_stored_credential_for(&host))
 }
 
 /// A device-trust or administrator refusal: its handling stays with the caller, and a session
@@ -164,6 +181,9 @@ where
     let code = match &first {
         Err(error @ HttpError::Refused { code, .. }) if is_session_refusal(error) => code.clone(),
         Err(HttpError::Refused { code, .. }) if is_device_trust_code(code) => {
+            if let (Some(auth), Some(cached)) = (config.device.as_ref(), sessions.cached(&base)) {
+                auth.refused(&cached.host_id, code);
+            }
             sessions.forget(&base, Some(&bearer));
             return first;
         }
@@ -315,7 +335,16 @@ impl Sessions {
         let body = session_request(exchange, &record, &host_id, &nonce, expires_at).await?;
         // The host's clock alone gives the lifetime: from when it issued the challenge to when
         // the session expires.
-        let reply = post_json(exchange, SESSION_PATH, Some(body.to_string())).await?;
+        let reply = match post_json(exchange, SESSION_PATH, Some(body.to_string())).await {
+            Err(Failure::Refused(error)) => {
+                // A revoked key is refused here on every request otherwise (#2983).
+                if let HttpError::Refused { code, .. } = &error {
+                    auth.refused(&host_id, code);
+                }
+                return Err(Failure::Refused(error));
+            }
+            other => other?,
+        };
         let bearer = text(&reply, "session").ok_or(Failure::Skipped("SESSION_REPLY_INVALID".into()))?;
         let expires_at_ms = reply
             .get("expiresAt")
@@ -326,6 +355,7 @@ impl Sessions {
             cached: Cached {
                 bearer,
                 refresh_at_ms: refresh_at(asked_at, lifetime_ms),
+                host_id: host_id.clone(),
             },
             host_id,
             expires_at_ms,
