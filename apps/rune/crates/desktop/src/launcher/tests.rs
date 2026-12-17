@@ -257,7 +257,7 @@ fn the_lock_holder_that_answers_is_reused() {
     });
     record_for(&paths, 4_000_000, port);
     let _held = hold_lock(&paths, 4_000_000);
-    let (record, token) = super::reusable(&paths).expect("reused");
+    let (record, token, _health) = super::reusable(&paths).expect("reused");
     assert_eq!((record.pid, record.port, token.as_str()), (4_000_000, port, "secret-token"));
     server.join().unwrap();
 }
