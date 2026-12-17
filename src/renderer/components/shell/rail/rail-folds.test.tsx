@@ -49,13 +49,17 @@ describe('rail folds', () => {
     const open = renderHook(() => useProjectChatsExpanded('a'))
     const other = renderHook(() => useProjectChatsExpanded('b'))
     expect([open.result.current, other.result.current]).toEqual([true, false])
+    // Opening the other project moves the expanded list with it.
+    act(() => useProjectStore.setState({ activeProjectId: 'b' }))
+    expect([open.result.current, other.result.current]).toEqual([false, true])
+    act(() => useProjectStore.setState({ activeProjectId: 'a' }))
     act(() => setProjectChatsExpanded('b', true))
     expect(other.result.current).toBe(true)
     act(() => setFocusMode(true))
     expect(other.result.current).toBe(false)
     act(() => foldAllProjects(['a', 'b', 'c'], true))
     expect(open.result.current).toBe(false)
-    // A fold places an unplaced project in the same op: no separate placeProjects write.
+    // A fold of an unplaced project needs no placeProjects write: it holds with no place.
     expect(sent.map((op) => op.op)).toEqual(['foldProjects', 'setFocusMode', 'foldProjects'])
   })
 

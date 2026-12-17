@@ -35,7 +35,12 @@ export interface SidebarGroupEntry {
 export interface SidebarProjectEntry {
   /** The group holding the project; `null` lists it with the ungrouped projects. */
   groupId: string | null
-  key: string
+  /**
+   * The project's place among its group's (or the ungrouped) projects.
+   * Absent: the entry holds only a fold, and the project lists with the
+   * unplaced ones, in the host's order.
+   */
+  key?: string
   /** The project's chat list is folded. Absent: focus mode decides. */
   collapsed?: boolean
 }
@@ -152,8 +157,8 @@ export type SidebarOp =
   /**
    * Fold (`true`) or unfold (`false`) the chats of these projects, or drop
    * their fold (`null`) so focus mode decides: a row's chevron, Collapse all
-   * and Expand all. A project with no entry gets one (after the ungrouped
-   * projects) in the same write, so its fold holds.
+   * and Expand all. A project with no entry gets one with no place, so its
+   * fold holds and the project lists where it did.
    */
   | { op: 'foldProjects'; ids: string[]; collapsed: boolean | null }
   /** Turning focus mode on drops every project fold, so only the open project shows its chats. */

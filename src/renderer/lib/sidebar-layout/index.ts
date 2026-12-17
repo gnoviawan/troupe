@@ -16,6 +16,7 @@ export { isSupportedSidebarLayout, parseSidebarLayout } from './parse'
 export {
   arrangementFromGroups,
   chatDropBounds,
+  chatMoveBlocks,
   chatSortKey,
   isProjectExpanded,
   layoutSidebarChats,

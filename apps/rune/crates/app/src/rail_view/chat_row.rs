@@ -18,6 +18,12 @@ pub(crate) fn row_shown(index: usize, pinned: Option<usize>, all: bool) -> bool 
     all || index < CHAT_LIMIT || Some(index) == pinned
 }
 
+/// The open chat's row in `rows`, which stays drawn past the limit.
+pub(crate) fn open_row(s: &State, rows: &[ListRow<'_>]) -> Option<usize> {
+    let open = crate::view::active_chat_session(s)?;
+    rows.iter().position(|r| matches!(r, ListRow::Chat(c) if c.shows(&open)))
+}
+
 /// How many chats "Show N more" names: those past the limit, less the open chat it already
 /// shows (`RailShowMore`).
 pub(crate) fn hidden_count(total: usize, pinned: Option<usize>) -> usize {
@@ -42,8 +48,7 @@ pub(crate) fn chat_list(
     show_all: bool,
 ) -> Vec<El> {
     let s = ix.s;
-    let open = crate::view::active_chat_session(s);
-    let pinned = open.as_deref().and_then(|id| rows.iter().position(|r| matches!(r, ListRow::Chat(c) if c.shows(id))));
+    let pinned = open_row(s, &rows);
     // The peek's list keeps its own "Show more", which goes with the peek (no `expandedKey`).
     // A project's list keeps it in the shared sidebar layout; Quick chats keep it on this device.
     // `show_all`: the filter lists every match, with no Show more.
@@ -59,14 +64,17 @@ pub(crate) fn chat_list(
     let mut out: Vec<El> = rows
         .iter()
         .enumerate()
-        // A chat row being renamed stays, past the limit too (React's `keepShown`).
+        // A chat or folder row being renamed stays, past the limit too (React's `keepShown`).
         .filter(|(i, row)| {
             row_shown(*i, pinned, all)
-                || matches!(row, ListRow::Chat(chat) if renaming(s, &Paint::Chat(chat.session_id.clone())).is_some())
+                || match row {
+                    ListRow::Chat(chat) => renaming(s, &Paint::Chat(chat.session_id.clone())).is_some(),
+                    ListRow::Folder { id, .. } => renaming(s, &Paint::Folder((*id).to_owned())).is_some(),
+                }
         })
         .map(|(i, row)| match *row {
             ListRow::Chat(chat) => chat_row(ix, t, chat, Some(i) == pinned, peek),
-            ListRow::Folder { id, name, count, collapsed } => folder_row(s, t, key, id, name, count, collapsed, peek),
+            ListRow::Folder { id, name, count, collapsed } => folder_row(s, t, key, id, name, count, collapsed, peek, show_all),
         })
         .collect();
     if (hidden > 0 || all) && !show_all {
@@ -134,7 +142,8 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
     // The menu acts on this row as the list rendered it (folded or not).
     let (hover_id, focus_id, open_id, menu_row, more_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.session_id.clone(), chat.clone(), chat.clone());
     // F2 renames the focused row (`isRenameKey`), for chats the menu offers Rename on.
-    let rename_id = rail_menus::can_rename(chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
+    let rename_id = (rail_menus::can_rename(chat) && !s.chat_archived(&chat.session_id))
+        .then(|| (chat.session_id.clone(), chat.label().to_owned()));
     // The peek offers no pin or move, as React's (`arrange` absent).
     let move_project = if peek { None } else { chat.project().map(str::to_owned) };
     let move_id = chat.session_id.clone();
@@ -314,6 +323,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
                 None => e,
             };
             let row_id = chat.session_id.clone();
+            s.rail.drag.chat_drawn(&row_id);
             e.on_layout_tx(move |s: &mut State, rect, tx| crate::rail_drag::watch_chat_row(s, &row_id, &project, rect, tx))
         }
         None => e,
@@ -325,7 +335,8 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
 /// `RailChatFolderRow`: a folder in a project's chat list, under the Pinned block. Chevron,
 /// folder glyph, name and how many chats it holds; a press folds or unfolds its chats. The
 /// rail's row (not the peek's) opens Rename and Delete folder from "More actions" or a
-/// secondary press, renames on F2, and files a chat of the project dropped on it.
+/// secondary press, renames on F2, and files a chat of the project dropped on it. `forced`:
+/// the filter holds it open, so a press folds nothing (and saves no fold to find later).
 #[allow(clippy::too_many_arguments)]
 fn folder_row(
     s: &State,
@@ -336,6 +347,7 @@ fn folder_row(
     count: usize,
     collapsed: bool,
     peek: bool,
+    forced: bool,
 ) -> El {
     let c = &t.colors;
     if !peek && let Some(r) = renaming(s, &Paint::Folder(id.to_owned())) {
@@ -394,7 +406,11 @@ fn folder_row(
                 .min_w(0.0)
                 .grow(1.0),
         )
-        .on_press(move |s: &mut State| s.set_chat_folder_collapsed(&toggle, !collapsed));
+        .on_press(move |s: &mut State| {
+            if !forced {
+                s.set_chat_folder_collapsed(&toggle, !collapsed);
+            }
+        });
     if drop_into {
         e = e.border(2.0, c.primary);
     }
@@ -407,6 +423,7 @@ fn folder_row(
     if peek {
         return e.child(count);
     }
+    s.rail.drag.folder_drawn(id);
     // The open dropdown anchors to this button (`{menu}-trigger`), as a chat row's does.
     let menu_open =
         s.overlays.is_open(crate::rail::CHAT_FOLDER_MENU) && s.rail.folder.as_deref() == Some(id);
@@ -448,11 +465,12 @@ fn folder_row(
                 Some(step @ (crate::rail_keys::RowKey::Up | crate::rail_keys::RowKey::Down)) => {
                     return crate::rail_keys::step(s, &row_key, step == crate::rail_keys::RowKey::Up, tx);
                 }
-                Some(crate::rail_keys::RowKey::Fold) if !collapsed => {
+                // Held open by the filter, a fold would show only once the filter clears.
+                Some(crate::rail_keys::RowKey::Fold) if !collapsed && !forced => {
                     s.set_chat_folder_collapsed(&key_id, true);
                     return true;
                 }
-                Some(crate::rail_keys::RowKey::Unfold) if collapsed => {
+                Some(crate::rail_keys::RowKey::Unfold) if collapsed && !forced => {
                     s.set_chat_folder_collapsed(&key_id, false);
                     return true;
                 }

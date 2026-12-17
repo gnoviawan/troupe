@@ -2,6 +2,7 @@ import {
   applySidebarOp,
   arrangementFromGroups,
   chatDropBounds,
+  chatMoveBlocks,
   emptySidebarLayout,
   impliedKey,
   isProjectExpanded,
@@ -143,6 +144,13 @@ export const sidebarLayoutScenarios: Scenario[] = [
       op({ op: 'foldProjects', ids: ['a'], collapsed: false }),
       op({ op: 'foldProjects', ids: ['b'], collapsed: null }),
       q('isExpanded', 'b', 'a'),
+      // Folding unplaced projects gives them no place: they list where they did.
+      op({ op: 'foldProjects', ids: ['n2', 'n1'], collapsed: true }),
+      q('layoutProjects', ['a', 'b', 'n1', 'n2', 'n3']),
+      // Placing one later keeps its fold; dropping the fold of an unplaced one drops its entry.
+      op({ op: 'placeProjects', ids: ['n2'] }),
+      q('layoutProjects', ['a', 'b', 'n1', 'n2', 'n3']),
+      op({ op: 'foldProjects', ids: ['missing'], collapsed: null }),
       op({ op: 'setFocusMode', on: true }),
       q('isExpanded', 'a', 'b'),
       q('isExpanded', 'b', 'b'),
@@ -194,8 +202,10 @@ export const sidebarLayoutScenarios: Scenario[] = [
       op({ op: 'moveChat', id: 'c4', to: 'recent', folderId: 'f1', lower: null, upper: null }),
       op({ op: 'resetChatPosition', id: 'c4' }),
       op({ op: 'moveChat', id: 'c2', to: 'recent', folderId: 'f3', lower: null, upper: null }),
+      // A folder that is gone by now: c3 stays where it is, no Recent move.
       op({ op: 'moveChat', id: 'c3', to: 'recent', folderId: 'gone', lower: 'W', upper: 'V' }),
       q('layoutChats', 'p', chats),
+      q('chatMoveBlocks', 'p', chats),
       op({ op: 'setArchived', id: 'c5', archived: true, at: 100 }),
       op({ op: 'setArchived', id: 'c4', archived: true, at: 200 }),
       op({ op: 'setArchived', id: 'c1', archived: false, at: 300 }),
@@ -262,6 +272,7 @@ export const sidebarLayoutScenarios: Scenario[] = [
       ev('applyPlan', 'move', 'p', chats, 'c5', -1),
       q('planChatMove', 'p', chats, 'c5', -1),
       q('orderedChatIds', 'p', chats),
+      q('chatMoveBlocks', 'p', chats),
       ev('applyPlan', 'pin', 'p', chats, 'c2', false),
       q('orderedChatIds', 'p', chats),
       q('planChatPlace', 'p', chats, 'c1', 'pinned', 1),
@@ -314,6 +325,50 @@ export const sidebarLayoutScenarios: Scenario[] = [
           { id: 'a', title: 'Fix the Rail drag', folderName: null },
           { id: 'b', title: 'Release notes', folderName: 'Écrits' },
           { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      // JavaScript's trim strips U+FEFF but not U+0085 (NEL): Rust's trim differs on both.
+      q('filter', '\uFEFFrail', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      q('filter', 'rail', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      q('filter', '\u0085rail', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
         ]
       }),
       q('filter', 'écrits', {
@@ -323,6 +378,24 @@ export const sidebarLayoutScenarios: Scenario[] = [
           { id: 'a', title: 'Fix the Rail drag', folderName: null },
           { id: 'b', title: 'Release notes', folderName: 'Écrits' },
           { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
+        ]
+      }),
+      // An empty folder matches by its own name.
+      q('filter', 'specs', {
+        name: 'Troupe Web',
+        groupName: 'Work',
+        chats: [
+          { id: 'a', title: 'Fix the Rail drag', folderName: null },
+          { id: 'b', title: 'Release notes', folderName: 'Écrits' },
+          { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
         ]
       }),
       q('filter', 'web', {
@@ -332,6 +405,10 @@ export const sidebarLayoutScenarios: Scenario[] = [
           { id: 'a', title: 'Fix the Rail drag', folderName: null },
           { id: 'b', title: 'Release notes', folderName: 'Écrits' },
           { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
         ]
       }),
       q('filter', 'work', {
@@ -341,6 +418,10 @@ export const sidebarLayoutScenarios: Scenario[] = [
           { id: 'a', title: 'Fix the Rail drag', folderName: null },
           { id: 'b', title: 'Release notes', folderName: 'Écrits' },
           { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
         ]
       }),
       q('filter', 'nothing', {
@@ -350,9 +431,13 @@ export const sidebarLayoutScenarios: Scenario[] = [
           { id: 'a', title: 'Fix the Rail drag', folderName: null },
           { id: 'b', title: 'Release notes', folderName: 'Écrits' },
           { id: 'c', title: 'Settle spec', folderName: null }
+        ],
+        folders: [
+          { id: 'f1', name: 'Écrits' },
+          { id: 'f2', name: 'Specs' }
         ]
       }),
-      q('filter', 'e', { name: 'X', groupName: null, chats: [] })
+      q('filter', 'e', { name: 'X', groupName: null, chats: [], folders: [] })
     ]
   },
   {
@@ -385,7 +470,10 @@ export const sidebarLayoutScenarios: Scenario[] = [
         projects: {
           p: { groupId: 'g', key: 'a' },
           q: { groupId: '', key: 'b', collapsed: true },
-          r: { key: 1 }
+          r: { key: 1 },
+          // Only a fold: kept with no place and no group.
+          s: { collapsed: false },
+          t: { groupId: 'g', key: 1, collapsed: true }
         },
         folders: { f: { projectId: 'p', name: 'F', key: 'V' }, x: { name: 'X', key: 'V' } },
         chats: {
@@ -406,7 +494,23 @@ export const sidebarLayoutScenarios: Scenario[] = [
       op({ op: 'addGroup', id: '__proto__', name: 'X', after: null, before: null }),
       op({ op: 'placeProjects', ids: ['ok', '__proto__'] }),
       q('layoutProjects', ['p']),
-      ev('prune', { projectIds: ['q'], chatIds: ['c', 'd'] }),
+      // Prune against chats and folders: `f` belongs to the gone project `p`, `c` (live) is
+      // filed in it and keeps its other places, `d` (live) had only that folder, `e` is gone.
+      ev('parse', {
+        version: 1,
+        projects: { p: { key: 'V' }, q: { key: 'W' } },
+        folders: {
+          f: { projectId: 'p', name: 'F', key: 'V' },
+          k: { projectId: 'q', name: 'K', key: 'V' }
+        },
+        chats: {
+          c: { folderId: 'f', folderKey: 'V', orderKey: 'W', pinKey: 'X' },
+          d: { folderId: 'f', folderKey: 'W' },
+          e: { orderKey: 'V' },
+          h: { folderId: 'k', folderKey: 'V' }
+        }
+      }),
+      ev('prune', { projectIds: ['q'], chatIds: ['c', 'd', 'h'] }),
       ev(
         'fromProjectPrefs',
         [
@@ -464,6 +568,7 @@ const layout: { current: SidebarLayoutRecord } = { current: emptySidebarLayout()
 export const sidebarLayoutRecorder: StoreRecorder = {
   store: 'sidebar-layout',
   sources: [
+    'src/renderer/lib/sidebar-layout/filter.ts',
     'src/renderer/lib/sidebar-layout/ops.ts',
     'src/renderer/lib/sidebar-layout/order-key.ts',
     'src/renderer/lib/sidebar-layout/parse.ts',
@@ -570,6 +675,10 @@ export const sidebarLayoutRecorder: StoreRecorder = {
         )
       case 'layoutChats':
         return layoutSidebarChats(layout.current, args[0] as string, args[1] as SidebarChat[])
+      case 'chatMoveBlocks':
+        return chatMoveBlocks(
+          layoutSidebarChats(layout.current, args[0] as string, args[1] as SidebarChat[])
+        )
       case 'projectArrangement':
         return projectArrangement(layout.current, args[0] as string[])
       case 'arrangementFromGroups':

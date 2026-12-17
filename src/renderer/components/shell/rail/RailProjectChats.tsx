@@ -58,7 +58,8 @@ import {
   RailChatTitle,
   RailChatTooltip,
   RailChatTrailSlot,
-  RailShowMore
+  RailShowMore,
+  railOpenRowIndex
 } from './rail-chats'
 import { RailDensityProvider, useRailCollapsed } from './rail-density'
 import { useRailFilterHit } from './rail-filter'
@@ -102,8 +103,11 @@ interface RailProjectChatRowProps extends React.ComponentPropsWithoutRef<'button
   onDragChatEnd: () => void
   menuActions: Omit<ChatRowMenuActions, 'onDelete'>
   onRequestDelete: (entry: ProjectChatEntry) => void
-  /** Opens the row's inline rename field (menu "Rename" or F2). */
-  onRequestRename: (entry: ProjectChatEntry) => void
+  /**
+   * Opens the row's inline rename field (menu "Rename" or F2). Absent on an
+   * archived row: the Archived shelf has no rename field, so it offers none.
+   */
+  onRequestRename?: (entry: ProjectChatEntry) => void
   onMenuOpenChange: (open: boolean) => void
   /** Pin and move this chat (shared sidebar layout); absent on the peek or before it is read. */
   arrange?: ChatArrange
@@ -199,7 +203,9 @@ function RailProjectChatRow({
                 event.preventDefault()
                 const rect = event.currentTarget.getBoundingClientRect()
                 arrange.drop(reorderDraggedId, chatDropEdge(event.clientY, rect))
-                onDropMark?.(null)
+                // The move can take the dragged row out of the list, and an unmounted
+                // drag source gets no dragend: end the drag here, as a pane drop does.
+                onDragChatEnd()
               }
             : undefined
         }
@@ -267,7 +273,7 @@ function RailProjectChatRow({
                 arrange.archive(!arrange.archived)
                 return
               }
-              if (isRenameKey(event)) {
+              if (onRequestRename && isRenameKey(event)) {
                 event.preventDefault()
                 onRequestRename(entry)
                 return
@@ -448,17 +454,25 @@ export function RailProjectChats({
   const arrangeCards = useMemo(() => [...allCards, ...allArchived], [allCards, allArchived])
   const layout = useSidebarLayout()
   // A folder of this project being named keeps the list open, so its field shows.
-  const namingFolder = useRailFolderRename(
-    (state) =>
-      state.editingId !== null &&
-      ownEntry(layout?.folders ?? {}, state.editingId)?.projectId === project.id
+  const namingFolderId = useRailFolderRename((state) =>
+    state.editingId !== null &&
+    ownEntry(layout?.folders ?? {}, state.editingId)?.projectId === project.id
+      ? state.editingId
+      : null
   )
+  const namingFolder = namingFolderId !== null
   // The peek always lists the chats: it is how the collapsed Rail shows them.
   const hidden = !useProjectChatsExpanded(project.id) && !peek && !namingFolder && !narrowed
-  // The collapsed Rail draws no folder rows: its chats stand in a flat column.
-  const rows = useMemo(
-    () => railChatListRows(cards, layout, project.id, collapsed && !peek, narrowed),
-    [cards, layout, project.id, collapsed, peek, narrowed]
+  // While the filter narrows the list, a folder shows when it holds a match, its
+  // own name matched (empty or not), or it is being named (a new folder is empty).
+  const keptFolders = useMemo(
+    () =>
+      narrowed
+        ? namingFolderId === null
+          ? filterHit.folderIds
+          : [...filterHit.folderIds, namingFolderId]
+        : null,
+    [narrowed, filterHit, namingFolderId]
   )
   const { onOpen } = useChatCardActions()
   const { onDelete, ...menuActions } = useChatRowMenuActions(project.id)
@@ -480,9 +494,25 @@ export function RailProjectChats({
   )
   const ownRename = useRailChatRename(storedTitleOf)
   const rename = renameProp ?? ownRename
+  // The collapsed Rail draws no folder rows: its chats stand in a flat column.
+  // The chat being renamed stays under a folded folder, so its field shows.
+  const rows = useMemo(
+    () =>
+      railChatListRows(
+        cards,
+        layout,
+        project.id,
+        collapsed && !peek,
+        keptFolders,
+        rename.editingId
+      ),
+    [cards, layout, project.id, collapsed, peek, keptFolders, rename.editingId]
+  )
+  // The folder being named stays past the row limit, so its field shows.
+  const editingFolderId = useRailFolderRename((state) => state.editingId)
   // A collapsed row is a bare icon: its rename field shows in the peek.
   const showRenameField = (id: string): boolean => rename.editingId === id && (!collapsed || peek)
-  const { startChatDrag, dragPayload } = usePaneDnd()
+  const { startChatDrag, endChatDrag, dragPayload } = usePaneDnd()
   const [hoveredChatId, setHoveredChatId] = useState<string | null>(null)
   const [peekOpen, setPeekOpen] = useState(false)
   // A drag from the peek keeps the peek mounted (hidden) until the drag
@@ -522,8 +552,9 @@ export function RailProjectChats({
   const [dropMark, setDropMark] = useState<{ id: string; edge: ChatDropEdge } | null>(null)
   const endDragChat = useCallback(() => {
     setDropMark(null)
+    endChatDrag()
     onChatDragEnd?.()
-  }, [onChatDragEnd])
+  }, [endChatDrag, onChatDragEnd])
   // A chat of this list being dragged can be dropped between its rows to reorder them.
   const reorderDraggedId =
     !peek && draggedChatId && cards.some((card) => card.entry.id === draggedChatId)
@@ -550,16 +581,13 @@ export function RailProjectChats({
 
   // The collapsed Rail has no chevron: a hidden list is simply not drawn.
   if ((rows.length === 0 && archived.length === 0) || (hidden && collapsed)) return deleteConfirm
-  const openIndex = rows.findIndex(
-    (row) => row.kind === 'chat' && isOpenChatCard(row.card, openChatId)
-  )
   const group = (
     <RailChatGroup
       ref={groupRef}
       expandedKey={peek ? undefined : project.id}
       id={peek ? undefined : railChatsListId(project.id)}
       total={rows.length}
-      pinnedIndex={openIndex === -1 ? undefined : openIndex}
+      pinnedIndex={railOpenRowIndex(rows, openChatId)}
       showAll={narrowed}
       data-testid={peek ? 'rail-chat-peek-chats' : 'rail-project-chats'}
       // Marks the open project's list (every project lists its chats).
@@ -571,15 +599,25 @@ export function RailProjectChats({
         {rows.map((row, index) => {
           if (row.kind === 'folder') {
             return (
-              <RailChatItem key={`folder:${row.id}`} index={index}>
+              <RailChatItem
+                key={`folder:${row.id}`}
+                index={index}
+                keepShown={editingFolderId === row.id}
+              >
                 <RailChatFolderRow
                   id={row.id}
                   name={row.name}
                   count={row.count}
                   collapsed={row.collapsed}
+                  forcedOpen={narrowed}
                   readOnly={peek}
                   draggedChatId={reorderDraggedId}
-                  onFileChat={(chatId) => arrangeFor(chatId)?.file(row.id)}
+                  onFileChat={(chatId) => {
+                    arrangeFor(chatId)?.file(row.id)
+                    // Filing into a folded folder takes the dragged row off the list, so the
+                    // browser's dragend never reaches the document: end the drag here.
+                    endChatDrag()
+                  }}
                 />
               </RailChatItem>
             )
@@ -650,7 +688,6 @@ export function RailProjectChats({
                 onDragChatEnd={endDragChat}
                 menuActions={menuActions}
                 onRequestDelete={requestDelete}
-                onRequestRename={rename.onStart}
                 onMenuOpenChange={changeChatMenuOpen}
                 arrange={arrangeFor(card.entry.id)}
                 railProjectId={project.id}

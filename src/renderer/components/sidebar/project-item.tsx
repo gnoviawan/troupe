@@ -48,6 +48,8 @@ export interface ProjectItemProps {
    */
   chatsExpanded?: boolean
   onToggleChats?: () => void
+  /** The chevron shows the list's state but cannot fold it (the Rail filter holds it open). */
+  chatsToggleDisabled?: boolean
   /** Chats the folded list holds, shown before the chevron while it is folded. */
   chatCount?: number
   /** Id of the chat list, for the chevron's `aria-controls`. */
@@ -77,6 +79,7 @@ export const ProjectItem = memo(function ProjectItem({
   diffStat: watchedDiffStat = null,
   chatsExpanded = true,
   onToggleChats,
+  chatsToggleDisabled = false,
   chatsListId,
   chatCount,
   worktree
@@ -323,6 +326,7 @@ export const ProjectItem = memo(function ProjectItem({
                     e.stopPropagation()
                     onToggleChats()
                   }}
+                  disabled={chatsToggleDisabled}
                   aria-expanded={chatsExpanded}
                   aria-controls={chatsExpanded ? chatsListId : undefined}
                   aria-label={`${chatsExpanded ? 'Hide' : 'Show'} chats in ${project.name}`}

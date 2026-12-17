@@ -1,16 +1,15 @@
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import { useAgentChatProjectSignals } from '@/hooks/use-agent-chat-attention'
 import { leaveQuickChatView } from '@/lib/no-project-chat'
 import { useAgentChatLifetimeStore } from '@/stores/agent-chat-lifetime-store'
+import { useSidebarLayout } from '@/stores/sidebar-layout-store'
 import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { useProjectDiffStat } from '../shell/ProjectDiffStat'
-import {
-  isRailChatRowShown,
-  RAIL_CHAT_LIMIT,
-  useRailChatListExpanded
-} from '../shell/rail/rail-chats'
+import { type RailChatListRow, railChatListRows } from '../shell/rail/rail-chat-arrange'
+import { railShownChatIds, useRailChatListExpanded } from '../shell/rail/rail-chats'
 import { useRailCollapsed } from '../shell/rail/rail-density'
+import { useRailFilterHit } from '../shell/rail/rail-filter'
 import { setProjectChatsExpanded, useProjectChatsExpanded } from '../shell/rail/rail-folds'
 import {
   RailWorktreeBranch,
@@ -76,29 +75,21 @@ function CollapsedRailProjectItem(props: ProjectIconItemProps): React.JSX.Elemen
 /**
  * Needs-you chats the open list does not draw. A row reads live state for
  * its own session only (`useChatLiveState`), so a folded chain member stays
- * in this count. Covered rows are the first {@link RAIL_CHAT_LIMIT}, the
- * open chat, and every chat once Show more is open. A picked worktree lists
- * only that copy, so a request in another copy stays on the project row.
+ * in this count. `rows` is the list as the Rail draws it
+ * ({@link railChatListRows}): the covered chats are those
+ * {@link railShownChatIds} finds there, so a chat past the row limit (folder
+ * rows count toward it) or in a folded folder stays in the count. A picked
+ * worktree lists only that copy, so a request in another copy stays on the
+ * project row.
  */
 export function attentionOutsideRows(
   projectId: string,
   needsYouChats: ReadonlyMap<string, string>,
-  cards: readonly { entry: { id: string; chainIds?: readonly string[] } }[],
+  rows: readonly RailChatListRow[],
   openChatId: string | null = null,
   listExpanded = false
 ): { count: number; sessionId: string | undefined } {
-  const pinnedIndex = cards.findIndex(
-    (card) =>
-      openChatId !== null &&
-      (card.entry.id === openChatId || (card.entry.chainIds?.includes(openChatId) ?? false))
-  )
-  const covered = new Set<string>()
-  cards.forEach((card, index) => {
-    if (!isRailChatRowShown(index, pinnedIndex === -1 ? undefined : pinnedIndex, listExpanded)) {
-      return
-    }
-    covered.add(card.entry.id)
-  })
+  const covered = railShownChatIds(rows, openChatId, listExpanded)
   let count = 0
   let sessionId: string | undefined
   for (const [id, owner] of needsYouChats) {
@@ -136,9 +127,10 @@ function openOutsideNeedsYou(
 
 /**
  * A project's row with the chevron that collapses or expands its chat list
- * (only when it has chats). The fold lives in the shared sidebar layout: in
- * focus mode only the open project's list shows, unless the user folded or
- * unfolded a project by hand (`rail-folds.ts`). A click on the open
+ * (only when it has chats, archived ones included, or a folder). The fold
+ * lives in the shared sidebar layout: in focus mode only the open project's
+ * list shows, unless the user folded or unfolded a project by hand
+ * (`rail-folds.ts`). A click on the open
  * project's row also toggles it; a click on another project's row only opens
  * that project. While the chats show, each visible row carries its own
  * needs-you dot. The row count then keeps only requests those rows do not
@@ -147,15 +139,28 @@ function openOutsideNeedsYou(
 function ChatsToggleRailProjectItem(props: ProjectItemProps): React.JSX.Element {
   const { project, onClick, isActive, status, onOpenNeedsYou } = props
   const hasChats = useProjectHasChats(project)
-  const hidden = !useProjectChatsExpanded(project.id)
+  // The filter holds a project kept for some of its chats open: the chevron
+  // shows it open and folds nothing (a saved fold would show only once the
+  // filter clears).
+  const filterHit = useRailFilterHit(project.id)
+  const forcedOpen = filterHit !== undefined && !filterHit.all
+  const hidden = !useProjectChatsExpanded(project.id) && !forcedOpen
   const { cards, openChatId } = useProjectChats(project)
+  const layout = useSidebarLayout()
+  const rows = useMemo(
+    () => railChatListRows(cards, layout, project.id),
+    [cards, layout, project.id]
+  )
   const listExpanded = useRailChatListExpanded(project.id)
   const needsYouChats = useAgentChatProjectSignals().needsYouChats
-  if (!hasChats) return <ProjectItem {...props} />
-  const toggle = (): void => setProjectChatsExpanded(project.id, hidden)
+  // Archived chats (the shelf) count among `hasChats`; a folder shows a row with no chats.
+  if (!hasChats && rows.length === 0) return <ProjectItem {...props} />
+  const toggle = (): void => {
+    if (!forcedOpen) setProjectChatsExpanded(project.id, hidden)
+  }
   const outside = hidden
     ? null
-    : attentionOutsideRows(project.id, needsYouChats, cards, openChatId, listExpanded)
+    : attentionOutsideRows(project.id, needsYouChats, rows, openChatId, listExpanded)
   const outsideSessionId = outside?.sessionId
   return (
     <ProjectItem
@@ -165,6 +170,7 @@ function ChatsToggleRailProjectItem(props: ProjectItemProps): React.JSX.Element 
       chatCount={cards.length}
       chatsListId={railChatsListId(project.id)}
       onToggleChats={toggle}
+      chatsToggleDisabled={forcedOpen}
       onOpenNeedsYou={
         outsideSessionId
           ? () => openOutsideNeedsYou(project.id, outsideSessionId, isActive, onClick)

@@ -6,7 +6,7 @@
 //! Only the open project's rows drag (`canDrag={isOpenProject}`).
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use model::chats::Chat;
@@ -43,15 +43,38 @@ pub struct RailDrag {
     /// expansion, so the retained panel keeps it here, or a row past the first few would go.
     pub from_peek_all: bool,
     /// The rail's chat rows (not the peek's) from the last layout, by chat id, for the drop.
+    /// Layout reports only add and update rects, so a row that went away keeps its last one.
     pub chat_rows: BTreeMap<String, (String, [f32; 4])>,
     /// The rail's chat folder rows from the last layout, by folder id, for a drop into one.
     pub folder_rows: BTreeMap<String, (String, [f32; 4])>,
+    /// The chat and folder rows the rail's lists drew when they were last built. A row's rect
+    /// stays in `chat_rows` / `folder_rows` after the row goes (Show less, a folded folder, the
+    /// filter), as nothing reports an unmount, and comes back unreported if the row does with
+    /// the same rect; so the maps keep it and only drawn rows take a drop.
+    pub drawn_chats: RefCell<BTreeSet<String>>,
+    pub drawn_folders: RefCell<BTreeSet<String>>,
     /// The row the dragged chat is over, and its half: the insertion line shows there and the
     /// release reorders instead of placing the chat in a pane.
     pub drop: Option<ChatDrop>,
 }
 
 impl RailDrag {
+    /// The lists are being built again: forget which rows they drew.
+    pub(crate) fn clear_drawn(&self) {
+        self.drawn_chats.borrow_mut().clear();
+        self.drawn_folders.borrow_mut().clear();
+    }
+
+    /// A chat row of the rail's lists (not the peek's) is drawn.
+    pub(crate) fn chat_drawn(&self, id: &str) {
+        self.drawn_chats.borrow_mut().insert(id.to_owned());
+    }
+
+    /// A chat folder row of the rail's lists (not the peek's) is drawn.
+    pub(crate) fn folder_drawn(&self, id: &str) {
+        self.drawn_folders.borrow_mut().insert(id.to_owned());
+    }
+
     /// Whether the retained chat peek still lists every chat.
     pub(crate) fn peek_shows_all(&self) -> bool {
         self.from_peek.is_some() && self.from_peek_all
@@ -122,8 +145,10 @@ impl State {
         let (project, _) = self.rail.drag.chat_rows.get(dragged)?;
         // A rect a deleted folder left from an older frame takes nothing.
         let held = |id: &str| self.session.sidebar.shown().and_then(|l| l.folders.get(id)).is_some_and(|f| f.project_id == *project);
+        let drawn_folders = self.rail.drag.drawn_folders.borrow();
+        let drawn_chats = self.rail.drag.drawn_chats.borrow();
         let into = self.rail.drag.folder_rows.iter().find_map(|(id, (row_project, rect))| {
-            (inside(point, *rect) && row_project == project && held(id) && self.chat_arrange(project, dragged).is_some()).then(|| ChatDrop {
+            (inside(point, *rect) && drawn_folders.contains(id) && row_project == project && held(id) && self.chat_arrange(project, dragged).is_some()).then(|| ChatDrop {
                 project: project.clone(),
                 target: id.clone(),
                 edge: DropEdge::After,
@@ -132,7 +157,7 @@ impl State {
         });
         into.or_else(|| {
             self.rail.drag.chat_rows.iter().find_map(|(id, (row_project, rect))| {
-                (inside(point, *rect) && row_project == project && self.chat_takes_drop(project, id, dragged)).then(|| ChatDrop {
+                (inside(point, *rect) && drawn_chats.contains(id) && row_project == project && self.chat_takes_drop(project, id, dragged)).then(|| ChatDrop {
                     project: project.clone(),
                     target: id.clone(),
                     edge: drop_edge(point[1], *rect),

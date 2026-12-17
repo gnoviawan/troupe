@@ -9,7 +9,8 @@ import {
   matchRailFilter,
   normalizeRailFilter,
   ownEntry,
-  type RailFilterHit
+  type RailFilterHit,
+  sortByKey
 } from '@/lib/sidebar-layout'
 import { cn } from '@/lib/utils'
 import { useAcpStore } from '@/stores/acp-store'
@@ -91,7 +92,12 @@ export function railFilterHits(
       ]
     })
     const groupName = groups.find((g) => g.projectIds.includes(project.id))?.name ?? null
-    const hit = matchRailFilter(needle, { name: project.name, groupName, chats })
+    const folders = layout
+      ? sortByKey(layout.folders, (folder) => folder.projectId === project.id).map(
+          ([id, folder]) => ({ id, name: folder.name })
+        )
+      : []
+    const hit = matchRailFilter(needle, { name: project.name, groupName, chats, folders })
     if (hit) hits.set(project.id, hit)
   }
   return hits
@@ -126,6 +132,15 @@ export function useRailFilterHit(projectId: string): RailFilterHit | undefined {
   return useContext(RailFilterHitsContext)?.get(projectId)
 }
 
+/**
+ * Close the filter from its field (Escape, or its close button) and put focus
+ * back on the toggle: the field unmounts, and focus would fall to the page.
+ */
+function closeToToggle(): void {
+  useRailFilterStore.getState().close()
+  document.querySelector<HTMLElement>('[data-testid="rail-filter-toggle"]')?.focus()
+}
+
 /** The Projects header's filter toggle. */
 export function RailFilterButton({ className }: { className: string }): React.JSX.Element {
   const { open, toggle } = useRailFilterStore()
@@ -150,7 +165,7 @@ export function RailFilterButton({ className }: { className: string }): React.JS
  * "No matches" when the query keeps nothing. Escape clears and closes it.
  */
 export function RailFilterField({ matches }: { matches: number | null }): React.JSX.Element {
-  const { query, setQuery, close } = useRailFilterStore()
+  const { query, setQuery } = useRailFilterStore()
   return (
     <div className="flex flex-col gap-1 px-1 pt-1 pb-1.5" data-testid="rail-filter">
       <div className="relative flex items-center">
@@ -180,13 +195,13 @@ export function RailFilterField({ matches }: { matches: number | null }): React.
             if (event.key !== 'Escape') return
             event.preventDefault()
             event.stopPropagation()
-            close()
+            closeToToggle()
           }}
         />
         <button
           type="button"
           aria-label="Close the filter"
-          onClick={close}
+          onClick={closeToToggle}
           className="absolute right-1.5 flex size-5 items-center justify-center rounded text-muted-foreground hover:text-foreground"
         >
           <X size={12} />

@@ -344,6 +344,23 @@ fn a_drag_in_the_collapsed_rail_reorders_and_persists() {
 }
 
 #[test]
+fn a_drag_in_the_collapsed_rail_reorders_while_a_filter_query_waits() {
+    // The collapsed rail lists every project whatever the query, so its rows still drag; the
+    // query stays for when the rail expands.
+    let mut rt = collapsed();
+    rt.update(|s, _| s.rail.filter = Some(rune::TextEdit::new("gamma")));
+    rt.frame(0.016);
+    assert!(rt.state.rail_filtering() && !rt.state.rail_filter_applied());
+    let from = center(&rt, "project-item-p-a");
+    let gamma = center(&rt, "project-item-p-c");
+    let to = (from.0, gamma.1 + 8.0);
+    drag(&mut rt, from, to, |_| {});
+    assert_eq!(order(&rt), ["p-b", "p-c", "p-a"]);
+    assert_eq!(prefs_writes(&rt).len(), 1);
+    assert_eq!(rt.state.rail.filter.as_ref().map(|f| f.text.as_str()), Some("gamma"));
+}
+
+#[test]
 fn a_small_downward_drag_on_a_collapsed_groups_last_row_stays_in_it() {
     let mut rt = grouped_collapsed();
     let (x, y) = center(&rt, "project-item-p-b");

@@ -34,7 +34,8 @@ export function ProjectSidebar(props: ProjectSidebarProps): React.JSX.Element {
       {!railSections && (
         <div className="px-2">
           <RailSectionHeader label="Projects">
-            <RailFilterButton className={RAIL_SECTION_BUTTON_CLASS} />
+            {/* No project: no list to filter, so no field would open. */}
+            {list.projects.length > 0 && <RailFilterButton className={RAIL_SECTION_BUTTON_CLASS} />}
             <RailFoldMenu buttonClassName={RAIL_SECTION_BUTTON_CLASS} />
             <AddProjectMenu
               onNewProject={header.onNewProject}

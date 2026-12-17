@@ -11,6 +11,8 @@ export interface RailFilterProject {
   groupName: string | null
   /** Its listed chats, with the name of the folder holding each (if any). */
   chats: readonly { id: string; title: string; folderName: string | null }[]
+  /** Its chat folders, empty ones included: a folder's name matches on its own. */
+  folders: readonly { id: string; name: string }[]
 }
 
 /** What the filter keeps of a project. */
@@ -19,6 +21,8 @@ export interface RailFilterHit {
   all: boolean
   /** The chats whose title, or whose folder's name, matched, in the given order. */
   chatIds: string[]
+  /** The folders whose name matched, in the given order, so an empty one still shows. */
+  folderIds: string[]
 }
 
 /** The query as it is compared: trimmed and lower-cased. Empty: no filter. */
@@ -36,5 +40,6 @@ export function matchRailFilter(query: string, project: RailFilterProject): Rail
   const chatIds = project.chats
     .filter((chat) => has(chat.title) || has(chat.folderName))
     .map((chat) => chat.id)
-  return all || chatIds.length > 0 ? { all, chatIds } : null
+  const folderIds = project.folders.filter((folder) => has(folder.name)).map((folder) => folder.id)
+  return all || chatIds.length > 0 || folderIds.length > 0 ? { all, chatIds, folderIds } : null
 }

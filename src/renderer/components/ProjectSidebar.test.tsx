@@ -1246,6 +1246,42 @@ describe('ProjectSidebar inline filter', () => {
     expect(screen.getByText('Project One')).toBeInTheDocument()
     expect(screen.getByText('Project Two')).toBeInTheDocument()
   })
+
+  it('puts focus back on the toggle when Escape or the close button closes the field', () => {
+    renderWithRouter()
+    const toggle = screen.getByRole('button', { name: 'Filter projects and chats' })
+    fireEvent.click(toggle)
+    fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Filter projects and chats' }), {
+      key: 'Escape'
+    })
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(toggle).toHaveFocus()
+    fireEvent.click(toggle)
+    expect(screen.getByRole('searchbox')).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: 'Close the filter' }))
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(toggle).toHaveFocus()
+  })
+
+  it('offers no filter toggle without a project, keeping the add menu', () => {
+    renderWithRouter({ projects: [] })
+    expect(screen.queryByRole('button', { name: 'Filter projects and chats' })).toBeNull()
+    expect(screen.getByText('No projects yet')).toBeInTheDocument()
+  })
+
+  it('shows a folded group open while it filters, and saves no fold from its row', () => {
+    useProjectStore.setState({
+      groups: [{ id: 'g', name: 'Work', projectIds: ['2'], isCollapsed: true }]
+    })
+    renderWithRouter()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter projects and chats' }))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'two' } })
+    const groupRow = screen.getByRole('button', { name: 'Work' })
+    expect(groupRow).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(groupRow)
+    expect(useProjectStore.getState().groups?.[0].isCollapsed).toBe(true)
+    useProjectStore.setState({ groups: [] })
+  })
 })
 
 describe('ProjectSidebar keyboard', () => {

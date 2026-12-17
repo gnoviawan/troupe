@@ -48,7 +48,7 @@ pub fn layout_projects(layout: &Layout, project_ids: &[String]) -> ProjectLayout
         .filter(|(_, entry)| entry.group_id.as_ref().is_none_or(|g| !layout.groups.contains_key(g)))
         .map(|(id, _)| (*id).to_string())
         .collect();
-    ungrouped.extend(project_ids.iter().filter(|id| !layout.projects.contains_key(*id)).cloned());
+    ungrouped.extend(project_ids.iter().filter(|id| layout.projects.get(*id).is_none_or(|e| e.key.is_none())).cloned());
     ProjectLayout { groups, ungrouped }
 }
 
@@ -252,7 +252,7 @@ pub fn from_project_prefs(groups: &[PrefsGroup], order: &[String]) -> Layout {
         .collect();
     for (id, key) in ordered.iter().zip(spread_keys(ordered.len())) {
         let group_id = group_of.get(id.as_str()).map(|g| (*g).to_string());
-        layout.projects.insert((*id).clone(), ProjectEntry { group_id, key, collapsed: None });
+        layout.projects.insert((*id).clone(), ProjectEntry { group_id, key: Some(key), collapsed: None });
     }
     layout
 }
@@ -447,26 +447,27 @@ pub fn plan_chat_place(
     Some(ops)
 }
 
+/// `chatMoveBlocks`: the blocks a chat moves one row at a time within, Pinned, each folder and
+/// the chats in no folder. A row can move up unless it is first in its block, and down unless it
+/// is last, so a list can tell that from these without a plan.
+#[must_use]
+pub fn chat_move_blocks(arrangement: &ChatLayout) -> Vec<&[String]> {
+    let mut blocks: Vec<&[String]> = vec![&arrangement.pinned];
+    blocks.extend(arrangement.folders.iter().map(|f| f.chat_ids.as_slice()));
+    blocks.push(&arrangement.recent);
+    blocks
+}
+
 /// `planChatMove`: the ops that move a chat one row up (`-1`) or down (`1`) inside its block
 /// (Pinned, its folder, or the chats in no folder); `None` at the block's edge or for a chat
 /// the project does not list.
 #[must_use]
 pub fn plan_chat_move(layout: &Layout, project_id: &str, chats: &[Chat], id: &str, step: i64) -> Option<Vec<Op>> {
-    let ChatLayout { pinned, folders, recent, .. } = layout_chats(layout, project_id, chats);
-    let in_pinned = pinned.iter().any(|c| c == id);
-    let folder = if in_pinned {
-        None
-    } else {
-        folders
-            .into_iter()
-            .find(|f| f.chat_ids.iter().any(|c| c == id))
-    };
-    let folder_id = folder.as_ref().map(|f| f.id.clone());
-    let block = match folder {
-        _ if in_pinned => pinned,
-        Some(folder) => folder.chat_ids,
-        None => recent,
-    };
+    let arrangement = layout_chats(layout, project_id, chats);
+    let block = chat_move_blocks(&arrangement).into_iter().find(|rows| rows.iter().any(|c| c == id))?;
+    let in_pinned = arrangement.pinned.iter().any(|c| c == id);
+    let folder_id =
+        if in_pinned { None } else { arrangement.folders.iter().find(|f| f.chat_ids.iter().any(|c| c == id)).map(|f| f.id.clone()) };
     let at = block.iter().position(|c| c == id)?;
     let target = i64::try_from(at).ok()? + step;
     if target < 0 || target >= i64::try_from(block.len()).ok()? {

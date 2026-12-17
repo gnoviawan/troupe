@@ -18,8 +18,9 @@ use super::chat_row::chat_list;
 use super::{FOLD_CLOSE, FOLD_LIFT, FOLD_OPEN, glyph, renaming};
 
 /// A group row (`RailGroupRow`): the folder in the group's colour (or the chevron when open),
-/// the name, and a press that folds it.
-pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bool) -> El {
+/// the name, and a press that folds it. `forced`: the filter holds it open, so a press folds
+/// nothing (and saves no fold to find once the filter clears).
+pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bool, forced: bool) -> El {
     let c = &t.colors;
     let lead = if folded {
         let ink = group
@@ -72,8 +73,9 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
                 Some(step @ (crate::rail_keys::RowKey::Up | crate::rail_keys::RowKey::Down)) => {
                     return crate::rail_keys::step(s, &row_key, step == crate::rail_keys::RowKey::Up, tx);
                 }
-                Some(crate::rail_keys::RowKey::Fold) if !folded => true,
-                Some(crate::rail_keys::RowKey::Unfold) if folded => false,
+                // Held open by the filter, a fold would show only once the filter clears.
+                Some(crate::rail_keys::RowKey::Fold) if !folded && !forced => true,
+                Some(crate::rail_keys::RowKey::Unfold) if folded && !forced => false,
                 _ => return false,
             };
             s.group_step(ProjectEvent::UpdateGroup(id.clone(), GroupUpdates { is_collapsed: Some(fold), ..Default::default() }));
@@ -81,6 +83,9 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
         }
     })
     .on_press(move |s: &mut State| {
+        if forced {
+            return;
+        }
         s.group_step(ProjectEvent::UpdateGroup(
             id.clone(),
             GroupUpdates {
@@ -114,19 +119,36 @@ pub(super) fn project_rows(
     let chats: Vec<&Chat> =
         folded.iter().map(|c| &**c).filter(|c| narrowed.is_none_or(|hit| hit.chat_ids.contains(&c.session_id))).collect();
     // A folder of this project being named keeps the list open, so its field shows.
-    let naming_folder = match s.rail.rename.as_ref().map(|r| &r.target) {
-        Some(Paint::Folder(folder)) => s
-            .session
-            .sidebar
-            .shown()
-            .and_then(|l| l.folders.get(folder))
-            .is_some_and(|f| f.project_id == project.id),
-        _ => false,
+    let naming_folder_id = match s.rail.rename.as_ref().map(|r| &r.target) {
+        Some(Paint::Folder(folder))
+            if s.session.sidebar.shown().and_then(|l| l.folders.get(folder)).is_some_and(|f| f.project_id == project.id) =>
+        {
+            Some(folder)
+        }
+        _ => None,
     };
+    let naming_folder = naming_folder_id.is_some();
     let hidden = !s.project_chats_expanded(&project.id) && !naming_folder && narrowed.is_none();
     // The collapsed rail draws no folder rows: its chats stand in a flat column.
-    let rows =
-        crate::rail_arrange::list_rows(&chats, s.session.sidebar.shown(), &project.id, collapsed, narrowed.is_some());
+    // While the filter narrows the list, a folder shows when it holds a match, its own name
+    // matched (empty or not), or it is being named (a new folder is empty).
+    let kept_folders: Option<Vec<String>> =
+        narrowed.map(|hit| hit.folder_ids.iter().chain(naming_folder_id).cloned().collect());
+    // The chat being renamed stays under a folded folder, so its field shows.
+    let rows = crate::rail_arrange::list_rows(
+        &chats,
+        s.session.sidebar.shown(),
+        &project.id,
+        collapsed,
+        kept_folders.as_deref(),
+        super::renaming_chat(s),
+    );
+    // The expanded rail's Archived shelf (none on the collapsed rail, as React's, nor while the
+    // filter narrows the list).
+    let archived_rows = if collapsed || narrowed.is_some() { Vec::new() } else { ix.project_archived(project) };
+    let archived: Vec<&Chat> = archived_rows.iter().map(|c| &**c).collect();
+    // The list folds when it draws anything: chats, a folder (even an empty one), or the shelf.
+    let has_rows = !rows.is_empty() || !archived.is_empty();
     let id = project.id.clone();
     let menu_id = project.id.clone();
     let key = format!("project-item-{}", project.id);
@@ -147,8 +169,10 @@ pub(super) fn project_rows(
             let shown = s.rail.focused_project.as_deref() == Some(project.id.as_str()) || menu_open_on(s, &project.id);
             // The project icon stays; the fold chevron sits at the row's end (`fold_toggle`).
             let lead = icon;
-            let fold = (!collapsed && !chats.is_empty()).then_some((!hidden, chats.len()));
-            let status = crate::rail_live_view::row_status(ix, project, &chats, hidden);
+            // While the filter holds the list open, the chevron shows it open and folds nothing.
+            let forced = narrowed.is_some();
+            let fold = (!collapsed && has_rows).then_some((!hidden, chats.len(), forced));
+            let status = crate::rail_live_view::row_status(ix, project, &rows, hidden);
             let marks = crate::rail_live_view::status_marks(t, project, &status);
             let row_label = crate::rail_live_view::project_label(project, is_active, status.crashed);
             let trailing = (!collapsed).then(|| row_actions(s, t, project, is_active, shown, marks, fold));
@@ -159,7 +183,7 @@ pub(super) fn project_rows(
             let card_id = project.id.clone();
             let drag_id = project.id.clone();
             // A press on the open project's row also folds or unfolds its chats.
-            let toggles = is_active && !chats.is_empty() && !collapsed;
+            let toggles = is_active && has_rows && !collapsed && !forced;
             let mut project_row = shell::project_row(
                 t,
                 &project.name,
@@ -194,7 +218,8 @@ pub(super) fn project_rows(
             }
             let key_id = project.id.clone();
             let expanded = !hidden;
-            let has_chats = !chats.is_empty();
+            // Left and Right fold what the chevron folds, and not while the filter holds it open.
+            let folds = has_rows && !forced;
             let row_key = format!("project-item-{}", project.id);
             s.rail.rows.drew(row_key.clone());
             project_row
@@ -205,8 +230,8 @@ pub(super) fn project_rows(
                     Some(step @ (crate::rail_keys::RowKey::Up | crate::rail_keys::RowKey::Down)) => {
                         return crate::rail_keys::step(s, &row_key, step == crate::rail_keys::RowKey::Up, tx);
                     }
-                    Some(crate::rail_keys::RowKey::Fold) if has_chats && expanded => s.toggle_project_chats(&key_id),
-                    Some(crate::rail_keys::RowKey::Unfold) if has_chats && !expanded => s.toggle_project_chats(&key_id),
+                    Some(crate::rail_keys::RowKey::Fold) if folds && expanded => s.toggle_project_chats(&key_id),
+                    Some(crate::rail_keys::RowKey::Unfold) if folds && !expanded => s.toggle_project_chats(&key_id),
                     _ => return false,
                 }
                 true
@@ -224,11 +249,8 @@ pub(super) fn project_rows(
         }
     };
     let mut out = vec![row_el];
-    // The expanded rail's Archived shelf (none on the collapsed rail, as React's).
-    let archived_rows = if collapsed || narrowed.is_some() { Vec::new() } else { ix.project_archived(project) };
-    let archived: Vec<&Chat> = archived_rows.iter().map(|c| &**c).collect();
     // The collapsed rail has no chevron: a folded list is simply not drawn.
-    if hidden || (rows.is_empty() && archived.is_empty()) {
+    if hidden || !has_rows {
         return out;
     }
     if collapsed {
@@ -277,8 +299,9 @@ fn menu_open_on(s: &State, project: &str) -> bool {
 }
 
 /// The fold chevron at the end of a project row with chats, always visible: right when
-/// folded, turned down when open; a folded list shows its chat count before it.
-fn fold_toggle(t: &'static Tokens, project: &Project, open: bool, count: usize) -> El {
+/// folded, turned down when open; a folded list shows its chat count before it. `forced`: the
+/// filter holds the list open, so the chevron is disabled.
+fn fold_toggle(t: &'static Tokens, project: &Project, open: bool, count: usize, forced: bool) -> El {
     let c = &t.colors;
     let id = project.id.clone();
     let chevron = row()
@@ -299,7 +322,8 @@ fn fold_toggle(t: &'static Tokens, project: &Project, open: bool, count: usize) 
                 .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
                 .a11y_hidden(),
         )
-        .on_press(move |s: &mut State| s.toggle_project_chats(&id));
+        .disabled(forced);
+    let chevron = if forced { chevron } else { chevron.on_press(move |s: &mut State| s.toggle_project_chats(&id)) };
     let mut out = row().gap(4.0).items_center().shrink();
     if !open && count > 0 {
         out = out.child(
@@ -345,7 +369,7 @@ fn row_actions(
     is_active: bool,
     shown: bool,
     marks: Option<El>,
-    fold: Option<(bool, usize)>,
+    fold: Option<(bool, usize, bool)>,
 ) -> El {
     let (more_id, settings_id, chat_in) = (project.id.clone(), project.id.clone(), project.id.clone());
     let more_key = if menu_open_on(s, &project.id) {
@@ -386,7 +410,7 @@ fn row_actions(
         .on_press(move |s: &mut State| s.open_new_chat(Some(&chat_in), None, "project-row")),
     );
     match fold {
-        Some((open, count)) => actions.child(fold_toggle(t, project, open, count)),
+        Some((open, count, forced)) => actions.child(fold_toggle(t, project, open, count, forced)),
         None => actions,
     }
 }

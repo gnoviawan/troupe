@@ -1,6 +1,7 @@
 import type { SidebarLayoutRecord, SidebarOp } from '@shared/types/sidebar-layout.types'
 import { useMemo } from 'react'
 import {
+  chatMoveBlocks,
   inHeldFolder,
   layoutSidebarChats,
   orderedChatIds,
@@ -22,8 +23,25 @@ import { createChatFolder } from './rail-chat-folders'
  * offer no pin or move.
  */
 
-const chatsOf = (cards: readonly ChatCardData[]): SidebarChat[] =>
-  cards.map((card) => ({ id: card.entry.id, lastActivityAt: card.entry.lastActivityAt }))
+/**
+ * The id a chat's shared layout entry is under. An agent switch folds the old
+ * session into a row keyed by the new one (`chainIds`, oldest first), while the
+ * entry stays under the id it was written for: the newest member that has an
+ * entry carries the chat's place, and a chat with none uses its row id.
+ */
+export function layoutChatId(layout: SidebarLayoutRecord, card: ChatCardData): string {
+  const chain = card.entry.chainIds ?? []
+  for (let at = chain.length - 1; at >= 0; at--) {
+    if (ownEntry(layout.chats, chain[at]!) !== undefined) return chain[at]!
+  }
+  return card.entry.id
+}
+
+const chatsOf = (layout: SidebarLayoutRecord, cards: readonly ChatCardData[]): SidebarChat[] =>
+  cards.map((card) => ({
+    id: layoutChatId(layout, card),
+    lastActivityAt: card.entry.lastActivityAt
+  }))
 
 /** `cards` in the order the layout gives them (activity order without one). */
 export function orderChatCards(
@@ -32,8 +50,8 @@ export function orderChatCards(
   projectId: string
 ): ChatCardData[] {
   if (!layout) return cards
-  const byId = new Map(cards.map((card) => [card.entry.id, card]))
-  return orderedChatIds(layout, projectId, chatsOf(cards)).flatMap((id) => {
+  const byId = new Map(cards.map((card) => [layoutChatId(layout, card), card]))
+  return orderedChatIds(layout, projectId, chatsOf(layout, cards)).flatMap((id) => {
     const card = byId.get(id)
     return card ? [card] : []
   })
@@ -89,29 +107,38 @@ export type RailChatListRow =
  * row with its chats under it (none while it is folded), then the rest. With
  * no layout, or `flat` (the collapsed Rail, which has no folder rows), the
  * chats in `cards`' order. `cards` holds the project's listed chats.
- * `filtered` (the Rail filter keeps only some chats): a folder shows only
- * when it holds one of them, and unfolded.
+ * `keptFolders` (the Rail filter keeps only some chats; `null` while it is
+ * off): a folder shows only when it holds one of them or is listed there (its
+ * own name matched, or it is being named), and unfolded.
+ * `keepChatId` stays under its folder's row while the folder is folded: the
+ * chat being renamed, whose field must show (F2 on the collapsed Rail's flat
+ * icons can start it on any chat).
  */
 export function railChatListRows(
   cards: readonly ChatCardData[],
   layout: SidebarLayoutRecord | null,
   projectId: string,
   flat = false,
-  filtered = false
+  keptFolders: readonly string[] | null = null,
+  keepChatId: string | null = null
 ): RailChatListRow[] {
+  const filtered = keptFolders !== null
   const chat = (card: ChatCardData): RailChatListRow => ({ kind: 'chat', card })
   if (!layout || flat) return cards.map(chat)
-  const byId = new Map(cards.map((card) => [card.entry.id, card]))
+  const byId = new Map(cards.map((card) => [layoutChatId(layout, card), card]))
   const chatRows = (ids: readonly string[]): RailChatListRow[] =>
     ids.flatMap((id) => {
       const card = byId.get(id)
       return card ? [chat(card)] : []
     })
-  const { pinned, folders, recent } = layoutSidebarChats(layout, projectId, chatsOf(cards))
+  const keepCard =
+    keepChatId === null ? undefined : cards.find((card) => card.entry.id === keepChatId)
+  const keepId = keepCard ? layoutChatId(layout, keepCard) : null
+  const { pinned, folders, recent } = layoutSidebarChats(layout, projectId, chatsOf(layout, cards))
   return [
     ...chatRows(pinned),
     ...folders.flatMap((f): RailChatListRow[] => {
-      if (filtered && f.chatIds.length === 0) return []
+      if (filtered && f.chatIds.length === 0 && !keptFolders.includes(f.id)) return []
       const collapsed = !filtered && f.folder.collapsed === true
       const row: RailChatListRow = {
         kind: 'folder',
@@ -120,7 +147,8 @@ export function railChatListRows(
         count: f.chatIds.length,
         collapsed
       }
-      return [row, ...(collapsed ? [] : chatRows(f.chatIds))]
+      const shown = collapsed ? f.chatIds.filter((id) => id === keepId) : f.chatIds
+      return [row, ...chatRows(shown)]
     }),
     ...chatRows(recent)
   ]
@@ -136,8 +164,8 @@ export function archivedChatCards(
   projectId: string
 ): ChatCardData[] {
   if (!layout) return []
-  const byId = new Map(cards.map((card) => [card.entry.id, card]))
-  return layoutSidebarChats(layout, projectId, chatsOf(cards)).archived.flatMap((id) => {
+  const byId = new Map(cards.map((card) => [layoutChatId(layout, card), card]))
+  return layoutSidebarChats(layout, projectId, chatsOf(layout, cards)).archived.flatMap((id) => {
     const card = byId.get(id)
     return card ? [card] : []
   })
@@ -182,53 +210,70 @@ export function useChatArrange(
   const layout = useSidebarLayout()
   return useMemo(() => {
     if (!layout) return () => undefined
-    const chats = chatsOf(cards)
-    const { folders } = layoutSidebarChats(layout, projectId, chats)
+    const chats = chatsOf(layout, cards)
+    const layoutIds = new Map(cards.map((card, at) => [card.entry.id, chats[at]!.id]))
+    const arrangement = layoutSidebarChats(layout, projectId, chats)
+    const folders = arrangement.folders
     const folderList = folders.map((f) => ({ id: f.id, name: f.folder.name }))
+    // Whether a row can move comes from its place in its block, so listing
+    // the rows builds no move plan; the plan is built when the row moves.
+    const room = new Map<string, { up: boolean; down: boolean }>()
+    for (const block of chatMoveBlocks(arrangement)) {
+      block.forEach((id, at) => {
+        room.set(id, { up: at > 0, down: at < block.length - 1 })
+      })
+    }
     return (chatId: string): ChatArrange => {
-      const entry = ownEntry(layout.chats, chatId)
+      // Ops go under the id the entry is kept under, so a switched chat keeps its place.
+      const id = layoutIds.get(chatId) ?? chatId
+      const entry = ownEntry(layout.chats, id)
       const inFolder = inHeldFolder(layout, entry)
       return {
         pinned: entry?.pinKey !== undefined,
         archived: entry?.archivedAt !== undefined,
         placed: (inFolder ? entry?.folderKey : entry?.orderKey) !== undefined,
-        folderId: folders.find((f) => f.chatIds.includes(chatId))?.id ?? null,
+        folderId: folders.find((f) => f.chatIds.includes(id))?.id ?? null,
         folders: folderList,
         file: (folderId) => {
           logRailEvent(folderId === null ? 'unfile chat' : 'file chat into a folder')
-          dispatchSidebarOp({ op: 'fileChat', id: chatId, folderId })
+          dispatchSidebarOp({ op: 'fileChat', id, folderId })
         },
         fileNew: () => {
-          createChatFolder(layout, projectId, chatId)
+          createChatFolder(layout, projectId, id)
         },
-        canMoveUp: planChatMove(layout, projectId, chats, chatId, -1) !== null,
-        canMoveDown: planChatMove(layout, projectId, chats, chatId, 1) !== null,
+        canMoveUp: room.get(id)?.up ?? false,
+        canMoveDown: room.get(id)?.down ?? false,
         pin: (pinned) => {
-          const op = planChatPin(layout, projectId, chats, chatId, pinned)
+          const op = planChatPin(layout, projectId, chats, id, pinned)
           if (!op) return
           logRailEvent(`${pinned ? 'pin' : 'unpin'} chat ${chatId}`)
           dispatchSidebarOp(op)
         },
         move: (step) => {
-          const ops = planChatMove(layout, projectId, chats, chatId, step)
+          const ops = planChatMove(layout, projectId, chats, id, step)
           if (!ops) return
           logRailEvent(`move chat ${chatId} ${step < 0 ? 'up' : 'down'}`)
           for (const op of ops) dispatchSidebarOp(op)
         },
         reset: () => {
           logRailEvent(`reset chat position ${chatId}`)
-          dispatchSidebarOp({ op: 'resetChatPosition', id: chatId })
+          dispatchSidebarOp({ op: 'resetChatPosition', id })
+        },
+        takes: (draggedId) => {
+          const dragged = layoutIds.get(draggedId) ?? draggedId
+          return (
+            entry?.archivedAt === undefined &&
+            dragged !== id &&
+            chats.some((chat) => chat.id === dragged)
+          )
         },
         archive: (archived) => {
           logRailEvent(`${archived ? 'archive' : 'unarchive'} chat ${chatId}`)
-          dispatchSidebarOp({ op: 'setArchived', id: chatId, archived, at: Date.now() })
+          dispatchSidebarOp({ op: 'setArchived', id, archived, at: Date.now() })
         },
-        takes: (draggedId) =>
-          entry?.archivedAt === undefined &&
-          draggedId !== chatId &&
-          chats.some((chat) => chat.id === draggedId),
         drop: (draggedId, edge) => {
-          const ops = planChatDrop(layout, projectId, chats, draggedId, chatId, edge)
+          const dragged = layoutIds.get(draggedId) ?? draggedId
+          const ops = planChatDrop(layout, projectId, chats, dragged, id, edge)
           if (!ops) return false
           logRailEvent(`drop chat ${draggedId} ${edge} ${chatId}`)
           for (const op of ops) dispatchSidebarOp(op)
