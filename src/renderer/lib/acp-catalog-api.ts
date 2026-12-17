@@ -21,7 +21,7 @@ import { webAcpCatalogApi } from './web-acp-catalog-api'
  * Singleton `AcpCatalogApi` instance.
  *
  * Uses the desktop implementation when running in a Tauri webview.
- * Uses the fetch-backed HTTP implementation when running in a browser.
+ * The browser adapter follows the active route to the host.
  */
 export const acpCatalogApi: AcpCatalogApi = isTauriContext()
   ? createDesktopAcpCatalogApi()

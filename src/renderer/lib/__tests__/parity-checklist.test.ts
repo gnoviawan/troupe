@@ -523,12 +523,13 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/export\s*\{[^}]*\bacpCatalogApi\b[^}]*\}/)
     })
 
-    it('Web adapter hits the catalog routes (GET /acp/catalog + POST /acp/catalog/opt-in)', () => {
+    it('Web adapter uses catalog HTTP routes directly and the control socket on the relay', () => {
       const content = readFileSync(WebAdapter, 'utf-8')
       expect(content).toMatch(/\/acp\/catalog/)
       expect(content).toMatch(/\/acp\/catalog\/opt-in/)
-      // Network/parse failures must map to `NETWORK_ERROR`.
-      expect(content).toMatch(/NETWORK_ERROR/)
+      expect(content).toMatch(/getActiveRemoteRoute\(\)\?\.route\.kind === 'relay'/)
+      expect(content).toMatch(/getAcpTransport\(\)\.listCatalog\(/)
+      expect(content).toMatch(/getAcpTransport\(\)\.setCatalogOptIn\(/)
     })
 
     it('shared types file exists with expected exports', () => {
