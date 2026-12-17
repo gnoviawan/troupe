@@ -178,7 +178,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground))
-        .on_press(move |s: &mut State| s.open_chat_dropdown(&more_row));
+        .on_press(move |s: &mut State| s.open_chat_dropdown(&more_row, peek));
     let facts = crate::rail_live_view::chat_facts_in(ix, chat);
     // The stack's cutouts take the row's surface: the keycap, the hover wash, or the rail.
     // An open chat's cutouts take its keycap (`CUTOUT_CLASS`). The peek sits on the popover
@@ -304,7 +304,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
             }
         })
         .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| {
-            s.open_chat_menu(&menu_row, at)
+            s.open_chat_menu(&menu_row, at, peek)
         });
     let e = if open { ui::paint::shadows(e, keycap_shadow) } else { e };
     // A rail row (not the peek's) takes a chat of its list dropped on it: it keeps its rect for

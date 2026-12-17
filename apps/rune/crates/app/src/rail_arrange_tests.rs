@@ -8,6 +8,14 @@ use crate::tests::{
     with_shared_layout,
 };
 
+fn menu_has(rt: &rune::Runtime<crate::State>, label: &str) -> bool {
+    rt.elements().into_iter().any(|e| {
+        !e.exiting
+            && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item"))
+            && (e.label.as_deref() == Some(label) || e.text.as_deref() == Some(label))
+    })
+}
+
 fn order(rt: &rune::Runtime<crate::State>) -> Vec<String> {
     let project = rt.state.session.projects.store.projects.iter().find(|p| p.id == "p-a").expect("alpha").clone();
     let ix = crate::rail_live::RailIndex::new(&rt.state);
@@ -19,6 +27,21 @@ fn without_the_shared_layout_chats_keep_activity_order_and_offer_no_arrange() {
     let rt = with_chats_runtime(3);
     assert_eq!(order(&rt), ["chat-0", "chat-1", "chat-2"]);
     assert_eq!(rt.state.chat_arrange("p-a", "chat-1"), None);
+}
+
+#[test]
+fn the_peek_menu_omits_pin_and_move() {
+    let mut rt = with_shared_layout(3);
+    let row = rt.state.session.chats.get("chat-0").expect("the chat").clone();
+    rt.update(|s, _| s.open_chat_dropdown(&row, false));
+    rt.frame(0.016);
+    assert!(menu_has(&rt, "Pin"), "an expanded row offers Pin");
+    assert!(menu_has(&rt, "Move up"));
+    rt.update(|s, _| s.open_chat_dropdown(&row, true));
+    rt.frame(0.016);
+    assert!(!menu_has(&rt, "Pin"), "a peek row offers no Pin");
+    assert!(!menu_has(&rt, "Move up"), "a peek row offers no Move up");
+    assert!(menu_has(&rt, "Reload this chat"), "the rest of the menu stays");
 }
 
 #[test]

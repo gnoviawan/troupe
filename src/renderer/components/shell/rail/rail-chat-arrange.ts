@@ -285,8 +285,15 @@ export function useChatArrange(
 }
 
 /** Alt+↑ / Alt+↓ on a chat row moves it one row (`null`: not a move key). */
-export function chatMoveKey(event: { altKey: boolean; key: string }): -1 | 1 | null {
-  if (!event.altKey) return null
+export function chatMoveKey(event: {
+  altKey: boolean
+  key: string
+  shiftKey?: boolean
+  ctrlKey?: boolean
+  metaKey?: boolean
+}): -1 | 1 | null {
+  // Rune accepts Alt alone. Shift, Ctrl or Meta with Alt is not a move.
+  if (!event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return null
   if (event.key === 'ArrowUp') return -1
   if (event.key === 'ArrowDown') return 1
   return null
