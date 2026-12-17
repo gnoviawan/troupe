@@ -202,6 +202,8 @@ fn a_chat_an_agent_switch_moved_to_a_new_session_keeps_its_pin() {
     assert_eq!(order(&rt), ["chat-3", "chat-0", "chat-1"]);
     let arrange = rt.state.chat_arrange("p-a", "chat-3").expect("arrange");
     assert!(arrange.pinned && !arrange.can_move_down);
+    let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("rail-chat-chat-3") && !e.exiting).and_then(|e| e.label);
+    assert!(label.is_some_and(|l| l.contains("pinned")), "the row shows the pin too");
     let mut s = rt.state;
     s.pin_chat("p-a", "chat-3", false);
     let (_, value) = layout_write(&s).expect("the unpin is written");
