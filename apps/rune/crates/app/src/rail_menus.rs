@@ -391,7 +391,10 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         );
     }
     // An archived chat offers Unarchive in place of pin and move.
-    let arrange = project.as_deref().and_then(|p| s.chat_arrange(p, &chat.session_id));
+    // The peek omits pin, move and archive, as React passes no `arrange` for a peek row.
+    let arrange = (!s.rail.menu_from_peek)
+        .then(|| project.as_deref().and_then(|p| s.chat_arrange(p, &chat.session_id)))
+        .flatten();
     if arrange.as_ref().is_some_and(|a| a.archived) {
         let id = chat.session_id.clone();
         menu = menu.separator().item(MenuItem::new("Unarchive").icon(glyph("ArchiveRestore")).on_select(move |s: &mut State| {
@@ -847,18 +850,20 @@ impl State {
     }
 
     /// Opens a chat row's menu under its "More actions" button; `row` is the row as its list
-    /// rendered it.
-    pub fn open_chat_dropdown(&mut self, row: &Chat) {
+    /// rendered it. `from_peek` is a row of the collapsed rail's chat peek.
+    pub fn open_chat_dropdown(&mut self, row: &Chat, from_peek: bool) {
         self.rail.chat = Some(row.session_id.clone());
         self.rail.chat_row = Some(row.clone());
+        self.rail.menu_from_peek = from_peek;
         self.rail.at = None;
         self.overlays.open(CHAT_MENU);
     }
 
     /// Opens a chat row's menu at a secondary press.
-    pub fn open_chat_menu(&mut self, row: &Chat, at: rune::PointerPress) {
+    pub fn open_chat_menu(&mut self, row: &Chat, at: rune::PointerPress, from_peek: bool) {
         self.rail.chat = Some(row.session_id.clone());
         self.rail.chat_row = Some(row.clone());
+        self.rail.menu_from_peek = from_peek;
         self.rail.at = Some(at);
         self.overlays.open(CHAT_MENU);
     }
