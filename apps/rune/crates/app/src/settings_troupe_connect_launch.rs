@@ -240,12 +240,7 @@ impl State {
                 .is_some_and(|c| c.host_local.is_some())
         {
             self.troupe_connect.orig_local_config = self.first_run.config.clone();
-            self.troupe_connect.orig_local_host_id = self
-                .troupe_connect
-                .model
-                .host_status
-                .as_ref()
-                .map(|h| h.host_id.clone());
+            self.troupe_connect.orig_local_host_id = this_host_id;
         }
 
         if self.troupe_connect.orig_local_host_id.as_deref() == Some(host_id)

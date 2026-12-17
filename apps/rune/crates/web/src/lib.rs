@@ -176,6 +176,7 @@ mod page {
             },
             hash: route_hash,
             search,
+            local_host_id: None,
         }
     }
 }

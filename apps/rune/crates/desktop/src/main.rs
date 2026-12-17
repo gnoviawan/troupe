@@ -66,7 +66,7 @@ fn main() {
     let route = Route::from_hash(&hash);
     if rune::is_headless() {
         log::info!("[startup] headless run; no server");
-        build(Launch { config: None, route, hash, search: String::new(), device_security: Default::default() }, None, &paths).run();
+        build(Launch { route, hash, ..Default::default() }, None, &paths).run();
         return;
     }
     rune::set_app_id("troupe-rune");
@@ -97,7 +97,14 @@ fn main() {
         }
     };
     log::info!("[startup] server {:?} at {}", started.mode, launcher::redact_url(&started.config.base_url));
-    let app = build(Launch { config: Some(started.config), route, hash, search: String::new(), device_security: Default::default() }, started.control.as_ref(), &paths);
+    let launch = Launch {
+        config: Some(started.config),
+        local_host_id: started.local_host_id,
+        route,
+        hash,
+        ..Default::default()
+    };
+    let app = build(launch, started.control.as_ref(), &paths);
     offer_last_crash(&app, &paths.log_dir, &log_file, startup.rotated);
     // Linux and Windows run the tray on its own thread, so it can exist before the event loop.
     // A macOS status item made before NSApplication launches aborts the app on macOS 15, so

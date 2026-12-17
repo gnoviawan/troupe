@@ -499,13 +499,15 @@ fn know_own_id(s: &mut State) {
 }
 
 #[test]
-fn a_desktops_own_saved_record_is_not_connected_as_a_second_computer() {
+fn a_desktops_startup_health_identity_skips_its_own_saved_record() {
     let mut s = desktop_with_own_record();
-    know_own_id(&mut s);
 
-    s.connect_saved_hosts();
+    s.start_saved_hosts(Some("host-self".into()));
 
+    assert!(s.troupe_connect.model.host_status.is_none());
     assert_eq!(s.fleet.parked.keys().collect::<Vec<_>>(), vec!["host-b"]);
+    let (hosts, _) = s.host_switcher_display_hosts();
+    assert_eq!(hosts.iter().map(|host| host.id.as_str()).collect::<Vec<_>>(), vec![LOCAL_HOST_ID, "host-b"]);
 }
 
 #[test]

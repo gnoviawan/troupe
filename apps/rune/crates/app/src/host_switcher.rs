@@ -281,19 +281,19 @@ impl State {
     }
 
     /// This desktop computer's own host id (its Troupe Connect link status), or `None` in a
-    /// browser, which has no "This computer" row. Read from the link status the local host
-    /// reported, kept across a switch to another computer.
+    /// browser, which has no "This computer" row. Seeded at launch and refreshed from the
+    /// local host's link status.
     pub(crate) fn this_desktop_host_id(&self) -> Option<String> {
         if !self.host_switcher.is_desktop {
             return None;
         }
-        if let Some(id) = &self.troupe_connect.orig_local_host_id {
-            return Some(id.clone());
+        if self.host_switcher.active_host_id == LOCAL_HOST_ID
+            && let Some(status) = &self.troupe_connect.model.host_status
+            && !status.host_id.is_empty()
+        {
+            return Some(status.host_id.clone());
         }
-        if self.host_switcher.active_host_id != LOCAL_HOST_ID {
-            return None;
-        }
-        self.troupe_connect.model.host_status.as_ref().map(|h| h.host_id.clone())
+        self.troupe_connect.orig_local_host_id.clone()
     }
 
     #[must_use]
