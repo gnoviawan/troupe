@@ -134,7 +134,7 @@ fn chat_icon_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, st
             // A chat opened from the collapsed rail closes its peek, as the peek's rows do.
             s.rail.peek.close();
         })
-        .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.open_chat_menu(&menu_row, at));
+        .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.open_chat_menu(&menu_row, at, false));
     let icon_row = if open { ui::paint::shadows(icon_row, &t.shadows.rail_keycap_shadow) } else { icon_row };
     crate::rail_drag::draggable(s, chat, false, icon_row)
 }

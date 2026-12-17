@@ -79,6 +79,8 @@ pub struct RailUi {
     pub filter: Option<TextEdit>,
     /// The row that opened it, as its list rendered it (folded or not).
     pub chat_row: Option<model::chats::Chat>,
+    /// The menu opened on a chat peek row. The peek offers no pin or move (`arrange` absent in React).
+    pub menu_from_peek: bool,
     /// Where the secondary press opened the context menu; the colour picker opens there too.
     pub at: Option<PointerPress>,
     pub paint: Option<Paint>,
