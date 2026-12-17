@@ -511,6 +511,40 @@ fn a_desktops_startup_health_identity_skips_its_own_saved_record() {
 }
 
 #[test]
+fn a_shown_remotes_status_never_replaces_this_desktops_seeded_id() {
+    let mut s = desktop_with_own_record();
+    s.start_saved_hosts(Some("host-self".into()));
+    // Remote access "Open" shows host-b while the active id stays local.
+    let mut status = crate::settings_troupe_connect_tests::sample_host_status("https://connect.usetroupe.dev");
+    status.host_id = "host-b".into();
+    s.troupe_connect.model.host_status = Some(status);
+
+    assert_eq!(s.this_desktop_host_id().as_deref(), Some("host-self"));
+}
+
+#[test]
+fn a_browser_switching_away_keeps_its_hosts_live_id_to_come_back_to() {
+    let mut s = shown(LOCAL_HOST_ID);
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    s.host_switcher.is_desktop = false;
+    know_own_id(&mut s);
+    s.first_run.config = Some(client::Config {
+        base_url: "http://localhost".into(),
+        token: None,
+        device_id: "device".into(),
+        client_instance_id: "client".into(),
+        seed: 0,
+        expected_host_id: None,
+        host_local: Some(client::HostLocalCredential::new(|| None)),
+        device: None,
+    });
+
+    s.troupe_connect_switch_to_host("host-b");
+
+    assert_eq!(s.troupe_connect.orig_local_host_id.as_deref(), Some("host-self"));
+}
+
+#[test]
 fn a_parked_copy_of_this_desktop_goes_once_its_own_id_is_known() {
     let mut s = desktop_with_own_record();
     s.connect_saved_hosts();
