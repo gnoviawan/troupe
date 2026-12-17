@@ -149,7 +149,13 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
     let move_id = chat.session_id.clone();
     let pinned = !peek
         && chat.project().is_some()
-        && s.session.sidebar.shown().and_then(|l| l.chats.get(&chat.session_id)).is_some_and(|e| e.pin_key.is_some());
+        // The pin sits under the id the entry is kept under (an agent switch keys the row by the
+        // new session), as the ordering and the menu read it.
+        && s.session
+            .sidebar
+            .shown()
+            .and_then(|l| l.chats.get(crate::rail_arrange::layout_chat_id(l, chat)))
+            .is_some_and(|e| e.pin_key.is_some());
     let menu_open = s.overlays.is_open(crate::rail::CHAT_MENU)
         && s.rail.chat.as_deref() == Some(&chat.session_id);
     // The "More actions" button is always there for keyboards and screen readers; it shows,
