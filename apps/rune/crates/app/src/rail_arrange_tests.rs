@@ -37,7 +37,7 @@ fn pin_moves_and_reset_go_through_the_shared_layout() {
     confirm_layout_write(&mut rt);
     assert_eq!(order(&rt), ["chat-2", "chat-1", "chat-0"]);
     assert!(rt.state.chat_arrange("p-a", "chat-1").expect("arrange").placed);
-    rt.state.reset_chat_position("chat-1");
+    rt.state.reset_chat_position("p-a", "chat-1");
     confirm_layout_write(&mut rt);
     assert_eq!(order(&rt), ["chat-2", "chat-0", "chat-1"]);
     let (_, value) = layout_write(&rt.state).expect("the reset is written");
@@ -418,4 +418,90 @@ fn f2_on_the_collapsed_rail_shows_the_field_for_a_chat_in_a_folded_folder() {
     rt.update(|s, tx| s.start_chat_rename("chat-1", "Chat 1", tx));
     rt.frame(0.05);
     assert!(present(&rt, crate::rail_forms::RENAME_FIELD), "the field is drawn in the peek");
+}
+
+#[test]
+fn an_archived_chat_offers_no_rename() {
+    let mut s = shared_layout_state(3);
+    s.archive_chat("chat-1", true);
+    confirm_write(&mut s);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, "rail-archived-toggle-p-a");
+    confirm_layout_write(&mut rt);
+    // F2 on the focused archived row opens no field.
+    tap(&mut rt, "rail-chat-chat-1");
+    rt.key(rune::KeyEvent { key: rune::Key::Function(2), mods: rune::Mods::default() });
+    rt.frame(0.016);
+    assert!(rt.state.rail.rename.is_none(), "F2 renames nothing on an archived row");
+    // Its menu offers Unarchive and no Rename.
+    let (x, y) = rt.find("rail-chat-chat-1").expect("the archived row");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.032);
+    let labels: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item")))
+        .filter_map(|e| e.label.or(e.text))
+        .collect();
+    assert!(labels.iter().any(|l| l == "Unarchive"), "{labels:?}");
+    assert!(!labels.iter().any(|l| l == "Rename"), "{labels:?}");
+}
+
+#[test]
+fn a_row_show_fewer_took_off_the_rail_takes_no_drop() {
+    let mut rt = with_shared_layout(7);
+    rt.frame(0.016);
+    tap(&mut rt, "rail-show-more-p-a");
+    confirm_layout_write(&mut rt);
+    let at_last = row_point(&rt, "rail-chat-chat-6", 0.8);
+    tap(&mut rt, "rail-show-more-p-a");
+    confirm_layout_write(&mut rt);
+    assert!(!present(&rt, "rail-chat-chat-6"), "Show fewer hides the row");
+    assert!(rt.state.rail.drag.chat_rows.contains_key("chat-6"), "its last rect stays");
+    drag_to(&mut rt, "rail-chat-chat-0", at_last);
+    assert_eq!(order(&rt), ["chat-0", "chat-1", "chat-2", "chat-3", "chat-4", "chat-5", "chat-6"], "no reorder next to a hidden row");
+    assert!(rt.state.rail.drag.drop.is_none());
+    assert!(rt.state.session.workspace.dragged_chat().is_none());
+}
+
+#[test]
+fn a_chat_an_agent_switch_moved_to_a_new_session_keeps_its_pin() {
+    let mut s = shared_layout_state(3);
+    s.pin_chat("p-a", "chat-2", true);
+    confirm_write(&mut s);
+    // The switch continues chat-2 in chat-3: one row, keyed by the newest session.
+    let next = json!({ "sessionId": "chat-3", "projectId": "p-a", "title": "Chat 3", "continuedFrom": "chat-2", "createdAt": 5.0, "lastActivityAt": 2000.0 });
+    s.session.chats.list_mut().push(serde_json::from_value(next).expect("chat"));
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert_eq!(order(&rt), ["chat-3", "chat-0", "chat-1"]);
+    let arrange = rt.state.chat_arrange("p-a", "chat-3").expect("arrange");
+    assert!(arrange.pinned && !arrange.can_move_down);
+    let mut s = rt.state;
+    s.pin_chat("p-a", "chat-3", false);
+    let (_, value) = layout_write(&s).expect("the unpin is written");
+    assert_eq!(value["data"]["chats"]["chat-2"], json!(null), "the unpin reaches the entry the pin is under");
+    assert_eq!(value["data"]["chats"]["chat-3"], json!(null));
+}
+
+#[test]
+fn which_rows_can_move_matches_the_move_plans() {
+    let mut s = shared_layout_state(5);
+    s.pin_chat("p-a", "chat-3", true);
+    confirm_write(&mut s);
+    s.pin_chat("p-a", "chat-1", true);
+    confirm_write(&mut s);
+    let layout = s.session.sidebar.shown().expect("layout").clone();
+    let project = s.session.projects.store.projects.iter().find(|p| p.id == "p-a").expect("alpha").clone();
+    let chats: Vec<model::sidebar_layout::Chat> = crate::rail_live::RailIndex::new(&s)
+        .project_chats(&project)
+        .iter()
+        .map(|c| model::sidebar_layout::Chat { id: c.session_id.clone(), last_activity_at: c.last_activity_at })
+        .collect();
+    for chat in &chats {
+        let arrange = s.chat_arrange("p-a", &chat.id).expect("arrange");
+        let plan = |step| model::sidebar_layout::plan_chat_move(&layout, "p-a", &chats, &chat.id, step).is_some();
+        assert_eq!((arrange.can_move_up, arrange.can_move_down), (plan(-1), plan(1)), "{}", chat.id);
+    }
 }

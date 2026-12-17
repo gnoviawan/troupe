@@ -439,10 +439,10 @@
     },
     "sidebar-layout": {
       "sources": {
-        "src/renderer/lib/sidebar-layout/ops.ts": "257fdd9c8692ffa076cabdd9b797dc46c72b6dfe",
+        "src/renderer/lib/sidebar-layout/ops.ts": "de9a8e4c3250edb76da660feb9e4c2893414533b",
         "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
-        "src/renderer/lib/sidebar-layout/parse.ts": "0f367bbf29febb8b65c73b9470ae40c55644f220",
-        "src/renderer/lib/sidebar-layout/view.ts": "f5ce4b4fea7c39085ee71de9b37822d1f7fccc89"
+        "src/renderer/lib/sidebar-layout/parse.ts": "37ca94b70063acc487760992cbdb22ad2b392f73",
+        "src/renderer/lib/sidebar-layout/view.ts": "f5229afd7c4aebc7e8a79df2b80d30fa860981bb"
       },
       "vectors": [
         "order_keys",

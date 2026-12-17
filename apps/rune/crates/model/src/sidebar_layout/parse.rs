@@ -40,11 +40,12 @@ fn group(raw: &Map<String, Value>) -> Option<GroupEntry> {
 }
 
 fn project(raw: &Map<String, Value>) -> Option<ProjectEntry> {
-    Some(ProjectEntry {
-        group_id: text(raw, "groupId").filter(|g| !g.is_empty()),
-        key: key(raw, "key")?,
-        collapsed: flag(raw, "collapsed"),
-    })
+    let collapsed = flag(raw, "collapsed");
+    // With no key the entry holds only a fold (`FoldProjects` on an unplaced project).
+    let Some(key) = key(raw, "key") else {
+        return collapsed.map(|_| ProjectEntry { group_id: None, key: None, collapsed });
+    };
+    Some(ProjectEntry { group_id: text(raw, "groupId").filter(|g| !g.is_empty()), key: Some(key), collapsed })
 }
 
 fn folder(raw: &Map<String, Value>) -> Option<FolderEntry> {

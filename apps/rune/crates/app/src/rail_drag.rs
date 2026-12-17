@@ -6,7 +6,7 @@
 //! Only the open project's rows drag (`canDrag={isOpenProject}`).
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use model::chats::Chat;
@@ -43,9 +43,14 @@ pub struct RailDrag {
     /// expansion, so the retained panel keeps it here, or a row past the first few would go.
     pub from_peek_all: bool,
     /// The rail's chat rows (not the peek's) from the last layout, by chat id, for the drop.
+    /// Layout reports only add and update rects, so a row that went away keeps its last one.
     pub chat_rows: BTreeMap<String, (String, [f32; 4])>,
     /// The rail's chat folder rows from the last layout, by folder id, for a drop into one.
     pub folder_rows: BTreeMap<String, (String, [f32; 4])>,
+    /// The chat rows the rail's lists drew when they were last built (reused lists draw the
+    /// same). A drop lands only on one of these, not on the stale rect of a row that Show
+    /// fewer, a fold or a removal took off the rail.
+    pub drawn_rows: RefCell<BTreeSet<String>>,
     /// The row the dragged chat is over, and its half: the insertion line shows there and the
     /// release reorders instead of placing the chat in a pane.
     pub drop: Option<ChatDrop>,
@@ -120,6 +125,7 @@ impl State {
     /// the folder row of its project it would be filed into.
     fn chat_drop_at(&self, dragged: &str, point: [f32; 2]) -> Option<ChatDrop> {
         let (project, _) = self.rail.drag.chat_rows.get(dragged)?;
+        let drawn = self.rail.drag.drawn_rows.borrow();
         // A rect a deleted folder left from an older frame takes nothing.
         let held = |id: &str| self.session.sidebar.shown().and_then(|l| l.folders.get(id)).is_some_and(|f| f.project_id == *project);
         let into = self.rail.drag.folder_rows.iter().find_map(|(id, (row_project, rect))| {
@@ -132,7 +138,8 @@ impl State {
         });
         into.or_else(|| {
             self.rail.drag.chat_rows.iter().find_map(|(id, (row_project, rect))| {
-                (inside(point, *rect) && row_project == project && self.chat_takes_drop(project, id, dragged)).then(|| ChatDrop {
+                let target = inside(point, *rect) && row_project == project && drawn.contains(id);
+                (target && self.chat_takes_drop(project, id, dragged)).then(|| ChatDrop {
                     project: project.clone(),
                     target: id.clone(),
                     edge: drop_edge(point[1], *rect),

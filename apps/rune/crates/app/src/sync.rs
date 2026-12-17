@@ -1385,6 +1385,8 @@ impl State {
             self.session.sidebar.reordered_unread = true;
         }
         let active = self.session.projects.store.active_project_id.clone();
+        // What the step changed, not how the store differs from the record, makes an edit.
+        let arrangement = crate::sidebar_sync::store_arrangement(&self.session.projects.store).1;
         let out = projects::step(&mut self.session.projects, event, &mut Uuid);
         self.run(out.effects);
         if self.session.projects.store.active_project_id != active {
@@ -1393,7 +1395,7 @@ impl State {
         }
         self.show_active_project();
         self.project_settings_check_target();
-        self.sidebar_store_changed();
+        self.sidebar_store_changed(Some(&arrangement));
     }
 
     /// Activate a project workspace. A bulk close's writes may still be on the wire when its

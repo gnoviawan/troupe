@@ -94,8 +94,11 @@ interface RailProjectChatRowProps extends React.ComponentPropsWithoutRef<'button
   onDragChatEnd: () => void
   menuActions: Omit<ChatRowMenuActions, 'onDelete'>
   onRequestDelete: (entry: ProjectChatEntry) => void
-  /** Opens the row's inline rename field (menu "Rename" or F2). */
-  onRequestRename: (entry: ProjectChatEntry) => void
+  /**
+   * Opens the row's inline rename field (menu "Rename" or F2). Absent on an
+   * archived row: the Archived shelf has no rename field, so it offers none.
+   */
+  onRequestRename?: (entry: ProjectChatEntry) => void
   onMenuOpenChange: (open: boolean) => void
   /** Pin and move this chat (shared sidebar layout); absent on the peek or before it is read. */
   arrange?: ChatArrange
@@ -185,7 +188,9 @@ function RailProjectChatRow({
                 event.preventDefault()
                 const rect = event.currentTarget.getBoundingClientRect()
                 arrange.drop(reorderDraggedId, chatDropEdge(event.clientY, rect))
-                onDropMark?.(null)
+                // The move can take the dragged row out of the list, and an unmounted
+                // drag source gets no dragend: end the drag here, as a pane drop does.
+                onDragChatEnd()
               }
             : undefined
         }
@@ -224,7 +229,7 @@ function RailProjectChatRow({
             }}
             {...{ [RAIL_CHAT_ROW_ATTR]: entry.id }}
             onKeyDown={(event) => {
-              if (isRenameKey(event)) {
+              if (onRequestRename && isRenameKey(event)) {
                 event.preventDefault()
                 onRequestRename(entry)
                 return
@@ -431,7 +436,7 @@ export function RailProjectChats({
   const editingFolderId = useRailFolderRename((state) => state.editingId)
   // A collapsed row is a bare icon: its rename field shows in the peek.
   const showRenameField = (id: string): boolean => rename.editingId === id && (!collapsed || peek)
-  const { startChatDrag, dragPayload } = usePaneDnd()
+  const { startChatDrag, endChatDrag, dragPayload } = usePaneDnd()
   const [hoveredChatId, setHoveredChatId] = useState<string | null>(null)
   const [peekOpen, setPeekOpen] = useState(false)
   // A drag from the peek keeps the peek mounted (hidden) until the drag
@@ -471,8 +476,9 @@ export function RailProjectChats({
   const [dropMark, setDropMark] = useState<{ id: string; edge: ChatDropEdge } | null>(null)
   const endDragChat = useCallback(() => {
     setDropMark(null)
+    endChatDrag()
     onChatDragEnd?.()
-  }, [onChatDragEnd])
+  }, [endChatDrag, onChatDragEnd])
   // A chat of this list being dragged can be dropped between its rows to reorder them.
   const reorderDraggedId =
     !peek && draggedChatId && cards.some((card) => card.entry.id === draggedChatId)
@@ -598,7 +604,6 @@ export function RailProjectChats({
                 onDragChatEnd={endDragChat}
                 menuActions={menuActions}
                 onRequestDelete={requestDelete}
-                onRequestRename={rename.onStart}
                 onMenuOpenChange={changeChatMenuOpen}
                 arrange={arrangeFor(card.entry.id)}
               />

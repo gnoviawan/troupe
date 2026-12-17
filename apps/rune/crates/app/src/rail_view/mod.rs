@@ -208,6 +208,8 @@ thread_local! {
 fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Option<El>) -> El {
     #[cfg(test)]
     LIST_BUILDS.with(|n| n.set(n.get() + 1));
+    // The rows drawn below take a chat drop; a reused build draws the same ones.
+    s.rail.drag.drawn_rows.borrow_mut().clear();
     let ix = &RailIndex::new(s);
     let mut projects = col()
         .w_full()

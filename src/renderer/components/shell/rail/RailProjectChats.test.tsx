@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   paneDnd: {
     startChatDrag: vi.fn(),
+    endChatDrag: vi.fn(),
     dragPayload: null as { type: 'chat'; sessionId: string } | null
   }
 }))
@@ -308,12 +309,15 @@ describe('RailProjectChats', () => {
     // (`chatDropEdge` has its own test).
     fireEvent.dragOver(target, { clientY: -1, dataTransfer: { dropEffect: 'none' } })
     expect(target.closest('[data-drop-edge]')).toHaveAttribute('data-drop-edge', 'after')
+    mocks.paneDnd.endChatDrag.mockClear()
     fireEvent.drop(target, { clientY: -1, dataTransfer: { dropEffect: 'move' } })
     expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
       'Chat a',
       'Chat c',
       'Chat b'
     ])
+    // The drop ends the pane drag itself: a moved row may get no dragend.
+    expect(mocks.paneDnd.endChatDrag).toHaveBeenCalledTimes(1)
     expect(document.querySelector('[data-drop-edge]')).toBeNull()
     expect(mocks.logFrontendError).toHaveBeenCalledWith({
       level: 'info',
@@ -422,6 +426,38 @@ describe('RailProjectChats', () => {
     expect(screen.getByRole('textbox', { name: 'Rename folder New folder' })).toBeInTheDocument()
     act(() => useRailFolderRename.getState().stop())
     expect(screen.queryByRole('button', { name: 'New folder, folder, 0 chats' })).toBeNull()
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('offers no Rename on an archived chat (the shelf has no rename field)', async () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2)] })
+    useSidebarLayoutStore.setState({
+      layout: emptySidebarLayout(),
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+    render(<RailProjectChats project={project} isOpenProject />)
+    act(() => {
+      useSidebarLayoutStore
+        .getState()
+        .dispatch({ op: 'setArchived', id: 'a', archived: true, at: 10 })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Archived (1)' }))
+    const archivedList = screen.getByRole('list', { name: 'Archived chats' })
+    const row = within(archivedList).getByRole('button', { name: 'Chat a' })
+    fireEvent.keyDown(row, { key: 'F2' })
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    fireEvent.contextMenu(row)
+    const menu = await screen.findByTestId('rail-chat-menu')
+    const items = within(menu)
+      .getAllByRole('menuitem')
+      .map((item) => item.textContent?.trim())
+    expect(items).toContain('Unarchive')
+    expect(items).not.toContain('Rename')
     useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   })
 
