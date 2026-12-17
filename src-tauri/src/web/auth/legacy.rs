@@ -91,6 +91,9 @@ impl RemoteAuth {
             .filter(|id| crate::web::store::is_valid_legacy_device_id(id))
             .map(str::to_string);
         let mut registry = self.registry.write();
+        if registry.is_forgotten_key(public_spki) {
+            return Err(Error::Revoked);
+        }
         if let Some(index) = registry
             .devices
             .iter()
@@ -159,6 +162,9 @@ impl RemoteAuth {
         let access = if policy.forces_view_only() { Access::ViewOnly } else { access };
         let credential = Credential::generate().map_err(|_| Error::Unavailable)?;
         let mut registry = self.registry.write();
+        if registry.is_forgotten_compat_id(device_id) {
+            return Err(Error::Revoked);
+        }
         if let Some(index) = registry.devices.iter().position(|device| device.id == device_id) {
             if registry.devices[index].origin != DeviceOrigin::Compat {
                 log::warn!("Legacy token client claimed an existing signed device id; compat enrollment refused");

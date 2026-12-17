@@ -115,10 +115,20 @@ pub struct DeviceRegistry {
     /// counts as owner-settled.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ceiling_capped_devices: Vec<String>,
+    /// Keys of signed devices the owner deleted. Deleting a record must not
+    /// re-admit its key: Troupe Connect and legacy-token enrollment refuse a
+    /// listed key exactly as they refuse a revoked row. Only an owner-issued
+    /// pairing code admits it again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forgotten_keys: Vec<String>,
+    /// Ids of deleted compatibility (v1 shared-token) devices, refused by
+    /// compat enrollment for the same reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forgotten_compat_ids: Vec<String>,
 }
 impl Default for DeviceRegistry {
     fn default() -> Self {
-        Self { host_id: String::new(), version: 1, require_approval: false, identity_generation: 0, devices: vec![], ceiling_capped_devices: vec![] }
+        Self { host_id: String::new(), version: 1, require_approval: false, identity_generation: 0, devices: vec![], ceiling_capped_devices: vec![], forgotten_keys: vec![], forgotten_compat_ids: vec![] }
     }
 }
 impl DeviceRegistry {
@@ -126,6 +136,8 @@ impl DeviceRegistry {
         if self.identity_generation != generation || self.host_id != host_id {
             self.devices.clear();
             self.ceiling_capped_devices.clear();
+            self.forgotten_keys.clear();
+            self.forgotten_compat_ids.clear();
             self.host_id = host_id.to_string();
             self.identity_generation = generation;
         }
@@ -205,6 +217,39 @@ impl DeviceRegistry {
     pub fn revoke(&mut self, dir: &Path, id: &str) -> Result<()> {
         self.change(dir, |s| { s.device(id)?.revoked = true; s.settle_ceiling_cap(id); Ok(()) })
     }
+    /// Undo a revocation. The device comes back view-only so a restore never
+    /// hands out more than the owner then chooses to raise it to.
+    pub fn restore(&mut self, dir: &Path, id: &str) -> Result<()> {
+        self.change(dir, |s| {
+            let d = s.device(id)?;
+            d.revoked = false;
+            d.access = Access::ViewOnly;
+            d.approval_code_hash = None;
+            s.settle_ceiling_cap(id);
+            Ok(())
+        })
+    }
+    /// Delete a device's record and keep a tombstone of its key, so the
+    /// deleted device cannot enroll itself again.
+    pub fn forget(&mut self, dir: &Path, id: &str) -> Result<()> {
+        self.change(dir, |s| {
+            let d = s.device(id)?;
+            if matches!(d.origin, DeviceOrigin::Compat) {
+                let compat_id = d.id.clone();
+                if !s.forgotten_compat_ids.contains(&compat_id) {
+                    s.forgotten_compat_ids.push(compat_id);
+                }
+            } else if !d.public_spki.is_empty() {
+                let key = d.public_spki.clone();
+                if !s.forgotten_keys.contains(&key) {
+                    s.forgotten_keys.push(key);
+                }
+            }
+            s.devices.retain(|d| d.id != id);
+            s.settle_ceiling_cap(id);
+            Ok(())
+        })
+    }
     pub fn approve(&mut self, dir: &Path, id: &str, access: Access) -> Result<()> {
         self.change(dir, |s| {
             let d = s.device(id)?;
@@ -262,6 +307,12 @@ impl DeviceRegistry {
     }
     pub fn touch_last_seen(&mut self, dir: &Path, id: &str, time: u64) -> Result<()> {
         self.change(dir, |s| { s.device(id)?.last_seen = time; Ok(()) })
+    }
+    pub fn is_forgotten_key(&self, public_spki: &str) -> bool {
+        self.forgotten_keys.iter().any(|key| key == public_spki)
+    }
+    pub fn is_forgotten_compat_id(&self, id: &str) -> bool {
+        self.forgotten_compat_ids.iter().any(|known| known == id)
     }
     fn device(&mut self, id: &str) -> Result<&mut Device> { self.devices.iter_mut().find(|d| d.id == id).ok_or(Error::MissingDevice) }
     pub fn list_public(&self) -> Vec<PublicDevice> {

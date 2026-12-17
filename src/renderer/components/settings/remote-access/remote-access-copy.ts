@@ -71,6 +71,7 @@ export const REMOTE_ACCESS_COPY = {
   'status.connecting.title': 'Connecting {name}…',
   'status.connecting.body': 'This takes a few seconds.',
   'status.online.title': '{name} is online',
+  'status.online.body': 'Your devices can open it at app.usetroupe.dev.',
   'status.onlineViewOnly.body':
     'Your devices can open it at app.usetroupe.dev. They can only view.',
   'status.onlineViewOnly.link': 'Let devices make changes',
@@ -84,6 +85,10 @@ export const REMOTE_ACCESS_COPY = {
   'status.limit.body':
     "You've linked {n} of {max} computers. Disconnect one below or upgrade to Pro.",
   'status.limit.link': 'Show my computers',
+  'status.linkLost.title': "Troupe Connect lost {name}'s link",
+  'status.linkLost.body':
+    'Your devices cannot reach it through Troupe Connect until you link it again.',
+  'status.linkLost.action': 'Link again',
   'status.adminOff.title': 'Remote access is turned off',
   'status.adminOff.body': 'Your administrator turned it off on this computer.',
 
@@ -150,8 +155,19 @@ export const REMOTE_ACCESS_COPY = {
   'devices.remove.confirmLegacy':
     'Remove {device}? It uses the server token, so it can join again until you rotate that token.',
   'devices.legacy.pairAgain': 'Pair again',
+  'hosts.needsPairing':
+    "{host} no longer accepts this device's key. Pair again to connect with a new one.",
   'devices.lower.confirm':
     "Change this device to View only? You'll lose full control here, including managing devices. Only another device that can make changes can undo this.",
+  'devices.removed.title': 'Removed devices ({n})',
+  'devices.removed.body':
+    "They can't connect. Restore one to let it back in as view only, or delete it.",
+  'devices.removed.tag': 'Removed',
+  'devices.removed.deniedTag': 'Denied',
+  'devices.removed.restore': 'Restore',
+  'devices.removed.delete': 'Delete',
+  'devices.removed.deleteConfirm':
+    'Delete {device}? It disappears from this list and stays blocked. To let it back in, pair it again with a new code.',
   'devices.empty.title': 'No devices yet',
   'devices.empty.body': 'Sign in with GitHub on your phone at app.usetroupe.dev. It shows up here.',
 

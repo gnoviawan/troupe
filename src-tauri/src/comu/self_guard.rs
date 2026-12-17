@@ -8,9 +8,16 @@
 use serde_json::Value;
 use troupe_comu_engine::WindowOwnerInfo;
 
+/// Under Rune desktop the host runs in `troupe-server`, a child of the
+/// `troupe-rune` window process, so `own_pid` alone does not cover Troupe's
+/// windows: both binaries are named here.
 const SELF_IDENTIFIERS: &[&str] = &[
     "troupe",
     "troupe.exe",
+    "troupe-rune",
+    "troupe-rune.exe",
+    "troupe-server",
+    "troupe-server.exe",
     "termul-manager",
     "termul-manager.exe",
     "com.termul-manager.app",

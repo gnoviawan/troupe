@@ -766,6 +766,9 @@ impl RemoteAuth {
             k.0 != dir_key || now.saturating_sub(v.issued_at_ms) <= CONNECT_RETRY_TTL_MS
         });
 
+        if registry.is_forgotten_key(public_spki) {
+            return Err(PairingError::Revoked);
+        }
         if let Some(index) = registry
             .devices
             .iter()

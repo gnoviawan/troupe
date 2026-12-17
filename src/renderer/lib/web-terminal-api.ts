@@ -36,11 +36,16 @@ import {
   RECONNECT_STABLE_MS
 } from './acp-transport/ws-transport-timing'
 import {
+  activeHostHasRelayRoute,
   isSamePageOrigin,
   resolveActiveHostBaseUrl,
   resolveActiveHostWsUrl
 } from './active-host-route'
-import { getActiveRemoteRoute, getActiveRemoteWsUrl } from './active-remote-route'
+import {
+  getActiveRemoteRoute,
+  getActiveRemoteWsUrl,
+  subscribeActiveRemoteRoute
+} from './active-remote-route'
 import { getAuthRecoveryGeneration } from './auth-recovery-generation'
 import {
   createWebCommandEditorTransport,
@@ -154,6 +159,24 @@ interface TerminalTracker {
   disconnected: boolean
 }
 
+/** The adopted route's `/terminal/ws` URL, waiting up to `timeoutMs` for one. */
+function waitForActiveRemoteWsUrl(timeoutMs: number): Promise<string | null> {
+  const now = getActiveRemoteWsUrl('/terminal/ws')
+  if (now) return Promise.resolve(now)
+  return new Promise((resolve) => {
+    const finish = (url: string | null): void => {
+      clearTimeout(timer)
+      unsubscribe()
+      resolve(url)
+    }
+    const timer = setTimeout(() => finish(null), timeoutMs)
+    const unsubscribe = subscribeActiveRemoteRoute(() => {
+      const url = getActiveRemoteWsUrl('/terminal/ws')
+      if (url) finish(url)
+    })
+  })
+}
+
 export class WebTerminalClient {
   private socket: WebSocket | null = null
   private authed = false
@@ -197,10 +220,15 @@ export class WebTerminalClient {
     () => this.onHostAnswered(),
     undefined,
     async () => {
-      const base = this.explicitUrl ? null : await resolveActiveHostBaseUrl()
-      return probeHostHealth(base)
+      if (this.explicitUrl) return probeHostHealth(null)
+      // A relay host answers when the control channel's route race adopts a route
+      // to it again; `/health` on the relay's bare origin is the Connect service.
+      if (await activeHostHasRelayRoute()) return getActiveRemoteRoute() !== null
+      return probeHostHealth(await resolveActiveHostBaseUrl())
     }
   )
+  /** While `host-offline`: reconnect as soon as the control channel adopts a route. */
+  private routeWatch: (() => void) | null = null
   /** Story 10 (F9): handshake bound for the in-flight `connect()` — torn
    * down socket's timer is cleared on open/error/close/forceReconnect. */
   private connectTimer: ReturnType<typeof setTimeout> | null = null
@@ -365,9 +393,14 @@ export class WebTerminalClient {
     return this.connectionState
   }
 
-  /** User retry (or a wake signal) while `host-offline`: ask `/health` now. */
+  /**
+   * The user's Reconnect. In `host-offline` it asks now whether the host answers;
+   * otherwise it re-arms a reconnect loop whose budget ran out while the control
+   * channel was offline.
+   */
   retryHostOffline(): void {
-    this.hostProbe.probeNow()
+    if (this.hostOffline) this.hostProbe.probeNow()
+    else this.ensureReconnectArmed()
   }
 
   /**
@@ -810,7 +843,19 @@ export class WebTerminalClient {
         targetUrl: string | null
         useDeviceChallengeAuth: boolean
       }> => {
-        const activeRemoteWs = !this.explicitUrl ? getActiveRemoteWsUrl('/terminal/ws') : null
+        let activeRemoteWs = !this.explicitUrl ? getActiveRemoteWsUrl('/terminal/ws') : null
+        if (
+          !activeRemoteWs &&
+          !this.explicitUrl &&
+          !onPageHost &&
+          (await activeHostHasRelayRoute())
+        ) {
+          // The control channel is still racing (or re-racing after an outage) for a
+          // route. Dialling the relay's bare origin would reach the Connect service,
+          // not the host, and skip the end-to-end encryption: wait for the route.
+          activeRemoteWs = await waitForActiveRemoteWsUrl(HANDSHAKE_TIMEOUT_MS)
+          if (!activeRemoteWs) return { targetUrl: null, useDeviceChallengeAuth: false }
+        }
         const targetUrl =
           activeRemoteWs ??
           (onPageHost ? this.url : await resolveActiveHostWsUrl('/terminal/ws', this.url))
@@ -1513,6 +1558,7 @@ export class WebTerminalClient {
     this.clearConnectTimer()
     this.clearStableTimer()
     this.hostProbe.stop()
+    this.stopRouteWatch()
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     this.rejectPending()
     // Story 10: dispose drops every buffered input (in-memory only).
@@ -1715,13 +1761,22 @@ export class WebTerminalClient {
       source: 'WebTerminalClient.hostOffline',
       message: 'host closed /terminal/ws with 1001 (host stopping); probing /health slowly'
     })
+    this.routeWatch ??= subscribeActiveRemoteRoute(() => {
+      if (this.hostOffline && getActiveRemoteRoute()) this.hostProbe.probeNow()
+    })
     this.hostProbe.start()
+  }
+
+  private stopRouteWatch(): void {
+    this.routeWatch?.()
+    this.routeWatch = null
   }
 
   /** `/health` answered: leave `host-offline` and reconnect once with a fresh budget. */
   private onHostAnswered(): void {
     if (this.disposed || !this.hostOffline) return
     this.hostOffline = false
+    this.stopRouteWatch()
     this.reconnectAttempt = 0
     this.reconnectExhausted = false
     this.emitConnectionState('reconnecting')

@@ -138,4 +138,8 @@ pub struct ConnectLinkStatus {
     pub active_hosts: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    /// Troupe Connect answered `HOST_NOT_LINKED`: it has no record of this
+    /// linked host. Linking again restores it.
+    #[serde(default)]
+    pub link_lost: bool,
 }

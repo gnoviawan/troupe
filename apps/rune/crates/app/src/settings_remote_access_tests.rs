@@ -150,6 +150,28 @@ fn status_card_connecting_online_and_view_only_link() {
 }
 
 #[test]
+fn status_card_link_lost_offers_link_again_which_relinks() {
+    let mut rt = page(|s| {
+        signed_in(s);
+        linked(s, false);
+        let status = s.troupe_connect.model.host_status.as_mut().unwrap();
+        status.link_lost = true;
+        status.last_error = Some("Troupe Connect no longer has this computer linked. Link it again.".into());
+    });
+    assert_eq!(status_title(&rt), "Troupe Connect lost HOME's link");
+    assert!(shows(&rt, "Your devices cannot reach it through Troupe Connect until you link it again."));
+    assert!(shows(&rt, "Link lost · "), "the Reachable row names the lost link, not Connecting");
+    assert!(!shows(&rt, "Connecting HOME…"));
+    assert!(present(&rt, "remote-access-status-link-again"));
+
+    rt.state.troupe_connect.sent.clear();
+    tap(&mut rt, "remote-access-status-link-again");
+    let sent: Vec<_> = rt.state.troupe_connect.sent.iter().map(|(tag, req)| (tag.clone(), req.path.clone())).collect();
+    assert_eq!(sent, vec![(ConnectFetch::LinkHost, "/connect/link".to_owned())]);
+    assert!(rt.state.troupe_connect.model.linking_host);
+}
+
+#[test]
 fn status_card_needs_you_and_admin_off() {
     let rt = page(|s| linked(s, true));
     assert_eq!(status_title(&rt), "Sign in again to keep HOME online");

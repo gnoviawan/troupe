@@ -109,7 +109,8 @@ export function ComputersGroup(props: ComputersGroupProps): React.JSX.Element {
             linked: true,
             online: host.online,
             directRoute: false,
-            needsYou: false
+            needsYou: false,
+            linkLost: false
           })
           const details = [
             remoteAccessStatusWord(status),

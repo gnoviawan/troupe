@@ -28,11 +28,13 @@ import { type DeviceCredential, deviceDigest } from './device-credential'
 import {
   __resetDeviceSessionsForTesting,
   clearDeviceSession,
+  DEVICE_HANDSHAKE_WAIT_MS,
   deviceFetch,
   getCachedDeviceSession,
   getDeviceSession,
   handleDeviceSessionRefusal,
-  SESSION_EXCHANGE_TIMEOUT_MS
+  SESSION_EXCHANGE_TIMEOUT_MS,
+  trackDeviceHandshake
 } from './device-session'
 import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
 import { getJson, postJsonOnce } from './ipc/http'
@@ -335,6 +337,60 @@ describe('device-session', () => {
     }))
     expect(res.ok).toBe(true)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledWith(`${window.location.origin}/projects`, {
+      method: 'GET',
+      headers: { Authorization: 'Bearer legacy-shared-token' }
+    })
+  })
+
+  it('waits for an in-flight /ws handshake that enrolls the device, then sends a session instead of no credential', async () => {
+    setActiveHostId('host-a')
+    const now = Date.now()
+    const apiAuthHeaders: Array<string | undefined> = []
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/auth/session/challenge')) {
+        return jsonResponse({ hostId: 'host-a', nonce: 'n-1', expiresAt: now + 30_000 })
+      }
+      if (url.endsWith('/api/auth/session')) {
+        return jsonResponse({ session: 'device-sess-1', expiresAt: now + 300_000 })
+      }
+      apiAuthHeaders.push((init?.headers as Record<string, string> | undefined)?.Authorization)
+      return jsonResponse({ success: true, data: [] })
+    })
+    let finishHandshake: () => void = () => {}
+    trackDeviceHandshake(
+      new Promise<void>((resolve) => {
+        finishHandshake = resolve
+      })
+    )
+
+    const pending = deviceFetch(`${window.location.origin}/worktree/list`, (auth) => ({
+      method: 'GET',
+      headers: auth
+    }))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(apiAuthHeaders).toEqual([])
+
+    await seedCredential('host-a', 'dev-1', 'cred-1')
+    finishHandshake()
+    expect((await pending).ok).toBe(true)
+    expect(apiAuthHeaders).toEqual(['Bearer device-sess-1'])
+  })
+
+  it('stops waiting for a stalled handshake after DEVICE_HANDSHAKE_WAIT_MS and uses the token path', async () => {
+    vi.useFakeTimers()
+    setWebAuthToken('legacy-shared-token')
+    fetchMock.mockResolvedValue(jsonResponse({ success: true, data: [] }))
+    trackDeviceHandshake(new Promise<void>(() => {}))
+
+    const pending = deviceFetch(`${window.location.origin}/projects`, (auth) => ({
+      method: 'GET',
+      headers: auth
+    }))
+    await vi.advanceTimersByTimeAsync(DEVICE_HANDSHAKE_WAIT_MS - 1)
+    expect(fetchMock).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect((await pending).ok).toBe(true)
     expect(fetchMock).toHaveBeenCalledWith(`${window.location.origin}/projects`, {
       method: 'GET',
       headers: { Authorization: 'Bearer legacy-shared-token' }

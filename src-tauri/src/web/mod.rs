@@ -224,6 +224,12 @@ pub async fn serve(
     // The owner's saved "Allow full control" choice (#2840) wins over the
     // startup flag; administrator policy still caps it in the write predicate.
     if let Some(saved) = remote_writes::load(&cfg.service_account_state_dir()) {
+        if cfg.allow_remote_writes && !saved {
+            warn!(
+                target: "termul::web::remote_writes",
+                "the saved \"Let my devices make changes\" choice turns remote writes off despite --allow-remote-writes"
+            );
+        }
         cfg.allow_remote_writes = saved && !remote_policy.forces_view_only();
     }
     {

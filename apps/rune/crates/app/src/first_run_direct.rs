@@ -112,6 +112,28 @@ impl State {
     }
 }
 
+/// The computer whose refused key this device dropped, when the link halted on it (#2983
+/// review): its id, if known, and the name the screen gives it.
+pub(crate) fn refused_key_host(s: &State) -> Option<(Option<String>, String)> {
+    let client::link::Status::Halted { code, .. } = &s.session.status else {
+        return None;
+    };
+    if !s.halt_needs_pairing(code) {
+        return None;
+    }
+    let active = &s.host_switcher.active_host_id;
+    let saved = (active != model::remote_cache::LOCAL_HOST_ID)
+        .then(|| s.remote_hosts.hosts().iter().find(|h| &h.id == active).cloned())
+        .flatten();
+    let host_id = saved.as_ref().map(|h| h.id.clone()).or_else(|| s.first_run.health_host_id.clone());
+    let name = saved
+        .map(|h| h.display_name)
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| computer_name(s, host_id.as_deref()));
+    let name = if name.trim().is_empty() { "This computer".to_owned() } else { name };
+    Some((host_id, name))
+}
+
 /// The name the screen gives this computer: the fleet's name for it, else the page's host.
 fn computer_name(s: &State, host_id: Option<&str>) -> String {
     if let Some(host) = host_id.and_then(|id| s.troupe_connect.model.fleet_hosts.iter().find(|h| h.host_id == id))

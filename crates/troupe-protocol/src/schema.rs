@@ -136,6 +136,9 @@ pub fn protocol_schema() -> Value {
     add::<ws::DevicesRequestChangesPayload>(g);
     add::<ws::DevicesRequestChangesReply>(g);
     add::<ws::DevicesRejectReply>(g);
+    add::<ws::DevicesRestorePayload>(g);
+    add::<ws::DevicesForgetPayload>(g);
+    add::<ws::DevicesForgetReply>(g);
     add::<ws::DeviceApprovedEvent>(g);
     add::<ws::DeviceRevokedEvent>(g);
     add::<ws::DeviceEnrolledEvent>(g);

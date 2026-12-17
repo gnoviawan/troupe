@@ -118,6 +118,8 @@ fn every_ws_request_round_trips() {
             WsRequestType::DevicesRequestChanges => {
                 let _ = round_trip::<DevicesRequestChangesPayload>(&label, body);
             }
+            WsRequestType::DevicesRestore => drop(round_trip::<DevicesRestorePayload>(&label, body)),
+            WsRequestType::DevicesForget => drop(round_trip::<DevicesForgetPayload>(&label, body)),
             WsRequestType::HttpInvoke => drop(round_trip::<HttpInvokeRequest>(&label, body)),
             WsRequestType::SshSessionRespondHostKey => {
                 drop(round_trip::<SshHostKeyAnswer>(&label, body));
@@ -146,6 +148,8 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "devices.reject" => drop(round_trip::<DevicesRejectReply>(label, body)),
         "devices.set_access" => drop(round_trip::<DevicePublic>(label, body)),
         "devices.request_changes" => drop(round_trip::<DevicesRequestChangesReply>(label, body)),
+        "devices.restore" => drop(round_trip::<DevicePublic>(label, body)),
+        "devices.forget" => drop(round_trip::<DevicesForgetReply>(label, body)),
         "subscribe" | "open_persisted_session" => {
             drop(round_trip::<SessionSubscribeReply>(label, body));
         }

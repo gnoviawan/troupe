@@ -26,6 +26,7 @@ import {
   removeSavedHostData,
   selectBestRouteForDesktopBrowser
 } from '@/lib/host-management'
+import { useHostsNeedingPairing } from '@/lib/host-pairing-needed'
 import { logFrontendError } from '@/lib/log-api'
 import { offlineChatCache } from '@/lib/offline-chat-cache'
 import {
@@ -67,6 +68,8 @@ export interface HostSwitcherProps {
   onSwitchHost?: (hostId: string) => void
   onAddHost?: () => void
   onReconnect?: (hostId: string) => void
+  /** Each new value opens the picker on its add-computer form (Pair again for a host off Connect). */
+  pairingRequest?: number
   onOpenCachedChat?: (hostId: string, chat: OfflineCachedChatSummary) => void
   now?: number
   className?: string
@@ -166,6 +169,7 @@ export function HostSwitcher({
   onSwitchHost,
   onAddHost,
   onReconnect,
+  pairingRequest,
   onOpenCachedChat,
   now,
   className
@@ -179,6 +183,7 @@ export function HostSwitcher({
   const thisE2eeOnly = useTroupeConnectStore((state) => Boolean(state.hostStatus?.e2eeOnly))
   const fleetHosts = useTroupeConnectStore((state) => state.fleetHosts)
   const controlChannel = useShownConnectionStore((state) => state.controlChannel)
+  const hostsNeedingPairing = useHostsNeedingPairing()
   const store = injectedHostsStore ?? savedHostsStore()
   const cache = injectedChatCache ?? offlineChatCache
 
@@ -260,6 +265,13 @@ export function HostSwitcher({
     }
   }, [open])
 
+  useEffect(() => {
+    if (!pairingRequest) return
+    setOpen(true)
+    setAddOpen(true)
+    setConnectError(null)
+  }, [pairingRequest, setOpen])
+
   // Fleet status goes stale after boot: re-read it when the picker opens and
   // every 30 s while it stays open, so a stopped computer turns Offline.
   useEffect(() => {
@@ -283,13 +295,14 @@ export function HostSwitcher({
     (hostId: string, isLocal: boolean): HostReachability => {
       if (hostStatuses && hostId in hostStatuses) return hostStatuses[hostId]
       if (isLocal && desktop) return 'online'
+      if (!isLocal && hostsNeedingPairing.includes(hostId)) return 'needs-pairing'
       if (hostId === activeId) return channelToReachability(controlChannel)
       // Troupe Connect knows whether the account's computers are online.
       const fleet = fleetById.get(hostId)
       if (fleet) return fleet.online ? 'online' : 'offline'
       return 'unknown'
     },
-    [hostStatuses, desktop, activeId, controlChannel, fleetById]
+    [hostStatuses, desktop, activeId, controlChannel, fleetById, hostsNeedingPairing]
   )
 
   const { visibleHosts, archivedHosts } = useMemo(() => {

@@ -339,16 +339,15 @@ fn persisted_session_project(env: &HandlerEnv, session_id: &str) -> Option<Strin
 /// Resolve the stable owner of `tab_id`: user tabs record their owner on
 /// `BrowserHost` at open time; live agent tabs resolve through the core
 /// `TabRegistry` with the same live-agent check as `core/tabs.rs:595-605`.
+/// An agent tab has no opener principal: any write-class connection
+/// subscribed to the owning chat may watch it, whether it holds the host
+/// token or the desktop's host-local credential (`authorize_tab` checks both).
 fn resolve_owner(host: &BrowserHost, tab_id: &str) -> Option<TabOwner> {
     if let Some(owner) = host.tab_owner(tab_id) {
         return Some(owner);
     }
     let (session_id, project_id) = crate::browser_automation::agent_tab_owner(tab_id)?;
-    Some(TabOwner::new(
-        session_id,
-        project_id,
-        Some("host-token".into()),
-    ))
+    Some(TabOwner::new(session_id, project_id, None))
 }
 
 fn authorize_tab(

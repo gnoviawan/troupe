@@ -9337,7 +9337,6 @@ dependencies = [
  "aes-gcm",
  "agent-client-protocol",
  "anyhow",
- "async-process",
  "async-trait",
  "axum",
  "base64 0.22.1",

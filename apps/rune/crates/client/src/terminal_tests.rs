@@ -552,6 +552,47 @@ mod direct {
         assert_eq!(sent[0]["payload"]["credential"], "device-credential");
     }
 
+    /// #2983: `Signed terminal challenge refused: AUTH_REVOKED` came back every 3-10 s for a
+    /// day. The refusal drops the key and halts the terminal link.
+    #[test]
+    fn a_revoked_key_on_the_terminal_is_dropped_and_nothing_retries() {
+        for code in ["AUTH_REVOKED", "DEVICE_REVOKED", "AUTH_NOT_APPROVED", "AUTH_UNKNOWN_CREDENTIAL"] {
+            let (device, _) = device(true);
+            let mut client = TerminalClient::new(direct_config(device.clone()));
+            let (socket, _) = open(&mut client);
+            let fx: Vec<_> =
+                client.step(Event::Socket(SocketEvent::Text(socket, challenge_frame())), 0.1).into_iter().collect();
+            let id = sends(&fx)[0]["id"].clone();
+            let refusal = json!({ "id": id, "success": false, "error": code, "code": code }).to_string();
+            let fx: Vec<_> = client.step(Event::Socket(SocketEvent::Text(socket, refusal)), 0.2).into_iter().collect();
+            assert!(
+                fx.iter().any(|e| matches!(e, Effect::Output(crate::terminal::Output::Status(crate::link::Status::Halted { code: c, .. })) if c == code)),
+                "{code}: {fx:?}"
+            );
+            assert!(!device.has_stored_credential_for(HOST), "{code}: the refused key is still saved");
+            client.step(Event::Socket(SocketEvent::Closed { socket, code: None }), 0.3);
+            for at in [3.0, 10.0, 60.0, 600.0] {
+                let fx: Vec<_> = client.step(Event::Tick, at).into_iter().collect();
+                assert!(!fx.iter().any(|e| matches!(e, Effect::Open { .. })), "{code}: reopened at {at}: {fx:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_token_refusal_on_the_terminal_keeps_the_device_key() {
+        let (device, _) = device(true);
+        let mut config = direct_config(device.clone());
+        config.expected_host_id = Some("host-x".into());
+        let mut client = TerminalClient::new(config);
+        let (socket, _) = open(&mut client);
+        let fx: Vec<_> =
+            client.step(Event::Socket(SocketEvent::Text(socket, challenge_frame())), 0.1).into_iter().collect();
+        let id = sends(&fx)[0]["id"].clone();
+        let refusal = json!({ "id": id, "success": false, "error": "no", "code": "AUTH_REVOKED" }).to_string();
+        client.step(Event::Socket(SocketEvent::Text(socket, refusal)), 0.2);
+        assert!(device.has_stored_credential_for(HOST), "a token authenticate never spends the device key");
+    }
+
     #[test]
     fn a_direct_host_that_sends_no_challenge_gets_the_token_after_the_wait() {
         let (device, _) = device(true);
