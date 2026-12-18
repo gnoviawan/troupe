@@ -31,6 +31,7 @@ pub fn is_durable_event(type_: &str) -> bool {
             | "comu_session_active"
             | "agent_working"
             | "background_commands"
+            | "prompt_suggestions"
             | "auth_required"
             | "agent_spawned"
             | "agent_disconnected"

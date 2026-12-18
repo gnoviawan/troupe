@@ -218,6 +218,11 @@ pub const EVENT_AGENT_WORKING: &str = "acp:agent_working";
 /// The commands an agent left running in a session changed (live only, never
 /// persisted: see `session::background_commands`).
 pub const EVENT_BACKGROUND_COMMANDS: &str = "acp:background_commands";
+/// Event name: the agent replaced the prompts it predicts the user will send
+/// next (ACP `prompt_suggestions_update`). Live only, never persisted; an
+/// empty list withdraws them. Payload:
+/// `manager::prompt_suggestions::PromptSuggestionsEvent`.
+pub const EVENT_PROMPT_SUGGESTIONS: &str = "acp:prompt_suggestions";
 /// Event name: the agent tried to open a browser URL on a headless host and
 /// the POSIX browser shim captured it (spec-acp-terminal-auth). Agent-level
 /// (`sid = None`); the payload carries `{agentId, url}` so the renderer can

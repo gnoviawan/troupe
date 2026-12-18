@@ -35,6 +35,20 @@
       "working": true
     }
   },
+  "prompt_suggestions": {
+    "sid": "sess-b9ac9edb",
+    "seq": 31,
+    "type": "prompt_suggestions",
+    "payload": {
+      "agentId": "e57cf051-ca37-42f1-ba67-7be8bfeb93c0",
+      "sessionId": "sess-b9ac9edb",
+      "suggestions": [
+        {
+          "text": "Run the test suite and fix what breaks"
+        }
+      ]
+    }
+  },
   "auth_required": {
     "sid": null,
     "seq": 0,

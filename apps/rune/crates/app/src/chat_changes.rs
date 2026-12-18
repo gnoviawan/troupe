@@ -203,6 +203,7 @@ impl State {
     /// full-window diagram closed, and when this tick wants to run next.
     pub(crate) fn chat_changes_tick(&mut self) -> (bool, Option<f64>) {
         let changed = self.table_zoom_tick() | self.diagram_zoom_tick();
+        self.suggestion_left_tick();
         self.read_changes_seen();
         self.skill_index_tick();
         let visible = crate::view::active_chat_session(self);
