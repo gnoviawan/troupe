@@ -10,7 +10,7 @@ use crate::add_computer::{Tab, WATCH_SECS};
 use crate::add_computer_view::add_computer_steps;
 use crate::device_trust_tests::shows;
 use crate::settings_troupe_connect_api::{ConnectApiError, ConnectControlAsk};
-use crate::settings_troupe_connect_tests::sample_session;
+use crate::settings_troupe_connect_tests::{fleet_reply, sample_session};
 use crate::tests::{loaded, present, tap};
 
 const SIGNED_OUT: &str = "Sign in during setup and your other computers appear here.";
@@ -78,6 +78,41 @@ fn approvals(rt: &Runtime<State>) -> Vec<(String, Option<serde_json::Value>)> {
         .filter(|sent| matches!(sent.ask, ConnectControlAsk::ApproveHostRequest { .. }))
         .map(|sent| (sent.url.clone(), sent.body.clone()))
         .collect()
+}
+
+/// The account answers the last fleet read sent.
+fn reply_last_fleet(rt: &mut Runtime<State>, result: Result<serde_json::Value, ConnectApiError>) {
+    let ask = rt
+        .state
+        .troupe_connect
+        .sent_control
+        .iter()
+        .rev()
+        .find(|sent| matches!(sent.ask, ConnectControlAsk::Fleet { .. }))
+        .map(|sent| sent.ask.clone())
+        .expect("a fleet read");
+    rt.update_if(move |s, _| {
+        s.troupe_connect_control_replied(ask.clone(), result.clone());
+        true
+    });
+    rt.frame(0.016);
+}
+
+fn read_failed(rt: &mut Runtime<State>) {
+    let down = ConnectApiError { status: 503, code: Some("UNAVAILABLE".into()), message: "Connect is down.".into(), details: None };
+    reply_last_fleet(rt, Err(down));
+}
+
+fn focused(rt: &mut Runtime<State>) -> Option<String> {
+    let mut out = None;
+    rt.update(|_, tx| out = tx.focused().map(str::to_owned));
+    out
+}
+
+fn press(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
+    rt.frame(0.016);
+    rt.frame(0.032);
 }
 
 fn fleet_reads(rt: &Runtime<State>) -> usize {
@@ -171,10 +206,97 @@ fn a_code_no_server_asked_with_reads_the_account_again_then_says_it_does_not_mat
     assert!(approvals(&rt).is_empty());
 
     // The read lands without a matching request.
-    rt.state.troupe_connect.fleet_floor = rt.state.troupe_connect.fleet_seq;
+    reply_last_fleet(&mut rt, Ok(fleet_reply(&[])));
     tick(&mut rt);
     assert!(shows(&rt, "Approval code does not match."));
     assert!(approvals(&rt).is_empty());
+}
+
+/// An approval that lands while a code waits is not the read the code waits for: it only makes
+/// older reads stale. The code waits for the read sent after it.
+#[test]
+fn an_approval_landing_meanwhile_is_not_the_read_a_waiting_code_needs() {
+    let mut rt = steps(true, Tab::Server, vec![request()]);
+    type_into(&mut rt, "add-computer-code", "482913");
+    tap(&mut rt, "add-computer-approve");
+    assert_eq!(approvals(&rt).len(), 1, "the approval for 482913 is out");
+    rt.update_if(|s, _| {
+        s.add_computer_hide();
+        s.add_computer_show(Tab::Server);
+        true
+    });
+    rt.frame(0.016);
+    type_into(&mut rt, "add-computer-code", "111111");
+    tap(&mut rt, "add-computer-approve");
+    assert_eq!(fleet_reads(&rt), 1);
+
+    answer(&mut rt, Ok(json!({})));
+    tick(&mut rt);
+    assert!(!shows(&rt, "Approval code does not match."), "no read has landed yet");
+    assert!(rt.state.add_computer_busy(), "still waiting for the read");
+
+    reply_last_fleet(&mut rt, Ok(fleet_reply(&[])));
+    tick(&mut rt);
+    assert!(shows(&rt, "Approval code does not match."));
+}
+
+/// A read that fails is not a mismatch: it says why, and the code stays to try again.
+#[test]
+fn a_failed_account_read_says_so_not_does_not_match_and_the_code_stays() {
+    let mut rt = steps(true, Tab::Server, vec![]);
+    type_into(&mut rt, "add-computer-code", "482913");
+    tap(&mut rt, "add-computer-approve");
+    read_failed(&mut rt);
+    tick(&mut rt);
+    let error = rt.state.troupe_connect.model.error.clone().expect("the read error");
+    let line = format!("Could not refresh your computers: {error}");
+    assert!(shows(&rt, &line), "{line}");
+    assert!(!shows(&rt, "Approval code does not match."));
+    assert_eq!(rt.state.add_computer.code.text, "482913");
+    assert!(!rt.state.add_computer_busy(), "Approve works again");
+
+    // The next watch read succeeds: the error goes.
+    rt.state.now += WATCH_SECS;
+    tick(&mut rt);
+    reply_last_fleet(&mut rt, Ok(fleet_reply(&[])));
+    tick(&mut rt);
+    assert!(!present(&rt, "add-computer-server-error"));
+}
+
+/// Signed out there is nothing to watch: no deadline keeps the app waking. Signing in starts
+/// the watch one interval out.
+#[test]
+fn signed_out_the_steps_ask_for_no_wake_until_sign_in_starts_the_watch() {
+    let mut rt = steps(false, Tab::Screen, vec![]);
+    let now = rt.state.now;
+    let (_, next) = rt.state.add_computer_tick(now + 60.0);
+    assert_eq!(next, None, "nothing to watch signed out");
+    rt.state.troupe_connect.model.session = Some(sample_session());
+    let (_, next) = rt.state.add_computer_tick(now + 61.0);
+    assert_eq!(next, Some(now + 61.0 + WATCH_SECS));
+    assert_eq!(fleet_reads(&rt), 0, "the first read waits one interval");
+}
+
+/// Arrows pick the next tab and focus it, and Tab visits only the chosen one (React's roving
+/// tabIndex).
+#[test]
+fn arrows_pick_the_next_tab_and_focus_it_and_tab_visits_only_the_chosen_one() {
+    let mut rt = steps(true, Tab::Screen, vec![]);
+    press(&mut rt, Key::Tab);
+    assert_eq!(focused(&mut rt).as_deref(), Some("add-computer-tab-screen"));
+    press(&mut rt, Key::Right);
+    assert_eq!(focused(&mut rt).as_deref(), Some("add-computer-tab-server"));
+    assert_eq!(rt.state.add_computer.tab, Tab::Server);
+    assert!(present(&rt, "add-computer-panel-server"));
+    press(&mut rt, Key::Right);
+    assert_eq!(focused(&mut rt).as_deref(), Some("add-computer-tab-link"));
+    press(&mut rt, Key::Home);
+    assert_eq!(focused(&mut rt).as_deref(), Some("add-computer-tab-screen"));
+    press(&mut rt, Key::End);
+    assert_eq!(rt.state.add_computer.tab, Tab::Link);
+    // Tab leaves the tabs for the link field: the other two tabs are not Tab stops.
+    press(&mut rt, Key::Tab);
+    assert!(!focused(&mut rt).is_some_and(|key| key.starts_with("add-computer-tab-")), "{:?}", focused(&mut rt));
 }
 
 #[test]

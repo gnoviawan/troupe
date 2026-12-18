@@ -64,6 +64,13 @@ pub struct AddComputerUi {
     /// The join request being approved: `(request_id, server name)`.
     pub approving: Option<(String, String)>,
     retry: Option<Retry>,
+    /// The account read a waiting code asked for failed: [`State::add_computer_read_error`]
+    /// shows instead of "does not match" until a read succeeds, and the code stays.
+    pub read_failed: bool,
+    /// The last fleet reply applied while the steps show: its send order, and whether it read
+    /// the account. A waiting code waits on this, not on `fleet_floor`, which an approval or a
+    /// removal also advances.
+    answered: Option<(u64, bool)>,
     /// The server that joined with the last approval.
     pub joined: Option<String>,
     pub server_error: Option<String>,
@@ -78,7 +85,8 @@ fn code_digits(text: &str) -> String {
 impl State {
     /// The steps came into view on `tab`.
     pub(crate) fn add_computer_show(&mut self, tab: Tab) {
-        let next_watch = Some(self.now + WATCH_SECS);
+        // Signed out there is no account to watch; the tick starts the watch at sign-in.
+        let next_watch = self.add_computer_login().map(|_| self.now + WATCH_SECS);
         self.add_computer = AddComputerUi { tab, showing: true, next_watch, ..Default::default() };
         log::info!("[add-computer] showing the steps ({tab:?})");
     }
@@ -137,6 +145,7 @@ impl State {
             return;
         }
         self.add_computer.server_error = None;
+        self.add_computer.read_failed = false;
         self.add_computer.joined = None;
         if self.add_computer_approve_matching(&code) {
             return;
@@ -163,6 +172,24 @@ impl State {
     fn add_computer_no_match(&mut self) {
         log::warn!("[add-computer] no join request matches the typed code");
         self.add_computer.server_error = Some(model::device_trust::copy::APPROVAL_CODE_INVALID.to_owned());
+    }
+
+    /// A fleet reply was applied (`ConnectControlAsk::Fleet`): `seq` is its send order, `read`
+    /// whether it read the account.
+    pub(crate) fn add_computer_fleet_answered(&mut self, seq: u64, read: bool) {
+        self.add_computer.answered = Some((seq, read));
+    }
+
+    /// Why the account read a waiting code asked for failed (React `fleetError`), while it
+    /// stands.
+    pub(crate) fn add_computer_read_error(&self) -> Option<String> {
+        if !self.add_computer.read_failed {
+            return None;
+        }
+        Some(match &self.troupe_connect.model.error {
+            Some(error) => format!("Could not refresh your computers: {error}"),
+            None => "Could not refresh your computers.".to_owned(),
+        })
     }
 
     /// The account answered an approval (`ConnectControlAsk::ApproveHostRequest`).
@@ -208,13 +235,27 @@ impl State {
             self.add_computer.copied_until = None;
             changed = true;
         }
-        if let Some(retry) = self.add_computer.retry.clone()
-            && (self.troupe_connect.fleet_floor >= retry.after_seq || now >= retry.until)
-        {
-            self.add_computer.retry = None;
-            if !self.add_computer_approve_matching(&retry.code) {
-                self.add_computer_no_match();
+        // A waiting code needs a read sent after it to land: only a read that read the account
+        // can say the code matches nothing. A failed read, or none by the deadline, keeps the
+        // code to try again.
+        let answered = self.add_computer.answered;
+        if let Some(retry) = self.add_computer.retry.clone() {
+            let landed = answered.filter(|(seq, _)| *seq >= retry.after_seq);
+            if landed.is_some() || now >= retry.until {
+                self.add_computer.retry = None;
+                if landed.is_some_and(|(_, ok)| ok) {
+                    if !self.add_computer_approve_matching(&retry.code) {
+                        self.add_computer_no_match();
+                    }
+                } else {
+                    log::warn!("[add-computer] reading the account for a join request failed; the code stays");
+                    self.add_computer.read_failed = true;
+                }
+                changed = true;
             }
+        } else if self.add_computer.read_failed && answered.is_some_and(|(_, ok)| ok) {
+            // A later read succeeded: the read error goes, as React's `fleetError` clears.
+            self.add_computer.read_failed = false;
             changed = true;
         }
         if self.add_computer.showing && self.add_computer_login().is_some() {
@@ -226,11 +267,14 @@ impl State {
                 None => self.add_computer.next_watch = Some(now + WATCH_SECS),
                 Some(_) => {}
             }
+        } else {
+            // Signed out (or hidden), nothing is watched: no deadline keeps the app waking.
+            self.add_computer.next_watch = None;
         }
         let next = [
             self.add_computer.copied_until,
             self.add_computer.retry.as_ref().map(|r| r.until),
-            self.add_computer.next_watch.filter(|_| self.add_computer.showing),
+            self.add_computer.next_watch,
         ]
         .into_iter()
         .flatten()

@@ -65,6 +65,9 @@ fn tabs(s: &State, t: &'static Tokens, phone: bool) -> El {
         .key("add-computer-tabs")
         .role("tablist")
         .label(copy("addComputer.title"))
+        // Arrows, Home and End pick a tab and focus it, and Tab visits only the chosen one
+        // (React's roving tabIndex).
+        .focus_group()
         .w_full()
         .gap(2.0)
         .padding(2.0)
@@ -204,8 +207,8 @@ fn server_tab(s: &State, t: &'static Tokens, phone: bool, login: &str) -> El {
         "add-computer-server-steps",
         vec![col().w_full().gap(8.0).child(body(t, copy("addComputer.server.step1"))).child(command_row), second],
     ));
-    if let Some(error) = &ui.server_error {
-        tab = tab.child(error_line(t, "add-computer-server-error", error));
+    if let Some(error) = ui.server_error.clone().or_else(|| s.add_computer_read_error()) {
+        tab = tab.child(error_line(t, "add-computer-server-error", &error));
     }
     if let Some(server) = &ui.joined
         && let Some(dot) = lamp(t, Lamp::Connection)

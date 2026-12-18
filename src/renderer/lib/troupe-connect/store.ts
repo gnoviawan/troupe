@@ -149,6 +149,11 @@ export interface TroupeConnectState {
    * differs from the current session's, an empty `fleetHosts` means "not known yet".
    */
   fleetReadFor: string | null
+  /**
+   * Why the last published account read failed, or `null` once a read succeeds. A
+   * failed read is not a missing join request: Add a computer shows this instead.
+   */
+  fleetError: string | null
   pendingRequests: PendingHeadlessHostRequest[]
   githubRepos: ConnectRemoteRepo[]
   hostStatus: ConnectLinkStatus | null
@@ -367,6 +372,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
   entitlement: null,
   fleetHosts: [],
   fleetReadFor: null,
+  fleetError: null,
   pendingRequests: [],
   githubRepos: [],
   hostStatus: null,
@@ -590,6 +596,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       // error) rather than "No computers linked yet" until a read succeeds.
       fleetReadFor:
         fleetError === null ? (updatedSession?.sessionToken ?? null) : get().fleetReadFor,
+      fleetError,
       pendingRequests,
       githubRepos: [...mergedMap.values()],
       composerTargetHostId: nextComposerTargetHostId,

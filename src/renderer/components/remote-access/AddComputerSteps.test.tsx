@@ -43,6 +43,7 @@ function account(signedIn = true, pendingRequests: PendingHeadlessHostRequest[] 
     session: (signedIn ? SESSION : null) as never,
     pendingRequests,
     error: null,
+    fleetError: null,
     approvePendingHost,
     refresh
   })
@@ -160,6 +161,76 @@ describe('AddComputerSteps', () => {
     expect(approvePendingHost).not.toHaveBeenCalled()
   })
 
+  it('a failed account read says so, not "does not match", and the code stays to try again', async () => {
+    account(true, [])
+    refresh.mockImplementationOnce(async () => {
+      useTroupeConnectStore.setState({ fleetError: 'Could not refresh your computers: offline' })
+    })
+    render(<AddComputerSteps initialTab="server" />)
+    const code = screen.getByLabelText('Type the 6-digit code it prints')
+    fireEvent.change(code, { target: { value: '482913' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not refresh your computers: offline'
+    )
+    expect(screen.queryByText('Approval code does not match.')).toBeNull()
+    expect(code).toHaveValue('482913')
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
+    expect(approvePendingHost).not.toHaveBeenCalled()
+
+    // A later read that succeeds takes the error away.
+    act(() => useTroupeConnectStore.setState({ fleetError: null }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('arrows pick the next tab and focus it; only the chosen tab is a Tab stop', () => {
+    account()
+    render(<AddComputerSteps />)
+    expect(tab('It has a screen')).toHaveAttribute('tabindex', '0')
+    expect(tab("It's a server")).toHaveAttribute('tabindex', '-1')
+    expect(tab('I have a link')).toHaveAttribute('tabindex', '-1')
+
+    tab('It has a screen').focus()
+    fireEvent.keyDown(tab('It has a screen'), { key: 'ArrowRight' })
+    expect(tab("It's a server")).toHaveFocus()
+    expect(tab("It's a server")).toHaveAttribute('aria-selected', 'true')
+    expect(tab("It's a server")).toHaveAttribute('tabindex', '0')
+    expect(tab('It has a screen')).toHaveAttribute('tabindex', '-1')
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('On the server, run')
+
+    fireEvent.keyDown(tab("It's a server"), { key: 'ArrowRight' })
+    expect(tab('I have a link')).toHaveFocus()
+    fireEvent.keyDown(tab('I have a link'), { key: 'ArrowRight' })
+    expect(tab('It has a screen')).toHaveFocus()
+    fireEvent.keyDown(tab('It has a screen'), { key: 'ArrowLeft' })
+    expect(tab('I have a link')).toHaveFocus()
+    fireEvent.keyDown(tab('I have a link'), { key: 'Home' })
+    expect(tab('It has a screen')).toHaveFocus()
+    fireEvent.keyDown(tab('It has a screen'), { key: 'End' })
+    expect(tab('I have a link')).toHaveFocus()
+    expect(tab('I have a link')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('a link the system browser would not open says why and keeps the link', async () => {
+    account()
+    opener.openUrlWithSystemBrowser.mockResolvedValueOnce({
+      success: false,
+      error: 'No browser is set up.',
+      code: 'OPEN_URL_ERROR'
+    } as never)
+    const onLinkOpened = vi.fn()
+    render(<AddComputerSteps onLinkOpened={onLinkOpened} />)
+    const panel = openTab('I have a link')
+    const field = within(panel).getByLabelText(
+      'Someone gave you a pairing link, or a computer runs without Troupe Connect? Paste its link.'
+    )
+    fireEvent.change(field, { target: { value: 'https://box.example.test/#pair=abc' } })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Connect' }))
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('No browser is set up.')
+    expect(field).toHaveValue('https://box.example.test/#pair=abc')
+    expect(onLinkOpened).not.toHaveBeenCalled()
+  })
+
   it('a refused approval shows the account error and no joined line', async () => {
     account(true, [REQUEST])
     approvePendingHost.mockImplementationOnce(async () => {
@@ -175,7 +246,7 @@ describe('AddComputerSteps', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
-  it('I have a link opens a pasted pairing link the Add host way', () => {
+  it('I have a link opens a pasted pairing link the Add host way', async () => {
     account()
     const onLinkOpened = vi.fn()
     render(<AddComputerSteps onLinkOpened={onLinkOpened} />)
@@ -191,7 +262,7 @@ describe('AddComputerSteps', () => {
 
     fireEvent.change(field, { target: { value: 'ftp://nope' } })
     fireEvent.click(connect)
-    expect(within(panel).getByRole('alert')).toHaveTextContent(
+    expect(await within(panel).findByRole('alert')).toHaveTextContent(
       'Enter a valid http:// or https:// host or pairing link.'
     )
     expect(opener.openUrlWithSystemBrowser).not.toHaveBeenCalled()
@@ -201,7 +272,7 @@ describe('AddComputerSteps', () => {
     expect(opener.openUrlWithSystemBrowser).toHaveBeenCalledWith(
       'https://box.example.test/#pair=abc'
     )
-    expect(onLinkOpened).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(onLinkOpened).toHaveBeenCalledTimes(1))
     expect(within(panel).queryByRole('alert')).toBeNull()
   })
 
