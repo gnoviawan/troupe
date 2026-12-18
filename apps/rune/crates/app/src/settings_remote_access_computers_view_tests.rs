@@ -176,13 +176,14 @@ fn closing_add_a_computer_puts_focus_back_on_its_button() {
     for close in ["escape", "remote-access-add-computer-close"] {
         rt.update(|_, tx| tx.focus("remote-access-add-computer-button", true));
         redraw(&mut rt);
-        key(&mut rt, Key::Enter);
+        key(&mut rt, Key::Text(" ".into()));
         assert!(rt.state.overlays.is_open(ADD_COMPUTER), "{close}");
         if close == "escape" {
             key(&mut rt, Key::Escape);
         } else {
             tap(&mut rt, close);
         }
+        redraw(&mut rt);
         rt.update_if(|s, tx| {
             let now = s.now;
             s.remote_access_tick(now, tx);

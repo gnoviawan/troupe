@@ -210,7 +210,13 @@ fn hero(s: &State, t: &'static Tokens, phone: bool) -> El {
         Card::NotSetUp => {
             let busy = m.loading || m.linking_host || s.troupe_connect.oauth_poll.is_some();
             let button = Button::new(copy("popover.share.off.action")).size(ButtonSize::Sm).disabled(busy).build(t).key("remote-access-set-up");
-            actions.push(tall(pressable(button, busy, |s: &mut State| s.remote_access_set_up())));
+            // Set up stands in for the Share switch a "Change" link points at (React gives the
+            // button the Reachable anchor).
+            let mut set_up = row().key(anchor::REACHABLE).radius(8.0).child(tall(pressable(button, busy, |s: &mut State| s.remote_access_set_up())));
+            if s.remote_access_pulsing(anchor::REACHABLE) {
+                set_up = set_up.border(1.0, c.foreground.alpha(0.12)).fill(c.foreground.alpha(0.02));
+            }
+            actions.push(set_up);
         }
         Card::Connecting => actions.extend(shares.then(|| share_switch(s, t))),
         Card::Online | Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. } => {

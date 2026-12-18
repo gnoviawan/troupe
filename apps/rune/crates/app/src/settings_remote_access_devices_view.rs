@@ -19,13 +19,13 @@ use ui::overlay::FieldMenu as _;
 use rune::{El, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use troupe_protocol::ws::{DeviceAccess, DeviceOrigin, DevicePublic};
-use ui::overlay::{Dialog, Menu, MenuItem, Placement};
+use ui::overlay::{ConfirmDialog, ConfirmVariant, Dialog, Menu, MenuItem, Placement};
 use ui::settings::{Tone, card, toned_notice, toned_notice_with};
 use ui::type_::{mono, sans};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
-use crate::settings_remote_access::{ADD_DEVICE, AddChoice};
+use crate::settings_remote_access::{ADD_DEVICE, AddChoice, STALE_CONFIRM};
 use crate::settings_remote_access_view::{conflict, glyph, icon_tile, muted, row_with, stacked, tag, url_line};
 
 const QR_SIDE: f32 = 128.0;
@@ -341,13 +341,9 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, layer: &mut 
         .child(row().gap(6.0).items_center().child(access_menu(s, t, device, layer)).child(more))
 }
 
-/// A device as the active list draws it: a request to join while pending, else its row.
-fn listed_row(s: &State, t: &'static Tokens, device: &DevicePublic, layer: &mut Vec<El>, phone: bool) -> El {
-    if device_display_state(device) == DeviceDisplayState::Pending { join_row(s, t, device) } else { device_row(s, t, device, layer, phone) }
-}
-
 /// "{n} devices not seen in 30 days" with Show (the devices under it, for this visit) and
-/// Remove all (each revoked, no confirmation; History can restore them).
+/// Remove all (asks first; History can restore them). While the list is folded, a device that
+/// failed to go says why under the row; shown, its own row does.
 fn stale_rows(s: &State, t: &'static Tokens, stale: &[DevicePublic], layer: &mut Vec<El>, phone: bool) -> Vec<El> {
     if stale.is_empty() {
         return Vec::new();
@@ -362,6 +358,19 @@ fn stale_rows(s: &State, t: &'static Tokens, stale: &[DevicePublic], layer: &mut
     }
     let busy = stale.iter().any(|d| s.device_trust.list.is_busy(&d.id));
     let remove_all = fill("devices.stale.removeAll", &[("n", &n)]);
+    ConfirmDialog::new(STALE_CONFIRM, format!("{remove_all}?"), copy("devices.removed.body"))
+        .variant(ConfirmVariant::Danger)
+        .confirm_label(remove_all.clone())
+        .cancel_label("Cancel")
+        .open(s.overlays.is_open(STALE_CONFIRM))
+        .on_cancel(|s: &mut State| s.remote_access_cancel_remove_stale())
+        .on_confirm(|s: &mut State| s.remote_access_confirm_remove_stale())
+        .build(t, layer);
+    let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(text(fill("devices.stale", &[("n", &n)])).font(sans(12.0, 500.0, 16.0)).color(t.colors.foreground).wrap());
+    let failed = s.device_trust.list.action_error.as_ref().filter(|(id, _)| !shown && stale.iter().any(|d| &d.id == id));
+    if let Some((_, message)) = failed {
+        words = words.child(text(*message).key("remote-access-devices-stale-error").role("alert").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap());
+    }
     actions = actions.child(small(t, &remove_all, ButtonVariant::Secondary, busy, "remote-access-devices-stale-remove-all".into(), |s: &mut State| {
         s.remote_access_remove_stale()
     }));
@@ -373,11 +382,11 @@ fn stale_rows(s: &State, t: &'static Tokens, stale: &[DevicePublic], layer: &mut
         .gap(12.0)
         .flex_wrap()
         .items_center()
-        .child(text(fill("devices.stale", &[("n", &n)])).font(sans(12.0, 500.0, 16.0)).color(t.colors.foreground).wrap().grow(1.0).min_w(0.0))
+        .child(words)
         .child(actions);
     let mut rows = vec![head];
     if shown {
-        rows.extend(stale.iter().map(|d| listed_row(s, t, d, layer, phone)));
+        rows.extend(stale.iter().map(|d| device_row(s, t, d, layer, phone)));
     }
     rows
 }
