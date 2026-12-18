@@ -48,6 +48,8 @@ impl State {
         self.pending_elicitations
             .retain(|_, pending| pending.session_id != session_id);
         self.prompt_queues.remove(session_id);
+        // Held steers live outside the queue: they go with it.
+        self.book.parked_steers.remove(session_id);
         self.suppress_queue_flush.remove(session_id);
         if self.sessions.contains_key(session_id) && self.messages.contains_key(session_id) {
             fx.push(Effect::PersistSession {

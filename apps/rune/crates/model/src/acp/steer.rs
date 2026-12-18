@@ -155,7 +155,12 @@ impl State {
             SteerOutcome::Uncertain => {
                 // Held out of the queue: no false failure, no second Steer.
                 let item = self.book.send_now.remove(&session_id).map(|pending| pending.item);
-                if let Some(item) = item {
+                // A chat closed meanwhile discarded its queue: this goes with it.
+                let closed = self
+                    .sessions
+                    .get(&session_id)
+                    .is_none_or(|session| session.status == super::types::SessionStatus::Closed);
+                if let Some(item) = item.filter(|_| !closed) {
                     self.book
                         .parked_steers
                         .entry(session_id.clone())

@@ -360,3 +360,15 @@ fn every_held_steer_of_a_turn_is_kept_and_sent_in_order() {
         "the second waits for the next turn end"
     );
 }
+
+#[test]
+fn closing_the_chat_discards_its_held_steers() {
+    let mut chat = Chat::new(true);
+    chat.steer_now();
+    chat.settle(SteerOutcome::Uncertain);
+    assert!(chat.state.book.parked_steers.contains_key("s1"));
+    // The agent's close reply is in: the local close runs and drops the queue.
+    chat.state.sessions.get_mut("s1").unwrap().status = super::types::SessionStatus::Closed;
+    chat.apply(Event::CloseSession("s1".into()));
+    assert!(!chat.state.book.parked_steers.contains_key("s1"));
+}

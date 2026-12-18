@@ -277,8 +277,12 @@ impl State {
         // A handoff takes over the trailing draft bubble its caller painted
         // (never a spliced record of the old agent), or shows none for a
         // summary-only handoff.
+        // A steered row joined a turn rather than opening one: never the one
+        // a resend takes over (it stays its own row).
         let own_user = list.iter().rposition(|message| {
-            message.role == Role::User && !message.id.starts_with(super::splice::SPLICE_PREFIX)
+            message.role == Role::User
+                && !message.id.starts_with(super::splice::SPLICE_PREFIX)
+                && message.rest.get("steered").and_then(Value::as_bool) != Some(true)
         });
         // A Retry's resend takes over its own last bubble too, re-stamped to the
         // turn so the host's echo is matched and a busy host takes it off again.
