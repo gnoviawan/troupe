@@ -78,6 +78,9 @@ export type RuneAppName = keyof typeof RUNE_APPS
 export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'shell.dashboard',
   'shell.not-found',
+  'connect.home',
+  'connect.home-account',
+  'connect.opening',
   'rail.project-list',
   'rail.collapse',
   'rail.project-menu',

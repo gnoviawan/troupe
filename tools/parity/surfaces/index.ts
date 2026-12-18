@@ -4,6 +4,7 @@ import { BROWSER } from './browser'
 import { CHAT } from './chat'
 import { CHROME } from './chrome'
 import { COMPOSER } from './composer'
+import { CONNECT } from './connect'
 import { DEVICE_TRUST_SURFACES } from './device-trust'
 import { EDITOR } from './editor'
 import { EXPLORER } from './explorer'
@@ -31,6 +32,7 @@ export const SURFACES: Surface[] = [
   ...BROWSER,
   ...SETTINGS,
   ...DEVICE_TRUST_SURFACES,
+  ...CONNECT,
   ...SSH,
   ...SNAPSHOTS,
   ...AUTOMATIONS,

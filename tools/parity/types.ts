@@ -153,6 +153,12 @@ export interface Surface {
    * `--against`: `tauri` for a surface the web client cannot render.
    */
   reference?: Client
+  /**
+   * Signed in to the Troupe Connect fixture (`connect-fixture.ts`): its API is
+   * answered in the page and the client has no server token, so it opens Your
+   * computers (React from its hosted build, Rune on its token screen).
+   */
+  connect?: true
   /** Start on this hash route (`#/snapshots`) and wait for `ready` instead of the dashboard text. */
   start?: { hash: string; ready: string }
   /** DOM selector of the surface's region, measured in the reference after each step. */
