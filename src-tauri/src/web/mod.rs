@@ -225,15 +225,12 @@ pub async fn serve(
         cfg.allow_remote_writes = false;
     }
     // A new install asks before a new device joins; an existing registry keeps
-    // the owner's saved choice. A first registry this start can't write stops it,
-    // or the first sign-in would create one that lets devices in unasked.
+    // the owner's saved choice. A seed that fails leaves the pre-seed default
+    // rather than stopping the local service the desktop app runs on.
     match crate::web::auth::registry::DeviceRegistry::seed_new_install(&cfg.service_account_state_dir()) {
         Ok(true) => info!(target: "termul::web::auth", "new install: new devices ask before they join"),
         Ok(false) => {}
-        Err(error) => {
-            warn!(target: "termul::web::auth", "could not write the first device registry");
-            return Err(format!("could not write the first device registry: {error:?}").into());
-        }
+        Err(_) => warn!(target: "termul::web::auth", "could not write the first device registry"),
     }
     // The owner's saved "Allow full control" choice (#2840) wins over the
     // startup flag; administrator policy still caps it in the write predicate.
