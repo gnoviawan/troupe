@@ -386,6 +386,10 @@ describe('Remote button and popover (build contract 2026-12-18, slice A)', () =>
     given(SHARED)
     renderRemote()
     const popover = openPopover()
+    // Opening focuses the first control; Tab walks the rest in the order they show.
+    await waitFor(() =>
+      expect(within(popover).getByRole('switch', { name: 'Share this computer' })).toHaveFocus()
+    )
     const order = Array.from(popover.querySelectorAll<HTMLElement>('button:not([disabled])')).map(
       (el) => el.getAttribute('aria-label') ?? el.textContent
     )

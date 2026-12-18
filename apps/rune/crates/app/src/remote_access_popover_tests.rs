@@ -254,7 +254,7 @@ fn a_device_asking_the_button_counts_it_and_allow_full_control_lets_it_in() {
     devices_ask(&mut rt, &[("dev-phone", "Safari on iPhone", "482913")]);
     assert_eq!(button_label(&rt), "Remote · 1 asking");
     assert_eq!(rt.state.remote_button_state().0, Lamp::Warning);
-    assert_eq!(text_of(&rt, "remote-button-asking"), "1");
+    assert_eq!(words_in(&rt, BUTTON), ["Remote", "1"], "the count sits on the button");
 
     tap(&mut rt, BUTTON);
     redraw(&mut rt);
@@ -331,12 +331,15 @@ fn press(rt: &mut Runtime<State>, key: Key) {
 #[test]
 fn keyboard_tab_follows_the_visual_order_and_escape_closes_back_to_the_button() {
     let mut rt = popover(shared);
-    let mut order = Vec::new();
-    for _ in 0..4 {
+    // Opening focuses the first control that takes focus (the Share switch waits while the
+    // account loads, as in React); from there Tab walks down the popover and wraps.
+    let visual = ["remote-share-switch", "remote-connect-device", "remote-add-computer", "remote-popover-settings"];
+    let start = focused(&mut rt).expect("the popover holds focus");
+    let at = visual.iter().position(|key| *key == start).expect("focus starts on a popover control");
+    for step in 1..=visual.len() {
         press(&mut rt, Key::Tab);
-        order.extend(focused(&mut rt));
+        assert_eq!(focused(&mut rt).as_deref(), Some(visual[(at + step) % visual.len()]), "Tab {step}");
     }
-    assert_eq!(order, ["remote-share-switch", "remote-connect-device", "remote-add-computer", "remote-popover-settings"]);
     press(&mut rt, Key::Escape);
     assert!(!rt.state.remote_popover.open, "Escape closes it");
     assert!(!present(&rt, "remote-popover"));

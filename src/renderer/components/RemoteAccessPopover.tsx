@@ -85,7 +85,7 @@ interface RemoteButtonProps extends React.ComponentPropsWithoutRef<'button'> {
  * The tool strip's labelled Remote button: the status dot over "Remote".
  * Devices asking to join add their count; the button's name and tooltip
  * read "Remote · 1 asking". It replaces Switch host, Show server QR code and
- * the connection dot. Sized like a strip button, 40px wide.
+ * the connection dot. As wide as the strip, so the 12px label fits.
  */
 const RemoteButton = forwardRef<HTMLButtonElement, RemoteButtonProps>(function RemoteButton(
   { lamp, label, asking, className, ...props },
@@ -102,13 +102,13 @@ const RemoteButton = forwardRef<HTMLButtonElement, RemoteButtonProps>(function R
           data-lamp={lamp}
           className={cn(
             QUIET_ICON_BUTTON_CLASS,
-            'relative w-10 shrink-0 flex-col gap-1 rounded-lg py-1.5 data-[state=open]:bg-foreground/[0.06] data-[state=open]:text-foreground',
+            'relative w-11 shrink-0 flex-col gap-1 rounded-lg py-1.5 data-[state=open]:bg-foreground/[0.06] data-[state=open]:text-foreground',
             className
           )}
           {...props}
         >
           <ButtonDot lamp={lamp} />
-          <span aria-hidden="true" className="text-2xs font-medium leading-4">
+          <span aria-hidden="true" className="text-2xs leading-4">
             {REMOTE_ACCESS_COPY['remote.button']}
           </span>
           {asking > 0 && (

@@ -28,7 +28,7 @@ fn dot(t: &Tokens, lamp: Lamp) -> El {
 }
 
 /// The tool strip's labelled Remote button (React `RemoteButton`): the status dot over "Remote",
-/// 40 px wide. Devices asking add their count; the name and tooltip read "Remote · 1 asking".
+/// as wide as the strip. Devices asking add their count; the name and tooltip read "Remote · 1 asking".
 pub(crate) fn strip_button(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
     let open = s.remote_popover.open;
@@ -38,7 +38,7 @@ pub(crate) fn strip_button(s: &State, t: &'static Tokens) -> El {
         .key(BUTTON)
         .role("button")
         .label(label.clone())
-        .w(40.0)
+        .w(44.0)
         .py(6.0)
         .gap(4.0)
         .items_center()
@@ -49,7 +49,7 @@ pub(crate) fn strip_button(s: &State, t: &'static Tokens) -> El {
         .hover(c.row_hover)
         .help(label)
         .child(dot(t, lamp))
-        .child(text(copy("remote.button")).font(sans(12.0, 500.0, 16.0)).color(ink).single_line().a11y_hidden())
+        .child(text(copy("remote.button")).font(sans(12.0, 400.0, 16.0)).color(ink).single_line().a11y_hidden())
         .on_press(|s: &mut State| s.toggle_remote_popover());
     if asking > 0 {
         button = button.child(

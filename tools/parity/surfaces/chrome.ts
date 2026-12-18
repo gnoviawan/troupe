@@ -111,7 +111,7 @@ export const CHROME: Surface[] = [
     source: { overlay: ['components/RemoteAccessPopover.tsx'] },
     // Build contract 2026-12-18 slice A: one Remote button on every surface. The
     // seeded server is not on a Troupe account, so the popover shows "Remote
-    // access is off" and the saved computers.
+    // access is off" and how your other computers appear.
     steps: [
       DASHBOARD,
       step(
@@ -122,6 +122,7 @@ export const CHROME: Surface[] = [
           'Remote access is off',
           'Set up',
           'Open another computer',
+          'Sign in during setup and your other computers appear here.',
           'Remote access settings'
         )
       )
@@ -132,15 +133,9 @@ export const CHROME: Surface[] = [
     area: 'remote',
     title: 'Add a computer sheet from the Remote popover',
     source: { overlay: ['components/RemoteAccessPopover.tsx'] },
-    steps: [
-      DASHBOARD,
-      step('b-popover', [click(label('Remote'))], see('Open another computer')),
-      step(
-        'c-sheet',
-        [click(label('Add a computer'))],
-        see('Add a computer', 'It has a screen', "It's a server", 'I have a link', 'Close')
-      )
-    ]
+    blocked:
+      'Add a computer shows once this device is signed in to a Troupe account or has another computer saved; the seeded world has neither',
+    steps: []
   },
   {
     id: 'remote.host-switcher',
