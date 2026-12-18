@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 12, tested 8, todo 841.
+Progress on rows that aren't skipped: no property 2, partial 13, tested 9, todo 839.
 
 ## Rows
 
@@ -470,7 +470,7 @@ Progress on rows that aren't skipped: no property 2, partial 12, tested 8, todo 
 | `139af37e1` | 2026-10-17 | #1315 | worktree | in scope | todo |  |  | fix(worktree): create junctions natively instead of through cmd mklink (#1315) |
 | `43dc2954e` | 2026-10-17 | #1317 | chat | in scope | todo |  |  | fix(chat): key cross-surface unread reads by host log epoch (#1317) |
 | `91b7807ad` | 2026-10-17 | #1306 | prefs | needs Rune check | todo |  |  | fix(prefs): flush a pending prefs retry at quit and page hide (#1306) |
-| `c52b314dc` | 2026-10-17 | #1312 | git | in scope | todo |  |  | fix(git): refuse checkout-branch names that are not branches (#1312) |
+| `c52b314dc` | 2026-10-17 | #1312 | git | in scope | tested | a checkout of anything but an existing branch is refused and uncommitted edits survive; a real branch still switches | `a_checkout_of_anything_but_a_branch_is_refused_and_keeps_edits`, `a_checkout_of_a_real_branch_still_switches` in `src-tauri/src/trackers/git_tracker/checkout_props_tests.rs` | fix(git): refuse checkout-branch names that are not branches (#1312) |
 | `da499a4ce` | 2026-10-17 | #1307 | acp | needs Rune check | todo |  |  | fix(acp): force Retry onto a fresh agent when closeSession is unsupported (#1307) |
 | `d25e25cf1` | 2026-10-17 | #1314 | chat | needs Rune check | todo |  |  | fix(chat): treat a boolean Fast mode option as the Fast toggle and cap the picker height (#1314) |
 | `fd8694bf7` | 2026-10-17 | #1309 | terminal | needs Rune check | todo |  |  | fix(terminal): skip the exit notification for a terminal the user closed (#1309) |
@@ -508,7 +508,7 @@ Progress on rows that aren't skipped: no property 2, partial 12, tested 8, todo 
 | `91ba25fed` | 2026-10-17 | #1216 | web | in scope | todo |  |  | fix(web): say explicitly when a session's turn has ended (#1216) |
 | `15e8032b2` | 2026-10-17 | #1196 | web | needs Rune check | todo |  |  | fix(web): hold the connection lamp and announcements through a sub-second reconnect (#1196) |
 | `b0232e9f8` | 2026-10-17 | #1178 | prefs | needs Rune check | todo |  |  | fix(prefs): retry a failed project prefs save and keep saves in call order (#1178) |
-| `f7760eb0b` | 2026-10-17 | #1277 | worktree | in scope | todo |  |  | fix(worktree): reject option-like target branches in merge preview and execute (#1277) |
+| `f7760eb0b` | 2026-10-17 | #1277 | worktree | in scope | todo | the `-` guard on the merge target duplicates `git check-ref-format`'s own refusal, so dropping it changes nothing observable; needs an end-to-end merge preview test: P1.4 |  | fix(worktree): reject option-like target branches in merge preview and execute (#1277) |
 | `3e72893c6` | 2026-10-17 | #1215 | worktree | needs Rune check | todo |  |  | fix(worktree): open the create modal from its shortcut and drop dead ones (#1215) |
 | `4c4e7b09f` | 2026-10-17 | #1280 | browser | needs Rune check | todo |  |  | fix(browser): let the consent strip retry after a failed respond (#1280) |
 | `57c9c6027` | 2026-10-17 | #1179 | chat | needs Rune check | todo |  |  | fix(chat): list grouped ACP select models in the composer picker (#1179) |
@@ -529,7 +529,7 @@ Progress on rows that aren't skipped: no property 2, partial 12, tested 8, todo 
 | `5cc717a57` | 2026-10-17 | #1231 | - | in scope | todo |  |  | fix: kill Windows process trees on timeout and bound the exit cleanup (#1231) |
 | `b70014c67` | 2026-10-17 | #1232 | acp | needs Rune check | todo |  |  | fix(acp): keep late-advertised options and scope the armed composer to the target (#1232) |
 | `0e92c1be7` | 2026-10-17 | #1208 | acp | in scope | todo |  |  | fix(acp): stop rescanning whole session logs on resume and quit (#1208) |
-| `80ca4c5d4` | 2026-10-17 | #1219 | worktree | in scope | todo |  |  | fix(worktree): validate create names and git args, classify branch collisions (#1219) |
+| `80ca4c5d4` | 2026-10-17 | #1219 | worktree | in scope | partial | a default worktree target is only built from plain folder names, so it stays inside `.termul/worktrees` (tested). `--` before positional git args and branch-collision classification: P1.4 | `a_default_worktree_target_never_leaves_the_worktrees_folder` in `src-tauri/src/worktree/props_tests.rs` | fix(worktree): validate create names and git args, classify branch collisions (#1219) |
 | `d839db609` | 2026-10-16 | #1222 | acp | needs Rune check | todo |  |  | fix(acp): move a queued send to the final session when a resume redirects a switched chat (#1222) |
 | `1ce187b52` | 2026-10-16 | #1195 | terminal | needs Rune check | todo |  |  | fix(terminal): keep split UTF-8 characters intact in detached terminal output (#1195) |
 | `077374b65` | 2026-10-16 | #1194 | chat | needs Rune check | todo |  |  | fix(chat): show a keyboard-focus ring on the Queued header (#1194) |
