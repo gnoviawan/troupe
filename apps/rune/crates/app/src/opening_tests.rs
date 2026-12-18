@@ -109,7 +109,14 @@ fn a_device_the_computer_has_not_allowed_yet_sees_the_code_to_check_there() {
     rt.state.device_trust.gate = ThisDeviceGate::Waiting { approval_code: Some("482193".into()), cancelling: false };
     redraw(&mut rt);
     assert!(has_text(&rt, "Remote Box needs to allow this device"));
-    assert!(has_text(&rt, "On Remote Box, a box asks to allow Rune. Check it shows this code, then choose Allow."));
+    // The name this client enrolls with, so it matches the computer's approval box.
+    let os = match std::env::consts::OS {
+        "windows" => "Windows",
+        "macos" => "Mac",
+        _ => "Linux",
+    };
+    let body = format!("On Remote Box, a box asks to allow Rune on {os}. Check it shows this code, then choose Allow.");
+    assert!(has_text(&rt, &body), "{body}");
     assert!(has_text(&rt, "482193"));
     assert!(has_text(&rt, "Waiting for Remote Box…"));
     assert!(!present(&rt, "device-pending-code-card"), "the generic approval gate does not show");
