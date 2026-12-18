@@ -15,7 +15,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 use crate::settings_remote_access::ADD_COMPUTER;
-use crate::settings_remote_access_view::{field, glyph, icon_tile, lamp, max_hosts, muted, pressable, small, tag};
+use crate::settings_remote_access_view::{field, glyph, icon_tile, lamp, max_hosts, muted, pressable, small, stacked, tag};
 
 /// Headless servers asking to join the account (`pendingRequests`), at the top of the list.
 fn join_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
@@ -276,7 +276,7 @@ pub(crate) fn computers(s: &State, t: &'static Tokens, phone: bool, layer: &mut 
     if s.remote_access_pulsing(anchor::COMPUTERS) {
         list = list.border(1.0, c.foreground.alpha(0.24));
     }
-    Some(ui::settings::group_with_meta(t, "remote-access-computers-group", copy("computers.title"), &meta, vec![], vec![list]))
+    Some(stacked(t, "remote-access-computers-group", copy("computers.title"), &meta, vec![list]))
 }
 
 /// The Add a computer dialog: what it does for this computer, the free spots left, and the

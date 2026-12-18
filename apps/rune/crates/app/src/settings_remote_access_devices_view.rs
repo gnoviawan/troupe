@@ -26,7 +26,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
 use crate::settings_remote_access::{ADD_DEVICE, AddChoice};
-use crate::settings_remote_access_view::{conflict, glyph, icon_tile, muted, row_with, tag, url_line};
+use crate::settings_remote_access_view::{conflict, glyph, icon_tile, muted, row_with, stacked, tag, url_line};
 
 const QR_SIDE: f32 = 128.0;
 
@@ -451,11 +451,11 @@ pub(crate) fn devices(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
     let title = copy("devices.title");
     if policy_off {
         let notice = toned_notice(t, "device-trust-policy-off", Tone::Info, copy("devices.adminOff"));
-        return ui::settings::group(t, anchor::DEVICES, title, vec![], vec![notice]);
+        return stacked(t, anchor::DEVICES, title, "", vec![notice]);
     }
     if policy == RemotePolicy::Unresolved {
         let body = card(t, "remote-access-devices-unresolved", vec![spinner_row(t, "device-trust-policy-unresolved", model::device_trust::copy::CHECKING_REMOTE_POLICY)]);
-        return ui::settings::group(t, anchor::DEVICES, title, vec![], vec![body]);
+        return stacked(t, anchor::DEVICES, title, "", vec![body]);
     }
     let sorted = list.sorted_devices();
     let groups = group_devices(&sorted, s.device_trust_now_ms(), list.current_device_id.as_deref());
@@ -487,7 +487,7 @@ pub(crate) fn devices(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
     content.extend(crate::settings_remote_access_approval::approval_error(s, t));
     let loaded = list.has_loaded && !list.loading && list.error_message.is_none();
     let meta = if loaded { fill("devices.active", &[("n", &groups.active.iter().filter(approved).count().to_string())]) } else { String::new() };
-    ui::settings::group_with_meta(t, anchor::DEVICES, title, &meta, vec![], content)
+    stacked(t, anchor::DEVICES, title, &meta, content)
 }
 
 /// One of the sheet's two ways in, a radio card; the chosen card uses the neutral 3 % fill and

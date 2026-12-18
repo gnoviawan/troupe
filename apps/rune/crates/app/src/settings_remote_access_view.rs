@@ -326,7 +326,7 @@ fn account(s: &State, t: &'static Tokens) -> El {
             .on_press(|s: &mut State| s.troupe_connect_sign_in_oauth());
         content.push(toned_notice_with(t, "remote-access-account-error", Tone::Danger, copy("account.error"), Some(retry)));
     }
-    ui::settings::group(t, "remote-access-account-group", copy("account.title"), vec![], content)
+    stacked(t, "remote-access-account-group", copy("account.title"), "", content)
 }
 
 /// A neutral tag (`This computer`, `This device`).
@@ -360,7 +360,7 @@ pub(crate) fn icon_tile(t: &Tokens, name: &str) -> El {
 fn advanced(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
     let summary = copy("advanced.summary");
     if !s.settings_ui.open.contains(&ADVANCED) {
-        return crate::settings_pages::disclosure(s, t, ADVANCED, copy("advanced.title"), "", summary, vec![]);
+        return advanced_card(s, t, summary, vec![]);
     }
     let m = &s.troupe_connect.model;
     let name = s.remote_access_name();
@@ -423,7 +423,20 @@ fn advanced(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> 
     }
     rows.push(crate::settings_remote_access_devices_view::writes_row(s, t));
     rows.push(col().key("remote-access-advanced-note").w_full().px(16.0).py(12.0).child(muted(t, copy("advanced.connection.note"))));
-    crate::settings_pages::disclosure(s, t, ADVANCED, copy("advanced.title"), "", summary, rows)
+    advanced_card(s, t, summary, rows)
+}
+
+/// The Advanced disclosure as one full-width card with its title inside, as React's
+/// `layout="stacked"` draws it: built as on a narrow column, so it never splits.
+fn advanced_card(s: &State, t: &'static Tokens, summary: &str, rows: Vec<El>) -> El {
+    ui::settings::page(0.0, || crate::settings_pages::disclosure(s, t, ADVANCED, copy("advanced.title"), "", summary, rows))
+}
+
+/// A group of this page: its heading above its content, as React's `layout="stacked"` and the
+/// mockup draw it, never in the split heading column.
+pub(crate) fn stacked(t: &Tokens, key: &str, title: &str, meta: &str, content: Vec<El>) -> El {
+    let heading = ui::settings::Heading { title, meta, ..Default::default() };
+    ui::settings::section(t, key, heading, ui::settings::Layout::Stacked, vec![], content)
 }
 
 /// The page, top to bottom: the hero, Devices, Your computers, Account and Advanced.
