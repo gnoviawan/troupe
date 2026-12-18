@@ -1,5 +1,6 @@
-//! Remote access → Devices: "Require approval for new devices" and the new-device notice
-//! (seamless Connect access, 2026-12-13; 1:1 with React's Devices section).
+//! Remote access → Devices: "Ask before a new device joins" (the host's "Require approval for
+//! new devices") and the new-device notice (seamless Connect access, 2026-12-13; 1:1 with
+//! React's Devices section).
 //!
 //! The host's `requireApproval` comes from `GET /server/config` (`requireDeviceApproval`) and
 //! changes live through `POST /server/device-approval`, which the host gates like
@@ -22,7 +23,7 @@ use troupe_protocol::ws::DeviceEnrolledEvent;
 use ui::overlay::ToastKind;
 
 use crate::State;
-use crate::settings_remote_access_view::{glyph, muted, muted_with_code, row_with};
+use crate::settings_remote_access_view::{glyph, muted, row_with};
 use crate::settings_troupe_connect::ConnectFetch;
 
 /// Host route that changes "Require approval for new devices" while the server runs.
@@ -223,9 +224,9 @@ impl State {
     }
 }
 
-/// The Devices card's "Require approval for new devices" row, under "Let my devices make
-/// changes" and disabled where that switch is: a client without host proof (with the same
-/// reason), an administrator view-only policy, an unknown setting, or a change in flight.
+/// The Devices card's first row, "Ask before a new device joins", disabled where "Let my devices
+/// make changes" is: a client without host proof (with the same reason), an administrator
+/// view-only policy, an unknown setting, or a change in flight.
 pub(crate) fn approval_row(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
     let approval = &s.remote_access.approval;
@@ -233,7 +234,7 @@ pub(crate) fn approval_row(s: &State, t: &'static Tokens) -> El {
     let changeable = s.full_control_changeable();
     let admin_view_only = s.device_trust_policy() == RemotePolicy::ViewOnly;
     let disabled = admin_view_only || !changeable || approval.required.is_none() || approval.saving;
-    let mut lines = vec![muted_with_code(t, copy("devices.approval.description"))];
+    let mut lines = vec![muted(t, copy("devices.ask.description"))];
     if !changeable && !admin_view_only {
         lines.push(
             row()
@@ -253,7 +254,7 @@ pub(crate) fn approval_row(s: &State, t: &'static Tokens) -> El {
         );
     }
     let toggle = ui::Switch::new(checked)
-        .label(copy("devices.approval"))
+        .label(copy("devices.ask"))
         .disabled(disabled)
         .build(t)
         .key("remote-access-device-approval-switch");
@@ -266,7 +267,7 @@ pub(crate) fn approval_row(s: &State, t: &'static Tokens) -> El {
         s,
         t,
         anchor::DEVICE_APPROVAL,
-        copy("devices.approval"),
+        copy("devices.ask"),
         None,
         lines,
         Some(toggle),

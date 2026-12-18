@@ -1,7 +1,7 @@
-//! Remote access → Devices: "Require approval for new devices" reads and writes the host
-//! setting like "Let my devices make changes", and `device.enrolled` raises the new-device
-//! notice whose Revoke sends `devices.revoke` (1:1 with React `DevicesGroup` and
-//! `use-new-device-notice`).
+//! Remote access → Devices: "Ask before a new device joins" reads and writes the host's
+//! "Require approval for new devices" like "Let my devices make changes", and `device.enrolled`
+//! raises the new-device notice whose Revoke sends `devices.revoke` (1:1 with React
+//! `DevicesGroup` and `use-new-device-notice`).
 
 use client::http::HttpError;
 use client::ws::Output;
@@ -102,11 +102,10 @@ fn the_switch_reads_the_host_setting_and_changes_it_live() {
         .expect("opening the page reads the setting")
         .clone();
     assert_eq!(req.path, "/server/config");
-    assert!(shows(&rt, "Require approval for new devices"));
-    // Backticks draw as inline code, so the words show without them.
+    assert!(shows(&rt, "Ask before a new device joins"));
     assert!(shows(
         &rt,
-        "On: new devices wait until you approve them here or with troupe-server devices approve --code."
+        "You pick Full control or View only when you allow it. Signing in with your GitHub isn't enough on its own."
     ));
     let before = rt.state.troupe_connect.sent.len();
     tap(&mut rt, "remote-access-device-approval-switch");

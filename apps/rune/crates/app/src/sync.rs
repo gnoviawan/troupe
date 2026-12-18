@@ -227,6 +227,8 @@ pub(crate) enum Pending {
     StopTunnel,
     /// Remote access > Same Wi-Fi (`listeners_set_lan`).
     SetLan,
+    /// Remote access > Devices > Rotate token (`listeners_rotate_token`).
+    RotateToken,
 }
 
 /// A device read: not answered yet, or answered (`None` when the key is empty).
@@ -1199,6 +1201,7 @@ impl State {
             Pending::DeviceTrust(call) => self.device_trust_replied(call, result),
             Pending::StopTunnel => self.tunnel_stopped(result),
             Pending::SetLan => self.lan_set_replied(result),
+            Pending::RotateToken => self.server_token_rotated(result),
             Pending::AgentAuthRedirect(agent_id) => {
                 self.agent_auth_redirect_settled(agent_id, result)
             }

@@ -233,7 +233,7 @@ impl State {
     pub fn close_settings(&mut self) {
         self.stop_recording();
         self.settings_ui.custom_agent = Default::default();
-        self.remote_access_close_sheet();
+        self.remote_access_left();
         self.device_trust_close_settings();
         self.push_close_settings();
         self.close(crate::settings_agents_custom::ICON_PICKER);

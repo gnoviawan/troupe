@@ -1,9 +1,12 @@
-//! Remote access → How devices connect → **Same Wi-Fi** (#2840 spec section 2.3; React
+//! Remote access → Advanced → **Same Wi-Fi** (#2840 spec section 2.3; React
 //! `ConnectionGroup` `lan` row): the host's LAN listener. The state comes from the tunnel share
 //! read (`ListenersStatus.lan`, host-local only), and the switch sends `listeners_set_lan
 //! {enabled}` over the host-local `/ws`, as Web address Off sends `listeners_set_tunnel`.
 //! Desktop only, as React shows it only on the desktop while remote access runs; Rune's host
 //! always runs.
+//!
+//! Devices → old access link → **Rotate token** goes the same way: `listeners_rotate_token {}`
+//! over the host-local `/ws`, so only the host's own client offers it.
 //!
 //! Boundary logs record the change only, never the LAN URL (it carries the remote token).
 
@@ -21,6 +24,15 @@ pub struct LanUi {
     /// A Same Wi-Fi change is out.
     pub saving: bool,
     /// Why the last change failed; cleared when it is tried again.
+    pub error: Option<String>,
+}
+
+/// Devices → old access link → Rotate token.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TokenRotationUi {
+    /// A rotation is out.
+    pub saving: bool,
+    /// The host's reason the last rotation failed; cleared when it is tried again.
     pub error: Option<String>,
 }
 
@@ -64,6 +76,33 @@ impl State {
         self.about.tunnel.lan.error = None;
         log::info!("[remote-access] Same Wi-Fi -> {on}");
         self.call(WsRequestType::ListenersSetLan, json!({ "enabled": on }), crate::sync::Pending::SetLan);
+    }
+
+    /// Rotate token: a new server token, so devices on the old access link stop joining.
+    pub(crate) fn rotate_server_token(&mut self) {
+        if self.remote_access.rotation.saving || !self.lan_row_shown() {
+            return;
+        }
+        self.remote_access.rotation = TokenRotationUi { saving: true, error: None };
+        log::info!("[remote-access] rotating the server token");
+        self.command(WsRequestType::ListenersRotateToken, json!({}), crate::sync::Pending::RotateToken);
+    }
+
+    /// The host answered `listeners_rotate_token`: read the listeners and the devices again.
+    pub(crate) fn server_token_rotated(&mut self, result: Result<Option<Value>, WsError>) {
+        self.remote_access.rotation.saving = false;
+        match result {
+            Ok(_) => {
+                log::info!("[remote-access] server token rotated");
+                self.about.tunnel.next_poll = self.now;
+                self.load_tunnel();
+                self.refresh_devices();
+            }
+            Err(error) => {
+                log::warn!("[remote-access] rotating the server token failed");
+                self.remote_access.rotation.error = Some(error.message);
+            }
+        }
     }
 
     /// The host answered `listeners_set_lan` with its listeners' status.

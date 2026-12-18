@@ -1,7 +1,8 @@
 //! Removed devices in Remote access → Devices (#2983): a revoked or denied device stays listed
-//! so the owner can see why it is refused. A revoked device can be restored (`devices.restore`,
-//! back as view only); either kind can be deleted for good (`devices.forget`) after a
-//! confirmation. Boundary logs record the action and outcome only.
+//! so the owner can see why it is refused, behind the card's "History: {n} removed devices"
+//! link (build contract 2026-12-18). A revoked device can be restored (`devices.restore`, back
+//! as view only); either kind can be deleted for good (`devices.forget`) after a confirmation.
+//! Boundary logs record the action and outcome only.
 
 use client::device_trust::{
     decode_devices_forget_reply, decode_devices_restore_reply, devices_forget_command,
@@ -9,19 +10,18 @@ use client::device_trust::{
 };
 use model::device_trust::{DeviceDisplayState, device_display_state, is_compat_device};
 use model::remote_access::{copy, fill};
-use rune::{El, col, icon, row, text};
+use rune::{El, col, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use troupe_protocol::ws::{DeviceApproval, DevicePublic, WsError};
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
-use ui::settings::card;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 use crate::device_trust::DeviceTrustCall;
 use crate::settings_remote_access_devices_view::{device_meta, platform_glyph};
-use crate::settings_remote_access_view::{glyph, icon_tile, muted, tag};
+use crate::settings_remote_access_view::{icon_tile, link, muted, tag};
 
 /// Overlay id of the "Delete {device}?" confirmation.
 pub const FORGET_CONFIRM: &str = "device-trust-forget-confirm";
@@ -42,10 +42,6 @@ pub(crate) fn can_restore(device: &DevicePublic) -> bool {
 }
 
 impl State {
-    pub(crate) fn toggle_removed_devices(&mut self) {
-        self.device_trust.removed_open = !self.device_trust.removed_open;
-    }
-
     /// Send `devices.restore` for a removed device.
     pub(crate) fn restore_device(&mut self, device: &DevicePublic) {
         if !self.device_trust_policy().allows_device_trust() || !can_restore(device) {
@@ -163,37 +159,22 @@ pub(crate) fn forget_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>)
     dialog.build(t, layer);
 }
 
-/// The collapsed "Removed devices (n)" card under the active devices; `None` when there are none.
-pub(crate) fn removed_card(s: &State, t: &'static Tokens, devices: &[DevicePublic]) -> Option<El> {
+/// The Devices card's last rows: the "History: {n} removed devices" link, or once it was
+/// pressed, the line about removed devices and a row for each. Nothing when none was removed.
+pub(crate) fn history_rows(s: &State, t: &'static Tokens, devices: &[DevicePublic]) -> Vec<El> {
     let removed: Vec<&DevicePublic> = devices.iter().filter(|d| is_removed(d)).collect();
     if removed.is_empty() {
-        return None;
+        return Vec::new();
     }
-    let c = &t.colors;
-    let open = s.device_trust.removed_open;
-    let header = row()
-        .key("remote-access-removed-toggle")
-        .role("button")
-        .expanded(open)
-        .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(8.0)
-        .items_center()
-        .child(icon(glyph(if open { "ChevronDown" } else { "ChevronRight" }), 12.0).color(c.foreground).a11y_hidden())
-        .child(
-            text(fill("devices.removed.title", &[("n", &removed.len().to_string())]))
-                .font(sans(12.0, 500.0, 16.0))
-                .color(c.foreground),
-        )
-        .on_press(|s: &mut State| s.toggle_removed_devices());
-    let mut rows = vec![header];
-    if open {
-        rows.push(col().px(16.0).pb(8.0).child(muted(t, copy("devices.removed.body"))));
-        let now_ms = s.device_trust_now_ms();
-        rows.extend(removed.into_iter().map(|device| removed_row(s, t, device, now_ms)));
+    if !s.device_trust.removed_open {
+        let words = fill("devices.history", &[("n", &removed.len().to_string())]);
+        let history = link(t, &words, "remote-access-devices-history").on_press(|s: &mut State| s.remote_access_show_history());
+        return vec![row().key("remote-access-devices-history-row").w_full().px(16.0).py(10.0).child(history)];
     }
-    Some(card(t, "remote-access-removed-devices", rows))
+    let now_ms = s.device_trust_now_ms();
+    let mut rows = vec![col().key("remote-access-removed-body").w_full().px(16.0).py(10.0).child(muted(t, copy("devices.removed.body")))];
+    rows.extend(removed.into_iter().map(|device| removed_row(s, t, device, now_ms)));
+    rows
 }
 
 fn removed_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64) -> El {
