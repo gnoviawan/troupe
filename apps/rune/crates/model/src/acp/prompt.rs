@@ -179,7 +179,7 @@ impl State {
 
     /// The guard of a read-only GitHub chat: its link's when this client
     /// linked it, else the newest turn that carried it (`readOnlyGuardOf`).
-    fn read_only_guard(&self, session_id: &str) -> Option<String> {
+    pub(super) fn read_only_guard(&self, session_id: &str) -> Option<String> {
         if let Some(guard) = self.book.read_only_guards.get(session_id) {
             return Some(guard.clone());
         }

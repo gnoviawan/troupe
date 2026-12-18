@@ -236,3 +236,57 @@ fn user_steer_adds_one_steered_bubble_and_leaves_the_turn_running() {
     assert!(session.active_turn);
     assert_eq!(session.open_turn_id.as_deref(), Some("turn:t1"));
 }
+
+#[test]
+fn a_read_only_chats_steer_leads_with_its_guard_and_the_bubble_drops_it() {
+    let mut chat = Chat::new(true);
+    let guard = "<<<TERMUL_READ_ONLY_GUARD>>>\nRead only.\n<<<END_TERMUL_READ_ONLY_GUARD>>>";
+    chat.state.messages.get_mut("s1").unwrap().push(
+        serde_json::from_value(json!({
+            "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": "review it" }],
+            "streaming": false, "timestamp": 1, "readOnlyGuard": guard
+        }))
+        .unwrap(),
+    );
+    let effects = chat.steer_now();
+    let blocks = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::SteerPrompt { blocks, .. } => Some(blocks.clone()),
+            _ => None,
+        })
+        .expect("a steer");
+    assert_eq!(blocks[0], json!({ "type": "text", "text": guard }));
+    assert_eq!(blocks[1], json!({ "type": "text", "text": "use staging" }));
+
+    chat.apply(Event::UserSteer(
+        UserSteerEvent {
+            session_id: "s1".into(),
+            steer_id: Some("q-steer".into()),
+            content: Some(blocks),
+        },
+        Some(7.0),
+    ));
+    let bubble = chat.state.messages["s1"]
+        .iter()
+        .find(|m| m.id == "steer:q-steer")
+        .unwrap();
+    assert_eq!(bubble.blocks, [json!({ "type": "text", "text": "use staging" })]);
+    assert_eq!(bubble.read_only_guard.as_deref(), Some(guard));
+}
+
+#[test]
+fn the_rest_of_the_queue_goes_once_a_steer_settles_after_the_turn_ended() {
+    let mut chat = Chat::new(true);
+    chat.state.prompt_queues.get_mut("s1").unwrap().push(json!({
+        "id": "q-next", "blocks": [{ "type": "text", "text": "then the docs" }], "createdAt": 2
+    }));
+    chat.steer_now();
+    assert!(
+        !kinds(&chat.end_turn()).contains(&"dispatch"),
+        "flush suppressed while the steer is out"
+    );
+    let settled = chat.settle(SteerOutcome::Injected);
+    assert_eq!(kinds(&settled), ["dispatch"], "the queue resumes");
+    assert!(chat.queue_ids().is_empty());
+}

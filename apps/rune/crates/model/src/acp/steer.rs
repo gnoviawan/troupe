@@ -9,7 +9,7 @@
 //! to it.
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::prompt::SendNow;
 use super::types::{ChatMessage, Object, Role};
@@ -89,11 +89,15 @@ impl State {
         item: Value,
         fx: &mut Vec<Effect>,
     ) {
-        let blocks = item
+        let mut blocks = item
             .get("blocks")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        // A read-only GitHub chat leads every dispatch with its guard, steers too.
+        if let Some(guard) = self.read_only_guard(session_id) {
+            blocks.insert(0, json!({ "type": "text", "text": guard }));
+        }
         let steer_id = item.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
         fx.push(Effect::SteerPrompt {
             agent_id,
@@ -141,10 +145,15 @@ impl State {
                 // Its reply was lost but the host recorded it: done, not requeued.
                 self.book.send_now.remove(&session_id);
                 self.suppress_queue_flush.remove(&session_id);
+                // A turn end while the steer was out skipped its flush.
+                self.flush_next_queued_prompt(&session_id, env, fx);
             }
             SteerOutcome::Injected => {
                 self.book.send_now.remove(&session_id);
                 self.suppress_queue_flush.remove(&session_id);
+                // A turn end while the steer was out skipped its flush; a
+                // no-op while the turn still runs.
+                self.flush_next_queued_prompt(&session_id, env, fx);
             }
             SteerOutcome::PromptRequired => {
                 pending.steering = false;
@@ -193,7 +202,10 @@ impl State {
         if self.book.history_covered(&session_id, event_seq) {
             return;
         }
-        let content: Vec<Value> = wire_blocks_to_display_with_skills(event.content.unwrap_or_default())
+        // A read-only chat's steer leads with its guard: off the display, kept
+        // on the message like a prompt's.
+        let (guard, blocks) = super::transcript::split_read_only_guard(event.content.unwrap_or_default());
+        let content: Vec<Value> = wire_blocks_to_display_with_skills(blocks)
             .0
             .into_iter()
             .map(clamp::content_block)
@@ -224,7 +236,7 @@ impl State {
             seq: Some(seq),
             host_seq: event_seq,
             message_id: None,
-            read_only_guard: None,
+            read_only_guard: guard,
             rest,
         });
     }
