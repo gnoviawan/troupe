@@ -16,8 +16,8 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 ## Totals
 
 - in scope: 458
-- needs Rune check: 355
-- needs review: 50
+- needs Rune check: 341
+- needs review: 64
 - skipped: 25
   - skipped, CI only: 12
   - skipped, landing (out of scope): 7
@@ -32,7 +32,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `f542cac9e` | 2026-12-18 | #3002 | rune | in scope | todo |  |  | fix(rune): know this computer's host id at launch so it never connects to itself (#3002) |
 | `83e263bd9` | 2026-12-18 | #3001 | remote | in scope | todo |  |  | fix(remote): read the agent catalog over the control socket on relay routes (#3001) |
 | `145110517` | 2026-12-17 |  | ci | skipped | CI only |  |  | fix(ci): give Windows Rune tests an 8 MiB stack |
-| `9021cd24e` | 2026-12-17 |  | rail | needs Rune check | todo |  |  | fix(rail): pass the peek flag when a folder test opens the chat menu |
+| `9021cd24e` | 2026-12-17 |  | rail | needs review | todo |  |  | fix(rail): pass the peek flag when a folder test opens the chat menu |
 | `f1ac607a1` | 2026-12-17 |  | rail | in scope | todo |  |  | fix(rail): omit pin and move on a peek row, and ignore extra Alt modifiers |
 | `8ad10d45b` | 2026-12-17 |  | sidebar | in scope | todo |  |  | fix(sidebar): read a missed frame after a dropped arrangement |
 | `cffba6c78` | 2026-12-17 | #2987 | remote | in scope | todo |  |  | fix(remote): show a lost Connect link with Link again instead of Connecting forever (#2987) |
@@ -155,7 +155,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `d44d0d036` | 2026-12-10 | #2687 | rune | in scope | todo |  |  | fix(rune): centre the line in every single-line text field (#2687) |
 | `a04bd4d8b` | 2026-12-10 | #2685 | rune | in scope | todo |  |  | fix(rune): stop linking a lone "/" in prose and show the agent's icon on native subagents (#2685) |
 | `c88ee5919` | 2026-12-10 | #2686 | rune | in scope | todo |  |  | fix(rune): clear the macOS traffic lights in the rail header and draw the rail divider (#2686) |
-| `22cf7dbb3` | 2026-12-10 | #2684 | nightly | needs Rune check | todo |  |  | fix(nightly): rerun unknown failures on --lib only, record the macOS pty job test (#2684) |
+| `22cf7dbb3` | 2026-12-10 | #2684 | nightly | needs review | todo |  |  | fix(nightly): rerun unknown failures on --lib only, record the macOS pty job test (#2684) |
 | `eb7c6054e` | 2026-12-10 | #2682 | rune | in scope | todo |  |  | fix(rune): drop the duplicate new-terminal focus from two overlapping merges (#2682) |
 | `b19af35d4` | 2026-12-10 | #2681 | nightly | in scope | todo |  |  | fix(nightly): stop the build keychain auto-locking and the host MCP thread leak (#2681) |
 | `e5075b67d` | 2026-12-10 | #2656 | rune | in scope | todo |  |  | fix(rune): keep a multi-line command's tool row one line tall (#2656) |
@@ -282,7 +282,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `1ff16c8fe` | 2026-11-25 | #2105 | rune | in scope | todo |  |  | fix(rune): time-limit cancel-then-switch and close the R6f review lows (R6f follow-up) (#2105) |
 | `c3dd37f95` | 2026-11-25 | #2078 | antigravity | in scope | todo |  |  | fix(antigravity): stop reading quota through Google's Cloud Code API (#2078) |
 | `3ec4c4801` | 2026-11-24 | #2055 | acp | in scope | todo |  |  | fix(acp): install Google Antigravity on Linux by raising the archive download cap (#2055) |
-| `afd89301e` | 2026-11-24 | #2050 | antigravity-accounts | needs Rune check | todo |  |  | fix(antigravity-accounts): gate the unix-only BRAIN test constant so Windows clippy passes (#2050) |
+| `afd89301e` | 2026-11-24 | #2050 | antigravity-accounts | needs review | todo |  |  | fix(antigravity-accounts): gate the unix-only BRAIN test constant so Windows clippy passes (#2050) |
 | `7713a20ee` | 2026-11-24 | #2040 | rune | in scope | todo |  |  | fix(rune): re-record the acp vectors after #2032 and port the Antigravity plan limit (R6a-4) (#2040) |
 | `80b2cc683` | 2026-11-24 | #1984 | mcp | in scope | todo |  |  | fix(mcp): give automation\_apply\_ops ops items a typed schema (#1984) |
 | `9bc4cae6c` | 2026-11-24 | #1990 | parity | skipped | tooling/scripts only |  |  | fix(parity): mark any perceptual difference needs-review and make the React reference deterministic (#1990) |
@@ -648,7 +648,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `46cec5a68` | 2026-10-01 | #792 | acp | needs Rune check | todo |  |  | fix(acp): drop warm-pool slots on renderer-initiated teardown (#792) |
 | `1924e67af` | 2026-10-01 | #781 | ci | skipped | CI only |  |  | fix(ci): notarize and staple the macOS DMG in release workflow (#781) |
 | `697e4d68d` | 2026-10-01 | #780 | build | in scope | todo |  |  | fix(build): resolve Rust 1.99 clippy/deprecation failures on stable CI (#780) |
-| `00fde4c0b` | 2026-10-01 | #779 | acp | needs Rune check | todo |  |  | fix(acp): make signal-reaper cfg check compile-time to satisfy clippy (#779) |
+| `00fde4c0b` | 2026-10-01 | #779 | acp | needs review | todo |  |  | fix(acp): make signal-reaper cfg check compile-time to satisfy clippy (#779) |
 | `8997865fe` | 2026-10-01 | #776 | acp | in scope | todo |  |  | fix(acp): force the SIGCHLD reaper for repo-root Cargo builds (#776) |
 | `c2cd9016e` | 2026-10-01 | #775 | acp | in scope | todo |  |  | fix(acp): merged agent-switch timeline UX — icon parity, leak-proof reopen, bounded summary (#775) |
 | `b64375407` | 2026-09-30 | #765 | renderer | needs Rune check | todo |  |  | fix(renderer): keep chat panel mounted across session remap (#765) |
@@ -781,7 +781,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `c25c29f33` | 2026-07-30 | #470 | chat | needs Rune check | todo |  |  | fix(chat): remove UUID-path breadcrumb and plan-mode warning from chat top (#470) |
 | `3a3730462` | 2026-07-30 | #467 | acp | needs Rune check | todo |  |  | fix(acp): deliver web tool calls on arrival (desktop parity) (#467) |
 | `1d7a258bd` | 2026-07-30 | #466 | chat | needs Rune check | todo |  |  | fix(chat): keep live agent text inside the Working collapsible while live (#466) |
-| `5002025d0` | 2026-07-30 | #465 | build | needs Rune check | todo |  |  | fix(build): embed fresh dist-web by building it in beforeBuildCommand (#465) |
+| `5002025d0` | 2026-07-30 | #465 | build | needs review | todo |  |  | fix(build): embed fresh dist-web by building it in beforeBuildCommand (#465) |
 | `aa4740f4c` | 2026-07-30 | #462 | ci | needs Rune check | todo |  |  | fix(ci): resync ACP registry bundle and stabilize theme-picker test on CI (#462) |
 | `f38875a20` | 2026-07-30 | #463 | acp | in scope | todo |  |  | fix(acp): recover crashed chat on retry instead of blanking (#463) |
 | `1900ebd89` | 2026-07-29 | #458 | acp | in scope | todo |  |  | fix(acp): restore resumed chat controls and preload (#458) |
@@ -860,23 +860,23 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `c2c252941` | 2026-05-28 | #174 | - | needs Rune check | todo |  |  | fix: prevent terminal spawn storm during hidden window bootstrap (#174) |
 | `66d3dbdc7` | 2026-05-28 | #173 | terminal | needs Rune check | todo |  |  | fix(terminal): resolve terminal skew after minimize/restore (#173) |
 | `49b9204ca` | 2026-05-28 | #172 | terminal | needs Rune check | todo |  |  | fix(terminal): move xterm container ref inside padding wrapper (#172) |
-| `665360b53` | 2026-05-26 | #161 | tsconfig | needs Rune check | todo |  |  | fix(tsconfig): use bundler moduleResolution in tsconfig.node.json (#161) |
+| `665360b53` | 2026-05-26 | #161 | tsconfig | needs review | todo |  |  | fix(tsconfig): use bundler moduleResolution in tsconfig.node.json (#161) |
 | `0fefffb15` | 2026-05-26 | #164 | secrets | needs Rune check | todo |  |  | fix(secrets): redact persisted project env vars (#164) |
 | `dc1a722e4` | 2026-05-24 | #157 | - | in scope | todo |  |  | fix: prevent explorer search from opening console window on Windows (#157) |
 | `b825b0d0f` | 2026-05-24 | #158 | - | needs Rune check | todo |  |  | fix: resolve new project modal/browser layering and require root directory (#158) |
 | `5bcb8c8ef` | 2026-05-19 | #156 | - | needs Rune check | todo |  |  | fix: prevent mermaid DOM leak on syntax error (#156) |
-| `b8967b943` | 2026-05-18 |  | - | needs Rune check | todo |  |  | fix: pin flatted@3.4.2 to resolve high-severity vulnerabilities (GHSA-25h7-pfq9-p65f, GHSA-rf6f-7fwh-wjgh) |
-| `e96d16248` | 2026-05-18 | #151 | deps | needs Rune check | todo |  |  | fix(deps): resolve vite 7.3.1 CVEs by overriding to 7.3.2 (#151) |
-| `2a0d00941` | 2026-05-18 |  | deps | needs Rune check | todo |  |  | fix(deps): override vitest nested vite to 7.3.2 (CVE-2026-39363, CVE-2026-39364) |
+| `b8967b943` | 2026-05-18 |  | - | needs review | todo |  |  | fix: pin flatted@3.4.2 to resolve high-severity vulnerabilities (GHSA-25h7-pfq9-p65f, GHSA-rf6f-7fwh-wjgh) |
+| `e96d16248` | 2026-05-18 | #151 | deps | needs review | todo |  |  | fix(deps): resolve vite 7.3.1 CVEs by overriding to 7.3.2 (#151) |
+| `2a0d00941` | 2026-05-18 |  | deps | needs review | todo |  |  | fix(deps): override vitest nested vite to 7.3.2 (CVE-2026-39363, CVE-2026-39364) |
 | `0b2251c57` | 2026-05-12 | #138 | - | needs Rune check | todo |  |  | fix: terminal shortcut passthrough — app shortcuts now fire from terminal focus (#138) |
 | `967dea47f` | 2026-05-11 | #116 | - | needs Rune check | todo |  |  | fix: visibility hidden for editor panels + window permissions (#116) |
 | `ca87f8afd` | 2026-05-09 | #128 | - | needs Rune check | todo |  |  | fix: shortcuts work from terminal, editor, and browser focus (#128) |
-| `adb8f3bae` | 2026-05-08 | #123 | signing | needs Rune check | todo |  |  | fix(signing): update ed25519 public key for new key pair (#123) |
-| `823ca28dc` | 2026-05-08 |  | signing | needs Rune check | todo |  |  | fix(signing): update ed25519 public key for new key pair |
+| `adb8f3bae` | 2026-05-08 | #123 | signing | needs review | todo |  |  | fix(signing): update ed25519 public key for new key pair (#123) |
+| `823ca28dc` | 2026-05-08 |  | signing | needs review | todo |  |  | fix(signing): update ed25519 public key for new key pair |
 | `4e3593233` | 2026-05-08 | #119 | mermaid | needs Rune check | todo |  |  | fix(mermaid): text invisible due to DOMPurify stripping style &amp; foreignObject (#119) |
 | `592ddeb06` | 2026-05-07 | #114 | macos | in scope | todo |  |  | fix(macos): platform-aware keyboard shortcuts, native traffic lights &amp; error resilience (#114) |
 | `5597d2aec` | 2026-05-05 | #109 | - | needs review | todo |  |  | fix: terminal stability (#109) |
-| `dd9357763` | 2026-05-01 |  | - | needs Rune check | todo |  |  | fix: replace env var pubkey with hardcoded ed25519 public key |
+| `dd9357763` | 2026-05-01 |  | - | needs review | todo |  |  | fix: replace env var pubkey with hardcoded ed25519 public key |
 | `d4e6e5491` | 2026-05-01 |  | updater | needs review | todo |  |  | fix(updater): recover from missing latest.json and harden CI pipeline |
 | `361d30d67` | 2026-05-01 |  | - | needs Rune check | todo |  |  | fix: editor store operation status, close guards, XSS sanitization |
 | `b58d05833` | 2026-05-01 |  | - | needs Rune check | todo |  |  | fix: pasting, deletion, rename error handling, tab status, and test leaks |
@@ -905,12 +905,12 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `a81211dee` | 2026-02-21 | #34 | - | needs review | todo |  |  | fix: show dotfiles in project explorer (#34) |
 | `3d0b7391b` | 2026-02-21 | #33 | - | needs review | todo |  |  | fix: resolve performance issues causing app lag and idle hangs (#33) |
 | `6f7a8a2dc` | 2026-02-20 | #32 | changelog | needs review | todo |  |  | fix(changelog): prevent duplicate PR references in release notes (#32) |
-| `449032311` | 2026-02-20 | #31 | - | needs Rune check | todo |  |  | fix: use dashes in artifact names for auto-updater compatibility (#31) |
+| `449032311` | 2026-02-20 | #31 | - | needs review | todo |  |  | fix: use dashes in artifact names for auto-updater compatibility (#31) |
 | `3f4404bee` | 2026-02-20 | #29 | - | needs review | todo |  |  | fix: preserve scroll position and resolve idle lag issues (#29) |
 | `064c46d30` | 2026-02-17 | #22 | - | needs review | todo |  |  | fix: restore GitHub release updater detection and notification (#22) |
 | `c0dd3bf03` | 2026-01-16 | #14 | - | needs review | todo |  |  | fix: update auto-updater repository configuration to gnoviawan/termul (#14) |
 | `a3a25a66f` | 2026-01-15 | #11 | - | needs review | todo |  |  | fix: resolve CommonJS import error causing startup crash in v0.1.5 (#11) |
-| `d586acfe2` | 2026-01-15 | #10 | - | needs Rune check | todo |  |  | fix: prevent electron-builder from publishing during CI build (#10) |
+| `d586acfe2` | 2026-01-15 | #10 | - | needs review | todo |  |  | fix: prevent electron-builder from publishing during CI build (#10) |
 | `d17cf5a35` | 2026-01-15 | #9 | - | needs review | todo |  |  | fix: resolve keyboard shortcuts and terminal zoom functionality (#9) |
 | `60e0dd1a1` | 2026-01-14 | #7 | - | needs review | todo |  |  | fix: hide terminal tabs on non-workspace pages (#7) |
 | `6ffe04650` | 2026-01-14 | #4 | - | skipped | CI only |  |  | fix: inject version from git tag into package.json during CD build (#4) |

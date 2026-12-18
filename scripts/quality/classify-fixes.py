@@ -7,9 +7,9 @@ are classified by the paths they touch; every row is reviewed by hand after.
 import sys, re, collections, subprocess
 
 rev = sys.argv[1] if len(sys.argv) > 1 else "origin/dev"
-head = subprocess.run(["git", "rev-parse", "--short", rev], capture_output=True, text=True, check=True).stdout.strip()
+head = subprocess.run(["git", "rev-parse", "--short=9", rev], capture_output=True, text=True, check=True).stdout.strip()
 log = subprocess.run(
-    ["git", "log", rev, "--no-merges", "--date=short", "--name-only", "--format=@@%h%x09%ad%x09%s"],
+    ["git", "log", rev, "--abbrev=9", "--no-merges", "--date=short", "--name-only", "--format=@@%h%x09%ad%x09%s"],
     capture_output=True, text=True, check=True).stdout
 
 def commits():
@@ -45,8 +45,8 @@ for h,d,s,files in commits():
     elif all_(lambda x: x.startswith("landing/")): cls,reason="skipped","landing (out of scope)"
     elif all_(lambda x: x.endswith(".css")): cls,reason="skipped","CSS only"
     elif any(surv(x) for x in prod): cls,reason="in scope","Rust in code that survives"
-    elif all_(lambda x: x.startswith(("src/renderer/","src/shared/")) or is_test(x) or x.endswith((".md",".json"))): cls,reason="needs Rune check","renderer only: test only if Rune has the same logic"
     elif all_(lambda x: x.startswith(("tools/","scripts/"))): cls,reason="skipped","tooling/scripts only"
+    elif any(x.startswith(("src/renderer/","src/shared/")) for x in files) and all_(lambda x: x.startswith(("src/renderer/","src/shared/")) or is_test(x) or x.endswith((".md",".json"))): cls,reason="needs Rune check","renderer only: test only if Rune has the same logic"
     else: cls,reason="needs review","mixed or unrecognized paths"
     rows.append((h,d,pr.group(1) if pr else "",area,cls,reason,s,len(files)))
 c=collections.Counter(r[4] for r in rows)
