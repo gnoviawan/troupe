@@ -114,7 +114,7 @@ fn status_card_not_set_up_holds_the_single_set_up_action() {
     tap(&mut rt, "remote-access-set-up");
     assert!(rt.state.overlays.is_open(crate::remote_access_setup::KEY));
     assert!(present(&rt, "remote-access-setup-dialog"));
-    assert!(shows(&rt, "Step 1 of 3"));
+    assert!(shows(&rt, "Step 1 of 2"));
 }
 
 #[test]

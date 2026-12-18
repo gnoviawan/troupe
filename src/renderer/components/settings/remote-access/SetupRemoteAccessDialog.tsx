@@ -342,7 +342,7 @@ export function SetupRemoteAccessDialog(props: SetupRemoteAccessDialogProps): Re
               {fillCopy('setup.stepLine', { n })}
             </span>
           </div>
-          <DialogTitle className="flex items-center gap-2 text-base">
+          <DialogTitle className="flex items-center gap-2">
             {phone.kind === 'done' && step === 'open' && (
               <span
                 aria-hidden="true"

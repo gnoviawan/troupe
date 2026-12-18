@@ -17,14 +17,14 @@ use model::remote_access::{copy, fill};
 use rune::{El, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use troupe_protocol::ws::{DeviceAccess, DevicePublic};
-use ui::overlay::Dialog;
+use ui::overlay::{Dialog, FieldMenu as _};
 use ui::settings::{Tone, toned_notice, toned_notice_with};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
 use crate::remote_access_setup::{KEY, PhoneState, SignInPhase, Step};
-use crate::settings_remote_access_view::{continue_to_github, glyph, link, muted};
+use crate::settings_remote_access_view::{continue_to_github, glyph, muted};
 
 /// The QR's side (React `size={144}`).
 const QR_SIDE: f32 = 144.0;
@@ -144,6 +144,21 @@ pub(crate) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
     dialog.open(s.overlays.is_open(KEY)).on_close(|s: &mut State| s.remote_access_setup_close()).build(t, layer);
 }
 
+/// A quiet text button: 12 px foreground, underlined (React `InlineLink`).
+fn inline_link(t: &Tokens, words: &str, key: &str) -> El {
+    let c = &t.colors;
+    text(words.to_owned())
+        .key(key.to_owned())
+        .role("button")
+        .font(sans(12.0, 400.0, 16.0))
+        .color(c.foreground)
+        .spans(vec![rune::Span::new(0, words.len()).underline(c.foreground)])
+        .single_line()
+        .focusable(true)
+        .focus_ring(2.0, 2.0, c.focus_ring)
+        .press_on_return()
+}
+
 fn not_now(t: &'static Tokens, phone: bool) -> El {
     action(Button::new(copy("setup.notNow")).variant(ButtonVariant::Ghost).build(t), phone, "remote-access-setup-not-now")
         .on_press(|s: &mut State| s.remote_access_setup_close())
@@ -235,20 +250,21 @@ fn sign_in_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
         return body.child(row().w_full().items_center().child(not_now(t, phone)));
     }
     let field = focus_on_mount(
-        ui::panel_field(t, &s.remote_access_setup.name, "", phone)
-            .key("remote-access-setup-name")
+        ui::Input::new(&s.remote_access_setup.name)
             .label(copy("setup.signIn.name"))
+            .coarse(phone)
+            .build(t)
+            .key("remote-access-setup-name")
             .w_full()
-            .on_edit(|s: &mut State| &mut s.remote_access_setup.name)
+            .on_edit_menu(|s: &mut State| &mut s.remote_access_setup.name)
             .on_submit(|s: &mut State, _tx: &mut Tx| s.remote_access_setup_sign_in()),
         "remote-access-setup-name",
     );
     let sign_in = action(Button::new(copy("setup.signIn.action")).icon(glyph("Github")).build(t), phone, "remote-access-setup-sign-in-action")
         .on_press(|s: &mut State| s.remote_access_setup_sign_in());
     let expanded = s.remote_access_setup.own_server;
-    let own_server = link(t, copy("setup.signIn.ownServer"), "remote-access-setup-own-server-toggle")
+    let own_server = inline_link(t, copy("setup.signIn.ownServer"), "remote-access-setup-own-server-toggle")
         .expanded(expanded)
-        .press_on_return()
         .on_press(|s: &mut State| s.remote_access_setup.own_server = !s.remote_access_setup.own_server);
     body = body
         .child(
@@ -470,7 +486,7 @@ fn approve_step(s: &State, t: &'static Tokens, phone: bool, device: &DevicePubli
                 .fill(c.background)
                 .border(1.0, c.input)
                 .disabled(busy)
-                .on_edit(move |s: &mut State| s.manual_code_edit(&edit_id))
+                .on_edit_menu(move |s: &mut State| s.manual_code_edit(&edit_id))
                 .on_input_change(move |s: &mut State, _| s.sanitize_manual_code(&change_id))
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.remote_access_setup_allow()),
             "remote-access-setup-manual-code",
