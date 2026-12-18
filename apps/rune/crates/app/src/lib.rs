@@ -165,6 +165,9 @@ mod controls;
 mod controls_tests;
 mod device_trust;
 mod device_trust_access;
+mod device_trust_allow;
+#[cfg(test)]
+mod device_trust_allow_tests;
 mod device_trust_changes;
 #[cfg(test)]
 mod device_trust_changes_tests;

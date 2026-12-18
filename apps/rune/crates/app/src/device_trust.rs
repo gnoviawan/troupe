@@ -43,6 +43,9 @@ pub(crate) enum DeviceTrustCall {
     Reject(String),
     Revoke(String),
     SetAccess(String),
+    /// [`State::allow_device`]'s approve step, then its raise to full control.
+    Allow { id: String, access: DeviceAccess },
+    AllowFull(String),
     Restore(String),
     Forget(String),
     /// THIS device's `devices.request_changes`.
@@ -685,6 +688,8 @@ impl State {
                 }
             },
             DeviceTrustCall::SetAccess(id) => self.device_access_replied(&id, result),
+            DeviceTrustCall::Allow { id, access } => self.device_allow_replied(&id, access, result),
+            DeviceTrustCall::AllowFull(id) => self.device_allow_raised(&id, result),
             DeviceTrustCall::Restore(id) => self.device_restore_replied(&id, result),
             DeviceTrustCall::Forget(id) => self.device_forget_replied(&id, result),
             DeviceTrustCall::RequestChanges => self.device_changes_replied(result),
