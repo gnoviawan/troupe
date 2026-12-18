@@ -1,0 +1,199 @@
+//! Local Antigravity CLI (`agy`) detection for the ACP catalog.
+//!
+//! Since CLI 1.5.0 the Antigravity CLI serves the same ACP server through
+//! `agy acp`. A machine that already has that binary on `PATH` or under
+//! `~/.gemini/bin` can spawn it without downloading the catalog archive.
+//! CLI versions older than 1.5.0 are left for the catalog install path.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use crate::acp::config::resolve_runtime_executable;
+use crate::acp::config::runtime_resolution_path;
+
+/// First CLI version whose `agy acp` subcommand exists (release 1.5.0:
+/// "Added acp to agy --help").
+const AGY_ACP_MINOR_FLOOR: (u64, u64) = (1, 5);
+const VERSION_TIMEOUT: Duration = Duration::from_secs(2);
+const VERSION_MAX_BYTES: usize = 4_096;
+
+/// `(major, minor, patch)` from `agy --version` text.
+///
+/// Reads the LAST non-empty line's last token, so a banner line
+/// (`Antigravity CLI`) ahead of the version does not win. Accepts `1.5.0`,
+/// `v1.5.0`, and a prefixed line whose last token is the version
+/// (`agy 1.5.0`). Returns `None` for empty or unparseable text.
+#[must_use]
+pub(crate) fn parse_agy_version(output: &str) -> Option<(u64, u64, u64)> {
+    let token = output.lines().rev().find(|line| !line.trim().is_empty())?;
+    let token = token.split_whitespace().next_back()?.trim();
+    let token = token.strip_prefix('v').unwrap_or(token);
+    let mut parts = token.split(['.', '-', '+']);
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+/// `true` when the CLI reports a version whose `acp` subcommand exists
+/// (1.5.0 and up).
+#[must_use]
+pub(crate) fn is_agy_with_acp(output: &str) -> bool {
+    parse_agy_version(output).is_some_and(|(major, minor, _)| {
+        major > AGY_ACP_MINOR_FLOOR.0
+            || (major == AGY_ACP_MINOR_FLOOR.0 && minor >= AGY_ACP_MINOR_FLOOR.1)
+    })
+}
+
+fn home_dir() -> Option<PathBuf> {
+    #[cfg(unix)]
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+    #[cfg(not(any(unix, windows)))]
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    home
+}
+
+fn is_runnable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.is_file()
+            && std::fs::metadata(path)
+                .ok()
+                .is_some_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+fn push_unique(out: &mut Vec<PathBuf>, candidate: PathBuf) {
+    if out.iter().any(|existing| existing == &candidate) {
+        return;
+    }
+    out.push(candidate);
+}
+
+/// PATH hit first, then `~/.gemini/bin` (the CLI launcher's observed install
+/// location). Duplicates are dropped.
+fn agy_candidates() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(path) = resolve_runtime_executable("agy", &runtime_resolution_path()) {
+        push_unique(&mut out, path);
+    }
+    if let Some(home) = home_dir() {
+        let bin = home.join(".gemini").join("bin");
+        #[cfg(windows)]
+        let names = ["agy.exe", "agy"];
+        #[cfg(not(windows))]
+        let names = ["agy"];
+        for name in names {
+            let candidate = bin.join(name);
+            if is_runnable(&candidate) {
+                push_unique(&mut out, candidate);
+            }
+        }
+    }
+    out
+}
+
+fn read_version(path: &Path) -> Result<String, &'static str> {
+    let mut command = Command::new(path);
+    crate::process_util::background_command_hygiene(&mut command);
+    let mut child = command
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "spawn")?;
+    let mut stdout = child.stdout.take().ok_or("no-stdout")?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let mut chunk = [0_u8; 512];
+        while buf.len() < VERSION_MAX_BYTES {
+            match stdout.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let room = VERSION_MAX_BYTES - buf.len();
+                    buf.extend_from_slice(&chunk[..n.min(room)]);
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = tx.send(buf);
+    });
+    let bytes = match rx.recv_timeout(VERSION_TIMEOUT) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("timeout");
+        }
+    };
+    match child.wait() {
+        Ok(status) if status.success() => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Ok(_) => Err("exit"),
+        Err(_) => Err("wait"),
+    }
+}
+
+fn probe_log_info(message: &str) {
+    log::info!("{message}");
+    tracing::info!("{message}");
+}
+
+fn probe_log_warn(message: &str) {
+    log::warn!("{message}");
+    tracing::warn!("{message}");
+}
+
+/// First runnable `agy` binary whose `--version` reports a CLI with the `acp`
+/// subcommand (1.5.0+), with its probed version string.
+///
+/// Failures and pre-1.5.0 binaries are skipped. The path itself is not logged.
+#[must_use]
+pub(crate) fn probe_external_antigravity_cli() -> Option<(PathBuf, String)> {
+    let candidates = agy_candidates();
+    if candidates.is_empty() {
+        probe_log_info("[acp-catalog] antigravity cli probe miss reason=absent");
+        return None;
+    }
+    for candidate in candidates {
+        match read_version(&candidate) {
+            Ok(output) => {
+                let version = parse_agy_version(&output);
+                if let Some((major, minor, patch)) = version {
+                    if is_agy_with_acp(&output) {
+                        probe_log_info(&format!(
+                            "[acp-catalog] antigravity cli probe hit version={major}.{minor}.{patch}"
+                        ));
+                        let version = format!("{major}.{minor}.{patch}");
+                        return Some((candidate, version));
+                    }
+                    probe_log_info(
+                        "[acp-catalog] antigravity probe skipped reason=no-acp-subcommand",
+                    );
+                } else {
+                    probe_log_info(
+                        "[acp-catalog] antigravity probe skipped reason=unparseable-version",
+                    );
+                }
+            }
+            Err(reason) => {
+                probe_log_warn(&format!(
+                    "[acp-catalog] antigravity probe failed reason={reason}"
+                ));
+            }
+        }
+    }
+    None
+}
