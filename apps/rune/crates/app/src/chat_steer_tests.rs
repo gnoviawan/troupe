@@ -31,6 +31,7 @@ fn reply_maps_to_the_outcome() {
         steer_outcome(Err(err("not_found"))),
         SteerOutcome::Failed { message: "nope".into() }
     );
+    assert_eq!(steer_outcome(Err(err("outcome_unknown"))), SteerOutcome::Uncertain);
 }
 
 #[test]

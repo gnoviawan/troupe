@@ -73,13 +73,21 @@ pub fn wire_skills(message: &ChatMessage) -> Vec<(String, String)> {
         .collect()
 }
 
+/// A user prompt of this chat's own: not a subagent wake, not spliced pre-switch history, and not
+/// steered (a steer joined a running turn instead of opening one, so Retry re-sends the turn's prompt).
+fn own_prompt(message: &ChatMessage) -> bool {
+    super::subagent_update::is_user_turn(message)
+        && !message.id.starts_with(SPLICE_PREFIX)
+        && message.rest.get("steered").and_then(Value::as_bool) != Some(true)
+}
+
 /// The chat's last user prompt that is neither a subagent wake nor spliced pre-switch history.
 #[must_use]
 pub fn last_own_user_prompt(messages: &[ChatMessage]) -> Option<&ChatMessage> {
     messages
         .iter()
         .rev()
-        .find(|message| super::subagent_update::is_user_turn(message) && !message.id.starts_with(SPLICE_PREFIX))
+        .find(|message| own_prompt(message))
 }
 
 /// `lastOwnUserPromptBlocks`: the blocks of the chat's last user prompt that
@@ -93,7 +101,7 @@ pub fn last_own_user_prompt_id(messages: &[ChatMessage]) -> Option<&str> {
     messages
         .iter()
         .rev()
-        .find(|message| super::subagent_update::is_user_turn(message) && !message.id.starts_with(SPLICE_PREFIX))
+        .find(|message| own_prompt(message))
         .map(|message| message.id.as_str())
 }
 

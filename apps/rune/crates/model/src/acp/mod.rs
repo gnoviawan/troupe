@@ -359,6 +359,11 @@ pub struct Book {
     /// (`noteLandedSteer` in `prompt-steer.ts`).
     #[serde(skip)]
     pub landed_steers: std::collections::BTreeSet<String>,
+    /// Steers whose reply was outcome-uncertain, by session: held out of the
+    /// queue until their `user_steer` drops them or their turn ends
+    /// (`parkSteer` in `prompt-steer.ts`).
+    #[serde(skip)]
+    pub parked_steers: BTreeMap<String, Value>,
     /// The CAP-6 guard of each read-only GitHub chat (Ask, Review) this
     /// client linked (`readOnlyGuardOfSession`): every turn carries it, the
     /// first included. The app fills it from the project's chat links.

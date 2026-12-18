@@ -290,3 +290,50 @@ fn the_rest_of_the_queue_goes_once_a_steer_settles_after_the_turn_ended() {
     assert_eq!(kinds(&settled), ["dispatch"], "the queue resumes");
     assert!(chat.queue_ids().is_empty());
 }
+
+#[test]
+fn an_uncertain_steer_is_held_with_no_failure() {
+    let mut chat = Chat::new(true);
+    chat.steer_now();
+    let settled = chat.settle(SteerOutcome::Uncertain);
+    assert!(kinds(&settled).is_empty(), "no rejection, no send");
+    assert!(chat.queue_ids().is_empty(), "nothing to Steer again");
+}
+
+#[test]
+fn a_held_steer_is_dropped_by_its_user_steer() {
+    let mut chat = Chat::new(true);
+    chat.steer_now();
+    chat.settle(SteerOutcome::Uncertain);
+    chat.apply(landed());
+    assert!(
+        !kinds(&chat.end_turn()).contains(&"dispatch"),
+        "it landed: never sent again"
+    );
+}
+
+#[test]
+fn a_held_steer_that_never_landed_sends_once_at_its_turn_end() {
+    let mut chat = Chat::new(true);
+    chat.steer_now();
+    chat.settle(SteerOutcome::Uncertain);
+    assert_eq!(kinds(&chat.end_turn()), ["dispatch"]);
+    assert_eq!(
+        chat.state.messages["s1"][0].blocks,
+        [json!({ "type": "text", "text": "use staging" })]
+    );
+}
+
+#[test]
+fn retry_re_sends_the_turns_prompt_not_a_steer() {
+    let messages: Vec<super::types::ChatMessage> = serde_json::from_value(json!([
+        { "id": "turn:t1", "role": "user", "blocks": [{ "type": "text", "text": "matrix hold" }], "streaming": false, "timestamp": 1 },
+        { "id": "steer:q-1", "role": "user", "blocks": [{ "type": "text", "text": "use staging" }], "streaming": false, "timestamp": 2, "steered": true }
+    ]))
+    .unwrap();
+    assert_eq!(
+        super::queries::last_own_user_prompt_blocks(&messages),
+        Some(&[json!({ "type": "text", "text": "matrix hold" })][..])
+    );
+    assert_eq!(super::queries::last_own_user_prompt_id(&messages), Some("turn:t1"));
+}

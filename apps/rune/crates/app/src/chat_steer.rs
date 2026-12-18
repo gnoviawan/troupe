@@ -38,6 +38,8 @@ pub(crate) fn steer_outcome(result: Result<Option<Value>, WsError>) -> SteerOutc
             _ => SteerOutcome::PromptRequired,
         },
         Err(e) if e.code == WsErrorCode::Unsupported.as_str() => SteerOutcome::Unavailable,
+        // A lost reply or `outcome_unknown`: the steer may have landed.
+        Err(e) if crate::chat::is_outcome_uncertain(&e) => SteerOutcome::Uncertain,
         Err(e) => SteerOutcome::Failed { message: e.message },
     }
 }

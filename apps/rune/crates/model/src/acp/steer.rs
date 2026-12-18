@@ -40,6 +40,9 @@ pub enum SteerOutcome {
     Unavailable,
     /// The command failed: the prompt goes back to the queue.
     Failed { message: String },
+    /// The reply was lost or outcome-unknown: the steer may have landed. Held
+    /// until its `user_steer` or its turn end, with no failure shown.
+    Uncertain,
 }
 
 /// The `steer_prompt` command an [`Effect::SteerPrompt`] sent has settled.
@@ -127,6 +130,7 @@ impl State {
             SteerOutcome::PromptRequired => "promptRequired",
             SteerOutcome::Unavailable => "unavailable",
             SteerOutcome::Failed { .. } => "failed",
+            SteerOutcome::Uncertain => "uncertain",
         };
         fx.push(Effect::info(
             "acp-store:prompt-steer",
@@ -141,11 +145,22 @@ impl State {
             .to_owned();
         let landed = self.book.landed_steers.remove(&landed_key(&session_id, &steer_id));
         match settled.outcome {
-            SteerOutcome::Failed { .. } if landed => {
+            SteerOutcome::Failed { .. } | SteerOutcome::Uncertain if landed => {
                 // Its reply was lost but the host recorded it: done, not requeued.
                 self.book.send_now.remove(&session_id);
                 self.suppress_queue_flush.remove(&session_id);
                 // A turn end while the steer was out skipped its flush.
+                self.flush_next_queued_prompt(&session_id, env, fx);
+            }
+            SteerOutcome::Uncertain => {
+                // Held out of the queue: no false failure, no second Steer.
+                let item = self.book.send_now.remove(&session_id).map(|pending| pending.item);
+                if let Some(item) = item {
+                    self.book.parked_steers.insert(session_id.clone(), item);
+                }
+                self.suppress_queue_flush.remove(&session_id);
+                // A turn that already ended skipped its flush: the host sends
+                // `user_steer` before the turn end, so this puts it back.
                 self.flush_next_queued_prompt(&session_id, env, fx);
             }
             SteerOutcome::Injected => {
@@ -195,6 +210,14 @@ impl State {
         // the send put it back) must not run again.
         if let Some(steer_id) = event.steer_id.as_deref().filter(|id| !id.is_empty()) {
             self.book.landed_steers.insert(landed_key(&session_id, steer_id));
+            if self
+                .book
+                .parked_steers
+                .get(&session_id)
+                .is_some_and(|item| item.get("id").and_then(Value::as_str) == Some(steer_id))
+            {
+                self.book.parked_steers.remove(&session_id);
+            }
             if let Some(queue) = self.prompt_queues.get_mut(&session_id) {
                 queue.retain(|item| item.get("id").and_then(Value::as_str) != Some(steer_id));
             }
