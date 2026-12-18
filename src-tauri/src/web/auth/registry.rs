@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use serde::{Serialize, Deserialize};
 use sha2::{Digest, Sha256};
@@ -133,6 +133,11 @@ pub struct DeviceRegistry {
 /// written). [`DeviceRegistry::default`] stays the empty in-memory registry.
 pub const NEW_INSTALL_REQUIRES_APPROVAL: bool = true;
 
+/// State dirs whose first-start seed failed: remote auth seeds them again before it loads
+/// the registry ([`DeviceRegistry::seed_pending`]), so a storage fault at first start never
+/// leaves a registry that `load` created with approval off.
+static UNSEEDED: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::const_mutex(Vec::new());
+
 /// How far behind a device's `last_seen` may fall before a reconnect writes it again.
 pub const LAST_SEEN_RESOLUTION_MS: u64 = 60_000;
 
@@ -164,8 +169,25 @@ impl DeviceRegistry {
 
     /// A host's first start: write its registry with "Ask before a new device
     /// joins" on ([`NEW_INSTALL_REQUIRES_APPROVAL`]). An existing registry is
-    /// left as it is. Returns whether this wrote one.
+    /// left as it is. Returns whether this wrote one. A failure is remembered
+    /// until a later seed of `dir` succeeds.
     pub fn seed_new_install(dir: &Path) -> Result<bool> {
+        let result = Self::write_seed(dir);
+        let key = super::principal::normalized_state_dir(dir);
+        let mut unseeded = UNSEEDED.lock();
+        unseeded.retain(|known| *known != key);
+        if result.is_err() {
+            unseeded.push(key);
+        }
+        result
+    }
+
+    /// Whether the first-start seed of this (normalized) state dir failed and was not redone.
+    pub(super) fn seed_pending(normalized_dir: &Path) -> bool {
+        UNSEEDED.lock().iter().any(|known| known == normalized_dir)
+    }
+
+    fn write_seed(dir: &Path) -> Result<bool> {
         let path = persistence::remote(dir)?.join("devices.json");
         if path.exists() {
             return Ok(false);
