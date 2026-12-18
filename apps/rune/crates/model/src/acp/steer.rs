@@ -3,10 +3,10 @@
 //! `slices/prompt-steer.ts`, the steer branch of `sendQueuedPromptNow` and
 //! `_onUserSteer` in `slices/transcript.ts`.
 //!
-//! The item waits in `book.send_now` with `steering` set while the steer is
-//! out, so a turn end does not send it as a prompt behind the steer's back.
-//! [`Event::SteerSettled`](super::Event::SteerSettled) decides what happens
-//! to it.
+//! The item waits in `book.steers` while its steer is out, and the queue's
+//! flush stays suppressed, so a turn end does not send anything behind the
+//! steer's back. [`Event::SteerSettled`](super::Event::SteerSettled), keyed
+//! by the steer's id, decides what happens to it.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -50,6 +50,9 @@ pub enum SteerOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct SteerSettled {
     pub session_id: String,
+    /// The queued prompt's id the steer was sent under.
+    #[serde(default)]
+    pub steer_id: String,
     pub outcome: SteerOutcome,
 }
 
@@ -108,24 +111,22 @@ impl State {
             blocks,
             steer_id,
         });
-        self.book
-            .send_now
-            .insert(session_id.to_owned(), SendNow { item, steering: true });
+        self.book.steers.entry(session_id.to_owned()).or_default().push(item);
     }
 
     /// The steer's reply: done, send it as a prompt, stop and send, or put it
-    /// back in the queue.
+    /// back in the queue. Settles only the item it was sent for.
     pub(crate) fn on_steer_settled(&mut self, settled: SteerSettled, env: &mut Env<'_>, fx: &mut Vec<Effect>) {
-        let session_id = settled.session_id;
-        let Some(pending) = self
-            .book
-            .send_now
-            .get_mut(&session_id)
-            .filter(|pending| pending.steering)
-        else {
+        let SteerSettled {
+            session_id,
+            steer_id,
+            outcome,
+        } = settled;
+        // A closed chat dropped its steers: a late reply has nothing to settle.
+        let Some(item) = self.take_steer(&session_id, &steer_id) else {
             return;
         };
-        let label = match &settled.outcome {
+        let label = match &outcome {
             SteerOutcome::Injected => "injected",
             SteerOutcome::PromptRequired => "promptRequired",
             SteerOutcome::Unavailable => "unavailable",
@@ -137,78 +138,88 @@ impl State {
             format!("Steer into chat {session_id}: {label}"),
         ));
         // One answer per steer: forget that it landed either way.
-        let steer_id = pending
-            .item
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
         let landed = self.book.landed_steers.remove(&landed_key(&session_id, &steer_id));
-        match settled.outcome {
-            SteerOutcome::Failed { .. } | SteerOutcome::Uncertain if landed => {
-                // Its reply was lost but the host recorded it: done, not requeued.
-                self.book.send_now.remove(&session_id);
-                self.suppress_queue_flush.remove(&session_id);
-                // A turn end while the steer was out skipped its flush.
-                self.flush_next_queued_prompt(&session_id, env, fx);
-            }
+        let closed = self
+            .sessions
+            .get(&session_id)
+            .is_none_or(|session| session.status == super::types::SessionStatus::Closed);
+        match outcome {
+            // Its reply was lost but the host recorded it: done, not requeued.
+            SteerOutcome::Failed { .. } | SteerOutcome::Uncertain if landed => {}
+            SteerOutcome::Injected => {}
             SteerOutcome::Uncertain => {
-                // Held out of the queue: no false failure, no second Steer.
-                let item = self.book.send_now.remove(&session_id).map(|pending| pending.item);
-                // A chat closed meanwhile discarded its queue: this goes with it.
-                let closed = self
-                    .sessions
-                    .get(&session_id)
-                    .is_none_or(|session| session.status == super::types::SessionStatus::Closed);
-                if let Some(item) = item.filter(|_| !closed) {
+                // Held out of the queue: no false failure, no second Steer. A
+                // chat closed meanwhile discarded its queue: this goes with it.
+                if !closed {
                     self.book
                         .parked_steers
                         .entry(session_id.clone())
                         .or_default()
                         .push(item);
                 }
-                self.suppress_queue_flush.remove(&session_id);
-                // A turn that already ended skipped its flush: the host sends
-                // `user_steer` before the turn end, so this puts it back.
-                self.flush_next_queued_prompt(&session_id, env, fx);
             }
-            SteerOutcome::Injected => {
-                self.book.send_now.remove(&session_id);
-                self.suppress_queue_flush.remove(&session_id);
-                // A turn end while the steer was out skipped its flush; a
-                // no-op while the turn still runs.
-                self.flush_next_queued_prompt(&session_id, env, fx);
-            }
-            SteerOutcome::PromptRequired => {
-                pending.steering = false;
-                self.resume_send_now(&session_id, env, fx);
-            }
-            SteerOutcome::Unavailable => {
-                pending.steering = false;
-                if let Some(session) = self.sessions.get(&session_id) {
+            SteerOutcome::PromptRequired | SteerOutcome::Unavailable => {
+                if matches!(outcome, SteerOutcome::Unavailable)
+                    && let Some(session) = self.sessions.get(&session_id)
+                {
                     fx.push(Effect::CancelPrompt {
                         agent_id: session.agent_id.clone(),
                         session_id: session_id.clone(),
                     });
                 }
-                self.resume_send_now(&session_id, env, fx);
+                if self.book.send_now.contains_key(&session_id) {
+                    // Another send-now already waits on this turn: this one
+                    // goes first in the queue, flushed at the turn end.
+                    self.prompt_queues
+                        .entry(session_id.clone())
+                        .or_default()
+                        .insert(0, item);
+                } else {
+                    self.book.send_now.insert(session_id.clone(), SendNow { item });
+                }
+                if self.book.steers.get(&session_id).is_none_or(Vec::is_empty) {
+                    self.resume_send_now(&session_id, env, fx);
+                }
+                return;
             }
             SteerOutcome::Failed { message } => {
-                let item = self.book.send_now.remove(&session_id).map(|pending| pending.item);
-                if let Some(item) = item {
+                if !closed {
                     self.prompt_queues
                         .entry(session_id.clone())
                         .or_default()
                         .insert(0, item);
                 }
-                self.suppress_queue_flush.remove(&session_id);
                 fx.push(Effect::warn(
                     "acp-store:prompt-steer",
                     format!("Steer into chat {session_id} failed: {message}"),
                 ));
                 fx.push(Effect::rejected(message));
+                if self.book.steers.contains_key(&session_id) {
+                    return;
+                }
+                self.suppress_queue_flush.remove(&session_id);
+                return;
             }
         }
+        // The last steer out: the queue runs again. A turn end while it was out
+        // skipped its flush (a no-op while the turn still runs).
+        if !self.book.steers.contains_key(&session_id) {
+            self.suppress_queue_flush.remove(&session_id);
+            self.flush_next_queued_prompt(&session_id, env, fx);
+        }
+    }
+
+    /// The steer out under `steer_id`, taken off the session's list.
+    fn take_steer(&mut self, session_id: &str, steer_id: &str) -> Option<Value> {
+        let steers = self.book.steers.get_mut(session_id)?;
+        let at = steers
+            .iter()
+            .position(|item| item.get("id").and_then(Value::as_str).unwrap_or_default() == steer_id)?;
+        let item = steers.remove(at);
+        if steers.is_empty() {
+            self.book.steers.remove(session_id);
+        }
+        Some(item)
     }
 
     /// `_onUserSteer`: a `steer:<steerId>` user bubble that leaves the turn

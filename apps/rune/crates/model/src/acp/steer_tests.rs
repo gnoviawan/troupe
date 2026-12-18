@@ -70,8 +70,13 @@ impl Chat {
     }
 
     fn settle(&mut self, outcome: SteerOutcome) -> Vec<Effect> {
+        self.settle_id("q-steer", outcome)
+    }
+
+    fn settle_id(&mut self, steer_id: &str, outcome: SteerOutcome) -> Vec<Effect> {
         self.apply(Event::SteerSettled(SteerSettled {
             session_id: "s1".into(),
+            steer_id: steer_id.into(),
             outcome,
         }))
     }
@@ -134,7 +139,7 @@ fn steer_sends_into_the_running_turn_without_cancelling_it() {
 
     let settled = chat.settle(SteerOutcome::Injected);
     assert!(kinds(&settled).is_empty());
-    assert!(chat.state.book.send_now.get("s1").is_none());
+    assert!(!chat.state.book.send_now.contains_key("s1"));
     assert!(
         chat.state.messages["s1"].is_empty(),
         "the host's user_steer draws the bubble"
@@ -172,7 +177,7 @@ fn a_failed_steer_puts_the_prompt_back_in_the_queue() {
     });
     assert_eq!(kinds(&settled), ["rejected"]);
     assert_eq!(chat.queue_ids(), [json!("q-steer")]);
-    assert!(chat.state.book.send_now.get("s1").is_none());
+    assert!(!chat.state.book.send_now.contains_key("s1"));
 }
 
 #[test]
@@ -347,7 +352,7 @@ fn every_held_steer_of_a_turn_is_kept_and_sent_in_order() {
     chat.steer_now();
     chat.settle(SteerOutcome::Uncertain);
     chat.apply(Event::SendQueuedPromptNow("s1".into(), json!("q-two")));
-    chat.settle(SteerOutcome::Uncertain);
+    chat.settle_id("q-two", SteerOutcome::Uncertain);
     assert!(chat.queue_ids().is_empty());
     assert_eq!(kinds(&chat.end_turn()), ["dispatch"]);
     assert_eq!(
@@ -371,4 +376,53 @@ fn closing_the_chat_discards_its_held_steers() {
     chat.state.sessions.get_mut("s1").unwrap().status = super::types::SessionStatus::Closed;
     chat.apply(Event::CloseSession("s1".into()));
     assert!(!chat.state.book.parked_steers.contains_key("s1"));
+}
+
+/// A second queued prompt, `q-two`, behind `q-steer`.
+fn with_second(chat: &mut Chat) {
+    chat.state.prompt_queues.get_mut("s1").unwrap().push(json!({
+        "id": "q-two", "blocks": [{ "type": "text", "text": "and the docs" }], "createdAt": 2
+    }));
+}
+
+#[test]
+fn two_steers_out_at_once_settle_each_their_own_item() {
+    let mut chat = Chat::new(true);
+    with_second(&mut chat);
+    chat.steer_now();
+    assert_eq!(
+        kinds(&chat.apply(Event::SendQueuedPromptNow("s1".into(), json!("q-two")))),
+        ["steer"]
+    );
+    // The first lands; the second is still out, so nothing flushes yet.
+    assert!(kinds(&chat.settle(SteerOutcome::Injected)).is_empty());
+    assert!(chat.queue_ids().is_empty());
+    let failed = chat.settle_id(
+        "q-two",
+        SteerOutcome::Failed {
+            message: "agent busy".into(),
+        },
+    );
+    assert_eq!(kinds(&failed), ["rejected"]);
+    assert_eq!(chat.queue_ids(), [json!("q-two")], "the failed one stays retryable");
+    assert!(chat.state.book.steers.is_empty());
+}
+
+#[test]
+fn a_reply_for_another_steer_leaves_this_one_out() {
+    let mut chat = Chat::new(true);
+    chat.steer_now();
+    assert!(chat.settle_id("q-other", SteerOutcome::Injected).is_empty());
+    assert_eq!(chat.state.book.steers["s1"].len(), 1);
+}
+
+#[test]
+fn a_steer_reply_after_the_chat_closed_brings_nothing_back() {
+    let mut chat = Chat::new(true);
+    chat.steer_now();
+    chat.state.sessions.get_mut("s1").unwrap().status = super::types::SessionStatus::Closed;
+    chat.apply(Event::CloseSession("s1".into()));
+    let late = chat.settle(SteerOutcome::Failed { message: "gone".into() });
+    assert!(kinds(&late).is_empty());
+    assert!(!chat.state.prompt_queues.contains_key("s1"));
 }

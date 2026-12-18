@@ -526,7 +526,7 @@ impl State {
         match reader {
             // A Retry is bound to its turn and to the blocks that turn showed when it was pressed,
             // which it sends again: either changing drops the read.
-            Reader::Retry(session) => messages(session).iter().rev().find(|m| model::acp::subagent_update::is_user_turn(m)).map(turn_key),
+            Reader::Retry(session) => messages(session).iter().rev().find(|m| model::acp::queries::opens_turn(m)).map(turn_key),
             Reader::RetryStopped(session) => {
                 let id = model::acp::queries::last_own_user_prompt_id(messages(session))?;
                 messages(session).iter().find(|m| m.id == id).map(turn_key)

@@ -354,6 +354,11 @@ pub struct Book {
     /// Send-nows waiting for the turn they stopped, by session.
     #[serde(skip)]
     pub send_now: BTreeMap<String, SendNow>,
+    /// Steers sent (`steer_prompt`) with no reply yet, by session, in Steer
+    /// order. Each reply settles its own item by id, so two steers out at
+    /// once never settle each other (`steerQueuedPrompt` holds its item).
+    #[serde(skip)]
+    pub steers: BTreeMap<String, Vec<Value>>,
     /// Steers the host recorded (`user_steer`), as `session|steerId`, so a
     /// failed reply never puts a landed steer back in the queue
     /// (`noteLandedSteer` in `prompt-steer.ts`).

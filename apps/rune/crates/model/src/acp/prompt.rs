@@ -101,8 +101,6 @@ impl Dispatch {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SendNow {
     pub item: Value,
-    /// A steer for it is out (`steer.rs`): a turn end does not send it yet.
-    pub steering: bool,
 }
 
 /// The busy-retry ladder of one session. `armed` names the timer running,
@@ -741,7 +739,7 @@ impl State {
             });
             self.book
                 .send_now
-                .insert(session_id.to_owned(), SendNow { item, steering: false });
+                .insert(session_id.to_owned(), SendNow { item });
             return;
         }
         self.send_now(session_id, item, env, fx);
@@ -774,14 +772,6 @@ impl State {
             .sessions
             .get(session_id)
             .is_some_and(|session| session.turn_busy())
-        {
-            return;
-        }
-        if self
-            .book
-            .send_now
-            .get(session_id)
-            .is_some_and(|pending| pending.steering)
         {
             return;
         }

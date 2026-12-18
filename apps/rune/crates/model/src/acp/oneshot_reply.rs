@@ -96,6 +96,7 @@ impl State {
         self.prompt_queues.remove(session_id);
         // Held steers live outside the queue: they go with it.
         self.book.parked_steers.remove(session_id);
+        self.book.steers.remove(session_id);
         self.suppress_queue_flush.remove(session_id);
         if self.active_session_id.as_deref() == Some(session_id) {
             self.active_session_id = None;

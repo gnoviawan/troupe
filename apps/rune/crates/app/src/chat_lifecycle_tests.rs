@@ -254,6 +254,25 @@ fn retry_resends_the_last_user_prompt_not_a_subagent_wake() {
 }
 
 #[test]
+fn live_retry_resends_the_turns_prompt_not_a_steer_into_it() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        for message in [
+            json!({ "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": "build it" }], "streaming": false, "timestamp": 1.0 }),
+            json!({ "id": "steer:q1", "role": "user", "blocks": [{ "type": "text", "text": "use staging" }], "streaming": false, "timestamp": 2.0, "steered": true }),
+        ] {
+            s.session.chat.acp.messages.entry("chat-1".into()).or_default().push(serde_json::from_value(message).expect("a message"));
+        }
+    });
+    let blocks = rt.state.last_user_blocks("chat-1").expect("a prompt to send again");
+    assert_eq!(blocks[0]["text"], "build it", "a steer joined the turn, it did not open it");
+    set(&mut rt, |s| s.retry_last_turn("chat-1"));
+    let sent = calls(&rt.state, WsRequestType::SendPrompt);
+    let text = serde_json::to_string(sent.last().expect("the retry was sent")).expect("json");
+    assert!(text.contains("build it") && !text.contains("use staging"), "the turn's prompt goes again: {text}");
+}
+
+#[test]
 fn retry_frames_a_skill_pill_with_its_path_or_stops_when_the_skill_is_gone() {
     let mut rt = chat();
     let token = ui::composer::Pill::Skill { name: "tidy".into(), path: String::new() }.token();

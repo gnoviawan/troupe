@@ -15,17 +15,26 @@ impl State {
         log::info!("[chat] steer a queued prompt into {session_id}");
         self.command(
             WsRequestType::SteerPrompt,
-            json!({ "agentId": agent_id, "sessionId": session_id, "content": blocks, "steerId": steer_id }),
-            Pending::Steer(session_id),
+            json!({ "agentId": agent_id, "sessionId": session_id, "content": blocks, "steerId": &steer_id }),
+            Pending::Steer(session_id, steer_id.clone()),
         );
     }
 
-    pub(crate) fn steer_settled(&mut self, session_id: String, result: Result<Option<Value>, WsError>) {
+    pub(crate) fn steer_settled(
+        &mut self,
+        session_id: String,
+        steer_id: String,
+        result: Result<Option<Value>, WsError>,
+    ) {
         let outcome = steer_outcome(result);
         if let SteerOutcome::Failed { message } = &outcome {
             log::warn!("[chat] the steer into {session_id} failed: {message}");
         }
-        self.acp_step(Event::SteerSettled(SteerSettled { session_id, outcome }));
+        self.acp_step(Event::SteerSettled(SteerSettled {
+            session_id,
+            steer_id,
+            outcome,
+        }));
     }
 }
 
