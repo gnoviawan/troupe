@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: partial 9, tested 8, todo 846.
+Progress on rows that aren't skipped: no property 2, partial 12, tested 8, todo 841.
 
 ## Rows
 
@@ -283,7 +283,7 @@ Progress on rows that aren't skipped: partial 9, tested 8, todo 846.
 | `ac041b50a` | 2026-11-26 | #2121 | mcp | in scope | todo |  |  | fix(mcp): fix desktop, web, and chat-install MCP OAuth flows (#2121) |
 | `4bb1b6c9d` | 2026-11-26 | #2131 | web | in scope | todo |  |  | fix(web): fuse the /fs/raw body stream so a poll after the last chunk cannot panic (#2131) |
 | `8f3e5325c` | 2026-11-25 | #2117 | landing | skipped | landing (out of scope) |  |  | fix(landing): keep the tab icon visible and serve favicon.ico (#2117) |
-| `51c91afd0` | 2026-11-25 | #2010 | pty | in scope | todo |  |  | fix(pty): expand $VAR references in project env against the process env (#2010) |
+| `51c91afd0` | 2026-11-25 | #2010 | pty | in scope | partial | `value_references_var` reports a variable exactly when expansion substitutes it (tested). Refreshing PATH on the spawn path in `resolve.rs`: P1.4 | `a_reference_is_reported_exactly_when_expansion_substitutes_it` in `src-tauri/src/pty/env_expand/props_tests.rs` | fix(pty): expand $VAR references in project env against the process env (#2010) |
 | `1ff16c8fe` | 2026-11-25 | #2105 | rune | in scope | todo |  |  | fix(rune): time-limit cancel-then-switch and close the R6f review lows (R6f follow-up) (#2105) |
 | `c3dd37f95` | 2026-11-25 | #2078 | antigravity | in scope | todo |  |  | fix(antigravity): stop reading quota through Google's Cloud Code API (#2078) |
 | `3ec4c4801` | 2026-11-24 | #2055 | acp | in scope | todo |  |  | fix(acp): install Google Antigravity on Linux by raising the archive download cap (#2055) |
@@ -621,9 +621,9 @@ Progress on rows that aren't skipped: partial 9, tested 8, todo 846.
 | `79d37c39d` | 2026-10-04 |  | ui | needs review | todo |  |  | fix(ui): raise mobile header and context-bar touch targets to 44px |
 | `b4db26651` | 2026-10-04 | #885 | server | in scope | todo |  |  | fix(server): resolve --state-dir before HOME/XDG defaults (#885) |
 | `23f65a528` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): post-merge union repair for session persistence tests + fold parity with #842 markers |
-| `4c39b7c22` | 2026-10-04 |  | server,web | in scope | todo |  |  | fix(server,web): CodeRabbit fixes for shared-claim cap and fs-watcher filters (#851, #856) |
+| `4c39b7c22` | 2026-10-04 |  | server,web | in scope | partial | shared claims stay at 8 or fewer, the primary always verifies, and the newest 7 shared stay live (tested). The fs-watcher filter: P1.4 | `shared_claims_stay_bounded_and_the_primary_always_verifies` in `src-tauri/src/pty/claims/props_tests.rs` | fix(server,web): CodeRabbit fixes for shared-claim cap and fs-watcher filters (#851, #856) |
 | `22ef32b97` | 2026-10-04 | #851 | server | in scope | todo |  |  | fix(server): clippy cleanups in shared-claim verification (#851) |
-| `853edc8f9` | 2026-10-04 |  | web | in scope | todo |  |  | fix(web): terminal restart UX, multi-device PTY attach + web reaper, explorer FS watcher (#850 #851 #856) |
+| `853edc8f9` | 2026-10-04 |  | web | in scope | partial | a shared claim is only issued for the terminal's own project (tested). Terminal restart UX and the web reaper: P1.4/P1.5 | `shared_claims_stay_bounded_and_the_primary_always_verifies` in `src-tauri/src/pty/claims/props_tests.rs` | fix(web): terminal restart UX, multi-device PTY attach + web reaper, explorer FS watcher (#850 #851 #856) |
 | `72ac25a74` | 2026-10-04 |  | web | needs Rune check | todo |  |  | fix(web): derive open turn on resumeLiveSession; clear accepted turns on agent crash (#838, #846) |
 | `26eeca34b` | 2026-10-04 | #836 | server | in scope | todo |  |  | fix(server): dispatch note\_session\_registered through the EventSink trait (#836) |
 | `fd43c8566` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): terminate replay on durable holes, fan out agent chunks, derive turn state (#836 #846 #847 #838 #844c) |
@@ -830,7 +830,7 @@ Progress on rows that aren't skipped: partial 9, tested 8, todo 846.
 | `2391e4d2c` | 2026-06-06 | #317 | ui | needs Rune check | todo |  |  | fix(ui): compact macOS top titlebar strip (#317) |
 | `b89b56212` | 2026-06-06 | #315 | acp | needs Rune check | todo |  |  | fix(acp): show slash command menu and reactivate history sessions (#315) |
 | `bc5bc180c` | 2026-06-06 | #312 | acp | needs Rune check | todo |  |  | fix(acp): isolate agent processes per project cwd (#312) |
-| `39ab564ec` | 2026-06-06 | #309 | pty | in scope | todo |  |  | fix(pty): protect open-project terminals from orphan reaping (#309) |
+| `39ab564ec` | 2026-06-06 | #309 | pty | in scope | no property | orphan reaping was removed in b1f1440bb; the invariant "a live PTY ends only by kill, exit or shutdown" moves to P2.3 |  | fix(pty): protect open-project terminals from orphan reaping (#309) |
 | `5cbac5f4e` | 2026-06-06 | #311 | acp | in scope | todo |  |  | fix(acp): hide agent console window on Windows and warm up agents (#311) |
 | `a03d62d87` | 2026-06-05 | #303 | macos | in scope | todo |  |  | fix(macos): cmd+W closes active tab instead of entire window (#303) |
 | `466d73af0` | 2026-06-04 | #293 | acp | needs Rune check | todo |  |  | fix(acp): don't wipe live transcript when reopening chat from history (#293) |
@@ -901,7 +901,7 @@ Progress on rows that aren't skipped: partial 9, tested 8, todo 846.
 | `9fc535ab7` | 2026-03-12 | #76 | - | needs review | todo |  |  | fix: restore tab drag-and-drop pane splitting (#76) |
 | `1ae289df8` | 2026-03-12 | #74 | - | needs Rune check | todo |  |  | fix: consolidate tab drag-and-drop to native HTML5 API (#74) |
 | `6de0374a5` | 2026-03-11 | #71 | - | needs Rune check | todo |  |  | fix: terminal scrollback truncation on project switch (#71) |
-| `58f273db7` | 2026-03-11 | #70 | - | in scope | todo |  |  | fix: terminal kill panic and preserve sessions across project switches (#70) |
+| `58f273db7` | 2026-03-11 | #70 | - | in scope | no property | orphan reaping was removed in b1f1440bb; the invariant "a live PTY ends only by kill, exit or shutdown" moves to P2.3 |  | fix: terminal kill panic and preserve sessions across project switches (#70) |
 | `80fe7057b` | 2026-03-10 | #69 | - | needs Rune check | todo |  |  | fix: persist workspace panel visibility across restarts (#69) |
 | `e527ed75d` | 2026-03-09 | #67 | - | needs Rune check | todo |  |  | fix: persist context bar settings across restarts (#67) |
 | `01eaba1bf` | 2026-03-09 | #65 | - | needs Rune check | todo |  |  | fix: preserve live terminal sessions (#65) |

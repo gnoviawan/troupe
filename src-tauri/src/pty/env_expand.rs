@@ -234,3 +234,5 @@ fn utf8_len(first: u8) -> usize {
 
 #[cfg(test)]
 mod env_expand_tests;
+#[cfg(test)]
+mod props_tests;
