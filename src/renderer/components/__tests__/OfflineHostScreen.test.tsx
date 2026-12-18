@@ -323,11 +323,22 @@ describe('OfflineHostScreen', () => {
       ).toBeInTheDocument()
       fireEvent.click(within(root).getByRole('button', { name: 'Pair again' }))
       expect(onReconnect).not.toHaveBeenCalled()
+      const sheet = await screen.findByRole('dialog', { name: 'Add a computer' })
+      expect(within(sheet).getByRole('tab', { name: 'I have a link' })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      )
       expect(
-        await screen.findByText('Paste a pairing link or server address from another Troupe host.')
+        within(sheet).getByLabelText(
+          'Someone gave you a pairing link, or a computer runs without Troupe Connect? Paste its link.'
+        )
       ).toBeInTheDocument()
-      expect(screen.getByLabelText('Host pairing link or address')).toBeInTheDocument()
+      fireEvent.keyDown(sheet, { key: 'Escape' })
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'Add a computer' })).toBeNull()
+      )
 
+      fireEvent.click(within(root).getByRole('button', { name: /^Switch host: / }))
       const list = await screen.findByRole('list', { name: 'Saved hosts' })
       expect(within(list).getByRole('button', { name: /^Office Mini/ })).toHaveTextContent(
         'Needs you'
@@ -358,9 +369,7 @@ describe('OfflineHostScreen', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Pair again' }))
       expect(onPairAgainWithConnect).toHaveBeenCalledWith('host-off')
       expect(onReconnect).not.toHaveBeenCalled()
-      expect(
-        screen.queryByText('Paste a pairing link or server address from another Troupe host.')
-      ).toBeNull()
+      expect(screen.queryByRole('dialog', { name: 'Add a computer' })).toBeNull()
     })
   })
 })

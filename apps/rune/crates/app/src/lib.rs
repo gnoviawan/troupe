@@ -1129,7 +1129,6 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_terminals(now);
     let (connection_changed, next_connection) = state.connection_tick();
     changed |= connection_changed;
-    changed |= state.remote_popover_tick();
     let (shell_changed, next_shell) = state.shell_ticks(now, tx);
     changed |= shell_changed;
     state.refocus_after_close(tx);

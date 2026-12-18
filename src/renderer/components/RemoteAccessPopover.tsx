@@ -1,7 +1,8 @@
 import type { RemoteAccessLamp } from '@shared/remote-access/status'
 import { forwardRef, useState } from 'react'
-import { AddComputerSteps } from '@/components/remote-access/AddComputerSteps'
-import { RemoteOpenSection } from '@/components/remote-access/RemoteOpenSection'
+import type { DisplayHost } from '@/components/HostSwitcherRow'
+import { AddComputerDialog } from '@/components/remote-access/AddComputerDialog'
+import { type HostRowAction, RemoteOpenSection } from '@/components/remote-access/RemoteOpenSection'
 import { RemoteShareSection } from '@/components/remote-access/RemoteShareSection'
 import {
   joinRequests,
@@ -27,19 +28,12 @@ import { useRemoteAccessSummary } from '@/components/settings/remote-access/use-
 import { RailHoverTooltipContent } from '@/components/shell/rail/rail-hover-panel'
 import { Button } from '@/components/ui/button'
 import { CountBadge } from '@/components/ui/count-badge'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog'
 import { QUIET_ICON_BUTTON_CLASS } from '@/components/ui/panel-styles'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip'
 import { useHostPicker } from '@/components/use-host-picker'
+import { useSavedHostActions } from '@/components/use-saved-host-actions'
 import { useDeviceList } from '@/hooks/use-device-trust'
 import { logFrontendError } from '@/lib/log-api'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
@@ -130,18 +124,19 @@ const RemoteButton = forwardRef<HTMLButtonElement, RemoteButtonProps>(function R
  * Remote (build contract 2026-12-18, slice A): one button for both
  * directions. Share this computer says its one status line and action, lets a
  * device that asks in (Allow, full control · View only · Deny) and connects a
- * device; Open another computer lists your computers and adds one. The Rune
- * twin is `remote_access_popover_view.rs`.
+ * device; Open another computer lists your computers, renames, archives and
+ * removes the saved ones, and adds one. The Rune twin is
+ * `remote_access_popover_view.rs`.
  */
 export function RemoteAccessPopover(): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const summary = useRemoteAccessSummary()
   const busy = useTroupeConnectStore((s) => s.loading || s.linkingHost)
-  const entitlement = useTroupeConnectStore((s) => s.entitlement)
   const control = useShownConnectionStore((s) => s.controlChannel)
   const terminal = useShownConnectionStore((s) => s.terminalChannel)
   const picker = useHostPicker(open)
+  const hostActions = useSavedHostActions(open, picker)
   const devices = useDeviceList({
     enabled: summary.isDesktop || summary.admitsWrites,
     remotePolicy: summary.remotePolicy
@@ -169,14 +164,8 @@ export function RemoteAccessPopover(): React.JSX.Element {
     limit: summary.limit
   })
   const others = picker.visibleHosts.filter((host) => host.id !== picker.activeId)
-  const listed = summary.signedIn || others.length > 0 ? picker.visibleHosts : []
-  const spots =
-    summary.signedIn && entitlement?.plan === 'free'
-      ? fillCopy('addComputer.spots', {
-          left: Math.max(0, entitlement.maxHosts - entitlement.activeHosts),
-          max: entitlement.maxHosts
-        })
-      : null
+  const saved = others.length > 0 || picker.archivedHosts.length > 0
+  const listed = summary.signedIn || saved ? picker.visibleHosts : []
 
   const openPage = (intent?: RemoteAccessPageIntent): void => {
     setOpen(false)
@@ -184,6 +173,28 @@ export function RemoteAccessPopover(): React.JSX.Element {
     // The page opens Add a device or focuses the section once it mounts.
     if (intent) requestRemoteAccessPageIntent(intent)
     useSettingsModalStore.getState().openApp(REMOTE_ACCESS_PAGE_ID)
+  }
+
+  const onRowAction = (host: DisplayHost, action: HostRowAction): void => {
+    switch (action) {
+      case 'rename':
+        log('renames a computer')
+        hostActions.startRename(host)
+        return
+      case 'archive':
+        log(host.archived ? 'unarchives a computer' : 'archives a computer')
+        void hostActions.toggleArchive(host.id, host.archived)
+        return
+      case 'remove': {
+        const record = picker.hosts.find((entry) => entry.id === host.id)
+        if (!record) return
+        // The confirm asks over the window, as Add a computer's sheet does.
+        setOpen(false)
+        log('asks to remove a computer')
+        hostActions.requestRemove(record)
+        return
+      }
+    }
   }
 
   const onAction = (action: ShareAction): void => {
@@ -226,6 +237,12 @@ export function RemoteAccessPopover(): React.JSX.Element {
           data-testid="remote-popover"
           data-share={share}
           aria-label={REMOTE_ACCESS_COPY['popover.title']}
+          onEscapeKeyDown={(event) => {
+            // Escape in a rename cancels it and keeps the list open.
+            if (!hostActions.rename.id) return
+            event.preventDefault()
+            hostActions.rename.cancel()
+          }}
         >
           <header className="flex items-center justify-between gap-3 border-b-[0.5px] border-border px-4 py-3">
             <h2 className="text-sm font-semibold text-foreground">
@@ -272,9 +289,12 @@ export function RemoteAccessPopover(): React.JSX.Element {
           />
           <RemoteOpenSection
             hosts={listed}
+            archived={picker.archivedHosts}
             activeId={picker.activeId}
             openingHostId={picker.openingDesktopHostId}
             actionError={picker.actionError}
+            rename={hostActions.rename}
+            onRowAction={onRowAction}
             onOpen={(host) => {
               log('opens another computer')
               void picker.selectHost(host, { close: () => setOpen(false) })
@@ -299,23 +319,8 @@ export function RemoteAccessPopover(): React.JSX.Element {
         </PopoverContent>
       </Popover>
 
-      <Dialog open={addOpen} onOpenChange={setAddOpen}>
-        <DialogContent className="max-w-md" data-testid="add-computer-sheet">
-          <DialogHeader>
-            <DialogTitle>{REMOTE_ACCESS_COPY['addComputer.title']}</DialogTitle>
-            <DialogDescription>
-              {fillCopy('addComputer.body', { name: summary.name })}
-              {spots && <span className="mt-1 block">{spots}</span>}
-            </DialogDescription>
-          </DialogHeader>
-          <AddComputerSteps onLinkOpened={() => setAddOpen(false)} />
-          <DialogFooter>
-            <Button type="button" variant="secondary" size="sm" onClick={() => setAddOpen(false)}>
-              {REMOTE_ACCESS_COPY['addComputer.close']}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <AddComputerDialog open={addOpen} onOpenChange={setAddOpen} />
+      {hostActions.removeConfirm}
     </>
   )
 }

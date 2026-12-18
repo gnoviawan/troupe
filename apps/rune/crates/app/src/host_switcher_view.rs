@@ -1,10 +1,11 @@
 //! Host switcher trigger, popover, and remove confirmation dialog (`HostSwitcher.tsx`): the
 //! labeled row on the phone drawer and the offline screen. The tool strip lists the same
-//! computers in the Remote popover (`remote_access_popover_open_view`).
+//! computers in the Remote popover (`remote_access_popover_open_view`), which renames in place
+//! with [`rename_row`] and asks before Remove with the same confirmation.
 
 use model::remote_access::copy;
 use model::remote_cache::LOCAL_HOST_ID;
-use rune::{Color, El, Key, KeyEvent, Tx, col, el, icon, row, text, text_input};
+use rune::{Color, El, Key, KeyEvent, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::{ConfirmDialog, ConfirmVariant, ModalSurface, Placement, at_anchor};
 use ui::paint::shadows;
@@ -234,7 +235,7 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
                 .scroll(rune::ScrollSpec { stick_bottom: false })
                 .child(scroll_content),
         )
-        .child(add_host_section(s, t, phone));
+        .child(footer(t, phone));
 
     let width = if phone { 304.0 } else { 320.0 };
     let anchor_key = s.host_switcher.anchor.as_str();
@@ -390,7 +391,9 @@ fn row_icon_button(t: &Tokens, glyph: &'static rune::Icon, label: &str, danger: 
         .child(icon(glyph, 12.0).color(c.muted_foreground).group_color(hover_ink).a11y_hidden())
 }
 
-fn rename_row(s: &State, t: &Tokens, current_name: &str) -> El {
+/// A saved computer's name as a field with Cancel and Save, in place of its row: Enter saves,
+/// Escape cancels (React `HostRenameForm`).
+pub(crate) fn rename_row(s: &State, t: &Tokens, current_name: &str) -> El {
     let c = &t.colors;
     let input = text_input(&s.host_switcher.rename_input, sans(12.0, 400.0, 16.0))
         .single_line()
@@ -461,12 +464,13 @@ fn rename_row(s: &State, t: &Tokens, current_name: &str) -> El {
     )
 }
 
-fn add_host_section(s: &State, t: &Tokens, phone: bool) -> El {
+/// Add a computer, which opens its steps in a sheet, then Remote access settings.
+fn footer(t: &Tokens, phone: bool) -> El {
     let c = &t.colors;
-    let trigger = row()
+    let add = row()
         .key("host-add-button")
         .role("button")
-        .label("Add host")
+        .label(copy("addComputer.title"))
         .w_full()
         .h(if phone { 44.0 } else { 32.0 })
         .px(8.0)
@@ -477,90 +481,14 @@ fn add_host_section(s: &State, t: &Tokens, phone: bool) -> El {
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(icon(glyph("Plus"), 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text("Add host").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-        .on_press(|s: &mut State| s.toggle_add_host());
+        .child(text(copy("addComputer.title")).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+        .on_press(|s: &mut State| s.host_switcher_add_computer(crate::add_computer::Tab::Screen));
 
-    let mut section = col()
+    let section = col()
         .w_full()
         .pt(6.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
-        .child(trigger);
-
-    if s.host_switcher.add_open {
-        let input = text_input(&s.host_switcher.connect_input, sans(12.0, 400.0, 16.0))
-            .single_line()
-            .key("host-connect-input")
-            .label("Host pairing link or address")
-            .placeholder("https://host.example.com/#pair=…".to_owned(), c.muted_foreground)
-            .color(c.foreground)
-            .w_full()
-            .h(32.0)
-            .px(8.0)
-            .py(6.0)
-            .radius(6.0)
-            .fill(c.background)
-            .border(1.0, c.input)
-            .focus_ring(1.0, 0.0, c.focus_ring)
-            .autofocus()
-            .on_submit(|s: &mut State, _tx: &mut Tx| s.submit_add_host())
-            .on_edit(|s: &mut State| &mut s.host_switcher.connect_input);
-
-        let mut form = col()
-            .key("host-add-form")
-            .w_full()
-            .mt(8.0)
-            .px(4.0)
-            .gap(8.0)
-            .child(
-                text("Paste a pairing link or server address from another Troupe host.")
-                    .font(sans(12.0, 400.0, 16.0))
-                    .color(c.muted_foreground)
-                    .wrap(),
-            )
-            .child(input);
-
-        if let Some(err) = &s.host_switcher.connect_error {
-            form = form.child(
-                text(err.clone())
-                    .role("alert")
-                    .font(sans(12.0, 400.0, 16.0))
-                    .color(c.destructive)
-                    .wrap(),
-            );
-        }
-
-        let leading = if !s.host_switcher.is_desktop {
-            Button::new("Server QR & settings")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .build(t)
-                .key("host-connect-qr")
-                .on_press(|s: &mut State| {
-                    s.close(KEY);
-                    s.open_settings(Some(crate::settings_remote_access::PAGE));
-                })
-        } else {
-            el()
-        };
-
-        form = form.child(
-            row()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap(8.0)
-                .child(leading)
-                .child(
-                    Button::new("Connect")
-                        .variant(ButtonVariant::Default)
-                        .size(ButtonSize::Xs)
-                        .build(t)
-                        .key("host-connect-submit")
-                        .on_press(|s: &mut State| s.submit_add_host()),
-                ),
-        );
-        section = section.child(form);
-    }
+        .child(add);
 
     // The way to this computer's Remote access page (spec section 6).
     section.child(

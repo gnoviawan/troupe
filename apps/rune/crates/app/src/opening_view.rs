@@ -11,7 +11,7 @@ use ui::{Button, ButtonVariant, Spinner};
 
 use crate::State;
 use crate::first_run_fleet::{sm, xs};
-use crate::opening::{OpeningPhase, THIS_DEVICE, opening_phase};
+use crate::opening::{OpeningPhase, opening_phase};
 use crate::settings_remote_access_view::{glyph, lamp};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -111,7 +111,7 @@ fn waiting(t: &'static Tokens, phone: bool, name: &str, code: Option<&str>) -> V
             .gap(8.0)
             .child(text(fill("opening.waiting.title", &[("name", name)])).font(sans(18.0, 600.0, 28.0)).color(c.foreground).role("heading"))
             .child(
-                text(fill("opening.waiting.body", &[("name", name), ("device", THIS_DEVICE)]))
+                text(fill("opening.waiting.body", &[("name", name), ("device", &client::device::device_name())]))
                     .font(sm(phone, 400.0))
                     .color(c.muted_foreground)
                     .wrap(),

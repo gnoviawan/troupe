@@ -233,6 +233,8 @@ pub(crate) fn overlay(s: &State, t: &'static Tokens, phone: bool, window_h: f32,
         return;
     }
     let m = s.remote_popover_model();
+    // Row menus draw above the popover, so they mount after it.
+    let mut menus = Vec::new();
     let body = col()
         .key("remote-popover-scroll")
         .w_full()
@@ -240,7 +242,7 @@ pub(crate) fn overlay(s: &State, t: &'static Tokens, phone: bool, window_h: f32,
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(header(t, &m))
         .child(share_section(s, t, &m))
-        .child(crate::remote_access_popover_open_view::open_section(s, t, &m, phone))
+        .child(crate::remote_access_popover_open_view::open_section(s, t, &m, phone, &mut menus))
         .child(footer(t));
     let surface = col()
         .key("remote-popover")
@@ -255,4 +257,5 @@ pub(crate) fn overlay(s: &State, t: &'static Tokens, phone: bool, window_h: f32,
     let surface = ui::overlay::modal(shadows(surface, &t.shadows.elevation_md), true, |s: &mut State| s.close_remote_popover());
     // Radix's `sideOffset` of 4 beside the strip button.
     layer.push(surface.anchored(BUTTON, Side::Left, Align::End, 4.0).anchored_round());
+    layer.extend(menus);
 }

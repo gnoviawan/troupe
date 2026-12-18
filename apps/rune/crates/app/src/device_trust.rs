@@ -841,7 +841,8 @@ impl State {
     }
 
     /// Apply live `device.paired`, `device.approved`, `device.revoked`, and `device.enrolled`
-    /// events.
+    /// events, and read the list again wherever it shows (React reloads it on every device
+    /// event), so the Remote button, popover and setup see a device that asks at once.
     pub(crate) fn device_trust_event(&mut self, event: &WsEvent) {
         let Some(trust_event) = decode_device_trust_event(event) else {
             return;
@@ -852,7 +853,7 @@ impl State {
             DeviceTrustEvent::Revoked(ev) => self.device_trust.list.on_device_revoked(ev),
             DeviceTrustEvent::Enrolled(ev) => self.device_enrolled(ev),
         }
-        if self.remote_access_open() {
+        if self.remote_access_open() || self.remote_manages_devices() {
             self.refresh_devices();
         }
     }

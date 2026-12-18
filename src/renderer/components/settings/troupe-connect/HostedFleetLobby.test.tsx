@@ -102,6 +102,16 @@ afterEach(() => {
 })
 
 describe('Your computers', () => {
+  it('an online computer with one project says "1 project", not "1 projects"', async () => {
+    const solo = host('solo', { repos: ['octo/only'] })
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([solo]))
+    render(<HostedFleetLobby />)
+
+    const row = await screen.findByTestId('home-computer-solo')
+    expect(within(row).getByText('Online · 1 project')).toBeTruthy()
+    expect(within(row).queryByText('Online · 1 projects')).toBeNull()
+  })
+
   it('an online computer has one Open; an offline one says why and has no Open', async () => {
     mocks.fetchConnectFleet.mockResolvedValue(fleet([HOME, CONTABO]))
     render(<HostedFleetLobby />)
@@ -227,6 +237,46 @@ describe('Your computers', () => {
     expect(screen.getByText('troupe-server connect request --for octo')).toBeTruthy()
   })
 
+  it("a server that asks to join after Add a computer opened brings It's a server forward", async () => {
+    const request: PendingHeadlessHostRequest = {
+      requestId: 'req-1',
+      code: '123456',
+      hostId: 'vps',
+      displayName: 'vps',
+      createdAtMs: Date.now(),
+      expiresAtMs: Date.now() + 600_000
+    }
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([]))
+    render(<HostedFleetLobby />)
+    const tabs = await screen.findByRole('tablist', { name: 'Add a computer' })
+    const server = within(tabs).getByRole('tab', { name: "It's a server" })
+    expect(server).toHaveAttribute('aria-selected', 'false')
+
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([], [request]))
+    await act(() => useTroupeConnectStore.getState().refresh())
+    expect(server).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('a tab the user picked stays when a server asks to join later', async () => {
+    const request: PendingHeadlessHostRequest = {
+      requestId: 'req-1',
+      code: '123456',
+      hostId: 'vps',
+      displayName: 'vps',
+      createdAtMs: Date.now(),
+      expiresAtMs: Date.now() + 600_000
+    }
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([]))
+    render(<HostedFleetLobby />)
+    const tabs = await screen.findByRole('tablist', { name: 'Add a computer' })
+    const screenTab = within(tabs).getByRole('tab', { name: 'It has a screen' })
+    fireEvent.click(screenTab)
+
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([], [request]))
+    await act(() => useTroupeConnectStore.getState().refresh())
+    expect(screenTab).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('at the plan limit says so and what to do', async () => {
     mocks.fetchConnectFleet.mockResolvedValue(fleet([CONTABO, HOME]))
     render(<HostedFleetLobby />)
@@ -268,5 +318,25 @@ describe('Your computers', () => {
     fireEvent.click(save)
     expect(await screen.findByTestId('sign-in-gate')).toBeTruthy()
     expect(useTroupeConnectStore.getState().connectUrl).toBe('https://connect.mine.test')
+  })
+
+  it("signing in on your own server uses that server's sign-in metadata, not the last one's", async () => {
+    const hosted = { appPublicUrl: 'https://app.troupe.test', devAuthEnabled: false }
+    const mine = { appPublicUrl: 'https://troupe.mine.test', devAuthEnabled: false }
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([CONTABO]))
+    mocks.fetchConnectMeta.mockImplementation(async (url: string) =>
+      url === 'https://connect.mine.test' ? mine : hosted
+    )
+    useTroupeConnectStore.setState({ meta: hosted as never })
+    render(<HostedFleetLobby />)
+    await screen.findByTestId('home-computer-contabo')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Using your own Troupe Connect server?' }))
+    fireEvent.change(screen.getByLabelText('Troupe Connect server'), {
+      target: { value: 'https://connect.mine.test' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByTestId('sign-in-gate')).toBeTruthy()
+    expect(useTroupeConnectStore.getState().meta).toEqual(mine)
   })
 })

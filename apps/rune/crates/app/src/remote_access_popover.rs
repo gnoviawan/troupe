@@ -2,8 +2,9 @@
 //! `remote-popover-model.ts`): one labelled button in the tool strip for both directions. Its
 //! dot and label follow the status table. The popover's Share this computer says the one status
 //! line and action, lets a device that asks in (Allow, full control · View only · Deny) and
-//! connects a device; Open another computer lists your computers and adds one; Remote access
-//! settings opens the page. It replaces Switch host, Show server QR code and the connection dot.
+//! connects a device; Open another computer lists your computers, renames, archives and removes
+//! the saved ones from their `…` menu, and adds one; Remote access settings opens the page. It
+//! replaces Switch host, Show server QR code and the connection dot.
 //!
 //! The status, the words and the actions are the Remote access page's: this module reads
 //! `settings_remote_access`, the device list and the host picker's rows, and acts through their
@@ -27,8 +28,6 @@ pub const ADD_COMPUTER: &str = "add-computer-sheet";
 #[derive(Default)]
 pub struct RemoteAccessPopover {
     pub open: bool,
-    /// The devices a live code already asked the list for, so one code reads it once.
-    asked: std::collections::BTreeSet<String>,
 }
 
 /// This window's link to the computer it shows (`RemoteLink`).
@@ -213,6 +212,8 @@ pub(crate) struct PopoverModel {
     pub connect_device: bool,
     /// Your computers, this window's first; empty while there is nothing to open.
     pub rows: Vec<DisplayHost>,
+    /// Archived saved computers, after the others.
+    pub archived: Vec<DisplayHost>,
 }
 
 impl State {
@@ -228,7 +229,7 @@ impl State {
 
     /// Whether this client may read and answer the host's device list: the desktop always, a
     /// browser once the host admits its changes.
-    fn remote_manages_devices(&self) -> bool {
+    pub(crate) fn remote_manages_devices(&self) -> bool {
         let resolved = self.device_trust_resolved();
         resolved.list_allowed && (!resolved.web || self.first_run.writes == model::setup::Writes::Admitted)
     }
@@ -272,16 +273,17 @@ impl State {
         let tc = &self.troupe_connect.model;
         let busy = tc.loading || tc.linking_host;
         let signed_in = tc.session.is_some();
-        let (visible, _) = self.host_switcher_display_hosts();
+        let (visible, archived) = self.host_switcher_display_hosts();
         let active = self.host_switcher.active_host_id.as_str();
-        let others = visible.iter().any(|h| h.id != active);
+        let saved = visible.iter().any(|h| h.id != active) || !archived.is_empty();
         PopoverModel {
             account: self.remote_access_login().map(|login| fill("account.login", &[("login", &login)])),
             share_switch: (self.host_is_local() && share == Share::Shared && linked).then_some(true),
             action_disabled: busy && !matches!(line.action, Some((ShareAction::SetUp, _))),
             full_control_allowed: self.device_trust_policy() != RemotePolicy::ViewOnly,
             connect_device: share == Share::Shared,
-            rows: if signed_in || others { visible } else { Vec::new() },
+            rows: if signed_in || saved { visible } else { Vec::new() },
+            archived,
             requests,
             share,
             line,
@@ -306,8 +308,11 @@ impl State {
         self.host_switcher_opened();
     }
 
+    /// Closing drops a rename in progress and the last action's error, as the picker does.
     pub(crate) fn close_remote_popover(&mut self) {
         self.remote_popover.open = false;
+        self.cancel_rename_host();
+        self.host_switcher.action_error = None;
     }
 
     /// The share line's action (`onAction`).
@@ -359,6 +364,25 @@ impl State {
         self.switch_host(host_id);
     }
 
+    /// Rename from a saved computer's `…` menu: its name becomes a field in its row.
+    pub(crate) fn remote_popover_rename_host(&mut self, host_id: &str) {
+        log::info!("[remote-access-popover] renames a computer");
+        self.start_rename_host(host_id);
+    }
+
+    /// Archive or Unarchive from a saved computer's `…` menu: it moves under Archived or back.
+    pub(crate) fn remote_popover_archive_host(&mut self, host_id: &str) {
+        log::info!("[remote-access-popover] archives or unarchives a computer");
+        self.toggle_archive_host(host_id);
+    }
+
+    /// Remove from a saved computer's `…` menu: the popover closes and Remove host asks first.
+    pub(crate) fn remote_popover_remove_host(&mut self, host_id: &str) {
+        self.close_remote_popover();
+        log::info!("[remote-access-popover] asks to remove a computer");
+        self.request_remove_host(host_id);
+    }
+
     /// Add a computer: its sheet, over the strip.
     pub(crate) fn remote_popover_add_computer(&mut self) {
         self.close_remote_popover();
@@ -373,23 +397,5 @@ impl State {
         self.close_remote_popover();
         log::info!("[remote-access-popover] opens Remote access settings ({intent})");
         self.open_settings(Some(PAGE));
-    }
-
-    /// A live code for a device the list does not hold yet reads the list once (React reloads it
-    /// on every device event), so the button counts the device and the popover shows its row.
-    pub(crate) fn remote_popover_tick(&mut self) -> bool {
-        if !self.remote_manages_devices() || self.device_trust.list.loading || self.device_trust.list.refreshing {
-            return false;
-        }
-        let list = &self.device_trust.list;
-        let unseen = list
-            .pending_approval_codes
-            .keys()
-            .find(|id| !self.remote_popover.asked.contains(*id) && !list.devices.iter().any(|d| &d.id == *id))
-            .cloned();
-        let Some(id) = unseen else { return false };
-        self.remote_popover.asked.insert(id);
-        self.refresh_devices();
-        true
     }
 }

@@ -7,10 +7,11 @@ export const CONNECT_LINK_INVALID = 'Enter a valid http:// or https:// host or p
 
 /**
  * Open a pasted host or pairing link, the Add host path: the desktop app hands
- * it to the system browser, a web page goes to it. Returns the error to show,
- * or `null` once the link is opened.
+ * it to the system browser, a web page goes to it. Resolves to the error to
+ * show (an invalid link, or the browser that would not open), or `null` once
+ * the link is opened.
  */
-export function openConnectLink(raw: string, desktop: boolean): string | null {
+export async function openConnectLink(raw: string, desktop: boolean): Promise<string | null> {
   const parsed = parseConnectHostUrl(raw)
   if (!parsed) return CONNECT_LINK_INVALID
   // The link's fragment carries the pairing secret: log the origin only.
@@ -19,7 +20,16 @@ export function openConnectLink(raw: string, desktop: boolean): string | null {
     source: 'openConnectLink',
     message: `opening a pasted host link (${new URL(parsed).origin})`
   })
-  if (desktop) void openerApi.openUrlWithSystemBrowser(parsed)
-  else if (typeof window !== 'undefined') window.location.assign(parsed)
+  if (desktop) {
+    const opened = await openerApi.openUrlWithSystemBrowser(parsed)
+    if (!opened.success) {
+      void logFrontendError({
+        level: 'warn',
+        source: 'openConnectLink',
+        message: `the system browser did not open the link: ${opened.error}`
+      })
+      return opened.error || 'Could not open this link in your browser.'
+    }
+  } else if (typeof window !== 'undefined') window.location.assign(parsed)
   return null
 }

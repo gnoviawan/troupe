@@ -11,8 +11,10 @@ use rune::Runtime;
 use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource, WsRequestType};
 
 use crate::State;
+use crate::add_computer::Tab;
 use crate::host_switcher::{DRAWER_TRIGGER_KEY, HostReachability};
 use crate::host_switcher_writes::HostWriteKind;
+use crate::remote_access_popover::ADD_COMPUTER;
 use crate::tests::{loaded, present, runtime_with, tap};
 
 const NOW: u64 = 1_700_000_000_000;
@@ -152,7 +154,7 @@ fn two_hosts_render_with_active_marked_and_statuses() {
     assert!(!painted.iter().any(|t| t == "Active"));
     assert!(painted.iter().any(|t| t == "Online"));
     assert!(painted.iter().any(|t| t == "Last seen 5m"));
-    assert!(painted.iter().any(|t| t == "Add host"));
+    assert!(painted.iter().any(|t| t == "Add a computer"));
     assert!(painted.iter().any(|t| t == "Remote access settings"));
     assert!(!present(&rt, "host-row-local"), "web hides desktop local row when saved hosts exist");
 }
@@ -324,14 +326,17 @@ fn a_revoked_key_halt_shows_needs_you_and_pair_again() {
     );
     assert!(painted.iter().any(|t| t == "Pair again"), "{painted:?}");
 
-    // Not on a Connect account: reconnecting has nothing to sign with, so a pairing link is asked.
+    // Not on a Connect account: reconnecting has nothing to sign with, so Add a computer asks
+    // for a pairing link.
     tap(&mut rt, "offline-reconnect");
     assert!(rt.state.host_switcher.reconnect_requests.is_empty());
-    assert!(rt.state.overlays.is_open(crate::host_switcher::KEY));
-    assert!(rt.state.host_switcher.add_open);
-    rt.frame(0.016);
+    assert!(present(&rt, &format!("{ADD_COMPUTER}-dialog")), "Add a computer opens over the offline screen");
+    assert_eq!(rt.state.add_computer.tab, Tab::Link);
     let painted = texts(&rt);
-    assert!(painted.iter().any(|t| t == "Paste a pairing link or server address from another Troupe host."), "{painted:?}");
+    assert!(
+        painted.iter().any(|t| t == "Someone gave you a pairing link, or a computer runs without Troupe Connect? Paste its link."),
+        "{painted:?}"
+    );
 }
 
 /// #2983 review: a computer with one route has no race to halt. Once a carrier dropped the
@@ -483,7 +488,7 @@ fn rename_validates_persists_to_disk_and_survives_reconnect() {
 }
 
 #[test]
-fn add_host_validates_and_opens_pairing_url_and_archive_is_local_only() {
+fn add_a_computer_opens_its_steps_and_archive_is_local_only() {
     let (s, _store) = seeded_state(false, "host-alpha");
     let mut rt = runtime_with(s, PHONE);
 
@@ -493,36 +498,14 @@ fn add_host_validates_and_opens_pairing_url_and_archive_is_local_only() {
     assert!(rt.state.remote_hosts.get("host-beta", NOW).unwrap().archived);
 
     tap(&mut rt, "host-add-button");
-    assert!(present(&rt, "host-connect-input"));
-    rt.update_if(|s, _| {
-        s.host_switcher.connect_input = rune::TextEdit::new("javascript:alert(1)");
-        true
-    });
-    rt.settle_all();
-    rt.frame(0.016);
-    tap(&mut rt, "host-connect-submit");
+    rt.frame(0.5);
+    assert!(!rt.state.overlays.is_open(crate::host_switcher::KEY), "the picker closes");
+    assert!(present(&rt, &format!("{ADD_COMPUTER}-dialog")), "the steps open in their sheet");
+    assert_eq!(rt.state.add_computer.tab, Tab::Screen);
     let painted = texts(&rt);
-    assert!(
-        painted
-            .iter()
-            .any(|t| t == "Enter a valid http:// or https:// host or pairing link."),
-        "expected connect error in {:?} (state error = {:?})",
-        painted,
-        rt.state.host_switcher.connect_error
-    );
-
-    rt.update_if(|s, _| {
-        s.host_switcher.connect_input =
-            rune::TextEdit::new("https://studio.example.com/#pair=abc&host=host-3&key=fp");
-        true
-    });
-    rt.settle_all();
-    rt.frame(0.016);
-    tap(&mut rt, "host-connect-submit");
-    assert_eq!(
-        rt.state.host_switcher.connect_targets,
-        vec!["https://studio.example.com/#pair=abc&host=host-3&key=fp"]
-    );
+    for words in ["Add a computer", "It has a screen", "It's a server", "I have a link"] {
+        assert!(painted.iter().any(|t| t == words), "{words} in {painted:?}");
+    }
 }
 
 #[test]

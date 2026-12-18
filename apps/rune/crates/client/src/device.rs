@@ -244,8 +244,10 @@ fn platform_label(os: &str) -> &str {
 }
 
 /// The name sent at sign-in, such as "Chrome on Windows" or "Rune on Windows" (build contract
-/// 2026-12-18, `describeThisDevice`). The host names a device only when it enrolls.
-fn device_name() -> String {
+/// 2026-12-18, `describeThisDevice`). The host names a device only when it enrolls, so a
+/// computer's approval box shows this name.
+#[must_use]
+pub fn device_name() -> String {
     #[cfg(target_arch = "wasm32")]
     {
         let agent = web_sys::window().and_then(|window| window.navigator().user_agent().ok()).unwrap_or_default();

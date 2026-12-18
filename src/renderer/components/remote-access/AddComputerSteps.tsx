@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useState } from 'react'
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 import { Check, Copy } from '@/components/icons'
 import { InlineLink, Lamp } from '@/components/settings/remote-access/parts'
 import {
@@ -43,6 +43,16 @@ const TAB_LABEL = {
   link: 'addComputer.tab.link'
 } as const
 
+/** The tab an arrow, Home or End key moves focus to from `from` (wrapping), if any. */
+function tabFromKey(key: string, from: AddComputerTab): AddComputerTab | null {
+  const at = TABS.indexOf(from)
+  if (key === 'ArrowRight') return TABS[(at + 1) % TABS.length]
+  if (key === 'ArrowLeft') return TABS[(at + TABS.length - 1) % TABS.length]
+  if (key === 'Home') return TABS[0]
+  if (key === 'End') return TABS[TABS.length - 1]
+  return null
+}
+
 /** The pending join request a typed code belongs to. */
 function joinRequestForCode(
   requests: readonly PendingHeadlessHostRequest[],
@@ -63,8 +73,32 @@ export interface AddComputerStepsProps {
 
 export function AddComputerSteps(props: AddComputerStepsProps): React.JSX.Element {
   const [tab, setTab] = useState<AddComputerTab>(props.initialTab ?? 'screen')
+  /** The user chose a tab; the container's `initialTab` no longer moves it. */
+  const [picked, setPicked] = useState(false)
   const login = useTroupeConnectStore((s) => s.session?.user?.githubLogin ?? null)
   const id = useId()
+  const tabRefs = useRef(new Map<AddComputerTab, HTMLButtonElement>())
+
+  // A server that asks to join after the steps opened brings It's a server forward, until the
+  // user picks a tab themselves (Rune's `home_sync_add`).
+  useEffect(() => {
+    if (props.initialTab === 'server' && !picked) setTab('server')
+  }, [props.initialTab, picked])
+
+  const pick = (to: AddComputerTab): void => {
+    setPicked(true)
+    setTab(to)
+  }
+
+  // Arrows, Home and End pick a tab and move focus to it (Rune's `focus_group`); only the
+  // chosen tab is a Tab stop. Enter and Space press the focused tab as any button.
+  const onTabKey = (event: KeyboardEvent, from: AddComputerTab): void => {
+    const to = tabFromKey(event.key, from)
+    if (!to) return
+    event.preventDefault()
+    pick(to)
+    tabRefs.current.get(to)?.focus()
+  }
 
   // Watch the account while the steps show: a computer that signs in, or a
   // server that asks to join, shows up without a manual refresh.
@@ -87,10 +121,16 @@ export function AddComputerSteps(props: AddComputerStepsProps): React.JSX.Elemen
             key={value}
             type="button"
             role="tab"
+            ref={(el) => {
+              if (el) tabRefs.current.set(value, el)
+              else tabRefs.current.delete(value)
+            }}
             id={`${id}-tab-${value}`}
             aria-selected={tab === value}
             aria-controls={`${id}-panel`}
-            onClick={() => setTab(value)}
+            tabIndex={tab === value ? 0 : -1}
+            onClick={() => pick(value)}
+            onKeyDown={(event) => onTabKey(event, value)}
             className={`h-8 justify-center pointer-coarse:h-11 ${segmentClass(tab === value)}`}
           >
             {REMOTE_ACCESS_COPY[TAB_LABEL[value]]}
@@ -152,14 +192,19 @@ function ServerTab({ login }: { login: string }): React.JSX.Element {
   const [copied, setCopied] = useState(false)
   const [approving, setApproving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The account read a missing code asked for failed: its error shows until a read succeeds.
+  const [readFailed, setReadFailed] = useState(false)
+  const fleetError = useTroupeConnectStore((s) => s.fleetError)
   const [joined, setJoined] = useState<string | null>(null)
   const command = fillCopy('addComputer.server.command', { login })
+  const shownError = error ?? (readFailed ? fleetError : null)
   const codeId = useId()
 
   const approve = async (event: FormEvent): Promise<void> => {
     event.preventDefault()
     if (code.length !== 6 || approving) return
     setError(null)
+    setReadFailed(false)
     setJoined(null)
     const connect = useTroupeConnectStore.getState()
     let request = joinRequestForCode(connect.pendingRequests, code)
@@ -168,7 +213,14 @@ function ServerTab({ login }: { login: string }): React.JSX.Element {
       if (!request) {
         // The request may be newer than the last read of the account.
         await connect.refresh()
-        request = joinRequestForCode(useTroupeConnectStore.getState().pendingRequests, code)
+        const read = useTroupeConnectStore.getState()
+        if (read.fleetError) {
+          // Not a mismatch: the account was not read. The code stays to try again.
+          log('warn', 'reading the account for a join request failed')
+          setReadFailed(true)
+          return
+        }
+        request = joinRequestForCode(read.pendingRequests, code)
       }
       if (!request) {
         log('warn', 'no join request matches the typed code')
@@ -237,9 +289,9 @@ function ServerTab({ login }: { login: string }): React.JSX.Element {
           </form>
         </li>
       </ol>
-      {error && (
+      {shownError && (
         <p role="alert" className="text-xs text-destructive">
-          {error}
+          {shownError}
         </p>
       )}
       {joined && (
@@ -260,9 +312,9 @@ function LinkTab({ onLinkOpened }: { onLinkOpened?: () => void }): React.JSX.Ele
   const [error, setError] = useState<string | null>(null)
   const linkId = useId()
 
-  const connect = (event: FormEvent): void => {
+  const connect = async (event: FormEvent): Promise<void> => {
     event.preventDefault()
-    const failure = openConnectLink(link, isTauriContext())
+    const failure = await openConnectLink(link, isTauriContext())
     setError(failure)
     if (failure) return
     setLink('')
@@ -270,7 +322,7 @@ function LinkTab({ onLinkOpened }: { onLinkOpened?: () => void }): React.JSX.Ele
   }
 
   return (
-    <form className="flex flex-col gap-3" onSubmit={connect}>
+    <form className="flex flex-col gap-3" onSubmit={(event) => void connect(event)}>
       <label htmlFor={linkId} className="text-sm text-foreground">
         {REMOTE_ACCESS_COPY['addComputer.link.label']}
       </label>

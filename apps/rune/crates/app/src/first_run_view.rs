@@ -361,7 +361,27 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .max_w(384.0)
         .gap(16.0)
         .children(refused_key_notice(s, t, phone))
-        .child(connect_card)
+        .child(connect_card);
+    // One line for either failure, as the React screen's single `error` state.
+    let problem = f.token_error.map(|p| p.message().to_owned()).or_else(|| s.first_run_sign_in_error());
+    let problem = problem.map(|p| text(p).key("token-error").font(sans(14.0, 400.0, 20.0)).color(c.destructive).role("alert").wrap().w_full());
+    // Troupe Connect's web app has no server of its own: it only signs in (React `hosted`).
+    if s.first_run_is_hosted() {
+        return col().key("token-gate").w_full().h_full().fill(c.background).px(24.0).center().child(form.children(problem));
+    }
+    let rule = || rune::el().h(0.5).grow(1.0).fill(c.border);
+    form = form
+        .child(
+            row()
+                .key("token-or")
+                .a11y_hidden()
+                .w_full()
+                .gap(12.0)
+                .items_center()
+                .child(rule())
+                .child(text("or").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+                .child(rule()),
+        )
         .child(
             col()
                 .gap(6.0)
@@ -375,11 +395,8 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
                         .w_full(),
                 ),
         )
-        .child(input);
-    // One line for either failure, as the React screen's single `error` state.
-    if let Some(problem) = f.token_error.map(|p| p.message().to_owned()).or_else(|| s.first_run_sign_in_error()) {
-        form = form.child(text(problem).key("token-error").font(sans(14.0, 400.0, 20.0)).color(c.destructive).role("alert").wrap().w_full());
-    }
+        .child(input)
+        .children(problem);
     let _ = Submit::Empty;
     form = form.child(
         Button::new(if f.submitting { "Verifying…" } else { "Continue" })

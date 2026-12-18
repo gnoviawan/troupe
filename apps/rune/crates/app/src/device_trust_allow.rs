@@ -57,11 +57,16 @@ impl State {
         }
     }
 
-    /// The raise step's reply, handled like any access change; a failure leaves the device
-    /// approved as View only.
+    /// The raise step's reply, handled like any access change; a refusal leaves the device
+    /// approved as View only. A lost reply (the socket closed) leaves its access unknown: the
+    /// server may have applied Full control.
     pub(crate) fn device_allow_raised(&mut self, id: &str, result: Result<Option<Value>, WsError>) {
-        if let Err(err) = &result {
-            log::warn!("[device-trust] devices.allow left the device approved as view-only (code={})", err.code);
+        match &result {
+            Err(err) if err.code == crate::sync::CLOSED => {
+                log::warn!("[device-trust] devices.allow lost its reply; the device's access is unknown (code={})", err.code);
+            }
+            Err(err) => log::warn!("[device-trust] devices.allow left the device approved as view-only (code={})", err.code),
+            Ok(_) => {}
         }
         self.device_access_replied(id, result);
     }

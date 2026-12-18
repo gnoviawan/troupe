@@ -593,6 +593,19 @@ fn step_two_leaves_the_host_alone_when_devices_already_make_changes_or_the_admin
     assert_eq!(sent(&rt, ConnectFetch::SetHostWrites), 0);
 }
 
+/// The device's event reads the list at once, as React does: no wait for the 3 s poll.
+#[test]
+fn a_device_that_asks_shows_at_once_without_waiting_for_the_poll() {
+    let mut rt = on_phone();
+    let lists = |rt: &Runtime<State>| calls_of(rt, WsRequestType::DevicesList).len();
+    let before = lists(&rt);
+    paired(&mut rt, &phone_json("pixel", "Pixel 8", "pending", "view-only"), "482913");
+    assert_eq!(lists(&rt), before + 1, "the event itself reads the list");
+    answer_list(&mut rt, json!([phone_json("pixel", "Pixel 8", "pending", "view-only")]));
+    assert!(shows(&rt, "Pixel 8 wants to open HOME"));
+    assert!(!shows(&rt, WAITING));
+}
+
 #[test]
 fn a_device_that_asks_turns_the_dialog_into_its_approval() {
     let mut rt = on_phone();

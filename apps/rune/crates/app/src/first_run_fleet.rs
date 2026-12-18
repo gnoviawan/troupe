@@ -156,13 +156,18 @@ impl State {
             }
     }
 
-    /// Start or stop Add a computer's account watch as the section comes and goes.
+    /// Start or stop Add a computer's account watch as the section comes and goes. A server
+    /// that asks to join while it shows brings It's a server forward, until the user picks a
+    /// tab themselves (React `AddComputerSteps`).
     pub(crate) fn home_sync_add(&mut self) {
         let open = self.home_add_open();
+        let waiting = !self.troupe_connect.model.pending_requests.is_empty();
         if open && !self.home.add_shown {
-            let waiting = !self.troupe_connect.model.pending_requests.is_empty();
             self.add_computer_show(if waiting { Tab::Server } else { Tab::Screen });
             self.home.add_shown = true;
+        } else if open && waiting && !self.add_computer.picked && self.add_computer.tab != Tab::Server {
+            log::info!("[home] a server asks to join: Add a computer shows It's a server");
+            self.add_computer.tab = Tab::Server;
         } else if !open && self.home.add_shown {
             self.add_computer_hide();
             self.home.add_shown = false;
@@ -215,7 +220,9 @@ fn host_row(s: &State, t: &'static Tokens, phone: bool, host: &FleetHostRecord, 
     let c = &t.colors;
     let id = host.host_id.clone();
     let status = if host.online { Status::Online } else { Status::Offline };
-    let line = if host.online {
+    let line = if host.online && host.repos.len() == 1 {
+        copy("home.online.one").to_owned()
+    } else if host.online {
         fill("home.online.line", &[("n", &host.repos.len().to_string())])
     } else if host.last_seen_at_ms > 0 {
         let rel = model::device_trust::format_device_last_seen_with(host.last_seen_at_ms, s.device_trust_now_ms(), |ms| {
@@ -275,8 +282,9 @@ fn host_row(s: &State, t: &'static Tokens, phone: bool, host: &FleetHostRecord, 
             move |s: &mut State| s.overlays.open(key.clone())
         });
     let close_key = key.clone();
+    // React's `min-w-44`: the row sets the width, so "Disconnect from my account" fits.
     let menu = Menu::new(key.clone())
-        .width(176.0)
+        .min_width(176.0)
         .placement(Placement::BottomEnd)
         .open(s.overlays.is_open(&key))
         .on_close(move |s: &mut State| s.close(&close_key))
@@ -297,7 +305,7 @@ fn account_menu(s: &State, t: &'static Tokens, phone: bool, login: &str, layer: 
     }
     let trigger = trigger.build(t).key("home-account").on_press(|s: &mut State| s.overlays.open(ACCOUNT_MENU));
     Menu::new(ACCOUNT_MENU)
-        .width(176.0)
+        .min_width(176.0)
         .placement(Placement::BottomEnd)
         .open(open)
         .on_close(|s: &mut State| s.close(ACCOUNT_MENU))

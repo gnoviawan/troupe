@@ -10,10 +10,6 @@ use model::setup::AuthGate;
 
 use crate::State;
 
-/// The name this client enrolls with (`client::device`'s authenticate payload), which the
-/// computer's approval box shows.
-pub(crate) const THIS_DEVICE: &str = "Rune";
-
 /// Cached chats the screen lists while the computer loads.
 const CACHED_CHATS_SHOWN: usize = 3;
 

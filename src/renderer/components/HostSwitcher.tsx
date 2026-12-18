@@ -1,5 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
-import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   type DisplayHost,
   type HostReachability,
@@ -7,26 +6,24 @@ import {
 } from '@/components/HostSwitcherRow'
 import { ChevronDown, Monitor, Plus, Server, Settings } from '@/components/icons'
 import { OfflineHostChats } from '@/components/OfflineHostChats'
+import { AddComputerDialog } from '@/components/remote-access/AddComputerDialog'
+import type { AddComputerTab } from '@/components/remote-access/AddComputerSteps'
 import {
   REMOTE_ACCESS_COPY,
   REMOTE_ACCESS_PAGE_ID
 } from '@/components/settings/remote-access/remote-access-copy'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { type HostPickerOptions, useHostPicker } from '@/components/use-host-picker'
-import { openConnectLink } from '@/lib/connect-link'
-import { switchHost } from '@/lib/host-context'
+import { useSavedHostActions } from '@/components/use-saved-host-actions'
 import {
   DESKTOP_LOCAL_ONLY_NOTE,
   LOCAL_HOST_ID,
   loadOfflineHostChats,
-  type OfflineCachedChatSummary,
-  removeSavedHostData
+  type OfflineCachedChatSummary
 } from '@/lib/host-management'
 import { logFrontendError } from '@/lib/log-api'
 import { offlineChatCache } from '@/lib/offline-chat-cache'
-import type { SavedHost } from '@/lib/saved-hosts'
 import { cn } from '@/lib/utils'
 import { retryHostOffline } from '@/stores/connection-status-store'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
@@ -41,7 +38,7 @@ export interface HostSwitcherProps extends HostPickerOptions {
   clearCredential?: (hostId: string) => Promise<void>
   onAddHost?: () => void
   onReconnect?: (hostId: string) => void
-  /** Each new value opens the picker on its add-computer form (Pair again for a host off Connect). */
+  /** Each new value opens Add a computer on I have a link (Pair again for a host off Connect). */
   pairingRequest?: number
   onOpenCachedChat?: (hostId: string, chat: OfflineCachedChatSummary) => void
   className?: string
@@ -52,8 +49,9 @@ export interface HostSwitcherProps extends HostPickerOptions {
  * that opens the saved computers (with "This computer" first on desktop),
  * marks the active one, surfaces offline cached chats with reconnect
  * controls, and supports local-only archive, rename, and confirmed removal
- * without touching live PTYs. The desktop tool strip lists the same
- * computers in the Remote popover (`RemoteAccessPopover`).
+ * without touching live PTYs (`useSavedHostActions`). Add a computer opens
+ * its steps in a sheet. The desktop tool strip lists the same computers in
+ * the Remote popover (`RemoteAccessPopover`).
  */
 export function HostSwitcher({
   open: controlledOpen,
@@ -84,9 +82,7 @@ export function HostSwitcher({
   const {
     desktop,
     activeId,
-    store,
     hosts,
-    refreshHosts,
     visibleHosts,
     archivedHosts,
     allDisplayHosts,
@@ -97,37 +93,26 @@ export function HostSwitcher({
     openingDesktopHostId
   } = picker
 
-  const [renamingId, setRenamingId] = useState<string | null>(null)
-  const [renameValue, setRenameValue] = useState('')
-  const [renameError, setRenameError] = useState<string | null>(null)
-  const [pendingRemove, setPendingRemove] = useState<SavedHost | null>(null)
-  const [removeError, setRemoveError] = useState<string | null>(null)
-  const [removing, setRemoving] = useState(false)
+  const actions = useSavedHostActions(open, picker, {
+    chatCache: cache,
+    clearCredential,
+    onSwitchHost,
+    now
+  })
   const [inspectedOfflineHostId, setInspectedOfflineHostId] = useState<string | null>(null)
-
-  const [addOpen, setAddOpen] = useState(false)
-  const [connectUrl, setConnectUrl] = useState('')
-  const [connectError, setConnectError] = useState<string | null>(null)
+  // Add a computer's sheet, on the tab it opens on.
+  const [addTab, setAddTab] = useState<AddComputerTab | null>(null)
 
   const [offlineChats, setOfflineChats] = useState<OfflineCachedChatSummary[]>([])
   const [offlineChatsLoading, setOfflineChatsLoading] = useState(false)
 
   useEffect(() => {
-    if (!open) {
-      setRenamingId(null)
-      setRenameError(null)
-      setAddOpen(false)
-      setConnectError(null)
-      setInspectedOfflineHostId(null)
-    }
+    if (!open) setInspectedOfflineHostId(null)
   }, [open])
 
   useEffect(() => {
-    if (!pairingRequest) return
-    setOpen(true)
-    setAddOpen(true)
-    setConnectError(null)
-  }, [pairingRequest, setOpen])
+    if (pairingRequest) setAddTab('link')
+  }, [pairingRequest])
 
   const offlinePanelHost = useMemo(() => {
     if (!open) return null
@@ -177,115 +162,11 @@ export function HostSwitcher({
       inspectOffline: setInspectedOfflineHostId
     })
 
-  const handleStartRename = (host: DisplayHost): void => {
+  const handleAddComputer = (): void => {
     setActionError(null)
-    setRenamingId(host.id)
-    setRenameValue(host.displayName)
-    setRenameError(null)
-  }
-
-  const handleSaveRename = async (event: FormEvent, hostId: string): Promise<void> => {
-    event.preventDefault()
-    const trimmed = renameValue.trim()
-    if (!trimmed) {
-      setRenameError('Enter a host name.')
-      return
-    }
-    try {
-      const updated = await store.renameHost(hostId, trimmed)
-      if (!updated) {
-        setRenameError('Could not rename this host.')
-        return
-      }
-      setRenamingId(null)
-      setRenameError(null)
-      await refreshHosts()
-    } catch (error) {
-      void logFrontendError({
-        level: 'warn',
-        source: 'HostSwitcher',
-        message: `Failed to rename host: ${error instanceof Error ? error.message : String(error)}`
-      })
-      setRenameError('Could not rename this host.')
-    }
-  }
-
-  const handleToggleArchive = async (hostId: string, currentlyArchived: boolean): Promise<void> => {
-    setActionError(null)
-    try {
-      const updated = await store.setArchived(hostId, !currentlyArchived)
-      if (!updated) {
-        setActionError('Could not update archive state for this host.')
-        return
-      }
-      await refreshHosts()
-    } catch (error) {
-      void logFrontendError({
-        level: 'warn',
-        source: 'HostSwitcher',
-        message: `Failed to update host archive state: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      })
-      setActionError('Could not update archive state for this host.')
-    }
-  }
-
-  const handleConfirmRemove = async (): Promise<void> => {
-    if (!pendingRemove) return
-    const target = pendingRemove
-    setRemoving(true)
-    setRemoveError(null)
-    try {
-      await removeSavedHostData(target.id, {
-        hostsStore: store,
-        chatCache: cache,
-        clearCredential
-      })
-      setPendingRemove(null)
-      setRemoveError(null)
-      await refreshHosts()
-      if (target.id === activeId) {
-        const remaining = await store.listHosts(now)
-        const nextId = desktop ? LOCAL_HOST_ID : (remaining[0]?.id ?? LOCAL_HOST_ID)
-        if (onSwitchHost) onSwitchHost(nextId)
-        else switchHost(nextId)
-      }
-    } catch (error) {
-      void logFrontendError({
-        level: 'error',
-        source: 'HostSwitcher',
-        message: `Failed to remove saved host: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      })
-      setRemoveError(
-        error instanceof Error
-          ? error.message
-          : 'Could not remove this host. The host was kept so you can try again.'
-      )
-      await refreshHosts()
-    } finally {
-      setRemoving(false)
-    }
-  }
-
-  const handleAddHostClick = (): void => {
-    setActionError(null)
-    if (onAddHost) {
-      setOpen(false)
-      onAddHost()
-      return
-    }
-    setAddOpen((prev) => !prev)
-    setConnectError(null)
-  }
-
-  const handleConnectSubmit = (event: FormEvent): void => {
-    event.preventDefault()
-    const error = openConnectLink(connectUrl, desktop)
-    setConnectError(error)
-    if (!error) setOpen(false)
+    setOpen(false)
+    if (onAddHost) onAddHost()
+    else setAddTab('screen')
   }
 
   const handleReconnect = (hostId: string): void => {
@@ -321,25 +202,19 @@ export function HostSwitcher({
         host={host}
         savedRecord={savedRecord}
         isActive={host.id === activeId}
-        isRenaming={renamingId === host.id}
+        isRenaming={actions.rename.id === host.id}
         isOpening={openingDesktopHostId === host.id}
         desktopRemoteBrowserAction={desktop && !host.isLocal && !onSwitchHost}
-        renameValue={renameValue}
-        renameError={renameError}
+        renameValue={actions.rename.value}
+        renameError={actions.rename.error}
         now={now}
-        onRenameValueChange={setRenameValue}
-        onSaveRename={(event, hostId) => void handleSaveRename(event, hostId)}
-        onCancelRename={() => {
-          setRenamingId(null)
-          setRenameError(null)
-        }}
+        onRenameValueChange={actions.rename.setValue}
+        onSaveRename={(event, hostId) => void actions.rename.save(event, hostId)}
+        onCancelRename={actions.rename.cancel}
         onSelect={(selected) => void handleSelectHost(selected)}
-        onStartRename={handleStartRename}
-        onToggleArchive={(hostId, archived) => void handleToggleArchive(hostId, archived)}
-        onRequestRemove={(record) => {
-          setRemoveError(null)
-          setPendingRemove(record)
-        }}
+        onStartRename={actions.startRename}
+        onToggleArchive={(hostId, archived) => void actions.toggleArchive(hostId, archived)}
+        onRequestRemove={actions.requestRemove}
       />
     )
   }
@@ -348,7 +223,17 @@ export function HostSwitcher({
     <>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-        <PopoverContent side="bottom" align="start" className="w-80 p-2">
+        <PopoverContent
+          side="bottom"
+          align="start"
+          className="w-80 p-2"
+          onEscapeKeyDown={(event) => {
+            // Escape in a rename cancels it and keeps the list open.
+            if (!actions.rename.id) return
+            event.preventDefault()
+            actions.rename.cancel()
+          }}
+        >
           <div className="space-y-2">
             <div className="flex items-center justify-between px-1.5 pt-0.5">
               <h4 className="text-xs font-medium text-muted-foreground">
@@ -389,7 +274,7 @@ export function HostSwitcher({
                     }
                   }}
                   onToggleArchive={() =>
-                    void handleToggleArchive(offlinePanelHost.id, offlinePanelHost.archived)
+                    void actions.toggleArchive(offlinePanelHost.id, offlinePanelHost.archived)
                   }
                   onSelectChat={
                     onOpenCachedChat
@@ -415,53 +300,12 @@ export function HostSwitcher({
             <div className="border-t-[0.5px] border-border pt-1.5">
               <button
                 type="button"
-                onClick={handleAddHostClick}
+                onClick={handleAddComputer}
                 className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06] focus-visible:outline-none pointer-coarse:h-11"
               >
                 <Plus size={14} aria-hidden className="text-muted-foreground" />
-                Add host
+                {REMOTE_ACCESS_COPY['addComputer.title']}
               </button>
-
-              {addOpen && (
-                <form onSubmit={handleConnectSubmit} className="mt-2 space-y-2 px-1">
-                  <p className="text-xs text-muted-foreground">
-                    Paste a pairing link or server address from another Troupe host.
-                  </p>
-                  <Input
-                    type="url"
-                    value={connectUrl}
-                    onChange={(event) => setConnectUrl(event.target.value)}
-                    placeholder="https://host.example.com/#pair=…"
-                    aria-label="Host pairing link or address"
-                    className="h-8 text-xs"
-                  />
-                  {connectError && (
-                    <p role="alert" className="text-xs text-destructive">
-                      {connectError}
-                    </p>
-                  )}
-                  <div className="flex items-center justify-between gap-2">
-                    {!desktop ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => {
-                          setOpen(false)
-                          useSettingsModalStore.getState().openApp('about')
-                        }}
-                      >
-                        Server QR & settings
-                      </Button>
-                    ) : (
-                      <span />
-                    )}
-                    <Button type="submit" size="xs">
-                      Connect
-                    </Button>
-                  </div>
-                </form>
-              )}
 
               <button
                 type="button"
@@ -479,35 +323,14 @@ export function HostSwitcher({
         </PopoverContent>
       </Popover>
 
-      <ConfirmDialog
-        isOpen={pendingRemove !== null}
-        title="Remove host"
-        message={
-          pendingRemove
-            ? `Remove "${pendingRemove.displayName}" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other hosts are not affected.`
-            : ''
-        }
-        confirmLabel="Remove"
-        cancelLabel="Cancel"
-        variant="danger"
-        isLoading={removing}
-        onConfirm={() => void handleConfirmRemove()}
-        onCancel={() => {
-          if (!removing) {
-            setPendingRemove(null)
-            setRemoveError(null)
-          }
+      {actions.removeConfirm}
+      <AddComputerDialog
+        open={addTab !== null}
+        onOpenChange={(next) => {
+          if (!next) setAddTab(null)
         }}
-      >
-        {removeError && (
-          <p
-            role="alert"
-            className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-          >
-            {removeError}
-          </p>
-        )}
-      </ConfirmDialog>
+        initialTab={addTab ?? undefined}
+      />
     </>
   )
 }

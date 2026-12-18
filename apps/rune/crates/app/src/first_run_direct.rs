@@ -83,6 +83,17 @@ impl State {
         is_direct_origin(base, self.first_run.page_origin.as_deref(), app)
     }
 
+    /// True when this page is Troupe Connect's web app (React `isHostedWebClient`): it has no
+    /// server of its own, so its token screen signs in and never asks for a server token.
+    pub(crate) fn first_run_is_hosted(&self) -> bool {
+        let Some(page) = self.first_run.page_origin.as_deref().and_then(origin_of) else {
+            return false;
+        };
+        let app = self.troupe_connect.model.meta.as_ref().map(|m| m.app_public_url.as_str());
+        let app = app.filter(|u| !u.trim().is_empty()).unwrap_or(DEFAULT_APP_PUBLIC_URL);
+        origin_of(app).as_deref() == Some(page.as_str())
+    }
+
     /// On the token screen of a server opened directly, open it through the signed-in fleet
     /// once. Runs when the boot probe is refused and on every fleet read.
     pub(crate) fn first_run_direct_open(&mut self) {

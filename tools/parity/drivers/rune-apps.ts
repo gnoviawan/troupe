@@ -273,8 +273,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'notes.panel',
   // One Remote button and popover (build contract 2026-12-18 slice A): remote_access_popover*.rs.
   'remote.access',
-  // The host picker of the phone drawer and the offline screen, and its Remove host confirm:
-  // host_switcher*.rs.
+  // The host picker of the phone drawer and the offline screen, and its Remove host confirm,
+  // which the Remote popover's saved computers open too: host_switcher*.rs.
   'remote.host-switcher',
   'remote.host-remove'
 ])

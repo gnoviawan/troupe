@@ -78,9 +78,11 @@ impl State {
                 }
                 self.troupe_connect.fleet_floor = seq;
                 self.troupe_connect.model.loading = false;
+                let mut read = false;
                 match result {
                     Ok(value) => {
                         if let Ok(fleet) = serde_json::from_value::<ConnectFleetReply>(value) {
+                            read = true;
                             // Only a read that landed makes an empty list mean "no computers".
                             self.troupe_connect.fleet_read_generation = Some(generation);
                             let now_ms = crate::ids::now_ms() as u64;
@@ -120,6 +122,7 @@ impl State {
                         err.details.as_ref(),
                     ),
                 }
+                self.add_computer_fleet_answered(seq, read);
             }
             ConnectControlAsk::GithubRepos {
                 connect_url,

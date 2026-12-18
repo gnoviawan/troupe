@@ -87,6 +87,17 @@ fn pinned_now(s: &mut State) -> u64 {
 }
 
 #[test]
+fn an_online_computer_with_one_project_says_1_project() {
+    let mut s = signed_in(vec![]);
+    s.troupe_connect.model.fleet_hosts = vec![FleetHostRecord { display_name: "solo".into(), repos: vec!["octo/only".into()], ..fleet_host("solo") }];
+    let rt = runtime(s, (1280.0, 800.0));
+
+    let row = texts_in(&rt, "token-fleet-solo");
+    assert!(row.contains(&"Online · 1 project".to_owned()), "{row:?}");
+    assert!(!row.contains(&"Online · 1 projects".to_owned()), "{row:?}");
+}
+
+#[test]
 fn an_online_computer_has_one_open_and_an_offline_one_says_why_with_no_open() {
     let mut s = signed_in(vec![]);
     let now = pinned_now(&mut s);
@@ -160,6 +171,23 @@ fn disconnect_is_in_the_rows_menu_and_removes_the_computer_from_the_account() {
 }
 
 #[test]
+fn the_rows_menu_is_wide_enough_for_disconnect_from_my_account() {
+    for size in [(1280.0, 800.0), (390.0, 844.0)] {
+        let mut rt = runtime(signed_in(vec![contabo()]), size);
+        tap(&mut rt, "token-fleet-more-contabo");
+        draw(&mut rt, 1.0);
+        let menu = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("home-computer-menu-contabo-menu"))
+            .expect("the row's menu");
+        // A fixed 176 px cut the label to "Disconnect from my acc…"; the row sets the width now.
+        assert!(menu.rect[2] > 176.0, "at {size:?} the menu is {:?}", menu.rect);
+        assert!(menu.rect[0] >= 0.0 && menu.rect[0] + menu.rect[2] <= size.0, "at {size:?} the menu leaves the window: {:?}", menu.rect);
+    }
+}
+
+#[test]
 fn an_account_with_no_computer_opens_add_a_computer_and_close_folds_it() {
     let mut rt = runtime(signed_in(vec![]), (1280.0, 800.0));
     assert!(present(&rt, "add-computer-tabs"), "Add a computer is open");
@@ -191,6 +219,38 @@ fn a_server_waiting_to_join_opens_add_a_computer_on_its_a_server() {
     draw(&mut rt, 1.0);
     assert!(present(&rt, "add-computer-panel-server"));
     assert!(has_text(&rt, "troupe-server connect request --for gnoviawan"));
+}
+
+fn vps_request() -> PendingHeadlessHostRequest {
+    PendingHeadlessHostRequest {
+        request_id: "req-1".into(),
+        code: "123456".into(),
+        host_id: "host-vps".into(),
+        display_name: "vps".into(),
+        created_at_ms: 0,
+        expires_at_ms: u64::MAX,
+    }
+}
+
+#[test]
+fn a_server_that_asks_to_join_after_add_a_computer_opened_brings_its_a_server_forward() {
+    let mut rt = runtime(signed_in(vec![]), (1280.0, 800.0));
+    assert!(present(&rt, "add-computer-panel-screen"));
+
+    rt.state.troupe_connect.model.pending_requests = vec![vps_request()];
+    draw(&mut rt, 1.0);
+    assert!(present(&rt, "add-computer-panel-server"));
+}
+
+#[test]
+fn a_tab_the_user_picked_stays_when_a_server_asks_to_join_later() {
+    let mut rt = runtime(signed_in(vec![]), (1280.0, 800.0));
+    tap(&mut rt, "add-computer-tab-screen");
+    draw(&mut rt, 1.0);
+
+    rt.state.troupe_connect.model.pending_requests = vec![vps_request()];
+    draw(&mut rt, 2.0);
+    assert!(present(&rt, "add-computer-panel-screen"));
 }
 
 #[test]
