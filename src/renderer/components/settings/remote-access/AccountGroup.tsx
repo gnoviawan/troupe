@@ -30,7 +30,7 @@ export interface AccountGroupProps {
   onSignOut: () => void
 }
 
-/** Section 2 of Remote access: the GitHub account behind Troupe Connect. */
+/** Remote access > Account: the GitHub account behind your Troupe account. */
 export function AccountGroup(props: AccountGroupProps): React.JSX.Element {
   const signInButton = (
     <Button
@@ -45,11 +45,7 @@ export function AccountGroup(props: AccountGroupProps): React.JSX.Element {
     </Button>
   )
   return (
-    <SettingsGroup
-      layout="stacked"
-      title={REMOTE_ACCESS_COPY['account.title']}
-      description={REMOTE_ACCESS_COPY['account.description']}
-    >
+    <SettingsGroup layout="stacked" title={REMOTE_ACCESS_COPY['account.title']}>
       <SettingsCard id={REMOTE_ACCESS_ANCHORS.account} data-state={props.state}>
         {props.state === 'signed-in' ? (
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">

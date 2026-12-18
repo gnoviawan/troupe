@@ -45,10 +45,11 @@ describe('Remote access > How devices connect', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
-  it('puts End-to-end encrypted only directly above Web address', () => {
-    renderGroup()
-    const e2ee = document.getElementById('remote-access-e2ee-only')!
-    expect(e2ee.nextElementSibling?.id).toBe('remote-access-web-address')
+  it('lists Web address, then Same Wi-Fi, then End-to-end encrypted only', () => {
+    renderGroup({ lan: { url: null, on: false, saving: false, onChange: vi.fn() } })
+    const web = document.getElementById('remote-access-web-address')!
+    expect(web.nextElementSibling?.id).toBe('remote-access-lan')
+    expect(web.nextElementSibling?.nextElementSibling?.id).toBe('remote-access-e2ee-only')
   })
 
   it.each([

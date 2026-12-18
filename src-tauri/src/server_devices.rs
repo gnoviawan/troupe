@@ -441,7 +441,7 @@ fn offline_approval(state_dir: &Path, setting: ApprovalSetting) -> Result<Comman
         return match DeviceRegistry::load_existing(state_dir) {
             Ok(registry) => Ok(CommandOutcome::Approval(registry.require_approval)),
             Err(persistence::Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                Ok(CommandOutcome::Approval(DeviceRegistry::default().require_approval))
+                Ok(CommandOutcome::Approval(crate::web::auth::registry::NEW_INSTALL_REQUIRES_APPROVAL))
             }
             Err(error) => Err(registry_error("read the device registry", error)),
         };

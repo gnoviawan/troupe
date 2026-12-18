@@ -1,10 +1,90 @@
 import { useEffect, useState } from 'react'
 import { SettingsDisclosure } from '@/components/settings/SettingsDisclosure'
+import { SettingsNotice } from '@/components/settings/SettingsNotice'
+import { SettingsRow, settingsDescriptionId } from '@/components/settings/SettingsRow'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import type { ServerRemotePolicy } from '@/lib/tauri-runtime'
+import { effectiveHostWrites } from './effective-writes'
+import { ConflictReason } from './parts'
 import { fillCopy, REMOTE_ACCESS_ANCHORS, REMOTE_ACCESS_COPY } from './remote-access-copy'
 
+const WRITES_SWITCH_ID = 'remote-access-device-writes-switch'
+
+/**
+ * "Let my devices make changes": the host-wide setting every remote device's
+ * changes pass through (`allow_remote_writes`). A device's own Full control
+ * does nothing while it is off, so it stays, in Advanced.
+ */
+export interface HostWritesRow {
+  remotePolicy: ServerRemotePolicy
+  /** The host's setting; `null` while unknown. */
+  value: boolean | null
+  saving: boolean
+  error: string | null
+  /** Why this client can't change it (a browser without host proof). */
+  unavailableReason: string | null
+  onChange: (allow: boolean) => void
+}
+
+function WritesRow(props: HostWritesRow): React.JSX.Element {
+  const adminViewOnly = props.remotePolicy === 'view-only'
+  const on = effectiveHostWrites(props.remotePolicy, props.value) === true
+  return (
+    <div id={REMOTE_ACCESS_ANCHORS.deviceWrites} className="scroll-mt-4">
+      <SettingsRow
+        htmlFor={WRITES_SWITCH_ID}
+        label={REMOTE_ACCESS_COPY['devices.writes']}
+        description={REMOTE_ACCESS_COPY['devices.writes.description']}
+        layout="inline"
+        disabled={adminViewOnly}
+      >
+        <Switch
+          id={WRITES_SWITCH_ID}
+          aria-describedby={settingsDescriptionId(WRITES_SWITCH_ID)}
+          checked={on}
+          disabled={
+            adminViewOnly ||
+            Boolean(props.unavailableReason) ||
+            props.remotePolicy === 'unresolved' ||
+            props.value === null ||
+            props.saving
+          }
+          onCheckedChange={props.onChange}
+        />
+      </SettingsRow>
+      {(adminViewOnly || props.value === false || props.unavailableReason || props.error) && (
+        <div className="-mt-2 flex flex-col gap-2 px-4 pb-3">
+          {(adminViewOnly || props.value === false) && (
+            <ConflictReason
+              reason={
+                adminViewOnly
+                  ? REMOTE_ACCESS_COPY['devices.writes.adminViewOnly']
+                  : REMOTE_ACCESS_COPY['devices.writes.offCaption']
+              }
+            />
+          )}
+          {props.unavailableReason && !adminViewOnly && (
+            <ConflictReason reason={props.unavailableReason} />
+          )}
+          {props.error && (
+            <SettingsNotice tone="danger" role="alert">
+              {props.error}
+            </SettingsNotice>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export interface AdvancedGroupProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** Web address, Same Wi-Fi and End-to-end encrypted only (or why they're off). */
+  connection: React.ReactNode
+  writes: HostWritesRow
   name: string
   signedIn: boolean
   busy: boolean
@@ -43,7 +123,11 @@ function FieldRow({
   )
 }
 
-/** Section 7 of Remote access: rarely used settings, collapsed. */
+/**
+ * Advanced, collapsed (build contract 2026-12-18): how devices connect, your
+ * own Troupe Connect server, token sign-in, the downloads folder and the host
+ * write level, then a note on when to change them.
+ */
 export function AdvancedGroup(props: AdvancedGroupProps): React.JSX.Element {
   const [url, setUrl] = useState(props.connectUrl)
   const [token, setToken] = useState('')
@@ -59,7 +143,10 @@ export function AdvancedGroup(props: AdvancedGroupProps): React.JSX.Element {
       layout="stacked"
       title={REMOTE_ACCESS_COPY['advanced.title']}
       summary={REMOTE_ACCESS_COPY['advanced.summary']}
+      open={props.open}
+      onOpenChange={props.onOpenChange}
     >
+      {props.connection}
       <FieldRow
         id={REMOTE_ACCESS_ANCHORS.serverUrl}
         inputId="remote-access-server-url-input"
@@ -136,6 +223,12 @@ export function AdvancedGroup(props: AdvancedGroupProps): React.JSX.Element {
           </Button>
         </FieldRow>
       )}
+      <WritesRow {...props.writes} />
+      <p className="px-4 py-3 text-xs leading-4 text-muted-foreground">
+        {REMOTE_ACCESS_COPY['advanced.connection.note']}
+      </p>
     </SettingsDisclosure>
   )
 }
+
+export { WRITES_SWITCH_ID }

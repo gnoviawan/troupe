@@ -112,3 +112,17 @@ fn compat_public_projection_requires_token_rotation() {
     assert_eq!(json["compat"], true);
     assert_eq!(json["requiresTokenRotation"], true);
 }
+
+#[test]
+fn a_new_install_asks_before_a_new_device_joins_and_an_existing_host_keeps_its_choice() {
+    let fresh = tempfile::tempdir().unwrap();
+    assert!(DeviceRegistry::seed_new_install(fresh.path()).unwrap());
+    assert!(DeviceRegistry::load(fresh.path()).unwrap().require_approval);
+    assert!(!DeviceRegistry::seed_new_install(fresh.path()).unwrap(), "seeds only once");
+
+    let existing = tempfile::tempdir().unwrap();
+    let saved = DeviceRegistry::load(existing.path()).unwrap();
+    assert!(!saved.require_approval, "an owner who never asked first");
+    assert!(!DeviceRegistry::seed_new_install(existing.path()).unwrap());
+    assert!(!DeviceRegistry::load(existing.path()).unwrap().require_approval);
+}

@@ -17,6 +17,7 @@ const {
   tauriRef,
   remotePolicyRef,
   hostWritesRef,
+  approvalRef,
   tunnelRef,
   setWritesMock,
   remoteApi,
@@ -29,6 +30,7 @@ const {
     current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' | 'unresolved'
   },
   hostWritesRef: { current: false as boolean | null },
+  approvalRef: { current: false as boolean | null },
   tunnelRef: {
     current: {
       saved: { mode: 'quick' as const },
@@ -70,7 +72,7 @@ vi.mock('@/hooks/use-host-remote-writes', async () => ({
   })
 }))
 vi.mock('@/hooks/use-host-device-approval', () => ({
-  useHostDeviceApproval: () => false,
+  useHostDeviceApproval: () => approvalRef.current,
   useSetHostDeviceApproval: () => ({
     supported: true,
     saving: false,
@@ -102,27 +104,15 @@ vi.mock('../SettingsLayout', () => ({
   useSettingsSectionVisible: () => true,
   SettingsSection: ({ children }: { children: React.ReactNode }) => <div>{children}</div>
 }))
-// Devices has its own test; here it only needs its anchors and the host switch.
+// Devices has its own test; here it only needs its anchor and its Change link.
 vi.mock('./DevicesGroup', () => ({
-  DevicesGroup: (props: {
-    hostWrites: boolean | null
-    onWritesChange: (v: boolean) => void
-    onAddDevice: () => void
-  }) => (
-    <section aria-label="Devices">
+  DevicesGroup: (props: { onFocus: (anchor: string) => void }) => (
+    <section aria-labelledby="devices-title">
+      <h3 id="devices-title">Devices</h3>
       <div id="remote-access-devices" />
-      <button type="button" onClick={props.onAddDevice}>
-        Add a device
+      <button type="button" onClick={() => props.onFocus('remote-access-device-writes')}>
+        Change
       </button>
-      <div id="remote-access-device-writes">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={props.hostWrites === true}
-          aria-label="Let my devices make changes"
-          onClick={() => props.onWritesChange(!props.hostWrites)}
-        />
-      </div>
     </section>
   )
 }))
@@ -196,6 +186,7 @@ describe('Remote access page', () => {
     tauriRef.current = false
     remotePolicyRef.current = 'unrestricted'
     hostWritesRef.current = false
+    approvalRef.current = false
     tunnelRef.current = { ...tunnelRef.current, publicUrl: null }
     useTroupeConnectStore.setState({
       initialized: true,
@@ -226,19 +217,17 @@ describe('Remote access page', () => {
   })
   afterEach(() => vi.useRealTimers())
 
-  it('lays sections out in spec order, with no Refresh button', () => {
+  it('lays the page out as the mockup does: hero, Devices, Your computers, Account, Advanced', () => {
     signedInLinked()
     render(<RemoteAccessSettings />)
     const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
-    expect(headings).toEqual(['Account', 'This computer', 'Your computers', 'How devices connect'])
+    expect(headings).toEqual(['Devices', 'Your computers', 'Account'])
     const page = screen.getByTestId('remote-access-settings')
     const ids = [
       'remote-access-status',
-      'remote-access-account',
-      'remote-access-this-computer',
       'remote-access-devices',
       'remote-access-computers',
-      'remote-access-connection',
+      'remote-access-account',
       'remote-access-advanced'
     ].map((id) => page.querySelector(`#${id}`))
     for (let i = 1; i < ids.length; i++) {
@@ -246,7 +235,86 @@ describe('Remote access page', () => {
         ids[i - 1]!.compareDocumentPosition(ids[i]!) & Node.DOCUMENT_POSITION_FOLLOWING
       ).toBeTruthy()
     }
+    expect(screen.queryByText('This computer', { selector: 'h3' })).toBeNull()
+    expect(screen.queryByText('How devices connect')).toBeNull()
     expect(screen.queryByRole('button', { name: /Refresh/ })).toBeNull()
+  })
+
+  it('not set up: Remote access is off, with Set up as the one action', () => {
+    render(<RemoteAccessSettings />)
+    const card = document.getElementById('remote-access-status')!
+    expect(within(card).getByRole('status')).toHaveTextContent('Remote access is off')
+    expect(
+      within(card).getByText(
+        'Open HOME from your phone or another computer. Two steps, about a minute.'
+      )
+    ).toBeInTheDocument()
+    expect(within(card).getAllByRole('button')).toHaveLength(1)
+    expect(within(card).queryByRole('switch')).toBeNull()
+    fireEvent.click(within(card).getByRole('button', { name: 'Set up' }))
+    // The guided flow opens (#2840 spec 3.1); it signs in and links from there.
+    expect(useRemoteAccessSetupStore.getState()).toMatchObject({
+      open: true,
+      source: 'status-card'
+    })
+    expect(actions.signInDevOrToken).not.toHaveBeenCalled()
+  })
+
+  it('shared: one line whatever devices may do, Connect a device and the Share switch', () => {
+    signedInLinked()
+    for (const writes of [false, true, null]) {
+      hostWritesRef.current = writes
+      const { unmount } = render(<RemoteAccessSettings />)
+      const card = document.getElementById('remote-access-status')!
+      expect(within(card).getByRole('status')).toHaveTextContent('HOME is shared')
+      unmount()
+    }
+    render(<RemoteAccessSettings />)
+    const card = document.getElementById('remote-access-status')!
+    const share = within(card).getByRole('switch', { name: 'Share this computer' })
+    expect(share).toBeChecked()
+    fireEvent.click(share)
+    expect(actions.unlinkCurrentHost).toHaveBeenCalled()
+    fireEvent.click(within(card).getByRole('button', { name: 'Connect a device' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add a device' })
+    expect(within(dialog).getByText('Sign in as @ana-dev, then pick HOME.')).toBeInTheDocument()
+    expect(within(dialog).getByTestId('qr')).toHaveAttribute(
+      'data-value',
+      'https://app.usetroupe.dev/c/host-local'
+    )
+  })
+
+  it('shared: says new devices ask first only while Ask before a new device joins is on', () => {
+    signedInLinked()
+    approvalRef.current = false
+    const { unmount } = render(<RemoteAccessSettings />)
+    let card = document.getElementById('remote-access-status')!
+    expect(card).toHaveTextContent('Your devices open it at app.usetroupe.dev.')
+    expect(card).not.toHaveTextContent('New devices ask you first.')
+    unmount()
+    approvalRef.current = true
+    render(<RemoteAccessSettings />)
+    card = document.getElementById('remote-access-status')!
+    expect(
+      within(card).getByText(
+        'Your devices open it at app.usetroupe.dev. New devices ask you first.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('reached only by its web address: Share links it to the account', () => {
+    useTroupeConnectStore.setState({ session: SESSION })
+    tunnelRef.current = { ...tunnelRef.current, publicUrl: 'https://x.trycloudflare.com' }
+    render(<RemoteAccessSettings />)
+    const card = document.getElementById('remote-access-status')!
+    expect(within(card).getByRole('status')).toHaveTextContent('HOME is shared')
+    expect(
+      within(card).getByText('Devices you pair can open it at https://x.trycloudflare.com.')
+    ).toBeInTheDocument()
+    const share = within(card).getByRole('switch', { name: 'Share this computer' })
+    expect(share).not.toBeChecked()
+    fireEvent.click(share)
+    expect(actions.linkCurrentHost).toHaveBeenCalledWith({ displayName: 'HOME' })
   })
 
   it('a link Connect forgot shows Link lost and Link again relinks this computer', () => {
@@ -259,30 +327,38 @@ describe('Remote access page', () => {
     const card = document.getElementById('remote-access-status')!
     expect(card).toHaveAttribute('data-state', 'link-lost')
     expect(within(card).getByRole('status')).toHaveTextContent("Troupe Connect lost HOME's link")
-    expect(
-      within(card).getByText(
-        'Your devices cannot reach it through Troupe Connect until you link it again.'
-      )
-    ).toBeInTheDocument()
-    expect(within(card).queryByText('Connecting HOME…')).toBeNull()
     fireEvent.click(within(card).getByRole('button', { name: 'Link again' }))
     expect(actions.linkCurrentHost).toHaveBeenCalledWith({ displayName: 'HOME' })
     expect(actions.unlinkCurrentHost).not.toHaveBeenCalled()
   })
 
-  it('signed out: Remote access is off, with Set up remote access as the one next action', () => {
+  it('computer limit: the one action points at Your computers', () => {
+    useTroupeConnectStore.setState({
+      session: SESSION,
+      entitlement: { plan: 'free', maxHosts: 3, activeHosts: 3 },
+      quotaExceeded: { plan: 'free', maxHosts: 3, activeHosts: 3, message: 'limit' },
+      error: 'limit'
+    })
     render(<RemoteAccessSettings />)
     const card = document.getElementById('remote-access-status')!
-    expect(within(card).getByText('Remote access is off')).toBeInTheDocument()
-    fireEvent.click(within(card).getByRole('button', { name: 'Set up remote access' }))
-    // The guided flow opens (#2840 spec 3.1); it signs in and links from there.
-    expect(useRemoteAccessSetupStore.getState()).toMatchObject({
-      open: true,
-      source: 'status-card'
-    })
-    expect(actions.signInDevOrToken).not.toHaveBeenCalled()
-    expect(actions.signInViaSystemBrowser).not.toHaveBeenCalled()
-    expect(screen.queryByText('Your computers')).toBeNull()
+    expect(within(card).getByRole('status')).toHaveTextContent('3 of 3 computers')
+    fireEvent.click(within(card).getByRole('button', { name: 'Remove one, or go Pro' }))
+    expect(document.getElementById('remote-access-computers')!.className).toContain(
+      'ring-foreground/[0.12]'
+    )
+  })
+
+  it('administrator off: the hero says who to ask, and Your computers goes', () => {
+    remotePolicyRef.current = 'off'
+    render(<RemoteAccessSettings />)
+    const card = document.getElementById('remote-access-status')!
+    expect(within(card).getByRole('status')).toHaveTextContent('Turned off by your admin')
+    expect(within(card).getByText('Ask your admin')).toBeInTheDocument()
+    expect(within(card).queryByRole('button')).toBeNull()
+    expect(document.getElementById('remote-access-computers')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Advanced/ }))
+    expect(screen.getByText('Your administrator turned off remote access.')).toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'End-to-end encrypted only' })).toBeNull()
   })
 
   it('opens Add a device when the popover asked for it, once (#2859 review)', () => {
@@ -301,85 +377,125 @@ describe('Remote access page', () => {
     expect(useRemoteAccessSetupStore.getState().pageIntent).toBeNull()
   })
 
-  it('signed out: Reachable and End-to-end encrypted only are disabled, with Sign in', () => {
-    render(<RemoteAccessSettings />)
-    expect(screen.getByRole('switch', { name: 'Reachable through Troupe Connect' })).toBeDisabled()
-    expect(screen.getByRole('switch', { name: 'End-to-end encrypted only' })).toBeDisabled()
-    expect(screen.getAllByText('Sign in with GitHub first.')).toHaveLength(2)
-    expect(screen.getAllByRole('button', { name: 'Sign in' }).length).toBeGreaterThanOrEqual(2)
-  })
-
-  it('online and view only: the card links to the host switch, which gets focus', () => {
-    signedInLinked()
-    render(<RemoteAccessSettings />)
-    const card = document.getElementById('remote-access-status')!
-    expect(within(card).getByText('HOME is online')).toBeInTheDocument()
-    expect(
-      within(card).getByText(/Your devices can open it at app.usetroupe.dev. They can only view./)
-    ).toBeInTheDocument()
-    fireEvent.click(within(card).getByRole('button', { name: 'Let devices make changes' }))
-    expect(document.activeElement).toBe(
-      screen.getByRole('switch', { name: 'Let my devices make changes' })
-    )
-    expect(document.getElementById('remote-access-device-writes')!.className).toContain(
-      'ring-foreground/[0.12]'
-    )
-  })
-
-  it('online and can make changes: the card says so and offers Open on another device', () => {
-    hostWritesRef.current = true
-    signedInLinked()
-    render(<RemoteAccessSettings />)
-    const card = document.getElementById('remote-access-status')!
-    expect(
-      within(card).getByText('Your devices can open it at app.usetroupe.dev and make changes.')
-    ).toBeInTheDocument()
-    fireEvent.click(within(card).getByRole('button', { name: 'Open on another device' }))
-    const dialog = screen.getByRole('dialog', { name: 'Add a device' })
-    expect(within(dialog).getByText('Sign in as @ana-dev, then pick HOME.')).toBeInTheDocument()
-    expect(within(dialog).getByTestId('qr')).toHaveAttribute(
-      'data-value',
-      'https://app.usetroupe.dev/c/host-local'
-    )
-    expect(within(dialog).getByText('app.usetroupe.dev/c/host-local')).toBeInTheDocument()
-  })
-
-  it('This computer: one name, saved only when changed, and the status line without a route word', () => {
-    signedInLinked()
-    render(<RemoteAccessSettings />)
-    const name = screen.getByLabelText('Name')
-    expect(name).toHaveValue('HOME')
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
-    fireEvent.change(name, { target: { value: 'studio' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(actions.updateCurrentHostSettings).toHaveBeenCalledWith({ displayName: 'studio' })
-    expect(screen.getByTestId('this-computer-status')).toHaveTextContent(
-      'Online · Reached through Troupe Connect'
-    )
-    expect(screen.queryByText(/Online · Cloud|Encrypted relay/)).toBeNull()
-  })
-
-  it('Your computers: this computer first and once, then online A–Z, then offline', () => {
+  it('Your computers: this computer first and once, then online A–Z, then offline with why', () => {
     signedInLinked()
     render(<RemoteAccessSettings />)
     const list = document.getElementById('remote-access-computers')!
+    const self = within(list).getByTestId('this-computer-row')
+    expect(within(self).getByText('HOME')).toBeInTheDocument()
+    expect(within(self).getByText('This computer')).toBeInTheDocument()
+    expect(within(self).getByText('Online · 1 project')).toBeInTheDocument()
     const rows = within(list).getAllByTestId(/^computer-row-/)
     expect(rows.map((r) => r.dataset.testid)).toEqual([
-      'computer-row-host-local',
       'computer-row-studio-mac',
       'computer-row-build-box'
     ])
-    expect(within(rows[0]).getByText('This computer')).toBeInTheDocument()
-    expect(within(rows[0]).queryByRole('button', { name: 'Open' })).toBeNull()
-    expect(within(rows[1]).getByText('Online · 2 projects')).toBeInTheDocument()
-    expect(within(rows[2]).getByText(/^Offline · Last seen/)).toBeInTheDocument()
-    expect(within(rows[2]).queryByRole('button', { name: 'Open' })).toBeNull()
+    expect(within(rows[0]).getByText('Online · 2 projects')).toBeInTheDocument()
+    expect(within(rows[0]).getByRole('button', { name: 'Open' })).toBeInTheDocument()
+    expect(
+      within(rows[1]).getByText(/^Offline · Troupe isn't running there · Last seen/)
+    ).toBeInTheDocument()
+    expect(within(rows[1]).queryByRole('button', { name: 'Open' })).toBeNull()
     expect(screen.getByText('3 of 3')).toBeInTheDocument()
+  })
+
+  it('signed out, Your computers still holds this computer and says how others appear', () => {
+    render(<RemoteAccessSettings />)
+    const list = document.getElementById('remote-access-computers')!
+    expect(within(list).getByTestId('this-computer-row')).toHaveTextContent('HOME')
+    expect(
+      within(list).getByText('Sign in during setup and your other computers appear here.')
+    ).toBeInTheDocument()
+  })
+
+  it('renames this computer from its menu: Enter saves, Escape cancels', async () => {
+    signedInLinked()
+    render(<RemoteAccessSettings />)
+    const self = screen.getByTestId('this-computer-row')
+    const openMenu = (): void =>
+      fireEvent.pointerDown(within(self).getByRole('button', { name: 'More for HOME' }), {
+        button: 0,
+        ctrlKey: false
+      })
+    openMenu()
+    expect(
+      await screen.findByRole('menuitem', { name: 'Disconnect from my account' })
+    ).toBeVisible()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const input = within(self).getByRole('textbox', { name: 'Name' })
+    expect(input).toHaveValue('HOME')
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(within(self).queryByRole('textbox')).toBeNull()
+    expect(actions.updateCurrentHostSettings).not.toHaveBeenCalled()
+    openMenu()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    const again = within(self).getByRole('textbox', { name: 'Name' })
+    fireEvent.change(again, { target: { value: 'studio' } })
+    fireEvent.submit(again)
+    await waitFor(() =>
+      expect(actions.updateCurrentHostSettings).toHaveBeenCalledWith({ displayName: 'studio' })
+    )
+  })
+
+  it('+ Add a computer opens the shared steps in a dialog with the free spots left', () => {
+    signedInLinked()
+    render(<RemoteAccessSettings />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add a computer' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add a computer' })
+    expect(within(dialog).getByText('Open it from here like HOME.')).toBeInTheDocument()
+    expect(within(dialog).getByText('Free plan: 0 of 3 spots left.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('tab', { name: 'It has a screen' })).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByText('Close', { selector: 'button' }))
+    expect(screen.queryByRole('dialog', { name: 'Add a computer' })).toBeNull()
+  })
+
+  it('Advanced holds how devices connect, your own server, the folder and the write level, in order', () => {
+    render(<RemoteAccessSettings />)
+    fireEvent.click(screen.getByRole('button', { name: /Advanced/ }))
+    const card = document.getElementById('remote-access-advanced')!
+    const ids = [
+      'remote-access-web-address',
+      'remote-access-e2ee-only',
+      'remote-access-server-url',
+      'remote-access-token-sign-in',
+      'remote-access-workspace-folder',
+      'remote-access-device-writes'
+    ].map((id) => card.querySelector(`#${id}`))
+    for (let i = 1; i < ids.length; i++) {
+      expect(
+        ids[i - 1]!.compareDocumentPosition(ids[i]!) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+    }
+    expect(
+      within(card).getByText(
+        'Troupe Connect works everywhere with no setup. Change these only for a direct address, a private network or your own server.'
+      )
+    ).toBeInTheDocument()
+    fireEvent.click(within(card).getByRole('switch', { name: 'Let my devices make changes' }))
+    expect(setWritesMock).toHaveBeenCalledWith(true)
+  })
+
+  it("Devices' Change opens Advanced and focuses Let my devices make changes", async () => {
+    render(<RemoteAccessSettings />)
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('switch', { name: 'Let my devices make changes' })
+      )
+    )
+  })
+
+  it('signed out, End-to-end encrypted only is off with Sign in', () => {
+    render(<RemoteAccessSettings />)
+    fireEvent.click(screen.getByRole('button', { name: /Advanced/ }))
+    expect(screen.getByRole('switch', { name: 'End-to-end encrypted only' })).toBeDisabled()
+    expect(screen.getByText('Sign in with GitHub first.')).toBeInTheDocument()
   })
 
   it('End-to-end encrypted only disables Web address in place; Change focuses the switch', () => {
     signedInLinked({ e2eeOnly: true })
     render(<RemoteAccessSettings />)
+    fireEvent.click(screen.getByRole('button', { name: /Advanced/ }))
     expect(screen.getByText('Off while End-to-end encrypted only is on.')).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Web address' })).toBeDisabled()
     const row = document.getElementById('remote-access-web-address')!
@@ -392,15 +508,15 @@ describe('Remote access page', () => {
   it('Add a device: Pair without GitHub works through the relay under end-to-end encrypted only (H3)', () => {
     signedInLinked({ e2eeOnly: true })
     render(<RemoteAccessSettings />)
-    fireEvent.click(screen.getByRole('button', { name: 'Open on another device' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect a device' }))
     const dialog = screen.getByRole('dialog', { name: 'Add a device' })
     expect(within(dialog).getByRole('radio', { name: /Pair without GitHub/ })).toBeEnabled()
   })
 
   it('Add a device: Pair without GitHub waits for Troupe Connect under end-to-end encrypted only, with a reason', () => {
     signedInLinked({ e2eeOnly: true, relayConnected: false })
+    requestRemoteAccessPageIntent({ kind: 'add-device' })
     render(<RemoteAccessSettings />)
-    fireEvent.click(screen.getByRole('button', { name: 'Add a device' }))
     const dialog = screen.getByRole('dialog', { name: 'Add a device' })
     expect(within(dialog).getByRole('radio', { name: /Pair without GitHub/ })).toBeDisabled()
     expect(
@@ -420,7 +536,7 @@ describe('Remote access page', () => {
       access: 'view-only' as const
     }))
     render(<RemoteAccessSettings transport={{ createPairing }} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Open on another device' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect a device' }))
     const dialog = screen.getByRole('dialog', { name: 'Add a device' })
     fireEvent.click(within(dialog).getByRole('radio', { name: /Pair without GitHub/ }))
     expect(await within(dialog).findByRole('radio', { name: 'Full control' })).toBeDisabled()
@@ -429,36 +545,9 @@ describe('Remote access page', () => {
   it('Add a device: a view-only browser cannot pair another device', () => {
     signedInLinked()
     render(<RemoteAccessSettings transport={{ getAuthenticatedDeviceAccess: () => 'view-only' }} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Open on another device' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect a device' }))
     const dialog = screen.getByRole('dialog', { name: 'Add a device' })
     expect(within(dialog).getByRole('radio', { name: /Pair without GitHub/ })).toBeDisabled()
-  })
-
-  it('computer limit: the card says it is not linked and the switch is off and disabled', () => {
-    useTroupeConnectStore.setState({
-      session: SESSION,
-      entitlement: { plan: 'free', maxHosts: 3, activeHosts: 3 },
-      quotaExceeded: { plan: 'free', maxHosts: 3, activeHosts: 3, message: 'limit' },
-      error: 'limit'
-    })
-    render(<RemoteAccessSettings />)
-    expect(screen.getByText('3 of 3 computers')).toBeInTheDocument()
-    const sw = screen.getByRole('switch', { name: 'Reachable through Troupe Connect' })
-    expect(sw).toBeDisabled()
-    expect(sw).not.toBeChecked()
-    expect(
-      screen.getByText(
-        "You've linked 3 of 3 computers. Disconnect one under Your computers, or upgrade to Pro."
-      )
-    ).toBeInTheDocument()
-  })
-
-  it('administrator off: the card and How devices connect say so', () => {
-    remotePolicyRef.current = 'off'
-    render(<RemoteAccessSettings />)
-    expect(screen.getByText('Turned off by your admin')).toBeInTheDocument()
-    expect(screen.getByText('Your administrator turned off remote access.')).toBeInTheDocument()
-    expect(screen.queryByRole('switch', { name: 'End-to-end encrypted only' })).toBeNull()
   })
 
   it('re-reads every 30 s while open', async () => {
@@ -676,6 +765,7 @@ describe('restartDesktopRemote', () => {
       .mockResolvedValueOnce({ success: false, error: 'still busy' })
     try {
       render(<RemoteAccessSettings />)
+      fireEvent.click(screen.getByRole('button', { name: /Advanced/ }))
       fireEvent.click(screen.getByRole('switch', { name: 'Same Wi-Fi' }))
       expect(await screen.findByText(/port in use.*still busy/)).toBeInTheDocument()
       useRemoteStatusStore.setState({ status: RUNNING })
