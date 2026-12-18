@@ -1,30 +1,22 @@
 import type { DevicePublic } from '@shared/types/generated/protocol'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button } from '@/components/ui/button'
+import { Check } from '@/components/icons'
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
 import { deviceDisplayState } from '@/hooks/device-trust-helpers'
-import { useDeviceList } from '@/hooks/use-device-trust'
+import { type AllowAccess, useDeviceList } from '@/hooks/use-device-trust'
 import { useHostRemoteWrites, useSetHostRemoteWrites } from '@/hooks/use-host-remote-writes'
 import type { AcpTransport } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { cn } from '@/lib/utils'
 import { fillCopy, REMOTE_ACCESS_COPY } from './remote-access-copy'
-import {
-  type AccessChoice,
-  AccessStep,
-  type ConnectedDevice,
-  OpenStep,
-  type SignInPhase,
-  SignInStep
-} from './setup-steps'
+import { ApproveStep, DoneStep, PhoneStep, type SignInPhase, SignInStep } from './setup-steps'
 import {
   closeRemoteAccessSetup,
   consumeBootSetupIntent,
@@ -40,40 +32,54 @@ import {
   useRemoteAccessSummary
 } from './use-remote-access-summary'
 
-/** How often step 3 re-reads the device list while it waits for a device. */
+/** How often step 2 re-reads the device list while it waits for a device. */
 export const SETUP_DEVICE_POLL_MS = 3_000
-/** A device first seen this long before step 3 opened still counts as new (clock skew). */
+/** A device first seen this long before step 2 opened still counts as new (clock skew). */
 const NEW_DEVICE_SKEW_MS = 5_000
 
-const STEP_NUMBER: Record<SetupStep, number> = { 'sign-in': 1, access: 2, open: 3 }
+const STEP_NUMBER: Record<SetupStep, number> = { 'sign-in': 1, open: 2 }
 
 function log(level: 'info' | 'warn', message: string): void {
   void logFrontendError({ level, source: 'RemoteAccessSetup', message })
 }
 
-/** A device waiting for this computer: a pending pairing, or a request to make changes. */
-function asksForApproval(device: DevicePublic): boolean {
-  const state = deviceDisplayState(device)
-  return state === 'pending' || (state === 'approved' && device.changesRequested === true)
+/** What step 2 shows: the code while it waits, a device asking to join, or one that is in. */
+export type PhoneState =
+  | { kind: 'waiting' }
+  | { kind: 'asking'; device: DevicePublic }
+  | { kind: 'done'; device: DevicePublic }
+
+/** The devices step 2 has already dealt with. */
+export interface PhoneWatch {
+  /** Wall-clock ms step 2 opened, or Connect another device was pressed. */
+  since: number
+  /** Devices allowed from this dialog: they show as done whenever they enrolled. */
+  allowed: readonly string[]
+  /** Devices Connect another device moved past. */
+  settled: readonly string[]
 }
 
 /**
- * The device step 3 shows, other than the one in use: one that waits for
- * approval, whenever it enrolled (an earlier phone can ask to make changes
- * while setup is open), else the first one that joined after `since`.
+ * Step 2's state from the device list, never counting the device in use: the
+ * first device asking to join, else the first one allowed here or that joined
+ * since step 2 opened, else waiting. A denied device drops out.
  */
-export function newestJoinedDevice(
+export function setupPhoneState(
   devices: readonly DevicePublic[],
-  since: number,
+  watch: PhoneWatch,
   currentDeviceId: string | null
-): DevicePublic | null {
-  const eligible = devices.filter(
-    (d) => !d.revoked && deviceDisplayState(d) !== 'rejected' && d.id !== currentDeviceId
+): PhoneState {
+  const eligible = devices
+    .filter((d) => d.id !== currentDeviceId && !watch.settled.includes(d.id))
+    .sort((a, b) => a.firstSeen - b.firstSeen)
+  const asking = eligible.find((d) => deviceDisplayState(d) === 'pending')
+  if (asking) return { kind: 'asking', device: asking }
+  const joined = eligible.find(
+    (d) =>
+      deviceDisplayState(d) === 'approved' &&
+      (watch.allowed.includes(d.id) || d.firstSeen >= watch.since - NEW_DEVICE_SKEW_MS)
   )
-  const asking = eligible.filter(asksForApproval)
-  const pool =
-    asking.length > 0 ? asking : eligible.filter((d) => d.firstSeen >= since - NEW_DEVICE_SKEW_MS)
-  return [...pool].sort((a, b) => a.firstSeen - b.firstSeen)[0] ?? null
+  return joined ? { kind: 'done', device: joined } : { kind: 'waiting' }
 }
 
 export interface SetupRemoteAccessDialogProps {
@@ -86,9 +92,10 @@ export interface SetupRemoteAccessDialogProps {
 }
 
 /**
- * "Set up remote access" (#2840 spec section 3.2): sign in (this computer
- * links itself, D14), choose a name and what devices can do, then open it on
- * a phone. Esc or Not now cancels at any step; finished steps stay done.
+ * "Set up remote access" in two steps: sign in (this computer links itself
+ * under the name typed there), then connect your phone. A device that asks to
+ * join while it is open is allowed here with Full control or View only. Esc or
+ * Not now cancels at any step; finished steps stay done.
  */
 export function SetupRemoteAccessDialog(props: SetupRemoteAccessDialogProps): React.JSX.Element {
   const { open } = props
@@ -98,19 +105,19 @@ export function SetupRemoteAccessDialog(props: SetupRemoteAccessDialogProps): Re
   const writes = useSetHostRemoteWrites()
   const { name, signedIn, linked, remotePolicy } = summary
 
-  const firstStep = (): SetupStep => props.startStep ?? (signedIn && linked ? 'access' : 'sign-in')
+  const firstStep = (): SetupStep => props.startStep ?? (signedIn && linked ? 'open' : 'sign-in')
   const [step, setStep] = useState<SetupStep>(firstStep)
   const [signInAttempted, setSignInAttempted] = useState(false)
   const [linkAttempted, setLinkAttempted] = useState(false)
   const [linkFailed, setLinkFailed] = useState(false)
   const [nameDraft, setNameDraft] = useState(name)
-  const [choice, setChoice] = useState<AccessChoice>(
-    remotePolicy === 'view-only' ? 'view' : 'changes'
-  )
-  const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
-  const [dismissedApproval, setDismissedApproval] = useState<string | null>(null)
-  const openedAtRef = useRef(Date.now())
+  const [prepareError, setPrepareError] = useState<string | null>(null)
+  const [prepared, setPrepared] = useState(false)
+  const [watch, setWatch] = useState<PhoneWatch>(() => ({
+    since: Date.now(),
+    allowed: [],
+    settled: []
+  }))
 
   useEffect(() => {
     if (open) void connect.initialize()
@@ -119,39 +126,45 @@ export function SetupRemoteAccessDialog(props: SetupRemoteAccessDialogProps): Re
   // A later opening of the same mounted dialog starts fresh at the requested
   // step (or where setup stands). Finished steps stay done.
   const wasOpen = useRef(open)
+  const typedName = useRef(false)
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new opening resets the flow
   useEffect(() => {
     const reopened = open && !wasOpen.current
     wasOpen.current = open
     if (!reopened) return
-    const first = firstStep()
-    setStep(first)
+    setStep(firstStep())
     setSignInAttempted(false)
     setLinkAttempted(false)
     setLinkFailed(false)
-    setSaveError(null)
-    setDismissedApproval(null)
-    setChoice(remotePolicy === 'view-only' ? 'view' : 'changes')
-    openedAtRef.current = Date.now()
+    typedName.current = false
+    setNameDraft(name)
+    setPrepared(false)
+    setPrepareError(null)
+    setWatch({ since: Date.now(), allowed: [], settled: [] })
   }, [open])
+
+  // The name arrives with the host status; keep it until the user types.
+  useEffect(() => {
+    if (!typedName.current) setNameDraft(name)
+  }, [name])
 
   // Step 1 is done once this computer is linked: move on (also skips it).
   useEffect(() => {
     if (open && step === 'sign-in' && signedIn && linked) {
-      log('info', 'this computer is linked; moving to name and access')
-      setNameDraft(name)
-      setStep('access')
+      log('info', 'this computer is linked; moving to Connect your phone')
+      setWatch({ since: Date.now(), allowed: [], settled: [] })
+      setStep('open')
     }
-  }, [open, step, signedIn, linked, name])
+  }, [open, step, signedIn, linked])
 
-  // D14: once signed in, link this computer without a switch to find.
+  // D14: once signed in, link this computer under the typed name, without a switch to find.
   useEffect(() => {
     if (!open || step !== 'sign-in' || !signedIn || linked || linkAttempted) return
     if (!connect.hostStatus || connect.linkingHost || summary.limit) return
     setLinkAttempted(true)
     setLinkFailed(false)
     log('info', 'signed in; linking this computer automatically')
-    void connect.linkCurrentHost({ displayName: name }).then((ok) => {
+    void connect.linkCurrentHost({ displayName: nameDraft.trim() || name }).then((ok) => {
       if (!ok && useTroupeConnectStore.getState().quotaExceeded === null) {
         log('warn', 'linking this computer failed')
         setLinkFailed(true)
@@ -167,71 +180,81 @@ export function SetupRemoteAccessDialog(props: SetupRemoteAccessDialogProps): Re
     connect.linkingHost,
     summary.limit,
     connect,
-    name
+    name,
+    nameDraft
   ])
 
+  // Step 2 opens remote access for each device's own access: devices may make
+  // changes (each still asks and gets Full control or View only), and on
+  // desktop remote access starts so the relay comes up. Once per opening.
+  const onPhone = open && step === 'open'
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per step 2 entry, after the policy resolves
   useEffect(() => {
-    if (step === 'access') setNameDraft(name)
-  }, [step, name])
+    if (!onPhone || prepared || remotePolicy === 'unresolved') return
+    setPrepared(true)
+    void (async () => {
+      setPrepareError(null)
+      try {
+        if (remotePolicy === 'unrestricted' && !writes.unavailableReason && hostWrites !== true) {
+          log('info', 'setup lets devices make changes; each device gets its own access')
+          if (!(await writes.setAllowWrites(true))) return
+        }
+        if (summary.isDesktop && remotePolicy !== 'off') {
+          await startDesktopRemoteForSetup(remotePolicy === 'unrestricted')
+        }
+      } catch (err) {
+        log('warn', 'setup could not start remote access')
+        setPrepareError(err instanceof Error ? err.message : String(err))
+      }
+    })()
+  }, [onPhone, prepared, remotePolicy])
 
-  // The administrator policy can resolve after the dialog opens.
-  useEffect(() => {
-    if (remotePolicy === 'view-only') setChoice('view')
-  }, [remotePolicy])
-
-  // Step 3 watches the device list for the device that joins.
-  const watching = open && step === 'open'
+  // Step 2 watches the device list for a device that joins or asks to.
   const deviceList = useDeviceList({
-    enabled: watching,
+    enabled: onPhone,
     remotePolicy,
     transport: props.transport
   })
   const refreshDevices = deviceList.refresh
   useEffect(() => {
-    if (!watching) return
+    if (!onPhone) return
     const id = window.setInterval(() => void refreshDevices(), SETUP_DEVICE_POLL_MS)
     return () => window.clearInterval(id)
-  }, [watching, refreshDevices])
+  }, [onPhone, refreshDevices])
 
-  // Step 3 shows the code only once a phone can reach this computer: the
-  // Troupe Connect relay is up. Until then it re-reads the link status.
+  // The code shows only once a phone can reach this computer: the Troupe
+  // Connect relay is up. Until then step 2 re-reads the link status.
   const reachable = summary.linked && summary.relayConnected
   useEffect(() => {
-    if (!watching || reachable) return
+    if (!onPhone || reachable) return
     const id = window.setInterval(
       () => void useTroupeConnectStore.getState().refresh(),
       SETUP_DEVICE_POLL_MS
     )
     return () => window.clearInterval(id)
-  }, [watching, reachable])
+  }, [onPhone, reachable])
 
-  const joined = useMemo(
+  const phone = useMemo<PhoneState>(
     () =>
-      watching
-        ? newestJoinedDevice(deviceList.devices, openedAtRef.current, deviceList.currentDeviceId)
-        : null,
-    [watching, deviceList.devices, deviceList.currentDeviceId]
+      onPhone
+        ? setupPhoneState(deviceList.devices, watch, deviceList.currentDeviceId)
+        : { kind: 'waiting' },
+    [onPhone, deviceList.devices, deviceList.currentDeviceId, watch]
   )
-  const joinedLogged = useRef<string | null>(null)
+  const shownDevice = phone.kind === 'waiting' ? null : phone.device
+  const logged = useRef<string | null>(null)
   useEffect(() => {
-    if (joined && joinedLogged.current !== joined.id) {
-      joinedLogged.current = joined.id
-      log('info', `a device joined during setup (access=${joined.access})`)
+    const mark = shownDevice ? `${phone.kind}:${shownDevice.id}` : null
+    if (mark && logged.current !== mark) {
+      log(
+        'info',
+        phone.kind === 'asking'
+          ? 'a device asks to join during setup'
+          : `a device is in during setup (access=${shownDevice?.access})`
+      )
     }
-  }, [joined])
-
-  const connected: ConnectedDevice | null = joined
-    ? {
-        id: joined.id,
-        name: joined.name,
-        access: joined.access,
-        needsApproval:
-          dismissedApproval !== joined.id &&
-          (deviceDisplayState(joined) === 'pending' ||
-            (choice === 'changes' && asksForApproval(joined))),
-        code: deviceList.pendingApprovalCodes[joined.id] ?? null
-      }
-    : null
+    logged.current = mark
+  }, [phone.kind, shownDevice])
 
   const signInPhase: SignInPhase = connect.linkingHost
     ? 'linking'
@@ -264,86 +287,85 @@ export function SetupRemoteAccessDialog(props: SetupRemoteAccessDialogProps): Re
     })
   }
 
-  const continueFromAccess = async (): Promise<void> => {
-    setSaving(true)
-    setSaveError(null)
-    try {
-      const next = nameDraft.trim()
-      if (next && next !== name) {
-        log('info', 'renaming this computer from the setup flow')
-        await connect.updateCurrentHostSettings({ displayName: next })
-        // The store keeps a failed save as its error; stay on this step.
-        const failed = useTroupeConnectStore.getState().error
-        if (failed) {
-          log('warn', 'renaming this computer from the setup flow failed')
-          setSaveError(failed)
-          return
-        }
-      }
-      const want = choice === 'changes'
-      if (remotePolicy === 'unrestricted' && !writes.unavailableReason && hostWrites !== want) {
-        log('info', `setup sets Let my devices make changes -> ${want}`)
-        // A failed change keeps this step, with the hook's error under the cards.
-        if (!(await writes.setAllowWrites(want))) return
-      }
-      // Desktop: the relay runs with remote access, so start it if it's off.
-      if (summary.isDesktop && remotePolicy !== 'off' && remotePolicy !== 'unresolved') {
-        await startDesktopRemoteForSetup(want && remotePolicy === 'unrestricted')
-      }
-      openedAtRef.current = Date.now()
-      setStep('open')
-    } catch (err) {
-      log('warn', 'setup could not start remote access')
-      setSaveError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSaving(false)
-    }
+  const allow = (device: DevicePublic, code: string, access: AllowAccess): void => {
+    log('info', `allowing the device that asked during setup (access=${access})`)
+    void deviceList.allowDevice(device.id, access, code).then(() => {
+      setWatch((w) => ({ ...w, allowed: [...w.allowed, device.id] }))
+    })
   }
 
-  const approve = async (code: string): Promise<void> => {
-    if (!joined) return
-    const access = deviceDisplayState(joined) === 'approved' ? 'full-control' : joined.access
-    log('info', `approving the device that joined during setup (access=${access})`)
-    await deviceList.approve(joined.id, code, access)
+  const deny = (device: DevicePublic): void => {
+    log('info', 'denying the device that asked during setup')
+    void deviceList.reject(device.id)
   }
 
-  const vars = { name, n: STEP_NUMBER[step] }
+  const another = (device: DevicePublic): void => {
+    log('info', 'connecting another device from setup')
+    setWatch((w) => ({ since: Date.now(), allowed: w.allowed, settled: [...w.settled, device.id] }))
+  }
+
+  const errorFor = (device: DevicePublic | null): string | null =>
+    device && deviceList.actionError?.deviceId === device.id ? deviceList.actionError.message : null
+
+  const n = STEP_NUMBER[step]
   const title =
     step === 'sign-in'
-      ? fillCopy('setup.signIn.title', vars)
-      : step === 'access'
-        ? REMOTE_ACCESS_COPY['setup.access.title']
-        : fillCopy('setup.open.title', vars)
+      ? fillCopy('setup.signIn.title', { name })
+      : phone.kind === 'asking'
+        ? fillCopy('approve.title', { device: phone.device.name, name })
+        : phone.kind === 'done'
+          ? fillCopy('approve.done.title', { device: phone.device.name })
+          : REMOTE_ACCESS_COPY['setup.phone.title']
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
-      <DialogContent className="max-w-lg" data-testid="remote-access-setup" data-step={step}>
+      <DialogContent
+        className="max-w-lg"
+        data-testid="remote-access-setup"
+        data-step={step}
+        data-phone={step === 'open' ? phone.kind : undefined}
+      >
         <DialogHeader className="gap-2 space-y-0 text-left sm:text-left">
-          <div className="flex items-center justify-between gap-3 pr-8">
-            <span className="text-xs text-muted-foreground">
-              {fillCopy('setup.stepLine', vars)}
-            </span>
+          <div className="flex items-center gap-3 pr-8">
             <span aria-hidden="true" className="flex gap-1">
-              {[1, 2, 3].map((n) => (
+              {[1, 2].map((i) => (
                 <span
-                  key={n}
+                  key={i}
                   className={cn(
                     'h-0.5 w-4 rounded-full',
-                    n <= STEP_NUMBER[step] ? 'bg-foreground' : 'bg-foreground/20'
+                    i <= n ? 'bg-foreground' : 'bg-foreground/20'
                   )}
                 />
               ))}
             </span>
+            <span className="text-xs text-muted-foreground">
+              {fillCopy('setup.stepLine', { n })}
+            </span>
           </div>
-          <DialogTitle className="text-base">{title}</DialogTitle>
+          <DialogTitle className="flex items-center gap-2 text-base">
+            {phone.kind === 'done' && step === 'open' && (
+              <span
+                aria-hidden="true"
+                className="flex size-5 shrink-0 items-center justify-center rounded-full bg-success/10 text-success"
+              >
+                <Check size={12} />
+              </span>
+            )}
+            {title}
+          </DialogTitle>
           <DialogDescription className="sr-only">
-            {fillCopy('setup.stepLine', vars)}
+            {fillCopy('setup.stepLine', { n })}
           </DialogDescription>
         </DialogHeader>
 
         {step === 'sign-in' && (
           <SignInStep
             name={name}
+            nameDraft={nameDraft}
+            onNameChange={(next) => {
+              typedName.current = true
+              setNameDraft(next)
+            }}
             phase={signInPhase}
             limitHosts={connect.fleetHosts.filter((h) => h.hostId !== summary.hostId)}
             connectUrl={connect.connectUrl}
@@ -360,83 +382,43 @@ export function SetupRemoteAccessDialog(props: SetupRemoteAccessDialogProps): Re
             }}
             onDisconnect={disconnect}
             onSaveConnectUrl={(url) => void connect.saveConnectUrl(url)}
+            onNotNow={close}
           />
         )}
-        {step === 'access' && (
-          <AccessStep
-            nameDraft={nameDraft}
-            onNameChange={setNameDraft}
-            choice={choice}
-            onChoiceChange={setChoice}
-            changesBlocked={
-              remotePolicy === 'view-only' ? REMOTE_ACCESS_COPY['conflict.adminViewOnly'] : null
-            }
-            writesUnavailable={writes.unavailableReason}
-            error={saveError ?? writes.error}
-            disabled={saving}
-          />
-        )}
-        {step === 'open' && (
-          <OpenStep
+        {step === 'open' && phone.kind === 'waiting' && (
+          <PhoneStep
             name={name}
             login={summary.login}
             appUrl={summary.appUrl}
             hostLink={reachable ? summary.hostLink : null}
-            connecting={!reachable}
-            device={connected}
-            approving={joined ? deviceList.busyDeviceIds.has(joined.id) : false}
-            approvalError={
-              joined && deviceList.actionError?.deviceId === joined.id
-                ? deviceList.actionError.message
-                : null
-            }
-            onApprove={(code) => void approve(code)}
-            onDismissApproval={() => setDismissedApproval(joined?.id ?? null)}
+            error={prepareError ?? writes.error}
+            onRetry={() => setPrepared(false)}
+            onLater={close}
           />
         )}
-
-        <DialogFooter className="items-center gap-2 sm:justify-between sm:space-x-0">
-          {step === 'open' ? (
-            <>
-              <span />
-              {connected ? (
-                <Button type="button" className="pointer-coarse:min-h-11" onClick={close}>
-                  {REMOTE_ACCESS_COPY['addDevice.done']}
-                </Button>
-              ) : (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="pointer-coarse:min-h-11"
-                  onClick={close}
-                >
-                  {REMOTE_ACCESS_COPY['setup.open.later']}
-                </Button>
-              )}
-            </>
-          ) : (
-            <>
-              <Button
-                type="button"
-                variant="ghost"
-                className="pointer-coarse:min-h-11"
-                onClick={close}
-              >
-                {REMOTE_ACCESS_COPY['setup.notNow']}
-              </Button>
-              {step === 'access' && (
-                <Button
-                  type="button"
-                  className="pointer-coarse:min-h-11"
-                  disabled={saving || !nameDraft.trim()}
-                  onClick={() => void continueFromAccess()}
-                >
-                  {REMOTE_ACCESS_COPY['setup.access.continue']}
-                </Button>
-              )}
-            </>
-          )}
-        </DialogFooter>
+        {step === 'open' && phone.kind === 'asking' && (
+          <ApproveStep
+            key={phone.device.id}
+            deviceName={phone.device.name}
+            code={deviceList.pendingApprovalCodes[phone.device.id] ?? null}
+            fullBlocked={
+              remotePolicy === 'view-only' ? REMOTE_ACCESS_COPY['conflict.adminViewOnly'] : null
+            }
+            busy={deviceList.busyDeviceIds.has(phone.device.id)}
+            error={errorFor(phone.device)}
+            onAllow={(code, access) => allow(phone.device, code, access)}
+            onDeny={() => deny(phone.device)}
+          />
+        )}
+        {step === 'open' && phone.kind === 'done' && (
+          <DoneStep
+            name={name}
+            access={phone.device.access}
+            error={errorFor(phone.device)}
+            onDone={close}
+            onAnother={() => another(phone.device)}
+          />
+        )}
       </DialogContent>
     </Dialog>
   )

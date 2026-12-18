@@ -514,7 +514,6 @@ impl State {
             | ConnectFetch::SaveHostSettings => {
                 self.troupe_connect.model.loading = false;
                 self.troupe_connect.model.linking_host = false;
-                let saved = result.is_ok();
                 match result {
                     Ok(value) => {
                         if let Ok(status) = serde_json::from_value::<ConnectLinkStatus>(value) {
@@ -562,10 +561,6 @@ impl State {
                             .model
                             .record_failure(code.as_deref(), &msg, None);
                     }
-                }
-                if tag == ConnectFetch::SaveHostSettings {
-                    // A rename from "Set up remote access" moves on once the host took it.
-                    self.remote_access_setup_renamed(saved);
                 }
             }
             ConnectFetch::HostGithubRepos => {
@@ -615,7 +610,6 @@ impl State {
                             self.about.allow_writes = writes;
                             self.device_trust_host_writes_updated(writes);
                         }
-                        self.remote_access_setup_writes_saved(true);
                     }
                     Err(error) => {
                         log::warn!("[troupe-connect] changing Let my devices make changes failed");
@@ -623,7 +617,6 @@ impl State {
                             HttpError::Refused { message, .. } => message,
                             other => other.to_string(),
                         });
-                        self.remote_access_setup_writes_saved(false);
                     }
                 }
             }

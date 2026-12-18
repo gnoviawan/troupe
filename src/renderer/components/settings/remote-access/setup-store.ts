@@ -1,8 +1,8 @@
 import { create } from 'zustand'
 import { logFrontendError } from '@/lib/log-api'
 
-/** The three steps of "Set up remote access" (spec section 3.2). */
-export type SetupStep = 'sign-in' | 'access' | 'open'
+/** The two steps of "Set up remote access": sign in, then connect your phone. */
+export type SetupStep = 'sign-in' | 'open'
 
 /** Where the flow was started from, for the boundary log. */
 export type SetupSource = 'status-card' | 'popover' | 'first-run' | 'resume'
@@ -53,7 +53,7 @@ export function takeRemoteAccessPageIntent(): RemoteAccessPageIntent | null {
   return intent
 }
 
-/** Open the guided flow. `startStep: 'open'` jumps to the QR (Open on another device). */
+/** Open the guided flow. `startStep: 'open'` jumps to step 2, Connect your phone. */
 export function openRemoteAccessSetup(
   source: SetupSource,
   options: { startStep?: SetupStep } = {}

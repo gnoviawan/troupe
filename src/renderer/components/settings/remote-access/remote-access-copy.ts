@@ -262,7 +262,7 @@ export const REMOTE_ACCESS_COPY = {
   'about.whoCanConnect.description': 'Devices and access are in Remote access.',
 
   // Spec section 3.2: the guided flow "Set up remote access" (a modal)
-  'setup.stepLine': 'Step {n} of 3',
+  'setup.stepLine': 'Step {n} of 2',
   'setup.notNow': 'Not now',
   'setup.signIn.title': 'Open {name} from anywhere',
   'setup.signIn.body':
@@ -273,21 +273,6 @@ export const REMOTE_ACCESS_COPY = {
   'setup.signIn.linkError': "Couldn't link {name}. Try again.",
   'setup.signIn.limit': 'Disconnect one to link {name}, or upgrade to Pro.',
   'setup.signIn.disconnect': 'Disconnect',
-  'setup.access.title': 'What can your devices do?',
-  'setup.access.name': 'Computer name',
-  'setup.access.changes.description':
-    'Prompt agents, run commands and edit files. You approve each new device once.',
-  'setup.access.viewOnly.description': 'Watch chats and terminals, and browse files.',
-  'setup.access.continue': 'Continue',
-  'setup.open.title': 'Open {name} on your phone',
-  'setup.open.step1': 'Scan the code, or go to {app}.',
-  'setup.open.step2': 'Sign in as @{login}.',
-  'setup.open.step3': 'Tap {name}.',
-  'setup.open.waiting': 'Waiting for a device…',
-  'setup.open.connecting': 'The code shows once Troupe Connect reaches this computer.',
-  'setup.open.connected': '{device} connected',
-  'setup.open.approve': 'Does {device} show {code}?',
-  'setup.open.later': "I'll do this later",
 
   // Spec section 7: the tool-strip popover's way to this page
   'popover.settings': 'Remote access settings',
