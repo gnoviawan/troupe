@@ -461,3 +461,35 @@ fn a_fallback_goes_once_the_last_steer_fails_too() {
     assert_eq!(kinds(&failed), ["rejected", "dispatch"]);
     assert_eq!(chat.queue_ids(), [json!("q-two")]);
 }
+
+#[test]
+fn a_fallback_goes_when_the_agents_own_work_stops() {
+    let mut chat = Chat::new(true);
+    with_second(&mut chat);
+    chat.steer_now();
+    chat.apply(Event::SendQueuedPromptNow("s1".into(), json!("q-two")));
+    chat.end_turn();
+    chat.settle(SteerOutcome::PromptRequired);
+    let working = |working| {
+        Event::AgentWorking(super::turn::AgentWorkingEvent {
+            agent_id: "agent-1".into(),
+            session_id: "s1".into(),
+            working,
+        })
+    };
+    chat.apply(working(true));
+    // The last steer is back while the agent works on its own: A still waits.
+    let failed = chat.settle_id(
+        "q-two",
+        SteerOutcome::Failed {
+            message: "agent busy".into(),
+        },
+    );
+    assert_eq!(kinds(&failed), ["rejected"]);
+    assert_eq!(
+        kinds(&chat.apply(working(false))),
+        ["dispatch"],
+        "A goes once that work stops"
+    );
+    assert_eq!(chat.queue_ids(), [json!("q-two")]);
+}
