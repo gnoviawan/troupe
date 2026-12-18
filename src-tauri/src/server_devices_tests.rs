@@ -1036,3 +1036,15 @@ fn offline_approval_setting_uses_the_registry_and_offline_code_approval_is_refus
         "offline --code changes nothing"
     );
 }
+
+#[test]
+fn an_offline_write_on_a_new_install_creates_the_registry_as_the_first_start_would() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().to_string_lossy().to_string();
+    let (code, _, _) = run_cli(&["revoke", "dev-missing", "--state-dir", &state]);
+    assert_ne!(code, ExitCode::SUCCESS, "there is no such device");
+    let registry = DeviceRegistry::load_existing(dir.path()).unwrap();
+    assert!(registry.require_approval, "new devices still ask before they join");
+    let host = crate::web::auth::identity::HostIdentity::load_existing(dir.path()).unwrap();
+    assert_eq!(host.display_name, crate::remote::connect_service::default_host_display_name());
+}

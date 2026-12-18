@@ -287,15 +287,23 @@ describe('deviceClientIdentity', () => {
     const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
     const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15'
     const linux = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36'
-    expect(deviceClientIdentity(true, windows)).toEqual({ name: 'Troupe', platform: 'windows' })
-    expect(deviceClientIdentity(true, mac)).toEqual({ name: 'Troupe', platform: 'macos' })
-    expect(deviceClientIdentity(true, linux)).toEqual({ name: 'Troupe', platform: 'linux' })
+    expect(deviceClientIdentity(true, windows)).toEqual({
+      name: 'Troupe on Windows',
+      platform: 'windows'
+    })
+    expect(deviceClientIdentity(true, mac)).toEqual({ name: 'Troupe on Mac', platform: 'macos' })
+    expect(deviceClientIdentity(true, linux)).toEqual({
+      name: 'Troupe on Linux',
+      platform: 'linux'
+    })
     expect(deviceClientIdentity(true, '')).toEqual({ name: 'Troupe', platform: 'desktop' })
   })
 
-  it('names a browser web', () => {
-    expect(deviceClientIdentity(false, 'Mozilla/5.0 (Windows NT 10.0)')).toEqual({
-      name: 'Troupe',
+  it('names a browser by what it is, on platform web', () => {
+    const chrome =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+    expect(deviceClientIdentity(false, chrome)).toEqual({
+      name: 'Chrome on Windows',
       platform: 'web'
     })
   })

@@ -1,7 +1,6 @@
 import type { ConnectTunnelChoice, TunnelMode } from '@shared/types/ipc.types'
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, Globe, Lock } from '@/components/icons'
-import { SettingsCard, SettingsGroup } from '@/components/settings/SettingsGroup'
 import { SettingsNotice } from '@/components/settings/SettingsNotice'
 import { settingsDescriptionId } from '@/components/settings/SettingsRow'
 import { Button } from '@/components/ui/button'
@@ -158,7 +157,10 @@ const E2EE_SWITCH_ID = 'remote-access-e2ee-switch'
 const MODE_SELECT_ID = 'remote-access-web-address-mode'
 const LAN_SWITCH_ID = 'remote-access-lan-switch'
 
-/** Section 6 of Remote access: end-to-end encrypted only, web address, same Wi-Fi. */
+/**
+ * How devices connect, in Remote access > Advanced: web address, same Wi-Fi and
+ * end-to-end encrypted only. Rows only; the Advanced card holds them.
+ */
 export function ConnectionGroup(props: ConnectionGroupProps): React.JSX.Element {
   const [draft, setDraft] = useState<WebAddressDraft>(() =>
     draftFrom(props.currentMode, props.savedTunnel)
@@ -200,276 +202,267 @@ export function ConnectionGroup(props: ConnectionGroupProps): React.JSX.Element 
   }
 
   return (
-    <SettingsGroup
-      layout="stacked"
-      title={REMOTE_ACCESS_COPY['connection.title']}
-      description={REMOTE_ACCESS_COPY['connection.description']}
-    >
-      <SettingsCard id={REMOTE_ACCESS_ANCHORS.connection}>
+    <>
+      <div
+        id={REMOTE_ACCESS_ANCHORS.webAddress}
+        data-settings-row=""
+        className="flex scroll-mt-4 flex-col gap-3 px-4 py-3"
+      >
+        <div className="flex flex-col gap-3 @[35rem]:flex-row @[35rem]:items-start @[35rem]:gap-6">
+          <div className="min-w-0 flex-1">
+            <Label
+              htmlFor={MODE_SELECT_ID}
+              className={cn(
+                'flex items-center gap-1.5 text-xs font-medium leading-4',
+                addressBlocked ? 'text-muted-foreground' : 'text-foreground'
+              )}
+            >
+              <Globe size={12} aria-hidden="true" />
+              {REMOTE_ACCESS_COPY['connection.webAddress']}
+            </Label>
+            <p
+              id={settingsDescriptionId(MODE_SELECT_ID)}
+              className="mt-0.5 text-xs leading-4 text-muted-foreground"
+            >
+              {fillCopy('connection.webAddress.description', { name: props.name })}
+            </p>
+            {props.addressLocked && props.lockReason && !addressBlocked && (
+              <ConflictReason reason={props.lockReason} />
+            )}
+            {addressBlocked && (
+              <ConflictReason
+                reason={REMOTE_ACCESS_COPY['conflict.e2eeWebAddress']}
+                onChange={() => props.onFocus(REMOTE_ACCESS_ANCHORS.e2eeOnly)}
+              />
+            )}
+          </div>
+          <div className="w-full @[35rem]:w-64">
+            <Select
+              value={addressBlocked ? 'off' : draft.mode}
+              disabled={addressDisabled}
+              onValueChange={(value) => set({ mode: value as WebAddressMode })}
+            >
+              <SelectTrigger
+                id={MODE_SELECT_ID}
+                aria-describedby={settingsDescriptionId(MODE_SELECT_ID)}
+                className="h-7 text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(props.canTurnOff || addressBlocked) && (
+                  <SelectItem value="off">
+                    {REMOTE_ACCESS_COPY['connection.webAddress.off']}
+                  </SelectItem>
+                )}
+                {(props.connectTunnel?.available || draft.mode === 'managed') && (
+                  <SelectItem value="managed">
+                    {REMOTE_ACCESS_COPY['connection.webAddress.connect']}
+                  </SelectItem>
+                )}
+                <SelectItem value="quick">
+                  {REMOTE_ACCESS_COPY['connection.webAddress.quick']}
+                </SelectItem>
+                <SelectItem value="named">
+                  {REMOTE_ACCESS_COPY['connection.webAddress.named']}
+                </SelectItem>
+                <SelectItem value="external">
+                  {REMOTE_ACCESS_COPY['connection.webAddress.custom']}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        {!addressBlocked && (
+          <>
+            {props.loading && <Spinner size={12} label="Loading the web address" />}
+            {props.loadError && (
+              <div className="flex items-center gap-2">
+                <p role="alert" className="text-xs text-destructive">
+                  {props.loadError}
+                </p>
+                <Button type="button" variant="secondary" size="xs" onClick={props.onRetry}>
+                  Try again
+                </Button>
+              </div>
+            )}
+            {props.currentUrl && draft.mode !== 'off' && !dirty && (
+              <div className="flex items-center gap-2 rounded-md bg-background px-3 py-1.5 shadow-[inset_0_0_0_0.5px_oklch(var(--border))]">
+                <span
+                  data-testid="web-address-url"
+                  className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
+                >
+                  {props.currentUrl}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => void copyText(props.currentUrl ?? '').then((ok) => setCopied(ok))}
+                >
+                  {copied ? <Check size={12} /> : <Copy size={12} />}
+                  {REMOTE_ACCESS_COPY['connection.webAddress.copy']}
+                </Button>
+              </div>
+            )}
+            {draft.mode === 'named' && (
+              <div className="grid gap-2">
+                <Label htmlFor="tunnel-id" className="text-xs">
+                  Tunnel ID
+                </Label>
+                <Input
+                  id="tunnel-id"
+                  className="h-7 text-xs"
+                  value={draft.tunnelId}
+                  disabled={addressDisabled}
+                  onChange={(e) => set({ tunnelId: e.target.value })}
+                />
+                <Label htmlFor="tunnel-credentials" className="text-xs">
+                  Credentials file path
+                </Label>
+                <Input
+                  id="tunnel-credentials"
+                  className="h-7 font-mono text-xs"
+                  value={draft.credentialsFile}
+                  disabled={addressDisabled}
+                  onChange={(e) => set({ credentialsFile: e.target.value })}
+                />
+                <Label htmlFor="tunnel-hostname" className="text-xs">
+                  Hostname
+                </Label>
+                <Input
+                  id="tunnel-hostname"
+                  className="h-7 font-mono text-xs"
+                  value={draft.hostname}
+                  disabled={addressDisabled}
+                  onChange={(e) => set({ hostname: e.target.value })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Provision DNS and Cloudflare credentials on the host. Enter only the file path.
+                </p>
+              </div>
+            )}
+            {draft.mode === 'external' && (
+              <div className="grid gap-2">
+                <Label htmlFor="tunnel-url" className="text-xs">
+                  HTTPS URL
+                </Label>
+                <Input
+                  id="tunnel-url"
+                  className="h-7 font-mono text-xs"
+                  value={draft.url}
+                  disabled={addressDisabled}
+                  onChange={(e) => set({ url: e.target.value })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Route this address to the host before saving.
+                </p>
+              </div>
+            )}
+            {dirty && (
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  disabled={addressDisabled}
+                  onClick={() => void save()}
+                >
+                  {busy ? 'Saving…' : REMOTE_ACCESS_COPY['connection.webAddress.save']}
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  {REMOTE_ACCESS_COPY['connection.webAddress.restartCaption']}
+                </span>
+              </div>
+            )}
+            {error && (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+
+      {props.lan && (
         <div
-          id={REMOTE_ACCESS_ANCHORS.e2eeOnly}
+          id={REMOTE_ACCESS_ANCHORS.lan}
           data-settings-row=""
           className="flex scroll-mt-4 items-center gap-6 px-4 py-3"
         >
           <div className="min-w-0 flex-1">
             <label
-              htmlFor={E2EE_SWITCH_ID}
-              className={cn(
-                'flex items-center gap-1.5 text-xs font-medium leading-4',
-                e2eeDisabled ? 'text-muted-foreground' : 'text-foreground'
-              )}
+              htmlFor={LAN_SWITCH_ID}
+              className="text-xs font-medium leading-4 text-foreground"
             >
-              <Lock size={12} aria-hidden="true" />
-              {REMOTE_ACCESS_COPY['connection.e2ee']}
+              {REMOTE_ACCESS_COPY['connection.lan']}
             </label>
             <p
-              id={settingsDescriptionId(E2EE_SWITCH_ID)}
+              id={settingsDescriptionId(LAN_SWITCH_ID)}
               className="mt-0.5 text-xs leading-4 text-muted-foreground"
             >
-              {props.signedIn ? (
-                REMOTE_ACCESS_COPY['connection.e2ee.description']
-              ) : (
-                <>
-                  {REMOTE_ACCESS_COPY['conflict.signedOut']}{' '}
-                  <InlineLink onClick={props.onSignIn}>
-                    {REMOTE_ACCESS_COPY['thisComputer.reachable.signIn']}
-                  </InlineLink>
-                </>
-              )}
+              {props.lan.url
+                ? fillCopy('connection.lan.description', { lanUrl: props.lan.url })
+                : REMOTE_ACCESS_COPY['connection.lan.descriptionOff']}
             </p>
           </div>
           <Switch
-            id={E2EE_SWITCH_ID}
-            aria-describedby={settingsDescriptionId(E2EE_SWITCH_ID)}
-            checked={props.e2eeOnly}
-            disabled={e2eeDisabled}
-            onCheckedChange={props.onE2eeChange}
+            id={LAN_SWITCH_ID}
+            aria-describedby={settingsDescriptionId(LAN_SWITCH_ID)}
+            checked={props.lan.on}
+            disabled={props.adminOff || props.lan.saving}
+            onCheckedChange={props.lan.onChange}
           />
         </div>
-
-        <div
-          id={REMOTE_ACCESS_ANCHORS.webAddress}
-          data-settings-row=""
-          className="flex scroll-mt-4 flex-col gap-3 px-4 py-3"
-        >
-          <div className="flex flex-col gap-3 @[35rem]:flex-row @[35rem]:items-start @[35rem]:gap-6">
-            <div className="min-w-0 flex-1">
-              <Label
-                htmlFor={MODE_SELECT_ID}
-                className={cn(
-                  'flex items-center gap-1.5 text-xs font-medium leading-4',
-                  addressBlocked ? 'text-muted-foreground' : 'text-foreground'
-                )}
-              >
-                <Globe size={12} aria-hidden="true" />
-                {REMOTE_ACCESS_COPY['connection.webAddress']}
-              </Label>
-              <p
-                id={settingsDescriptionId(MODE_SELECT_ID)}
-                className="mt-0.5 text-xs leading-4 text-muted-foreground"
-              >
-                {fillCopy('connection.webAddress.description', { name: props.name })}
-              </p>
-              {props.addressLocked && props.lockReason && !addressBlocked && (
-                <ConflictReason reason={props.lockReason} />
-              )}
-              {addressBlocked && (
-                <ConflictReason
-                  reason={REMOTE_ACCESS_COPY['conflict.e2eeWebAddress']}
-                  onChange={() => props.onFocus(REMOTE_ACCESS_ANCHORS.e2eeOnly)}
-                />
-              )}
-            </div>
-            <div className="w-full @[35rem]:w-64">
-              <Select
-                value={addressBlocked ? 'off' : draft.mode}
-                disabled={addressDisabled}
-                onValueChange={(value) => set({ mode: value as WebAddressMode })}
-              >
-                <SelectTrigger
-                  id={MODE_SELECT_ID}
-                  aria-describedby={settingsDescriptionId(MODE_SELECT_ID)}
-                  className="h-7 text-xs"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(props.canTurnOff || addressBlocked) && (
-                    <SelectItem value="off">
-                      {REMOTE_ACCESS_COPY['connection.webAddress.off']}
-                    </SelectItem>
-                  )}
-                  {(props.connectTunnel?.available || draft.mode === 'managed') && (
-                    <SelectItem value="managed">
-                      {REMOTE_ACCESS_COPY['connection.webAddress.connect']}
-                    </SelectItem>
-                  )}
-                  <SelectItem value="quick">
-                    {REMOTE_ACCESS_COPY['connection.webAddress.quick']}
-                  </SelectItem>
-                  <SelectItem value="named">
-                    {REMOTE_ACCESS_COPY['connection.webAddress.named']}
-                  </SelectItem>
-                  <SelectItem value="external">
-                    {REMOTE_ACCESS_COPY['connection.webAddress.custom']}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          {!addressBlocked && (
-            <>
-              {props.loading && <Spinner size={12} label="Loading the web address" />}
-              {props.loadError && (
-                <div className="flex items-center gap-2">
-                  <p role="alert" className="text-xs text-destructive">
-                    {props.loadError}
-                  </p>
-                  <Button type="button" variant="secondary" size="xs" onClick={props.onRetry}>
-                    Try again
-                  </Button>
-                </div>
-              )}
-              {props.currentUrl && draft.mode !== 'off' && !dirty && (
-                <div className="flex items-center gap-2 rounded-md bg-background px-3 py-1.5 shadow-[inset_0_0_0_0.5px_oklch(var(--border))]">
-                  <span
-                    data-testid="web-address-url"
-                    className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
-                  >
-                    {props.currentUrl}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={() =>
-                      void copyText(props.currentUrl ?? '').then((ok) => setCopied(ok))
-                    }
-                  >
-                    {copied ? <Check size={12} /> : <Copy size={12} />}
-                    {REMOTE_ACCESS_COPY['connection.webAddress.copy']}
-                  </Button>
-                </div>
-              )}
-              {draft.mode === 'named' && (
-                <div className="grid gap-2">
-                  <Label htmlFor="tunnel-id" className="text-xs">
-                    Tunnel ID
-                  </Label>
-                  <Input
-                    id="tunnel-id"
-                    className="h-7 text-xs"
-                    value={draft.tunnelId}
-                    disabled={addressDisabled}
-                    onChange={(e) => set({ tunnelId: e.target.value })}
-                  />
-                  <Label htmlFor="tunnel-credentials" className="text-xs">
-                    Credentials file path
-                  </Label>
-                  <Input
-                    id="tunnel-credentials"
-                    className="h-7 font-mono text-xs"
-                    value={draft.credentialsFile}
-                    disabled={addressDisabled}
-                    onChange={(e) => set({ credentialsFile: e.target.value })}
-                  />
-                  <Label htmlFor="tunnel-hostname" className="text-xs">
-                    Hostname
-                  </Label>
-                  <Input
-                    id="tunnel-hostname"
-                    className="h-7 font-mono text-xs"
-                    value={draft.hostname}
-                    disabled={addressDisabled}
-                    onChange={(e) => set({ hostname: e.target.value })}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Provision DNS and Cloudflare credentials on the host. Enter only the file path.
-                  </p>
-                </div>
-              )}
-              {draft.mode === 'external' && (
-                <div className="grid gap-2">
-                  <Label htmlFor="tunnel-url" className="text-xs">
-                    HTTPS URL
-                  </Label>
-                  <Input
-                    id="tunnel-url"
-                    className="h-7 font-mono text-xs"
-                    value={draft.url}
-                    disabled={addressDisabled}
-                    onChange={(e) => set({ url: e.target.value })}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Route this address to the host before saving.
-                  </p>
-                </div>
-              )}
-              {dirty && (
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="xs"
-                    disabled={addressDisabled}
-                    onClick={() => void save()}
-                  >
-                    {busy ? 'Saving…' : REMOTE_ACCESS_COPY['connection.webAddress.save']}
-                  </Button>
-                  <span className="text-xs text-muted-foreground">
-                    {REMOTE_ACCESS_COPY['connection.webAddress.restartCaption']}
-                  </span>
-                </div>
-              )}
-              {error && (
-                <p role="alert" className="text-xs text-destructive">
-                  {error}
-                </p>
-              )}
-            </>
-          )}
+      )}
+      {props.lanError && (
+        <div className="px-4 pb-3">
+          <SettingsNotice tone="danger" role="alert">
+            {props.lanError}
+          </SettingsNotice>
         </div>
-
-        {props.lan && (
-          <div
-            id={REMOTE_ACCESS_ANCHORS.lan}
-            data-settings-row=""
-            className="flex scroll-mt-4 items-center gap-6 px-4 py-3"
+      )}
+      <div
+        id={REMOTE_ACCESS_ANCHORS.e2eeOnly}
+        data-settings-row=""
+        className="flex scroll-mt-4 items-center gap-6 px-4 py-3"
+      >
+        <div className="min-w-0 flex-1">
+          <label
+            htmlFor={E2EE_SWITCH_ID}
+            className={cn(
+              'flex items-center gap-1.5 text-xs font-medium leading-4',
+              e2eeDisabled ? 'text-muted-foreground' : 'text-foreground'
+            )}
           >
-            <div className="min-w-0 flex-1">
-              <label
-                htmlFor={LAN_SWITCH_ID}
-                className="text-xs font-medium leading-4 text-foreground"
-              >
-                {REMOTE_ACCESS_COPY['connection.lan']}
-              </label>
-              <p
-                id={settingsDescriptionId(LAN_SWITCH_ID)}
-                className="mt-0.5 text-xs leading-4 text-muted-foreground"
-              >
-                {props.lan.url
-                  ? fillCopy('connection.lan.description', { lanUrl: props.lan.url })
-                  : REMOTE_ACCESS_COPY['connection.lan.descriptionOff']}
-              </p>
-            </div>
-            <Switch
-              id={LAN_SWITCH_ID}
-              aria-describedby={settingsDescriptionId(LAN_SWITCH_ID)}
-              checked={props.lan.on}
-              disabled={props.adminOff || props.lan.saving}
-              onCheckedChange={props.lan.onChange}
-            />
-          </div>
-        )}
-        {props.lanError && (
-          <div className="px-4 pb-3">
-            <SettingsNotice tone="danger" role="alert">
-              {props.lanError}
-            </SettingsNotice>
-          </div>
-        )}
-      </SettingsCard>
-    </SettingsGroup>
+            <Lock size={12} aria-hidden="true" />
+            {REMOTE_ACCESS_COPY['connection.e2ee']}
+          </label>
+          <p
+            id={settingsDescriptionId(E2EE_SWITCH_ID)}
+            className="mt-0.5 text-xs leading-4 text-muted-foreground"
+          >
+            {props.signedIn ? (
+              REMOTE_ACCESS_COPY['connection.e2ee.description']
+            ) : (
+              <>
+                {REMOTE_ACCESS_COPY['conflict.signedOut']}{' '}
+                <InlineLink onClick={props.onSignIn}>
+                  {REMOTE_ACCESS_COPY['thisComputer.reachable.signIn']}
+                </InlineLink>
+              </>
+            )}
+          </p>
+        </div>
+        <Switch
+          id={E2EE_SWITCH_ID}
+          aria-describedby={settingsDescriptionId(E2EE_SWITCH_ID)}
+          checked={props.e2eeOnly}
+          disabled={e2eeDisabled}
+          onCheckedChange={props.onE2eeChange}
+        />
+      </div>
+    </>
   )
 }

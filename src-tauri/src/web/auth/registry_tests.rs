@@ -112,3 +112,45 @@ fn compat_public_projection_requires_token_rotation() {
     assert_eq!(json["compat"], true);
     assert_eq!(json["requiresTokenRotation"], true);
 }
+
+#[test]
+fn a_new_install_asks_before_a_new_device_joins_and_an_existing_host_keeps_its_choice() {
+    let fresh = tempfile::tempdir().unwrap();
+    assert!(DeviceRegistry::seed_new_install(fresh.path()).unwrap());
+    assert!(DeviceRegistry::load(fresh.path()).unwrap().require_approval);
+    assert!(!DeviceRegistry::seed_new_install(fresh.path()).unwrap(), "seeds only once");
+
+    let existing = tempfile::tempdir().unwrap();
+    let saved = DeviceRegistry::load(existing.path()).unwrap();
+    assert!(!saved.require_approval, "an owner who never asked first");
+    assert!(!DeviceRegistry::seed_new_install(existing.path()).unwrap());
+    assert!(!DeviceRegistry::load(existing.path()).unwrap().require_approval);
+}
+
+#[test]
+fn a_new_install_takes_the_computers_name_not_host() {
+    let linked = tempfile::tempdir().unwrap();
+    crate::web::auth::connect_grant::ConnectConfigFile { display_name: Some("Studio Mac".into()), ..Default::default() }
+        .save(linked.path())
+        .unwrap();
+    DeviceRegistry::seed_new_install(linked.path()).unwrap();
+    let auth = crate::web::auth::principal::RemoteAuth::shared(linked.path().to_path_buf()).unwrap();
+    assert_eq!(auth.host().display_name, "Studio Mac");
+
+    let unlinked = tempfile::tempdir().unwrap();
+    DeviceRegistry::seed_new_install(unlinked.path()).unwrap();
+    let auth = crate::web::auth::principal::RemoteAuth::shared(unlinked.path().to_path_buf()).unwrap();
+    assert_eq!(auth.host().display_name, crate::remote::connect_service::default_host_display_name());
+}
+
+#[test]
+fn a_first_seed_that_failed_is_redone_before_remote_auth_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    // A file where `remote/` goes: the first start can't write its registry.
+    std::fs::write(dir.path().join("remote"), b"").unwrap();
+    assert!(DeviceRegistry::seed_new_install(dir.path()).is_err());
+    // Storage recovers before the first device signs in.
+    std::fs::remove_file(dir.path().join("remote")).unwrap();
+    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    assert!(auth.with_registry(|registry| registry.require_approval), "new devices still ask before they join");
+}

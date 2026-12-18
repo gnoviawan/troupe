@@ -1,5 +1,6 @@
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { bumpAuthRecoveryGeneration } from './auth-recovery-generation'
+import { describeThisDevice } from './describe-this-device'
 import {
   consumePairingFragment,
   type DeviceChallenge,
@@ -22,13 +23,15 @@ import { buildAuthenticatePayload } from './web-client-identity'
 /**
  * The name and platform a host records when this client enrolls. Without
  * them a Troupe Connect sign-in is stored as platform `web`, so the desktop
- * app showed up as a browser in a host's device list.
+ * app showed up as a browser in a host's device list. The name says what
+ * this is ("Chrome on Windows", "Troupe on Mac"); the host keeps the name a
+ * device enrolled with.
  */
 export function deviceClientIdentity(
   desktop: boolean = isTauriContext(),
   userAgent: string = typeof navigator === 'undefined' ? '' : navigator.userAgent
 ): { name: string; platform: string } {
-  if (!desktop) return { name: 'Troupe', platform: 'web' }
+  if (!desktop) return { name: describeThisDevice(userAgent), platform: 'web' }
   const platform = /windows/i.test(userAgent)
     ? 'windows'
     : /mac os|macintosh/i.test(userAgent)
@@ -36,7 +39,7 @@ export function deviceClientIdentity(
       : /linux|x11/i.test(userAgent)
         ? 'linux'
         : 'desktop'
-  return { name: 'Troupe', platform }
+  return { name: describeThisDevice(userAgent, 'Troupe'), platform }
 }
 
 export type DeviceRefusalKind = 'revoked' | 'rejected' | 're-pair' | 'pending'

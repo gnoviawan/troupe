@@ -35,9 +35,6 @@ function Harness(): React.JSX.Element {
       enabled
       remotePolicy="unrestricted"
       hostWrites
-      writesSaving={false}
-      writesError={null}
-      onWritesChange={() => {}}
       approval={
         control.supported
           ? {
@@ -50,7 +47,7 @@ function Harness(): React.JSX.Element {
           : null
       }
       login="ana-dev"
-      onAddDevice={() => {}}
+      onFocus={() => {}}
       transport={transport}
     />
   )
@@ -87,9 +84,9 @@ function fakeHost(initial: boolean, refuse?: string): Sent[] {
   return sent
 }
 
-const SWITCH = { name: 'Require approval for new devices' }
+const SWITCH = { name: 'Ask before a new device joins' }
 
-describe('Require approval for new devices (web)', () => {
+describe('Ask before a new device joins (web)', () => {
   beforeEach(() => {
     runtime.tauri = false
   })
@@ -159,7 +156,7 @@ describe('Require approval for new devices (web)', () => {
   })
 })
 
-describe('Require approval for new devices (desktop app)', () => {
+describe('Ask before a new device joins (desktop app)', () => {
   afterEach(() => {
     runtime.tauri = false
     vi.restoreAllMocks()
@@ -169,7 +166,7 @@ describe('Require approval for new devices (desktop app)', () => {
     runtime.tauri = true
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     render(<Harness />)
-    await screen.findByRole('switch', { name: 'Let my devices make changes' })
+    await screen.findByText('Devices')
     expect(screen.queryByRole('switch', SWITCH)).toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
   })

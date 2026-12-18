@@ -96,7 +96,7 @@ function YourComputers(): React.JSX.Element {
   const activeHosts = entitlement?.activeHosts ?? fleetHosts.length
   const plan = entitlement?.plan ?? 'free'
   const fleetLoading = isFleetLoading({ session, fleetHosts, fleetReadFor })
-  const computers = orderComputers(fleetHosts, null)
+  const computers = orderComputers(fleetHosts)
   const firstOnlineId = computers.find((h) => h.online)?.hostId ?? null
   const addOpen =
     addSection === 'open' ||

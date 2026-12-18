@@ -307,21 +307,21 @@ class RemoteHost {
     projects?: { id: string; name: string; path: string; color: string }[]
   }): Promise<RemoteHost> {
     const stateDir = await mkdtemp(join(tmpdir(), 'termul-remote-e2e-'))
-    if (opts.requireApproval) {
-      const remoteDir = join(stateDir, 'remote')
-      await mkdir(remoteDir, { mode: 0o700 })
-      await writeFile(
-        join(remoteDir, 'devices.json'),
-        JSON.stringify({
-          version: 1,
-          requireApproval: true,
-          hostId: '',
-          identityGeneration: 0,
-          devices: []
-        }),
-        { mode: 0o600 }
-      )
-    }
+    // An existing host's registry, so the server keeps this choice: a new
+    // install would ask before a new device joins.
+    const remoteDir = join(stateDir, 'remote')
+    await mkdir(remoteDir, { mode: 0o700 })
+    await writeFile(
+      join(remoteDir, 'devices.json'),
+      JSON.stringify({
+        version: 1,
+        requireApproval: opts.requireApproval === true,
+        hostId: '',
+        identityGeneration: 0,
+        devices: []
+      }),
+      { mode: 0o600 }
+    )
     if (opts.projects) {
       // Seed via the registry file, not POST /projects: under `off`/
       // `view-only` the write guard refuses even a host-local-proven loopback
