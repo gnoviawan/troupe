@@ -222,6 +222,7 @@ fn footer(t: &'static Tokens) -> El {
             .build(t)
             .key("remote-popover-settings")
             .w_full()
+            .justify_start()
             .on_press(|s: &mut State| s.remote_popover_open_page("settings")),
     )
 }
@@ -252,5 +253,6 @@ pub(crate) fn overlay(s: &State, t: &'static Tokens, phone: bool, window_h: f32,
         .border(1.0, t.colors.border)
         .focus_return(BUTTON);
     let surface = ui::overlay::modal(shadows(surface, &t.shadows.elevation_md), true, |s: &mut State| s.close_remote_popover());
-    layer.push(surface.anchored(BUTTON, Side::Left, Align::End, 6.0).anchored_round());
+    // Radix's `sideOffset` of 4 beside the strip button.
+    layer.push(surface.anchored(BUTTON, Side::Left, Align::End, 4.0).anchored_round());
 }
