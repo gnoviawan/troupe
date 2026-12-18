@@ -16,8 +16,8 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 ## Totals
 
 - in scope: 458
-- needs Rune check: 341
-- needs review: 64
+- needs Rune check: 327
+- needs review: 78
 - skipped: 25
   - skipped, CI only: 12
   - skipped, landing (out of scope): 7
@@ -71,7 +71,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `3c188dc73` | 2026-12-15 | #2938 | ws | in scope | todo |  |  | fix(ws): cache the cursor-replay order verdict on Windows too (#2938) |
 | `a7a3f7c3b` | 2026-12-15 | #2913 | rune | in scope | todo |  |  | fix(rune): copy a browser's earlier device keys to the host's device id (#2913) |
 | `887bed08f` | 2026-12-15 | #2249 | subagents | in scope | todo |  |  | fix(subagents): end sub-agent rows and tool calls a dead host or agent left running (#2249) |
-| `f89be6e2f` | 2026-12-15 | #2933 | antigravity | needs Rune check | todo |  |  | fix(antigravity): let the browser wait for the full usage check (#2933) |
+| `f89be6e2f` | 2026-12-15 | #2933 | antigravity | needs review | todo |  |  | fix(antigravity): let the browser wait for the full usage check (#2933) |
 | `7c03cd4d3` | 2026-12-15 | #2313 | landing | skipped | landing (out of scope) |  |  | fix(landing): list features, pricing, FAQ and compare in llms.txt (#2313) |
 | `d83ccf68d` | 2026-12-15 | #2906 | rune | in scope | todo |  |  | fix(rune): editor, viewer, canvas and notes copy and a local Show in File Manager (#2906) |
 | `568ce19df` | 2026-12-14 | #2902 | rune | in scope | todo |  |  | fix(rune): show the user's text and chips for resumed and echoed prompts (#2902) |
@@ -86,7 +86,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `f51f616cc` | 2026-12-14 | #2915 | ws | in scope | todo |  |  | fix(ws): serve cursor subscribes from the ring or the log tail, not a full log read (#2915) |
 | `9f3b535e6` | 2026-12-14 | #2922 | auth | in scope | todo |  |  | fix(auth): attribute web auth refusals and authenticate frontend log posts (#2922) |
 | `65a268c74` | 2026-12-14 | #2896 | rune | in scope | todo |  |  | fix(rune): match React's diff pane states and keep the Changes badge seen across restarts (#2896) |
-| `0352f8af6` | 2026-12-14 | #2916 | connect | needs Rune check | todo |  |  | fix(connect): a host-served web page reaches its own host over the page origin (#2916) |
+| `0352f8af6` | 2026-12-14 | #2916 | connect | needs review | todo |  |  | fix(connect): a host-served web page reaches its own host over the page origin (#2916) |
 | `e9092902e` | 2026-12-14 | #2918 | terminal-ws | in scope | todo |  |  | fix(terminal-ws): send keepalive pings so proxies keep idle terminals open (#2918) |
 | `59c442628` | 2026-12-14 | #2895 | rune | in scope | todo |  |  | fix(rune): gate Git and GitHub writes on a read-only server and port the worktree write block (#2895) |
 | `c86cf17e7` | 2026-12-14 | #2894 | rune | in scope | todo |  |  | fix(rune): send LF for Shift+Enter in the terminal and toast a failed write once (#2894) |
@@ -170,7 +170,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `1ca994dd0` | 2026-12-09 | #2666 | rune | in scope | todo |  |  | fix(rune): keep chat pictures within a memory budget (#2666) |
 | `5d9c10144` | 2026-12-09 | #2669 | rune | in scope | todo |  |  | fix(rune): show the server time limits as read-only on the phone (#2669) |
 | `2d7fa0314` | 2026-12-09 | #2654 | rune | in scope | todo |  |  | fix(rune): launch failure toasts match React; Check for Updates only with an updater (#2654) |
-| `19b366c44` | 2026-12-09 | #2653 | chat | needs Rune check | todo |  |  | fix(chat): format tool JSON results only once a card opens; null-safe result reads (#2653) |
+| `19b366c44` | 2026-12-09 | #2653 | chat | needs review | todo |  |  | fix(chat): format tool JSON results only once a card opens; null-safe result reads (#2653) |
 | `3ff218876` | 2026-12-09 | #2660 | rune | in scope | todo |  |  | fix(rune): consent card host follow-ups (#2660) |
 | `cd106cce4` | 2026-12-09 | #2657 | rune | in scope | todo |  |  | fix(rune): a new terminal takes keyboard focus (#2657) |
 | `73c507792` | 2026-12-09 | #2649 | rune | in scope | todo |  |  | fix(rune): draw the canvas editor on Rune's Metal backend (#2644) (#2649) |
@@ -217,7 +217,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `9ca183ebd` | 2026-12-07 | #2489 | desktop | in scope | todo |  |  | fix(desktop): rename a macOS bundle still named "Termul Manager.app" to Troupe.app (#2489) |
 | `cf95cad85` | 2026-12-07 | #2481 | mcp | in scope | todo |  |  | fix(mcp): clear MCP-answered approvals live and polish Troupe MCP settings (M1, L1, L2) (#2481) |
 | `46c7f613f` | 2026-12-07 | #2407 | desktop | in scope | todo |  |  | fix(desktop): auto-disable the WebKitGTK DMABUF renderer on NVIDIA + Wayland (#2407) |
-| `031673a8f` | 2026-12-07 | #2405 | rail | needs Rune check | todo |  |  | fix(rail): leave the SSH workspace before opening project tabs (#2403) (#2405) |
+| `031673a8f` | 2026-12-07 | #2405 | rail | needs review | todo |  |  | fix(rail): leave the SSH workspace before opening project tabs (#2403) (#2405) |
 | `0b733140f` | 2026-12-05 | #2442 | rune | in scope | todo |  |  | fix(rune): animate chat updates the agent host brings (#2442) |
 | `0f9306db5` | 2026-12-05 | #2361 | rune | in scope | todo |  |  | fix(rune): respawn a restored terminal tab whose PTY the host no longer runs (#2361) |
 | `7d0c3c8d9` | 2026-12-05 | #2371 | rune | in scope | todo |  |  | fix(rune): focus the remaining terminal after a terminal tab closes (#2371) |
@@ -254,7 +254,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `b09448e19` | 2026-12-01 | #2215 | release | needs review | todo |  |  | fix(release): pick Troupe download names, correct the AUR command, align the README tagline (#2215) |
 | `63fc64aab` | 2026-12-01 | #2258 | chat | needs Rune check | todo |  |  | fix(chat): harden canvas mentions found in the #1979 review (#2258) |
 | `f332dbc8e` | 2026-12-01 | #2259 | launcher | needs Rune check | todo |  |  | fix(launcher): drop the previous project's prompt on a project switch (#2259) |
-| `e84fe7635` | 2026-11-30 | #2257 | mobile | needs Rune check | todo |  |  | fix(mobile): pin full-viewport web shells with fixed inset-0 to prevent bottom cutoff (#2257) |
+| `e84fe7635` | 2026-11-30 | #2257 | mobile | needs review | todo |  |  | fix(mobile): pin full-viewport web shells with fixed inset-0 to prevent bottom cutoff (#2257) |
 | `d1f712ced` | 2026-11-30 | #2252 | server | in scope | todo |  |  | fix(server): return freed heap to the OS after large history reads (#2251) (#2252) |
 | `ae169f4c0` | 2026-11-30 | #2171 | windows | in scope | todo |  |  | fix(windows): unlink account junctions before uninstall deletes app data (#2171) |
 | `78ae89106` | 2026-11-30 | #2239 | rune | in scope | todo |  |  | fix(rune): keep account sign-in prompts retryable (#2239) |
@@ -309,7 +309,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `2548d092f` | 2026-11-17 | #1891 | terminal | needs Rune check | todo |  |  | fix(terminal): bring the command editor back after a fullscreen program exits (#1891) |
 | `8e71b607f` | 2026-11-17 | #1888 | chat | needs Rune check | todo |  |  | fix(chat): float the status rail on the phone without a gutter (#1888) |
 | `3b4741ee1` | 2026-11-17 | #1884 | chat | needs review | todo |  |  | fix(chat): move an empty chat to another agent without a handoff (#1884) |
-| `37a682885` | 2026-11-17 | #1875 | chat | needs Rune check | todo |  |  | fix(chat): consistent quick chats flow, plus chat streaming and rail polish (#1875) |
+| `37a682885` | 2026-11-17 | #1875 | chat | needs review | todo |  |  | fix(chat): consistent quick chats flow, plus chat streaming and rail polish (#1875) |
 | `c16b9e8ea` | 2026-11-16 | #1858 | chat | in scope | todo |  |  | fix(chat): show one plan in the header and replace it in place (#1858) |
 | `6cc15a9c4` | 2026-11-15 | #1853 | mcp-catalog | needs review | todo |  |  | fix(mcp-catalog): keep the source card below the search box and the list (#1853) |
 | `7bc8868d6` | 2026-11-15 | #1852 | rename-notice | needs Rune check | todo |  |  | fix(rename-notice): re-measure the notice when the window gets its real size (#1852) |
@@ -415,7 +415,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `7a9f599e6` | 2026-10-27 | #1520 | landing | skipped | landing (out of scope) |  |  | fix(landing): correct JSON-LD version, add real 404 page, fix sitemap (#1520) |
 | `1981b6654` | 2026-10-27 | #1515 | terminal | in scope | todo |  |  | fix(terminal): finish PTY teardown in the background so closing a terminal returns at once (#1515) |
 | `611c988f7` | 2026-10-27 | #1510 | acp | in scope | todo |  |  | fix(acp): attach MCP servers when a chat is reopened outside Reload (#1510) |
-| `68537d18f` | 2026-10-27 | #1444 | linux | needs Rune check | todo |  |  | fix(linux): grant core:window:allow-hide so close hides the window to the tray (#1444) |
+| `68537d18f` | 2026-10-27 | #1444 | linux | needs review | todo |  |  | fix(linux): grant core:window:allow-hide so close hides the window to the tray (#1444) |
 | `eb2d1031b` | 2026-10-27 | #1410 | macos | needs review | todo |  |  | fix(macos): declare microphone access so terminal voice tools can record (#1410) |
 | `d5992dccb` | 2026-10-26 | #1517 | linux | in scope | todo |  |  | fix(linux): scrub AppImage env from spawned child processes (#1517) |
 | `419bce3f8` | 2026-10-24 | #1499 | git | in scope | todo |  |  | fix(git): expand untracked directories in the Changes panel (#1499) |
@@ -666,7 +666,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `d2f211744` | 2026-09-28 | #729 | acp | needs Rune check | todo |  |  | fix(acp): authenticate on session auth-required instead of preemptively (#729) |
 | `48c9c1c8f` | 2026-09-27 | #727 | chat | needs Rune check | todo |  |  | fix(chat): require path evidence before linkifying slash-separated tokens (#727) |
 | `787099cf8` | 2026-09-26 | #724 | chat | needs Rune check | todo |  |  | fix(chat): render command pill highlight in chat timeline + background-free chips (#724) |
-| `5b4f0e375` | 2026-09-26 | #723 | chat | needs Rune check | todo |  |  | fix(chat): render file paths and markdown images without [blocked] indicators (#723) |
+| `5b4f0e375` | 2026-09-26 | #723 | chat | needs Rune check | todo |  |  | fix(chat): render file paths and markdown images without \[blocked\] indicators (#723) |
 | `0dcda4dfc` | 2026-09-26 | #722 | acp | needs Rune check | todo |  |  | fix(acp): remove Starting agent banner from chat pane top (#722) |
 | `d468cdbbb` | 2026-09-27 | #720 | acp | needs Rune check | todo |  |  | fix(acp): logging hygiene in acp-store — log-api routes and redaction (#720) |
 | `a2e9f8188` | 2026-09-20 | #716 | server | in scope | todo |  |  | fix(server): anti-bug remediation — git route guards, branch ops, shell fallback (#716) |
@@ -689,7 +689,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `f569475d5` | 2026-09-16 | #697 | server | in scope | todo |  |  | fix(server): persist project registry across restarts by default (#697) |
 | `ba36dc895` | 2026-09-15 | #696 | server | in scope | todo |  |  | fix(server): fail-closed web auth token gate for public binds (#696) |
 | `24de7e6dc` | 2026-09-15 | #691 | acp | needs Rune check | todo |  |  | fix(acp): accept Claude Desktop object-map headers in MCP JSON import (#691) |
-| `bbedc4142` | 2026-09-01 | #688 | - | needs Rune check | todo |  |  | fix: default new terminal and ACP session cwd to main project root (#688) |
+| `bbedc4142` | 2026-09-01 | #688 | - | needs review | todo |  |  | fix: default new terminal and ACP session cwd to main project root (#688) |
 | `9a551b569` | 2026-09-01 | #687 | server | in scope | todo |  |  | fix(server): resolve login PATH under systemd for agent spawns (#687) |
 | `025c47951` | 2026-08-27 | #679 | security | in scope | todo |  |  | fix(security): redact session IDs in logs and sanitize path taint (#679) |
 | `984f972be` | 2026-08-27 | #676 | chat | needs Rune check | todo |  |  | fix(chat): resolve changed-files panel path from ACP locations field (#676) |
@@ -703,7 +703,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `bc77ecca5` | 2026-08-22 | #655 | web | needs Rune check | todo |  |  | fix(web): detect isGitRepo on project creation for existing git repos (#655) |
 | `f8ffe33dd` | 2026-08-22 | #654 | web | in scope | todo |  |  | fix(web): show worktree picker when server admits writes, not by hostname guess (#654) |
 | `f5ee80a2a` | 2026-08-22 | #652 | web | in scope | todo |  |  | fix(web): allow remote fs/git writes on standalone termul-server via opt-in flag (#652) |
-| `00f17190c` | 2026-08-18 | #643 | chat | needs Rune check | todo |  |  | fix(chat): compact MCP badge with inline icon and scrollable popover (#643) |
+| `00f17190c` | 2026-08-18 | #643 | chat | needs review | todo |  |  | fix(chat): compact MCP badge with inline icon and scrollable popover (#643) |
 | `7080717a9` | 2026-08-17 | #638 | file-explorer | in scope | todo |  |  | fix(file-explorer): mobile back button returns to parent, not root (#638) |
 | `704201da1` | 2026-08-14 | #636 | web | in scope | todo |  |  | fix(web): reopen durable writer on subscribe and instant reconnect on long background (#636) |
 | `6cf2f5214` | 2026-08-13 | #633 | acp | needs Rune check | todo |  |  | fix(acp): recover web rate\_limited turn-busy to queue on host→web switch (#633) |
@@ -749,7 +749,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `ab3a138db` | 2026-08-04 | #541 | acp | needs Rune check | todo |  |  | fix(acp): restore persisted tool calls when resuming chat history (#541) |
 | `dc0ea7088` | 2026-08-03 | #534 | acp | in scope | todo |  |  | fix(acp): polish agent chat design foundations (#534) |
 | `4797e88a8` | 2026-08-03 | #533 | acp | needs Rune check | todo |  |  | fix(acp): slow streamed text fade with per-word stagger for smooth word reveal (#533) |
-| `43d6cc1c9` | 2026-08-03 | #532 | acp | needs Rune check | todo |  |  | fix(acp): stop leaking [blocked] type names into chat tool call rendering (#532) |
+| `43d6cc1c9` | 2026-08-03 | #532 | acp | needs Rune check | todo |  |  | fix(acp): stop leaking \[blocked\] type names into chat tool call rendering (#532) |
 | `3e14073ea` | 2026-08-03 | #531 | acp | needs Rune check | todo |  |  | fix(acp): align skill chip caret with transparent textarea padding (#531) |
 | `1e1d1f96f` | 2026-08-03 | #524 | - | needs Rune check | todo |  |  | fix: format turn duration as h/m/s and collapse needs-attention turns (#524) |
 | `0cfe1c3a8` | 2026-08-02 | #523 | - | needs Rune check | todo |  |  | fix: unify chat composer slash/chip parity across launcher and chatbox (#523) |
@@ -849,14 +849,14 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `8edea887b` | 2026-05-31 | #203 | sidebar | needs Rune check | todo |  |  | fix(sidebar): only expand worktrees via chevron (#203) |
 | `1d39bf3a7` | 2026-05-31 | #198 | ssh | in scope | todo |  |  | fix(ssh): repair SSH connection status, DNS connect, keychain persistence, and host-key verification (#198) |
 | `204243f95` | 2026-05-30 | #196 | security | in scope | todo |  |  | fix(security): add browser tab IPC caller validation (#196) |
-| `b4e10a9b1` | 2026-05-30 | #191 | updater | needs Rune check | todo |  |  | fix(updater): repair auto-update download/install flow with confirm-before-restart (#191) |
+| `b4e10a9b1` | 2026-05-30 | #191 | updater | needs review | todo |  |  | fix(updater): repair auto-update download/install flow with confirm-before-restart (#191) |
 | `04f8b09d4` | 2026-05-30 | #189 | git | needs Rune check | todo |  |  | fix(git): align git tab height and remove panel gap (#189) |
 | `bff1f28a7` | 2026-05-30 | #188 | worktree | in scope | todo |  |  | fix(worktree): run git from repo dir when removing worktree (#188) |
 | `378c0319a` | 2026-05-30 | #140 | - | in scope | todo |  |  | fix: element selector annotation not working inside form tags (gh-127) (#140) |
 | `d1b87551e` | 2026-05-30 | #167 | security | in scope | todo |  |  | fix(security): implement secure storage for project environment variables (#167) |
 | `aa29789ab` | 2026-05-29 | #185 | terminal | needs Rune check | todo |  |  | fix(terminal): prevent grid collapse to 1-2 rows on minimize/restore (#185) |
 | `7157253f3` | 2026-05-29 | #183 | worktree | in scope | todo |  |  | fix(worktree): suppress git console window flashing on Windows (#183) |
-| `8cb83b09d` | 2026-05-29 | #182 | terminal | needs Rune check | todo |  |  | fix(terminal): support clipboard image paste passthrough to CLI apps (#182) |
+| `8cb83b09d` | 2026-05-29 | #182 | terminal | needs review | todo |  |  | fix(terminal): support clipboard image paste passthrough to CLI apps (#182) |
 | `c2c252941` | 2026-05-28 | #174 | - | needs Rune check | todo |  |  | fix: prevent terminal spawn storm during hidden window bootstrap (#174) |
 | `66d3dbdc7` | 2026-05-28 | #173 | terminal | needs Rune check | todo |  |  | fix(terminal): resolve terminal skew after minimize/restore (#173) |
 | `49b9204ca` | 2026-05-28 | #172 | terminal | needs Rune check | todo |  |  | fix(terminal): move xterm container ref inside padding wrapper (#172) |
@@ -869,7 +869,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `e96d16248` | 2026-05-18 | #151 | deps | needs review | todo |  |  | fix(deps): resolve vite 7.3.1 CVEs by overriding to 7.3.2 (#151) |
 | `2a0d00941` | 2026-05-18 |  | deps | needs review | todo |  |  | fix(deps): override vitest nested vite to 7.3.2 (CVE-2026-39363, CVE-2026-39364) |
 | `0b2251c57` | 2026-05-12 | #138 | - | needs Rune check | todo |  |  | fix: terminal shortcut passthrough — app shortcuts now fire from terminal focus (#138) |
-| `967dea47f` | 2026-05-11 | #116 | - | needs Rune check | todo |  |  | fix: visibility hidden for editor panels + window permissions (#116) |
+| `967dea47f` | 2026-05-11 | #116 | - | needs review | todo |  |  | fix: visibility hidden for editor panels + window permissions (#116) |
 | `ca87f8afd` | 2026-05-09 | #128 | - | needs Rune check | todo |  |  | fix: shortcuts work from terminal, editor, and browser focus (#128) |
 | `adb8f3bae` | 2026-05-08 | #123 | signing | needs review | todo |  |  | fix(signing): update ed25519 public key for new key pair (#123) |
 | `823ca28dc` | 2026-05-08 |  | signing | needs review | todo |  |  | fix(signing): update ed25519 public key for new key pair |
@@ -878,7 +878,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `5597d2aec` | 2026-05-05 | #109 | - | needs review | todo |  |  | fix: terminal stability (#109) |
 | `dd9357763` | 2026-05-01 |  | - | needs review | todo |  |  | fix: replace env var pubkey with hardcoded ed25519 public key |
 | `d4e6e5491` | 2026-05-01 |  | updater | needs review | todo |  |  | fix(updater): recover from missing latest.json and harden CI pipeline |
-| `361d30d67` | 2026-05-01 |  | - | needs Rune check | todo |  |  | fix: editor store operation status, close guards, XSS sanitization |
+| `361d30d67` | 2026-05-01 |  | - | needs review | todo |  |  | fix: editor store operation status, close guards, XSS sanitization |
 | `b58d05833` | 2026-05-01 |  | - | needs Rune check | todo |  |  | fix: pasting, deletion, rename error handling, tab status, and test leaks |
 | `aa189e319` | 2026-05-01 |  | ui | needs Rune check | todo |  |  | fix(ui): add split pane border via ResizableHandle bg-border |
 | `001e40ed1` | 2026-04-28 |  | - | needs Rune check | todo |  |  | fix: explorer delete not working for folders and nested files |
@@ -893,7 +893,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `3ef79019b` | 2026-04-26 |  | - | needs Rune check | todo |  |  | fix: terminal padding gap blending and container color cohesion |
 | `770640389` | 2026-04-25 | #81 | - | needs review | todo |  |  | fix: align tauri auto-update release flow (#81) |
 | `90cdd0fe6` | 2026-04-25 | #80 | - | needs Rune check | todo |  |  | fix: terminal stream history continuity (#80) |
-| `9fc535ab7` | 2026-03-12 | #76 | - | needs Rune check | todo |  |  | fix: restore tab drag-and-drop pane splitting (#76) |
+| `9fc535ab7` | 2026-03-12 | #76 | - | needs review | todo |  |  | fix: restore tab drag-and-drop pane splitting (#76) |
 | `1ae289df8` | 2026-03-12 | #74 | - | needs Rune check | todo |  |  | fix: consolidate tab drag-and-drop to native HTML5 API (#74) |
 | `6de0374a5` | 2026-03-11 | #71 | - | needs Rune check | todo |  |  | fix: terminal scrollback truncation on project switch (#71) |
 | `58f273db7` | 2026-03-11 | #70 | - | in scope | todo |  |  | fix: terminal kill panic and preserve sessions across project switches (#70) |

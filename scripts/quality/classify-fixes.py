@@ -7,25 +7,25 @@ are classified by the paths they touch; every row is reviewed by hand after.
 import sys, re, collections, subprocess
 
 rev = sys.argv[1] if len(sys.argv) > 1 else "origin/dev"
-head = subprocess.run(["git", "rev-parse", "--short=9", rev], capture_output=True, text=True, check=True).stdout.strip()
-log = subprocess.run(
-    ["git", "log", rev, "--abbrev=9", "--no-merges", "--date=short", "--name-only", "--format=@@%h%x09%ad%x09%s"],
-    capture_output=True, text=True, check=True).stdout
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, check=True).stdout.decode("utf-8", "surrogateescape")
+
+# Full hashes cut to 9 characters: `--short` and `--abbrev` only set a minimum length.
+head = git("rev-parse", rev).strip()[:9]
 
 def commits():
-    cur = None
-    for line in log.splitlines():
-        if line.startswith("@@"):
-            if cur: yield cur
-            h, d, s = line[2:].split("\t", 2)
-            cur = [h, d, s, []]
-        elif line.strip() and cur:
-            cur[3].append(line.strip())
-    if cur: yield cur
+    # One header line per commit (%s holds no newline); paths come per commit from diff-tree,
+    # NUL-separated so they are never quoted, with renames off so both paths of a move count.
+    for line in git("log", rev, "--no-merges", "--date=short", "--format=%H%x09%ad%x09%s").splitlines():
+        full, d, s = line.split("\t", 2)
+        if not s.lower().startswith("fix"):
+            continue
+        out = git("diff-tree", "--root", "--no-commit-id", "-r", "--no-renames", "--name-only", "-z", full)
+        yield [full[:9], d, s, [path for path in out.split("\0") if path]]
 
 def md(text):
     """Render text literally inside a Markdown table cell."""
-    for ch, rep in (("\\", "\\\\"), ("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("|", "\\|"), ("`", "\\`"), ("*", "\\*"), ("_", "\\_")):
+    for ch, rep in (("\\", "\\\\"), ("[", "\\["), ("]", "\\]"), ("~", "\\~"), ("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("|", "\\|"), ("`", "\\`"), ("*", "\\*"), ("_", "\\_")):
         text = text.replace(ch, rep)
     return text
 
@@ -46,7 +46,7 @@ for h,d,s,files in commits():
     elif all_(lambda x: x.endswith(".css")): cls,reason="skipped","CSS only"
     elif any(surv(x) for x in prod): cls,reason="in scope","Rust in code that survives"
     elif all_(lambda x: x.startswith(("tools/","scripts/"))): cls,reason="skipped","tooling/scripts only"
-    elif any(x.startswith(("src/renderer/","src/shared/")) for x in files) and all_(lambda x: x.startswith(("src/renderer/","src/shared/")) or is_test(x) or x.endswith((".md",".json"))): cls,reason="needs Rune check","renderer only: test only if Rune has the same logic"
+    elif any(x.startswith(("src/renderer/","src/shared/")) for x in files) and all_(lambda x: x.startswith(("src/renderer/","src/shared/")) or is_test(x) or x.endswith(".md")): cls,reason="needs Rune check","renderer only: test only if Rune has the same logic"
     else: cls,reason="needs review","mixed or unrecognized paths"
     rows.append((h,d,pr.group(1) if pr else "",area,cls,reason,s,len(files)))
 c=collections.Counter(r[4] for r in rows)
