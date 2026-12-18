@@ -4234,13 +4234,24 @@ describe('Remote access copy and status parity (React, Rune)', () => {
       // The tool-strip popover is React desktop only (spec section 7): Rune
       // reaches its actions from the status card.
       const reactOnly = new Set(['popover.writes.description'])
+      // The redesign's keys (build contract 2026-12-18) are drawn by its
+      // slices; each slice drops its keys from this list as it draws them.
+      const notDrawnYet = new Set(
+        Object.keys(REMOTE_ACCESS_COPY).filter(
+          (key) =>
+            key.startsWith('setup.phone.') ||
+            key === 'setup.signIn.name' ||
+            (key.startsWith('popover.') && key !== 'popover.settings' && !reactOnly.has(key))
+        )
+      )
       const added = Object.keys(REMOTE_ACCESS_COPY).filter(
         (key) =>
           (key.startsWith('setup.') ||
             key.startsWith('firstRun.phone.') ||
             key.startsWith('picker.') ||
             key.startsWith('popover.')) &&
-          !reactOnly.has(key)
+          !reactOnly.has(key) &&
+          !notDrawnYet.has(key)
       )
       expect(added).toHaveLength(31)
       const rune = ['remote_access_setup_view.rs', 'host_switcher_view.rs']

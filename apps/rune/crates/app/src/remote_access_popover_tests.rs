@@ -186,7 +186,7 @@ fn connecting_and_the_administrator_off_policy_have_no_action() {
     assert!(present(&rt, "remote-access-popover-writes-row"), "the switch shows once it is set up");
 
     let off = popover(|s| s.first_run.remote_policy = Some("off".into()));
-    assert_eq!(text_of(&off, "remote-access-popover-status"), "Remote access is turned off");
+    assert_eq!(text_of(&off, "remote-access-popover-status"), "Turned off by your admin");
     assert!(!present(&off, "remote-access-popover-set-up"));
     assert!(!present(&off, "remote-access-popover-writes-row"), "admin off hides the switch");
     assert!(present(&off, "remote-access-popover-settings"), "the page link stays");

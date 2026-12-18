@@ -170,8 +170,8 @@ fn the_status_card_words() {
     assert_eq!(Card::Online.title("HOME"), "HOME is online");
     assert_eq!(Card::Online.body(), "Your devices can open it at app.usetroupe.dev.");
     assert_eq!(Card::OnlineWebOnly { url: "https://a.b".into() }.body(), "Devices you pair can open it at https://a.b.");
-    assert_eq!(Card::SignedOut.title("HOME"), "Sign in again to keep HOME online");
-    assert_eq!(Card::Limit { n: 3, max: 3 }.title("HOME"), "HOME isn't linked");
+    assert_eq!(Card::SignedOut.title("HOME"), "You were signed out");
+    assert_eq!(Card::Limit { n: 3, max: 3 }.title("HOME"), "3 of 3 computers");
     assert_eq!(Card::AdminOff.lamp(), Lamp::Muted);
     assert_eq!(Card::SignedOut.lamp(), Lamp::Warning);
     assert_eq!(Card::LinkLost.title("HOME"), "Troupe Connect lost HOME's link");

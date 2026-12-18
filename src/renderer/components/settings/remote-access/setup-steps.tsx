@@ -59,7 +59,7 @@ export function SignInStep(props: SignInStepProps): React.JSX.Element {
   const vars = { name: props.name }
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm text-muted-foreground">{REMOTE_ACCESS_COPY['setup.signIn.body']}</p>
+      <p className="text-sm text-muted-foreground">{fillCopy('setup.signIn.body', vars)}</p>
       {props.phase === 'signing-in' ? (
         <Waiting
           action={
