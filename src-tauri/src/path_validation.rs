@@ -249,3 +249,5 @@ pub fn validate_search_path(search_path: &str, project_root: &str) -> Result<Pat
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod props_tests;

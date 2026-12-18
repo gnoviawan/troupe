@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: partial 6, tested 5, todo 852.
+Progress on rows that aren't skipped: partial 9, tested 8, todo 846.
 
 ## Rows
 
@@ -271,14 +271,14 @@ Progress on rows that aren't skipped: partial 6, tested 5, todo 852.
 | `6f6d71cd0` | 2026-11-29 | #2220 | landing | skipped | landing (out of scope) |  |  | fix(landing): no OS flash on download button, OS-aware subline (#2220) |
 | `6914bf77a` | 2026-11-29 | #2207 | subagents | in scope | todo |  |  | fix(subagents): list the composer's agents as sub-agents (#2207) |
 | `ff10afd85` | 2026-11-29 | #2208 | rune | in scope | todo |  |  | fix(rune): preserve valid chats beside malformed persisted rows (#2208) |
-| `72ad09df5` | 2026-11-28 | #2147 | projects | in scope | todo |  |  | fix(projects): keep Volume GUID and trailing dot/space roots verbatim (#2147) |
+| `72ad09df5` | 2026-11-28 | #2147 | projects | in scope | tested | Volume GUID roots and names a plain path would read differently keep their verbatim spelling | `a_volume_guid_root_is_kept`, `a_verbatim_path_without_a_plain_twin_is_kept` in `src-tauri/src/path_validation/props_tests.rs` | fix(projects): keep Volume GUID and trailing dot/space roots verbatim (#2147) |
 | `099b2658d` | 2026-11-28 | #2144 | server | in scope | todo |  |  | fix(server): point qr localhost hint at Settings → About and list openapi in --help (#2144) |
 | `5911a9c4e` | 2026-11-28 | #2193 | acp | in scope | todo |  |  | fix(acp): let host MCP tools run in agent-initiated turns (#2193) |
 | `139eb3ec7` | 2026-11-27 | #2185 | rune | in scope | todo |  |  | fix(rune): list every chat when one has no title yet (#2185) |
 | `32f83b1a5` | 2026-11-27 | #2170 | browser | in scope | todo |  |  | fix(browser): fix annotation QA bugs, PR #2145 review findings, and nightly skip logic (#2170) |
 | `2a268b544` | 2026-11-27 | #2165 | chat | needs Rune check | todo |  |  | fix(chat): let scroll anchoring follow the stream instead of forcing scroll (#2165) |
 | `8c8a8d82c` | 2026-11-26 | #2145 | browser | in scope | todo |  |  | fix(browser): fix dropdown black screen, annotation save, ruler UX, hide toggle, and clipboard screenshots (#2145) |
-| `277f23dcb` | 2026-11-26 | #2146 | project-registry | in scope | todo |  |  | fix(project-registry): store project roots without the \\\\?\\ prefix so Antigravity can list models (#2146) |
+| `277f23dcb` | 2026-11-26 | #2146 | project-registry | in scope | partial | project roots are stored in their plain spelling when one names the same folder (tested). Lenient registry load of old roots: P1.4 | `a_verbatim_path_with_a_plain_twin_is_rewritten` in `src-tauri/src/path_validation/props_tests.rs` | fix(project-registry): store project roots without the \\\\?\\ prefix so Antigravity can list models (#2146) |
 | `5db51c17e` | 2026-11-26 | #2133 | renderer | in scope | todo |  |  | fix(renderer): keep relative paths relative in normalizePath (#2133) |
 | `ac041b50a` | 2026-11-26 | #2121 | mcp | in scope | todo |  |  | fix(mcp): fix desktop, web, and chat-install MCP OAuth flows (#2121) |
 | `4bb1b6c9d` | 2026-11-26 | #2131 | web | in scope | todo |  |  | fix(web): fuse the /fs/raw body stream so a poll after the last chunk cannot panic (#2131) |
@@ -332,7 +332,7 @@ Progress on rows that aren't skipped: partial 6, tested 5, todo 852.
 | `1d5d80b07` | 2026-11-12 | #1814 | acp | needs Rune check | todo |  |  | fix(acp): explain an npx cache entry that lost its package.json (#1814) |
 | `90ee4159b` | 2026-11-12 | #1818 | acp | needs Rune check | todo |  |  | fix(acp): send the MCP server list when opening a discovered session (#1818) |
 | `aee84171d` | 2026-11-12 | #1817 | remote | needs Rune check | todo |  |  | fix(remote): wrap long remote access errors inside the popover (#1817) |
-| `83012e7fd` | 2026-11-12 | #1735 | worktree | in scope | todo |  |  | fix(worktree): strip Windows verbatim paths before git (#1735) |
+| `83012e7fd` | 2026-11-12 | #1735 | worktree | in scope | partial | `windows_git_path` rewrites only verbatim paths with a plain twin (tested). Scrubbing the git cwd and operands at each call site: P1.4 | `a_verbatim_path_with_a_plain_twin_is_rewritten`, `a_verbatim_path_without_a_plain_twin_is_kept` in `src-tauri/src/path_validation/props_tests.rs` | fix(worktree): strip Windows verbatim paths before git (#1735) |
 | `0cb92e5a0` | 2026-11-12 | #1806 | server | in scope | todo |  |  | fix(server): skip the missing dist-web warning when the UI is embedded (#1806) |
 | `f619c6d7e` | 2026-11-12 | #1807 | mcp-catalog | needs Rune check | todo |  |  | fix(mcp-catalog): reserve the real sync row in the source card placeholder (#1807) |
 | `48939f336` | 2026-11-12 | #1746 | chat | needs Rune check | todo |  |  | fix(chat): resend hand-off instructions when retrying a failed launch (#1746) |
@@ -817,13 +817,13 @@ Progress on rows that aren't skipped: partial 6, tested 5, todo 852.
 | `6fabb2c15` | 2026-06-16 | #375 | ui | needs review | todo |  |  | fix(ui): consistent typography scale and left-panel density (#375) |
 | `600d2061e` | 2026-06-16 | #371 | acp | needs Rune check | todo |  |  | fix(acp): surface agent error messages when session\_id is None (#371) |
 | `a07ffc89a` | 2026-06-16 | #372 | file-explorer | needs Rune check | todo |  |  | fix(file-explorer): use theme primary color for SSH folder icons (#372) |
-| `be696dfc8` | 2026-06-16 | #364 | file-explorer | in scope | todo |  |  | fix(file-explorer): stream filename search via rg --files to fix 0-count regression (#364) |
+| `be696dfc8` | 2026-06-16 | #364 | file-explorer | in scope | partial | only a leading `\\?\` is rewritten; leading whitespace stays (tested). Streaming filename search via rg: P1.4 | `a_path_without_the_prefix_is_returned_as_is` in `src-tauri/src/path_validation/props_tests.rs` | fix(file-explorer): stream filename search via rg --files to fix 0-count regression (#364) |
 | `8497923d5` | 2026-06-16 | #273 | browser | in scope | todo |  |  | fix(browser): escape double quotes, newlines, and Unicode separators in annotation JS injection (#273) |
 | `d824fabc3` | 2026-06-16 | #274 | search | in scope | todo |  |  | fix(search): cap search query length to prevent resource exhaustion (#274) |
 | `418ca1653` | 2026-06-15 | #352 | pty | in scope | todo |  |  | fix(pty): strip verbatim \\?\\ CWD prefix so cmd.exe starts in project (#352) |
 | `3434f6ff1` | 2026-06-15 | #345 | desktop | needs Rune check | todo |  |  | fix(desktop): prevent external file drop from navigating the webview (#345) |
 | `6a498a6e5` | 2026-06-15 | #295 | pty | in scope | todo |  |  | fix(pty): canonicalize CWD to resolve symlinks and reject invalid paths (#295) |
-| `63e68fc7a` | 2026-06-14 | #347 | worktree | in scope | todo |  |  | fix(worktree): strip verbatim \\?\\ path prefix so git accepts worktree paths (#347) |
+| `63e68fc7a` | 2026-06-14 | #347 | worktree | in scope | tested | a drive or UNC verbatim path whose plain spelling names the same folder is rewritten for git | `a_verbatim_path_with_a_plain_twin_is_rewritten` in `src-tauri/src/path_validation/props_tests.rs` | fix(worktree): strip verbatim \\?\\ path prefix so git accepts worktree paths (#347) |
 | `dc6231ed6` | 2026-06-13 | #342 | chat | needs Rune check | todo |  |  | fix(chat): restore list-style-type for markdown ul/ol in agent chat (#342) |
 | `622dfe18d` | 2026-06-13 | #344 | ui | in scope | todo |  |  | fix(ui): add global macOS titlebar zone aligned with Windows h-8 strip (#344) |
 | `878d57eef` | 2026-06-08 | #324 | landing | skipped | landing (out of scope) |  |  | fix(landing): add more domain to CSP whitelist (#324) |
@@ -846,7 +846,7 @@ Progress on rows that aren't skipped: partial 6, tested 5, todo 852.
 | `e34973992` | 2026-06-02 | #237 | editor | needs Rune check | todo |  |  | fix(editor): restore Ctrl+S save in markdown preview (#213) (#237) |
 | `bc3865cb1` | 2026-06-02 | #241 | terminal | needs Rune check | todo |  |  | fix(terminal): clear sidebar activity indicator on tab unmount (#218) (#241) |
 | `59d8a4e48` | 2026-06-02 | #239 | git | needs Rune check | todo |  |  | fix(git): restore staging controls after editor tab overlay (#217) (#239) |
-| `0662a84a9` | 2026-06-02 | #204 | security | in scope | todo |  |  | fix(security): add path validation for file search operations (#204) |
+| `0662a84a9` | 2026-06-02 | #204 | security | in scope | tested | an accepted search path is always the canonical form of an existing folder inside the canonical root; `..` is refused | `a_search_path_never_resolves_outside_the_project` in `src-tauri/src/path_validation/props_tests.rs` | fix(security): add path validation for file search operations (#204) |
 | `585a29dbe` | 2026-06-01 | #223 | ci | skipped | CI only |  |  | fix(ci): deploy landing from its own dir so Pages bundles functions (#223) |
 | `32d74a98a` | 2026-06-01 | #197 | security | in scope | todo |  |  | fix(security): add path validation to worktree commands (#197) |
 | `9e4652387` | 2026-05-31 | #211 | security | needs review | todo |  |  | fix(security): resolve CodeQL alerts for v0.4.0 release (#211) |
