@@ -337,3 +337,26 @@ fn retry_re_sends_the_turns_prompt_not_a_steer() {
     );
     assert_eq!(super::queries::last_own_user_prompt_id(&messages), Some("turn:t1"));
 }
+
+#[test]
+fn every_held_steer_of_a_turn_is_kept_and_sent_in_order() {
+    let mut chat = Chat::new(true);
+    chat.state.prompt_queues.get_mut("s1").unwrap().push(json!({
+        "id": "q-two", "blocks": [{ "type": "text", "text": "and the docs" }], "createdAt": 2
+    }));
+    chat.steer_now();
+    chat.settle(SteerOutcome::Uncertain);
+    chat.apply(Event::SendQueuedPromptNow("s1".into(), json!("q-two")));
+    chat.settle(SteerOutcome::Uncertain);
+    assert!(chat.queue_ids().is_empty());
+    assert_eq!(kinds(&chat.end_turn()), ["dispatch"]);
+    assert_eq!(
+        chat.state.messages["s1"][0].blocks,
+        [json!({ "type": "text", "text": "use staging" })]
+    );
+    assert_eq!(
+        chat.queue_ids(),
+        [json!("q-two")],
+        "the second waits for the next turn end"
+    );
+}

@@ -612,7 +612,8 @@ impl State {
         }
         // A steer whose reply was uncertain and that never landed goes first.
         if let Some(parked) = self.book.parked_steers.remove(session_id) {
-            self.prompt_queues.entry(session_id.to_owned()).or_default().insert(0, parked);
+            let queue = self.prompt_queues.entry(session_id.to_owned()).or_default();
+            queue.splice(0..0, parked);
         }
         let Some(queue) = self
             .prompt_queues

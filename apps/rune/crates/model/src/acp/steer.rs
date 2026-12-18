@@ -156,7 +156,11 @@ impl State {
                 // Held out of the queue: no false failure, no second Steer.
                 let item = self.book.send_now.remove(&session_id).map(|pending| pending.item);
                 if let Some(item) = item {
-                    self.book.parked_steers.insert(session_id.clone(), item);
+                    self.book
+                        .parked_steers
+                        .entry(session_id.clone())
+                        .or_default()
+                        .push(item);
                 }
                 self.suppress_queue_flush.remove(&session_id);
                 // A turn that already ended skipped its flush: the host sends
@@ -210,13 +214,11 @@ impl State {
         // the send put it back) must not run again.
         if let Some(steer_id) = event.steer_id.as_deref().filter(|id| !id.is_empty()) {
             self.book.landed_steers.insert(landed_key(&session_id, steer_id));
-            if self
-                .book
-                .parked_steers
-                .get(&session_id)
-                .is_some_and(|item| item.get("id").and_then(Value::as_str) == Some(steer_id))
-            {
-                self.book.parked_steers.remove(&session_id);
+            if let Some(parked) = self.book.parked_steers.get_mut(&session_id) {
+                parked.retain(|item| item.get("id").and_then(Value::as_str) != Some(steer_id));
+                if parked.is_empty() {
+                    self.book.parked_steers.remove(&session_id);
+                }
             }
             if let Some(queue) = self.prompt_queues.get_mut(&session_id) {
                 queue.retain(|item| item.get("id").and_then(Value::as_str) != Some(steer_id));
