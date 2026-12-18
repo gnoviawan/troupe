@@ -808,9 +808,6 @@ export function ChatInputBar({
                   removeDisabled={disabled || sending}
                 />
                 {historyPosition && <ComposerHistoryHint {...historyPosition} />}
-                {suggestion && (
-                  <ComposerSuggestionHint phone={isMobileShell} onAccept={acceptSuggestion} />
-                )}
                 {/* Opens on focus: the body's height and the editor's place are
                   set by useComposerFold; the toolbar sits on the body's bottom. */}
                 <div
@@ -856,49 +853,61 @@ export function ChatInputBar({
                   the shared model the wire builder + draft persistence +
                   timeline consume (byte-identical wire payload). */}
                     <SkillFilesProvider projectRoot={projectRoot ?? session.cwd}>
-                      <ChatComposerEditor
-                        className="min-w-0 flex-1"
-                        value={value}
-                        onValueChange={handleValueChange}
-                        onCaretChange={mentions.update}
-                        onBeforeEditorKeyDown={handleKeyDown}
-                        enterKeyHint={isMobileShell ? 'enter' : 'send'}
-                        onPasteAttachments={handleComposerPaste}
-                        getSkillPaths={() => skillPathsRef.current}
-                        editorRef={editorRef}
-                        inputRef={composerInputRef}
-                        disabled={disabled || sending}
-                        autoFocus={launchFocus}
-                        // Working chat: 1 line (16px × 1.625) up to 3 lines, then scroll;
-                        // opens on focus: up to 6 lines (14px × 1.625 × 6).
-                        minHeight={
-                          isMobileShell
-                            ? COMPOSER_PHONE_INPUT_MIN_HEIGHT
-                            : startScreen
-                              ? CHAT_START_INPUT_MIN_HEIGHT
-                              : 26
-                        }
-                        maxHeight={
-                          isMobileShell
-                            ? COMPOSER_PHONE_INPUT_MAX_HEIGHT
-                            : startScreen
-                              ? CHAT_START_INPUT_MAX_HEIGHT
-                              : dockedFold
-                                ? COMPOSER_FOLD_MAX_HEIGHT
-                                : 78
-                        }
-                        placeholder={
-                          disabled
-                            ? disabledPlaceholder
-                            : suggestion
-                              ? suggestion
-                              : hasCommandToken
-                                ? 'Add a message (optional)…'
-                                : isMobileShell
-                                  ? COMPOSER_PHONE_PLACEHOLDER
-                                  : 'Ask anything… (/ for commands, @ for files and chats)'
-                        }
-                      />
+                      {/* The suggestion draws over the empty editor's first line, in the
+                        placeholder's place; out here its phone button's hit area is not
+                        clipped by the editor's overflow. */}
+                      <div className="relative min-w-0 flex-1">
+                        <ChatComposerEditor
+                          className="min-w-0 flex-1"
+                          value={value}
+                          onValueChange={handleValueChange}
+                          onCaretChange={mentions.update}
+                          onBeforeEditorKeyDown={handleKeyDown}
+                          enterKeyHint={isMobileShell ? 'enter' : 'send'}
+                          onPasteAttachments={handleComposerPaste}
+                          getSkillPaths={() => skillPathsRef.current}
+                          editorRef={editorRef}
+                          inputRef={composerInputRef}
+                          disabled={disabled || sending}
+                          autoFocus={launchFocus}
+                          // Working chat: 1 line (16px × 1.625) up to 3 lines, then scroll;
+                          // opens on focus: up to 6 lines (14px × 1.625 × 6).
+                          minHeight={
+                            isMobileShell
+                              ? COMPOSER_PHONE_INPUT_MIN_HEIGHT
+                              : startScreen
+                                ? CHAT_START_INPUT_MIN_HEIGHT
+                                : 26
+                          }
+                          maxHeight={
+                            isMobileShell
+                              ? COMPOSER_PHONE_INPUT_MAX_HEIGHT
+                              : startScreen
+                                ? CHAT_START_INPUT_MAX_HEIGHT
+                                : dockedFold
+                                  ? COMPOSER_FOLD_MAX_HEIGHT
+                                  : 78
+                          }
+                          placeholder={
+                            disabled
+                              ? disabledPlaceholder
+                              : suggestion
+                                ? ''
+                                : hasCommandToken
+                                  ? 'Add a message (optional)…'
+                                  : isMobileShell
+                                    ? COMPOSER_PHONE_PLACEHOLDER
+                                    : 'Ask anything… (/ for commands, @ for files and chats)'
+                          }
+                        />
+                        {suggestion && (
+                          <ComposerSuggestionHint
+                            suggestion={suggestion}
+                            phone={isMobileShell}
+                            onAccept={acceptSuggestion}
+                          />
+                        )}
+                      </div>
                     </SkillFilesProvider>
                     {/* Context usage ring: top right, centered on the first line.
                   The mobile row carries the ring in its toolbar instead. */}

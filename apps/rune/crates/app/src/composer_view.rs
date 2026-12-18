@@ -89,7 +89,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                 // takes its tab: edits made meanwhile would be lost.
                 Host::Chat(id) => !s.session.chat.loaded.contains(id) || older || (closed && !s.resumable_stop(id)) || s.restart_pending(id),
             },
-        placeholder: suggestion.unwrap_or(placeholder).to_owned(),
+        placeholder: if suggestion.is_some() { String::new() } else { placeholder.to_owned() },
         agent: s.agent_label(host),
         agent_visual: crate::agent_icons::shown_data(s, host),
         agents: s.agent_choices(host),
@@ -117,7 +117,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         queue_announcement: draft.queue_announcement.clone(),
         // Prompt recall is off on the phone (`enabled: !isMobileShell`).
         history: if place == Place::Phone { None } else { s.history_position(host) },
-        suggestion: suggestion.is_some(),
+        suggestion: suggestion.map(str::to_owned),
         prompt: match host {
             Host::Chat(id) => {
                 // One notice at a time: a stopped chat, else the usage limit, else a turn error.
@@ -157,11 +157,11 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         cta: s.launcher_update_cta(t, host, place == Place::Phone),
     };
     // A field that takes no input offers nothing (`enabled: !disabled`).
-    if spec.disabled && spec.suggestion {
-        spec.suggestion = false;
+    if spec.disabled && spec.suggestion.is_some() {
+        spec.suggestion = None;
         spec.placeholder = placeholder.to_owned();
     }
-    s.note_suggestion_drawn(host, spec.suggestion);
+    s.note_suggestion_drawn(host, spec.suggestion.is_some());
     s.note_launch_focus_drawn(host, place == Place::Phone, !spec.disabled);
     view::composer(t, spec, &State::composer_hooks(host))
 }

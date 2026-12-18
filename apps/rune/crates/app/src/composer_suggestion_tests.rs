@@ -7,6 +7,7 @@ use crate::composer::Host;
 
 const FIELD: &str = "composer-chat-chat-1-field";
 const HINT: &str = "composer-chat-chat-1-suggestion";
+const USE: &str = "composer-chat-chat-1-suggestion-use";
 
 fn host() -> Host {
     Host::Chat("chat-1".into())
@@ -71,7 +72,11 @@ fn the_empty_composer_offers_the_suggestion_and_tab_fills_it_without_sending() {
     assert!(!shown(&rt, HINT), "nothing before the agent predicts");
     suggest(&mut rt, "agent-1", &["  ", "Run the tests"]);
     assert_eq!(rt.state.offered_suggestion(&host()), Some("Run the tests"));
-    assert!(shown(&rt, HINT), "the Tab caption shows over the field");
+    assert!(shown(&rt, HINT), "the suggestion and its Tab key show");
+    // `[suggestion …] [Tab]` on the field's own first line, not a caption row above it.
+    let at = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap();
+    let (hint, field) = (at(HINT), at(FIELD));
+    assert!(hint[1] >= field[1] - 0.5 && hint[1] < field[1] + field[3], "hint {hint:?} on the field {field:?}");
 
     crate::tests::tap(&mut rt, FIELD);
     let sent = prompts(&rt.state);
@@ -189,10 +194,11 @@ fn the_phone_caption_is_a_button_that_fills_the_field() {
     let mut rt = chat_at((390.0, 844.0));
     suggest(&mut rt, "agent-1", &["Run the tests"]);
     assert!(shown(&rt, HINT));
-    let hint = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(HINT)).unwrap();
-    assert!(hint.focusable, "the button is in the keyboard focus order");
+    // `[suggestion …] [Use]`: the button sits on the field's line, after the text.
+    let button = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(USE)).expect("the Use button");
+    assert!(button.focusable, "the button is in the keyboard focus order");
     let sent = prompts(&rt.state);
-    crate::tests::tap(&mut rt, HINT);
+    crate::tests::tap(&mut rt, USE);
     rt.frame(0.2);
     assert_eq!(draft(&rt), "Run the tests");
     assert_eq!(prompts(&rt.state), sent, "the tap sends nothing");

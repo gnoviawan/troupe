@@ -1,4 +1,4 @@
-import { MATRIX_PROMPTS, SUGGEST_REPLY } from '../agent/matrix-agent'
+import { MATRIX_PROMPTS, SUGGEST_REPLY, SUGGESTION } from '../agent/matrix-agent'
 import type { Surface } from '../types'
 import {
   CHAT_SETTLED,
@@ -62,15 +62,14 @@ export const COMPOSER: Surface[] = [
       step(
         'b-offered',
         [composer, type(MATRIX_PROMPTS.suggest), press('Enter'), wait(6000)],
-        // The React driver reads the placeholder of an input, not of the
-        // editor; the frame shows the suggestion in the field.
-        see(SUGGEST_REPLY, 'to use suggestion')
+        // `[suggestion …] [Tab]` on the field's first line, and the polite
+        // sentence screen readers hear.
+        see(SUGGEST_REPLY, SUGGESTION, 'Press Tab to use it')
       ),
       // No click first: the launcher hands focus to the chat it started, so
-      // Tab reaches the composer straight away (#2967). The driver reads a
-      // field's placeholder, not its text: the frame shows the filled field,
-      // and the caption is gone.
-      step('c-filled', [press('Tab'), wait(500)], [gone('to use suggestion')])
+      // Tab reaches the composer straight away (#2967). The field now holds
+      // the text (the frame shows it), and the offer is gone.
+      step('c-filled', [press('Tab'), wait(500)], [gone('Press Tab to use it')])
     ]
   },
   {
