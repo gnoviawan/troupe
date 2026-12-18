@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsEvent, WsEventType, WsRequestType};
 
 use crate::State;
-use crate::device_trust::REVOKE_CONFIRM;
 use crate::device_trust_tests::{calls_of, host_config, last_call_of, reply_err, reply_ok, settle};
 use crate::settings_remote_access_tests::{label_of, shows, top};
 use crate::tests::{loaded, present, runtime_with, tap};
@@ -105,18 +104,74 @@ fn show_lists_the_stale_devices_and_goes_away_for_this_visit() {
     assert!(!present(&rt, "device-row-stale-1"));
 }
 
-#[test]
-fn remove_all_revokes_each_stale_device_without_asking() {
-    let mut rt = crowded();
-    assert_eq!(label_of(&rt, "remote-access-devices-stale-remove-all").as_deref(), Some("Remove all 5"));
-    tap(&mut rt, "remote-access-devices-stale-remove-all");
-    assert!(!rt.state.overlays.is_open(REVOKE_CONFIRM), "no confirmation");
-    let mut revoked: Vec<String> = calls_of(&rt, WsRequestType::DevicesRevoke)
+/// The Remove all confirm's overlay key.
+const STALE_CONFIRM: &str = "remote-access-stale-confirm";
+
+fn revoked_ids(rt: &Runtime<State>) -> Vec<String> {
+    let mut ids: Vec<String> = calls_of(rt, WsRequestType::DevicesRevoke)
         .into_iter()
         .map(|(_, payload)| payload["deviceId"].as_str().unwrap_or_default().to_owned())
         .collect();
-    revoked.sort();
-    assert_eq!(revoked, (1..=5).map(|i| format!("stale-{i}")).collect::<Vec<_>>());
+    ids.sort();
+    ids
+}
+
+#[test]
+fn remove_all_asks_first_then_revokes_each_stale_device() {
+    let mut rt = crowded();
+    assert_eq!(label_of(&rt, "remote-access-devices-stale-remove-all").as_deref(), Some("Remove all 5"));
+    tap(&mut rt, "remote-access-devices-stale-remove-all");
+    assert!(rt.state.overlays.is_open(STALE_CONFIRM));
+    assert!(shows(&rt, "Remove all 5?"));
+    assert!(shows(&rt, "They can't connect. Restore one to let it back in as view only, or delete it."));
+    tap(&mut rt, "cancel");
+    assert!(!rt.state.overlays.is_open(STALE_CONFIRM));
+    assert!(revoked_ids(&rt).is_empty(), "nothing goes before the confirm");
+
+    tap(&mut rt, "remote-access-devices-stale-remove-all");
+    tap(&mut rt, "confirm");
+    assert!(!rt.state.overlays.is_open(STALE_CONFIRM));
+    assert_eq!(revoked_ids(&rt), (1..=5).map(|i| format!("stale-{i}")).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_device_that_failed_to_go_stays_beside_remove_all_with_why() {
+    let mut rt = crowded();
+    tap(&mut rt, "remote-access-devices-stale-remove-all");
+    tap(&mut rt, "confirm");
+    let calls = calls_of(&rt, WsRequestType::DevicesRevoke);
+    assert_eq!(calls.len(), 5);
+    for (call, payload) in calls {
+        if payload["deviceId"] == json!("stale-1") {
+            reply_err(&mut rt, call, "INTERNAL", "disk full");
+        } else {
+            reply_ok(&mut rt, call, json!({ "deviceId": payload["deviceId"], "revoked": true }));
+        }
+    }
+    let mut list = vec![device("older", "approved", false, 3), device("me", "approved", false, 10), device("stale-1", "approved", false, 31)];
+    list.extend((2..=5).map(|i| device(&format!("stale-{i}"), "approved", true, 30 + i)));
+    let (call, _) = last_call_of(&rt, WsRequestType::DevicesList).expect("devices.list after the removals");
+    reply_ok(&mut rt, call, Value::Array(list));
+    assert!(shows(&rt, "1 devices not seen in 30 days"));
+    assert!(present(&rt, "remote-access-devices-stale-error"));
+    assert!(shows(&rt, model::device_trust::copy::DEVICES_ACTION_ERROR));
+    assert_eq!(label_of(&rt, "remote-access-devices-stale-remove-all").as_deref(), Some("Remove all 1"));
+}
+
+#[test]
+fn a_device_not_seen_in_30_days_that_asks_is_listed_with_its_request() {
+    let mut changes = device("changes", "approved", false, 45);
+    changes["access"] = json!("view-only");
+    changes["changesRequested"] = json!(true);
+    let list = json!([device("older", "approved", false, 3), device("asking", "pending", false, 40), changes, device("old", "approved", false, 31)]);
+    let mut rt = devices_page(|_| {}, list);
+    assert!(present(&rt, "remote-access-request-asking"), "the join request shows without Show");
+    assert!(shows(&rt, "asking phone wants to join. It should show"));
+    assert!(shows(&rt, "changes phone wants to make changes"));
+    assert!(shows(&rt, "1 devices not seen in 30 days"));
+    tap(&mut rt, "remote-access-devices-stale-remove-all");
+    tap(&mut rt, "confirm");
+    assert_eq!(revoked_ids(&rt), vec!["old".to_owned()]);
 }
 
 #[test]

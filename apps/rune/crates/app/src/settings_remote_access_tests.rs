@@ -566,6 +566,34 @@ fn add_a_device_sign_in_with_github_shows_the_host_link() {
 }
 
 #[test]
+fn not_set_up_a_change_for_sharing_lands_on_set_up() {
+    let mut rt = page(|s| {
+        signed_in(s);
+        named(s, false, false);
+    });
+    let status = serde_json::to_value(rt.state.troupe_connect.model.host_status.clone().unwrap()).unwrap();
+    rt.state.troupe_connect_fetched(ConnectFetch::HostStatus, Ok(status));
+    rt.update_if(|s, _| {
+        s.remote_access_open_sheet();
+        s.remote_access_choose(AddChoice::Github);
+        true
+    });
+    redraw(&mut rt);
+    assert_eq!(status_title(&rt), "Remote access is off");
+    assert!(shows(&rt, "Turn on Reachable through Troupe Connect first."));
+    tap(&mut rt, "remote-access-github-blocked-change");
+    rt.update_if(|s, tx| {
+        let now = s.now;
+        s.remote_access_tick(now, tx);
+        true
+    });
+    redraw(&mut rt);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some("remote-access-set-up"));
+}
+
+#[test]
 fn add_a_device_opens_on_github_with_the_connect_app_origin() {
     // React's sheet opens on the recommended way, with the QR ready when the link exists.
     let mut rt = page(|s| {
