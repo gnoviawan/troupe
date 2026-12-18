@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import {
   discussionSection,
   hasBotReview,
+  MARKER_PREFIX,
   MAX_DISCUSSION_CHARS,
   parseThermoFindings,
   providerRunError,
@@ -45,6 +46,17 @@ test('counts the marker in a review from github-actions[bot]', async () => {
 test('ignores a bot review for another commit', async () => {
   const { fetchPage } = pager([review(bot, '<!-- termul-reviewer:other -->')])
   assert.equal(await hasBotReview(fetchPage, marker), false)
+})
+
+test('the marker prefix matches a bot review of any commit', async () => {
+  const { fetchPage } = pager([review(bot, '## Thermo review\n\n<!-- termul-reviewer:other -->')])
+  assert.equal(await hasBotReview(fetchPage, MARKER_PREFIX), true)
+})
+
+test('the marker prefix ignores a non-bot review and a PR with no review', async () => {
+  const spoof = pager([review(human, '<!-- termul-reviewer:other -->')])
+  assert.equal(await hasBotReview(spoof.fetchPage, MARKER_PREFIX), false)
+  assert.equal(await hasBotReview(pager([]).fetchPage, MARKER_PREFIX), false)
 })
 
 test('finds the marker on page 2', async () => {
