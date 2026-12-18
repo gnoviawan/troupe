@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c39f7fd060e51ea8b7675720f5c88aaa9791880fa7d8ea0043d4e3bcb74b38ce # shrinks to (path, plain) = ("\\\\?\\A:\\d", "A:\\d")
+cc 05942795819ee8a55e029a0dc120c1db2495e86331ef21360c4e5d0f1b38ec31 # shrinks to path = "\\\\?\\a:\\a.\\d"
+cc 69f822e47d6d92b97df9c9778fe9b540a63f6d31ce6cfe134185d2cdf058aa05 # shrinks to (base, names) = (0, ["c", ".."])
