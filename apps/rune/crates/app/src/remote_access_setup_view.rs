@@ -12,7 +12,7 @@
 //! Design: the chosen card is `foreground/0.03` with a `foreground/0.12` ring and a filled dot,
 //! never blue and never a coloured bar; each state holds at most one default button.
 
-use model::device_trust::RemotePolicy;
+use model::device_trust::{DeviceDisplayState, RemotePolicy, device_display_state};
 use model::remote_access::{copy, fill};
 use rune::{El, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -466,7 +466,8 @@ fn approve_step(s: &State, t: &'static Tokens, phone: bool, device: &DevicePubli
         .w_full()
         .gap(16.0)
         .child(filled(t, "approve.body", &[("code", live.as_deref().unwrap_or("…"))]).key("remote-access-setup-approve-body"));
-    if live.is_none() {
+    // Once approved (Full control still out) the code is checked: no field to type it.
+    if live.is_none() && device_display_state(device) == DeviceDisplayState::Pending {
         let empty = rune::TextEdit::new("");
         let edit = s.device_trust.manual_codes.get(&id).unwrap_or(&empty);
         let edit_id = id.clone();

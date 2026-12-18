@@ -12,6 +12,8 @@
 //!
 //! Boundary logs record the action only, never tokens, codes or links.
 
+use std::collections::BTreeSet;
+
 use model::device_trust::{DeviceDisplayState, RemotePolicy, device_display_state};
 use rune::{TextEdit, Tx};
 use troupe_protocol::ws::{DeviceAccess, DevicePublic};
@@ -31,6 +33,9 @@ pub const FRAGMENT: &str = "setup=remote-access";
 /// Set while a web GitHub sign-in started from the flow leaves the page.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub const RESUME_KEY: &str = "troupe.remoteAccessSetup.resume";
+/// The computer name typed in step 1 before that sign-in left, so the link uses it on return.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub const RESUME_NAME_KEY: &str = "troupe.remoteAccessSetup.name";
 
 /// The two steps: sign in, then connect your phone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,9 +103,9 @@ pub enum PhoneState<'a> {
 /// The devices step 2 has already dealt with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PhoneWatch {
-    /// Wall-clock ms step 2 opened, or Connect another device was pressed.
+    /// Wall-clock ms step 2 opened.
     pub since_ms: u64,
-    /// Devices allowed from this dialog: they show as done whenever they enrolled.
+    /// Devices the host approved from this dialog: they show as done whenever they enrolled.
     pub allowed: Vec<String>,
     /// Devices Connect another device moved past.
     pub settled: Vec<String>,
@@ -133,8 +138,12 @@ pub struct SetupUi {
     logged: Option<(String, bool)>,
     /// A Disconnect at the computer limit is out; linking retries once it lands.
     pending_disconnect: Option<String>,
+    /// A first setup still has to let devices make changes, once no change to that is out.
+    writes_pending: bool,
     /// This page load asked for the flow; it opens once the app is live.
     pub(crate) boot_intent: bool,
+    /// The name typed before the web sign-in this page load resumes from.
+    pub(crate) resume_name: Option<String>,
 }
 
 /// `#setup=remote-access` taken out of a launch hash: whether it was there, and the rest
@@ -173,13 +182,18 @@ pub fn landing_url(url: String, open_setup: bool) -> String {
 
 /// Step 2's state from the device list, never counting the device in use (`setupPhoneState`):
 /// the first device asking to join, else the first one allowed here or that joined since step 2
-/// opened, else waiting. A denied device drops out.
+/// opened, else waiting. A device whose Allow or Deny is still out stays asking, so Done waits
+/// for its access. A denied device drops out.
 #[must_use]
-pub fn phone_state<'a>(devices: &'a [DevicePublic], watch: &PhoneWatch, current: Option<&str>) -> PhoneState<'a> {
+pub fn phone_state<'a>(devices: &'a [DevicePublic], watch: &PhoneWatch, current: Option<&str>, busy: &BTreeSet<String>) -> PhoneState<'a> {
     let mut eligible: Vec<&DevicePublic> =
         devices.iter().filter(|d| Some(d.id.as_str()) != current && !watch.settled.contains(&d.id)).collect();
     eligible.sort_by_key(|d| d.first_seen);
-    if let Some(asking) = eligible.iter().find(|d| device_display_state(d) == DeviceDisplayState::Pending) {
+    if let Some(asking) = eligible.iter().find(|d| match device_display_state(d) {
+        DeviceDisplayState::Pending => true,
+        DeviceDisplayState::Approved => busy.contains(&d.id),
+        _ => false,
+    }) {
         return PhoneState::Asking(asking);
     }
     eligible
@@ -202,11 +216,16 @@ pub(crate) fn sign_in_leaves_page(is_web: bool, dev_auth: bool, route: OAuthSign
     is_web && !dev_auth && route == OAuthSignInRoute::Redirect
 }
 
-fn remember_resume() {
+/// Before a web sign-in leaves from the flow: reopen it on return, with the name typed, if any.
+#[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+fn remember_resume(typed_name: Option<&str>) {
     #[cfg(target_arch = "wasm32")]
     if let Some(storage) = session_storage() {
         // Storage blocked: the user opens the flow again by hand.
         let _ = storage.set_item(RESUME_KEY, "1");
+        if let Some(name) = typed_name {
+            let _ = storage.set_item(RESUME_NAME_KEY, name);
+        }
     }
 }
 
@@ -214,18 +233,22 @@ fn forget_resume() {
     #[cfg(target_arch = "wasm32")]
     if let Some(storage) = session_storage() {
         let _ = storage.remove_item(RESUME_KEY);
+        let _ = storage.remove_item(RESUME_NAME_KEY);
     }
 }
 
-fn take_resume() -> bool {
+/// A web sign-in that left from the flow: `Some`, with the name typed before it left, if any.
+fn take_resume() -> Option<Option<String>> {
     #[cfg(target_arch = "wasm32")]
     if let Some(storage) = session_storage()
         && storage.get_item(RESUME_KEY).ok().flatten().as_deref() == Some("1")
     {
+        let name = storage.get_item(RESUME_NAME_KEY).ok().flatten();
         let _ = storage.remove_item(RESUME_KEY);
-        return true;
+        let _ = storage.remove_item(RESUME_NAME_KEY);
+        return Some(name);
     }
-    false
+    None
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -247,9 +270,11 @@ impl State {
         if wanted {
             strip_browser_hash(&cleaned);
         }
-        if take_resume() || wanted {
+        let resumed = take_resume();
+        if resumed.is_some() || wanted {
             log::info!("[remote-access-setup] this page load asked for the setup flow");
             self.remote_access_setup.boot_intent = true;
+            self.remote_access_setup.resume_name = resumed.flatten();
         }
         cleaned
     }
@@ -262,11 +287,14 @@ impl State {
         let ready = m.session.is_some() && m.host_status.as_ref().is_some_and(|h| h.linked);
         let step = start.unwrap_or(if ready { Step::Open } else { Step::SignIn });
         let name = self.remote_access_name();
-        self.remote_access_setup = SetupUi { open: true, step, name: TextEdit::new(&name), name_synced: name, ..SetupUi::default() };
+        // A name typed before a web sign-in left comes back with the flow.
+        let typed = self.remote_access_setup.resume_name.take();
+        let edit = TextEdit::new(typed.as_deref().unwrap_or(&name));
+        self.remote_access_setup = SetupUi { open: true, step, name: edit, name_synced: name, ..SetupUi::default() };
         self.overlays.open(KEY);
         self.troupe_connect_refresh();
         if step == Step::Open {
-            self.remote_access_setup_enter_open();
+            self.remote_access_setup_enter_open(false);
         }
     }
 
@@ -317,7 +345,9 @@ impl State {
             self.troupe_connect.model.meta.as_ref().is_some_and(|m| m.dev_auth_enabled),
             self.troupe_connect_oauth_route(),
         ) {
-            remember_resume();
+            let ui = &self.remote_access_setup;
+            let typed = Some(ui.name.text.trim()).filter(|name| !name.is_empty() && ui.name.text != ui.name_synced);
+            remember_resume(typed);
         }
         self.troupe_connect_sign_in_oauth();
     }
@@ -340,29 +370,47 @@ impl State {
         self.remote_access_setup.pending_disconnect = Some(host_id.to_owned());
     }
 
-    /// Step 2 opens: devices that join from now count as new, and remote access opens for each
-    /// device's own access.
-    fn remote_access_setup_enter_open(&mut self) {
+    /// Step 2 opens: devices that join from now count as new. A first setup (step 1 linked this
+    /// computer) also lets devices make changes; reopened later, setup leaves that setting as the
+    /// user left it.
+    fn remote_access_setup_enter_open(&mut self, first_setup: bool) {
         let now_ms = self.device_trust_now_ms();
         let ui = &mut self.remote_access_setup;
         ui.step = Step::Open;
         ui.watch = PhoneWatch { since_ms: now_ms, ..PhoneWatch::default() };
         ui.next_poll = self.now;
         ui.logged = None;
-        self.remote_access_setup_prepare();
+        self.troupe_connect.full_control_error = None;
+        if first_setup {
+            self.remote_access_setup_prepare();
+        }
     }
 
-    /// Devices may make changes (each still asks and gets Full control or View only), so a device
-    /// allowed with Full control has it. Also step 2's Try again after the host refused.
+    /// A first setup lets devices make changes (each still asks and gets Full control or View
+    /// only), so a device allowed with Full control has it. Also step 2's Try again after the
+    /// host refused.
     pub(crate) fn remote_access_setup_prepare(&mut self) {
         self.troupe_connect.full_control_error = None;
-        if self.device_trust_policy() == RemotePolicy::Unrestricted
-            && self.full_control_changeable()
-            && self.troupe_connect.notice_host_writes != Some(true)
-        {
-            log::info!("[remote-access-setup] setup lets devices make changes; each device gets its own access");
-            self.troupe_connect_set_full_control(true);
+        self.remote_access_setup.writes_pending = true;
+        self.remote_access_setup_settle_writes();
+    }
+
+    /// Sends setup's change once no change to the setting is out, so one already on its way lands
+    /// first and the setting read is the host's.
+    fn remote_access_setup_settle_writes(&mut self) -> bool {
+        if !self.remote_access_setup.writes_pending || self.troupe_connect.full_control_saving {
+            return false;
         }
+        self.remote_access_setup.writes_pending = false;
+        if self.device_trust_policy() != RemotePolicy::Unrestricted
+            || !self.full_control_changeable()
+            || self.troupe_connect.notice_host_writes == Some(true)
+        {
+            return false;
+        }
+        log::info!("[remote-access-setup] setup lets devices make changes; each device gets its own access");
+        self.troupe_connect_set_full_control(true);
+        true
     }
 
     /// The relay is up: a phone can reach this computer, so step 2 shows the code.
@@ -377,7 +425,7 @@ impl State {
             return PhoneState::Waiting;
         }
         let list = &self.device_trust.list;
-        phone_state(&list.devices, &ui.watch, list.current_device_id.as_deref())
+        phone_state(&list.devices, &ui.watch, list.current_device_id.as_deref(), &list.busy_device_ids)
     }
 
     /// The access picked for the asking device: Full control until the user picks, View only
@@ -403,8 +451,14 @@ impl State {
         let access = self.remote_access_setup_access(&id);
         log::info!("[remote-access-setup] allowing the device that asked during setup (access={access:?})");
         self.allow_device(&id, access);
-        if !self.remote_access_setup.watch.allowed.contains(&id) {
-            self.remote_access_setup.watch.allowed.push(id);
+    }
+
+    /// The host approved a device this client allowed: on step 2 it shows as done whenever it
+    /// enrolled, even when raising it to Full control fails after.
+    pub(crate) fn remote_access_setup_approved(&mut self, device_id: &str) {
+        let ui = &mut self.remote_access_setup;
+        if ui.open && ui.step == Step::Open && !ui.watch.allowed.iter().any(|id| id == device_id) {
+            ui.watch.allowed.push(device_id.to_owned());
         }
     }
 
@@ -416,15 +470,13 @@ impl State {
         self.reject_device(&id);
     }
 
-    /// Connect another device: back to the code, waiting for a device after this one.
+    /// Connect another device: back to the code, waiting for a device after this one. The cutoff
+    /// stays: a phone that joined while this one showed is the next one.
     pub(crate) fn remote_access_setup_another(&mut self) {
         let PhoneState::Done(device) = self.remote_access_setup_phone() else { return };
         let id = device.id.clone();
         log::info!("[remote-access-setup] connecting another device from setup");
-        let now_ms = self.device_trust_now_ms();
-        let watch = &mut self.remote_access_setup.watch;
-        watch.since_ms = now_ms;
-        watch.settled.push(id);
+        self.remote_access_setup.watch.settled.push(id);
     }
 
     /// Step 2's Copy link: the host link on the clipboard.
@@ -517,7 +569,8 @@ impl State {
         }
         if signed_in && linked {
             log::info!("[remote-access-setup] this computer is linked; moving to Connect your phone");
-            self.remote_access_setup_enter_open();
+            let first_setup = self.remote_access_setup.link_attempted;
+            self.remote_access_setup_enter_open(first_setup);
             return true;
         }
         let ui = &mut self.remote_access_setup;
@@ -546,7 +599,7 @@ impl State {
 
     /// Step 2: build the code for the host link once the relay is up, poll every 3 s.
     fn remote_access_setup_open_tick(&mut self, now: f64) -> bool {
-        let mut changed = false;
+        let mut changed = self.remote_access_setup_settle_writes();
         let reachable = self.remote_access_setup_reachable();
         if let Some(url) = self.remote_access_host_link().filter(|_| reachable)
             && self.remote_access_setup.qr.as_ref().is_none_or(|(built, _)| *built != url)
