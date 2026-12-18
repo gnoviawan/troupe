@@ -519,10 +519,10 @@ mod term_select;
 mod connection;
 mod link_open;
 mod tool_strip;
-mod strip_qr;
 mod remote_access_popover;
 #[cfg(test)]
 mod toast_pile_tests;
+mod remote_access_popover_open_view;
 mod remote_access_popover_view;
 mod project_switch;
 mod project_switch_view;
@@ -534,8 +534,6 @@ mod connection_tests;
 mod link_open_tests;
 #[cfg(test)]
 mod tool_strip_tests;
-#[cfg(test)]
-mod strip_qr_tests;
 #[cfg(test)]
 mod remote_access_popover_tests;
 mod terminal;
@@ -645,8 +643,7 @@ pub struct State {
     pub link_menu: Option<(String, rune::PointerPress)>,
     /// The tool strip terminal button's shell menu.
     pub strip_menu: Option<rune::PointerPress>,
-    pub(crate) strip_qr: strip_qr::StripQr,
-    /// The desktop strip's Remote access popover.
+    /// The tool strip's Remote button and popover.
     pub(crate) remote_popover: remote_access_popover::RemoteAccessPopover,
     /// The "Switching project…" pill's clock.
     pub(crate) project_switch: project_switch::SwitchUi,
@@ -826,7 +823,6 @@ impl Default for State {
             device_trust: device_trust::DeviceTrustUi::default(),
             link_menu: None,
             strip_menu: None,
-            strip_qr: strip_qr::StripQr::default(),
             remote_popover: remote_access_popover::RemoteAccessPopover::default(),
             project_switch: project_switch::SwitchUi::default(),
             layout: shell_layout::State::default(),
@@ -1122,8 +1118,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_terminals(now);
     let (connection_changed, next_connection) = state.connection_tick();
     changed |= connection_changed;
-    let (qr_changed, next_qr) = state.strip_qr_tick();
-    changed |= qr_changed;
+    changed |= state.remote_popover_tick();
     let (shell_changed, next_shell) = state.shell_ticks(now, tx);
     changed |= shell_changed;
     state.refocus_after_close(tx);
@@ -1323,7 +1318,6 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_lifecycle,
         next_connection,
         next_parked,
-        next_qr,
         next_shell,
     ];
     for due in waits.into_iter().flatten() {

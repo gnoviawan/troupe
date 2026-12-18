@@ -1,8 +1,7 @@
 //! The shell's right-edge tool strip (`ShellToolStrip`).
 //!
 //! The bottom group opens a terminal (right-click: pick the shell). New browser
-//! tab is desktop only, as in React. The connection lamp is the web client's,
-//! as in React.
+//! tab is desktop only, as in React. The Remote button ends it on every surface.
 
 use model::settings::project::Shell;
 use model::shell_layout::{Event as LayoutEvent, Tab};
@@ -14,8 +13,6 @@ use ui::overlay::{Menu, MenuItem};
 use ui::shell::{self, TOOL_STRIP, TOP_ROW};
 
 use crate::State;
-#[cfg(target_arch = "wasm32")]
-use crate::connection::{self, Channel};
 
 pub const SHELL_MENU: &str = "tool-strip-shells";
 
@@ -207,7 +204,7 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
         s.shortcut_label("worktreeOpenTerminal").as_deref(),
         Some("Right-click for other shells"),
     );
-    let mut strip = col()
+    let strip = col()
         .key("tool-strip")
         .role("toolbar")
         .label("Tools")
@@ -240,13 +237,13 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
         );
     // React draws New browser tab only in the desktop app.
     #[cfg(not(target_arch = "wasm32"))]
-    {
+    let strip = {
         let browser_tip = tip(
             "New browser tab",
             s.shortcut_label("newBrowserTab").as_deref(),
             None,
         );
-        strip = strip.child(
+        strip.child(
             shell::tool_button(t, &i::GLOBE, "New browser tab", false, !tabs, None)
                 .key("tool-strip-browser")
                 .help(browser_tip)
@@ -254,47 +251,11 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
                     log::info!("[shell] strip opens a browser tab");
                     s.open_browser_tab(None, None);
                 }),
-        );
-    }
-    strip = strip.child(crate::host_switcher_view::tool_strip_button(s, t));
-    // React mounts the Remote access popover in the desktop app only; the web client shows the
-    // server QR and the connection lamp in that slot.
-    // It is about THIS computer (React reads the Tauri host's own status), so it shows only
-    // while the active host is this desktop's own server, not a remote one.
-    #[cfg(not(target_arch = "wasm32"))]
-    if s.host_is_local() {
-        strip = strip.child(crate::remote_access_popover_view::strip_button(s, t));
-    }
-    // React's connection lamp is the web client. The desktop app hides it.
-    #[cfg(target_arch = "wasm32")]
-    {
-        let (control, terminal) = s.session.connection.shown(s.now);
-        let tone = match connection::worst(control, terminal) {
-            Channel::Connected => shell::LampTone::Connected,
-            Channel::Connecting | Channel::Reconnecting => shell::LampTone::Busy,
-            Channel::Disconnected => shell::LampTone::Down,
-            Channel::HostOffline => shell::LampTone::Offline,
-        };
-        if crate::strip_qr::show_server_qr(true, s.first_run.standalone_server) {
-            strip = strip.child(
-                shell::tool_button(t, &i::QR_CODE, "Show server QR code", s.strip_qr.open, false, None)
-                    .key(crate::strip_qr::BUTTON)
-                    .help("Connect device")
-                    .on_press(|s: &mut State| s.toggle_strip_qr()),
-            );
-        }
-        strip = strip.child(
-            shell::connection_lamp(
-                t,
-                tone,
-                connection::summary(control, terminal),
-                connection::tooltip(control, terminal),
-                ui::base::shimmer_text::reduced_motion(),
-            )
-            .on_press(|s: &mut State| s.retry_host_offline()),
-        );
-    }
-    strip
+        )
+    };
+    // One Remote button on every surface (build contract 2026-12-18): this computer's status,
+    // devices asking to join, and your other computers.
+    strip.child(crate::remote_access_popover_view::strip_button(s, t))
 }
 
 /// The terminal button's shell menu, when a right-click opened it.

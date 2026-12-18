@@ -413,7 +413,7 @@ export function MobileShellDrawer({
 
         {!isTauriContext() && (
           <div className="shrink-0 px-2 pb-1">
-            <HostSwitcher variant="row" />
+            <HostSwitcher />
           </div>
         )}
 

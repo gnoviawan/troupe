@@ -13,7 +13,8 @@ import type { FleetHostRecord } from '@/lib/troupe-connect/client'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { useConnectionStatusStore, useShownConnectionStore } from '@/stores/connection-status-store'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
-import { HostSwitcher, type HostSwitcherProps, PICKER_FLEET_REFRESH_MS } from '../HostSwitcher'
+import { HostSwitcher, type HostSwitcherProps } from '../HostSwitcher'
+import { PICKER_FLEET_REFRESH_MS } from '../use-host-picker'
 
 const { mockSwitchHost, mockRetryHostOffline, mockLog, mockOpenExternal } = vi.hoisted(() => ({
   mockSwitchHost: vi.fn(),
@@ -121,7 +122,7 @@ function renderSwitcher(props: HostSwitcherProps) {
 }
 
 async function openPopover() {
-  fireEvent.click(screen.getByRole('button', { name: 'Switch host' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Switch host: / }))
   return screen.findByRole('list', { name: 'Saved hosts' })
 }
 

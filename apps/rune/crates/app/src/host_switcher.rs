@@ -26,8 +26,6 @@ use crate::{State, remote_hosts};
 pub const KEY: &str = "host-switcher";
 /// Overlay key for the remove-host confirmation dialog.
 pub const REMOVE_CONFIRM: &str = "host-remove";
-/// Anchor key for the desktop tool-strip button.
-pub const TRIGGER_KEY: &str = "host-switcher-trigger";
 /// Anchor key for the phone drawer row trigger.
 pub const DRAWER_TRIGGER_KEY: &str = "drawer-host-switcher";
 /// Anchor key for the offline screen header trigger.
@@ -159,7 +157,7 @@ impl Default for HostSwitcherUi {
             is_desktop: !cfg!(target_arch = "wasm32"),
             is_local_supervised: false,
             device_auth: None,
-            anchor: TRIGGER_KEY.to_owned(),
+            anchor: DRAWER_TRIGGER_KEY.to_owned(),
             renaming_id: None,
             rename_input: TextEdit::default(),
             rename_error: None,

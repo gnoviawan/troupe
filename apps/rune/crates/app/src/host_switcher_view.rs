@@ -1,19 +1,18 @@
-//! Host switcher trigger, popover, and remove confirmation dialog (`HostSwitcher.tsx`).
+//! Host switcher trigger, popover, and remove confirmation dialog (`HostSwitcher.tsx`): the
+//! labeled row on the phone drawer and the offline screen. The tool strip lists the same
+//! computers in the Remote popover (`remote_access_popover_open_view`).
 
 use model::remote_access::copy;
 use model::remote_cache::LOCAL_HOST_ID;
-use rune::{Align, Color, El, Key, KeyEvent, Side, Tx, col, el, icon, row, text, text_input};
+use rune::{Color, El, Key, KeyEvent, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::{ConfirmDialog, ConfirmVariant, ModalSurface, Placement, at_anchor};
 use ui::paint::shadows;
-use ui::shell;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
-use crate::host_switcher::{
-    DRAWER_TRIGGER_KEY, DisplayHost, HostTag, KEY, OFFLINE_TRIGGER_KEY, REMOVE_CONFIRM, TRIGGER_KEY,
-};
+use crate::host_switcher::{DisplayHost, HostTag, KEY, REMOVE_CONFIRM};
 use crate::offline_host_view::offline_chats_section;
 
 fn glyph(name: &str) -> &'static rune::Icon {
@@ -22,15 +21,6 @@ fn glyph(name: &str) -> &'static rune::Icon {
 
 fn host_icon(is_local: bool) -> &'static rune::Icon {
     if is_local { glyph("Monitor") } else { glyph("Server") }
-}
-
-/// Tool-strip button (`ShellToolStrip` slot above the connection lamp).
-pub fn tool_strip_button(s: &State, t: &'static Tokens) -> El {
-    let local = s.host_switcher.is_desktop && s.host_switcher.active_host_id == LOCAL_HOST_ID;
-    let open = s.overlays.is_open(KEY) && s.host_switcher.anchor == TRIGGER_KEY;
-    shell::tool_button(t, host_icon(local), "Switch host", open, false, None)
-        .key(TRIGGER_KEY)
-        .on_press(|s: &mut State| s.toggle_host_switcher(TRIGGER_KEY))
 }
 
 /// Labeled row trigger used in the phone drawer and offline screen header.
@@ -260,12 +250,7 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .focus_return(anchor_key)
         .child(body);
     let panel = shadows(panel, &t.shadows.elevation_md).modal_surface(true, |s: &mut State| s.close(KEY));
-    if anchor_key == DRAWER_TRIGGER_KEY || anchor_key == OFFLINE_TRIGGER_KEY {
-        at_anchor(anchor_key, Placement::BottomStart, 6.0, panel, layer);
-    } else {
-        // Match React's `side="left" align="end"` so the tool-strip popover grows upward inside the window.
-        layer.push(panel.anchored(anchor_key, Side::Left, Align::End, 6.0).anchored_round());
-    }
+    at_anchor(anchor_key, Placement::BottomStart, 6.0, panel, layer);
 }
 
 fn host_row(

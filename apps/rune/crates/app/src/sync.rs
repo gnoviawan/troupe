@@ -63,9 +63,6 @@ pub(crate) enum Pending {
     WriteSidebarLayout(Box<(model::sidebar_layout::Layout, crate::sidebar_sync::Write)>),
     /// The sidebar layout read again after a lost race, with the next attempt of the oldest op.
     RereadSidebarLayout(u32),
-    /// The tool strip's `pairing.create`. The generation drops a reply from an
-    /// earlier opening or request.
-    StripPairing(u64),
     ReadActiveProject,
     ReadPrefs,
     /// `project-prefs` read again on a new link after they were unreadable (`sidebar_sync`).
@@ -950,7 +947,6 @@ impl State {
             return;
         };
         match pending {
-            Pending::StripPairing(generation) => self.strip_pairing_replied(generation, result),
             Pending::ReadSidebarLayout => self.sidebar_read(result),
             Pending::WriteSidebarLayout(write) => {
                 let (next, write) = *write;

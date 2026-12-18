@@ -237,7 +237,6 @@ pub const REMOTE_ACCESS_COPY: &[(&str, &str)] = &[
     ("setup.open.connected", "{device} connected"),
     ("setup.open.approve", "Does {device} show {code}?"),
     ("setup.open.later", "I'll do this later"),
-    ("popover.writes.description", "Applies right away."),
     ("popover.settings", "Remote access settings"),
     ("firstRun.phone.title", "Open Troupe from your phone"),
     ("firstRun.phone.body", "Takes a minute. You can do it later in Settings."),

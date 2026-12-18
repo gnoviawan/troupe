@@ -3,7 +3,7 @@ use client::link::Status;
 use super::connection::{self, Channel};
 
 #[test]
-fn the_lamp_names_the_worse_channel_and_a_host_offline_retry() {
+fn the_log_names_the_worse_channel() {
     assert_eq!(
         connection::summary(Channel::Connected, Channel::Connected),
         "Connected"
@@ -23,10 +23,6 @@ fn the_lamp_names_the_worse_channel_and_a_host_offline_retry() {
     assert_eq!(
         connection::summary(Channel::HostOffline, Channel::Reconnecting),
         "Host offline"
-    );
-    assert_eq!(
-        connection::tooltip(Channel::HostOffline, Channel::Connected),
-        "Host offline. Select to retry."
     );
     assert_eq!(
         connection::worst(Channel::Connecting, Channel::Disconnected),

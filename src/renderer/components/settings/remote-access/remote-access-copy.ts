@@ -289,8 +289,7 @@ export const REMOTE_ACCESS_COPY = {
   'setup.open.approve': 'Does {device} show {code}?',
   'setup.open.later': "I'll do this later",
 
-  // Spec section 7: the compact tool-strip popover (React desktop)
-  'popover.writes.description': 'Applies right away.',
+  // Spec section 7: the tool-strip popover's way to this page
   'popover.settings': 'Remote access settings',
 
   // Spec section 3.1: the last first-run card (replaces the writes switch)

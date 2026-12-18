@@ -1,52 +1,85 @@
-import type { ConnectLinkStatus } from '@shared/types/generated/protocol'
+import type {
+  ConnectLinkStatus,
+  DeviceAccess,
+  DevicePublic
+} from '@shared/types/generated/protocol'
 import type { RemoteStatus } from '@shared/types/ipc.types'
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useRemoteAccessSetupStore } from '@/components/settings/remote-access/setup-store'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import {
+  _resetDeviceTrustStoreForTesting,
+  recordPendingApprovalCode
+} from '@/hooks/use-device-trust'
+import type { AcpTransport } from '@/lib/acp-transport'
+import { type SavedHost, savedHostsStore } from '@/lib/saved-hosts'
+import type { FleetHostRecord } from '@/lib/troupe-connect/client'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
+import { useShownConnectionStore } from '@/stores/connection-status-store'
 import { useRemoteStatusStore } from '@/stores/remote-status-store'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
 import { RemoteAccessPopover } from './RemoteAccessPopover'
 
-vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
+const { desktopRef, transportRef, saved, switchHost } = vi.hoisted(() => ({
+  desktopRef: { current: true },
+  transportRef: { current: null as Partial<AcpTransport> | null },
+  saved: new Map<string, SavedHost>(),
+  switchHost: vi.fn()
+}))
 
+vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
 vi.mock('@/lib/tauri-runtime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/tauri-runtime')>()),
-  isTauriContext: () => true
+  isTauriContext: () => desktopRef.current
 }))
-
-const { hostWritesRef, setAllowWrites } = vi.hoisted(() => ({
-  hostWritesRef: { current: false as boolean | null },
-  setAllowWrites: vi.fn(async () => {})
+vi.mock('@/hooks/use-server-remote-policy', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/use-server-remote-policy')>()),
+  useServerRemotePolicy: () => 'unrestricted'
 }))
-vi.mock('@/hooks/use-host-remote-writes', () => ({
-  withDesktopRemoteLock: <T,>(run: () => Promise<T>) => run(),
-  useHostRemoteWrites: () => hostWritesRef.current,
-  useSetHostRemoteWrites: () => ({
-    saving: false,
-    error: null,
-    unavailableReason: null,
-    setAllowWrites
+vi.mock('@/hooks/use-server-admits-remote-writes', () => ({
+  useServerAdmitsRemoteWrites: () => true
+}))
+vi.mock('@/lib/acp-transport', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/acp-transport')>()),
+  getAcpTransport: () => transportRef.current
+}))
+vi.mock('@/lib/host-context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/host-context')>()),
+  switchHost
+}))
+vi.mock('@/lib/saved-hosts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/saved-hosts')>()
+  // One store, as the app's singleton is: the picker's effects key on it.
+  const store = actual.createSavedHostStore({
+    getAll: async () => [...saved.values()],
+    put: async (host) => {
+      saved.set(host.id, host)
+    },
+    delete: async (id) => {
+      saved.delete(id)
+    },
+    clear: async () => saved.clear()
   })
-}))
+  return { ...actual, savedHostsStore: () => store }
+})
 
-const STOPPED: RemoteStatus = {
-  running: false,
+const RUNNING: RemoteStatus = {
+  running: true,
   url: 'http://127.0.0.1:5123',
   port: 5123,
   bindMode: 'localhost',
   bindHost: '127.0.0.1',
   tunnelUrl: null,
-  allowWrites: false,
+  allowWrites: true,
   remotePolicy: 'unrestricted'
 }
 
 const HOST: ConnectLinkStatus = {
   connectUrl: 'https://connect.usetroupe.dev',
-  displayName: 'HOME',
+  displayName: 'contabo',
   e2eeOnly: false,
-  hostId: 'host-local',
+  hostId: 'host-contabo',
   linked: false,
   relayConnected: false,
   workspaceRoot: '/w'
@@ -56,208 +89,318 @@ const SESSION = {
   connectUrl: 'https://connect.usetroupe.dev',
   sessionToken: 't',
   issuerPublicSpki: 'spki',
-  user: { githubUserId: 1, githubLogin: 'ana-dev', avatarUrl: null }
+  user: { githubUserId: 1, githubLogin: 'gnoviawan', avatarUrl: null }
+}
+
+const PHONE: DevicePublic = {
+  id: 'dev-phone',
+  name: 'Safari on iPhone',
+  platform: 'iOS',
+  firstSeen: 1_700_000_000_000,
+  lastSeen: 1_700_000_000_000,
+  access: 'view-only',
+  approval: 'pending',
+  revoked: false
+}
+
+const HOME: FleetHostRecord = {
+  hostId: 'host-home',
+  displayName: 'HOME',
+  publicSpki: 'spki-home',
+  e2eeOnly: false,
+  online: false,
+  relayConnected: false,
+  lastSeenAtMs: 1_700_000_000_000,
+  managedHostname: null,
+  routes: [],
+  repos: []
+}
+
+/** HOME, saved on this device as a paired computer. */
+async function saveHome(): Promise<void> {
+  await savedHostsStore().upsertHost(
+    { id: 'host-home', displayName: 'HOME', publicSpki: 'spki-home', generation: 1 },
+    [{ url: 'https://home.example.com', kind: 'tunnel', source: 'advertised' }]
+  )
+}
+
+/** A host with `devices`; Allow and Deny change them as the server would. */
+function deviceHost(devices: DevicePublic[]) {
+  let list = devices
+  const update = (id: string, patch: Partial<DevicePublic>): DevicePublic => {
+    list = list.map((d) => (d.id === id ? { ...d, ...patch } : d))
+    return list.find((d) => d.id === id) as DevicePublic
+  }
+  return {
+    listDevices: vi.fn(async () => list),
+    approveDevice: vi.fn(async (id: string, _code: string, access: DeviceAccess) =>
+      update(id, { approval: 'approved', access })
+    ),
+    setDeviceAccess: vi.fn(async (id: string, access: DeviceAccess) => update(id, { access })),
+    rejectDevice: vi.fn(async (id: string) => update(id, { approval: 'rejected' })),
+    getAuthenticatedDeviceId: () => null,
+    onEvent: () => () => {}
+  } satisfies Partial<AcpTransport>
 }
 
 const initialize = vi.fn(async () => {})
 
-function state(over: {
-  remote?: Partial<RemoteStatus>
+function given(over: {
   host?: Partial<ConnectLinkStatus>
   signedIn?: boolean
+  fleet?: FleetHostRecord[]
 }): void {
-  useRemoteStatusStore.setState({ status: { ...STOPPED, ...over.remote } })
+  useRemoteStatusStore.setState({ status: RUNNING })
   useTroupeConnectStore.setState({
     initialize,
+    refresh: vi.fn(async () => {}),
     loading: false,
     linkingHost: false,
     session: over.signedIn ? SESSION : null,
     hostStatus: { ...HOST, ...over.host },
-    entitlement: null,
-    fleetHosts: [],
+    entitlement: over.signedIn ? { plan: 'free', maxHosts: 3, activeHosts: 2 } : null,
+    fleetHosts: over.fleet ?? [],
     quotaExceeded: null,
     meta: null
   })
 }
 
-function renderPopover(): HTMLElement {
+function renderRemote(): void {
   render(
     <TooltipProvider>
       <RemoteAccessPopover />
     </TooltipProvider>
   )
-  fireEvent.click(screen.getByRole('button', { name: 'Remote access' }))
-  return screen.getByTestId('remote-access-popover')
 }
 
-const ONLINE = { signedIn: true, host: { linked: true, relayConnected: true } }
+function remoteButton(): HTMLElement {
+  return screen.getByTestId('remote-button')
+}
 
-describe('RemoteAccessPopover (compact status popover, #2840)', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    hostWritesRef.current = false
-    useRemoteAccessSetupStore.setState({
-      open: false,
-      startStep: null,
-      source: null,
-      pageIntent: null
-    })
-    useSettingsModalStore.setState({ view: null, appPage: null })
+function openPopover(): HTMLElement {
+  fireEvent.click(remoteButton())
+  return screen.getByTestId('remote-popover')
+}
+
+const share = (popover: HTMLElement) =>
+  within(popover).getByRole('region', { name: 'Share this computer' })
+const openList = (popover: HTMLElement) =>
+  within(popover).getByRole('region', { name: 'Open another computer' })
+
+const SHARED = { signedIn: true, host: { linked: true, relayConnected: true } }
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  desktopRef.current = true
+  transportRef.current = deviceHost([])
+  saved.clear()
+  useShownConnectionStore.setState({ controlChannel: 'connected', terminalChannel: 'connected' })
+  useRemoteAccessSetupStore.setState({
+    open: false,
+    startStep: null,
+    source: null,
+    pageIntent: null
   })
+  useSettingsModalStore.setState({ view: null, appPage: null })
+})
 
-  it('link lost: says so and Link again relinks this computer', () => {
-    const linkCurrentHost = vi.fn(async () => true)
-    state({ signedIn: true, host: { linked: true, relayConnected: false, linkLost: true } })
-    useTroupeConnectStore.setState({ linkCurrentHost })
-    const popover = renderPopover()
-    expect(popover).toHaveAttribute('data-state-name', 'link-lost')
-    expect(within(popover).getByRole('status')).toHaveTextContent("Troupe Connect lost HOME's link")
-    fireEvent.click(within(popover).getByRole('button', { name: 'Link again' }))
-    expect(linkCurrentHost).toHaveBeenCalledWith({ displayName: 'HOME' })
-  })
+afterEach(() => {
+  _resetDeviceTrustStoreForTesting()
+})
 
-  it('off: the status line and Set up remote access, which starts the guided flow', () => {
-    state({})
-    const popover = renderPopover()
+describe('Remote button and popover (build contract 2026-12-18, slice A)', () => {
+  it('not set up: a grey Remote button; Set up starts the guided flow', () => {
+    given({})
+    renderRemote()
+    expect(remoteButton()).toHaveAccessibleName('Remote')
+    expect(remoteButton()).toHaveTextContent('Remote')
+    expect(remoteButton()).toHaveAttribute('data-lamp', 'muted')
+
+    const popover = openPopover()
     expect(initialize).toHaveBeenCalled()
-    expect(popover).toHaveAttribute('data-state-name', 'not-set-up')
-    expect(within(popover).getByRole('status')).toHaveTextContent('Remote access is off')
-    // The tunnel form and the old switches left the popover.
-    expect(within(popover).queryByRole('switch')).toBeNull()
-    expect(within(popover).queryByText(/Web address|Quick|Enable remote access/)).toBeNull()
-
-    fireEvent.click(within(popover).getByRole('button', { name: 'Set up remote access' }))
-    expect(useRemoteAccessSetupStore.getState()).toMatchObject({
-      open: true,
-      source: 'popover',
-      startStep: null
-    })
-  })
-
-  it('online, view only: Open on another device jumps to the QR step', () => {
-    state(ONLINE)
-    const popover = renderPopover()
-    expect(within(popover).getByRole('status')).toHaveTextContent('HOME is online')
-    expect(popover).toHaveTextContent(
-      'Your devices can open it at app.usetroupe.dev. They can only view.'
+    expect(within(popover).getByRole('heading', { name: 'Remote' })).toBeInTheDocument()
+    expect(within(share(popover)).getByRole('status')).toHaveTextContent('Remote access is off')
+    expect(share(popover)).toHaveTextContent(
+      'Open contabo from your phone or another computer. Two steps, about a minute.'
     )
-    const writes = within(popover).getByRole('switch', { name: /Let my devices make changes/ })
-    expect(writes).not.toBeChecked()
-    expect(popover).toHaveTextContent('Applies right away.')
-
-    fireEvent.click(within(popover).getByRole('button', { name: 'Open on another device' }))
-    expect(useRemoteAccessSetupStore.getState()).toMatchObject({ open: true, startStep: 'open' })
-  })
-
-  it('the switch applies "Let my devices make changes" right away', () => {
-    state(ONLINE)
-    const popover = renderPopover()
-    fireEvent.click(within(popover).getByRole('switch', { name: /Let my devices make changes/ }))
-    expect(setAllowWrites).toHaveBeenCalledWith(true)
-  })
-
-  it('online, can make changes: the switch is on and the strip icon is lit', () => {
-    hostWritesRef.current = true
-    state(ONLINE)
-    const popover = renderPopover()
-    expect(popover).toHaveTextContent(
-      'Your devices can open it at app.usetroupe.dev and make changes.'
+    expect(openList(popover)).toHaveTextContent(
+      'Sign in during setup and your other computers appear here.'
     )
-    expect(
-      within(popover).getByRole('switch', { name: /Let my devices make changes/ })
-    ).toBeChecked()
-    const icon = screen.getByRole('button', { name: 'Remote access' }).querySelector('svg')
-    expect(icon?.getAttribute('class')).toContain('text-connection')
+    expect(within(popover).queryByRole('button', { name: 'Add a computer' })).toBeNull()
+
+    fireEvent.click(within(popover).getByRole('button', { name: 'Set up' }))
+    expect(useRemoteAccessSetupStore.getState()).toMatchObject({ open: true, source: 'popover' })
   })
 
-  it('administrator view only: the switch is off and disabled with the reason', () => {
-    hostWritesRef.current = true
-    state({ ...ONLINE, remote: { remotePolicy: 'view-only' } })
-    const popover = renderPopover()
-    const writes = within(popover).getByRole('switch', { name: /Let my devices make changes/ })
-    expect(writes).toBeDisabled()
-    expect(writes).not.toBeChecked()
-    expect(popover).toHaveTextContent('Set to view only by your administrator.')
-    // The status line follows the same value as the switch (#2983).
-    expect(popover).toHaveTextContent(
-      'Your devices can open it at app.usetroupe.dev. They can only view.'
-    )
-    expect(popover).not.toHaveTextContent('and make changes')
+  it('connecting: the line waits, with no action', () => {
+    given({ signedIn: true, host: { linked: true, relayConnected: false } })
+    renderRemote()
+    expect(remoteButton()).toHaveAttribute('data-lamp', 'spinner')
+    const popover = openPopover()
+    expect(within(share(popover)).getByRole('status')).toHaveTextContent('Connecting contabo…')
+    expect(share(popover)).toHaveTextContent('This takes a few seconds.')
+    expect(within(share(popover)).queryByRole('button')).toBeNull()
   })
 
-  it('while the host setting is unknown, the status line makes no claim about changes', () => {
-    hostWritesRef.current = null
-    state(ONLINE)
-    const popover = renderPopover()
-    expect(popover).toHaveTextContent('Your devices can open it at app.usetroupe.dev.')
-    expect(popover).not.toHaveTextContent('They can only view.')
-    expect(popover).not.toHaveTextContent('and make changes')
-    expect(
-      within(popover).getByRole('switch', { name: /Let my devices make changes/ })
-    ).not.toBeChecked()
-  })
+  it('online: shared, the Share switch is on, and Connect a device opens Add a device', () => {
+    given(SHARED)
+    renderRemote()
+    expect(remoteButton()).toHaveAttribute('data-lamp', 'connection')
+    const popover = openPopover()
+    expect(within(popover).getByText('@gnoviawan')).toBeInTheDocument()
+    expect(within(share(popover)).getByRole('status')).toHaveTextContent('contabo is shared')
+    expect(within(popover).getByRole('switch', { name: 'Share this computer' })).toBeChecked()
 
-  it('signed out while linked: Sign in again opens the flow at sign-in', () => {
-    state({ signedIn: false, host: { linked: true } })
-    const popover = renderPopover()
-    expect(within(popover).getByRole('status')).toHaveTextContent('You were signed out')
-    fireEvent.click(within(popover).getByRole('button', { name: 'Sign in again' }))
-    expect(useRemoteAccessSetupStore.getState()).toMatchObject({ open: true, startStep: null })
-  })
-
-  it('web address only: Open on another device goes to the page (pairing needs it)', () => {
-    state({ remote: { running: true, tunnelUrl: 'https://foo.trycloudflare.com#token=x' } })
-    const popover = renderPopover()
-    expect(popover).toHaveTextContent(
-      'Devices you pair can open it at https://foo.trycloudflare.com.'
-    )
-    fireEvent.click(within(popover).getByRole('button', { name: 'Open on another device' }))
-    expect(useRemoteAccessSetupStore.getState().open).toBe(false)
+    fireEvent.click(within(popover).getByRole('button', { name: 'Connect a device' }))
     expect(useSettingsModalStore.getState()).toMatchObject({
       view: 'app',
       appPage: 'remote-access'
     })
-    // The page opens Add a device when it mounts (#2859 review).
     expect(useRemoteAccessSetupStore.getState().pageIntent).toEqual({ kind: 'add-device' })
   })
 
-  it('at the computer limit, Show my computers asks the page to focus Your computers', () => {
-    state({ signedIn: true })
-    useTroupeConnectStore.setState({
-      quotaExceeded: { plan: 'free', maxHosts: 3, activeHosts: 3, message: 'limit' }
-    })
-    const popover = renderPopover()
-    expect(within(popover).getByRole('status')).toHaveTextContent('3 of 3 computers')
-    fireEvent.click(within(popover).getByRole('button', { name: 'Show my computers' }))
-    expect(useSettingsModalStore.getState()).toMatchObject({
-      view: 'app',
-      appPage: 'remote-access'
-    })
-    expect(useRemoteAccessSetupStore.getState().pageIntent).toEqual({
-      kind: 'focus',
-      anchor: 'remote-access-computers'
-    })
+  it('turning the Share switch off unlinks this computer from the account', () => {
+    const unlinkCurrentHost = vi.fn(async () => {})
+    given(SHARED)
+    useTroupeConnectStore.setState({ unlinkCurrentHost })
+    renderRemote()
+    const popover = openPopover()
+    fireEvent.click(within(popover).getByRole('switch', { name: 'Share this computer' }))
+    expect(unlinkCurrentHost).toHaveBeenCalled()
   })
 
-  it('administrator off: the status says so and offers only the settings link', () => {
-    state({ remote: { remotePolicy: 'off' } })
-    const popover = renderPopover()
-    expect(within(popover).getByRole('status')).toHaveTextContent('Turned off by your admin')
-    expect(within(popover).queryByRole('switch')).toBeNull()
+  it('open another computer: this window, why HOME is offline, then Add a computer', async () => {
+    given({ ...SHARED, fleet: [HOME] })
+    await saveHome()
+    renderRemote()
+    const popover = openPopover()
+    await within(openList(popover)).findByText('HOME')
     expect(
-      within(popover)
-        .getAllByRole('button')
-        .map((b) => b.textContent)
-    ).toEqual(['Remote access settings'])
+      within(openList(popover))
+        .getAllByRole('listitem')
+        .map((row) => row.textContent)
+    ).toEqual(['contaboThis window', "HOMETroupe isn't running there"])
+
+    fireEvent.click(within(popover).getByRole('button', { name: 'Add a computer' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Add a computer' })
+    expect(sheet).toHaveTextContent('Open it from here like contabo.')
+    expect(sheet).toHaveTextContent('Free plan: 1 of 3 spots left.')
+    expect(within(sheet).getByRole('tab', { name: 'It has a screen' })).toBeInTheDocument()
+    // The footer's Close, beside the corner ✕ every sheet has.
+    const close = within(sheet)
+      .getAllByRole('button', { name: 'Close' })
+      .find((button) => button.textContent === 'Close')
+    fireEvent.click(close as HTMLElement)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add a computer' })).toBeNull())
+  })
+
+  it('on the web, picking another computer opens it in this window', async () => {
+    desktopRef.current = false
+    given({ ...SHARED, fleet: [{ ...HOME, online: true }] })
+    await saveHome()
+    renderRemote()
+    const popover = openPopover()
+    fireEvent.click(await within(openList(popover)).findByRole('button', { name: 'HOME' }))
+    expect(switchHost).toHaveBeenCalledWith('host-home')
+  })
+
+  it('a device asking: the button counts it, and Allow, full control lets it in', async () => {
+    const transport = deviceHost([PHONE])
+    transportRef.current = transport
+    given(SHARED)
+    renderRemote()
+    await waitFor(() => expect(transport.listDevices).toHaveBeenCalled())
+    act(() => recordPendingApprovalCode(PHONE.id, '482913'))
+
+    expect(remoteButton()).toHaveAccessibleName('Remote · 1 asking')
+    expect(remoteButton()).toHaveAttribute('data-lamp', 'warning')
+    expect(screen.getByTestId('remote-button-asking')).toHaveTextContent('1')
+
+    const popover = openPopover()
+    const request = within(popover).getByTestId(`remote-request-${PHONE.id}`)
+    expect(request).toHaveTextContent('Safari on iPhone wants to join. It should show 482 913.')
+    fireEvent.click(within(request).getByRole('button', { name: 'Allow, full control' }))
+    await waitFor(() =>
+      expect(transport.setDeviceAccess).toHaveBeenCalledWith(PHONE.id, 'full-control')
+    )
+    expect(transport.approveDevice).toHaveBeenCalledWith(PHONE.id, '482913', 'view-only')
+  })
+
+  it('a device asking: View only lets it in as view only, and Deny turns it away', async () => {
+    const tablet = { ...PHONE, id: 'dev-tablet', name: 'Chrome on iPad' }
+    const transport = deviceHost([PHONE, tablet])
+    transportRef.current = transport
+    given(SHARED)
+    renderRemote()
+    await waitFor(() => expect(transport.listDevices).toHaveBeenCalled())
+    act(() => {
+      recordPendingApprovalCode(PHONE.id, '482913')
+      recordPendingApprovalCode(tablet.id, '111222')
+    })
+    expect(remoteButton()).toHaveAccessibleName('Remote · 2 asking')
+
+    const popover = openPopover()
+    const phone = within(popover).getByTestId(`remote-request-${PHONE.id}`)
+    fireEvent.click(within(phone).getByRole('button', { name: 'View only' }))
+    const pad = within(popover).getByTestId(`remote-request-${tablet.id}`)
+    fireEvent.click(within(pad).getByRole('button', { name: 'Deny' }))
+    await waitFor(() => expect(transport.rejectDevice).toHaveBeenCalledWith(tablet.id))
+    expect(transport.approveDevice).toHaveBeenCalledWith(PHONE.id, '482913', 'view-only')
+    expect(transport.setDeviceAccess).not.toHaveBeenCalled()
+  })
+
+  it('offline computer: this window lost its computer, and the line says why', () => {
+    desktopRef.current = false
+    given(SHARED)
+    useShownConnectionStore.setState({ controlChannel: 'host-offline' })
+    renderRemote()
+    expect(remoteButton()).toHaveAttribute('data-lamp', 'muted')
+    const popover = openPopover()
+    expect(within(share(popover)).getByRole('status')).toHaveTextContent('contabo is offline')
+    expect(share(popover)).toHaveTextContent("Troupe isn't running on contabo. Start it there.")
+    expect(within(share(popover)).queryByRole('button')).toBeNull()
+  })
+
+  it('signed out: Sign in again opens the guided flow', () => {
+    given({ signedIn: false, host: { linked: true } })
+    renderRemote()
+    expect(remoteButton()).toHaveAttribute('data-lamp', 'warning')
+    const popover = openPopover()
+    expect(within(share(popover)).getByRole('status')).toHaveTextContent('You were signed out')
+    fireEvent.click(within(popover).getByRole('button', { name: 'Sign in again' }))
+    expect(useRemoteAccessSetupStore.getState()).toMatchObject({ open: true, source: 'popover' })
   })
 
   it('Remote access settings opens the page', () => {
-    state({})
-    const popover = renderPopover()
+    given({})
+    renderRemote()
+    const popover = openPopover()
     fireEvent.click(within(popover).getByRole('button', { name: 'Remote access settings' }))
     expect(useSettingsModalStore.getState()).toMatchObject({
       view: 'app',
       appPage: 'remote-access'
     })
+  })
+
+  it('keyboard: Tab follows the visual order and Escape closes back to the button', async () => {
+    given(SHARED)
+    renderRemote()
+    const popover = openPopover()
+    // Opening focuses the first control; Tab walks the rest in the order they show.
+    await waitFor(() =>
+      expect(within(popover).getByRole('switch', { name: 'Share this computer' })).toHaveFocus()
+    )
+    const order = Array.from(popover.querySelectorAll<HTMLElement>('button:not([disabled])')).map(
+      (el) => el.getAttribute('aria-label') ?? el.textContent
+    )
+    expect(order).toEqual([
+      'Share this computer',
+      'Connect a device',
+      'Add a computer',
+      'Remote access settings'
+    ])
+    fireEvent.keyDown(popover, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('remote-popover')).toBeNull())
+    expect(remoteButton()).toHaveFocus()
   })
 })

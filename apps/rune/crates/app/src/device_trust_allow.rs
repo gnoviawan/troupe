@@ -15,7 +15,6 @@ use crate::device_trust::DeviceTrustCall;
 impl State {
     /// Allow a pending device with `access`. Checks the device's 6-digit code: the live
     /// `device.paired` one, else the one typed in its row. Sends nothing without one.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the redesign's slices call this; drop this when one does"))]
     pub(crate) fn allow_device(&mut self, device_id: &str, access: DeviceAccess) {
         if !self.device_trust_policy().allows_device_trust() {
             return;
