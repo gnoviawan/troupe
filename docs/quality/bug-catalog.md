@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
+Progress on rows that aren't skipped: partial 6, tested 5, todo 852.
 
 ## Rows
 
@@ -47,7 +47,7 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `1b48f3372` | 2026-12-17 | #2994 | remote | in scope | todo |  |  | fix(remote): keep hidden web sessions alive and make offline Reconnect reach the host (#2994) |
 | `551d74d07` | 2026-12-17 | #2972 | rune | in scope | todo |  |  | fix(rune): make Computer Use and the agent browser work in Rune desktop (#2972) |
 | `a6ce3b203` | 2026-12-17 | #2991 | remote | in scope | todo |  |  | fix(remote): hold device-session HTTP until /ws signs the device in (#2991) |
-| `838ea319a` | 2026-12-17 | #2992 | remote | in scope | todo |  |  | fix(remote): drop a revoked device key and stop retrying (#2992) |
+| `838ea319a` | 2026-12-17 | #2992 | remote | in scope | todo | the model part is copy only; refusing a revoked key lives in the client crate: P1.3 |  | fix(remote): drop a revoked device key and stop retrying (#2992) |
 | `4e48a3a36` | 2026-12-17 | #2989 | connect | in scope | todo |  |  | fix(connect): computer list loading state and web-client toasts (#2989) |
 | `15e44af05` | 2026-12-16 |  | - | in scope | todo |  |  | Fix Rail filter review findings in both clients |
 | `ef64e4723` | 2026-12-16 |  | rail | in scope | todo |  |  | fix(rail): match the needs-you count to drawn rows; keep renamed rows shown |
@@ -85,7 +85,7 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `e16635539` | 2026-12-14 | #2923 | auth | in scope | todo |  |  | fix(auth): the direct desktop skips compat device enrollment (#2923) |
 | `586cf6205` | 2026-12-14 | #2898 | rune | in scope | todo |  |  | fix(rune): send attachments as bytes and hide local openers on a remote host (#2898) |
 | `8ec77d72b` | 2026-12-14 | #2924 | acp | in scope | todo |  |  | fix(acp): recover when npx cannot find a cached agent executable on any shell (#2924) |
-| `93657eff2` | 2026-12-14 | #2919 | connect | in scope | todo |  |  | fix(connect): open a server's own domain straight in, without the Connect lobby (#2919) |
+| `93657eff2` | 2026-12-14 | #2919 | connect | in scope | todo | the model part is copy only; opening a direct domain lives in the client crate: P1.3 |  | fix(connect): open a server's own domain straight in, without the Connect lobby (#2919) |
 | `3eb0044f3` | 2026-12-14 | #2920 | connect | in scope | todo |  |  | fix(connect): treat inbound frames as liveness during resubscribe (React + Rune) (#2920) |
 | `18dee71d7` | 2026-12-14 | #2921 | rune | in scope | todo |  |  | fix(rune): authenticate HTTP and the direct terminal with the enrolled device (#2921) |
 | `f51f616cc` | 2026-12-14 | #2915 | ws | in scope | todo |  |  | fix(ws): serve cursor subscribes from the ring or the log tail, not a full log read (#2915) |
@@ -96,12 +96,12 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `59c442628` | 2026-12-14 | #2895 | rune | in scope | todo |  |  | fix(rune): gate Git and GitHub writes on a read-only server and port the worktree write block (#2895) |
 | `c86cf17e7` | 2026-12-14 | #2894 | rune | in scope | todo |  |  | fix(rune): send LF for Shift+Enter in the terminal and toast a failed write once (#2894) |
 | `d1de4e05e` | 2026-12-13 | #2867 | rune | in scope | todo |  |  | fix(rune): list Computer Use in Troupe tools, with each tool's icon and line (#2867) |
-| `67e59a931` | 2026-12-13 | #2866 | connect | in scope | todo |  |  | fix(connect): web sign-in on self-hosted hosts uses the poll flow (#2866) |
+| `67e59a931` | 2026-12-13 | #2866 | connect | in scope | todo | the model part is copy only; the poll sign-in flow lives in the client crate: P1.3 |  | fix(connect): web sign-in on self-hosted hosts uses the poll flow (#2866) |
 | `dda1e13b3` | 2026-12-13 | #2757 | browser | in scope | todo |  |  | fix(browser): move the annotation crop write off the async runtime (#2757) |
 | `e990b278d` | 2026-12-13 | #2641 | terminal | needs Rune check | todo |  |  | fix(terminal): mark terminal disconnected on exit in primary init effect (#2641) |
 | `6b416bdb9` | 2026-12-13 | #2854 | rune | needs Rune check | todo |  |  | fix(rune): show the Rune fallback toast on desktop (#2854) |
 | `b84985dd1` | 2026-12-13 | #2837 | rune | in scope | todo |  |  | fix(rune): create the macOS tray after NSApplication launches (#2837) |
-| `2a6d16306` | 2026-12-13 | #2842 | connect | in scope | todo |  |  | fix(connect): allow full control from the Connect page in both clients, list this PC once, explain pairing under relay-only (#2842) |
+| `2a6d16306` | 2026-12-13 | #2842 | connect | in scope | partial | Connect fleet sync saves every computer except this one (tested). Host-side Allow full control: P1.5 | `fleet_sync_saves_every_computer_but_this_one` in `apps/rune/crates/model/src/connect_props_tests.rs` | fix(connect): allow full control from the Connect page in both clients, list this PC once, explain pairing under relay-only (#2842) |
 | `8166fb1f1` | 2026-12-13 | #2807 | rune | in scope | todo |  |  | fix(rune): editor held-save edges, explorer folders and document view parity (#2807) |
 | `2448b4cea` | 2026-12-12 | #2808 | rune | in scope | todo |  |  | fix(rune): settings rail arrows, phone drawer swipe, pairing Copied indicator, nightly retries (#2808) |
 | `f8cd8edeb` | 2026-12-12 | #2802 | rune | in scope | todo |  |  | fix(rune): git panel discard timing, toast pause, date locale and worktree symlinks (#2802) |
@@ -148,7 +148,7 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `e9295ef72` | 2026-12-11 | #2647 | rune | in scope | todo |  |  | fix(rune): wrap a long field title in the agent request card (#2647) |
 | `b7d921ac2` | 2026-12-11 | #2716 | remote | in scope | todo |  |  | fix(remote): follow-ups from the v1a review (#2716) |
 | `d81e8d86c` | 2026-12-11 | #2704 | rune | in scope | todo |  |  | fix(rune): one rail row after an agent switch and full chat references (#2704) |
-| `c4f2590f7` | 2026-12-11 | #2713 | rune | in scope | todo |  |  | fix(rune): remote access follow-ups for offline chats, host removal and push cache (#2713) |
+| `c4f2590f7` | 2026-12-11 | #2713 | rune | in scope | partial | the offline reader reads every block and skips handoff markers (tested). Durable rename and archive, push cache: P1.3 | `offline_transcripts_read_every_block_and_skip_handoff_markers` in `apps/rune/crates/model/src/remote_cache_props_tests.rs` | fix(rune): remote access follow-ups for offline chats, host removal and push cache (#2713) |
 | `ffd61bcc2` | 2026-12-11 | #2702 | rune | in scope | todo |  |  | fix(rune): git unstage-all race, stash actions, and worktree-aware changes panel (#2702) |
 | `5983995f3` | 2026-12-11 | #2705 | rune | in scope | todo |  |  | fix(rune): terminal Ctrl+V, phone key bar paste and focus, and the terminal limit message (#2705) |
 | `f05acdf40` | 2026-12-11 | #2706 | rune | in scope | todo |  |  | fix(rune): editor auto save and Overwrite/Reload after a refused save (#2706) |
@@ -165,7 +165,7 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `b19af35d4` | 2026-12-10 | #2681 | nightly | in scope | todo |  |  | fix(nightly): stop the build keychain auto-locking and the host MCP thread leak (#2681) |
 | `e5075b67d` | 2026-12-10 | #2656 | rune | in scope | todo |  |  | fix(rune): keep a multi-line command's tool row one line tall (#2656) |
 | `192abda03` | 2026-12-10 | #2652 | rune | in scope | todo |  |  | fix(rune): a new terminal takes the keyboard, as React's does (#2652) |
-| `dc5c39483` | 2026-12-10 | #2630 | rune | in scope | todo |  |  | fix(rune): single-use pairing on the desktop tunnel card and pairing panel follow-ups (#2630) |
+| `dc5c39483` | 2026-12-10 | #2630 | rune | in scope | tested | the pairing countdown follows the code's age alone, even while a New code request is in flight | `the_pairing_countdown_ignores_an_in_flight_new_code` in `apps/rune/crates/model/src/device_trust_props_tests.rs` | fix(rune): single-use pairing on the desktop tunnel card and pairing panel follow-ups (#2630) |
 | `870255017` | 2026-12-10 | #2659 | rune | in scope | todo |  |  | fix(rune): show the composer effort picker as a flyout like the classic app (#2659) |
 | `1890ba255` | 2026-12-10 | #2676 | rune | in scope | todo |  |  | fix(rune): zoom keys in a focused text field zoom the ui, not the browser page (#2676) |
 | `f87001e28` | 2026-12-09 | #2674 | rune | in scope | todo |  |  | fix(rune): keep a toast reachable over the open phone drawer (#2674) |
