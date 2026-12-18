@@ -2,6 +2,11 @@
 const BOT_LOGIN = 'github-actions[bot]'
 export const REVIEWS_PER_PAGE = 100
 
+// Every review this workflow posts ends with `<!-- termul-reviewer:<sha> -->`.
+// The prefix alone matches a review of any commit: Thermo reviews a PR once, so
+// a review of an earlier commit also means "already reviewed".
+export const MARKER_PREFIX = '<!-- termul-reviewer:'
+
 // True when github-actions[bot] already posted a review whose body carries
 // `marker`. Reviews from anyone else are ignored, so a user cannot paste the
 // marker to suppress a review. `fetchPage(page)` returns one page (1-based) of
