@@ -23,6 +23,12 @@ def commits():
             cur[3].append(line.strip())
     if cur: yield cur
 
+def md(text):
+    """Render text literally inside a Markdown table cell."""
+    for ch, rep in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("|", "\\|"), ("`", "\\`"), ("*", "\\*"), ("_", "\\_")):
+        text = text.replace(ch, rep)
+    return text
+
 rows=[]
 for h,d,s,files in commits():
     if not s.lower().startswith("fix"): continue
@@ -34,13 +40,13 @@ for h,d,s,files in commits():
     prod=[x for x in files if not is_test(x)]
     surv=lambda x: re.match(r"(src-tauri/|apps/rune/|crates/)",x) and x.endswith(".rs")
     if not files: cls,reason="skipped","no files"
-    elif all_(lambda x: x.startswith(".github/") or x.startswith("scripts/ci")) or re.match(r"ci\b",area): cls,reason="skipped","CI only"
+    elif all_(lambda x: x.startswith(".github/") or x.startswith("scripts/ci")): cls,reason="skipped","CI only"
     elif all_(lambda x: x.endswith((".md",".mdx")) or x.startswith("docs/")): cls,reason="skipped","docs only"
     elif all_(lambda x: x.startswith("landing/")): cls,reason="skipped","landing (out of scope)"
     elif all_(lambda x: x.endswith(".css")): cls,reason="skipped","CSS only"
     elif any(surv(x) for x in prod): cls,reason="in scope","Rust in code that survives"
     elif all_(lambda x: x.startswith(("src/renderer/","src/shared/")) or is_test(x) or x.endswith((".md",".json"))): cls,reason="needs Rune check","renderer only: test only if Rune has the same logic"
-    elif any(x.startswith(("tools/","scripts/")) for x in prod) and not any(x.startswith("src") for x in prod): cls,reason="skipped","tooling/scripts only"
+    elif prod and all(x.startswith(("tools/","scripts/")) for x in prod): cls,reason="skipped","tooling/scripts only"
     else: cls,reason="needs review","mixed or unrecognized paths"
     rows.append((h,d,pr.group(1) if pr else "",area,cls,reason,s,len(files)))
 c=collections.Counter(r[4] for r in rows)
@@ -64,6 +70,5 @@ out.append("| Commit | Date | PR | Area | Class | Status | Property | Test | Sub
 out.append("|---|---|---|---|---|---|---|---|---|")
 for h,d,pr,area,cls,reason,s,n in rows:
     st="todo" if cls in("in scope","needs Rune check","needs review") else reason
-    s2=s.replace("|","\\|")
-    out.append(f"| `{h}` | {d} | {('#'+pr) if pr else ''} | {area.replace('|','/')} | {cls} | {st} |  |  | {s2} |")
+    out.append(f"| `{h}` | {d} | {('#'+pr) if pr else ''} | {md(area)} | {cls} | {st} |  |  | {md(s)} |")
 print("\n".join(out))

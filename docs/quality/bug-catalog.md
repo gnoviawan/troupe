@@ -16,12 +16,12 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 ## Totals
 
 - in scope: 458
-- needs Rune check: 354
-- needs review: 45
-- skipped: 31
-  - skipped, CI only: 15
+- needs Rune check: 355
+- needs review: 50
+- skipped: 25
+  - skipped, CI only: 12
   - skipped, landing (out of scope): 7
-  - skipped, tooling/scripts only: 6
+  - skipped, tooling/scripts only: 3
   - skipped, no files: 2
   - skipped, CSS only: 1
 
@@ -63,7 +63,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `7795057ad` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): own-entry lookups, id-only reserve, folder places apart (#2957) |
 | `bd5f78854` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): a missed-frame read waits for a write sent in the same reply (#2957) |
 | `7e377c8d4` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): make the shared layout sync safe under races and reconnects (#2957) |
-| `1582c4f48` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): no layout table holds the id __proto__ (#2957) |
+| `1582c4f48` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): no layout table holds the id \_\_proto\_\_ (#2957) |
 | `070a6f012` | 2026-12-16 | #2956 | acp | in scope | todo |  |  | fix(acp): drive Windows agent stdio through tokio so an idle acp-agent thread stays parked (#2956) |
 | `f08ebaf40` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): read the sidebar layout from its watch's first frame (#2957) |
 | `3c8ee5000` | 2026-12-16 | #2843 | rune | in scope | todo |  |  | fix(rune): toast only after the installed agent config is saved (#2843) |
@@ -179,7 +179,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `6ef8abc00` | 2026-12-09 | #2623 | rune | in scope | todo |  |  | fix(rune): palette band, settings filter and history filter show focus and centre like React (#2623) |
 | `87c6e6035` | 2026-12-09 | #2637 | rune | in scope | todo |  |  | fix(rune): show streamed chat words on the arrival frame (#2637) |
 | `d51c61330` | 2026-12-09 | #2607 | rune | in scope | todo |  |  | fix(rune): retry Create automation and replay consent tickets (#2607) |
-| `3eedec470` | 2026-12-09 | #2635 | parity | skipped | tooling/scripts only |  |  | fix(parity): expose Rune labels the way React's accessibility tree does (#2635) |
+| `3eedec470` | 2026-12-09 | #2635 | parity | needs review | todo |  |  | fix(parity): expose Rune labels the way React's accessibility tree does (#2635) |
 | `59c4e82ce` | 2026-12-09 | #2584 | rune | in scope | todo |  |  | fix(rune): keep project env vars on a project-prefs write (#2584) |
 | `42b8fc949` | 2026-12-09 | #2617 | rune | in scope | todo |  |  | fix(rune): keep a symlinked client file during parallel tests (#2617) |
 | `48f144e93` | 2026-12-09 | #2615 | rune | in scope | todo |  |  | fix(rune): restore pending questions and elicitations (#2615) |
@@ -221,7 +221,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `0b733140f` | 2026-12-05 | #2442 | rune | in scope | todo |  |  | fix(rune): animate chat updates the agent host brings (#2442) |
 | `0f9306db5` | 2026-12-05 | #2361 | rune | in scope | todo |  |  | fix(rune): respawn a restored terminal tab whose PTY the host no longer runs (#2361) |
 | `7d0c3c8d9` | 2026-12-05 | #2371 | rune | in scope | todo |  |  | fix(rune): focus the remaining terminal after a terminal tab closes (#2371) |
-| `833c3679a` | 2026-12-05 | #2362 | rune | in scope | todo |  |  | fix(rune): keep the native launch config so the host-local credential reaches ssh_available (#2362) |
+| `833c3679a` | 2026-12-05 | #2362 | rune | in scope | todo |  |  | fix(rune): keep the native launch config so the host-local credential reaches ssh\_available (#2362) |
 | `d97c8030e` | 2026-12-05 | #2368 | rune | in scope | todo |  |  | fix(rune): wrap long MCP error text inside the error box (#2368) |
 | `dfdf2c72a` | 2026-12-05 | #2430 | rune | in scope | todo |  |  | fix(rune): reveal project actions hidden by SSH workspace (#2430) |
 | `bb7180869` | 2026-12-05 | #2428 | rune | in scope | todo |  |  | fix(rune): leave SSH workspace for rail project actions (#2428) |
@@ -234,7 +234,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `28eb7e612` | 2026-12-03 | #2333 | rune | in scope | todo |  |  | fix(rune): show the mode chip in the new-chat composer (#2333) |
 | `65363aae2` | 2026-12-03 | #2325 | workspace | needs Rune check | todo |  |  | fix(workspace): pane content no longer shifts up above an empty band (#2325) |
 | `97b1c6b0b` | 2026-12-03 | #2217 | acp | in scope | todo |  |  | fix(acp): start Antigravity on Windows and show its sign-in link (#2217) |
-| `cc2755179` | 2026-12-03 | #2320 | rune | in scope | todo |  |  | fix(rune): launch_from claims the launcher's warm session (#2320) |
+| `cc2755179` | 2026-12-03 | #2320 | rune | in scope | todo |  |  | fix(rune): launch\_from claims the launcher's warm session (#2320) |
 | `f32bb3652` | 2026-12-03 | #2311 | browser | in scope | todo |  |  | fix(browser): live address bar on SPA navigation, Copy-first annotate toolbar, copyable rulers (#2311) |
 | `1d18e1aaa` | 2026-12-03 | #2319 | rune | in scope | todo |  |  | fix(rune): turn the composer border beam (#2319) |
 | `29a5efb2b` | 2026-12-03 | #2318 | server | in scope | todo |  |  | fix(server): a desktop server starts when a project folder was deleted (#2318) |
@@ -284,7 +284,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `3ec4c4801` | 2026-11-24 | #2055 | acp | in scope | todo |  |  | fix(acp): install Google Antigravity on Linux by raising the archive download cap (#2055) |
 | `afd89301e` | 2026-11-24 | #2050 | antigravity-accounts | needs Rune check | todo |  |  | fix(antigravity-accounts): gate the unix-only BRAIN test constant so Windows clippy passes (#2050) |
 | `7713a20ee` | 2026-11-24 | #2040 | rune | in scope | todo |  |  | fix(rune): re-record the acp vectors after #2032 and port the Antigravity plan limit (R6a-4) (#2040) |
-| `80b2cc683` | 2026-11-24 | #1984 | mcp | in scope | todo |  |  | fix(mcp): give automation_apply_ops ops items a typed schema (#1984) |
+| `80b2cc683` | 2026-11-24 | #1984 | mcp | in scope | todo |  |  | fix(mcp): give automation\_apply\_ops ops items a typed schema (#1984) |
 | `9bc4cae6c` | 2026-11-24 | #1990 | parity | skipped | tooling/scripts only |  |  | fix(parity): mark any perceptual difference needs-review and make the React reference deterministic (#1990) |
 | `f602de936` | 2026-11-23 | #1978 | editor | needs Rune check | todo |  |  | fix(editor): show markdown images from local paths and in table cells (#1978) |
 | `69d0fadee` | 2026-11-22 | #1971 | chat | needs Rune check | todo |  |  | fix(chat): show the same agent tabs in the new chat picker as in a chat (#1971) |
@@ -313,7 +313,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `c16b9e8ea` | 2026-11-16 | #1858 | chat | in scope | todo |  |  | fix(chat): show one plan in the header and replace it in place (#1858) |
 | `6cc15a9c4` | 2026-11-15 | #1853 | mcp-catalog | needs review | todo |  |  | fix(mcp-catalog): keep the source card below the search box and the list (#1853) |
 | `7bc8868d6` | 2026-11-15 | #1852 | rename-notice | needs Rune check | todo |  |  | fix(rename-notice): re-measure the notice when the window gets its real size (#1852) |
-| `cf6584222` | 2026-11-13 | #1839 | - | in scope | todo |  |  | fix: satisfy clippy 1.100 needless_bool on Linux and Windows (#1839) |
+| `cf6584222` | 2026-11-13 | #1839 | - | in scope | todo |  |  | fix: satisfy clippy 1.100 needless\_bool on Linux and Windows (#1839) |
 | `62cd10cef` | 2026-11-13 | #1830 | mcp | in scope | todo |  |  | fix(mcp): resolve dropped duplicate server ids as aliases in automation steps (#1830) |
 | `b979cf3d8` | 2026-11-12 | #1837 | automation | in scope | todo |  |  | fix(automation): send literal MCP tool arguments in their declared JSON type (#1837) |
 | `275fc4de3` | 2026-11-12 | #1827 | acp | in scope | todo |  |  | fix(acp): keep raw error data out of prompt, load and resume replies (#1827) |
@@ -339,7 +339,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `f0ee5db04` | 2026-11-08 | #1792 | bug-report | in scope | todo |  |  | fix(bug-report): accept issue links under both repo names through the rename (#1792) |
 | `e71aaedc7` | 2026-11-08 | #1769 | browser | in scope | todo |  |  | fix(browser): count a change event as a finished webkit upload (#1769) |
 | `f10be9155` | 2026-11-08 | #1791 | rebrand | skipped | tooling/scripts only |  |  | fix(rebrand): keep the old repo URLs that 0.4.x servers need through the repo rename (#1791) |
-| `fdf7ecaa3` | 2026-11-08 | #1790 | ci | skipped | CI only |  |  | fix(ci): stop the Windows conformance build running out of memory (#1790) |
+| `fdf7ecaa3` | 2026-11-08 | #1790 | ci | needs review | todo |  |  | fix(ci): stop the Windows conformance build running out of memory (#1790) |
 | `6f88f97a5` | 2026-11-08 | #1789 | updates | needs Rune check | todo |  |  | fix(updates): tell AUR users to update with yay -S troupe (#1789) |
 | `6faac81d5` | 2026-11-07 | #1757 | install | in scope | todo |  |  | fix(install): preload the host libwayland for the Linux AppImage on Wayland (#1757) |
 | `b69fdaa2e` | 2026-11-07 | #1756 | mcp-catalog | needs Rune check | todo |  |  | fix(mcp-catalog): reserve the catalog source card's space while status loads (#1756) |
@@ -373,7 +373,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `aaec7a231` | 2026-11-03 | #1676 | chat | needs Rune check | todo |  |  | fix(chat): use the dim focus token on the earlier-steps button (#1676) |
 | `44929202b` | 2026-11-03 | #1675 | chat | needs Rune check | todo |  |  | fix(chat): stop a horizontal scrollbar flashing under the transcript when a prompt is sent (#1675) |
 | `c8081c492` | 2026-11-03 | #1673 | launcher | needs Rune check | todo |  |  | fix(launcher): stop prewarming the default agent before the saved one restores (#1673) |
-| `322f34bd3` | 2026-11-03 | #1672 | perf | skipped | tooling/scripts only |  |  | fix(perf): run the perf toolkit on dev and record where memory goes (#1672) |
+| `322f34bd3` | 2026-11-03 | #1672 | perf | needs review | todo |  |  | fix(perf): run the perf toolkit on dev and record where memory goes (#1672) |
 | `69a4506ea` | 2026-11-03 | #1671 | updater | needs Rune check | todo |  |  | fix(updater): skip symlinks when backing up app data before an update (#1671) |
 | `74516048a` | 2026-11-02 | #1661 | chat | in scope | todo |  |  | fix(chat): restore pending questions and model controls when a chat reopens mid-turn (#1661) |
 | `6809265a9` | 2026-11-02 | #1662 | mobile | needs Rune check | todo |  |  | fix(mobile): return the composer to the bottom after the keyboard closes (#1662) |
@@ -408,9 +408,9 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `4553e3cd7` | 2026-10-29 | #1558 | server-update | in scope | todo |  |  | fix(server-update): base64-decode manifest signatures before minisign verify (#1558) |
 | `7d78f3578` | 2026-10-28 | #1545 | chat | needs Rune check | todo |  |  | fix(chat): open external links only after the confirm dialog's Open (#1545) |
 | `83d4bbc41` | 2026-10-28 | #1551 | updater | needs Rune check | todo |  |  | fix(updater): clear stale update toasts and keep a re-checked download ready (#1551) |
-| `f9a8dec8e` | 2026-10-28 | #1546 | host-mcp | in scope | todo |  |  | fix(host-mcp): report no active turn as NO_ACTIVE_TURN instead of CANVAS_CLOSED (#1546) |
+| `f9a8dec8e` | 2026-10-28 | #1546 | host-mcp | in scope | todo |  |  | fix(host-mcp): report no active turn as NO\_ACTIVE\_TURN instead of CANVAS\_CLOSED (#1546) |
 | `ab04d3033` | 2026-10-27 | #1542 | mcp | needs Rune check | todo |  |  | fix(mcp): open the web OAuth popup without noopener (#1542) |
-| `dd7ed0060` | 2026-10-27 | #1539 | mcp | in scope | todo |  |  | fix(mcp): refuse unsafe OAuth sign-in links with MCP_UNSAFE_URL (#1539) |
+| `dd7ed0060` | 2026-10-27 | #1539 | mcp | in scope | todo |  |  | fix(mcp): refuse unsafe OAuth sign-in links with MCP\_UNSAFE\_URL (#1539) |
 | `9148d590f` | 2026-10-27 | #1525 | chat | in scope | todo |  |  | fix(chat): derive the Changed files panel from live git state (#1525) |
 | `7a9f599e6` | 2026-10-27 | #1520 | landing | skipped | landing (out of scope) |  |  | fix(landing): correct JSON-LD version, add real 404 page, fix sitemap (#1520) |
 | `1981b6654` | 2026-10-27 | #1515 | terminal | in scope | todo |  |  | fix(terminal): finish PTY teardown in the background so closing a terminal returns at once (#1515) |
@@ -436,7 +436,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `c0ac0429e` | 2026-10-19 | #1387 | chat | needs Rune check | todo |  |  | fix(chat): move agent capabilities into the model tooltip (#1387) |
 | `dc34439f0` | 2026-10-19 | #1395 | acp | in scope | todo |  |  | fix(acp): block a Claude account switch to a signed-out account (#1395) |
 | `fe4c6dd96` | 2026-10-19 | #1398 | acp | in scope | todo |  |  | fix(acp): read the agent's stdio through tokio so an idle acp-agent thread stays parked (#1398) |
-| `7d36cd06d` | 2026-10-19 | #1367 | theme | skipped | no files |  |  | fix(theme): join the LIGHT_CANVAS_DARKEN line to satisfy biome ci (#1367) |
+| `7d36cd06d` | 2026-10-19 | #1367 | theme | skipped | no files |  |  | fix(theme): join the LIGHT\_CANVAS\_DARKEN line to satisfy biome ci (#1367) |
 | `752a39ca5` | 2026-10-18 | #1383 | explorer | needs Rune check | todo |  |  | fix(explorer): keep verbatim Windows roots valid when listing and showing paths (#1383) |
 | `ef9296d80` | 2026-10-17 | #925 | theme | needs Rune check | todo |  |  | fix(theme): soften light canvas brightness (#925) |
 | `60430a539` | 2026-10-17 | #928 | chat | needs Rune check | todo |  |  | fix(chat): align and open queued prompts smoothly (#928) |
@@ -445,7 +445,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `1331ee2d4` | 2026-10-17 | #1361 | e2e | needs review | todo |  |  | fix(e2e): stop the scoped Playwright job flaking on launch, project click and chat title (#1361) |
 | `adb76dfa7` | 2026-10-17 | #1357 | editor | needs Rune check | todo |  |  | fix(editor): stop a save racing a rename from recreating the old file (#1357) |
 | `30573c9af` | 2026-10-17 | #1359 | terminal | needs Rune check | todo |  |  | fix(terminal): fall back to the App Preferences default shell when opening a terminal at a cwd (#1359) |
-| `3abe378fe` | 2026-10-17 | #1351 | acp | in scope | todo |  |  | fix(acp): redact and cap the error data the live agent_error sends to clients (#1351) |
+| `3abe378fe` | 2026-10-17 | #1351 | acp | in scope | todo |  |  | fix(acp): redact and cap the error data the live agent\_error sends to clients (#1351) |
 | `e1d331785` | 2026-10-17 | #1355 | mcp | in scope | todo |  |  | fix(mcp): refresh an expired OAuth token on a new chat instead of deleting it (#1355) |
 | `e81733931` | 2026-10-17 | #1356 | terminal | in scope | todo |  |  | fix(terminal): re-issue only the target terminal's claim when recovering a lost rotation (#1356) |
 | `82ee05784` | 2026-10-17 | #1353 | acp | needs Rune check | todo |  |  | fix(acp): tag the slash-command seq with its log epoch instead of a recovery flag (#1332) (#1353) |
@@ -458,7 +458,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `58c0d254b` | 2026-10-17 | #1339 | mcp | in scope | todo |  |  | fix(mcp): don't join a probe started before an OAuth token change (#1339) |
 | `730ebec7a` | 2026-10-17 | #1318 | acp | needs Rune check | todo |  |  | fix(acp): read switch re-splice sources from the host on desktop (#1318) |
 | `aab229ea8` | 2026-10-17 | #1322 | mcp | needs Rune check | todo |  |  | fix(mcp): clear OAuth and auto-probe state when an MCP server is deleted (#1322) |
-| `357d674b8` | 2026-10-17 | #1319 | terminal | needs Rune check | todo |  |  | fix(terminal): recover a lost desktop claim rotation through list_preserved (#1319) |
+| `357d674b8` | 2026-10-17 | #1319 | terminal | needs Rune check | todo |  |  | fix(terminal): recover a lost desktop claim rotation through list\_preserved (#1319) |
 | `c81cd2dc0` | 2026-10-17 | #1326 | explorer | needs Rune check | todo |  |  | fix(explorer): move open editor tabs when cut and paste moves their file (#1326) |
 | `39a77296f` | 2026-10-17 | #1328 | worktree | in scope | todo |  |  | fix(worktree): drop merge preview fields the IPC reply never carried (#1328) |
 | `cec0f8e7d` | 2026-10-17 | #1325 | acp | needs Rune check | todo |  |  | fix(acp): close the slash-command seq guard gaps on cleanup, new log epoch and abandoned splices (#1304) (#1325) |
@@ -482,7 +482,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `bb25216f6` | 2026-10-17 | #1291 | acp | needs Rune check | todo |  |  | fix(acp): keep only resolver-worded spawn errors verbatim (#1291) |
 | `55fbfbef7` | 2026-10-17 | #1292 | projects | needs Rune check | todo |  |  | fix(projects): keep a newer failed prefs save's retry when an older save succeeds (#1292) |
 | `ec57b4559` | 2026-10-17 | #1252 | chat | in scope | todo |  |  | fix(chat): keep installed skills and list them in Settings (#1252) |
-| `83e7cb974` | 2026-10-17 | #1191 | chat | in scope | todo |  |  | fix(chat): keep a chat on its live agent after a turn-scoped agent_error (#1191) |
+| `83e7cb974` | 2026-10-17 | #1191 | chat | in scope | todo |  |  | fix(chat): keep a chat on its live agent after a turn-scoped agent\_error (#1191) |
 | `5860540f7` | 2026-10-17 | #1282 | mcp | needs Rune check | todo |  |  | fix(mcp): re-probe after an OAuth change once the in-flight probe ends (#1282) |
 | `987ba877a` | 2026-10-17 | #1121 | acp | in scope | todo |  |  | fix(acp): run agent chats and the Claude auth preflight with the project env (#1121) |
 | `7631dffba` | 2026-10-17 | #1205 | acp | in scope | todo |  |  | fix(acp): refuse http redirects and cap the body on the registry fetch (#1205) |
@@ -566,7 +566,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `c9fea6e85` | 2026-10-13 | #1100 | ui | needs Rune check | todo |  |  | fix(ui): trap focus in ConfirmDialog and return it to the real trigger (#1100) |
 | `ee871c295` | 2026-10-13 | #1099 | build | needs review | todo |  |  | fix(build): silence the Vite jsx and PostCSS from warnings on dev start (#1099) |
 | `a2889d2cf` | 2026-10-13 | #1107 | acp | needs Rune check | todo |  |  | fix(acp): keep the chat live when Claude hits a usage limit (#1107) |
-| `f21b68824` | 2026-10-12 | #1090 | ci | skipped | CI only |  |  | fix(ci): add aarch64 linux ripgrep sidecar so termul-server arm64 builds (#1090) |
+| `f21b68824` | 2026-10-12 | #1090 | ci | needs review | todo |  |  | fix(ci): add aarch64 linux ripgrep sidecar so termul-server arm64 builds (#1090) |
 | `71cc29353` | 2026-10-12 | #1085 | acp | in scope | todo |  |  | fix(acp): stop Windows agent process leaks and console flashes (#1085) |
 | `92a7f9df4` | 2026-10-12 | #1083 | ui | needs Rune check | todo |  |  | fix(ui): consistent neutral focus state for every text field and select (#1083) |
 | `5715b6aab` | 2026-10-12 | #1077 | web | in scope | todo |  |  | fix(web): probe held sockets, wait to confirm lost prompts and tier transcript flushes (#1077) |
@@ -576,7 +576,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `270858748` | 2026-10-11 | #1058 | shell | needs Rune check | todo |  |  | fix(shell): align rail icons, mono-style group rows, drop rail project search (#1058) |
 | `bd4f56314` | 2026-10-11 | #1040 | chat | needs Rune check | todo |  |  | fix(chat): re-filter chat tab ownership on index load and keep non-portable tabs over manifest restore (#903) (#1040) |
 | `781a1bcf3` | 2026-10-11 | #1056 | git | needs Rune check | todo |  |  | fix(git): import the write-gate hook from its new path in the Diff tab (#1056) |
-| `06bc870ec` | 2026-10-11 | #1049 | chat | needs Rune check | todo |  |  | fix(chat): keep claude question prompts in the stepper when they carry _custom companions (#1049) |
+| `06bc870ec` | 2026-10-11 | #1049 | chat | needs Rune check | todo |  |  | fix(chat): keep claude question prompts in the stepper when they carry \_custom companions (#1049) |
 | `3e61d885a` | 2026-10-10 | #991 | chat | needs Rune check | todo |  |  | fix(chat): keep agent chats in their own project across switches and needs-you opens (#991) |
 | `790aa0ced` | 2026-10-10 | #990 | chat | in scope | todo |  |  | fix(chat): persist changed-files panel across reload and reconnect (#990) |
 | `b5cec9b9c` | 2026-10-10 | #988 | acp | in scope | todo |  |  | fix(acp): launch claude-code mode without an OS keychain (#988) |
@@ -592,7 +592,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `7af0ef3e0` | 2026-10-09 | #967 | build | in scope | todo |  |  | fix(build): add custom-protocol feature and guard raw release builds (#967) |
 | `74c40e975` | 2026-10-09 | #968 | window | in scope | todo |  |  | fix(window): harden main-window startup show against hangs and Wayland (#968) |
 | `008edb7c3` | 2026-10-09 | #966 | chat | needs Rune check | todo |  |  | fix(chat): render markdown-link file references as open-in-editor buttons (#966) |
-| `eb30656db` | 2026-10-09 | #965 | install | skipped | tooling/scripts only |  |  | fix(install): run curl-piped installer and drop disabled Homebrew macOS requirement (#965) |
+| `eb30656db` | 2026-10-09 | #965 | install | needs review | todo |  |  | fix(install): run curl-piped installer and drop disabled Homebrew macOS requirement (#965) |
 | `02ab2f778` | 2026-10-09 | #952 | mobile | needs review | todo |  |  | fix(mobile): shell live region and touch-size a11y floor (#952) |
 | `76fee09dc` | 2026-10-09 | #956 | mobile | needs review | todo |  |  | fix(mobile): system back closes every overlay (#956) |
 | `3a68958cd` | 2026-10-09 | #955 | mobile | needs Rune check | todo |  |  | fix(mobile): palette, TOC, snapshots, split pane, Files breadcrumb (#955) |
@@ -601,12 +601,12 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `dc8d2fcf5` | 2026-10-09 | #958 | updater | needs Rune check | todo |  |  | fix(updater): model the downloaded store state in the update toast test (#958) |
 | `f580dc178` | 2026-10-08 | #936 | acp | in scope | todo |  |  | fix(acp): render agent multi-question elicitations as styled question cards (#936) |
 | `a88ceaafb` | 2026-10-08 | #923 | chat | needs Rune check | todo |  |  | fix(chat): prevent duplicate image paste attachments (#923) |
-| `7f4b1ea2a` | 2026-10-07 | #933 | acp | in scope | todo |  |  | fix(acp): stop resurrecting superseded turns in persisted turn_active (#933) |
+| `7f4b1ea2a` | 2026-10-07 | #933 | acp | in scope | todo |  |  | fix(acp): stop resurrecting superseded turns in persisted turn\_active (#933) |
 | `32f646319` | 2026-10-07 | #921 | acp | needs review | todo |  |  | fix(acp): un-stick dead turns — reopen never attaches to dead agents, dead-agent chats always close (#921) |
 | `de641b953` | 2026-10-07 | #911 | acp | in scope | todo |  |  | fix(acp): align the Codex client with stable ACP duties (#911) |
 | `7d6def8f3` | 2026-10-06 | #920 | web | needs review | todo |  |  | fix(web): stamp isGitRepo from the git-branch probe so the launcher shows the worktree picker (#920) |
 | `7d2469757` | 2026-10-06 | #919 | web | needs review | todo |  |  | fix(web): optimistic project-switch layout swap + cross-project tab-leak guards, Playwright e2e suite (#919) |
-| `60178b3f5` | 2026-10-06 | #918 | web | needs Rune check | todo |  |  | fix(web): reload at #/c/<sessionId> lands on the running chat instead of the restored terminal (#918) |
+| `60178b3f5` | 2026-10-06 | #918 | web | needs Rune check | todo |  |  | fix(web): reload at #/c/&lt;sessionId&gt; lands on the running chat instead of the restored terminal (#918) |
 | `432f50277` | 2026-10-05 | #914 | web | needs Rune check | todo |  |  | fix(web): #907 web launcher selection/restore + WS reconnect token halt (#914) |
 | `9db44a46d` | 2026-10-05 | #906 | acp | needs Rune check | todo |  |  | fix(acp): bound streaming coalesce buffer and agent-controlled tool-call payloads (#906) |
 | `e1c86742d` | 2026-10-05 | #889 | server | in scope | todo |  |  | fix(server): backpressure the session writer instead of dropping burst records (#889) |
@@ -620,7 +620,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `22ef32b97` | 2026-10-04 | #851 | server | in scope | todo |  |  | fix(server): clippy cleanups in shared-claim verification (#851) |
 | `853edc8f9` | 2026-10-04 |  | web | in scope | todo |  |  | fix(web): terminal restart UX, multi-device PTY attach + web reaper, explorer FS watcher (#850 #851 #856) |
 | `72ac25a74` | 2026-10-04 |  | web | needs Rune check | todo |  |  | fix(web): derive open turn on resumeLiveSession; clear accepted turns on agent crash (#838, #846) |
-| `26eeca34b` | 2026-10-04 | #836 | server | in scope | todo |  |  | fix(server): dispatch note_session_registered through the EventSink trait (#836) |
+| `26eeca34b` | 2026-10-04 | #836 | server | in scope | todo |  |  | fix(server): dispatch note\_session\_registered through the EventSink trait (#836) |
 | `fd43c8566` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): terminate replay on durable holes, fan out agent chunks, derive turn state (#836 #846 #847 #838 #844c) |
 | `c84bcc790` | 2026-10-04 | #844 | web | needs Rune check | todo |  |  | fix(web): generation-gate catalog cache invalidation; restore type imports (#844) |
 | `106879a57` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): CodeRabbit fixes for state-dir precedence and question grace (#839, #841) |
@@ -672,7 +672,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `a2e9f8188` | 2026-09-20 | #716 | server | in scope | todo |  |  | fix(server): anti-bug remediation — git route guards, branch ops, shell fallback (#716) |
 | `c1411bc23` | 2026-09-17 | #714 | ux | in scope | todo |  |  | fix(ux): mobile UX + web honesty remediation round 2 (#714) |
 | `ec58b60b2` | 2026-09-16 | #713 | remote | in scope | todo |  |  | fix(remote): keep cloudflared pipes drained after URL is found (#713) |
-| `62f091330` | 2026-09-16 | #712 | acp | needs Rune check | todo |  |  | fix(acp): first-wins dedupe for promoted model/thought_level options (#712) |
+| `62f091330` | 2026-09-16 | #712 | acp | needs Rune check | todo |  |  | fix(acp): first-wins dedupe for promoted model/thought\_level options (#712) |
 | `5f5a5b2cd` | 2026-09-16 | #685 | desktop | in scope | todo |  |  | fix(desktop): re-grant fs scope for restored project roots after restart (#685) |
 | `75fc324fd` | 2026-09-16 | #692 | - | needs Rune check | todo |  |  | fix: add SSH profile delete context menu and unify SSH hover reveal (#692) |
 | `4988e6a82` | 2026-09-16 | #693 | acp | needs Rune check | todo |  |  | fix(acp): log remaining pre-persistence MCP JSON rejection branches (#693) |
@@ -680,11 +680,11 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `4d8be5dea` | 2026-09-16 | #706 | renderer | needs Rune check | todo |  |  | fix(renderer): payload-authoritative replay dedup on reconnect (#706) |
 | `676ba4493` | 2026-09-16 | #701 | renderer | needs Rune check | todo |  |  | fix(renderer): multi-method agent auth progression (#701) |
 | `cc185c14e` | 2026-09-16 | #707 | renderer | needs Rune check | todo |  |  | fix(renderer): responsive phone layout below 767px (#707) |
-| `0be5793b6` | 2026-09-16 | #710 | server | in scope | todo |  |  | fix(server): seed observer session in delete_session broadcast test (#710) |
+| `0be5793b6` | 2026-09-16 | #710 | server | in scope | todo |  |  | fix(server): seed observer session in delete\_session broadcast test (#710) |
 | `85fad2046` | 2026-09-16 | #699 | renderer | needs Rune check | todo |  |  | fix(renderer): load chat history after WS history-mode handshake (#699) |
 | `e3e1be735` | 2026-09-16 | #700 | renderer | needs Rune check | todo |  |  | fix(renderer): failed-session lifecycle with working retry and no corpse tabs (#700) |
 | `1293b19f3` | 2026-09-16 | #704 | server | in scope | todo |  |  | fix(server): protocol hygiene bundle (binary close, store caps, agent identity, delete session) (#704) |
-| `d93ac3f00` | 2026-09-16 | #702 | server | in scope | todo |  |  | fix(server): agent auth error code, read-only opens, subscribe not_found (#702) |
+| `d93ac3f00` | 2026-09-16 | #702 | server | in scope | todo |  |  | fix(server): agent auth error code, read-only opens, subscribe not\_found (#702) |
 | `410edc5f3` | 2026-09-16 | #698 | acp | in scope | todo |  |  | fix(acp): never persist replayed history on session load/resume (#698) |
 | `f569475d5` | 2026-09-16 | #697 | server | in scope | todo |  |  | fix(server): persist project registry across restarts by default (#697) |
 | `ba36dc895` | 2026-09-15 | #696 | server | in scope | todo |  |  | fix(server): fail-closed web auth token gate for public binds (#696) |
@@ -706,8 +706,8 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `00f17190c` | 2026-08-18 | #643 | chat | needs Rune check | todo |  |  | fix(chat): compact MCP badge with inline icon and scrollable popover (#643) |
 | `7080717a9` | 2026-08-17 | #638 | file-explorer | in scope | todo |  |  | fix(file-explorer): mobile back button returns to parent, not root (#638) |
 | `704201da1` | 2026-08-14 | #636 | web | in scope | todo |  |  | fix(web): reopen durable writer on subscribe and instant reconnect on long background (#636) |
-| `6cf2f5214` | 2026-08-13 | #633 | acp | needs Rune check | todo |  |  | fix(acp): recover web rate_limited turn-busy to queue on host→web switch (#633) |
-| `fd913359e` | 2026-08-13 | #630 | acp | in scope | todo |  |  | fix(acp): remove background title agent; use set_session_title MCP tool only (#630) |
+| `6cf2f5214` | 2026-08-13 | #633 | acp | needs Rune check | todo |  |  | fix(acp): recover web rate\_limited turn-busy to queue on host→web switch (#633) |
+| `fd913359e` | 2026-08-13 | #630 | acp | in scope | todo |  |  | fix(acp): remove background title agent; use set\_session\_title MCP tool only (#630) |
 | `2740bcb5e` | 2026-08-13 | #629 | plan | needs Rune check | todo |  |  | fix(plan): ensure termul-plan fence opener sits on its own line so it renders as a PlanPanel (#629) |
 | `4790bbe0b` | 2026-08-13 | #627 | plan | needs Rune check | todo |  |  | fix(plan): render termul-plan fence as PlanPanel via ChatMarkdownCode delegation (#627) |
 | `0e6d0e751` | 2026-08-13 | #626 | renderer | needs Rune check | todo |  |  | fix(renderer): switch native-menu hook to bubble phase so global menu opens (#626) |
@@ -734,15 +734,15 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `ec628eca2` | 2026-08-09 | #579 | mobile | needs Rune check | todo |  |  | fix(mobile): clamp AgentLauncher empty-state horizontal overflow at 390px (CAP-5) (#579) |
 | `064ccd008` | 2026-08-09 | #578 | web-resume | needs Rune check | todo |  |  | fix(web-resume): agent ID remap + URL-based chat routing for refresh survival (#578) |
 | `d74e4d897` | 2026-08-09 | #577 | nightly | needs review | todo |  |  | fix(nightly): server-binary sign path + Windows NSIS-only + MSI-optional scripts (#577) |
-| `aa47e9cde` | 2026-08-08 | #576 | release | skipped | tooling/scripts only |  |  | fix(release): normalize updater asset names (space->dot) to fix 404 downloads (#576) |
-| `be7f1c8a5` | 2026-08-08 | #574 | release | skipped | CI only |  |  | fix(release): publish_release reads server artifact at root (upload-artifact flattens server-collected/ contents) (#574) |
+| `aa47e9cde` | 2026-08-08 | #576 | release | skipped | tooling/scripts only |  |  | fix(release): normalize updater asset names (space-&gt;dot) to fix 404 downloads (#576) |
+| `be7f1c8a5` | 2026-08-08 | #574 | release | skipped | CI only |  |  | fix(release): publish\_release reads server artifact at root (upload-artifact flattens server-collected/ contents) (#574) |
 | `02b8f8c93` | 2026-08-08 | #572 | release | skipped | CI only |  |  | fix(release): use absolute path for termul-server signer sign (tauri CLI resolves relative paths from repo root, not the step's working-directory) (#572) |
 | `ac06afc3f` | 2026-08-08 | #570 | release | skipped | CI only |  |  | fix(release): drop --target from termul-server build (binary lands at target/release/) + diagnostic find (#570) |
-| `048205fa3` | 2026-08-08 | #568 | release | skipped | CI only |  |  | fix(release): drop APPLE_* env from tauri-action (unsigned macOS like v0.4.8) + disable standalone-server cache-on-failure (#568) |
-| `6bdca4dd4` | 2026-08-08 | #566 | release | skipped | CI only |  |  | fix(release): gate macOS preflight + codesign verify via env.APPLE_CERTIFICATE (secrets context unavailable in step if) (#566) |
-| `1ca4d8a92` | 2026-08-08 | #562 | release | skipped | CI only |  |  | fix(release): make macOS Apple preflight + codesign verification optional when APPLE_CERTIFICATE unset (#562) |
-| `67247f176` | 2026-08-07 | #557 | web | in scope | todo |  |  | fix(web): reconcile /fs/* containment policy with git/skills/search (CAP-2) (#557) |
-| `f3bf4d119` | 2026-08-07 | #556 | web | in scope | todo |  |  | fix(web): bind shared-live project_root to active project (CAP-1/CAP-8) (#556) |
+| `048205fa3` | 2026-08-08 | #568 | release | skipped | CI only |  |  | fix(release): drop APPLE\_\* env from tauri-action (unsigned macOS like v0.4.8) + disable standalone-server cache-on-failure (#568) |
+| `6bdca4dd4` | 2026-08-08 | #566 | release | skipped | CI only |  |  | fix(release): gate macOS preflight + codesign verify via env.APPLE\_CERTIFICATE (secrets context unavailable in step if) (#566) |
+| `1ca4d8a92` | 2026-08-08 | #562 | release | skipped | CI only |  |  | fix(release): make macOS Apple preflight + codesign verification optional when APPLE\_CERTIFICATE unset (#562) |
+| `67247f176` | 2026-08-07 | #557 | web | in scope | todo |  |  | fix(web): reconcile /fs/\* containment policy with git/skills/search (CAP-2) (#557) |
+| `f3bf4d119` | 2026-08-07 | #556 | web | in scope | todo |  |  | fix(web): bind shared-live project\_root to active project (CAP-1/CAP-8) (#556) |
 | `80bd3be9e` | 2026-08-07 | #554 | acp | in scope | todo |  |  | fix(acp): restore click-to-install, host-aware catalog, and web agent auth (#554) |
 | `c8d52eaf3` | 2026-08-06 | #552 | - | in scope | todo |  |  | fix: address CodeRabbit review findings from CAP-6 PR (#551) (#552) |
 | `a6903d5cc` | 2026-08-05 | #544 | editor | needs Rune check | todo |  |  | fix(editor): keep editor open on save, add auto-save and explorer file actions (#544) |
@@ -772,7 +772,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `3abdd9362` | 2026-07-31 | #486 | acp | needs Rune check | todo |  |  | fix(acp): surface close session failures (#486) |
 | `30f57fc2f` | 2026-07-31 | #484 | acp | needs Rune check | todo |  |  | fix(acp): accept items-only attachment drops (#484) |
 | `846ecfffc` | 2026-07-31 | #481 | acp | needs Rune check | todo |  |  | fix(acp): improve PlanPanel details (#481) |
-| `7b2c45a63` | 2026-07-31 | #478 | acp | in scope | todo |  |  | fix(acp): keep web/remote ACP alive through proxies + dedup user_prompt echo (#478) |
+| `7b2c45a63` | 2026-07-31 | #478 | acp | in scope | todo |  |  | fix(acp): keep web/remote ACP alive through proxies + dedup user\_prompt echo (#478) |
 | `76b15dac4` | 2026-07-31 | #476 | acp | in scope | todo |  |  | fix(acp): recover Cursor/Pi provider setup with authenticate-before-session + sign-in banner (#476) |
 | `145173d1f` | 2026-07-31 | #475 | acp | needs review | todo |  |  | fix(acp): bound live chat memory + render cost for long multi-session runs (#475) |
 | `6bc7c70d0` | 2026-07-30 | #473 | acp | needs Rune check | todo |  |  | fix(acp): persist web/remote session across mobile idle/background (#473) |
@@ -782,7 +782,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `3a3730462` | 2026-07-30 | #467 | acp | needs Rune check | todo |  |  | fix(acp): deliver web tool calls on arrival (desktop parity) (#467) |
 | `1d7a258bd` | 2026-07-30 | #466 | chat | needs Rune check | todo |  |  | fix(chat): keep live agent text inside the Working collapsible while live (#466) |
 | `5002025d0` | 2026-07-30 | #465 | build | needs Rune check | todo |  |  | fix(build): embed fresh dist-web by building it in beforeBuildCommand (#465) |
-| `aa4740f4c` | 2026-07-30 | #462 | ci | skipped | CI only |  |  | fix(ci): resync ACP registry bundle and stabilize theme-picker test on CI (#462) |
+| `aa4740f4c` | 2026-07-30 | #462 | ci | needs Rune check | todo |  |  | fix(ci): resync ACP registry bundle and stabilize theme-picker test on CI (#462) |
 | `f38875a20` | 2026-07-30 | #463 | acp | in scope | todo |  |  | fix(acp): recover crashed chat on retry instead of blanking (#463) |
 | `1900ebd89` | 2026-07-29 | #458 | acp | in scope | todo |  |  | fix(acp): restore resumed chat controls and preload (#458) |
 | `eaa8e0c52` | 2026-07-28 | #457 | macos | in scope | todo |  |  | fix(macos): harden distribution and restore Homebrew publication (#457) |
@@ -790,7 +790,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `b5a0193a3` | 2026-07-28 | #455 | macos | needs review | todo |  |  | fix(macos): vendor OpenSSL for portable app bundles (#455) |
 | `e1db7c93e` | 2026-07-28 | #454 | settings | needs Rune check | todo |  |  | fix(settings): auto-detect project env file (#454) |
 | `6e18e50f9` | 2026-07-28 | #452 | explorer | in scope | todo |  |  | fix(explorer): prevent long file names from stretching sidebars (#452) |
-| `ed02dd63e` | 2026-07-27 | #450 | web | in scope | todo |  |  | fix(web): enforce project-root boundary on fs_api routes  (#450) |
+| `ed02dd63e` | 2026-07-27 | #450 | web | in scope | todo |  |  | fix(web): enforce project-root boundary on fs\_api routes  (#450) |
 | `276f6dbe9` | 2026-07-25 | #446 | pty | in scope | todo |  |  | fix(pty): kill child before joining reader on cleanup to stop exit leak (#390) (#446) |
 | `33a69f101` | 2026-07-24 | #442 | - | needs Rune check | todo |  |  | fix: reset SSH session state on profile switch (#442) |
 | `408866edc` | 2026-07-19 | #436 | acp | in scope | todo |  |  | fix(acp): evict closed-session transcripts to curb WebView2 memory growth (#436) |
@@ -801,7 +801,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `9cba9ff70` | 2026-07-01 | #416 | acp | needs Rune check | todo |  |  | fix(acp): resolve live agent by config+cwd when reopening history after restart (#416) |
 | `684bb7f63` | 2026-07-01 | #413 | acp | needs Rune check | todo |  |  | fix(acp): persist session index across app restarts (#403) (#413) |
 | `5f1a03db7` | 2026-07-01 | #412 | acp | in scope | todo |  |  | fix(acp): wire mount-time prewarm into desktop + cache PATH probe (#412) |
-| `cd5d91da1` | 2026-06-30 | #409 | acp | needs review | todo |  |  | fix(acp): scope async_process_force_signal_backend to non-Windows targets (#409) |
+| `cd5d91da1` | 2026-06-30 | #409 | acp | needs review | todo |  |  | fix(acp): scope async\_process\_force\_signal\_backend to non-Windows targets (#409) |
 | `799756482` | 2026-06-30 | #408 | git | needs Rune check | todo |  |  | fix(git): include remote branches in status-bar branch picker search (#408) |
 | `4792bc53d` | 2026-06-29 | #401 | acp | in scope | todo |  |  | fix(acp): resolve high CPU usage and thread spin loops on Linux (#401) |
 | `83d3aac12` | 2026-06-21 | #391 | - | in scope | todo |  |  | fix: unblock shortcut recording (native menu accelerators + multi-modifier combos) (#391) |
@@ -810,7 +810,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `0a869e6c6` | 2026-06-18 | #381 | terminal | needs Rune check | todo |  |  | fix(terminal): wire pasteText to send bracketed paste markers directly to PTY (#381) |
 | `55877a355` | 2026-06-17 | #335 | ui | needs Rune check | todo |  |  | fix(ui): align Explorer sidebar header typography with Projects (#335) |
 | `6fabb2c15` | 2026-06-16 | #375 | ui | needs review | todo |  |  | fix(ui): consistent typography scale and left-panel density (#375) |
-| `600d2061e` | 2026-06-16 | #371 | acp | needs Rune check | todo |  |  | fix(acp): surface agent error messages when session_id is None (#371) |
+| `600d2061e` | 2026-06-16 | #371 | acp | needs Rune check | todo |  |  | fix(acp): surface agent error messages when session\_id is None (#371) |
 | `a07ffc89a` | 2026-06-16 | #372 | file-explorer | needs Rune check | todo |  |  | fix(file-explorer): use theme primary color for SSH folder icons (#372) |
 | `be696dfc8` | 2026-06-16 | #364 | file-explorer | in scope | todo |  |  | fix(file-explorer): stream filename search via rg --files to fix 0-count regression (#364) |
 | `8497923d5` | 2026-06-16 | #273 | browser | in scope | todo |  |  | fix(browser): escape double quotes, newlines, and Unicode separators in annotation JS injection (#273) |
@@ -873,8 +873,8 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `ca87f8afd` | 2026-05-09 | #128 | - | needs Rune check | todo |  |  | fix: shortcuts work from terminal, editor, and browser focus (#128) |
 | `adb8f3bae` | 2026-05-08 | #123 | signing | needs Rune check | todo |  |  | fix(signing): update ed25519 public key for new key pair (#123) |
 | `823ca28dc` | 2026-05-08 |  | signing | needs Rune check | todo |  |  | fix(signing): update ed25519 public key for new key pair |
-| `4e3593233` | 2026-05-08 | #119 | mermaid | needs Rune check | todo |  |  | fix(mermaid): text invisible due to DOMPurify stripping style & foreignObject (#119) |
-| `592ddeb06` | 2026-05-07 | #114 | macos | in scope | todo |  |  | fix(macos): platform-aware keyboard shortcuts, native traffic lights & error resilience (#114) |
+| `4e3593233` | 2026-05-08 | #119 | mermaid | needs Rune check | todo |  |  | fix(mermaid): text invisible due to DOMPurify stripping style &amp; foreignObject (#119) |
+| `592ddeb06` | 2026-05-07 | #114 | macos | in scope | todo |  |  | fix(macos): platform-aware keyboard shortcuts, native traffic lights &amp; error resilience (#114) |
 | `5597d2aec` | 2026-05-05 | #109 | - | needs review | todo |  |  | fix: terminal stability (#109) |
 | `dd9357763` | 2026-05-01 |  | - | needs Rune check | todo |  |  | fix: replace env var pubkey with hardcoded ed25519 public key |
 | `d4e6e5491` | 2026-05-01 |  | updater | needs review | todo |  |  | fix(updater): recover from missing latest.json and harden CI pipeline |
