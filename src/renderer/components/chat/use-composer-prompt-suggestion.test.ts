@@ -24,6 +24,7 @@ interface Props {
   menuOpen?: boolean
   browsingHistory?: boolean
   enabled?: boolean
+  visible?: boolean
 }
 
 function key(name: string, init: KeyboardEventInit = {}): KeyboardEvent {
@@ -38,7 +39,8 @@ function renderSuggestion(initial: Props = {}) {
       busy = false,
       menuOpen = false,
       browsingHistory = false,
-      enabled = true
+      enabled = true,
+      visible = true
     }: Props) =>
       useComposerPromptSuggestion({
         session,
@@ -47,6 +49,7 @@ function renderSuggestion(initial: Props = {}) {
         menuOpen,
         browsingHistory,
         enabled,
+        visible,
         fill
       }),
     { initialProps: initial }
@@ -87,6 +90,17 @@ describe('useComposerPromptSuggestion', () => {
     expect(tab.defaultPrevented).toBe(true)
     expect(fill).toHaveBeenCalledWith('Run the tests')
     expect(held()).toEqual({})
+  })
+
+  it('fills the text exactly as the host sent it', () => {
+    // The host strips pill markup (prompt_suggestions.rs `literal`); what is
+    // left is plain text, mentions and slashes included.
+    hold('Use @src/a.rs, then /compact')
+    const { result, fill } = renderSuggestion()
+    act(() => {
+      result.current.onSuggestionKeyDown(key('Tab'))
+    })
+    expect(fill).toHaveBeenCalledWith('Use @src/a.rs, then /compact')
   })
 
   it('leaves Tab to an open menu, Shift+Tab and a modified Tab to the editor', () => {
@@ -130,6 +144,39 @@ describe('useComposerPromptSuggestion', () => {
     expect(withDraft.result.current.suggestion).toBe('Run the tests')
     withDraft.rerender({ empty: false })
     expect(held()).toEqual({})
+  })
+
+  it('leaving the chat drops the suggestion it offered', () => {
+    hold()
+    const { result, rerender } = renderSuggestion()
+    expect(result.current.suggestion).toBe('Run the tests')
+    rerender({ visible: false })
+    expect(held()).toEqual({})
+    rerender({ visible: true })
+    expect(result.current.suggestion).toBeNull()
+  })
+
+  it('unmounting the composer that offered it drops it', () => {
+    hold()
+    const { unmount } = renderSuggestion()
+    unmount()
+    expect(held()).toEqual({})
+  })
+
+  it('a suggestion that arrives while the chat is out of sight waits for it', () => {
+    const { result, rerender } = renderSuggestion({ visible: false })
+    act(() => hold())
+    rerender({ visible: false })
+    expect(held()['sess-1']).toBeDefined()
+    rerender({ visible: true })
+    expect(result.current.suggestion).toBe('Run the tests')
+  })
+
+  it('a hidden suggestion that was never shown is kept on unmount', () => {
+    const { unmount } = renderSuggestion({ empty: false })
+    act(() => hold())
+    unmount()
+    expect(held()['sess-1']).toBeDefined()
   })
 
   it('logs boundaries without the suggestion text', () => {

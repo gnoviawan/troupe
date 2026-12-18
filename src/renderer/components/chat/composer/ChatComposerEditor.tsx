@@ -518,10 +518,15 @@ export function ChatComposerEditor({
     if (disabled || !focusWhenEditableRef.current || editor.isDestroyed) return
     focusWhenEditableRef.current = false
     const active = document.activeElement
+    // The launcher that started this chat may still hold focus while its exit
+    // animation plays: that is the hand-off, not the user typing elsewhere.
+    const leavingLauncher =
+      active instanceof Element && active.closest('[data-agent-launcher-composer]') !== null
     const typingElsewhere =
-      active instanceof HTMLInputElement ||
-      active instanceof HTMLTextAreaElement ||
-      (active instanceof HTMLElement && active.isContentEditable)
+      !leavingLauncher &&
+      (active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        (active instanceof HTMLElement && active.isContentEditable))
     if (!typingElsewhere) editor.view.focus()
   }, [editor, disabled])
 

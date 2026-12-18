@@ -85,7 +85,7 @@ export const usePromptSuggestionStore = create<PromptSuggestionState>((set) => (
     void logFrontendError({
       level: 'info',
       source: 'prompt-suggestions',
-      message: `Session ${event.sessionId}: ${event.suggestions.length} prompt suggestion(s) received`
+      message: `${event.suggestions.length} prompt suggestion(s) received`
     })
   },
   dismiss: (sessionId) =>

@@ -66,9 +66,11 @@ export const COMPOSER: Surface[] = [
         // editor; the frame shows the suggestion in the field.
         see(SUGGEST_REPLY, 'to use suggestion')
       ),
-      // The driver reads a field's placeholder, not its text: the frame shows
-      // the filled field, and the caption is gone.
-      step('c-filled', [composer, press('Tab'), wait(500)], [gone('to use suggestion')])
+      // No click first: the launcher hands focus to the chat it started, so
+      // Tab reaches the composer straight away (#2967). The driver reads a
+      // field's placeholder, not its text: the frame shows the filled field,
+      // and the caption is gone.
+      step('c-filled', [press('Tab'), wait(500)], [gone('to use suggestion')])
     ]
   },
   {

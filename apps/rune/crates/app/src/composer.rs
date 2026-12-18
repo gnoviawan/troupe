@@ -246,6 +246,8 @@ pub struct ComposerUi {
     pub(crate) suggestions: BTreeMap<String, model::prompt_suggestion::Held>,
     /// The chats whose composer the last view build drew offering its suggestion.
     pub(crate) suggestion_drawn: std::cell::RefCell<std::collections::BTreeSet<String>>,
+    /// The chat the last launch hands keyboard focus to (`composer_launch_focus`).
+    pub(crate) launch_focus: crate::composer_launch_focus::LaunchFocus,
     /// The agent reads went out on this link.
     pub agents_asked: bool,
     /// Chats the launcher started, by session, with their project: their dock takes the

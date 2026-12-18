@@ -129,6 +129,37 @@ async fn cursor_inside_the_ring_replays_without_reading_the_log() {
     );
 }
 
+/// A prompt suggestion that arrived while the client was away is not
+/// replayed, from the ring or from the log (ACP RFD "Prompt Suggestions"),
+/// and its seq does not push the cursor subscribe off the ring.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_suggestion_is_never_replayed() {
+    for (label, capacity) in [("offer-ring", 64), ("offer-log", 2)] {
+        let (relay, persistence, sid, _root) = durable_relay(label, capacity).await;
+        emit_tool_calls(&relay, &sid, 3);
+        emit(
+            &relay,
+            &sid,
+            "acp:prompt_suggestions",
+            json!({"agentId": "a", "sessionId": sid, "suggestions": [{"text": "Run the tests"}]}),
+        );
+        emit_tool_calls(&relay, &sid, 1);
+        persistence.flush_session(&sid).await.unwrap();
+        let before = replay_reads(&sid);
+
+        let (_client, mut stream, replay, head) = relay
+            .subscribe(&sid, Some(1), None, &CancellationToken::new())
+            .await;
+
+        assert_eq!(head.unwrap().head_seq, 5, "{label}: the offer still took seq 4");
+        assert_eq!(replay, ReplayResult::Ok(3), "{label}");
+        assert_eq!(drain(&mut stream), vec![2, 3, 5], "{label}: seq 4 skipped");
+        if capacity == 64 {
+            assert_eq!(replay_reads(&sid), before, "the ring still covers the cursor");
+        }
+    }
+}
+
 /// Caught up (cursor == head): nothing to replay, still no disk read.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn caught_up_cursor_reads_nothing() {

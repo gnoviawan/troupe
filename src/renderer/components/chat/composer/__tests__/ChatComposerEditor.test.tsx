@@ -438,4 +438,23 @@ describe('ChatComposerEditor autoFocus', () => {
     expect(document.activeElement).toBe(input)
     input.remove()
   })
+
+  it('takes focus from the launcher that started the chat (#2967)', async () => {
+    const launcher = document.createElement('div')
+    launcher.setAttribute('data-agent-launcher-composer', 'true')
+    // A textarea stands in for the launcher's ProseMirror: the test DOM does
+    // not report `isContentEditable`, and the guard treats both alike.
+    const launcherEditor = document.createElement('textarea')
+    launcher.append(launcherEditor)
+    document.body.append(launcher)
+    const props = { value: '', onValueChange: vi.fn(), ariaLabel: 'Launched chat', autoFocus: true }
+    const { rerender } = render(<ChatComposerEditor {...props} disabled />)
+    launcherEditor.focus()
+
+    rerender(<ChatComposerEditor {...props} disabled={false} />)
+
+    const editorEl = document.querySelector<HTMLElement>('[aria-label="Launched chat"]')
+    await waitFor(() => expect(editorEl?.contains(document.activeElement)).toBe(true))
+    launcher.remove()
+  })
 })

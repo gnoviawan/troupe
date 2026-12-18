@@ -162,6 +162,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         spec.placeholder = placeholder.to_owned();
     }
     s.note_suggestion_drawn(host, spec.suggestion);
+    s.note_launch_focus_drawn(host, place == Place::Phone, !spec.disabled);
     view::composer(t, spec, &State::composer_hooks(host))
 }
 

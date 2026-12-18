@@ -137,10 +137,60 @@ fn a_sent_prompt_makes_the_held_suggestion_stale() {
 }
 
 #[test]
+fn leaving_the_chat_drops_the_suggestion_it_offered() {
+    use model::workspace::Event;
+    let mut rt = chat_at((1280.0, 800.0));
+    suggest(&mut rt, "agent-1", &["Run the tests"]);
+    assert!(shown(&rt, HINT));
+    let (pane, chat_tab) = {
+        let tree = rt.state.session.workspace.tree();
+        let pane = tree.active_pane_id.clone();
+        let leaf = model::workspace::leaves(rt.state.session.workspace.root()).into_iter().find(|l| l.id == pane).unwrap();
+        (pane, leaf.active_tab_id.clone().unwrap())
+    };
+    // Another tab takes the pane: chat-1 is no longer drawn.
+    rt.update_if(|s, _| {
+        s.session.workspace.step(Event::AddTerminalTab("term-1".into(), None));
+        true
+    });
+    rt.frame(0.3);
+    // The app's poll runs the per-frame ticks (a bare `Runtime` runs none).
+    rt.update_if(|s, tx| crate::poll(s, 0.35, tx));
+    rt.frame(0.4);
+    assert!(!shown(&rt, FIELD), "chat-1 is out of sight");
+    assert!(rt.state.session.composer.suggestions.is_empty(), "leaving drops the offer");
+
+    rt.update_if(move |s, _| {
+        s.session.workspace.step(Event::SetActiveTab(pane.clone(), chat_tab.clone()));
+        true
+    });
+    rt.frame(0.5);
+    assert!(shown(&rt, FIELD), "back on chat-1");
+    assert!(!shown(&rt, HINT), "coming back does not offer it again");
+}
+
+#[test]
+fn a_suggestion_for_a_chat_out_of_sight_waits_for_it() {
+    use model::workspace::Event;
+    let mut rt = chat_at((1280.0, 800.0));
+    rt.update_if(|s, _| {
+        s.session.workspace.step(Event::AddTerminalTab("term-1".into(), None));
+        true
+    });
+    rt.frame(0.1);
+    suggest(&mut rt, "agent-1", &["Run the tests"]);
+    rt.frame(0.3);
+    rt.update_if(|s, tx| crate::poll(s, 0.35, tx));
+    assert_eq!(rt.state.session.composer.suggestions.len(), 1, "not seen yet, so not left");
+}
+
+#[test]
 fn the_phone_caption_is_a_button_that_fills_the_field() {
     let mut rt = chat_at((390.0, 844.0));
     suggest(&mut rt, "agent-1", &["Run the tests"]);
     assert!(shown(&rt, HINT));
+    let hint = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(HINT)).unwrap();
+    assert!(hint.focusable, "the button is in the keyboard focus order");
     let sent = prompts(&rt.state);
     crate::tests::tap(&mut rt, HINT);
     rt.frame(0.2);

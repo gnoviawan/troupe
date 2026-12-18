@@ -19,6 +19,8 @@ interface UseComposerPromptSuggestionArgs {
   browsingHistory: boolean
   /** Off while the composer cannot take input. */
   enabled: boolean
+  /** The chat is on screen (its tab is the pane's active one). */
+  visible: boolean
   /** Put `text` in the composer, caret at the end. Never sends. */
   fill: (text: string) => void
 }
@@ -52,6 +54,7 @@ export function useComposerPromptSuggestion({
   menuOpen,
   browsingHistory,
   enabled,
+  visible,
   fill
 }: UseComposerPromptSuggestionArgs): ComposerPromptSuggestion {
   const hold = usePromptSuggestionStore((s) => s.held[session.id])
@@ -69,13 +72,39 @@ export function useComposerPromptSuggestion({
     previous.current = { sessionId: session.id, empty }
     if (!offered || browsingHistory || empty) return
     if (before?.sessionId !== session.id || !before.empty) return
-    logSuggestion(`dismissed by typing (session ${session.id})`)
+    logSuggestion('dismissed by typing')
     dismiss(session.id)
   }, [offered, empty, browsingHistory, session.id, dismiss])
 
+  // Leaving the chat drops the suggestion it offered: another tab took its
+  // place, the composer switched chats, or it unmounted. Coming back does not
+  // offer a prediction the user already walked away from. A suggestion that
+  // arrives while the chat is out of sight waits: it has not been seen yet.
+  const seenIn = useRef<string | null>(null)
+  useEffect(() => {
+    if (suggestion && visible) seenIn.current = session.id
+  }, [suggestion, visible, session.id])
+  useEffect(() => {
+    if (visible) return
+    const seen = seenIn.current
+    if (!seen) return
+    seenIn.current = null
+    logSuggestion('dropped: its chat was left')
+    dismiss(seen)
+  }, [visible, dismiss])
+  useEffect(() => {
+    const id = session.id
+    return () => {
+      if (seenIn.current !== id) return
+      seenIn.current = null
+      logSuggestion('dropped: its chat was left')
+      dismiss(id)
+    }
+  }, [session.id, dismiss])
+
   const accept = useCallback(() => {
     if (!suggestion) return
-    logSuggestion(`accepted (session ${session.id})`)
+    logSuggestion('accepted')
     dismiss(session.id)
     fill(suggestion)
   }, [suggestion, session.id, dismiss, fill])
@@ -91,7 +120,7 @@ export function useComposerPromptSuggestion({
       }
       if (event.key === 'Escape') {
         event.preventDefault()
-        logSuggestion(`dismissed (session ${session.id})`)
+        logSuggestion('dismissed')
         dismiss(session.id)
         return true
       }

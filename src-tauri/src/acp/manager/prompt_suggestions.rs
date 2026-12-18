@@ -99,8 +99,22 @@ fn suggestion_text(entry: &Value) -> Option<String> {
         }
         text.push_str(block.get("text").and_then(Value::as_str)?);
     }
+    let text = literal(&text);
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_string())
+}
+
+/// `text` without the characters both composers read as pill markup: the
+/// Private Use Area, where the skill, command, file, context, conversation,
+/// tool and note token delimiters live (U+E000..=U+E011 today), and the
+/// U+001F field separator inside them. Without this, a suggestion holding
+/// `\u{E00A}label\u{1F}chat-id\u{E00B}` would fill the draft as a pill for
+/// another chat and send that chat's transcript. A suggestion is plain text
+/// the user can read before sending, so nothing legitimate is lost.
+fn literal(text: &str) -> String {
+    text.chars()
+        .filter(|c| !('\u{E000}'..='\u{F8FF}').contains(c) && *c != '\u{001F}')
+        .collect()
 }
 
 /// Claim `params` when it is a `prompt_suggestions_update`: fan the parsed

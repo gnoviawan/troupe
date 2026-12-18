@@ -21,6 +21,7 @@ import type {
   SessionModeState
 } from '@/lib/acp-api'
 import { registerSessionTempFiles } from '@/lib/attachment-temp-cleanup'
+import { takeLaunchFocus } from '@/lib/composer/launch-focus'
 import type { TermulToolId } from '@/lib/composer/termul-tools'
 import { isComposerOpensOnFocusEnabled } from '@/lib/composer-fold-flag'
 import { cn } from '@/lib/utils'
@@ -405,6 +406,9 @@ export function ChatInputBar({
   const focusEditorEnd = useCallback(() => {
     editorRef.current?.commands.focus('end', { scrollIntoView: false })
   }, [])
+  // The chat the launcher just started takes focus once, on desktop only: on
+  // the phone it would raise the on-screen keyboard over the first reply.
+  const [launchFocus] = useState(() => !isMobileShell && takeLaunchFocus(session.id))
   const dockedFold = opensOnFocus && !isMobileShell && !startScreen
   const foldEnabled = dockedFold && toolbarMode === 'wide'
   const firstSendMorph = !startScreen && Boolean(morph.frame.layout)
@@ -472,6 +476,7 @@ export function ChatInputBar({
     menuOpen: slashOpen || mentionMenuOpen,
     browsingHistory: historyPosition !== null,
     enabled: !disabled && !sending && draftHydrated,
+    visible: isVisible,
     fill: fillSuggestion
   })
 
@@ -863,6 +868,7 @@ export function ChatInputBar({
                         editorRef={editorRef}
                         inputRef={composerInputRef}
                         disabled={disabled || sending}
+                        autoFocus={launchFocus}
                         // Working chat: 1 line (16px × 1.625) up to 3 lines, then scroll;
                         // opens on focus: up to 6 lines (14px × 1.625 × 6).
                         minHeight={

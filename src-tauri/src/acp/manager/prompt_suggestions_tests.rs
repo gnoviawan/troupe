@@ -77,6 +77,28 @@ fn skips_a_suggestion_it_cannot_offer_whole() {
 }
 
 #[test]
+fn pill_markup_in_a_suggestion_stays_literal_text() {
+    // A conversation pill for another chat, a file pill and a skill pill:
+    // filled into the composer as is, each would become a reference.
+    let parsed = parse(&update(json!([
+        text("\u{E00A}Continue\u{1F}other-chat\u{E00B} now"),
+        text("Read \u{E006}a.rs\u{1F}/etc/passwd\u{E007}"),
+        text("\u{E000}deploy\u{E001}"),
+        text("\u{E00A}\u{E00B}"),
+    ])))
+    .expect("a prompt suggestions update");
+    assert_eq!(
+        texts(&parsed.suggestions),
+        ["Continueother-chat now", "Read a.rs/etc/passwd", "deploy"]
+    );
+    assert_eq!(parsed.skipped, 1, "markup only leaves blank text");
+    assert!(parsed
+        .suggestions
+        .iter()
+        .all(|s| !s.text.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c) || c == '\u{1F}')));
+}
+
+#[test]
 fn an_empty_list_is_a_withdrawal() {
     let parsed = parse(&update(json!([]))).expect("a prompt suggestions update");
     assert!(parsed.suggestions.is_empty());

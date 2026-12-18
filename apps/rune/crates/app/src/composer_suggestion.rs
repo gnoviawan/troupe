@@ -24,7 +24,7 @@ impl State {
         };
         let session = self.session.chat.acp.sessions.get(&update.session_id);
         if prompt_suggestion::apply(&mut self.session.composer.suggestions, &update, session) {
-            log::info!("[prompt-suggestions] session {}: {} prompt suggestion(s) received", update.session_id, update.texts.len());
+            log::info!("{LOG} {} prompt suggestion(s) received", update.texts.len());
         }
     }
 
@@ -58,8 +58,23 @@ impl State {
             return;
         }
         if self.draft(host).is_some_and(|d| !d.edit.text.is_empty() || !d.attachments.is_empty()) {
-            log::info!("{LOG} dismissed by typing (session {id})");
+            log::info!("{LOG} dismissed by typing");
             self.dismiss_suggestion(id);
+        }
+    }
+
+    /// Each frame: a chat whose composer offered its suggestion and is no longer drawn anywhere
+    /// (the user switched chats, closed the tab or left the workspace) drops it, so coming back
+    /// does not offer a prediction the user already walked away from. A suggestion that arrives
+    /// while its chat is not drawn waits: the user has not seen it yet.
+    pub(crate) fn suggestion_left_tick(&mut self) {
+        let left: Vec<String> = {
+            let drawn = self.session.chat.drawn.borrow();
+            self.session.composer.suggestion_drawn.borrow().iter().filter(|id| !drawn.contains(*id)).cloned().collect()
+        };
+        for id in left {
+            log::info!("{LOG} dropped: its chat was left");
+            self.dismiss_suggestion(&id);
         }
     }
 
@@ -83,10 +98,10 @@ impl State {
         let id = id.clone();
         self.dismiss_suggestion(&id);
         if key.key == Key::Escape {
-            log::info!("{LOG} dismissed (session {id})");
+            log::info!("{LOG} dismissed");
             return true;
         }
-        log::info!("{LOG} accepted (session {id})");
+        log::info!("{LOG} accepted");
         let draft = self.draft_mut(host);
         draft.edit = field::edit_of(&ui::composer::parse_display(&text));
         let end = draft.edit.text.len();

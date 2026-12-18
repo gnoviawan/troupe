@@ -385,7 +385,7 @@ fn suggestion_hint<S: 'static>(t: &Tokens, spec: &Spec, hooks: &Hooks<S>) -> El 
     }
     let key = hooks.key.clone();
     let tab = KeyEvent { key: rune::Key::Tab, mods: rune::Mods::default() };
-    line.child(caption("Tap to use suggestion")).role("button").label("Use suggestion").on_press(move |s: &mut S, tx: &mut rune::Tx| {
+    line.child(caption("Tap to use suggestion")).role("button").label("Use suggestion").focusable(!spec.disabled).on_press(move |s: &mut S, tx: &mut rune::Tx| {
         key(s, &tab, tx);
     })
 }
