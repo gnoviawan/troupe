@@ -31,8 +31,29 @@ export type SteerAttempt = 'injected' | 'promptRequired' | 'unavailable'
 const landedSteers = new Set<string>()
 const MAX_LANDED_STEERS = 256
 
+/**
+ * Steers whose reply was outcome-uncertain, by session: they may have landed.
+ * Kept out of the queue (no false failure, no second Steer press) until their
+ * `user_steer` drops them or the turn ends without one, when
+ * `flushNextQueuedPrompt` puts them back at the head of the queue.
+ */
+const parkedSteers = new Map<SessionId, QueuedPrompt>()
+
+/** Hold a steer whose reply was outcome-uncertain until its turn ends. */
+export function parkSteer(sessionId: SessionId, item: QueuedPrompt): void {
+  parkedSteers.set(sessionId, item)
+}
+
+/** A parked steer that never landed, to send again now that its turn ended. */
+export function takeParkedSteer(sessionId: SessionId): QueuedPrompt | undefined {
+  const item = parkedSteers.get(sessionId)
+  parkedSteers.delete(sessionId)
+  return item
+}
+
 /** `_onUserSteer`: the host recorded this steer. */
 export function noteLandedSteer(sessionId: SessionId, steerId: string): void {
+  if (parkedSteers.get(sessionId)?.id === steerId) parkedSteers.delete(sessionId)
   landedSteers.add(`${sessionId}|${steerId}`)
   if (landedSteers.size > MAX_LANDED_STEERS) {
     const oldest = landedSteers.values().next().value
@@ -48,6 +69,7 @@ export function takeLandedSteer(sessionId: SessionId, steerId: string): boolean 
 /** Test-only: forget every landed steer. */
 export function _resetLandedSteersForTesting(): void {
   landedSteers.clear()
+  parkedSteers.clear()
 }
 
 /** Whether the session's agent takes input into its running turn. */

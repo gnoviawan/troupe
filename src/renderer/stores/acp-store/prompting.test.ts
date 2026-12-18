@@ -171,7 +171,7 @@ import {
   _resetGithubChatLinksForTesting,
   useGithubChatLinksStore
 } from '@/stores/github-chat-links-store'
-import { normalizeUserMessageBlocks } from './helpers'
+import { lastOwnUserPromptBlocks, normalizeUserMessageBlocks } from './helpers'
 import { forgetHostReports } from './host-session-reports'
 import { flushNextQueuedPrompt } from './slices/prompt'
 import { _resetLandedSteersForTesting } from './slices/prompt-steer'
@@ -183,6 +183,8 @@ import { deferred, FRESH, flushTurnEnd, seedSession } from './testkit'
 // holds the next test's sends in the queue, whatever order the seed picks.
 beforeEach(() => {
   _resetGithubChatLinksForTesting()
+  // Held and landed steers are module state: none may leak into another test.
+  _resetLandedSteersForTesting()
   forgetHostReports('s1')
   _resetBusyQueueRetriesForTesting()
   _resetPromptReconcileForTesting()
@@ -1214,17 +1216,54 @@ describe('acp-store', () => {
       expect(useAcpStore.getState().messages['s1'].map((m) => m.id)).toEqual(['steer:q-steer'])
     })
 
-    it('drops a queued copy when the user_steer arrives after the item went back', async () => {
-      steerable()
+    const uncertainSteer = (): void => {
       ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: string) => {
         if (cmd === 'acp_steer_prompt') throw new AcpTransportError('outcome_unknown', 'gone')
+        if (cmd === 'acp_send_prompt') return 'end_turn'
         return undefined
       })
-      await expect(useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')).rejects.toThrow()
-      expect(useAcpStore.getState().promptQueues['s1'].map((q) => q.id)).toEqual(['q-steer'])
+    }
+    const endTurn = async (): Promise<void> => {
+      useAcpStore
+        .getState()
+        ._onPromptComplete({ agentId: 'agent-1', sessionId: 's1', stopReason: 'end_turn' })
+      await flushTurnEnd()
+    }
 
+    it('holds a steer with an uncertain reply: no failure, nothing to Steer again', async () => {
+      steerable()
+      uncertainSteer()
+      // Resolves: an uncertain outcome is not a failure to show.
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      expect(useAcpStore.getState().promptQueues['s1']).toEqual([])
+      expect(invoke).not.toHaveBeenCalledWith('acp_send_prompt', expect.anything())
+    })
+
+    it('drops a held steer once its user_steer arrives; the turn end sends nothing', async () => {
+      steerable()
+      uncertainSteer()
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
       useAcpStore.getState()._onUserSteer(landed, 7)
+      await endTurn()
+      expect(invoke).not.toHaveBeenCalledWith('acp_send_prompt', expect.anything())
+      expect(useAcpStore.getState().messages['s1'].map((m) => m.id)).toEqual(['steer:q-steer'])
+    })
 
+    it('sends a held steer once at its turn end when it never landed', async () => {
+      steerable()
+      uncertainSteer()
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      await endTurn()
+      const sends = (invoke as ReturnType<typeof vi.fn>).mock.calls.filter(
+        ([cmd]) => cmd === 'acp_send_prompt'
+      )
+      expect(sends).toHaveLength(1)
+      expect(sends[0][1].content).toEqual([{ type: 'text', text: 'use staging' }])
+    })
+
+    it('drops a queued copy when its user_steer arrives', () => {
+      steerable()
+      useAcpStore.getState()._onUserSteer(landed, 7)
       expect(useAcpStore.getState().promptQueues['s1']).toEqual([])
     })
 
@@ -1329,6 +1368,23 @@ describe('acp-store', () => {
         sessionId: 's1'
       })
     })
+  })
+
+  it('a steered message is not the prompt a Retry re-sends', () => {
+    const user = (id: string, text: string, steered = false) => ({
+      id,
+      role: 'user' as const,
+      blocks: [{ type: 'text' as const, text }],
+      streaming: false,
+      timestamp: 1,
+      ...(steered ? { steered: true } : {})
+    })
+    expect(
+      lastOwnUserPromptBlocks([
+        user('turn:t1', 'matrix hold'),
+        user('steer:q-1', 'use staging', true)
+      ])
+    ).toEqual([{ type: 'text', text: 'matrix hold' }])
   })
 
   it('_onUserSteer lands below agent text still in the coalesce buffer', () => {

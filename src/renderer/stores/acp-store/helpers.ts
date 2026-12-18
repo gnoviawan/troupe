@@ -2264,13 +2264,15 @@ export const SWITCH_SPLICE_ID_PREFIX = 'switch-splice:'
 /**
  * The display blocks of the chat's last own user prompt, for a re-send.
  * `switch-splice:` records are projected pre-switch history: re-sending one
- * would send the OLD agent's prompt to the new session.
+ * would send the OLD agent's prompt to the new session. A steered message
+ * joined a running turn instead of opening one, so it is not the prompt.
  */
 export function lastOwnUserPromptBlocks(messages: ChatMessage[]): ContentBlock[] | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (
       messages[i].role === 'user' &&
       !messages[i].subagentUpdate &&
+      !messages[i].steered &&
       !messages[i].id.startsWith(SWITCH_SPLICE_ID_PREFIX)
     ) {
       return messages[i].blocks

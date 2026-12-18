@@ -268,8 +268,12 @@ describe('ChatMessage', () => {
         <ChatMessage message={user(true)} />
       </TooltipProvider>
     )
-    expect(screen.getByText('Steered')).toBeInTheDocument()
+    const label = screen.getByText('Steered')
+    expect(label).toBeInTheDocument()
     expect(screen.getByText('use staging')).toBeInTheDocument()
+    // Spoken as "Steered: use staging", never "Steereduse staging".
+    expect(label.parentElement?.textContent).toBe('Steered: ')
+    expect(label.parentElement).toHaveClass('block')
     unmount()
     render(
       <TooltipProvider>

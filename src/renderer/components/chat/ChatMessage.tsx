@@ -474,7 +474,12 @@ function ChatMessageComponent({
         <MessageContent className="w-fit max-w-[85%]">
           {message.steered && (
             // Sent into the running turn (`user_steer`), not as a new turn.
-            <span className="px-1 text-xs leading-4 text-muted-foreground">Steered</span>
+            // Block, with a spoken separator: an inline label runs into the
+            // message text in the accessible name ("Steeredmessage").
+            <span className="block px-1 text-xs leading-4 text-muted-foreground">
+              <span>Steered</span>
+              <span className="sr-only">: </span>
+            </span>
           )}
           {hasMedia && (
             <StaggerSection
