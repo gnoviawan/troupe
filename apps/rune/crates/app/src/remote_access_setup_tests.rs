@@ -108,6 +108,35 @@ fn on_phone() -> Runtime<State> {
     rt
 }
 
+/// A first setup: signed in on an unlinked computer, which the link setup sends links (relay up).
+fn linked_here(rt: &mut Runtime<State>) {
+    tick(rt, 1.0);
+    assert_eq!(sent(rt, ConnectFetch::LinkHost), 1);
+    let mut linked = sample_host_status("https://connect.usetroupe.dev");
+    linked.host_id = "host-home".into();
+    linked.linked = true;
+    linked.relay_connected = true;
+    linked.display_name = "HOME".into();
+    let reply = serde_json::to_value(linked).unwrap();
+    rt.update_if(move |s, _| {
+        s.troupe_connect_fetched(ConnectFetch::LinkHost, Ok(reply));
+        true
+    });
+    tick(rt, 2.0);
+    assert_eq!(rt.state.remote_access_setup.step, Step::Open);
+}
+
+/// The `displayName` of each link setup sent.
+fn linked_names(rt: &Runtime<State>) -> Vec<String> {
+    rt.state
+        .troupe_connect
+        .sent
+        .iter()
+        .filter(|(tag, _)| *tag == ConnectFetch::LinkHost)
+        .filter_map(|(_, req)| req.body.as_ref()?["displayName"].as_str().map(str::to_owned))
+        .collect()
+}
+
 fn sent(rt: &Runtime<State>, tag: ConnectFetch) -> usize {
     rt.state.troupe_connect.sent.iter().filter(|(t, _)| *t == tag).count()
 }
@@ -272,6 +301,25 @@ fn return_in_the_name_field_signs_in_and_links_under_the_typed_name() {
     let (tag, req) = rt.state.troupe_connect.sent.last().cloned().unwrap();
     assert_eq!(tag, ConnectFetch::LinkHost);
     assert_eq!(req.body.as_ref().and_then(|b| b["displayName"].as_str()), Some("studio"));
+}
+
+/// Signed in before the host status arrives (a web sign-in's return, a saved session landing on
+/// `#setup=remote-access`): the field takes the host's name before the link goes out, so the
+/// computer links under it, never under the "This computer" placeholder.
+#[test]
+fn signed_in_before_the_host_status_arrives_it_links_under_the_host_name() {
+    let mut rt = flow(|s| {
+        signed_in(s);
+        s.troupe_connect.model.host_status = None;
+    });
+    tick(&mut rt, 1.0);
+    assert!(linked_names(&rt).is_empty(), "no link without the host status");
+    rt.update_if(|s, _| {
+        status(s, false, false);
+        true
+    });
+    tick(&mut rt, 2.0);
+    assert_eq!(linked_names(&rt), ["HOME"]);
 }
 
 #[test]
@@ -464,16 +512,17 @@ fn step_two_waits_for_the_relay_before_showing_the_code() {
     assert!(shows(&rt, WAITING));
 }
 
-/// Step 2 lets devices make changes (each still asks and gets its own access); a refusal shows
-/// with Try again, which asks again.
+/// A first setup lets devices make changes (each still asks and gets its own access); a refusal
+/// shows with Try again, which asks again.
 #[test]
-fn step_two_lets_devices_make_changes_and_try_again_asks_again() {
+fn a_first_setup_lets_devices_make_changes_and_try_again_asks_again() {
     let mut rt = flow(|s| {
-        status(s, true, true);
+        status(s, false, false);
         signed_in(s);
         s.troupe_connect.notice_host_writes = Some(false);
     });
-    let (tag, req) = rt.state.troupe_connect.sent.last().cloned().unwrap();
+    linked_here(&mut rt);
+    let (tag, req) = rt.state.troupe_connect.sent.iter().rev().find(|(t, _)| *t == ConnectFetch::SetHostWrites).cloned().unwrap();
     assert_eq!(tag, ConnectFetch::SetHostWrites);
     assert_eq!(req.body, Some(json!({ "allowWrites": true })));
 
@@ -486,6 +535,45 @@ fn step_two_lets_devices_make_changes_and_try_again_asks_again() {
     tap(&mut rt, "remote-access-setup-retry");
     assert_eq!(sent(&rt, ConnectFetch::SetHostWrites), 2);
     assert!(!present(&rt, "remote-access-setup-prepare-error"));
+}
+
+/// Reopened on a computer already linked, setup leaves "Let my devices make changes" as the user
+/// left it: off stays off.
+#[test]
+fn reopened_on_a_linked_computer_it_leaves_let_my_devices_make_changes_off() {
+    let mut rt = flow(|s| {
+        status(s, true, true);
+        signed_in(s);
+        s.troupe_connect.notice_host_writes = Some(false);
+    });
+    tick(&mut rt, 10.0);
+    answer_list(&mut rt, json!([]));
+    assert_eq!(rt.state.remote_access_setup.step, Step::Open);
+    assert!(shows(&rt, WAITING));
+    assert_eq!(sent(&rt, ConnectFetch::SetHostWrites), 0);
+}
+
+/// Turning "Let my devices make changes" off is still out when a first setup reaches step 2: it
+/// lands first, then setup reads the host's setting and lets devices make changes.
+#[test]
+fn a_first_setup_waits_for_a_writes_change_already_out() {
+    let mut rt = flow(|s| {
+        status(s, false, false);
+        signed_in(s);
+        s.troupe_connect.notice_host_writes = Some(true);
+        s.troupe_connect_set_full_control(false);
+    });
+    linked_here(&mut rt);
+    assert_eq!(sent(&rt, ConnectFetch::SetHostWrites), 1, "only the change already out");
+
+    rt.update_if(|s, _| {
+        s.troupe_connect_fetched(ConnectFetch::SetHostWrites, Ok(json!({ "remoteWrites": false })));
+        true
+    });
+    tick(&mut rt, 3.0);
+    assert_eq!(sent(&rt, ConnectFetch::SetHostWrites), 2);
+    let (_, req) = rt.state.troupe_connect.sent.iter().rev().find(|(t, _)| *t == ConnectFetch::SetHostWrites).cloned().unwrap();
+    assert_eq!(req.body, Some(json!({ "allowWrites": true })));
 }
 
 #[test]
@@ -588,6 +676,60 @@ fn a_failed_raise_leaves_it_connected_view_only_and_says_why() {
     assert!(present(&rt, "remote-access-setup-done-error"));
 }
 
+/// Allow with Full control: the dialog stays on the approval until the host has set it, so Done
+/// never shows View only first or lets the dialog close before a refusal can show.
+#[test]
+fn done_waits_until_full_control_is_set() {
+    let mut rt = on_phone();
+    asks(&mut rt, 13.0, phone_json("pixel", "Pixel 8", "pending", "view-only"), "482913");
+    allowed_view_only(&mut rt, "pixel", "Pixel 8");
+    answer_list(&mut rt, json!([phone_json("pixel", "Pixel 8", "approved", "view-only")]));
+    assert!(!shows(&rt, "Pixel 8 is connected"), "not while Full control is out");
+    assert!(shows(&rt, "Pixel 8 wants to open HOME"));
+    assert!(!present(&rt, "remote-access-setup-done"));
+
+    let (raise, _) = last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access");
+    reply_ok(&mut rt, raise, phone_json("pixel", "Pixel 8", "approved", "full-control"));
+    redraw(&mut rt);
+    assert!(shows(&rt, "Pixel 8 is connected"));
+    assert!(shows(&rt, "It can open HOME whenever Troupe runs here, with full control."));
+}
+
+/// An Allow that never went through (Return on a partial code, or a code the host refused) does
+/// not count the device as allowed here: approved later from elsewhere, an old device is not
+/// shown as this setup's phone.
+#[test]
+fn an_allow_that_did_not_go_through_does_not_count_the_device_as_allowed_here() {
+    let old = |approval: &str| {
+        json!({
+            "id": "pixel", "name": "Pixel 8", "platform": "Android", "firstSeen": 1, "lastSeen": 1,
+            "access": "view-only", "approval": approval, "revoked": false, "origin": "connect"
+        })
+    };
+    let mut rt = on_phone();
+    tick(&mut rt, 13.0);
+    answer_list(&mut rt, json!([old("pending")]));
+    assert!(shows(&rt, "Pixel 8 wants to open HOME"));
+    tap(&mut rt, "remote-access-setup-manual-code");
+    rt.key(KeyEvent { key: Key::Text("123".into()), mods: Mods::default() });
+    rt.frame(0.016);
+    press(&mut rt, Key::Enter);
+    assert!(calls_of(&rt, WsRequestType::DevicesApprove).is_empty(), "three digits send nothing");
+    rt.key(KeyEvent { key: Key::Text("456".into()), mods: Mods::default() });
+    rt.frame(0.016);
+    tap(&mut rt, "remote-access-setup-allow");
+    let (approve, _) = last_call_of(&rt, WsRequestType::DevicesApprove).expect("devices.approve");
+    reply_err(&mut rt, approve, "INVALID_CODE", "wrong code");
+    redraw(&mut rt);
+    assert!(present(&rt, "remote-access-setup-approve-error"));
+
+    // Another window approves it with the right code.
+    tick(&mut rt, 16.0);
+    answer_list(&mut rt, json!([old("approved")]));
+    assert!(!shows(&rt, "Pixel 8 is connected"));
+    assert!(shows(&rt, WAITING));
+}
+
 #[test]
 fn deny_rejects_the_device_and_the_dialog_waits_again() {
     let mut rt = on_phone();
@@ -656,6 +798,25 @@ fn connect_another_device_goes_back_to_the_code_and_the_next_one_starts_on_full_
     answer_list(&mut rt, json!([approved, ipad]));
     assert!(shows(&rt, "Safari on iPad wants to open HOME"));
     assert_eq!(rt.state.remote_access_setup_access("ipad"), DeviceAccess::FullControl);
+}
+
+/// Two phones joined without asking: Connect another device, pressed a minute later, shows the
+/// second rather than waiting for a third.
+#[test]
+fn connect_another_device_shows_a_second_phone_that_already_joined() {
+    let mut rt = on_phone();
+    tick(&mut rt, 13.0);
+    let mut ipad = phone_json("ipad", "Safari on iPad", "approved", "view-only");
+    ipad["firstSeen"] = json!(NOW_MS + 2_000);
+    answer_list(&mut rt, json!([phone_json("pixel", "Pixel 8", "approved", "full-control"), ipad]));
+    assert!(shows(&rt, "Pixel 8 is connected"));
+    rt.update_if(|s, _| {
+        s.device_trust.now_ms_override = Some(NOW_MS + 60_000);
+        true
+    });
+    tap(&mut rt, "remote-access-setup-another");
+    redraw(&mut rt);
+    assert!(shows(&rt, "Safari on iPad is connected"));
 }
 
 #[test]
