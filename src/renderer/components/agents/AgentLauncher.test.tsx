@@ -132,6 +132,7 @@ const {
   mockInstallAcpAgent,
   mockSaveFactoryKey,
   mockDetachAgentForNewCredentials,
+  mockRenewAgentCredentials,
   mockAddAgentChatTab,
   mockRemapAgentChatSession,
   mockHideAgentLauncher,
@@ -179,6 +180,7 @@ const {
   mockInstallAcpAgent: vi.fn(),
   mockSaveFactoryKey: vi.fn(),
   mockDetachAgentForNewCredentials: vi.fn(),
+  mockRenewAgentCredentials: vi.fn(),
   mockAddAgentChatTab: vi.fn(),
   mockRemapAgentChatSession: vi.fn(),
   mockHideAgentLauncher: vi.fn(),
@@ -752,7 +754,8 @@ vi.mock('@/stores/acp-store', async () => {
     prepareChatKey,
     agentReuseKey,
     hasModelRelevantOptionsCache,
-    persistComposerOptions: mockPersistComposerOptions
+    persistComposerOptions: mockPersistComposerOptions,
+    renewAgentCredentials: mockRenewAgentCredentials
   }
 })
 
@@ -1516,11 +1519,11 @@ describe('AgentLauncher ACP new thread', () => {
     expect(mockAuthenticateAgent).not.toHaveBeenCalled()
   })
 
-  it('spawns a login terminal for a terminal auth method and authenticates on exit 0', async () => {
+  it('spawns a login terminal for a terminal auth method and reconnects on exit 0', async () => {
     seedDefaultAgentConfigured()
     // spec-acp-terminal-auth: a `type:'terminal'` method click runs the agent
-    // binary + method args/env in a `Sign in — <agent>` tab; exit 0 then runs
-    // `authenticate` + re-prepares.
+    // binary + method args/env in a `Sign in — <agent>` tab; exit 0 then
+    // reconnects (a fresh agent process) + re-prepares, never `authenticate`.
     const defaultAgent = defaultReadyAgent()
     const key = `${defaultAgent.configId}\0/work\0`
     const reuseKey = agentReuseKey(defaultAgent.configId, '/work', 'p1')
@@ -1576,11 +1579,13 @@ describe('AgentLauncher ACP new thread', () => {
         expect.objectContaining({ type: 'terminal' })
       )
     )
-    // Exit 0 → authenticate + re-prepare.
+    // Exit 0 → reconnect (detach the old process) + re-prepare.
     exitCb?.('pty-login-1', 0)
     await waitFor(() =>
-      expect(mockAuthenticateAgent).toHaveBeenCalledWith('agent-live', 'devin-terminal-login')
+      expect(mockDetachAgentForNewCredentials).toHaveBeenCalledWith(defaultAgent.configId, '/work')
     )
+    expect(mockRenewAgentCredentials).toHaveBeenCalledWith(defaultAgent.configId, 'p1')
+    expect(mockAuthenticateAgent).not.toHaveBeenCalled()
     await waitFor(() =>
       expect(mockPrepareChat).toHaveBeenCalledWith(defaultAgent.configId, '/work', undefined, 'p1')
     )
