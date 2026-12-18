@@ -156,6 +156,7 @@ import {
 } from '../types'
 import { authenticatedAgents, evictAgentForTransport, withAuthRetry } from './agent'
 import { flushNextQueuedPrompt, runPromptTurn } from './prompt'
+import { forgetParkedSteers } from './prompt-steer'
 import { loadFreshSourcePayload } from './switch-seam'
 import {
   dropSessionBookkeeping,
@@ -1902,6 +1903,8 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
     void deleteSessionTempFiles(sessionId)
     const emptyPooled =
       ephemeralSessionIds.has(sessionId) && (get().messages[sessionId]?.length ?? 0) === 0
+    // Held steers live outside the queue: closing discards them with it.
+    forgetParkedSteers(sessionId)
     set((s) => {
       const sessions = { ...s.sessions }
       if (sessions[sessionId]) {

@@ -457,9 +457,12 @@ export async function runPromptTurn(
         // `switch-splice:` record is projected history, never this turn's
         // reusable optimistic draft bubble (rebranding one would hide the
         // draft and corrupt the copied transcript).
+        // A steered row joined a turn rather than opening one: it is never
+        // the prompt a resend reuses (it stays its own row).
         if (
           list[i].role === 'user' &&
           !list[i].subagentUpdate &&
+          !list[i].steered &&
           !list[i].id.startsWith(SWITCH_SPLICE_ID_PREFIX)
         ) {
           userIndex = i
@@ -1080,7 +1083,8 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           source: 'acp-store:prompt-steer',
           message: `Steer into chat ${sessionId} has an uncertain outcome; held until its turn ends`
         })
-        parkSteer(sessionId, item)
+        // A chat closed meanwhile discarded its queue: this goes with it.
+        if (get().sessions[sessionId]?.status !== 'closed') parkSteer(sessionId, item)
         // A turn that already ended skipped its flush: the host sends
         // `user_steer` before the turn end, so the flush puts it back now.
         steered = true

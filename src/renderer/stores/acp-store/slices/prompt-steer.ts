@@ -44,6 +44,11 @@ export function parkSteer(sessionId: SessionId, item: QueuedPrompt): void {
   parkedSteers.set(sessionId, [...(parkedSteers.get(sessionId) ?? []), item])
 }
 
+/** Drop a session's held steers (it closed or went away, like its queue). */
+export function forgetParkedSteers(sessionId: SessionId): void {
+  parkedSteers.delete(sessionId)
+}
+
 /** The parked steers that never landed, in Steer order, to send now their turn ended. */
 export function takeParkedSteers(sessionId: SessionId): QueuedPrompt[] {
   const items = parkedSteers.get(sessionId) ?? []

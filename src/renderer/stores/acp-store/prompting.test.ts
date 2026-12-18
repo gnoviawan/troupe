@@ -173,8 +173,8 @@ import {
 } from '@/stores/github-chat-links-store'
 import { lastOwnUserPromptBlocks, normalizeUserMessageBlocks } from './helpers'
 import { forgetHostReports } from './host-session-reports'
-import { flushNextQueuedPrompt } from './slices/prompt'
-import { _resetLandedSteersForTesting } from './slices/prompt-steer'
+import { flushNextQueuedPrompt, runPromptTurn } from './slices/prompt'
+import { _resetLandedSteersForTesting, takeParkedSteers } from './slices/prompt-steer'
 import { deferred, FRESH, flushTurnEnd, seedSession } from './testkit'
 
 // GitHub links, host reports, busy-queue retries and turn-end tracking live
@@ -1282,6 +1282,58 @@ describe('acp-store', () => {
       )
       expect(first.map(([, args]) => args.content[0].text)).toEqual(['use staging'])
       expect(useAcpStore.getState().promptQueues['s1'].map((q) => q.id)).toEqual(['q-two'])
+    })
+
+    it('discards held steers when the chat closes', async () => {
+      steerable()
+      uncertainSteer()
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      await useAcpStore.getState().closeSession('s1')
+      expect(takeParkedSteers('s1')).toEqual([])
+    })
+
+    it('a resend reuses the prompt bubble, never a steered row after it', async () => {
+      steerable()
+      useAcpStore.setState({
+        sessions: {
+          ...useAcpStore.getState().sessions,
+          s1: { ...useAcpStore.getState().sessions.s1, activeTurn: false, openTurnId: null }
+        },
+        messages: {
+          s1: [
+            {
+              id: 'turn:t1',
+              role: 'user',
+              blocks: [{ type: 'text', text: 'matrix hold' }],
+              streaming: false,
+              timestamp: 1
+            },
+            {
+              id: 'steer:q-1',
+              role: 'user',
+              blocks: [{ type: 'text', text: 'use staging' }],
+              streaming: false,
+              timestamp: 2,
+              steered: true
+            }
+          ]
+        }
+      })
+      await runPromptTurn(
+        useAcpStore.setState as never,
+        useAcpStore.getState,
+        's1',
+        [{ type: 'text', text: 'matrix hold' }],
+        async () => 'end_turn',
+        undefined,
+        { skipUserAppend: true }
+      )
+      const rows = useAcpStore.getState().messages['s1'].map((m) => [m.id, m.steered === true])
+      expect(rows[1]).toEqual(['steer:q-1', true])
+      expect(rows[0][0]).toMatch(/^turn:/)
+      expect(useAcpStore.getState().messages['s1'][0].blocks).toEqual([
+        { type: 'text', text: 'matrix hold' }
+      ])
     })
 
     it('drops a queued copy when its user_steer arrives', () => {

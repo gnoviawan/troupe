@@ -1394,6 +1394,7 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
           (message) =>
             message.role === 'user' &&
             !message.subagentUpdate &&
+            !message.steered &&
             !message.id.startsWith(SWITCH_SPLICE_ID_PREFIX)
         )
       const duplicate =

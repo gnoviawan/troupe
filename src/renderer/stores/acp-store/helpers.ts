@@ -100,6 +100,7 @@ import { isSessionAgentLive } from './subagent-lifecycle'
 // the shared helpers surface they already import (issue #838/#846 wiring).
 export { sessionTurnBusy }
 
+import { forgetParkedSteers } from './slices/prompt-steer'
 import type {
   AcpGet,
   AcpSession,
@@ -1988,6 +1989,8 @@ export function dropEphemeralSessionState(
   state: AcpState,
   sessionId: SessionId
 ): Partial<AcpState> {
+  // Held steers live outside the queue: they go with it.
+  forgetParkedSteers(sessionId)
   const sessions = { ...state.sessions }
   const messages = { ...state.messages }
   const toolCalls = { ...state.toolCalls }

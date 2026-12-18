@@ -53,6 +53,7 @@ import {
   type ChatMessage
 } from '../types'
 import { flushNextQueuedPrompt, runPromptTurn } from './prompt'
+import { forgetParkedSteers } from './prompt-steer'
 
 function cancelPreparedChatEntry(
   key: string,
@@ -574,6 +575,7 @@ export const createLaunchSlice: StateCreator<AcpState, [], [], LaunchSliceState>
   },
 
   discardLaunchPlaceholder: (sessionId) => {
+    forgetParkedSteers(sessionId)
     set((s) => {
       if (!s.launchingSessionIds[sessionId] && !s.sessions[sessionId]) return s
       const sessions = { ...s.sessions }
