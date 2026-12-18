@@ -42,8 +42,11 @@ fn texts(parsed: &[PromptSuggestion]) -> Vec<&str> {
 
 #[test]
 fn parses_text_suggestions_in_order() {
-    let parsed = parse(&update(json!([text("Run the tests"), text("  Commit this  ")])))
-        .expect("a prompt suggestions update");
+    let parsed = parse(&update(json!([
+        text("Run the tests"),
+        text("  Commit this  ")
+    ])))
+    .expect("a prompt suggestions update");
     assert_eq!(parsed.session_id, "sess-1");
     assert_eq!(texts(&parsed.suggestions), ["Run the tests", "Commit this"]);
     assert_eq!(parsed.skipped, 0);
@@ -92,10 +95,10 @@ fn pill_markup_in_a_suggestion_stays_literal_text() {
         ["Continueother-chat now", "Read a.rs/etc/passwd", "deploy"]
     );
     assert_eq!(parsed.skipped, 1, "markup only leaves blank text");
-    assert!(parsed
-        .suggestions
-        .iter()
-        .all(|s| !s.text.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c) || c == '\u{1F}')));
+    assert!(parsed.suggestions.iter().all(|s| !s
+        .text
+        .chars()
+        .any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c) || c == '\u{1F}')));
 }
 
 #[test]
@@ -119,8 +122,12 @@ fn other_updates_pass_through() {
             "_meta": { "promptSuggestions": { "suggestions": [{ "text": "Run the tests" }] } }
         }
     });
-    assert!(parse(&info).is_none(), "the AIR-only _meta form is not read");
-    let no_session = json!({ "update": { "sessionUpdate": "prompt_suggestions_update", "suggestions": [] } });
+    assert!(
+        parse(&info).is_none(),
+        "the AIR-only _meta form is not read"
+    );
+    let no_session =
+        json!({ "update": { "sessionUpdate": "prompt_suggestions_update", "suggestions": [] } });
     assert!(parse(&no_session).is_none());
 }
 
@@ -130,8 +137,16 @@ fn delivers_a_live_event_and_claims_the_update() {
     let sinks: Vec<Arc<dyn EventSink>> = vec![sink.clone()];
     let agent = AgentId::new();
 
-    assert!(deliver_prompt_suggestions(&sinks, &agent, &update(json!([text("Run the tests")]))));
-    assert!(deliver_prompt_suggestions(&sinks, &agent, &update(json!([]))));
+    assert!(deliver_prompt_suggestions(
+        &sinks,
+        &agent,
+        &update(json!([text("Run the tests")]))
+    ));
+    assert!(deliver_prompt_suggestions(
+        &sinks,
+        &agent,
+        &update(json!([]))
+    ));
     let chunk = json!({
         "sessionId": "sess-1",
         "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "hi" } }
@@ -144,13 +159,18 @@ fn delivers_a_live_event_and_claims_the_update() {
     assert_eq!(seen[0].sid.as_deref(), Some("sess-1"));
     assert_eq!(seen[0].payload["sessionId"], "sess-1");
     assert_eq!(seen[0].payload["agentId"], json!(agent.to_string()));
-    assert_eq!(seen[0].payload["suggestions"], json!([{ "text": "Run the tests" }]));
+    assert_eq!(
+        seen[0].payload["suggestions"],
+        json!([{ "text": "Run the tests" }])
+    );
     assert_eq!(seen[1].payload["suggestions"], json!([]));
 }
 
 #[test]
 fn the_event_is_live_only() {
-    assert!(!crate::acp::session_persistence::is_durable_event("prompt_suggestions"));
+    assert!(!crate::acp::session_persistence::is_durable_event(
+        "prompt_suggestions"
+    ));
 }
 
 #[test]

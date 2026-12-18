@@ -151,11 +151,19 @@ async fn a_prompt_suggestion_is_never_replayed() {
             .subscribe(&sid, Some(1), None, &CancellationToken::new())
             .await;
 
-        assert_eq!(head.unwrap().head_seq, 5, "{label}: the offer still took seq 4");
+        assert_eq!(
+            head.unwrap().head_seq,
+            5,
+            "{label}: the offer still took seq 4"
+        );
         assert_eq!(replay, ReplayResult::Ok(3), "{label}");
         assert_eq!(drain(&mut stream), vec![2, 3, 5], "{label}: seq 4 skipped");
         if capacity == 64 {
-            assert_eq!(replay_reads(&sid), before, "the ring still covers the cursor");
+            assert_eq!(
+                replay_reads(&sid),
+                before,
+                "the ring still covers the cursor"
+            );
         }
     }
 }
@@ -265,7 +273,12 @@ async fn foreign_epoch_cursor_is_stale_without_a_read() {
     let before = replay_reads(&sid);
 
     let (_client, _stream, replay, head) = relay
-        .subscribe(&sid, Some(3), Some("another-epoch"), &CancellationToken::new())
+        .subscribe(
+            &sid,
+            Some(3),
+            Some("another-epoch"),
+            &CancellationToken::new(),
+        )
         .await;
 
     assert_eq!(replay, ReplayResult::Stale);
