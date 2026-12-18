@@ -61,7 +61,7 @@ pub(super) fn is_tool_log_record(type_: &str, payload: &Value) -> bool {
 /// bubble identity.
 pub(super) fn is_fold_relevant(record: &PersistedEventRecord) -> bool {
     match record.type_.as_str() {
-        "user_prompt" | "tool_call" | "prompt_complete" | "agent_switch" => true,
+        "user_prompt" | "user_steer" | "tool_call" | "prompt_complete" | "agent_switch" => true,
         "message_chunk" => {
             !is_subagent_chunk(&record.payload)
                 && record
@@ -120,7 +120,9 @@ pub(crate) struct FoldState {
 /// - `tool_call_update` and every other durable event are transparent.
 pub(crate) fn fold_step(state: FoldState, type_: &str, payload: &Value) -> (FoldState, bool) {
     match type_ {
-        "user_prompt" => (FoldState { open_role: None }, true),
+        // A steer is a user bubble inside the running turn: it opens a
+        // message and closes the open chunk run, like `user_prompt`.
+        "user_prompt" | "user_steer" => (FoldState { open_role: None }, true),
         "message_chunk" if is_subagent_chunk(payload) => (state, false),
         "message_chunk" => {
             let role = if payload.get("role").and_then(Value::as_str) == Some("thought") {

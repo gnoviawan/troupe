@@ -97,6 +97,9 @@ mod oauth_redirect_base_tests;
 #[cfg(test)]
 mod prompt_turn_tests;
 pub mod route_deadline;
+pub mod steer_turn;
+#[cfg(test)]
+mod steer_turn_tests;
 pub mod router;
 pub mod search_api;
 pub mod server_config_file;

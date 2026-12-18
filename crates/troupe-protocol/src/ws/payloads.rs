@@ -272,6 +272,56 @@ pub struct UserPromptEvent {
     pub content: Vec<Value>,
 }
 
+/// The payload of a `user_steer` event: user input the agent took into its
+/// running turn. It belongs to the turn `turnId` and does not open a turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserSteerEvent {
+    pub agent_id: String,
+    pub session_id: String,
+    /// The running turn the input joined (`None` for a turnless prompt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    /// Client id of this steer, echoed so the sender can match its draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer_id: Option<String>,
+    pub content: Vec<Value>,
+}
+
+/// `steer_prompt` request payload: `text` or `content`, like `send_prompt`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SteerPromptPayload {
+    pub agent_id: String,
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer_id: Option<String>,
+}
+
+/// What the agent did with a steer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SteerOutcome {
+    /// The input joined the running turn.
+    Injected,
+    /// No turn was running: the client sends the input as a prompt instead.
+    PromptRequired,
+}
+
+/// `steer_prompt` reply payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SteerPromptReply {
+    pub outcome: SteerOutcome,
+    /// The agent's reason for `promptRequired` (e.g. `noRunningTurn`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// `store_read` request payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

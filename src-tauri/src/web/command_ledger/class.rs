@@ -106,6 +106,8 @@ impl CommandClass {
 pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("send_prompt", CommandClass::command(Replay::Entity)),
     ("cancel_prompt", CommandClass::idempotent()),
+    // A resend of the same commandId must not inject the input twice.
+    ("steer_prompt", CommandClass::command(Replay::Payload)),
     ("stop_subagent", CommandClass::idempotent()),
     ("subagent_settings_get", CommandClass::read()),
     ("subagent_settings_set", CommandClass::idempotent()),

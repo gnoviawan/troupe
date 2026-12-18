@@ -6,6 +6,9 @@ wire_enum! {
     pub enum WsRequestType {
         SendPrompt = "send_prompt",
         CancelPrompt = "cancel_prompt",
+        // Send user input into the running turn (`_session/steering`) without
+        // opening a new turn. Only for agents that advertise steering.
+        SteerPrompt = "steer_prompt",
         // Stop one subagent of a chat (`session/cancel` for its child session).
         StopSubagent = "stop_subagent",
         SetConfigOption = "set_config_option",
@@ -409,6 +412,9 @@ wire_enum! {
         DeviceApproved = "device.approved",
         DeviceRevoked = "device.revoked",
         DeviceEnrolled = "device.enrolled",
+        // User input the agent took into its running turn (`steer_prompt`).
+        // Does not open a turn, unlike `user_prompt`.
+        UserSteer = "user_steer",
     }
 }
 
