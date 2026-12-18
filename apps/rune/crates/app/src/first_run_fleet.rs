@@ -286,17 +286,20 @@ fn host_row(s: &State, t: &'static Tokens, phone: bool, host: &FleetHostRecord, 
 }
 
 fn account_menu(s: &State, t: &'static Tokens, phone: bool, login: &str, layer: &mut Vec<El>) -> El {
-    let trigger = Button::new(fill("account.login", &[("login", login)]))
+    let open = s.overlays.is_open(ACCOUNT_MENU);
+    let mut trigger = Button::new(fill("account.login", &[("login", login)]))
         .variant(ButtonVariant::Ghost)
         .size(ButtonSize::Sm)
-        .ink(t.colors.muted_foreground)
-        .build(t)
-        .key("home-account")
-        .on_press(|s: &mut State| s.overlays.open(ACCOUNT_MENU));
+        .ink(t.colors.muted_foreground);
+    if open {
+        // React's `data-[state=open]:bg-foreground/[0.06]`.
+        trigger = trigger.fill(t.colors.foreground.alpha(0.06));
+    }
+    let trigger = trigger.build(t).key("home-account").on_press(|s: &mut State| s.overlays.open(ACCOUNT_MENU));
     Menu::new(ACCOUNT_MENU)
         .width(176.0)
         .placement(Placement::BottomEnd)
-        .open(s.overlays.is_open(ACCOUNT_MENU))
+        .open(open)
         .on_close(|s: &mut State| s.close(ACCOUNT_MENU))
         .item(MenuItem::new(copy("account.signOut")).on_select(|s: &mut State| s.home_sign_out()))
         .build(t, layer, touch(trigger, phone))
@@ -348,9 +351,13 @@ fn add_section(s: &State, t: &'static Tokens, phone: bool) -> El {
 fn footer(s: &State, t: &'static Tokens, phone: bool, plan_line: Option<String>) -> El {
     let c = &t.colors;
     let expanded = s.home.own_server;
-    let mut top = row().key("home-footer").w_full().gap(16.0).flex_wrap().items_center().justify_between();
+    // A phone has no room for both on one line: the link wraps under the plan line, as in React.
+    let mut top = if phone { col().gap(8.0).items_start() } else { row().gap(16.0).items_center().justify_between() }
+        .key("home-footer")
+        .w_full();
     if let Some(line) = plan_line {
-        top = top.child(text(line).key("token-fleet-plan").font(xs(phone)).color(c.muted_foreground).wrap());
+        let line = text(line).key("token-fleet-plan").font(xs(phone)).color(c.muted_foreground).wrap();
+        top = top.child(if phone { line.w_full() } else { line.min_w(0.0).shrink() });
     }
     top = top.child(
         link(t, copy("home.ownServer"), "home-own-server")
@@ -387,7 +394,7 @@ fn footer(s: &State, t: &'static Tokens, phone: bool, plan_line: Option<String>)
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(4.0)
-                        .child(text(copy("advanced.serverUrl")).font(xs(phone)).color(c.foreground))
+                        .child(text(copy("advanced.serverUrl")).font(if phone { sans(15.0, 500.0, 24.0) } else { sans(12.0, 500.0, 12.0) }).color(c.foreground))
                         .child(field),
                 )
                 .child(touch(save, phone)),
@@ -462,24 +469,13 @@ pub(crate) fn home(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         let keyed: Vec<(bool, bool, &str)> = m.fleet_hosts.iter().map(|h| (false, h.online, h.display_name.as_str())).collect();
         let order = computer_order(&keyed);
         let first_online = order.iter().map(|&i| &m.fleet_hosts[i]).find(|h| h.online).map(|h| h.host_id.as_str());
-        let mut list = col()
-            .key("token-fleet-list")
-            .role("list")
-            .label(copy("home.title"))
-            .w_full()
-            .radius(8.0)
-            .clip_rounded(8.0)
-            .fill(c.card)
-            .border(1.0, c.border);
-        for (n, &i) in order.iter().enumerate() {
-            let host = &m.fleet_hosts[i];
-            let mut r = host_row(s, t, phone, host, first_online == Some(host.host_id.as_str()), layer);
-            if n > 0 {
-                r = r.border_sides([1.0, 0.0, 0.0, 0.0], c.border);
-            }
-            list = list.child(r);
-        }
-        body = body.child(list);
+        let rows = order
+            .iter()
+            .map(|&i| &m.fleet_hosts[i])
+            .map(|host| host_row(s, t, phone, host, first_online == Some(host.host_id.as_str()), layer))
+            .collect();
+        // React's `SETTINGS_CARD_CLASS` list: the settings card, 0.5 px rules between rows.
+        body = body.child(ui::settings::card(t, "token-fleet-list", rows).role("list").label(copy("home.title")));
     }
     let plan_line = (!fleet_loading || m.entitlement.is_some()).then(|| {
         if plan == "free" {

@@ -16,8 +16,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { PANEL_FIELD_CLASS } from '@/components/ui/panel-styles'
 import { Spinner } from '@/components/ui/spinner'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { formatDeviceLastSeen } from '@/hooks/use-device-trust'
@@ -25,6 +25,8 @@ import { switchHost } from '@/lib/host-context'
 import { logFrontendError } from '@/lib/log-api'
 import type { FleetHostRecord } from '@/lib/troupe-connect/client'
 import { isFleetLoading, useTroupeConnectStore } from '@/lib/troupe-connect/store'
+import { cn } from '@/lib/utils'
+import { SETTINGS_CARD_CLASS } from '../SettingsGroup'
 import { SettingsNotice } from '../SettingsNotice'
 import { humanFleetStatus, planSummaryLabel } from './troupe-connect-copy'
 
@@ -141,7 +143,10 @@ function YourComputers(): React.JSX.Element {
         ) : computers.length > 0 ? (
           <ul
             aria-label={REMOTE_ACCESS_COPY['home.title']}
-            className="flex flex-col divide-y-[0.5px] divide-border overflow-hidden rounded-lg bg-card ring-[0.5px] ring-border"
+            className={cn(
+              'flex flex-col divide-y-[0.5px] divide-border overflow-hidden',
+              SETTINGS_CARD_CLASS
+            )}
           >
             {computers.map((host) => (
               <ComputerRow key={host.hostId} host={host} primary={host.hostId === firstOnlineId} />
@@ -327,13 +332,13 @@ function Footer({ planLine }: { planLine: string | null }): React.JSX.Element {
             <Label htmlFor={urlId} className="text-xs">
               {REMOTE_ACCESS_COPY['advanced.serverUrl']}
             </Label>
-            <Input
+            <input
               id={urlId}
               type="url"
               value={url}
               spellCheck={false}
               onChange={(event) => setUrl(event.target.value)}
-              className="h-8 font-mono text-xs pointer-coarse:h-11 pointer-coarse:text-base"
+              className={cn(PANEL_FIELD_CLASS, 'h-8 w-full px-3 pointer-coarse:h-11')}
             />
           </div>
           <Button
