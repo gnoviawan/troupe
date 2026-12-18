@@ -360,6 +360,30 @@ export async function useOptionsAgent(world: World, deviceId: string): Promise<v
   }
 }
 
+/**
+ * The scripted agent again, advertising OpenCode's mid-turn steering (`agent/matrix-agent.ts`,
+ * `MATRIX_AGENT_STEERING`). Same name as `AGENT`; a surface opts in with `useSteeringAgent`.
+ */
+export const STEERING_AGENT: AgentConfig = {
+  ...AGENT,
+  configId: 'custom-chat-scenario-steering',
+  env: { MATRIX_AGENT_STEERING: '1' }
+}
+
+export async function useSteeringAgent(world: World, deviceId: string): Promise<void> {
+  const ws = await connectWs({
+    baseUrl: world.server.baseUrl,
+    token: TOKEN,
+    deviceId,
+    clientInstanceId: `${deviceId}-steering`
+  })
+  try {
+    await registerAgent(ws, deviceId, STEERING_AGENT)
+  } finally {
+    ws.close()
+  }
+}
+
 /** The image a surface attaches in the composer: `choose(…, ATTACH_IMAGE)` resolves it against the world root. */
 export const ATTACH_IMAGE = 'assets/matrix.png'
 

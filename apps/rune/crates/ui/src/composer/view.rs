@@ -226,6 +226,8 @@ pub struct Spec<'a> {
     pub queue_open: bool,
     /// The queue's last reorder, said through its polite live region ("Moved to place 2 of 3").
     pub queue_announcement: String,
+    /// The chat's agent takes queued prompts into its running turn (Steer keeps it running).
+    pub queue_steer_joins_turn: bool,
     /// The recalled prompt's place and the history's length, while one shows ("History 2/6").
     pub history: Option<(usize, usize)>,
     /// The agent's predicted next prompt, drawn on the empty field's first line in the
@@ -938,7 +940,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         let key = if spec.place == Place::Phone { spec.key.to_string() } else { format!("{}-card", spec.key) };
         card = card.child(super::beam::beam(t, &key, 20.0, c.popover));
     }
-    let queue = super::queue::QueueSpec { key: &spec.key, rows: &spec.queue, open: spec.queue_open, phone: spec.place == Place::Phone, announcement: &spec.queue_announcement };
+    let queue = super::queue::QueueSpec { key: &spec.key, rows: &spec.queue, open: spec.queue_open, phone: spec.place == Place::Phone, announcement: &spec.queue_announcement, steer_joins_turn: spec.queue_steer_joins_turn };
     if let Some(queue) = super::queue::queue_panel(t, &queue, &hooks.queue) {
         card = card.child(queue);
     }

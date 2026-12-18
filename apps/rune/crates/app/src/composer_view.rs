@@ -115,6 +115,10 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         // `defaultOpen={!isMobileShell}`.
         queue_open: (place != Place::Phone) != draft.queue_toggled,
         queue_announcement: draft.queue_announcement.clone(),
+        queue_steer_joins_turn: match host {
+            Host::Chat(id) => s.session.chat.acp.session_can_steer(id),
+            Host::Launcher(_) => false,
+        },
         // Prompt recall is off on the phone (`enabled: !isMobileShell`).
         history: if place == Place::Phone { None } else { s.history_position(host) },
         suggestion: suggestion.map(str::to_owned),

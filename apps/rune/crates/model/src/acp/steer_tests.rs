@@ -1,0 +1,202 @@
+//! Steering a queued prompt into the running turn, and the `user_steer`
+//! bubble. Mirrors the `sendQueuedPromptNow on an agent that steers` and
+//! `_onUserSteer` cases in `prompting.test.ts`.
+
+use serde_json::{Value, json};
+
+use super::steer::{SteerOutcome, SteerSettled, UserSteerEvent, supports_steering};
+use super::turn::TurnEnd;
+use super::{Effect, Env, Event, State, step};
+use crate::Ids;
+
+struct Counter(u64);
+
+impl Ids for Counter {
+    fn next_id(&mut self) -> String {
+        self.0 += 1;
+        format!("id-{}", self.0)
+    }
+}
+
+struct Chat {
+    state: State,
+    ids: Counter,
+}
+
+impl Chat {
+    /// Session `s1` on `agent-1` with a running turn and one queued prompt.
+    /// `steers`: the agent advertises steering.
+    fn new(steers: bool) -> Self {
+        let capabilities = if steers {
+            json!({ "_meta": { "steering": { "supported": true } } })
+        } else {
+            json!({})
+        };
+        let state = serde_json::from_value(json!({
+            "sessions": { "s1": {
+                "id": "s1", "agentId": "agent-1", "cwd": "/work", "status": "active",
+                "title": null, "activeTurn": true, "openTurnId": "turn:t1", "createdAt": 1
+            } },
+            "messages": { "s1": [] }, "toolCalls": {}, "plans": {}, "commands": {},
+            "commandsSeq": {}, "sessionUsage": {}, "sessionIndex": [{ "id": "s1" }],
+            "pendingPermissions": {}, "pendingQuestions": {}, "pendingElicitations": {},
+            "pendingBrowserConsents": {}, "agentStatus": { "agent-1": "connected" },
+            "turnEndNotices": {},
+            "promptQueues": { "s1": [
+                { "id": "q-steer", "blocks": [{ "type": "text", "text": "use staging" }], "createdAt": 1 }
+            ] },
+            "suppressQueueFlush": {},
+            "agentOptionsCache": {}, "configToLiveAgent": {}, "activeSessionId": "s1",
+            "preparedSessions": {}, "agentSwitches": {},
+            "agents": { "agent-1": { "id": "agent-1", "capabilities": capabilities } },
+            "pendingSignIn": {}, "autoOpenBrowserUrl": {}, "launchingSessionIds": {},
+            "discoveredSessions": {}, "book": { "seq": 0, "historyWatermarks": {} }
+        }))
+        .expect("a state");
+        Self { state, ids: Counter(0) }
+    }
+
+    fn apply(&mut self, event: Event) -> Vec<Effect> {
+        let mut env = Env {
+            now: 1_000.0,
+            ids: &mut self.ids,
+            server_history: false,
+        };
+        step(&mut self.state, event, &mut env)
+    }
+
+    fn steer_now(&mut self) -> Vec<Effect> {
+        self.apply(Event::SendQueuedPromptNow("s1".into(), json!("q-steer")))
+    }
+
+    fn settle(&mut self, outcome: SteerOutcome) -> Vec<Effect> {
+        self.apply(Event::SteerSettled(SteerSettled {
+            session_id: "s1".into(),
+            outcome,
+        }))
+    }
+
+    fn end_turn(&mut self) -> Vec<Effect> {
+        self.apply(Event::TurnEnd(TurnEnd {
+            session_id: "s1".into(),
+            stop_reason: Some("end_turn".into()),
+            turn_id: Some("turn:t1".into()),
+        }))
+    }
+
+    fn queue_ids(&self) -> Vec<Value> {
+        self.state
+            .prompt_queues
+            .get("s1")
+            .map(|queue| queue.iter().filter_map(|item| item.get("id").cloned()).collect())
+            .unwrap_or_default()
+    }
+}
+
+fn kinds(effects: &[Effect]) -> Vec<&'static str> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::SteerPrompt { .. } => Some("steer"),
+            Effect::CancelPrompt { .. } => Some("cancel"),
+            Effect::DispatchPrompt { .. } => Some("dispatch"),
+            Effect::ActionRejected { .. } => Some("rejected"),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn supports_steering_reads_the_capabilities_meta() {
+    assert!(supports_steering(Some(
+        &json!({ "_meta": { "steering": { "supported": true } } })
+    )));
+    assert!(!supports_steering(Some(
+        &json!({ "_meta": { "steering": { "supported": false } } })
+    )));
+    assert!(!supports_steering(Some(&json!({ "_meta": { "steering": true } }))));
+    assert!(!supports_steering(None));
+}
+
+#[test]
+fn steer_sends_into_the_running_turn_without_cancelling_it() {
+    let mut chat = Chat::new(true);
+    let effects = chat.steer_now();
+    assert_eq!(kinds(&effects), ["steer"]);
+    assert!(effects.iter().any(|effect| matches!(effect,
+        Effect::SteerPrompt { agent_id, session_id, blocks, steer_id }
+            if agent_id == "agent-1" && session_id == "s1" && steer_id == "q-steer"
+                && *blocks == vec![json!({ "type": "text", "text": "use staging" })])));
+    assert!(chat.queue_ids().is_empty());
+
+    // A turn end while the steer is out does not send it behind its back.
+    assert!(!kinds(&chat.end_turn()).contains(&"dispatch"));
+
+    let settled = chat.settle(SteerOutcome::Injected);
+    assert!(kinds(&settled).is_empty());
+    assert!(chat.state.book.send_now.get("s1").is_none());
+    assert!(
+        chat.state.messages["s1"].is_empty(),
+        "the host's user_steer draws the bubble"
+    );
+}
+
+#[test]
+fn prompt_required_sends_a_prompt_once_the_turn_ends() {
+    let mut chat = Chat::new(true);
+    chat.steer_now();
+    let settled = chat.settle(SteerOutcome::PromptRequired);
+    assert!(kinds(&settled).is_empty(), "the local turn still runs: wait for it");
+    let ended = chat.end_turn();
+    assert_eq!(kinds(&ended), ["dispatch"], "no cancel, one prompt");
+    assert_eq!(
+        chat.state.messages["s1"][0].blocks,
+        [json!({ "type": "text", "text": "use staging" })]
+    );
+}
+
+#[test]
+fn unavailable_falls_back_to_cancel_and_send() {
+    let mut chat = Chat::new(true);
+    chat.steer_now();
+    assert_eq!(kinds(&chat.settle(SteerOutcome::Unavailable)), ["cancel"]);
+    assert_eq!(kinds(&chat.end_turn()), ["dispatch"]);
+}
+
+#[test]
+fn a_failed_steer_puts_the_prompt_back_in_the_queue() {
+    let mut chat = Chat::new(true);
+    chat.steer_now();
+    let settled = chat.settle(SteerOutcome::Failed {
+        message: "agent gone".into(),
+    });
+    assert_eq!(kinds(&settled), ["rejected"]);
+    assert_eq!(chat.queue_ids(), [json!("q-steer")]);
+    assert!(chat.state.book.send_now.get("s1").is_none());
+}
+
+#[test]
+fn an_agent_without_steering_keeps_cancel_and_send() {
+    let mut chat = Chat::new(false);
+    assert_eq!(kinds(&chat.steer_now()), ["cancel"]);
+    assert_eq!(kinds(&chat.end_turn()), ["dispatch"]);
+}
+
+#[test]
+fn user_steer_adds_one_steered_bubble_and_leaves_the_turn_running() {
+    let mut chat = Chat::new(true);
+    let event = UserSteerEvent {
+        session_id: "s1".into(),
+        steer_id: Some("q-steer".into()),
+        content: Some(vec![json!({ "type": "text", "text": "use staging" })]),
+    };
+    chat.apply(Event::UserSteer(event.clone(), Some(7.0)));
+    chat.apply(Event::UserSteer(event, Some(7.0)));
+    let messages = &chat.state.messages["s1"];
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].id, "steer:q-steer");
+    assert_eq!(messages[0].rest.get("steered"), Some(&json!(true)));
+    let session = &chat.state.sessions["s1"];
+    assert!(session.active_turn);
+    assert_eq!(session.open_turn_id.as_deref(), Some("turn:t1"));
+}

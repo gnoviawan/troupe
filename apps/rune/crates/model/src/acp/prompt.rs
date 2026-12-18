@@ -101,6 +101,8 @@ impl Dispatch {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SendNow {
     pub item: Value,
+    /// A steer for it is out (`steer.rs`): a turn end does not send it yet.
+    pub steering: bool,
 }
 
 /// The busy-retry ladder of one session. `armed` names the timer running,
@@ -711,11 +713,18 @@ impl State {
         }
         let busy = session.turn_busy();
         let agent_id = session.agent_id.clone();
+        let steers = busy && self.session_can_steer(session_id);
         if let Some(queue) = self.prompt_queues.get_mut(session_id) {
             queue.retain(|queued| queued.get("id") != Some(queue_id));
         }
         self.suppress_queue_flush
             .insert(session_id.to_owned(), json!(true));
+        if steers {
+            // The agent takes it into the running turn; the host's
+            // `user_steer` draws the bubble.
+            self.steer_queued_prompt(session_id, agent_id, item, fx);
+            return;
+        }
         if busy {
             fx.push(Effect::CancelPrompt {
                 agent_id,
@@ -723,7 +732,7 @@ impl State {
             });
             self.book
                 .send_now
-                .insert(session_id.to_owned(), SendNow { item });
+                .insert(session_id.to_owned(), SendNow { item, steering: false });
             return;
         }
         self.send_now(session_id, item, env, fx);
@@ -756,6 +765,14 @@ impl State {
             .sessions
             .get(session_id)
             .is_some_and(|session| session.turn_busy())
+        {
+            return;
+        }
+        if self
+            .book
+            .send_now
+            .get(session_id)
+            .is_some_and(|pending| pending.steering)
         {
             return;
         }

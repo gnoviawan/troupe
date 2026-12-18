@@ -111,6 +111,9 @@ mod setup_error;
 mod setup_error_tests;
 mod spawn_env;
 mod splice;
+pub mod steer;
+#[cfg(test)]
+mod steer_tests;
 pub mod subagent;
 #[cfg(test)]
 mod subagent_tests;
@@ -589,6 +592,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
     let flushed = event.coalesced_session(state);
     match event {
         Event::UserPrompt(event, seq) => state.on_user_prompt(event, seq, env),
+        Event::UserSteer(event, seq) => state.on_user_steer(event, seq, env),
         Event::MessageChunk(event, seq) => state.on_message_chunk(event, seq, env, &mut fx),
         Event::ToolCall(event, seq) => state.on_tool_call(event, seq, env, &mut fx),
         Event::ToolCallUpdate(event, seq) => state.on_tool_call_update(event, seq, env, &mut fx),
@@ -789,6 +793,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
                 state.on_prompt_settled(settled, env, &mut fx);
             }
         }
+        Event::SteerSettled(settled) => state.on_steer_settled(settled, env, &mut fx),
         Event::QueueRetryDue(session_id, generation) => {
             state.on_queue_retry_due(&session_id, generation, env, &mut fx);
         }

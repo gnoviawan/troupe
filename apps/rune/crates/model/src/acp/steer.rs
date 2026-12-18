@@ -1,0 +1,206 @@
+//! Mid-turn steering: a queued prompt sent into the running turn
+//! (`steer_prompt`) instead of stopping the turn. Port of
+//! `slices/prompt-steer.ts`, the steer branch of `sendQueuedPromptNow` and
+//! `_onUserSteer` in `slices/transcript.ts`.
+//!
+//! The item waits in `book.send_now` with `steering` set while the steer is
+//! out, so a turn end does not send it as a prompt behind the steer's back.
+//! [`Event::SteerSettled`](super::Event::SteerSettled) decides what happens
+//! to it.
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::prompt::SendNow;
+use super::types::{ChatMessage, Object, Role};
+use super::wire_display::wire_blocks_to_display_with_skills;
+use super::{Effect, Env, State, clamp};
+
+/// `user_steer`: input the agent took into its running turn.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserSteerEvent {
+    pub session_id: String,
+    #[serde(default)]
+    pub steer_id: Option<String>,
+    #[serde(default)]
+    pub content: Option<Vec<Value>>,
+}
+
+/// What became of a steer (`SteerAttempt` in `prompt-steer.ts`, plus the
+/// failure the TypeScript surfaces as a rejection).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SteerOutcome {
+    /// The agent took it into the running turn. Done.
+    Injected,
+    /// No turn was running on the host: send it as a prompt.
+    PromptRequired,
+    /// The agent does not steer after all: stop the turn and send it.
+    Unavailable,
+    /// The command failed: the prompt goes back to the queue.
+    Failed { message: String },
+}
+
+/// The `steer_prompt` command an [`Effect::SteerPrompt`] sent has settled.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteerSettled {
+    pub session_id: String,
+    pub outcome: SteerOutcome,
+}
+
+/// `agentSupportsSteering`: the host copies the agent's `initialize`
+/// `_meta.steering` onto its capabilities' `_meta`.
+#[must_use]
+pub fn supports_steering(capabilities: Option<&Value>) -> bool {
+    capabilities
+        .and_then(|caps| caps.get("_meta"))
+        .and_then(|meta| meta.get("steering"))
+        .and_then(|steering| steering.get("supported"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+impl State {
+    /// `sessionCanSteer`: whether the session's agent takes input into its
+    /// running turn.
+    #[must_use]
+    pub fn session_can_steer(&self, session_id: &str) -> bool {
+        self.sessions.get(session_id).is_some_and(|session| {
+            supports_steering(
+                self.agents
+                    .get(&session.agent_id)
+                    .and_then(|agent| agent.get("capabilities")),
+            )
+        })
+    }
+
+    /// The steer branch of `sendQueuedPromptNow`: send `item` into the running
+    /// turn and hold it until the reply settles.
+    pub(crate) fn steer_queued_prompt(
+        &mut self,
+        session_id: &str,
+        agent_id: String,
+        item: Value,
+        fx: &mut Vec<Effect>,
+    ) {
+        let blocks = item
+            .get("blocks")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let steer_id = item.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+        fx.push(Effect::SteerPrompt {
+            agent_id,
+            session_id: session_id.to_owned(),
+            blocks,
+            steer_id,
+        });
+        self.book
+            .send_now
+            .insert(session_id.to_owned(), SendNow { item, steering: true });
+    }
+
+    /// The steer's reply: done, send it as a prompt, stop and send, or put it
+    /// back in the queue.
+    pub(crate) fn on_steer_settled(&mut self, settled: SteerSettled, env: &mut Env<'_>, fx: &mut Vec<Effect>) {
+        let session_id = settled.session_id;
+        let Some(pending) = self
+            .book
+            .send_now
+            .get_mut(&session_id)
+            .filter(|pending| pending.steering)
+        else {
+            return;
+        };
+        let label = match &settled.outcome {
+            SteerOutcome::Injected => "injected",
+            SteerOutcome::PromptRequired => "promptRequired",
+            SteerOutcome::Unavailable => "unavailable",
+            SteerOutcome::Failed { .. } => "failed",
+        };
+        fx.push(Effect::info(
+            "acp-store:prompt-steer",
+            format!("Steer into chat {session_id}: {label}"),
+        ));
+        match settled.outcome {
+            SteerOutcome::Injected => {
+                self.book.send_now.remove(&session_id);
+                self.suppress_queue_flush.remove(&session_id);
+            }
+            SteerOutcome::PromptRequired => {
+                pending.steering = false;
+                self.resume_send_now(&session_id, env, fx);
+            }
+            SteerOutcome::Unavailable => {
+                pending.steering = false;
+                if let Some(session) = self.sessions.get(&session_id) {
+                    fx.push(Effect::CancelPrompt {
+                        agent_id: session.agent_id.clone(),
+                        session_id: session_id.clone(),
+                    });
+                }
+                self.resume_send_now(&session_id, env, fx);
+            }
+            SteerOutcome::Failed { message } => {
+                let item = self.book.send_now.remove(&session_id).map(|pending| pending.item);
+                if let Some(item) = item {
+                    self.prompt_queues
+                        .entry(session_id.clone())
+                        .or_default()
+                        .insert(0, item);
+                }
+                self.suppress_queue_flush.remove(&session_id);
+                fx.push(Effect::warn(
+                    "acp-store:prompt-steer",
+                    format!("Steer into chat {session_id} failed: {message}"),
+                ));
+                fx.push(Effect::rejected(message));
+            }
+        }
+    }
+
+    /// `_onUserSteer`: a `steer:<steerId>` user bubble that leaves the turn
+    /// state alone.
+    pub(crate) fn on_user_steer(&mut self, event: UserSteerEvent, event_seq: Option<f64>, env: &mut Env<'_>) {
+        let session_id = event.session_id;
+        if self.book.history_covered(&session_id, event_seq) {
+            return;
+        }
+        let content: Vec<Value> = wire_blocks_to_display_with_skills(event.content.unwrap_or_default())
+            .0
+            .into_iter()
+            .map(clamp::content_block)
+            .collect();
+        if content.is_empty() || !self.sessions.contains_key(&session_id) {
+            return;
+        }
+        let id = event
+            .steer_id
+            .filter(|id| !id.is_empty())
+            .map_or_else(|| env.new_id("msg"), |id| format!("steer:{id}"));
+        if self
+            .messages
+            .get(&session_id)
+            .is_some_and(|list| list.iter().any(|message| message.id == id))
+        {
+            return;
+        }
+        let seq = self.book.next_seq();
+        let mut rest = Object::new();
+        rest.insert("steered".into(), Value::Bool(true));
+        self.messages.entry(session_id).or_default().push(ChatMessage {
+            id,
+            role: Role::User,
+            blocks: content,
+            streaming: false,
+            timestamp: env.now,
+            seq: Some(seq),
+            host_seq: event_seq,
+            message_id: None,
+            read_only_guard: None,
+            rest,
+        });
+    }
+}
