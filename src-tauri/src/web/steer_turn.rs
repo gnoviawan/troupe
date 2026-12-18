@@ -1,10 +1,10 @@
 //! Shared `steer_prompt` service: send user input into a session's running
 //! turn (`_session/steering`) and record it.
 //!
-//! Flow: ownership check → `AcpManager::steer_prompt` → on `injected`, a
-//! durable `user_steer` record, sequenced and fanned out in the driver's
-//! dispatch path before the agent's next update (so it never trails the reply
-//! it caused) → durable flush. The
+//! Flow: ownership check → hold the session's agent events → `AcpManager::
+//! steer_prompt` → on `injected`, a durable `user_steer` record, then the held
+//! events (so it never trails the reply it caused) → durable flush. Any other
+//! outcome releases the held events without a record. The
 //! agent does not echo steered text, so this record is the only trace of it.
 //! A `promptRequired` answer records nothing: the client sends the input as a
 //! normal prompt. Ephemeral sessions have no durable history and record
@@ -16,9 +16,12 @@ use agent_client_protocol::schema::v1::ContentBlock;
 use serde_json::json;
 use tracing::{info, warn};
 
-use crate::acp::manager::SteerInjectedHook;
 use crate::acp::{AcpManager, AgentId, SessionId, SteerResult};
 use crate::web::WsRelaySink;
+
+/// How long a steer waits for the agent's reply while the session's events
+/// are held. OpenCode answers in milliseconds.
+const STEER_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// One `steer_prompt` request, already parsed by the carrier.
 pub struct SteerRequest {
@@ -63,39 +66,44 @@ pub async fn steer_turn(
         .is_ephemeral_session(&agent_id, session_id.clone())
         .await
         .map_err(SteerError::Failed)?;
-    // Durable `user_steer`, sequenced and fanned out in the driver's dispatch
-    // path the moment the agent answers `injected` (before its next update).
-    let on_injected: Option<SteerInjectedHook> = (!ephemeral).then(|| {
-        let relay = Arc::clone(relay);
-        let payload_agent = agent_id.clone();
-        let payload_session = session_id.clone();
-        let blocks = content.clone();
-        Box::new(move |turn_id: Option<String>| {
-            relay.record_user_steer(
-                &payload_session.0,
-                json!({
-                    "agentId": payload_agent,
-                    "sessionId": payload_session,
-                    "turnId": turn_id,
-                    "steerId": steer_id,
-                    "content": blocks,
-                }),
+    // Hold the session's agent events until the reply is in, so the record
+    // is numbered before the text the agent wrote after taking the input
+    // (`sink/steer_hold.rs`). Ephemeral sessions have no durable history.
+    let hold = (!ephemeral).then(|| relay.hold_for_steer(&session_id.0));
+    let reply = tokio::time::timeout(
+        STEER_REPLY_TIMEOUT,
+        acp.steer_prompt(&agent_id, session_id.clone(), content.clone()),
+    )
+    .await;
+    let result = match reply {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) if error.starts_with(crate::acp::manager::STEERING_UNSUPPORTED) => {
+            return Err(SteerError::Unsupported);
+        }
+        Ok(Err(error)) => return Err(SteerError::Failed(error)),
+        Err(_) => {
+            warn!(
+                "[steer] no steering reply within {STEER_REPLY_TIMEOUT:?} for session {}",
+                crate::logging::redact_session_id(&session_id.0)
             );
-        }) as SteerInjectedHook
-    });
-    let result = acp
-        .steer_prompt(&agent_id, session_id.clone(), content, on_injected)
-        .await
-        .map_err(|error| {
-            if error.starts_with(crate::acp::manager::STEERING_UNSUPPORTED) {
-                SteerError::Unsupported
-            } else {
-                SteerError::Failed(error)
-            }
-        })?;
-    if ephemeral || !matches!(result, SteerResult::Injected { .. }) {
+            return Err(SteerError::Failed(
+                "the agent did not answer the steer".to_string(),
+            ));
+        }
+    };
+    let SteerResult::Injected { turn_id } = &result else {
         return Ok(result);
-    }
+    };
+    let Some(hold) = hold else {
+        return Ok(result);
+    };
+    hold.release(Some(json!({
+        "agentId": agent_id,
+        "sessionId": session_id,
+        "turnId": turn_id,
+        "steerId": steer_id,
+        "content": content,
+    })));
     if relay.flush_prompt_record(&session_id.0).await.is_err() {
         warn!(
             "[steer] failed to flush user_steer for session {}",

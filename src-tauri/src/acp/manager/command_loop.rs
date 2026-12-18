@@ -1444,16 +1444,8 @@ pub(super) async fn run_command_loop(
             AcpCommand::Steer {
                 session_id,
                 content,
-                on_injected,
                 reply,
-            } => super::steer::run_steer(
-                &cx,
-                &driver_state,
-                session_id,
-                content,
-                on_injected,
-                reply,
-            ),
+            } => super::steer::run_steer(&cx, &driver_state, session_id, content, reply),
 
             AcpCommand::CancelPrompt { session_id, reply } => {
                 // Signal the active turn to wind down (bounding its wait) and

@@ -93,7 +93,7 @@ mod sign_in;
 mod spawn_error;
 mod steer;
 pub use steer::SteerResult;
-pub(crate) use steer::{SteerInjectedHook, STEERING_UNSUPPORTED};
+pub(crate) use steer::STEERING_UNSUPPORTED;
 #[cfg(test)]
 pub(crate) use steer::supports_steering;
 #[cfg(test)]
@@ -346,7 +346,6 @@ enum AcpCommand {
     Steer {
         session_id: SessionId,
         content: Vec<ContentBlock>,
-        on_injected: Option<steer::SteerInjectedHook>,
         reply: oneshot::Sender<Result<SteerResult, String>>,
     },
     /// Stop one subagent of chat `root_session_id` (`session/cancel` for its

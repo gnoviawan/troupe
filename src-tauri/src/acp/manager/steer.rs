@@ -27,12 +27,6 @@ pub(crate) const STEERING_METHOD: &str = "_session/steering";
 /// Error prefix for a steer sent to an agent that does not advertise it.
 pub(crate) const STEERING_UNSUPPORTED: &str = "ACP_STEERING_UNSUPPORTED";
 
-/// Runs in the connection's dispatch path the moment the agent answers
-/// `injected`, with the running turn's client id, before any later message
-/// of the agent is handled. The carrier records `user_steer` here so the
-/// record can never trail a chunk the agent wrote after taking the input.
-pub(crate) type SteerInjectedHook = Box<dyn FnOnce(Option<String>) + Send + 'static>;
-
 /// What the agent did with a steer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SteerResult {
@@ -104,7 +98,6 @@ pub(super) fn run_steer(
     driver_state: &Arc<Mutex<DriverState>>,
     session_id: SessionId,
     content: Vec<ContentBlock>,
-    on_injected: Option<SteerInjectedHook>,
     reply: oneshot::Sender<Result<SteerResult, String>>,
 ) {
     let (steerable, turn_id) = {
@@ -134,54 +127,41 @@ pub(super) fn run_steer(
     };
     let slot = reply_slot(reply);
     let task_slot = slot.clone();
-    // `on_receiving_result` holds the dispatch loop until the callback ends,
-    // so the hook's record is fanned out before the agent's next update.
-    // The callback always returns `Ok`: an `Err` would end the connection.
-    let sent = cx
-        .send_request(message)
-        .on_receiving_result(async move |response| {
-            let result = response
-                .map_err(|error| error.to_string())
-                .and_then(|value| parse_steering_reply(&value, turn_id));
-            match &result {
-                Ok(SteerResult::Injected { turn_id }) => {
-                    log::info!(
-                        "[acp] session {} steer injected into the running turn",
-                        crate::logging::redact_session_id(&session_id.0)
-                    );
-                    if let Some(hook) = on_injected {
-                        hook(turn_id.clone());
-                    }
-                }
-                Ok(SteerResult::PromptRequired { reason }) => log::info!(
-                    "[acp] session {} steer refused: prompt required ({})",
-                    crate::logging::redact_session_id(&session_id.0),
-                    reason.as_deref().unwrap_or("no reason")
-                ),
-                Err(error) => log::warn!(
-                    "[acp] session {} steer failed: {error}",
-                    crate::logging::redact_session_id(&session_id.0)
-                ),
-            }
-            send_reply(&task_slot, result);
-            Ok(())
-        });
-    if let Err(error) = sent {
-        send_reply(&slot, Err(format!("failed to send steering: {error}")));
-    }
+    let req_cx = cx.clone();
+    spawn_request(cx, slot, async move {
+        let result = req_cx
+            .send_request(message)
+            .block_task()
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|value| parse_steering_reply(&value, turn_id));
+        match &result {
+            Ok(SteerResult::Injected { .. }) => log::info!(
+                "[acp] session {} steer injected into the running turn",
+                crate::logging::redact_session_id(&session_id.0)
+            ),
+            Ok(SteerResult::PromptRequired { reason }) => log::info!(
+                "[acp] session {} steer refused: prompt required ({})",
+                crate::logging::redact_session_id(&session_id.0),
+                reason.as_deref().unwrap_or("no reason")
+            ),
+            Err(error) => log::warn!(
+                "[acp] session {} steer failed: {error}",
+                crate::logging::redact_session_id(&session_id.0)
+            ),
+        }
+        send_reply(&task_slot, result);
+    });
 }
 
 impl AcpManager {
-    /// Send `content` into the running turn of `session_id`. `on_injected`
-    /// runs only when the agent took it (see [`SteerInjectedHook`]). Errors
-    /// with [`STEERING_UNSUPPORTED`] when the agent does not advertise
-    /// steering.
+    /// Send `content` into the running turn of `session_id`. Errors with
+    /// [`STEERING_UNSUPPORTED`] when the agent does not advertise steering.
     pub(crate) async fn steer_prompt(
         &self,
         agent_id: &AgentId,
         session_id: SessionId,
         content: Vec<ContentBlock>,
-        on_injected: Option<SteerInjectedHook>,
     ) -> Result<SteerResult, String> {
         if !supports_steering(&self.capabilities(agent_id)?) {
             return Err(format!(
@@ -192,7 +172,6 @@ impl AcpManager {
         send_command(&tx, |reply| AcpCommand::Steer {
             session_id,
             content,
-            on_injected,
             reply,
         })
         .await
