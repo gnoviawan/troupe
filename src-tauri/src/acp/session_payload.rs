@@ -14,6 +14,9 @@
 //!
 //! - `user_prompt` → a `user` bubble with id `turn:<turnId>` (fallback
 //!   `user:seq-<seq>` when the record carries no turn id).
+//! - `user_steer` → a `user` bubble with `steered: true` and id
+//!   `steer:<steerId>` (fallback `steer:seq-<seq>`). It closes the open
+//!   chunk run but is not a turn boundary.
 //! - `message_chunk` runs fold into `agent` / `thought` bubbles with id
 //!   `snapshot:<role>:<firstSeq>` — the same dialect as the renderer's
 //!   `installTransportRecovery`. A run splits on role change, `tool_call`, or
@@ -163,6 +166,10 @@ pub struct MaterializedChatMessage {
     /// instead of treating it like a synthetic greeting turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub handoff_boundary: bool,
+    /// A `user_steer`: input the agent took into its running turn. The
+    /// bubble belongs to that turn instead of opening one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steered: bool,
 }
 
 /// One materialized agent-switch marker (CAP-2): rendered by the timeline as
@@ -975,6 +982,7 @@ pub(crate) fn fold_session_records(
                                 timestamp: record.recorded_at,
                                 seq: record.seq,
                                 handoff_boundary: true,
+                                steered: false,
                             });
                             continue;
                         }
@@ -989,6 +997,37 @@ pub(crate) fn fold_session_records(
                     timestamp: record.recorded_at,
                     seq: record.seq,
                     handoff_boundary: false,
+                    steered: false,
+                });
+            }
+            // Steered input joins the running turn: a user bubble that closes
+            // the open agent run, so the reply after it opens a new bubble.
+            "user_steer" => {
+                open_role = None;
+                let id = record
+                    .payload
+                    .get("steerId")
+                    .and_then(Value::as_str)
+                    .filter(|steer_id| !steer_id.is_empty())
+                    .map_or_else(
+                        || format!("steer:seq-{}", record.seq),
+                        |steer_id| format!("steer:{steer_id}"),
+                    );
+                let blocks = record
+                    .payload
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                messages.push(MaterializedChatMessage {
+                    id,
+                    role: "user",
+                    blocks,
+                    streaming: false,
+                    timestamp: record.recorded_at,
+                    seq: record.seq,
+                    handoff_boundary: false,
+                    steered: true,
                 });
             }
             "message_chunk" if is_subagent_chunk(&record.payload) => {}
@@ -1029,6 +1068,7 @@ pub(crate) fn fold_session_records(
                     timestamp: record.recorded_at,
                     seq: record.seq,
                     handoff_boundary: false,
+                    steered: false,
                 });
             }
             // Split boundaries: a tool card or a completed turn forces the

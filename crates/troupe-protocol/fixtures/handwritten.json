@@ -1900,5 +1900,71 @@
         "bodyB64": "eyJzdWNjZXNzIjp0cnVlLCJkYXRhIjoiIyBSRUFETUUifQ=="
       }
     }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "steer_prompt",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/steer.rs handle_steer_prompt",
+    "frame": {
+      "id": "req-steer",
+      "type": "steer_prompt",
+      "payload": {
+        "agentId": "agent-fixture",
+        "sessionId": "sess-fixture",
+        "text": "Use the staging config instead",
+        "steerId": "steer-fixture-1"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "steer_prompt",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/steer.rs handle_steer_prompt",
+    "frame": {
+      "id": "req-steer",
+      "ok": true,
+      "payload": {
+        "outcome": "injected"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "steer_prompt.prompt_required",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/steer.rs handle_steer_prompt",
+    "frame": {
+      "id": "req-steer",
+      "ok": true,
+      "payload": {
+        "outcome": "promptRequired",
+        "reason": "noRunningTurn"
+      }
+    }
+  },
+  {
+    "file": "ws-event.json",
+    "name": "user_steer",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/sink/session_log.rs WsRelaySink::record_user_steer",
+    "frame": {
+      "sid": "sess-fixture",
+      "seq": 7,
+      "type": "user_steer",
+      "payload": {
+        "agentId": "agent-fixture",
+        "sessionId": "sess-fixture",
+        "turnId": "turn-fixture",
+        "steerId": "steer-fixture-1",
+        "content": [
+          {
+            "type": "text",
+            "text": "Use the staging config instead"
+          }
+        ]
+      }
+    }
   }
 ]

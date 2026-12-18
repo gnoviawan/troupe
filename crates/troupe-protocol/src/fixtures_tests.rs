@@ -103,6 +103,7 @@ fn every_ws_request_round_trips() {
                 drop(round_trip::<RecordAgentSwitchPayload>(&label, body));
             }
             WsRequestType::MarkChatRead => drop(round_trip::<ChatReadMark>(&label, body)),
+            WsRequestType::SteerPrompt => drop(round_trip::<SteerPromptPayload>(&label, body)),
             WsRequestType::CanvasReply => drop(round_trip::<WsCanvasReplyPayload>(&label, body)),
             WsRequestType::PairingCreate => {
                 let _ = round_trip::<PairingCreatePayload>(&label, body);
@@ -140,6 +141,7 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "get_auth_status" => drop(round_trip::<DeviceAuthStatus>(label, body)),
         "pairing.create" => drop(round_trip::<PairingCreateReply>(label, body)),
         "push.config" => drop(round_trip::<PushConfigReply>(label, body)),
+        "steer_prompt" => drop(round_trip::<SteerPromptReply>(label, body)),
         "push.subscribe" => drop(round_trip::<PushSubscribeReply>(label, body)),
         "push.unsubscribe" => drop(round_trip::<PushUnsubscribeReply>(label, body)),
         "devices.list" => drop(round_trip::<DevicesListReply>(label, body)),
@@ -243,6 +245,9 @@ fn every_ws_event_round_trips() {
         assert_eq!(event.kind.as_str(), name);
         if event.kind == WsEventType::UserPrompt {
             round_trip::<UserPromptEvent>(&label, &event.payload);
+        }
+        if event.kind == WsEventType::UserSteer {
+            round_trip::<UserSteerEvent>(&label, &event.payload);
         }
         if event.kind == WsEventType::DevicePaired {
             round_trip::<DevicePairedEvent>(&label, &event.payload);

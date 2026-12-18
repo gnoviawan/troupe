@@ -229,6 +229,7 @@ export const WS_COMMAND_CLASSES: Readonly<
 > = {
   send_prompt: ['command', 'entity'],
   cancel_prompt: ['idempotent', null],
+  steer_prompt: ['command', 'payload'],
   stop_subagent: ['idempotent', null],
   set_config_option: ['idempotent', null],
   set_mode: ['idempotent', null],

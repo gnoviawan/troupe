@@ -97,6 +97,9 @@ mod oauth_redirect_base_tests;
 #[cfg(test)]
 mod prompt_turn_tests;
 pub mod route_deadline;
+pub mod steer_turn;
+#[cfg(test)]
+mod steer_turn_tests;
 pub mod router;
 pub mod search_api;
 pub mod server_config_file;
@@ -222,7 +225,8 @@ pub async fn serve(
         cfg.allow_remote_writes = false;
     }
     // A new install asks before a new device joins; an existing registry keeps
-    // the owner's saved choice.
+    // the owner's saved choice. A seed that fails leaves the pre-seed default
+    // rather than stopping the local service the desktop app runs on.
     match crate::web::auth::registry::DeviceRegistry::seed_new_install(&cfg.service_account_state_dir()) {
         Ok(true) => info!(target: "termul::web::auth", "new install: new devices ask before they join"),
         Ok(false) => {}

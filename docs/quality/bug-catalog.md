@@ -12,6 +12,9 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 - **skipped**: out of scope; the reason is given
 - **needs Rune check**: a renderer-only fix; it's in scope only if `apps/rune/crates/model` has the same logic
 - **needs review**: the path-based classification wasn't enough
+- **partial**: one part of the fix is tested (the Test cell names it); the rest is still todo in the unit noted in the Property cell
+
+Status, Property and Test are filled in by hand. Rerunning the script keeps them.
 
 ## Totals
 
@@ -25,6 +28,8 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
   - skipped, no files: 2
   - skipped, CSS only: 1
 
+Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
+
 ## Rows
 
 | Commit | Date | PR | Area | Class | Status | Property | Test | Subject |
@@ -35,8 +40,8 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `9021cd24e` | 2026-12-17 |  | rail | needs review | todo |  |  | fix(rail): pass the peek flag when a folder test opens the chat menu |
 | `f1ac607a1` | 2026-12-17 |  | rail | in scope | todo |  |  | fix(rail): omit pin and move on a peek row, and ignore extra Alt modifiers |
 | `8ad10d45b` | 2026-12-17 |  | sidebar | in scope | todo |  |  | fix(sidebar): read a missed frame after a dropped arrangement |
-| `cffba6c78` | 2026-12-17 | #2987 | remote | in scope | todo |  |  | fix(remote): show a lost Connect link with Link again instead of Connecting forever (#2987) |
-| `4f9ef0ada` | 2026-12-17 | #2993 | remote | in scope | todo |  |  | fix(remote): list removed devices and show one writes value on Remote access (#2993) |
+| `cffba6c78` | 2026-12-17 | #2987 | remote | in scope | partial | wire: a status from a host without `linkLost` reads as not lost (tested). UI: P1.2 | `crates/troupe-protocol/src/ws/compat_tests.rs` | fix(remote): show a lost Connect link with Link again instead of Connecting forever (#2987) |
+| `4f9ef0ada` | 2026-12-17 | #2993 | remote | in scope | partial | wire: `devices.restore` and `devices.forget` map to exactly one request (tested). Device restore and forget: P1.5 | `crates/troupe-protocol/src/wire_names_tests.rs` | fix(remote): list removed devices and show one writes value on Remote access (#2993) |
 | `576a3bde2` | 2026-12-17 | #2990 | fs-watch | in scope | todo |  |  | fix(fs-watch): keep the watch-limit backoff across reconnects and log it once (#2990) |
 | `1942d7f4d` | 2026-12-17 | #2988 | remote | in scope | todo |  |  | fix(remote): stop and refuse public tunnels while End-to-end encrypted only is on (#2988) |
 | `1b48f3372` | 2026-12-17 | #2994 | remote | in scope | todo |  |  | fix(remote): keep hidden web sessions alive and make offline Reconnect reach the host (#2994) |
@@ -48,8 +53,8 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `ef64e4723` | 2026-12-16 |  | rail | in scope | todo |  |  | fix(rail): match the needs-you count to drawn rows; keep renamed rows shown |
 | `2bb2771bf` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): sidebar layout sync review round 5 (#2957) |
 | `ce9c55e7b` | 2026-12-16 |  | rail | in scope | todo |  |  | fix(rail): keep row keys to rail rows, collapsed rows and focus on archive |
-| `b864d3c7b` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): folding an unplaced project keeps the project order (#2957) |
-| `219cbe530` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): a move into a folder that is gone changes nothing (#2957) |
+| `b864d3c7b` | 2026-12-16 | #2957 | sidebar | in scope | tested | folding or unfolding any projects never changes the project order | `folding_never_changes_the_project_order` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): folding an unplaced project keeps the project order (#2957) |
+| `219cbe530` | 2026-12-16 | #2957 | sidebar | in scope | tested | a chat move into a folder that is gone changes nothing | `a_move_into_a_folder_that_is_gone_changes_nothing` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): a move into a folder that is gone changes nothing (#2957) |
 | `df70c48e0` | 2026-12-16 | #2957 | sidebar | needs Rune check | todo |  |  | fix(sidebar): React layout sync review round 5 (#2957) |
 | `57780aa9f` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): review round 4 on the shared layout sync (#2957) |
 | `99fe99442` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): review round 3 on the shared layout sync (#2957) |
@@ -58,12 +63,12 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `7824483fb` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): a refused arrangement leaves the project store at once (#2957) |
 | `77a056485` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): folds place in one op, held record takes ops, peek and Show more follow it (#2957) |
 | `058ce8adb` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): sync holds store edits over echoes, checks newer writes, deleted and later records (#2957) |
-| `60895018e` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): a chat's key follows the list it shows in (#2957) |
+| `60895018e` | 2026-12-16 | #2957 | sidebar | in scope | tested | unpinned chats sort by `order_key`, chats in a folder by `folder_key`, each falling back to activity | `each_chat_list_sorts_by_its_own_key` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): a chat's key follows the list it shows in (#2957) |
 | `a86704202` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): sync follows watch frames, waits for prefs, never gives up a read (#2957) |
 | `7795057ad` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): own-entry lookups, id-only reserve, folder places apart (#2957) |
 | `bd5f78854` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): a missed-frame read waits for a write sent in the same reply (#2957) |
 | `7e377c8d4` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): make the shared layout sync safe under races and reconnects (#2957) |
-| `1582c4f48` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): no layout table holds the id \_\_proto\_\_ (#2957) |
+| `1582c4f48` | 2026-12-16 | #2957 | sidebar | in scope | tested | an op naming `\_\_proto\_\_` changes nothing; parse never keeps that id | `an_op_naming_the_reserved_id_changes_nothing`, `parse_drops_the_reserved_id` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): no layout table holds the id \_\_proto\_\_ (#2957) |
 | `070a6f012` | 2026-12-16 | #2956 | acp | in scope | todo |  |  | fix(acp): drive Windows agent stdio through tokio so an idle acp-agent thread stays parked (#2956) |
 | `f08ebaf40` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): read the sidebar layout from its watch's first frame (#2957) |
 | `3c8ee5000` | 2026-12-16 | #2843 | rune | in scope | todo |  |  | fix(rune): toast only after the installed agent config is saved (#2843) |
@@ -166,7 +171,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `f87001e28` | 2026-12-09 | #2674 | rune | in scope | todo |  |  | fix(rune): keep a toast reachable over the open phone drawer (#2674) |
 | `5dadfd292` | 2026-12-09 | #2673 | rune | in scope | todo |  |  | fix(rune): scope device keys to the id the host gave a signed device (#2673) |
 | `527a6b717` | 2026-12-09 | #2670 | rune | in scope | todo |  |  | fix(rune): open the phone drawer without focusing its chat search (#2670) |
-| `f19ff59df` | 2026-12-09 | #2664 | - | in scope | todo |  |  | fix: discard an empty new chat only if it is still empty (#2664) |
+| `f19ff59df` | 2026-12-09 | #2664 | - | in scope | partial | wire: a plain delete keeps the old shape; a delete from an older client is plain (tested). Host keeps a non-empty chat: P1.5 | `crates/troupe-protocol/src/ws/compat_tests.rs` | fix: discard an empty new chat only if it is still empty (#2664) |
 | `1ca994dd0` | 2026-12-09 | #2666 | rune | in scope | todo |  |  | fix(rune): keep chat pictures within a memory budget (#2666) |
 | `5d9c10144` | 2026-12-09 | #2669 | rune | in scope | todo |  |  | fix(rune): show the server time limits as read-only on the phone (#2669) |
 | `2d7fa0314` | 2026-12-09 | #2654 | rune | in scope | todo |  |  | fix(rune): launch failure toasts match React; Check for Updates only with an updater (#2654) |
@@ -215,7 +220,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `17e1fa6fc` | 2026-12-07 | #2492 | updater | needs Rune check | todo |  |  | fix(updater): prevent oversized update-ready toast height when mounted hidden (#2492) |
 | `b932dd9f1` | 2026-12-07 | #2496 | rune | in scope | todo |  |  | fix(rune): no console window and the Troupe icon for troupe-rune on Windows and macOS (#2496) |
 | `9ca183ebd` | 2026-12-07 | #2489 | desktop | in scope | todo |  |  | fix(desktop): rename a macOS bundle still named "Termul Manager.app" to Troupe.app (#2489) |
-| `cf95cad85` | 2026-12-07 | #2481 | mcp | in scope | todo |  |  | fix(mcp): clear MCP-answered approvals live and polish Troupe MCP settings (M1, L1, L2) (#2481) |
+| `cf95cad85` | 2026-12-07 | #2481 | mcp | in scope | partial | wire: `permission_resolved` maps to exactly one event (tested). Live clear of answered approvals: P1.4 | `crates/troupe-protocol/src/wire_names_tests.rs` | fix(mcp): clear MCP-answered approvals live and polish Troupe MCP settings (M1, L1, L2) (#2481) |
 | `46c7f613f` | 2026-12-07 | #2407 | desktop | in scope | todo |  |  | fix(desktop): auto-disable the WebKitGTK DMABUF renderer on NVIDIA + Wayland (#2407) |
 | `031673a8f` | 2026-12-07 | #2405 | rail | needs review | todo |  |  | fix(rail): leave the SSH workspace before opening project tabs (#2403) (#2405) |
 | `0b733140f` | 2026-12-05 | #2442 | rune | in scope | todo |  |  | fix(rune): animate chat updates the agent host brings (#2442) |

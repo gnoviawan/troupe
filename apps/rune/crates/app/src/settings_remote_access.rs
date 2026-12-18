@@ -21,6 +21,8 @@ pub const ADVANCED: &str = remote_access::anchor::ADVANCED;
 pub const ADD_DEVICE: &str = "remote-access-add-device-sheet";
 /// Overlay key of the Add a computer dialog (Your computers' last row).
 pub const ADD_COMPUTER: &str = "remote-access-add-computer";
+/// Overlay key of Devices → stale row → Remove all's confirmation.
+pub const STALE_CONFIRM: &str = "remote-access-stale-confirm";
 /// The rows a "Change" link may point at that live in the collapsed Advanced disclosure.
 const IN_ADVANCED: &[&str] = &[
     remote_access::anchor::SERVER_URL,
@@ -110,6 +112,7 @@ impl State {
         self.remote_access.device_menu = None;
         self.remote_access.computer_menu = None;
         self.remote_access.stale_shown = false;
+        self.close(STALE_CONFIRM);
         self.device_trust.removed_open = false;
         self.device_trust_left_about();
     }
@@ -200,9 +203,22 @@ impl State {
         self.remote_access.stale_shown = true;
     }
 
-    /// Devices → stale row → Remove all: revoke each stale device, no confirmation. They land
-    /// in History, where each can be restored.
+    /// Devices → stale row → Remove all: ask first (React `ConfirmDialog`, danger).
     pub(crate) fn remote_access_remove_stale(&mut self) {
+        if !self.remote_access_device_groups().stale.is_empty() {
+            self.overlays.open(STALE_CONFIRM);
+        }
+    }
+
+    /// The confirmation's Cancel (or Escape): nothing is removed.
+    pub(crate) fn remote_access_cancel_remove_stale(&mut self) {
+        self.close(STALE_CONFIRM);
+    }
+
+    /// The confirmation's Remove all: revoke each stale device. They land in History, where each
+    /// can be restored as view only; devices waiting for you are never stale.
+    pub(crate) fn remote_access_confirm_remove_stale(&mut self) {
+        self.close(STALE_CONFIRM);
         let stale = self.remote_access_device_groups().stale;
         log::info!("[remote-access] removing {} devices not seen in 30 days", stale.len());
         for device in stale {

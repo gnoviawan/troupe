@@ -164,6 +164,37 @@ fn add_a_computer_opens_the_shared_steps_and_closes_them() {
     assert!(!rt.state.add_computer.showing);
 }
 
+fn focused(rt: &mut Runtime<State>) -> Option<String> {
+    let mut out = None;
+    rt.update(|_, tx| out = tx.focused().map(str::to_owned));
+    out
+}
+
+#[test]
+fn closing_add_a_computer_puts_focus_back_on_its_button() {
+    let mut rt = page(fleet);
+    for close in ["escape", "remote-access-add-computer-close"] {
+        rt.update(|_, tx| tx.focus("remote-access-add-computer-button", true));
+        redraw(&mut rt);
+        key(&mut rt, Key::Text(" ".into()));
+        assert!(rt.state.overlays.is_open(ADD_COMPUTER), "{close}");
+        if close == "escape" {
+            key(&mut rt, Key::Escape);
+        } else {
+            tap(&mut rt, close);
+        }
+        redraw(&mut rt);
+        rt.update_if(|s, tx| {
+            let now = s.now;
+            s.remote_access_tick(now, tx);
+            true
+        });
+        redraw(&mut rt);
+        assert!(!rt.state.overlays.is_open(ADD_COMPUTER), "{close}");
+        assert_eq!(focused(&mut rt).as_deref(), Some("remote-access-add-computer-button"), "{close}");
+    }
+}
+
 #[test]
 fn signed_out_add_a_computer_has_no_spots_line() {
     let mut rt = page(|s| named(s, false, false));

@@ -183,6 +183,8 @@ impl Challenge {
         } else {
             let auth = std::sync::Arc::clone(&self.auth);
             let device = auth.with_registry(|registry| self.verify(payload, registry, now()))?;
+            // The other branches write `last_seen` as they enroll or refresh the row.
+            auth.note_seen(&device.id, now());
             // A stored credential never raises access: only a freshly verified
             // owner grant (the `connectGrant` branch) can.
             (device, None, None)

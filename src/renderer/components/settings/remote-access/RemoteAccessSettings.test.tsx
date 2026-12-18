@@ -359,6 +359,7 @@ describe('Remote access page', () => {
     fireEvent.click(screen.getByRole('button', { name: /Advanced/ }))
     expect(screen.getByText('Your administrator turned off remote access.')).toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: 'End-to-end encrypted only' })).toBeNull()
+    expect(screen.getByRole('switch', { name: 'Let my devices make changes' })).toBeDisabled()
   })
 
   it('opens Add a device when the popover asked for it, once (#2859 review)', () => {
@@ -366,6 +367,18 @@ describe('Remote access page', () => {
     render(<RemoteAccessSettings />)
     expect(screen.getByRole('dialog', { name: 'Add a device' })).toBeInTheDocument()
     expect(useRemoteAccessSetupStore.getState().pageIntent).toBeNull()
+  })
+
+  it("not set up, Add a device's Change for GitHub lands on Set up", async () => {
+    useTroupeConnectStore.setState({ session: SESSION })
+    requestRemoteAccessPageIntent({ kind: 'add-device' })
+    render(<RemoteAccessSettings />)
+    const dialog = screen.getByRole('dialog', { name: 'Add a device' })
+    expect(
+      within(dialog).getByText('Turn on Reachable through Troupe Connect first.')
+    ).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Set up' })).toHaveFocus())
   })
 
   it('focuses Your computers when the popover asked for it', () => {
@@ -437,7 +450,7 @@ describe('Remote access page', () => {
     )
   })
 
-  it('+ Add a computer opens the shared steps in a dialog with the free spots left', () => {
+  it('+ Add a computer opens the shared steps in a dialog with the free spots left', async () => {
     signedInLinked()
     render(<RemoteAccessSettings />)
     fireEvent.click(screen.getByRole('button', { name: 'Add a computer' }))
@@ -447,6 +460,9 @@ describe('Remote access page', () => {
     expect(within(dialog).getByRole('tab', { name: 'It has a screen' })).toBeInTheDocument()
     fireEvent.click(within(dialog).getByText('Close', { selector: 'button' }))
     expect(screen.queryByRole('dialog', { name: 'Add a computer' })).toBeNull()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add a computer' })).toHaveFocus()
+    )
   })
 
   it('Advanced holds how devices connect, your own server, the folder and the write level, in order', () => {

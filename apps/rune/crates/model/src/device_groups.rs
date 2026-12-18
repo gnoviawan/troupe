@@ -14,15 +14,21 @@ pub const STALE_AFTER_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// The device list split the way Remote access → Devices shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeviceGroups {
-    /// Pending, approved and change-requesting devices seen in the last 30 days, this device
-    /// first, then the most recently seen.
+    /// Devices waiting for you (to join or to make changes) whatever their age, and the others
+    /// seen in the last 30 days, this device first, then the most recently seen.
     pub active: Vec<DevicePublic>,
-    /// Not seen in 30 days (never this device), the most recently seen first.
+    /// Not seen in 30 days, never this device or one waiting for you, so Remove all only revokes
+    /// devices History can restore; the most recently seen first.
     pub stale: Vec<DevicePublic>,
     /// Devices on an old access link, whatever their age, the most recently seen first.
     pub legacy: Vec<DevicePublic>,
     /// Revoked or denied devices; History lists them.
     pub removed_count: usize,
+}
+
+/// Asking to join, or to make changes: its request shows whatever its age.
+fn waits_for_you(device: &DevicePublic) -> bool {
+    device.approval == DeviceApproval::Pending || device.changes_requested
 }
 
 /// Split `devices` into [`DeviceGroups`] at `now_ms`. Devices seen at the same time keep their
@@ -36,7 +42,7 @@ pub fn group_devices(devices: &[DevicePublic], now_ms: u64, this_device_id: Opti
             groups.removed_count += 1;
         } else if is_compat_device(device) || device.requires_token_rotation {
             groups.legacy.push(device.clone());
-        } else if !is_this(device) && now_ms.saturating_sub(device.last_seen) > STALE_AFTER_MS {
+        } else if !is_this(device) && !waits_for_you(device) && now_ms.saturating_sub(device.last_seen) > STALE_AFTER_MS {
             groups.stale.push(device.clone());
         } else {
             groups.active.push(device.clone());
