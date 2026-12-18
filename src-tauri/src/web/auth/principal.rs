@@ -138,6 +138,11 @@ impl RemoteAuth {
     fn open(dir: PathBuf, normalized_dir: PathBuf) -> Result<Arc<Self>> {
         crate::web::host_secrets::protect_auth_dir(&dir);
         let host = open_host_identity(&dir)?;
+        // The first start could not write the registry: write it now, approval on, rather
+        // than let `load` create it with approval off. Still failing, remote auth stays shut.
+        if DeviceRegistry::seed_pending(&normalized_dir) {
+            DeviceRegistry::seed_new_install(&dir)?;
+        }
         let registry = DeviceRegistry::load(&dir)?;
         Ok(Arc::new(Self {
             push: Mutex::new(crate::web::push::subscriptions::Subscriptions::default()),
