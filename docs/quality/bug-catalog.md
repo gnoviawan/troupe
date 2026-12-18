@@ -273,7 +273,7 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `32f83b1a5` | 2026-11-27 | #2170 | browser | in scope | todo |  |  | fix(browser): fix annotation QA bugs, PR #2145 review findings, and nightly skip logic (#2170) |
 | `2a268b544` | 2026-11-27 | #2165 | chat | needs Rune check | todo |  |  | fix(chat): let scroll anchoring follow the stream instead of forcing scroll (#2165) |
 | `8c8a8d82c` | 2026-11-26 | #2145 | browser | in scope | todo |  |  | fix(browser): fix dropdown black screen, annotation save, ruler UX, hide toggle, and clipboard screenshots (#2145) |
-| `277f23dcb` | 2026-11-26 | #2146 | project-registry | in scope | todo |  |  | fix(project-registry): store project roots without the \\?\ prefix so Antigravity can list models (#2146) |
+| `277f23dcb` | 2026-11-26 | #2146 | project-registry | in scope | todo |  |  | fix(project-registry): store project roots without the \\\\?\\ prefix so Antigravity can list models (#2146) |
 | `5db51c17e` | 2026-11-26 | #2133 | renderer | in scope | todo |  |  | fix(renderer): keep relative paths relative in normalizePath (#2133) |
 | `ac041b50a` | 2026-11-26 | #2121 | mcp | in scope | todo |  |  | fix(mcp): fix desktop, web, and chat-install MCP OAuth flows (#2121) |
 | `4bb1b6c9d` | 2026-11-26 | #2131 | web | in scope | todo |  |  | fix(web): fuse the /fs/raw body stream so a poll after the last chunk cannot panic (#2131) |
@@ -815,10 +815,10 @@ Rows were first classified by which paths each commit touched (`scripts/quality/
 | `be696dfc8` | 2026-06-16 | #364 | file-explorer | in scope | todo |  |  | fix(file-explorer): stream filename search via rg --files to fix 0-count regression (#364) |
 | `8497923d5` | 2026-06-16 | #273 | browser | in scope | todo |  |  | fix(browser): escape double quotes, newlines, and Unicode separators in annotation JS injection (#273) |
 | `d824fabc3` | 2026-06-16 | #274 | search | in scope | todo |  |  | fix(search): cap search query length to prevent resource exhaustion (#274) |
-| `418ca1653` | 2026-06-15 | #352 | pty | in scope | todo |  |  | fix(pty): strip verbatim \?\ CWD prefix so cmd.exe starts in project (#352) |
+| `418ca1653` | 2026-06-15 | #352 | pty | in scope | todo |  |  | fix(pty): strip verbatim \\?\\ CWD prefix so cmd.exe starts in project (#352) |
 | `3434f6ff1` | 2026-06-15 | #345 | desktop | needs Rune check | todo |  |  | fix(desktop): prevent external file drop from navigating the webview (#345) |
 | `6a498a6e5` | 2026-06-15 | #295 | pty | in scope | todo |  |  | fix(pty): canonicalize CWD to resolve symlinks and reject invalid paths (#295) |
-| `63e68fc7a` | 2026-06-14 | #347 | worktree | in scope | todo |  |  | fix(worktree): strip verbatim \?\ path prefix so git accepts worktree paths (#347) |
+| `63e68fc7a` | 2026-06-14 | #347 | worktree | in scope | todo |  |  | fix(worktree): strip verbatim \\?\\ path prefix so git accepts worktree paths (#347) |
 | `dc6231ed6` | 2026-06-13 | #342 | chat | needs Rune check | todo |  |  | fix(chat): restore list-style-type for markdown ul/ol in agent chat (#342) |
 | `622dfe18d` | 2026-06-13 | #344 | ui | in scope | todo |  |  | fix(ui): add global macOS titlebar zone aligned with Windows h-8 strip (#344) |
 | `878d57eef` | 2026-06-08 | #324 | landing | skipped | landing (out of scope) |  |  | fix(landing): add more domain to CSP whitelist (#324) |

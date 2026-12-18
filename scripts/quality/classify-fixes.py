@@ -25,7 +25,7 @@ def commits():
 
 def md(text):
     """Render text literally inside a Markdown table cell."""
-    for ch, rep in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("|", "\\|"), ("`", "\\`"), ("*", "\\*"), ("_", "\\_")):
+    for ch, rep in (("\\", "\\\\"), ("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("|", "\\|"), ("`", "\\`"), ("*", "\\*"), ("_", "\\_")):
         text = text.replace(ch, rep)
     return text
 
@@ -46,7 +46,7 @@ for h,d,s,files in commits():
     elif all_(lambda x: x.endswith(".css")): cls,reason="skipped","CSS only"
     elif any(surv(x) for x in prod): cls,reason="in scope","Rust in code that survives"
     elif all_(lambda x: x.startswith(("src/renderer/","src/shared/")) or is_test(x) or x.endswith((".md",".json"))): cls,reason="needs Rune check","renderer only: test only if Rune has the same logic"
-    elif prod and all(x.startswith(("tools/","scripts/")) for x in prod): cls,reason="skipped","tooling/scripts only"
+    elif all_(lambda x: x.startswith(("tools/","scripts/"))): cls,reason="skipped","tooling/scripts only"
     else: cls,reason="needs review","mixed or unrecognized paths"
     rows.append((h,d,pr.group(1) if pr else "",area,cls,reason,s,len(files)))
 c=collections.Counter(r[4] for r in rows)
