@@ -50,6 +50,10 @@ pub struct SteerSettled {
     pub outcome: SteerOutcome,
 }
 
+fn landed_key(session_id: &str, steer_id: &str) -> String {
+    format!("{session_id}|{steer_id}")
+}
+
 /// `agentSupportsSteering`: the host copies the agent's `initialize`
 /// `_meta.steering` onto its capabilities' `_meta`.
 #[must_use]
@@ -124,7 +128,20 @@ impl State {
             "acp-store:prompt-steer",
             format!("Steer into chat {session_id}: {label}"),
         ));
+        // One answer per steer: forget that it landed either way.
+        let steer_id = pending
+            .item
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let landed = self.book.landed_steers.remove(&landed_key(&session_id, &steer_id));
         match settled.outcome {
+            SteerOutcome::Failed { .. } if landed => {
+                // Its reply was lost but the host recorded it: done, not requeued.
+                self.book.send_now.remove(&session_id);
+                self.suppress_queue_flush.remove(&session_id);
+            }
             SteerOutcome::Injected => {
                 self.book.send_now.remove(&session_id);
                 self.suppress_queue_flush.remove(&session_id);
@@ -165,6 +182,14 @@ impl State {
     /// state alone.
     pub(crate) fn on_user_steer(&mut self, event: UserSteerEvent, event_seq: Option<f64>, env: &mut Env<'_>) {
         let session_id = event.session_id;
+        // The steer landed: a copy back in the queue (its reply was lost and
+        // the send put it back) must not run again.
+        if let Some(steer_id) = event.steer_id.as_deref().filter(|id| !id.is_empty()) {
+            self.book.landed_steers.insert(landed_key(&session_id, steer_id));
+            if let Some(queue) = self.prompt_queues.get_mut(&session_id) {
+                queue.retain(|item| item.get("id").and_then(Value::as_str) != Some(steer_id));
+            }
+        }
         if self.book.history_covered(&session_id, event_seq) {
             return;
         }

@@ -182,6 +182,42 @@ fn an_agent_without_steering_keeps_cancel_and_send() {
     assert_eq!(kinds(&chat.end_turn()), ["dispatch"]);
 }
 
+fn landed() -> Event {
+    Event::UserSteer(
+        UserSteerEvent {
+            session_id: "s1".into(),
+            steer_id: Some("q-steer".into()),
+            content: Some(vec![json!({ "type": "text", "text": "use staging" })]),
+        },
+        Some(7.0),
+    )
+}
+
+#[test]
+fn a_lost_reply_does_not_requeue_a_steer_that_landed() {
+    let mut chat = Chat::new(true);
+    chat.steer_now();
+    chat.apply(landed());
+    let settled = chat.settle(SteerOutcome::Failed {
+        message: "outcome unknown".into(),
+    });
+    assert!(kinds(&settled).is_empty(), "no rejection: it worked");
+    assert!(chat.queue_ids().is_empty());
+    assert!(kinds(&chat.end_turn()).is_empty(), "never sent again");
+}
+
+#[test]
+fn a_user_steer_after_the_requeue_drops_the_queued_copy() {
+    let mut chat = Chat::new(true);
+    chat.steer_now();
+    chat.settle(SteerOutcome::Failed {
+        message: "socket closed".into(),
+    });
+    assert_eq!(chat.queue_ids(), [json!("q-steer")]);
+    chat.apply(landed());
+    assert!(chat.queue_ids().is_empty());
+}
+
 #[test]
 fn user_steer_adds_one_steered_bubble_and_leaves_the_turn_running() {
     let mut chat = Chat::new(true);

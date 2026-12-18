@@ -35,6 +35,21 @@ export const steerScenarios: Scenario[] = [
     steps: [steer(3, undefined)]
   },
   {
+    name: 'a_steer_drops_its_queued_copy',
+    initial: seeded(
+      {},
+      {
+        promptQueues: {
+          [S]: [
+            { id: 'q-1', blocks: [text('use staging')], createdAt: 1 },
+            { id: 'q-2', blocks: [text('then the docs')], createdAt: 2 }
+          ]
+        }
+      }
+    ),
+    steps: [steer(3)]
+  },
+  {
     name: 'a_steer_for_an_unknown_session_is_dropped',
     initial: seeded({}, { sessions: {} }),
     steps: [steer(3)]

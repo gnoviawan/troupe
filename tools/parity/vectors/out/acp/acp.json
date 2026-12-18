@@ -280989,6 +280989,188 @@
  },
  {
   "store": "acp",
+  "name": "a_steer_drops_its_queued_copy",
+  "initial": {
+   "sessions": {
+    "s1": {
+     "id": "s1",
+     "agentId": "agent-1",
+     "cwd": "/work",
+     "projectId": "p1",
+     "status": "active",
+     "title": null,
+     "activeTurn": true,
+     "openTurnId": "seed-turn",
+     "modes": null,
+     "models": null,
+     "configOptions": [],
+     "lastError": null,
+     "createdAt": 1
+    }
+   },
+   "messages": {
+    "s1": []
+   },
+   "toolCalls": {},
+   "plans": {},
+   "commands": {},
+   "commandsSeq": {},
+   "sessionUsage": {},
+   "sessionIndex": [],
+   "pendingPermissions": {},
+   "pendingQuestions": {},
+   "pendingElicitations": {},
+   "pendingBrowserConsents": {},
+   "agentStatus": {},
+   "turnEndNotices": {},
+   "promptQueues": {
+    "s1": [
+     {
+      "id": "q-1",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "use staging"
+       }
+      ],
+      "createdAt": 1
+     },
+     {
+      "id": "q-2",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "then the docs"
+       }
+      ],
+      "createdAt": 2
+     }
+    ]
+   },
+   "suppressQueueFlush": {},
+   "agentOptionsCache": {},
+   "configToLiveAgent": {},
+   "activeSessionId": null,
+   "preparedSessions": {},
+   "agentSwitches": {},
+   "agents": {},
+   "pendingSignIn": {},
+   "autoOpenBrowserUrl": {},
+   "launchingSessionIds": {},
+   "discoveredSessions": {},
+   "book": {
+    "seq": 66200,
+    "historyWatermarks": {},
+    "mcpSharedSync": true
+   }
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "_onUserSteer",
+     "args": [
+      {
+       "agentId": "agent-1",
+       "sessionId": "s1",
+       "turnId": "seed-turn",
+       "steerId": "q-1",
+       "content": [
+        {
+         "type": "text",
+         "text": "use staging"
+        }
+       ]
+      },
+      3
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "sessions": {
+      "s1": {
+       "id": "s1",
+       "agentId": "agent-1",
+       "cwd": "/work",
+       "projectId": "p1",
+       "status": "active",
+       "title": null,
+       "activeTurn": true,
+       "openTurnId": "seed-turn",
+       "modes": null,
+       "models": null,
+       "configOptions": [],
+       "lastError": null,
+       "createdAt": 1
+      }
+     },
+     "messages": {
+      "s1": [
+       {
+        "id": "steer:q-1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "use staging"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000001000,
+        "seq": 66201,
+        "hostSeq": 3,
+        "steered": true
+       }
+      ]
+     },
+     "toolCalls": {},
+     "plans": {},
+     "commands": {},
+     "commandsSeq": {},
+     "sessionUsage": {},
+     "sessionIndex": [],
+     "pendingPermissions": {},
+     "pendingQuestions": {},
+     "pendingElicitations": {},
+     "pendingBrowserConsents": {},
+     "agentStatus": {},
+     "turnEndNotices": {},
+     "promptQueues": {
+      "s1": [
+       {
+        "id": "q-2",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "then the docs"
+         }
+        ],
+        "createdAt": 2
+       }
+      ]
+     },
+     "suppressQueueFlush": {},
+     "agentOptionsCache": {},
+     "configToLiveAgent": {},
+     "activeSessionId": null,
+     "preparedSessions": {},
+     "agentSwitches": {},
+     "agents": {},
+     "pendingSignIn": {},
+     "autoOpenBrowserUrl": {},
+     "launchingSessionIds": {},
+     "discoveredSessions": {},
+     "book": {
+      "seq": 66201,
+      "historyWatermarks": {},
+      "mcpSharedSync": true
+     }
+    }
+   }
+  ]
+ },
+ {
+  "store": "acp",
   "name": "a_steer_for_an_unknown_session_is_dropped",
   "initial": {
    "sessions": {},
@@ -281020,7 +281202,7 @@
    "launchingSessionIds": {},
    "discoveredSessions": {},
    "book": {
-    "seq": 66200,
+    "seq": 66300,
     "historyWatermarks": {},
     "mcpSharedSync": true
    }
@@ -281077,7 +281259,7 @@
      "launchingSessionIds": {},
      "discoveredSessions": {},
      "book": {
-      "seq": 66200,
+      "seq": 66300,
       "historyWatermarks": {},
       "mcpSharedSync": true
      }

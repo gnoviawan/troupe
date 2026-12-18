@@ -354,6 +354,11 @@ pub struct Book {
     /// Send-nows waiting for the turn they stopped, by session.
     #[serde(skip)]
     pub send_now: BTreeMap<String, SendNow>,
+    /// Steers the host recorded (`user_steer`), as `session|steerId`, so a
+    /// failed reply never puts a landed steer back in the queue
+    /// (`noteLandedSteer` in `prompt-steer.ts`).
+    #[serde(skip)]
+    pub landed_steers: std::collections::BTreeSet<String>,
     /// The CAP-6 guard of each read-only GitHub chat (Ask, Review) this
     /// client linked (`readOnlyGuardOfSession`): every turn carries it, the
     /// first included. The app fills it from the project's chat links.

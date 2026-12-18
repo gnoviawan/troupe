@@ -641,6 +641,7 @@
         "a_steer_splits_the_reply_and_keeps_the_turn",
         "a_repeated_steer_adds_one_bubble",
         "a_steer_without_an_id_gets_a_new_one",
+        "a_steer_drops_its_queued_copy",
         "a_steer_for_an_unknown_session_is_dropped"
       ]
     }
