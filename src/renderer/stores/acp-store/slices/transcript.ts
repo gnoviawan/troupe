@@ -92,6 +92,7 @@ import type {
   OpenCodeSessionNotice
 } from '../types'
 import { clearPromptReconcile, clearPromptReconcileForTurn } from './prompt-reconcile'
+import { noteLandedSteer } from './prompt-steer'
 import {
   anchorIndex,
   newestOfPreviousBand,
@@ -1064,6 +1065,7 @@ type TranscriptSliceState = Pick<
   | 'loadOlderMessages'
   | 'clearSessionBackfill'
   | '_onUserPrompt'
+  | '_onUserSteer'
   | '_onMessageChunk'
   | '_onToolCall'
   | '_onToolCallUpdate'
@@ -1392,6 +1394,7 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
           (message) =>
             message.role === 'user' &&
             !message.subagentUpdate &&
+            !message.steered &&
             !message.id.startsWith(SWITCH_SPLICE_ID_PREFIX)
         )
       const duplicate =
@@ -1435,6 +1438,56 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
             }
           : s.sessions
       }
+    })
+  },
+
+  // A steer joins the running turn: a user bubble (`steer:<steerId>`, the
+  // reopen fold's id) that leaves the turn state alone. The host publishes it
+  // before the agent's next update, so the reply after it opens its own
+  // bubble below it.
+  _onUserSteer: (e, eventSeq) => {
+    // The steer landed: a copy back in the queue (its reply was lost and the
+    // send put it back) must not run again.
+    if (e.steerId) {
+      noteLandedSteer(e.sessionId, e.steerId)
+      const queued = get().promptQueues[e.sessionId] ?? []
+      if (queued.some((item) => item.id === e.steerId)) {
+        set((s) => ({
+          promptQueues: {
+            ...s.promptQueues,
+            [e.sessionId]: (s.promptQueues[e.sessionId] ?? []).filter(
+              (item) => item.id !== e.steerId
+            )
+          }
+        }))
+      }
+    }
+    if (isHistoryCoveredEvent(e.sessionId, eventSeq)) return
+    // Commit the agent text still in the coalesce buffer first: it came
+    // before the steer and belongs above its bubble.
+    flushCoalescedSync()
+    // A read-only chat's steer leads with its guard: off the display, kept on
+    // the message like a prompt's.
+    const guarded = splitReadOnlyGuard(e.content ?? [])
+    const content = [...wireBlocksToDisplay(guarded.blocks)].map(clampLiveContentBlock)
+    if (content.length === 0) return
+    const id = e.steerId ? `steer:${e.steerId}` : newId('msg')
+    set((s) => {
+      if (!s.sessions[e.sessionId]) return {}
+      const list = s.messages[e.sessionId] ?? []
+      if (list.some((message) => message.id === id)) return {}
+      const message: ChatMessage = {
+        id,
+        role: 'user',
+        blocks: content,
+        streaming: false,
+        timestamp: Date.now(),
+        seq: nextSeq(),
+        hostSeq: eventSeq,
+        steered: true,
+        ...(guarded.guard ? { readOnlyGuard: guarded.guard } : {})
+      }
+      return { messages: { ...s.messages, [e.sessionId]: [...list, message] } }
     })
   },
 

@@ -74,12 +74,17 @@ export function useChatTimelineEmpty(
 /**
  * The blocks of the latest user turn (drives Retry), as the same array the
  * store holds, so the panel re-renders only when the latest user turn changes.
+ * A steered message joined a running turn rather than opening one, so Retry
+ * re-sends the prompt that opened the turn.
  */
 export function useLastUserBlocks(sessionId: SessionId, isVisible: boolean): ContentBlock[] | null {
   return useAcpStoreVisible((s) => {
     const messages = s.messages?.[sessionId] ?? EMPTY_MESSAGES
     for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role === 'user' && !messages[i].subagentUpdate) return messages[i].blocks
+      const message = messages[i]
+      if (message.role === 'user' && !message.subagentUpdate && !message.steered) {
+        return message.blocks
+      }
     }
     return null
   }, isVisible)

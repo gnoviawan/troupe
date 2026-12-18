@@ -176,6 +176,8 @@ interface ChatInputBarProps {
   disabledPlaceholder?: string
   onRemoveQueued?: (queueId: string) => void
   onSendQueuedNow?: (queueId: string) => void
+  /** The agent takes queued prompts into its running turn (Steer keeps it running). */
+  queueSteerJoinsTurn?: boolean
   /** Move a queued prompt to `toIndex`; gives each row a drag handle. */
   onMoveQueued?: (queueId: string, toIndex: number) => void
   /** Drop every queued prompt; gives the queue header a Clear action. */
@@ -240,6 +242,7 @@ export function ChatInputBar({
   disabledPlaceholder = 'Composer unavailable',
   onRemoveQueued,
   onSendQueuedNow,
+  queueSteerJoinsTurn = false,
   onMoveQueued,
   onClearQueued,
   isVisible = true,
@@ -788,6 +791,7 @@ export function ChatInputBar({
                     items={queue}
                     onRemove={onRemoveQueued}
                     onSendNow={onSendQueuedNow}
+                    steerJoinsTurn={queueSteerJoinsTurn}
                     onMove={onMoveQueued}
                     onClear={onClearQueued}
                     onEdit={disabled || sending || !draftHydrated ? undefined : editQueued}

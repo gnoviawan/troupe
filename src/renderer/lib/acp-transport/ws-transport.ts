@@ -77,7 +77,8 @@ import type {
   PushSubscribeReply,
   PushUnsubscribePayload,
   PushUnsubscribeReply,
-  Route
+  Route,
+  SteerPromptReply
 } from '@shared/types/generated/protocol'
 import type {
   McpCatalogIconPayload,
@@ -2163,6 +2164,23 @@ export class WsAcpTransport implements AcpTransport {
 
   async cancelPrompt(agentId: AgentId, sessionId: SessionId): Promise<void> {
     await this.request('cancel_prompt', { agentId, sessionId })
+  }
+
+  async steerPrompt(
+    agentId: AgentId,
+    sessionId: SessionId,
+    content: ContentBlock[],
+    steerId: string,
+    options?: CommandCallOptions
+  ): Promise<SteerPromptReply> {
+    await this.subscribeSession(sessionId)
+    // Ledgered on the host: the frame needs the caller's `command_id`.
+    return this.request<SteerPromptReply>(
+      'steer_prompt',
+      { agentId, sessionId, content, steerId },
+      undefined,
+      options
+    )
   }
 
   async stopSubagent(

@@ -3287,6 +3287,7 @@
         "prompt_suggestions",
         "gap",
         "heartbeat",
+        "user_steer",
         "question_request",
         "question_cancelled",
         "permission_resolved",
@@ -3303,8 +3304,7 @@
         "device.paired",
         "device.approved",
         "device.revoked",
-        "device.enrolled",
-        "user_steer"
+        "device.enrolled"
       ],
       "type": "string"
     },
