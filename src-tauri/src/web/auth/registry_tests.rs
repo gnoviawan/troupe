@@ -142,3 +142,15 @@ fn a_new_install_takes_the_computers_name_not_host() {
     let auth = crate::web::auth::principal::RemoteAuth::shared(unlinked.path().to_path_buf()).unwrap();
     assert_eq!(auth.host().display_name, crate::remote::connect_service::default_host_display_name());
 }
+
+#[test]
+fn a_first_seed_that_failed_is_redone_before_remote_auth_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    // A file where `remote/` goes: the first start can't write its registry.
+    std::fs::write(dir.path().join("remote"), b"").unwrap();
+    assert!(DeviceRegistry::seed_new_install(dir.path()).is_err());
+    // Storage recovers before the first device signs in.
+    std::fs::remove_file(dir.path().join("remote")).unwrap();
+    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    assert!(auth.with_registry(|registry| registry.require_approval), "new devices still ask before they join");
+}
