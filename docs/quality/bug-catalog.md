@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 13, tested 9, todo 839.
+Progress on rows that aren't skipped: no property 2, partial 15, tested 9, todo 837.
 
 ## Rows
 
@@ -575,7 +575,7 @@ Progress on rows that aren't skipped: no property 2, partial 13, tested 9, todo 
 | `71cc29353` | 2026-10-12 | #1085 | acp | in scope | todo |  |  | fix(acp): stop Windows agent process leaks and console flashes (#1085) |
 | `92a7f9df4` | 2026-10-12 | #1083 | ui | needs Rune check | todo |  |  | fix(ui): consistent neutral focus state for every text field and select (#1083) |
 | `5715b6aab` | 2026-10-12 | #1077 | web | in scope | todo |  |  | fix(web): probe held sockets, wait to confirm lost prompts and tier transcript flushes (#1077) |
-| `a35363823` | 2026-10-12 | #1076 | acp | in scope | todo |  |  | fix(acp): dedupe prompt resends, write turn terminators and harden host audit findings (#1076) |
+| `a35363823` | 2026-10-12 | #1076 | acp | in scope | partial | tail repair keeps a whole final record of any length that lacks its newline, and terminates it (tested). Prompt-resend dedupe and turn terminators: P1.4 | `repairing_a_torn_tail_keeps_every_whole_record` in `src-tauri/src/acp/session_persistence/torn_tail_props_tests.rs` | fix(acp): dedupe prompt resends, write turn terminators and harden host audit findings (#1076) |
 | `203603104` | 2026-10-12 | #1063 | shell | needs Rune check | todo |  |  | fix(shell): put the side panel resize handle on the main container border (#1063) |
 | `3c3f1debc` | 2026-10-12 | #1062 | shell | needs Rune check | todo |  |  | fix(shell): folder icon for rail groups and groups/projects section headers (#1062) |
 | `270858748` | 2026-10-11 | #1058 | shell | needs Rune check | todo |  |  | fix(shell): align rail icons, mono-style group rows, drop rail project search (#1058) |
@@ -649,7 +649,7 @@ Progress on rows that aren't skipped: no property 2, partial 13, tested 9, todo 
 | `54ec546f2` | 2026-10-03 | #829 | acp | in scope | todo |  |  | fix(acp): evaluate browser page scripts via Windows CDP with transport-scoped bridge fallback (#829) |
 | `ae85ffa6b` | 2026-10-03 | #826 | ui | needs Rune check | todo |  |  | fix(ui): open agent browser tabs in a dedicated right 2/3 pane (#826) |
 | `0d89ae1bd` | 2026-10-03 | #827 | acp | in scope | todo |  |  | fix(acp): accept flat and nested browser tool params (#827) |
-| `993a8aace` | 2026-10-02 | #809 | acp | in scope | todo |  |  | fix(acp): heal crash-corrupted session history instead of failing resume (#809) |
+| `993a8aace` | 2026-10-02 | #809 | acp | in scope | partial | loading a log cut at any byte returns exactly the records written in full (tested). Reconciling last_seq and the seq-intruder salvage on recover(): P1.4 | `loading_a_torn_log_returns_every_record_written_in_full` in `src-tauri/src/acp/session_persistence/torn_tail_props_tests.rs` | fix(acp): heal crash-corrupted session history instead of failing resume (#809) |
 | `46cec5a68` | 2026-10-01 | #792 | acp | needs Rune check | todo |  |  | fix(acp): drop warm-pool slots on renderer-initiated teardown (#792) |
 | `1924e67af` | 2026-10-01 | #781 | ci | skipped | CI only |  |  | fix(ci): notarize and staple the macOS DMG in release workflow (#781) |
 | `697e4d68d` | 2026-10-01 | #780 | build | in scope | todo |  |  | fix(build): resolve Rust 1.99 clippy/deprecation failures on stable CI (#780) |
