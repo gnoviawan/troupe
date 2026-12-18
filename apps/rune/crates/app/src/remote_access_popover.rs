@@ -28,8 +28,6 @@ pub const ADD_COMPUTER: &str = "add-computer-sheet";
 #[derive(Default)]
 pub struct RemoteAccessPopover {
     pub open: bool,
-    /// The devices a live code already asked the list for, so one code reads it once.
-    asked: std::collections::BTreeSet<String>,
 }
 
 /// This window's link to the computer it shows (`RemoteLink`).
@@ -231,7 +229,7 @@ impl State {
 
     /// Whether this client may read and answer the host's device list: the desktop always, a
     /// browser once the host admits its changes.
-    fn remote_manages_devices(&self) -> bool {
+    pub(crate) fn remote_manages_devices(&self) -> bool {
         let resolved = self.device_trust_resolved();
         resolved.list_allowed && (!resolved.web || self.first_run.writes == model::setup::Writes::Admitted)
     }
@@ -399,23 +397,5 @@ impl State {
         self.close_remote_popover();
         log::info!("[remote-access-popover] opens Remote access settings ({intent})");
         self.open_settings(Some(PAGE));
-    }
-
-    /// A live code for a device the list does not hold yet reads the list once (React reloads it
-    /// on every device event), so the button counts the device and the popover shows its row.
-    pub(crate) fn remote_popover_tick(&mut self) -> bool {
-        if !self.remote_manages_devices() || self.device_trust.list.loading || self.device_trust.list.refreshing {
-            return false;
-        }
-        let list = &self.device_trust.list;
-        let unseen = list
-            .pending_approval_codes
-            .keys()
-            .find(|id| !self.remote_popover.asked.contains(*id) && !list.devices.iter().any(|d| &d.id == *id))
-            .cloned();
-        let Some(id) = unseen else { return false };
-        self.remote_popover.asked.insert(id);
-        self.refresh_devices();
-        true
     }
 }

@@ -137,8 +137,8 @@ fn phone(id: &str, name: &str) -> Value {
             "access": "view-only", "approval": "pending", "revoked": false })
 }
 
-/// Devices pair while the strip shows: their codes arrive, the popover's tick reads the list
-/// once, and the host answers it.
+/// Devices pair while the strip shows: each code's event reads the list at once (no poll), and
+/// the host answers the last read.
 fn devices_ask(rt: &mut Runtime<State>, devices: &[(&str, &str, &str)]) {
     for (id, name, code) in devices {
         let event = WsEvent {
@@ -152,8 +152,7 @@ fn devices_ask(rt: &mut Runtime<State>, devices: &[(&str, &str, &str)]) {
             true
         });
     }
-    rt.update_if(|s, _| s.remote_popover_tick());
-    let (list, _) = last_call_of(rt, WsRequestType::DevicesList).expect("the tick reads the device list");
+    let (list, _) = last_call_of(rt, WsRequestType::DevicesList).expect("the event reads the device list");
     let rows: Vec<Value> = devices.iter().map(|(id, name, _)| phone(id, name)).collect();
     reply_ok(rt, list, Value::Array(rows));
     redraw(rt);
