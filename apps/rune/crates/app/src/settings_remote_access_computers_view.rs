@@ -86,7 +86,8 @@ fn projects(count: usize) -> String {
 }
 
 /// A `…` menu keyed `menu_key` on a ghost icon button (`trigger_key`) labelled "More for {name}".
-fn more_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>, (menu_key, trigger_key): (String, String), name: &str, disabled: bool, items: Vec<MenuItem>) -> El {
+/// The Remote popover's saved computers use it too.
+pub(crate) fn more_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>, (menu_key, trigger_key): (String, String), name: &str, disabled: bool, items: Vec<MenuItem>) -> El {
     let trigger = Button::icon_only(glyph("MoreHorizontal"), fill("home.menu.more", &[("name", name)]), ButtonSize::IconXs)
         .variant(ButtonVariant::Ghost)
         .disabled(disabled)

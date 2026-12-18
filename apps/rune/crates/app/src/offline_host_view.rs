@@ -39,6 +39,8 @@ pub fn offline_screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
     let now_ms = s.host_switcher_now_ms();
 
     build(s, t, phone, layer);
+    // The picker's Add a computer, and Pair again for a computer off Connect, open its sheet here.
+    crate::remote_access_popover_open_view::add_computer_sheet(s, t, phone, layer);
 
     let header = row()
         .key("offline-host-header")

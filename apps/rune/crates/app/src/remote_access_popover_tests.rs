@@ -1,6 +1,7 @@
 //! The Remote button and popover (React `RemoteAccessPopover.test.tsx`, build contract
 //! 2026-12-18 slice A): one status-table row per state in the button and the popover, devices
-//! asking to join, your computers, Add a computer, and the keyboard.
+//! asking to join, your computers with Rename, Archive and Remove, Add a computer, and the
+//! keyboard.
 
 use client::link::Status;
 use client::ws::Output;
@@ -46,8 +47,12 @@ fn words_in(rt: &Runtime<State>, key: &str) -> Vec<String> {
     elements.iter().filter(|e| e.path.starts_with(&root.path) && !e.exiting).filter_map(|e| e.text.clone()).collect()
 }
 
+fn label_of(rt: &Runtime<State>, key: &str) -> String {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.label).unwrap_or_default()
+}
+
 fn button_label(rt: &Runtime<State>) -> String {
-    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(BUTTON) && !e.exiting).and_then(|e| e.label).unwrap_or_default()
+    label_of(rt, BUTTON)
 }
 
 /// The active host is this desktop's own supervised server.
@@ -246,6 +251,113 @@ fn on_the_web_picking_another_computer_opens_it_in_this_window() {
     tap(&mut rt, "remote-open-host-home");
     assert_eq!(rt.state.host_switcher.switched_hosts, ["host-home"]);
     assert!(!rt.state.remote_popover.open);
+}
+
+/// The saved computers a test writes, in a folder of its own that goes when the test ends.
+struct SavedOnDisk(std::path::PathBuf);
+
+impl SavedOnDisk {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("troupe-remote-popover-{name}-{}", std::process::id()));
+        crate::remote_hosts::store::override_file(Some(root.join("remote").join("client.json")));
+        Self(root)
+    }
+}
+
+impl Drop for SavedOnDisk {
+    fn drop(&mut self) {
+        crate::remote_hosts::store::override_file(None);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Picks `item` (0 Rename, 1 Archive or Unarchive, 2 Remove) from HOME's `…` menu.
+fn home_menu(rt: &mut Runtime<State>, item: usize) {
+    tap(rt, "remote-open-more-host-home");
+    tap(rt, &format!("remote-open-menu-host-home-item{item}"));
+    redraw(rt);
+}
+
+#[test]
+fn a_saved_computer_its_menu_renames_it_in_place_escape_cancels_and_enter_saves() {
+    let _disk = SavedOnDisk::new("rename");
+    let mut rt = popover(|s| {
+        shared(s);
+        home(s, false);
+    });
+    assert_eq!(label_of(&rt, "remote-open-more-host-home"), "More for HOME");
+    assert!(!present(&rt, &format!("remote-open-more-{}", model::remote_cache::LOCAL_HOST_ID)), "This window has none");
+
+    tap(&mut rt, "remote-open-more-host-home");
+    assert_eq!(words_in(&rt, "remote-open-menu-host-home-menu"), ["Rename", "Archive", "Remove"]);
+    tap(&mut rt, "remote-open-menu-host-home-item0");
+    redraw(&mut rt);
+    assert_eq!(focused(&mut rt).as_deref(), Some("host-rename-input"), "the name becomes a field in its row");
+    assert_eq!(rt.state.host_switcher.rename_input.text, "HOME");
+    press(&mut rt, Key::Escape);
+    assert!(!present(&rt, "host-rename-input"));
+    assert!(rt.state.remote_popover.open, "Escape cancels the rename and keeps the popover");
+
+    home_menu(&mut rt, 0);
+    rt.state.host_switcher.rename_input = rune::TextEdit::new("Studio");
+    redraw(&mut rt);
+    tap(&mut rt, "host-rename-input");
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.remote_hosts.get("host-home", NOW_MS).unwrap().display_name, "Studio");
+    assert_eq!(words_in(&rt, "remote-open-list"), ["contabo", "This window", "Studio", "Troupe isn't running there"]);
+}
+
+#[test]
+fn archive_moves_a_saved_computer_under_archived_where_unarchive_brings_it_back() {
+    let _disk = SavedOnDisk::new("archive");
+    let mut rt = popover(|s| {
+        shared(s);
+        home(s, false);
+    });
+    home_menu(&mut rt, 1);
+    assert!(rt.state.remote_hosts.get("host-home", NOW_MS).unwrap().archived);
+    assert_eq!(text_of(&rt, "remote-open-archived-heading"), "Archived (local only)");
+    assert_eq!(words_in(&rt, "remote-open-archived-list"), ["HOME", "Troupe isn't running there"]);
+    assert_eq!(words_in(&rt, "remote-open-list"), ["contabo", "This window"]);
+
+    tap(&mut rt, "remote-open-more-host-home");
+    assert_eq!(words_in(&rt, "remote-open-menu-host-home-menu"), ["Rename", "Unarchive", "Remove"]);
+    tap(&mut rt, "remote-open-menu-host-home-item1");
+    redraw(&mut rt);
+    assert!(!present(&rt, "remote-open-archived-list"));
+    assert_eq!(words_in(&rt, "remote-open-list"), ["contabo", "This window", "HOME", "Troupe isn't running there"]);
+}
+
+#[test]
+fn remove_asks_first_cancel_keeps_the_computer_and_remove_deletes_it_from_this_device() {
+    let _disk = SavedOnDisk::new("remove");
+    let mut rt = popover(|s| {
+        shared(s);
+        home(s, false);
+    });
+    home_menu(&mut rt, 2);
+    assert!(!rt.state.remote_popover.open, "the popover gives way to the confirm");
+    assert!(present(&rt, "host-remove-dialog"));
+    assert!(shows(&rt, "Remove host"));
+    assert!(shows(
+        &rt,
+        "Remove \"HOME\" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other hosts are not affected."
+    ));
+    tap(&mut rt, "cancel");
+    redraw(&mut rt);
+    assert!(!present(&rt, "host-remove-dialog"));
+    assert!(rt.state.remote_hosts.get("host-home", NOW_MS).is_some(), "Cancel keeps it");
+
+    tap(&mut rt, BUTTON);
+    redraw(&mut rt);
+    home_menu(&mut rt, 2);
+    tap(&mut rt, "confirm");
+    redraw(&mut rt);
+    assert!(!present(&rt, "host-remove-dialog"));
+    assert!(rt.state.remote_hosts.get("host-home", NOW_MS).is_none());
+    tap(&mut rt, BUTTON);
+    redraw(&mut rt);
+    assert_eq!(words_in(&rt, "remote-open-list"), ["contabo", "This window"]);
 }
 
 #[test]

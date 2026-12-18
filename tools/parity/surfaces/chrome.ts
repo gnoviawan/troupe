@@ -131,10 +131,10 @@ export const CHROME: Surface[] = [
   {
     id: 'remote.add-computer',
     area: 'remote',
-    title: 'Add a computer sheet from the Remote popover',
-    source: { overlay: ['components/RemoteAccessPopover.tsx'] },
+    title: 'Add a computer sheet from the Remote popover and the host picker',
+    source: { overlay: ['components/remote-access/AddComputerDialog.tsx'] },
     blocked:
-      'Add a computer shows once this device is signed in to a Troupe account or has another computer saved; the seeded world has neither',
+      "the Remote popover offers it once this device is signed in to a Troupe account or has another computer saved, and the seeded world has neither; the phone drawer's host picker opens it too (remote.host-switcher)",
     steps: []
   },
   {
@@ -142,6 +142,7 @@ export const CHROME: Surface[] = [
     area: 'remote',
     title: 'Saved host switcher popover',
     source: { overlay: ['components/HostSwitcher.tsx'] },
+    // Ends on Add a computer, which opens remote.add-computer, and Remote access settings.
     blocked:
       'opens from the phone drawer and the offline screen only; at desktop width the Remote popover lists the computers (remote.access)',
     steps: []
@@ -149,10 +150,10 @@ export const CHROME: Surface[] = [
   {
     id: 'remote.host-remove',
     area: 'remote',
-    title: 'Remove saved host confirmation',
-    source: { overlay: ['components/HostSwitcher.tsx'] },
+    title: 'Remove host confirmation',
+    source: { overlay: ['components/use-saved-host-actions.tsx'] },
     blocked:
-      'opens from the host picker, which the phone drawer and the offline screen show; the desktop strip has none',
+      "opens from Remove on a saved computer (the Remote popover's … menu, the host picker); the seeded world saves no computer but this one",
     steps: []
   }
 ]

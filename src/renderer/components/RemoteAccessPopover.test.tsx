@@ -189,6 +189,14 @@ const openList = (popover: HTMLElement) =>
 
 const SHARED = { signedIn: true, host: { linked: true, relayConnected: true } }
 
+/** Open a saved computer's … menu the way a pointer does (Radix). */
+function openMenu(popover: HTMLElement, name: string): void {
+  fireEvent.pointerDown(within(popover).getByRole('button', { name: `More for ${name}` }), {
+    button: 0,
+    ctrlKey: false
+  })
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   desktopRef.current = true
@@ -302,6 +310,96 @@ describe('Remote button and popover (build contract 2026-12-18, slice A)', () =>
     const popover = openPopover()
     fireEvent.click(await within(openList(popover)).findByRole('button', { name: 'HOME' }))
     expect(switchHost).toHaveBeenCalledWith('host-home')
+  })
+
+  it('a saved computer: its … menu renames it in place, Escape cancels and Enter saves', async () => {
+    given({ ...SHARED, fleet: [HOME] })
+    await saveHome()
+    renderRemote()
+    const popover = openPopover()
+    await within(openList(popover)).findByText('HOME')
+    expect(within(popover).queryByRole('button', { name: 'More for contabo' })).toBeNull()
+
+    openMenu(popover, 'HOME')
+    expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual([
+      'Rename',
+      'Archive',
+      'Remove'
+    ])
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const field = await within(popover).findByRole('textbox', { name: 'Host name' })
+    expect(field).toHaveValue('HOME')
+    await waitFor(() => expect(field).toHaveFocus())
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(within(popover).queryByRole('textbox', { name: 'Host name' })).toBeNull()
+    expect(screen.getByTestId('remote-popover')).toBeInTheDocument()
+    expect(saved.get('host-home')?.displayName).toBe('HOME')
+
+    openMenu(popover, 'HOME')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    const again = await within(popover).findByRole('textbox', { name: 'Host name' })
+    fireEvent.change(again, { target: { value: 'Studio' } })
+    fireEvent.submit(again)
+    expect(await within(openList(popover)).findByText('Studio')).toBeInTheDocument()
+    expect(saved.get('host-home')?.displayName).toBe('Studio')
+  })
+
+  it('Archive moves a saved computer under Archived, where Unarchive brings it back', async () => {
+    given({ ...SHARED, fleet: [HOME] })
+    await saveHome()
+    renderRemote()
+    const popover = openPopover()
+    await within(openList(popover)).findByText('HOME')
+
+    openMenu(popover, 'HOME')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Archive' }))
+    const archived = await within(popover).findByRole('list', { name: 'Archived hosts' })
+    expect(within(popover).getByText('Archived (local only)')).toBeInTheDocument()
+    expect(within(archived).getByRole('button', { name: /^HOME/ })).toBeInTheDocument()
+    expect(
+      within(within(popover).getByRole('list', { name: 'Open another computer' })).queryByText(
+        'HOME'
+      )
+    ).toBeNull()
+
+    openMenu(popover, 'HOME')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Unarchive' }))
+    await waitFor(() =>
+      expect(within(popover).queryByRole('list', { name: 'Archived hosts' })).toBeNull()
+    )
+    expect(
+      within(within(popover).getByRole('list', { name: 'Open another computer' })).getByText('HOME')
+    ).toBeInTheDocument()
+  })
+
+  it('Remove asks first, Cancel keeps the computer, and Remove deletes it from this device', async () => {
+    given({ ...SHARED, fleet: [HOME] })
+    await saveHome()
+    renderRemote()
+    let popover = openPopover()
+    await within(openList(popover)).findByText('HOME')
+
+    openMenu(popover, 'HOME')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }))
+    let dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText('Remove host')).toBeInTheDocument()
+    expect(dialog).toHaveTextContent(
+      'Remove "HOME" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other hosts are not affected.'
+    )
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(saved.has('host-home')).toBe(true)
+
+    popover = openPopover()
+    await within(openList(popover)).findByText('HOME')
+    openMenu(popover, 'HOME')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }))
+    dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(saved.has('host-home')).toBe(false)
+    popover = openPopover()
+    await waitFor(() => expect(within(openList(popover)).queryByText('HOME')).toBeNull())
   })
 
   it('a device asking: the button counts it, and Allow, full control lets it in', async () => {
