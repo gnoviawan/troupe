@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { deviceFetch } from '@/lib/device-session'
 import { HOST_LOCAL_HEADER, hostLocalCredential } from '@/lib/host-local-credential'
 import { bodyToResult, postJson, serverBase } from '@/lib/ipc/http'
@@ -92,7 +92,24 @@ export function useHostRemoteWrites(enabled: boolean): boolean | null {
 export const HOST_REMOTE_WRITES_HOST_ONLY =
   'Change this from Troupe on the host computer. Only Troupe running there can change it.'
 
+/** Changes to the setting out from this window, from any control (Settings, setup). */
+let changesOut = 0
+const changeListeners = new Set<() => void>()
+
+function countChange(delta: 1 | -1): void {
+  changesOut += delta
+  for (const listener of changeListeners) listener()
+}
+
+function subscribeChanges(listener: () => void): () => void {
+  changeListeners.add(listener)
+  return () => changeListeners.delete(listener)
+}
+
+const anyChangeOut = (): boolean => changesOut > 0
+
 export interface HostRemoteWritesControl {
+  /** A change is out from this window, from this control or another. */
   saving: boolean
   error: string | null
   /** Set when this client cannot change the setting; the switch is disabled with it. */
@@ -182,7 +199,7 @@ export function applyDesktopRemoteWrites(allow: boolean): Promise<void> {
  * asks for, the same choice the Remote access popover shows.
  */
 export function useSetHostRemoteWrites(): HostRemoteWritesControl {
-  const [saving, setSaving] = useState(false)
+  const saving = useSyncExternalStore(subscribeChanges, anyChangeOut, anyChangeOut)
   const [error, setError] = useState<string | null>(null)
   const [credential] = useState(() => (isTauriContext() ? undefined : hostLocalCredential()))
   const unavailableReason = isTauriContext() || credential ? null : HOST_REMOTE_WRITES_HOST_ONLY
@@ -196,7 +213,7 @@ export function useSetHostRemoteWrites(): HostRemoteWritesControl {
         })
         return false
       }
-      setSaving(true)
+      countChange(1)
       setError(null)
       void logFrontendError({
         level: 'info',
@@ -225,7 +242,7 @@ export function useSetHostRemoteWrites(): HostRemoteWritesControl {
         })
         return false
       } finally {
-        setSaving(false)
+        countChange(-1)
       }
     },
     [credential]
