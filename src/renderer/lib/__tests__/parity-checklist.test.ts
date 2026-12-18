@@ -4241,11 +4241,8 @@ describe('Remote access copy and status parity (React, Rune)', () => {
       // slices; each slice drops its keys from this list as it draws them.
       const notDrawnYet = new Set(
         Object.keys(REMOTE_ACCESS_COPY).filter(
-          (key) =>
-            key.startsWith('setup.phone.') ||
-            key === 'setup.signIn.name' ||
-            // No live "devices connected now" count reaches either client yet.
-            key.startsWith('popover.share.devices.')
+          // No live "devices connected now" count reaches either client yet.
+          (key) => key.startsWith('popover.share.devices.')
         )
       )
       const added = Object.keys(REMOTE_ACCESS_COPY).filter(
@@ -4257,7 +4254,7 @@ describe('Remote access copy and status parity (React, Rune)', () => {
           !reactOnly.has(key) &&
           !notDrawnYet.has(key)
       )
-      expect(added).toHaveLength(43)
+      expect(added).toHaveLength(37)
       const rune = [
         'remote_access_setup_view.rs',
         'host_switcher_view.rs',

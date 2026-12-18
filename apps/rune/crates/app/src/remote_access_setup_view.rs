@@ -1,30 +1,46 @@
-//! "Set up remote access" view (#2840 spec section 3.2; React `SetupRemoteAccessDialog.tsx` and
-//! `setup-steps.tsx`): a modal with the step line "Step N of 3", then Sign in, Name and access,
-//! and Open it on your phone. Also the last first-run card, "Open Troupe from your phone"
-//! (React `ServerSetupWizard` `PhoneCard`). Every string comes from `model::remote_access`.
+//! "Set up remote access" view (React `SetupRemoteAccessDialog.tsx` and `setup-steps.tsx`): a
+//! modal with the step line "Step N of 2", then Sign in (with this computer's name to edit) and
+//! Connect your phone. A device that asks to join turns the same dialog into its approval (Full
+//! control or View only, Allow, Deny), then into Done. Also the last first-run card, "Open Troupe
+//! from your phone" (React `ServerSetupWizard` `PhoneCard`). Every string comes from
+//! `model::remote_access`.
 //!
-//! Design: the chosen option card is `foreground/0.03` with a `foreground/0.12` ring, never blue
-//! and never a coloured bar; the flow holds one default button per step.
+//! Keyboard as React's: Return presses the focused control, and in the name and code fields it
+//! signs in and allows; Escape closes; Tab follows the order drawn. A device that asks focuses its
+//! picked choice (or its code field), and Done takes focus after Allow.
+//!
+//! Design: the chosen card is `foreground/0.03` with a `foreground/0.12` ring and a filled dot,
+//! never blue and never a coloured bar; each state holds at most one default button.
 
-use model::device_trust::RemotePolicy;
+use model::device_trust::{DeviceDisplayState, RemotePolicy, device_display_state};
 use model::remote_access::{copy, fill};
-use rune::{El, col, el, icon, row, text, text_input};
+use rune::{El, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
-use troupe_protocol::ws::DeviceAccess;
-use ui::overlay::Dialog;
+use troupe_protocol::ws::{DeviceAccess, DevicePublic};
+use ui::overlay::{Dialog, FieldMenu as _};
 use ui::settings::{Tone, toned_notice, toned_notice_with};
-use ui::type_::{mono, sans};
+use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
-use crate::remote_access_setup::{Choice, KEY, SignInPhase, Step};
-use crate::settings_remote_access_view::{continue_to_github, glyph, link, muted};
+use crate::remote_access_setup::{KEY, PhoneState, SignInPhase, Step};
+use crate::settings_remote_access_view::{continue_to_github, glyph, muted};
 
-/// The QR's side (React `size={128}`).
-const QR_SIDE: f32 = 128.0;
+/// The QR's side (React `size={144}`).
+const QR_SIDE: f32 = 144.0;
 
 fn touch(button: El, phone: bool) -> El {
     if phone { button.min_h(44.0) } else { button }
+}
+
+/// A button of this dialog: Return presses it while focused, as a web button does.
+fn action(button: El, phone: bool, key: &str) -> El {
+    touch(button, phone).key(key.to_owned()).press_on_return()
+}
+
+/// Focus `key` when this element mounts (React `autoFocus`).
+fn focus_on_mount(e: El, key: &'static str) -> El {
+    e.on_mount(move |_: &mut State, tx: &mut Tx| tx.focus(key, false))
 }
 
 /// A 14 px muted paragraph.
@@ -32,11 +48,35 @@ fn body_text(t: &Tokens, words: impl Into<String>) -> El {
     text(words.into()).font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground).wrap().w_full()
 }
 
+/// [`body_text`] for a copy line, each filled value in the foreground ink, `{code}` in mono.
+fn filled(t: &Tokens, key: &str, vars: &[(&str, &str)]) -> El {
+    let mut out = String::new();
+    let mut spans = Vec::new();
+    let mut rest = copy(key);
+    while let Some(open) = rest.find('{') {
+        let Some(close) = rest[open..].find('}').map(|i| open + i) else { break };
+        out.push_str(&rest[..open]);
+        let name = &rest[open + 1..close];
+        match vars.iter().find(|(k, _)| *k == name) {
+            Some((_, value)) => {
+                let start = out.len();
+                out.push_str(value);
+                let span = rune::Span::new(start, out.len()).weight(600.0).color(t.colors.foreground);
+                spans.push(if name == "code" { span.mono() } else { span });
+            }
+            None => out.push_str(&rest[open..=close]),
+        }
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    body_text(t, out).spans(spans)
+}
+
 fn error_line(t: &Tokens, key: &str, words: impl Into<String>) -> El {
     text(words.into()).key(key.to_owned()).role("alert").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap().w_full()
 }
 
-/// A muted spinner and one line ("Finish signing in…", "Linking HOME…").
+/// A muted spinner and one line ("Finish signing in…", "Waiting for your phone…").
 fn waiting(t: &Tokens, key: &str, words: impl Into<String>, action: Option<El>) -> El {
     let c = &t.colors;
     row()
@@ -64,58 +104,64 @@ pub(crate) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
     let c = &t.colors;
     let name = s.remote_access_name();
     let n = ui.step.number();
-    let title = match ui.step {
-        Step::SignIn => fill("setup.signIn.title", &[("name", &name)]),
-        Step::Access => copy("setup.access.title").to_owned(),
-        Step::Open => fill("setup.open.title", &[("name", &name)]),
+    let state = if ui.step == Step::Open { s.remote_access_setup_phone() } else { PhoneState::Waiting };
+    let title = match (ui.step, state) {
+        (Step::SignIn, _) => fill("setup.signIn.title", &[("name", &name)]),
+        (Step::Open, PhoneState::Asking(d)) => fill("approve.title", &[("device", &d.name), ("name", &name)]),
+        (Step::Open, PhoneState::Done(d)) => fill("approve.done.title", &[("device", &d.name)]),
+        (Step::Open, PhoneState::Waiting) => copy("setup.phone.title").to_owned(),
     };
-    let dashes = row().gap(4.0).a11y_hidden().children((1..=3u8).map(|i| {
+    let bars = row().gap(4.0).a11y_hidden().children((1..=2u8).map(|i| {
         el().w(16.0).h(2.0).radius(1.0).fill(if i <= n { c.foreground } else { c.foreground.alpha(0.2) })
     }));
     let step_line = row()
         .key("remote-access-setup-step-line")
         .w_full()
         .items_center()
-        .justify_between()
         .gap(12.0)
-        .child(text(fill("setup.stepLine", &[("n", &n.to_string())])).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
-        .child(dashes);
-    let body = match ui.step {
-        Step::SignIn => sign_in_step(s, t, phone, &name),
-        Step::Access => access_step(s, t, phone),
-        Step::Open => open_step(s, t, phone, &name),
-    };
-    let spacer = || el().grow(1.0);
-    let not_now = || {
-        touch(
-            Button::new(copy("setup.notNow")).variant(ButtonVariant::Ghost).build(t).key("remote-access-setup-not-now"),
-            phone,
-        )
-        .on_press(|s: &mut State| s.remote_access_setup_close())
+        .child(bars)
+        .child(text(fill("setup.stepLine", &[("n", &n.to_string())])).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+    let body = match (ui.step, state) {
+        (Step::SignIn, _) => sign_in_step(s, t, phone, &name),
+        (Step::Open, PhoneState::Waiting) => phone_step(s, t, phone, &name),
+        (Step::Open, PhoneState::Asking(device)) => approve_step(s, t, phone, device),
+        (Step::Open, PhoneState::Done(device)) => done_step(s, t, phone, &name, device),
     };
     let mut dialog = Dialog::new(KEY, title).eyebrow(step_line).child(body);
-    match ui.step {
-        Step::SignIn => dialog = dialog.footer(not_now()).footer(spacer()),
-        Step::Access => {
-            let busy = ui.saving.is_some() || ui.name.text.trim().is_empty();
-            dialog = dialog.footer(not_now()).footer(spacer()).footer(
-                touch(Button::new(copy("setup.access.continue")).disabled(busy).build(t).key("remote-access-setup-continue"), phone)
-                    .on_press(|s: &mut State| s.remote_access_setup_continue()),
-            );
-        }
-        Step::Open => {
-            let done = if s.remote_access_setup_joined().is_some() {
-                Button::new(copy("addDevice.done")).build(t).key("remote-access-setup-done")
-            } else {
-                Button::new(copy("setup.open.later")).variant(ButtonVariant::Ghost).build(t).key("remote-access-setup-later")
-            };
-            dialog = dialog.footer(spacer()).footer(touch(done, phone).on_press(|s: &mut State| s.remote_access_setup_close()));
-        }
+    if let PhoneState::Done(_) = state {
+        dialog = dialog.title_icon(
+            row()
+                .key("remote-access-setup-done-icon")
+                .w(20.0)
+                .h(20.0)
+                .radius(10.0)
+                .center()
+                .fill(c.success.alpha(0.1))
+                .a11y_hidden()
+                .child(icon(glyph("Check"), 12.0).color(c.success)),
+        );
     }
-    dialog
-        .open(s.overlays.is_open(KEY))
-        .on_close(|s: &mut State| s.remote_access_setup_close())
-        .build(t, layer);
+    dialog.open(s.overlays.is_open(KEY)).on_close(|s: &mut State| s.remote_access_setup_close()).build(t, layer);
+}
+
+/// A quiet text button: 12 px foreground, underlined (React `InlineLink`).
+fn inline_link(t: &Tokens, words: &str, key: &str) -> El {
+    let c = &t.colors;
+    text(words.to_owned())
+        .key(key.to_owned())
+        .role("button")
+        .font(sans(12.0, 400.0, 16.0))
+        .color(c.foreground)
+        .spans(vec![rune::Span::new(0, words.len()).underline(c.foreground)])
+        .single_line()
+        .focusable(true)
+        .focus_ring(2.0, 2.0, c.focus_ring)
+        .press_on_return()
+}
+
+fn not_now(t: &'static Tokens, phone: bool) -> El {
+    action(Button::new(copy("setup.notNow")).variant(ButtonVariant::Ghost).build(t), phone, "remote-access-setup-not-now")
+        .on_press(|s: &mut State| s.remote_access_setup_close())
 }
 
 // ── Step 1: Sign in ────────────────────────────────────────────────────────
@@ -123,8 +169,11 @@ pub(crate) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
 fn sign_in_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
     let c = &t.colors;
     let phase = s.remote_access_setup_sign_in_phase();
-    let vars = [("name", name)];
-    let mut body = col().key("remote-access-setup-sign-in").w_full().gap(16.0).child(body_text(t, fill("setup.signIn.body", &vars)));
+    let typed = s.remote_access_setup.name.text.trim();
+    let link_name = if typed.is_empty() { name } else { typed };
+    let vars = [("name", link_name)];
+    let mut body =
+        col().key("remote-access-setup-sign-in").w_full().gap(16.0).child(body_text(t, fill("setup.signIn.body", &[("name", name)])));
     match phase {
         SignInPhase::SigningIn => {
             let cancel = Button::new(copy("account.cancel"))
@@ -132,6 +181,7 @@ fn sign_in_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
                 .size(ButtonSize::Xs)
                 .build(t)
                 .key("remote-access-setup-cancel-sign-in")
+                .press_on_return()
                 .on_press(|s: &mut State| s.remote_access_setup_cancel_sign_in());
             let actions = row()
                 .gap(8.0)
@@ -166,6 +216,7 @@ fn sign_in_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
                         )
                         .key(format!("remote-access-setup-disconnect-{}", host.host_id))
                         .label(label)
+                        .press_on_return()
                         .on_press(move |s: &mut State| s.remote_access_setup_disconnect(&id)),
                     )
             });
@@ -178,185 +229,117 @@ fn sign_in_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
                     .child(col().role("list").w_full().radius(8.0).border(1.0, c.border).children(hosts)),
             );
         }
-        SignInPhase::Idle | SignInPhase::Error | SignInPhase::LinkError => {
-            if phase == SignInPhase::Error {
-                body = body.child(toned_notice(t, "remote-access-setup-sign-in-error", Tone::Danger, copy("account.error")).role("alert"));
-            }
-            if phase == SignInPhase::LinkError {
-                let retry = Button::new(copy("account.tryAgain"))
-                    .variant(ButtonVariant::Secondary)
-                    .size(ButtonSize::Xs)
-                    .build(t)
-                    .key("remote-access-setup-retry-link")
-                    .on_press(|s: &mut State| s.remote_access_setup_retry_link());
-                body = body.child(
-                    toned_notice_with(t, "remote-access-setup-link-error", Tone::Danger, &fill("setup.signIn.linkError", &vars), Some(retry)).role("alert"),
-                );
-            } else {
-                body = body.child(
-                    touch(Button::new(copy("setup.signIn.action")).icon(glyph("Github")).build(t), phone)
-                        .key("remote-access-setup-sign-in-action")
-                        .w_full()
-                        .on_press(|s: &mut State| s.remote_access_setup_sign_in()),
-                );
-            }
+        SignInPhase::LinkError => {
+            let retry = Button::new(copy("account.tryAgain"))
+                .variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Xs)
+                .build(t)
+                .key("remote-access-setup-retry-link")
+                .press_on_return()
+                .on_press(|s: &mut State| s.remote_access_setup_retry_link());
+            body = body.child(
+                toned_notice_with(t, "remote-access-setup-link-error", Tone::Danger, &fill("setup.signIn.linkError", &vars), Some(retry)).role("alert"),
+            );
         }
+        SignInPhase::Error => {
+            body = body.child(toned_notice(t, "remote-access-setup-sign-in-error", Tone::Danger, copy("account.error")).role("alert"));
+        }
+        SignInPhase::Idle => {}
     }
-    if matches!(phase, SignInPhase::Idle | SignInPhase::Error) {
-        body = body.child(own_server(s, t, phone));
+    if !matches!(phase, SignInPhase::Idle | SignInPhase::Error) {
+        return body.child(row().w_full().items_center().child(not_now(t, phone)));
+    }
+    let field = focus_on_mount(
+        ui::Input::new(&s.remote_access_setup.name)
+            .label(copy("setup.signIn.name"))
+            .coarse(phone)
+            .build(t)
+            .key("remote-access-setup-name")
+            .w_full()
+            .on_edit_menu(|s: &mut State| &mut s.remote_access_setup.name)
+            .on_submit(|s: &mut State, _tx: &mut Tx| s.remote_access_setup_sign_in()),
+        "remote-access-setup-name",
+    );
+    let sign_in = action(Button::new(copy("setup.signIn.action")).icon(glyph("Github")).build(t), phone, "remote-access-setup-sign-in-action")
+        .on_press(|s: &mut State| s.remote_access_setup_sign_in());
+    let expanded = s.remote_access_setup.own_server;
+    let own_server = inline_link(t, copy("setup.signIn.ownServer"), "remote-access-setup-own-server-toggle")
+        .expanded(expanded)
+        .on_press(|s: &mut State| s.remote_access_setup.own_server = !s.remote_access_setup.own_server);
+    body = body
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(text(copy("setup.signIn.name")).font(sans(14.0, 500.0, 20.0)).color(c.foreground).a11y_hidden())
+                .child(field),
+        )
+        .child(
+            row()
+                .key("remote-access-setup-sign-in-actions")
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(sign_in)
+                .child(not_now(t, phone))
+                .child(el().grow(1.0))
+                .child(own_server),
+        );
+    if expanded {
+        body = body.child(own_server_form(s, t, phone));
     }
     body
 }
 
 /// "I run my own server" expands the server URL field inline.
-fn own_server(s: &State, t: &'static Tokens, phone: bool) -> El {
+fn own_server_form(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
-    let expanded = s.remote_access_setup.own_server;
-    let mut out = col().key("remote-access-setup-own-server").w_full().gap(8.0).child(
-        row().child(
-            link(t, copy("setup.signIn.ownServer"), "remote-access-setup-own-server-toggle")
-                .expanded(expanded)
-                .on_press(|s: &mut State| s.remote_access_setup.own_server = !s.remote_access_setup.own_server),
-        ),
-    );
-    if expanded {
-        let typed = s.troupe_connect.url_edit.text.trim();
-        let unchanged = typed.is_empty() || typed == s.troupe_connect.model.connect_url;
-        let field = ui::panel_field(t, &s.troupe_connect.url_edit, copy("advanced.serverUrl"), phone)
-            .key("remote-access-setup-server-url")
-            .w_full()
-            .on_edit(|s: &mut State| {
-                s.troupe_connect.url_dirty = true;
-                &mut s.troupe_connect.url_edit
-            });
-        out = out.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_end()
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(4.0)
-                        .child(text(copy("advanced.serverUrl")).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-                        .child(field),
-                )
-                .child(
-                    touch(
-                        Button::new(copy("advanced.save")).variant(ButtonVariant::Secondary).size(ButtonSize::Xs).disabled(unchanged).build(t),
-                        phone,
-                    )
-                    .key("remote-access-setup-save-server-url")
-                    .on_press(|s: &mut State| s.troupe_connect_save_url()),
-                ),
-        );
-    }
-    out
-}
-
-// ── Step 2: Name and access ────────────────────────────────────────────────
-
-fn option_card(s: &State, t: &'static Tokens, phone: bool, choice: Choice, label: &str, line: &str, disabled: bool) -> El {
-    let c = &t.colors;
-    let selected = s.remote_access_setup.choice == choice;
-    let key = match choice {
-        Choice::Changes => "remote-access-setup-changes",
-        Choice::View => "remote-access-setup-view-only",
-    };
-    let chosen = selected && !disabled;
-    let dot = row().w(14.0).h(14.0).radius(7.0).border(1.0, if selected { c.foreground } else { c.input }).center().a11y_hidden().child(
-        el().w(6.0).h(6.0).radius(3.0).fill(if selected { c.foreground } else { rune::Color::TRANSPARENT }),
-    );
-    let mut card = row()
-        .key(key.to_owned())
-        .role("radio")
-        .label(label.to_owned())
-        .checked(selected)
-        .focusable(!disabled)
+    let typed = s.troupe_connect.url_edit.text.trim();
+    let unchanged = typed.is_empty() || typed == s.troupe_connect.model.connect_url;
+    let field = ui::panel_field(t, &s.troupe_connect.url_edit, copy("advanced.serverUrl"), phone)
+        .key("remote-access-setup-server-url")
         .w_full()
-        .min_h(if phone { 44.0 } else { 0.0 })
-        .px(16.0)
-        .py(12.0)
-        .gap(10.0)
-        .items_start()
-        .radius(8.0)
-        .border(1.0, if chosen { c.foreground.alpha(0.12) } else { c.border })
-        .child(dot.mt(3.0))
+        .on_edit(|s: &mut State| {
+            s.troupe_connect.url_dirty = true;
+            &mut s.troupe_connect.url_edit
+        });
+    row()
+        .key("remote-access-setup-own-server")
+        .w_full()
+        .gap(8.0)
+        .items_end()
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(2.0)
-                .child(text(label.to_owned()).font(sans(14.0, 500.0, 20.0)).color(c.foreground))
-                .child(text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap()),
-        );
-    if chosen {
-        card = card.fill(c.foreground.alpha(0.03));
-    }
-    if disabled {
-        card = card.disabled(true).opacity(0.8);
-    } else {
-        card = card.on_press(move |s: &mut State| s.remote_access_setup.choice = choice);
-    }
-    card
-}
-
-fn access_step(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let c = &t.colors;
-    let setup = &s.remote_access_setup;
-    let saving = setup.saving.is_some();
-    let blocked = (s.device_trust_policy() == RemotePolicy::ViewOnly).then(|| copy("conflict.adminViewOnly"));
-    let name = ui::panel_field(t, &setup.name, copy("setup.access.name"), phone)
-        .key("remote-access-setup-name")
-        .w_full()
-        .disabled(saving)
-        .on_edit(|s: &mut State| &mut s.remote_access_setup.name);
-    let changes = option_card(
-        s,
-        t,
-        phone,
-        Choice::Changes,
-        copy("devices.access.makeChanges"),
-        blocked.unwrap_or(copy("setup.access.changes.description")),
-        saving || blocked.is_some(),
-    );
-    let view = option_card(s, t, phone, Choice::View, copy("devices.access.viewOnly"), copy("setup.access.viewOnly.description"), saving);
-    let mut body = col()
-        .key("remote-access-setup-access")
-        .w_full()
-        .gap(16.0)
-        .child(
-            col()
-                .w_full()
-                .gap(6.0)
-                .child(text(copy("setup.access.name")).font(sans(14.0, 500.0, 20.0)).color(c.foreground))
-                .child(name),
+                .gap(4.0)
+                .child(text(copy("advanced.serverUrl")).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+                .child(field),
         )
-        .child(col().role("radiogroup").label(copy("setup.access.title")).w_full().gap(12.0).child(changes).child(view));
-    if blocked.is_none() && !s.full_control_changeable() {
-        body = body.child(muted(t, crate::settings_troupe_connect::FULL_CONTROL_HOST_ONLY));
-    }
-    if let Some(error) = setup.save_error.as_ref().or(s.troupe_connect.full_control_error.as_ref()) {
-        body = body.child(error_line(t, "remote-access-setup-error", error.clone()));
-    }
-    body
+        .child(
+            touch(Button::new(copy("advanced.save")).variant(ButtonVariant::Secondary).size(ButtonSize::Xs).disabled(unchanged).build(t), phone)
+                .key("remote-access-setup-save-server-url")
+                .press_on_return()
+                .on_press(|s: &mut State| s.troupe_connect_save_url()),
+        )
 }
 
-// ── Step 3: Open it on another device ──────────────────────────────────────
+// ── Step 2: Connect your phone ─────────────────────────────────────────────
 
-fn open_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
+fn phone_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
     let c = &t.colors;
     let login = s.remote_access_login().unwrap_or_default();
     let app = s.remote_access_app_url();
     let app = app.trim_start_matches("https://").trim_start_matches("http://");
     let vars = [("name", name), ("login", login.as_str()), ("app", app)];
-    let reachable = s.remote_access_setup_reachable();
     let mut body = col().key("remote-access-setup-open").w_full().gap(16.0);
-    let keys = ["setup.open.step1", "setup.open.step2", "setup.open.step3"];
-    if let Some(link_url) = s.remote_access_host_link().filter(|_| reachable) {
+    let link_url = s.remote_access_host_link().filter(|_| s.remote_access_setup_reachable());
+    if link_url.is_some() {
+        let keys = ["setup.phone.step1", "setup.phone.step2", "setup.phone.step3"];
         let lines = keys.iter().enumerate().map(|(i, key)| {
             row()
+                .role("listitem")
                 .w_full()
                 .gap(8.0)
                 .items_start()
@@ -370,186 +353,193 @@ fn open_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
                         .a11y_hidden()
                         .child(text((i + 1).to_string()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
                 )
-                .child(text(fill(key, &vars)).font(sans(14.0, 400.0, 20.0)).color(c.foreground).wrap().grow(1.0).min_w(0.0))
+                .child(col().grow(1.0).min_w(0.0).child(filled(t, key, &vars)))
         });
-        let mut qr_row = row().key("remote-access-setup-qr-row").w_full().gap(16.0).items_center().flex_wrap();
-        if let Some((_, qr)) = s.remote_access_setup.qr.as_ref().filter(|(built, _)| *built == link_url) {
+        let mut qr_row = row().key("remote-access-setup-qr-row").w_full().gap(24.0).items_center().flex_wrap();
+        if let Some((_, qr)) = s.remote_access_setup.qr.as_ref().filter(|(built, _)| Some(built) == link_url.as_ref()) {
             qr_row = qr_row.child(
                 row()
                     .padding(8.0)
-                    .radius(8.0)
+                    .radius(12.0)
                     .fill(rune::Color::WHITE)
                     .child(el().key("remote-access-setup-qr").role("img").label("QR code").w(QR_SIDE).h(QR_SIDE).pixels(qr)),
             );
         }
-        qr_row = qr_row.child(col().role("list").grow(1.0).min_w(0.0).gap(8.0).children(lines));
-        let copied = s.remote_access_setup.copied_until.is_some();
-        let copy_button = touch(
-            Button::icon_only(glyph(if copied { "Check" } else { "Copy" }), copy("addDevice.copy"), ButtonSize::IconXs)
-                .variant(ButtonVariant::Ghost)
-                .build(t),
-            phone,
-        )
-        .key("remote-access-setup-copy")
-        .on_press(|s: &mut State, tx: &mut rune::Tx| s.remote_access_setup_copy_link(tx));
-        let shown = link_url.trim_start_matches("https://").trim_start_matches("http://").to_owned();
-        body = body.child(qr_row).child(
-            row()
-                .key("remote-access-setup-link")
-                .w_full()
-                .px(12.0)
-                .py(6.0)
-                .gap(8.0)
-                .items_center()
-                .radius(6.0)
-                .fill(c.background)
-                .border(1.0, c.border)
-                .child(text(shown).font(mono(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0))
-                .child(copy_button),
-        );
-    }
-    if !reachable {
-        return body.child(
+        qr_row = qr_row.child(col().role("list").grow(1.0).min_w(0.0).gap(10.0).children(lines));
+        body = body.child(qr_row).child(waiting(t, "remote-access-setup-waiting", copy("setup.phone.waiting"), None));
+    } else {
+        body = body.child(
             col()
                 .key("remote-access-setup-connecting")
                 .w_full()
                 .gap(4.0)
                 .child(waiting(t, "remote-access-setup-connecting-line", fill("status.connecting.title", &vars), None))
-                .child(muted(t, copy("setup.open.connecting"))),
+                .child(muted(t, copy("status.connecting.body"))),
         );
     }
-    let Some(device) = s.remote_access_setup_joined() else {
-        return body.child(waiting(t, "remote-access-setup-waiting", copy("setup.open.waiting"), None));
-    };
-    let access = if device.access == DeviceAccess::FullControl { copy("devices.access.makeChanges") } else { copy("devices.access.viewOnly") };
-    let mut card = col()
-        .key("remote-access-setup-device")
-        .role("status")
-        .w_full()
-        .radius(8.0)
-        .border(1.0, c.border)
-        .child(
-            row()
-                .w_full()
-                .min_h(44.0)
-                .px(12.0)
-                .py(8.0)
-                .gap(10.0)
-                .items_center()
-                .child(
-                    row()
-                        .w(28.0)
-                        .h(28.0)
-                        .radius(6.0)
-                        .center()
-                        .fill(c.foreground.alpha(0.05))
-                        .child(icon(glyph("Smartphone"), 14.0).color(c.muted_foreground).a11y_hidden()),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(
-                            text(fill("setup.open.connected", &[("device", &device.name)]))
-                                .key("remote-access-setup-connected")
-                                .font(sans(14.0, 500.0, 20.0))
-                                .color(c.foreground)
-                                .wrap(),
-                        )
-                        .child(muted(t, access)),
-                ),
-        );
-    if s.remote_access_setup_needs_approval(device) {
-        card = card.child(approval_row(s, t, phone, device));
+    if let Some(error) = &s.troupe_connect.full_control_error {
+        let retry = Button::new(copy("account.tryAgain"))
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Xs)
+            .build(t)
+            .key("remote-access-setup-retry")
+            .press_on_return()
+            .on_press(|s: &mut State| s.remote_access_setup_prepare());
+        body = body.child(toned_notice_with(t, "remote-access-setup-prepare-error", Tone::Danger, error, Some(retry)).role("alert"));
     }
-    body.child(card)
+    let mut actions = row().key("remote-access-setup-phone-actions").w_full().gap(8.0).items_center();
+    if link_url.is_some() {
+        let copied = s.remote_access_setup.copied_until.is_some();
+        actions = actions.child(
+            action(
+                Button::new(copy("setup.phone.copyLink")).icon(glyph(if copied { "Check" } else { "Copy" })).variant(ButtonVariant::Ghost).build(t),
+                phone,
+                "remote-access-setup-copy-link",
+            )
+            .on_press(|s: &mut State, tx: &mut Tx| s.remote_access_setup_copy_link(tx)),
+        );
+    }
+    let later = action(Button::new(copy("setup.phone.later")).variant(ButtonVariant::Ghost).build(t), phone, "remote-access-setup-later")
+        .on_press(|s: &mut State| s.remote_access_setup_close());
+    body.child(actions.child(el().grow(1.0)).child(later))
 }
 
-/// "Does {device} show **482 913**?" with Approve and Not now; a code field when this computer
-/// has no live code.
-fn approval_row(s: &State, t: &'static Tokens, phone: bool, device: &troupe_protocol::ws::DevicePublic) -> El {
+// ── A device asks to join ──────────────────────────────────────────────────
+
+/// "Full control" or "View only": a card that shows which one is picked.
+fn choice(s: &State, t: &'static Tokens, device_id: &str, access: DeviceAccess, blocked: Option<&str>) -> El {
+    let c = &t.colors;
+    let (key, label, line) = match access {
+        DeviceAccess::FullControl => ("remote-access-setup-full", copy("approve.full"), copy("approve.full.description")),
+        DeviceAccess::ViewOnly => ("remote-access-setup-view-only", copy("approve.view"), copy("approve.view.description")),
+    };
+    let selected = s.remote_access_setup_access(device_id) == access;
+    let busy = s.device_trust.list.is_busy(device_id);
+    let disabled = busy || blocked.is_some();
+    let chosen = selected && blocked.is_none();
+    let dot = row().w(14.0).h(14.0).radius(7.0).border(1.0, if selected { c.foreground } else { c.input }).center().a11y_hidden().child(
+        el().w(6.0).h(6.0).radius(3.0).fill(if selected { c.foreground } else { rune::Color::TRANSPARENT }),
+    );
+    let mut card = row()
+        .key(key)
+        .role("button")
+        .label(label.to_owned())
+        .checked(selected)
+        .focusable(!disabled)
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(44.0)
+        .px(16.0)
+        .py(12.0)
+        .gap(10.0)
+        .items_start()
+        .radius(8.0)
+        .border(1.0, if chosen { c.foreground.alpha(0.12) } else { c.border })
+        .child(dot.mt(3.0))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(text(label.to_owned()).font(sans(14.0, 500.0, 20.0)).color(c.foreground))
+                .child(text(blocked.unwrap_or(line).to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap()),
+        );
+    if chosen {
+        card = card.fill(c.foreground.alpha(0.03));
+    }
+    if disabled {
+        return card.disabled(true).opacity(if blocked.is_some() { 0.8 } else { 1.0 });
+    }
+    let id = device_id.to_owned();
+    card.press_on_return().on_press(move |s: &mut State| s.remote_access_setup_pick(&id, access))
+}
+
+fn approve_step(s: &State, t: &'static Tokens, phone: bool, device: &DevicePublic) -> El {
     let c = &t.colors;
     let id = device.id.clone();
     let list = &s.device_trust.list;
-    let live = list.pending_approval_codes.get(&id).cloned();
-    let approving = list.is_busy(&id);
-    let line = copy("setup.open.approve");
-    let (before, rest) = line.split_once("{device}").unwrap_or((line, ""));
-    let (middle, after) = rest.split_once("{code}").unwrap_or((rest, ""));
-    let code = match &live {
-        Some(code) => text(model::device_changes::format_approval_code(code))
-            .key("remote-access-setup-approval-code")
-            .font(mono(14.0, 600.0, 20.0))
-            .color(c.foreground)
-            .single_line(),
-        None => text("…").font(sans(14.0, 400.0, 20.0)).color(c.foreground),
-    };
-    let question = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(0.0)
-        .items_center()
-        .flex_wrap()
-        .child(text(format!("{before}{}{middle}", device.name)).font(sans(14.0, 400.0, 20.0)).color(c.foreground).wrap())
-        .child(code)
-        .child(text(after.to_owned()).font(sans(14.0, 400.0, 20.0)).color(c.foreground));
-    let mut r = row()
-        .key("remote-access-setup-approval")
+    let live = list.pending_approval_codes.get(&id).map(|code| model::device_changes::format_approval_code(code));
+    let busy = list.is_busy(&id);
+    let blocked = (s.device_trust_policy() == RemotePolicy::ViewOnly).then(|| copy("conflict.adminViewOnly"));
+    let mut body = col()
+        .key("remote-access-setup-approve")
         .w_full()
-        .px(12.0)
-        .py(8.0)
-        .gap(8.0)
-        .items_center()
-        .flex_wrap()
-        .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
-        .child(question);
-    if live.is_none() {
+        .gap(16.0)
+        .child(filled(t, "approve.body", &[("code", live.as_deref().unwrap_or("…"))]).key("remote-access-setup-approve-body"));
+    // Once approved (Full control still out) the code is checked: no field to type it.
+    if live.is_none() && device_display_state(device) == DeviceDisplayState::Pending {
         let empty = rune::TextEdit::new("");
         let edit = s.device_trust.manual_codes.get(&id).unwrap_or(&empty);
         let edit_id = id.clone();
         let change_id = id.clone();
-        r = r.child(
-            text_input(edit, mono(12.0, 400.0, 16.0))
+        body = body.child(focus_on_mount(
+            text_input(edit, ui::type_::mono(14.0, 400.0, 20.0))
                 .single_line()
                 .align_y(rune::Align::Center)
                 .key("remote-access-setup-manual-code")
                 .label(format!("Code shown on {}", device.name))
                 .placeholder("6-digit code".to_owned(), c.muted_foreground)
                 .color(c.foreground)
-                .w(112.0)
-                .h(if phone { 44.0 } else { 28.0 })
-                .px(8.0)
-                .radius(6.0)
+                .w(144.0)
+                .h(if phone { 44.0 } else { 36.0 })
+                .px(12.0)
+                .radius(8.0)
                 .fill(c.background)
                 .border(1.0, c.input)
-                .disabled(approving)
-                .on_edit(move |s: &mut State| s.manual_code_edit(&edit_id))
-                .on_input_change(move |s: &mut State, _| s.sanitize_manual_code(&change_id)),
-        );
+                .disabled(busy)
+                .on_edit_menu(move |s: &mut State| s.manual_code_edit(&edit_id))
+                .on_input_change(move |s: &mut State, _| s.sanitize_manual_code(&change_id))
+                .on_submit(|s: &mut State, _tx: &mut Tx| s.remote_access_setup_allow()),
+            "remote-access-setup-manual-code",
+        ));
     }
-    let ready = s.effective_approval_code(&id).len() == 6;
-    r = r
-        .child(
-            touch(
-                Button::new(copy("devices.request.approve"))
-                    .variant(ButtonVariant::Secondary)
-                    .size(ButtonSize::Xs)
-                    .disabled(approving || !ready)
-                    .build(t),
-                phone,
-            )
-            .key("remote-access-setup-approve")
-            .on_press(|s: &mut State| s.remote_access_setup_approve()),
-        )
-        .child(
-            touch(Button::new(copy("setup.notNow")).variant(ButtonVariant::Ghost).size(ButtonSize::Xs).disabled(approving).build(t), phone)
-                .key("remote-access-setup-approval-not-now")
-                .on_press(|s: &mut State| s.remote_access_setup_dismiss_approval()),
-        );
+    let full = choice(s, t, &id, DeviceAccess::FullControl, blocked);
+    let view = choice(s, t, &id, DeviceAccess::ViewOnly, None);
+    let picked = s.remote_access_setup_access(&id);
+    let (full, view) = if live.is_none() {
+        (full, view)
+    } else if picked == DeviceAccess::FullControl {
+        (focus_on_mount(full, "remote-access-setup-full"), view)
+    } else {
+        (full, focus_on_mount(view, "remote-access-setup-view-only"))
+    };
+    body = body.child(row().key("remote-access-setup-choices").w_full().gap(12.0).items_stretch().child(full).child(view));
     if let Some((_, message)) = list.action_error.as_ref().filter(|(err_id, _)| *err_id == id) {
-        r = r.child(error_line(t, "remote-access-setup-approval-error", *message));
+        body = body.child(error_line(t, "remote-access-setup-approve-error", *message));
     }
-    r
+    let ready = !busy && s.effective_approval_code(&id).len() == 6;
+    body.child(
+        row()
+            .key("remote-access-setup-approve-actions")
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(
+                action(Button::new(copy("approve.allow")).disabled(!ready).build(t), phone, "remote-access-setup-allow")
+                    .on_press(|s: &mut State| s.remote_access_setup_allow()),
+            )
+            .child(
+                action(Button::new(copy("approve.deny")).variant(ButtonVariant::Ghost).disabled(busy).build(t), phone, "remote-access-setup-deny")
+                    .on_press(|s: &mut State| s.remote_access_setup_deny()),
+            ),
+    )
+}
+
+// ── The device is in ───────────────────────────────────────────────────────
+
+fn done_step(s: &State, t: &'static Tokens, phone: bool, name: &str, device: &DevicePublic) -> El {
+    let key = if device.access == DeviceAccess::FullControl { "approve.done.bodyFull" } else { "approve.done.bodyView" };
+    let mut body = col().key("remote-access-setup-done-step").w_full().gap(16.0).child(body_text(t, fill(key, &[("name", name)])));
+    if let Some((_, message)) = s.device_trust.list.action_error.as_ref().filter(|(err_id, _)| *err_id == device.id) {
+        body = body.child(error_line(t, "remote-access-setup-done-error", *message));
+    }
+    let done = focus_on_mount(
+        action(Button::new(copy("approve.done.action")).build(t), phone, "remote-access-setup-done").on_press(|s: &mut State| s.remote_access_setup_close()),
+        "remote-access-setup-done",
+    );
+    let another = action(Button::new(copy("approve.done.another")).variant(ButtonVariant::Secondary).build(t), phone, "remote-access-setup-another")
+        .on_press(|s: &mut State| s.remote_access_setup_another());
+    body.child(row().key("remote-access-setup-done-actions").w_full().gap(8.0).items_center().child(done).child(another))
 }
 
 // ── First run: Open Troupe from your phone ─────────────────────────────────
