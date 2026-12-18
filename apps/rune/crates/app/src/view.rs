@@ -226,8 +226,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::term_menu::build(s, t, layer);
     ui::editor::layer(s, editors, editors_mut, t, layer);
     crate::tool_strip::menu(s, t, layer);
-    crate::strip_qr::overlay(s, t, layer);
-    crate::remote_access_popover_view::overlay(s, t, layer);
+    crate::remote_access_popover_view::overlay(s, t, phone, window.1, layer);
+    crate::remote_access_popover_open_view::add_computer_sheet(s, t, phone, layer);
     crate::term_close::build(s, t, phone, layer);
     crate::command_history::build(s, t, phone, window.1, layer);
     crate::git_view::dialogs(s, t, layer);

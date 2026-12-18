@@ -497,14 +497,16 @@ export const SETTINGS: Surface[] = [
     'Add a device',
     ['Sign in with GitHub on the device', 'Pair without GitHub']
   ),
-  // Remote access (#2840 R2): the guided flow, from the status card.
+  // Remote access: the guided flow in two steps, from the status card. Step 1 signs in with
+  // this computer's name to edit; the seeded world has no Troupe Connect, so step 2 and a device
+  // asking to join are covered by the unit tests of both clients.
   prefDialog(
     'remote-access-setup',
     'Remote access: Set up remote access (guided flow)',
     'components/settings/remote-access/SetupRemoteAccessDialog.tsx',
     'Remote access',
     'Set up remote access',
-    ['Step 1 of 3', 'Sign in with GitHub', 'I run my own Troupe Connect server']
+    ['Step 1 of 2', "This computer's name", 'Sign in with GitHub', 'I run my own server']
   ),
   {
     id: 'settings.remote-access-device-confirms',

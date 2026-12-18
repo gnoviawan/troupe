@@ -10,7 +10,6 @@ import { RemotePolicyOffScreen } from '@/components/RemotePolicyOffScreen'
 import { HostedFleetLobby } from '@/components/settings/troupe-connect/HostedFleetLobby'
 import { HostedLinkConfirm } from '@/components/settings/troupe-connect/HostedLinkConfirm'
 import { ShellFrame } from '@/components/shell/ShellFrame'
-import { Button } from '@/components/ui/button'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { type NewTabActions, NewTabActionsProvider } from '@/components/workspace/new-tab-actions'
 import { useEditorPersistence } from '@/hooks/use-editor-persistence'
@@ -22,6 +21,11 @@ import { useShellUnreadTracker } from '@/hooks/use-shell-unread-tracker'
 import { useWorktreeShortcuts } from '@/hooks/use-worktree-shortcuts'
 import { useWorkspaceOverlayBackStack } from '@/layouts/use-workspace-overlay-back-stack'
 import { MobileWorkspaceShell } from '@/layouts/workspace-layout/MobileWorkspaceShell'
+import {
+  BackToComputersBar,
+  isOpeningFromHome,
+  OpeningScreen
+} from '@/layouts/workspace-layout/OpeningScreen'
 import { useAppClose } from '@/layouts/workspace-layout/use-app-close'
 import { useBulkTabClose } from '@/layouts/workspace-layout/use-bulk-tab-close'
 import { useCloseActiveTab } from '@/layouts/workspace-layout/use-close-active-tab'
@@ -40,7 +44,7 @@ import { WorkspaceLoadingScreen } from '@/layouts/workspace-layout/WorkspaceLoad
 import { WorkspaceMain } from '@/layouts/workspace-layout/WorkspaceMain'
 import { WorkspaceModals } from '@/layouts/workspace-layout/WorkspaceModals'
 import { startCanvasGateway } from '@/lib/canvas-gateway'
-import { getActiveHostId, switchHost } from '@/lib/host-context'
+import { getActiveHostId } from '@/lib/host-context'
 import { LOCAL_HOST_ID } from '@/lib/host-management'
 import {
   getPendingOfflineCachedChat,
@@ -66,23 +70,6 @@ import {
 import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useTerminals } from '@/stores/terminal-store'
 import { useActiveTab, useWorkspaceStore } from '@/stores/workspace-store'
-
-function HostedReturnToFleetBar(): React.JSX.Element | null {
-  if (!isHostedWebClient() || getActiveHostId() === 'local') return null
-  return (
-    <div className="fixed bottom-6 inset-x-0 flex justify-center pointer-events-none z-50">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="pointer-events-auto"
-        onClick={() => switchHost('local')}
-      >
-        Switch computer
-      </Button>
-    </div>
-  )
-}
 
 export default function WorkspaceLayout(): React.JSX.Element {
   const location = useLocation()
@@ -313,11 +300,16 @@ export default function WorkspaceLayout(): React.JSX.Element {
     if (webAuthGate.status === 'policy-off') {
       return <RemotePolicyOffScreen />
     }
+    // The web home's Opening screen shows the code itself while the opened
+    // computer has not allowed this device yet.
+    if (webAuthGate.status === 'waiting' && isOpeningFromHome()) {
+      return <OpeningScreen hostId={activeHostId} />
+    }
     if (webAuthGate.status === 'waiting' || webAuthGate.status === 'rejected') {
       return (
         <>
           <DevicePendingScreen />
-          <HostedReturnToFleetBar />
+          <BackToComputersBar />
         </>
       )
     }
@@ -328,7 +320,7 @@ export default function WorkspaceLayout(): React.JSX.Element {
       return (
         <>
           <WebTokenGateScreen />
-          <HostedReturnToFleetBar />
+          <BackToComputersBar />
         </>
       )
     }
@@ -345,18 +337,11 @@ export default function WorkspaceLayout(): React.JSX.Element {
       return (
         <>
           <OfflineHostScreen hostId={offlineFallbackHostId ?? activeHostId} />
-          <HostedReturnToFleetBar />
+          <BackToComputersBar />
         </>
       )
     }
-    if (isHostedWebClient() && activeHostId !== 'local') {
-      return (
-        <div className="relative h-full w-full">
-          <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />
-          <HostedReturnToFleetBar />
-        </div>
-      )
-    }
+    if (isOpeningFromHome()) return <OpeningScreen hostId={activeHostId} />
     return <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />
   }
 
@@ -435,7 +420,7 @@ export default function WorkspaceLayout(): React.JSX.Element {
         ) : (
           <DevicePendingScreen />
         )}
-        <HostedReturnToFleetBar />
+        <BackToComputersBar />
         <CanvasMountLayer key="canvas-mount-layer" />
       </>
     )
@@ -449,7 +434,7 @@ export default function WorkspaceLayout(): React.JSX.Element {
     return (
       <>
         <OfflineHostScreen hostId={activeHostId} />
-        <HostedReturnToFleetBar />
+        <BackToComputersBar />
       </>
     )
   }
@@ -458,11 +443,10 @@ export default function WorkspaceLayout(): React.JSX.Element {
   // before the phone branch. It mounts no canvas layer: with no projects
   // there is no canvas to keep alive.
   if (onboarding.state === 'pending') {
-    return (
-      <>
-        <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />
-        <HostedReturnToFleetBar />
-      </>
+    return isOpeningFromHome() ? (
+      <OpeningScreen hostId={activeHostId} />
+    ) : (
+      <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />
     )
   }
   if (onboarding.state === 'show') {
@@ -529,7 +513,7 @@ export default function WorkspaceLayout(): React.JSX.Element {
     <>
       <div className={offlineOverlay ? 'hidden' : 'contents'}>{shell}</div>
       {offlineOverlay ? <OfflineHostScreen hostId={activeHostId} /> : null}
-      {showHostedDisconnectBar && <HostedReturnToFleetBar />}
+      {showHostedDisconnectBar && <BackToComputersBar />}
       <CanvasMountLayer key="canvas-mount-layer" />
     </>
   )

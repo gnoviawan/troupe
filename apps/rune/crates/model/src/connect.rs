@@ -520,3 +520,7 @@ impl TroupeConnectModel {
 #[cfg(test)]
 #[path = "connect_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "connect_props_tests.rs"]
+mod props_tests;

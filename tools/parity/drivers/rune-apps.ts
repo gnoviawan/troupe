@@ -78,6 +78,9 @@ export type RuneAppName = keyof typeof RUNE_APPS
 export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'shell.dashboard',
   'shell.not-found',
+  'connect.home',
+  'connect.home-account',
+  'connect.opening',
   'rail.project-list',
   'rail.collapse',
   'rail.project-menu',
@@ -149,8 +152,6 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'snapshots.delete',
   'snapshots.restore',
   'dialogs.report-bug',
-  'remote.host-switcher',
-  'remote.host-remove',
   'automations.inspector-fields',
   'automations.template-suggestions',
   'explorer.inline-name',
@@ -270,7 +271,12 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'rail.quick-chats-peek',
   'rail.quick-chat-delete',
   'notes.panel',
-  'remote.server-qr-popover'
+  // One Remote button and popover (build contract 2026-12-18 slice A): remote_access_popover*.rs.
+  'remote.access',
+  // The host picker of the phone drawer and the offline screen, and its Remove host confirm:
+  // host_switcher*.rs.
+  'remote.host-switcher',
+  'remote.host-remove'
 ])
 
 const RUNE_UNIT_BY_AREA: Record<AreaId, string> = {

@@ -114,7 +114,7 @@ fn status_card_not_set_up_holds_the_single_set_up_action() {
     tap(&mut rt, "remote-access-set-up");
     assert!(rt.state.overlays.is_open(crate::remote_access_setup::KEY));
     assert!(present(&rt, "remote-access-setup-dialog"));
-    assert!(shows(&rt, "Step 1 of 3"));
+    assert!(shows(&rt, "Step 1 of 2"));
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn status_card_link_lost_offers_link_again_which_relinks() {
 #[test]
 fn status_card_needs_you_and_admin_off() {
     let rt = page(|s| linked(s, true));
-    assert_eq!(status_title(&rt), "Sign in again to keep HOME online");
+    assert_eq!(status_title(&rt), "You were signed out");
     assert!(shows(&rt, "Your Troupe Connect session ended."));
     assert!(present(&rt, "remote-access-status-sign-in"));
 
@@ -184,12 +184,12 @@ fn status_card_needs_you_and_admin_off() {
         s.troupe_connect.model.quota_exceeded =
             Some(QuotaExceededState { plan: "free".into(), max_hosts: 3, active_hosts: 3, message: String::new() });
     });
-    assert!(status_title(&rt).ends_with("isn't linked"));
+    assert_eq!(status_title(&rt), "3 of 3 computers");
     assert!(shows(&rt, "You've linked 3 of 3 computers. Disconnect one below or upgrade to Pro."));
     assert!(present(&rt, "remote-access-status-computers-link"));
 
     let rt = page(|s| s.first_run.remote_policy = Some("off".into()));
-    assert_eq!(status_title(&rt), "Remote access is turned off");
+    assert_eq!(status_title(&rt), "Turned off by your admin");
     assert!(shows(&rt, "Your administrator turned it off on this computer."));
     assert!(present(&rt, "device-trust-policy-off"), "Devices is replaced by the notice");
 }
@@ -491,6 +491,6 @@ fn a_signed_in_account_at_its_limit_shows_the_limit_before_any_link_request() {
         signed_in(s);
         s.troupe_connect.model.entitlement = Some(ConnectEntitlement { plan: "free".into(), max_hosts: 3, active_hosts: 3 });
     });
-    assert!(status_title(&rt).ends_with("isn't linked"), "{}", status_title(&rt));
+    assert_eq!(status_title(&rt), "3 of 3 computers");
     assert!(shows(&rt, "You've linked 3 of 3 computers."));
 }

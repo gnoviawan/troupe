@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 152 request types including device access changes, restoring and deleting removed devices, requests to make changes, chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect including its http.invoke workspace bridge', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(152)
+  it('exports exactly 153 request types including mid-turn steering, device access changes, restoring and deleting removed devices, requests to make changes, chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect including its http.invoke workspace bridge', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(153)
     const expected = [
       'connect.status',
       'connect.link',
@@ -107,6 +107,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'http.invoke',
       'send_prompt',
       'cancel_prompt',
+      // Send input into the running turn (`_session/steering`).
+      'steer_prompt',
       'stop_subagent',
       'set_config_option',
       'set_mode',

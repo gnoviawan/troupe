@@ -442,3 +442,7 @@ pub fn format_relative_time_ms(ms: u64, now_ms: u64) -> String {
 #[cfg(test)]
 #[path = "remote_cache_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "remote_cache_props_tests.rs"]
+mod props_tests;

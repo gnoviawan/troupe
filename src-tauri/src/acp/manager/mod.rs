@@ -94,6 +94,13 @@ pub use reopen_gate::HostMove;
 pub use discard_empty::EmptyChatDiscard;
 mod sign_in;
 mod spawn_error;
+mod steer;
+pub use steer::SteerResult;
+pub(crate) use steer::STEERING_UNSUPPORTED;
+#[cfg(test)]
+pub(crate) use steer::supports_steering;
+#[cfg(test)]
+mod steer_tests;
 pub(crate) mod stderr_ring;
 mod time_limits;
 pub use time_limits::*;
@@ -336,6 +343,13 @@ enum AcpCommand {
     CancelPrompt {
         session_id: SessionId,
         reply: oneshot::Sender<Result<(), String>>,
+    },
+    /// Send user input into the session's running turn
+    /// (`_session/steering`, see `steer.rs`).
+    Steer {
+        session_id: SessionId,
+        content: Vec<ContentBlock>,
+        reply: oneshot::Sender<Result<SteerResult, String>>,
     },
     /// Stop one subagent of chat `root_session_id` (`session/cancel` for its
     /// child session when the agent offers it).

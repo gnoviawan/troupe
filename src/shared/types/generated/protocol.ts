@@ -949,6 +949,25 @@ export type SshWatchState = {
   hostKeys: Array<SshHostKeyPrompt>
 }
 
+/** What the agent did with a steer. */
+export type SteerOutcome = 'injected' | 'promptRequired'
+
+/** `steer_prompt` request payload: `text` or `content`, like `send_prompt`. */
+export type SteerPromptPayload = {
+  agentId: string
+  content?: Array<unknown>
+  sessionId: string
+  steerId?: string
+  text?: string
+}
+
+/** `steer_prompt` reply payload. */
+export type SteerPromptReply = {
+  outcome: SteerOutcome
+  /** The agent's reason for `promptRequired` (e.g. `noRunningTurn`). */
+  reason?: string
+}
+
 /** `store_delete` request payload; shared keys follow the write preconditions. */
 export type StoreDeletePayload = {
   baseRevision?: number
@@ -1109,6 +1128,20 @@ export type UserPromptEvent = {
   agentId: string
   content: Array<unknown>
   sessionId: string
+  turnId?: string
+}
+
+/**
+ * The payload of a `user_steer` event: user input the agent took into its
+ * running turn. It belongs to the turn `turnId` and does not open a turn.
+ */
+export type UserSteerEvent = {
+  agentId: string
+  content: Array<unknown>
+  sessionId: string
+  /** Client id of this steer, echoed so the sender can match its draft. */
+  steerId?: string
+  /** The running turn the input joined (`None` for a turnless prompt). */
   turnId?: string
 }
 
@@ -1572,6 +1605,7 @@ export type WsEventType =
   | 'device.approved'
   | 'device.revoked'
   | 'device.enrolled'
+  | 'user_steer'
 
 export const WsEventTypeValues = [
   'agent_spawned',
@@ -1616,7 +1650,8 @@ export const WsEventTypeValues = [
   'device.paired',
   'device.approved',
   'device.revoked',
-  'device.enrolled'
+  'device.enrolled',
+  'user_steer'
 ] as const
 
 /**
@@ -1668,6 +1703,7 @@ export type WsRequest = {
 export type WsRequestType =
   | 'send_prompt'
   | 'cancel_prompt'
+  | 'steer_prompt'
   | 'stop_subagent'
   | 'set_config_option'
   | 'set_mode'
@@ -1822,6 +1858,7 @@ export type WsRequestType =
 export const WsRequestTypeValues = [
   'send_prompt',
   'cancel_prompt',
+  'steer_prompt',
   'stop_subagent',
   'set_config_option',
   'set_mode',

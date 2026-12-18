@@ -2055,6 +2055,59 @@
       "required": ["hostKeys"],
       "type": "object"
     },
+    "SteerOutcome": {
+      "description": "What the agent did with a steer.",
+      "oneOf": [
+        {
+          "const": "injected",
+          "description": "The input joined the running turn.",
+          "type": "string"
+        },
+        {
+          "const": "promptRequired",
+          "description": "No turn was running: the client sends the input as a prompt instead.",
+          "type": "string"
+        }
+      ]
+    },
+    "SteerPromptPayload": {
+      "additionalProperties": false,
+      "description": "`steer_prompt` request payload: `text` or `content`, like `send_prompt`.",
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "content": {
+          "items": true,
+          "type": "array"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "steerId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": ["agentId", "sessionId"],
+      "type": "object"
+    },
+    "SteerPromptReply": {
+      "description": "`steer_prompt` reply payload.",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/SteerOutcome"
+        },
+        "reason": {
+          "description": "The agent's reason for `promptRequired` (e.g. `noRunningTurn`).",
+          "type": "string"
+        }
+      },
+      "required": ["outcome"],
+      "type": "object"
+    },
     "StoreDeletePayload": {
       "additionalProperties": false,
       "description": "`store_delete` request payload; shared keys follow the write preconditions.",
@@ -2408,6 +2461,31 @@
           "type": "string"
         },
         "turnId": {
+          "type": "string"
+        }
+      },
+      "required": ["agentId", "sessionId", "content"],
+      "type": "object"
+    },
+    "UserSteerEvent": {
+      "description": "The payload of a `user_steer` event: user input the agent took into its\nrunning turn. It belongs to the turn `turnId` and does not open a turn.",
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "content": {
+          "items": true,
+          "type": "array"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "steerId": {
+          "description": "Client id of this steer, echoed so the sender can match its draft.",
+          "type": "string"
+        },
+        "turnId": {
+          "description": "The running turn the input joined (`None` for a turnless prompt).",
           "type": "string"
         }
       },
@@ -3225,7 +3303,8 @@
         "device.paired",
         "device.approved",
         "device.revoked",
-        "device.enrolled"
+        "device.enrolled",
+        "user_steer"
       ],
       "type": "string"
     },
@@ -3309,6 +3388,7 @@
       "enum": [
         "send_prompt",
         "cancel_prompt",
+        "steer_prompt",
         "stop_subagent",
         "set_config_option",
         "set_mode",

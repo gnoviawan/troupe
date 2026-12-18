@@ -780,3 +780,7 @@ impl ThisDeviceGate {
 #[cfg(test)]
 #[path = "device_trust_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "device_trust_props_tests.rs"]
+mod props_tests;

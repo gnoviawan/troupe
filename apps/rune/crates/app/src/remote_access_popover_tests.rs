@@ -1,17 +1,23 @@
-//! The desktop tool strip's Remote access popover (React `RemoteAccessPopover.tsx` and its
-//! test): the status line for each state, the one next action, "Let my devices make changes"
-//! and the way to the Remote access page.
+//! The Remote button and popover (React `RemoteAccessPopover.test.tsx`, build contract
+//! 2026-12-18 slice A): one status-table row per state in the button and the popover, devices
+//! asking to join, your computers, Add a computer, and the keyboard.
 
-use model::connect::{ConnectEntitlement, QuotaExceededState};
-use rune::Runtime;
-use serde_json::json;
+use client::link::Status;
+use client::ws::Output;
+use model::remote_access::Lamp;
+use rune::{Key, KeyEvent, Mods, Runtime};
+use serde_json::{Value, json};
+use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource, WsEvent, WsEventType, WsRequestType};
 
 use crate::State;
-use crate::remote_access_popover::BUTTON;
+use crate::device_trust_tests::{calls_of, last_call_of, reply_ok};
+use crate::remote_access_popover::{ADD_COMPUTER, BUTTON};
 use crate::settings_remote_access::PAGE;
 use crate::settings_troupe_connect::ConnectFetch;
 use crate::settings_troupe_connect_tests::{sample_host_status, sample_session};
 use crate::tests::{loaded, present, runtime_with, tap};
+
+const NOW_MS: u64 = 1_700_000_000_000;
 
 fn redraw(rt: &mut Runtime<State>) {
     rt.update_if(|_, _| true);
@@ -19,356 +25,323 @@ fn redraw(rt: &mut Runtime<State>) {
     rt.frame(1.0);
 }
 
+fn texts(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+}
+
 fn shows(rt: &Runtime<State>, words: &str) -> bool {
-    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).any(|t| t.contains(words))
+    texts(rt).iter().any(|t| t.contains(words))
 }
 
 fn text_of(rt: &Runtime<State>, key: &str) -> String {
-    rt.elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
-        .and_then(|e| e.text)
-        .unwrap_or_default()
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.text).unwrap_or_default()
+}
+
+/// The words drawn inside `key`, in order.
+fn words_in(rt: &Runtime<State>, key: &str) -> Vec<String> {
+    let elements = rt.elements();
+    let Some(root) = elements.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting) else {
+        return Vec::new();
+    };
+    elements.iter().filter(|e| e.path.starts_with(&root.path) && !e.exiting).filter_map(|e| e.text.clone()).collect()
+}
+
+fn button_label(rt: &Runtime<State>) -> String {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(BUTTON) && !e.exiting).and_then(|e| e.label).unwrap_or_default()
 }
 
 /// The active host is this desktop's own supervised server.
-fn local(s: &mut State) {
+fn desktop(s: &mut State) {
+    s.host_switcher.is_desktop = true;
     s.host_switcher.is_local_supervised = true;
     s.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.into();
+    s.first_run.config = Some(crate::device_trust_tests::host_config());
 }
 
-/// The strip with `setup` applied first, and the popover opened by its button.
-fn popover(setup: impl FnOnce(&mut State)) -> Runtime<State> {
-    let mut s = loaded();
-    local(&mut s);
-    s.first_run.remote_policy = Some("unrestricted".into());
-    // The active host is this desktop: it holds the host-local credential.
-    s.first_run.config = Some(crate::device_trust_tests::host_config());
-    setup(&mut s);
-    let mut rt = runtime_with(s, (1280.0, 800.0));
-    redraw(&mut rt);
-    tap(&mut rt, BUTTON);
-    redraw(&mut rt);
-    rt
+/// A browser on the page's own host.
+fn web(s: &mut State) {
+    s.host_switcher.is_desktop = false;
+    s.host_switcher.is_local_supervised = false;
+    s.host_switcher.active_host_id = model::remote_cache::LOCAL_HOST_ID.into();
+    s.first_run.writes = model::setup::Writes::Admitted;
+}
+
+fn named(s: &mut State) {
+    let mut status = sample_host_status("https://connect.usetroupe.dev");
+    status.display_name = "contabo".into();
+    s.troupe_connect.model.host_status = Some(status);
 }
 
 fn linked(s: &mut State, relay: bool) {
-    let mut status = sample_host_status("https://connect.usetroupe.dev");
+    named(s);
+    let status = s.troupe_connect.model.host_status.as_mut().unwrap();
     status.linked = true;
     status.relay_connected = relay;
-    status.display_name = "HOME".into();
-    s.troupe_connect.model.host_status = Some(status);
 }
 
 fn signed_in(s: &mut State) {
     s.troupe_connect.model.session = Some(sample_session());
+    s.troupe_connect.model.entitlement =
+        Some(model::connect::ConnectEntitlement { plan: "free".into(), max_hosts: 3, active_hosts: 2 });
 }
 
-#[test]
-fn the_desktop_strip_has_a_remote_access_button_that_opens_the_popover() {
+fn shared(s: &mut State) {
+    signed_in(s);
+    linked(s, true);
+}
+
+/// HOME, saved on this device and on the account, `online` or not.
+fn home(s: &mut State, online: bool) {
+    let host = AuthHost { id: "host-home".into(), display_name: "HOME".into(), public_spki: "spki-home".into(), generation: 1 };
+    let route = Route { url: "https://home.example.com".into(), kind: RouteKind::Tunnel, source: RouteSource::Advertised };
+    s.remote_hosts.upsert_host(&host, &[route], NOW_MS).unwrap();
+    s.troupe_connect.model.fleet_hosts = vec![
+        serde_json::from_value(json!({ "hostId": "host-home", "displayName": "HOME", "publicSpki": "spki-home", "online": online }))
+            .unwrap(),
+    ];
+}
+
+/// The strip with `setup` applied, before the popover opens.
+fn strip(setup: impl FnOnce(&mut State)) -> Runtime<State> {
     let mut s = loaded();
-    local(&mut s);
-    s.first_run.config = Some(crate::device_trust_tests::host_config());
+    desktop(&mut s);
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.host_switcher.now_override = Some(NOW_MS);
+    named(&mut s);
+    setup(&mut s);
     let mut rt = runtime_with(s, (1280.0, 800.0));
     redraw(&mut rt);
-    assert!(present(&rt, BUTTON), "the strip carries the Remote access button");
-    assert!(!present(&rt, "remote-access-popover"));
+    rt
+}
+
+/// The strip with `setup` applied and the popover opened by its button, its reads settled.
+fn popover(setup: impl FnOnce(&mut State)) -> Runtime<State> {
+    let mut rt = strip(setup);
     tap(&mut rt, BUTTON);
-    redraw(&mut rt);
-    assert!(present(&rt, "remote-access-popover"));
-    // Opening reads the account, the link and the host's write setting, and the web address.
-    let connect: Vec<_> = rt.state.troupe_connect.sent.iter().map(|(tag, _)| tag.clone()).collect();
-    assert!(connect.contains(&ConnectFetch::HostStatus) && connect.contains(&ConnectFetch::NoticeHostWrites));
-    let about: Vec<_> = rt.state.about.sent.iter().map(|(tag, _)| tag.clone()).collect();
-    assert!(about.contains(&crate::settings_server::AboutFetch::TunnelStatus));
-    // The button again closes it.
-    tap(&mut rt, BUTTON);
-    redraw(&mut rt);
-    assert!(!present(&rt, "remote-access-popover"));
-}
-
-#[test]
-fn not_set_up_offers_set_up_remote_access_and_no_write_switch() {
-    let mut rt = popover(|_| {});
-    assert_eq!(text_of(&rt, "remote-access-popover-status"), "Remote access is off");
-    assert!(shows(&rt, "Set it up once, then open this computer from any phone or browser."), "the status card's body");
-    assert!(present(&rt, "remote-access-popover-set-up"));
-    assert!(!present(&rt, "remote-access-popover-writes-row"), "no switch before it is set up");
-    assert!(!present(&rt, "remote-access-popover-open-on-device"));
-    tap(&mut rt, "remote-access-popover-set-up");
-    redraw(&mut rt);
-    assert!(rt.state.remote_access_setup.open, "the guided flow starts");
-    assert!(!rt.state.remote_popover.open, "the popover closes behind it");
-}
-
-#[test]
-fn online_view_only_shows_the_switch_off_and_the_share_action() {
-    let mut rt = popover(|s| {
-        signed_in(s);
-        linked(s, true);
-        s.troupe_connect.notice_host_writes = Some(false);
-    });
-    assert_eq!(text_of(&rt, "remote-access-popover-status"), "HOME is online");
-    assert!(shows(&rt, "Your devices can open it at app.usetroupe.dev. They can only view."));
-    assert!(present(&rt, "remote-access-popover-open-on-device"));
-    assert!(shows(&rt, "Let my devices make changes"));
-    assert!(shows(&rt, "Applies right away."));
-    tap(&mut rt, "remote-access-popover-writes");
-    let (tag, req) = rt.state.troupe_connect.sent.last().unwrap();
-    assert_eq!(*tag, ConnectFetch::SetHostWrites);
-    assert_eq!(req.path, "/server/remote-writes");
-    assert_eq!(req.body, Some(json!({ "allowWrites": true })));
-    // The refusal shows in the switch's own line, as React's `writes.error`.
-    rt.state.troupe_connect_fetched(ConnectFetch::SetHostWrites, Err(client::http::HttpError::Network("offline".into())));
-    redraw(&mut rt);
-    assert!(!shows(&rt, "Applies right away."), "the error replaces the description");
-}
-
-#[test]
-fn the_switch_follows_the_host_and_waits_for_its_first_read() {
-    let unread = popover(|s| {
-        signed_in(s);
-        linked(s, true);
-        s.troupe_connect.notice_host_writes = None;
-    });
-    let before = unread.state.troupe_connect.sent.len();
-    let mut unread = unread;
-    tap(&mut unread, "remote-access-popover-writes");
-    assert_eq!(unread.state.troupe_connect.sent.len(), before, "disabled while the setting is unread");
-
-    let on = popover(|s| {
-        signed_in(s);
-        linked(s, true);
-        s.troupe_connect.notice_host_writes = Some(true);
-    });
-    assert_eq!(text_of(&on, "remote-access-popover-status"), "HOME is online");
-    assert!(shows(&on, "make changes."), "the body says devices can make changes");
-    assert!(on.state.remote_popover_model().writes.unwrap().checked);
-}
-
-#[test]
-fn a_view_only_policy_locks_the_switch_and_says_why() {
-    let mut rt = popover(|s| {
-        s.first_run.remote_policy = Some("view-only".into());
-        signed_in(s);
-        linked(s, true);
-        s.troupe_connect.notice_host_writes = Some(true);
-    });
-    assert!(shows(&rt, "Set to view only by your administrator."));
-    let writes = rt.state.remote_popover_model().writes.unwrap();
-    assert!(writes.disabled && !writes.checked, "view-only never reads as on");
-    let before = rt.state.troupe_connect.sent.len();
-    tap(&mut rt, "remote-access-popover-writes");
-    assert_eq!(rt.state.troupe_connect.sent.len(), before);
-}
-
-#[test]
-fn a_client_that_is_not_the_host_cannot_change_the_setting() {
-    let rt = popover(|s| {
-        signed_in(s);
-        linked(s, true);
-        s.troupe_connect.notice_host_writes = Some(false);
-        if let Some(config) = s.first_run.config.as_mut() {
-            config.host_local = None;
-        }
-    });
-    assert!(rt.state.remote_popover_model().writes.unwrap().disabled);
-}
-
-#[test]
-fn connecting_and_the_administrator_off_policy_have_no_action() {
-    let rt = popover(|s| {
-        signed_in(s);
-        linked(s, false);
-    });
-    assert_eq!(text_of(&rt, "remote-access-popover-status"), "Connecting HOME…");
-    assert!(!present(&rt, "remote-access-popover-open-on-device"));
-    assert!(present(&rt, "remote-access-popover-writes-row"), "the switch shows once it is set up");
-
-    let off = popover(|s| s.first_run.remote_policy = Some("off".into()));
-    assert_eq!(text_of(&off, "remote-access-popover-status"), "Remote access is turned off");
-    assert!(!present(&off, "remote-access-popover-set-up"));
-    assert!(!present(&off, "remote-access-popover-writes-row"), "admin off hides the switch");
-    assert!(present(&off, "remote-access-popover-settings"), "the page link stays");
-}
-
-#[test]
-fn signed_out_offers_sign_in_and_waits_on_a_load() {
-    let rt = popover(|s| linked(s, true));
-    assert!(present(&rt, "remote-access-popover-sign-in"));
-    // Opening the popover reads the link: that load keeps Sign in disabled until it lands.
-    assert_eq!(rt.state.remote_popover_model().action, Some(crate::remote_access_popover::Action::SignIn { loading: true }));
-    let mut idle = popover(|s| linked(s, true));
-    idle.update_if(|s, _| {
-        s.troupe_connect.model.loading = false;
-        s.troupe_connect.model.linking_host = false;
-        true
-    });
-    redraw(&mut idle);
-    assert_eq!(
-        idle.state.remote_popover_model().action,
-        Some(crate::remote_access_popover::Action::SignIn { loading: false })
-    );
-    tap(&mut idle, "remote-access-popover-sign-in");
-    redraw(&mut idle);
-    assert!(idle.state.remote_access_setup.open, "Sign in is the setup flow");
-}
-
-#[test]
-fn at_the_computer_limit_the_line_links_to_your_computers() {
-    let mut rt = popover(|s| {
-        signed_in(s);
-        s.troupe_connect.model.entitlement = Some(ConnectEntitlement { plan: "free".into(), max_hosts: 3, active_hosts: 3 });
-        s.troupe_connect.model.quota_exceeded = Some(QuotaExceededState { plan: "free".into(), active_hosts: 3, max_hosts: 3, message: String::new() });
-    });
-    assert!(present(&rt, "remote-access-popover-computers"));
-    tap(&mut rt, "remote-access-popover-computers");
-    redraw(&mut rt);
-    assert_eq!(rt.state.settings_page().id, PAGE);
-    assert!(!rt.state.remote_popover.open);
-}
-
-#[test]
-fn the_footer_opens_the_remote_access_page() {
-    let mut rt = popover(|_| {});
-    tap(&mut rt, "remote-access-popover-settings");
-    redraw(&mut rt);
-    assert_eq!(rt.state.settings_page().id, PAGE);
-    assert!(!rt.state.remote_popover.open);
-}
-
-#[test]
-fn open_on_another_device_goes_to_the_flows_last_step_when_linked() {
-    let mut rt = popover(|s| {
-        signed_in(s);
-        linked(s, true);
-        s.troupe_connect.notice_host_writes = Some(false);
-    });
-    tap(&mut rt, "remote-access-popover-open-on-device");
-    redraw(&mut rt);
-    assert!(rt.state.remote_access_setup.open);
-    assert_eq!(rt.state.remote_access_setup.step, crate::remote_access_setup::Step::Open);
-}
-
-#[test]
-fn open_on_another_device_with_only_a_web_address_opens_the_add_device_sheet() {
-    let mut rt = popover(|s| {
-        s.about.tunnel.running = true;
-        s.about.tunnel.status = Some(json!({ "tunnel": "https://abc.trycloudflare.com" }));
-    });
-    assert_eq!(text_of(&rt, "remote-access-popover-status"), "This computer is online");
-    assert!(shows(&rt, "Devices you pair can open it at https://abc.trycloudflare.com."));
-    tap(&mut rt, "remote-access-popover-open-on-device");
-    redraw(&mut rt);
-    assert_eq!(rt.state.settings_page().id, PAGE);
-    assert!(rt.state.remote_access.sheet_open, "a web address alone needs a paired device");
-}
-
-#[test]
-fn end_to_end_encrypted_only_shows_the_lock_while_online() {
-    let rt = popover(|s| {
-        signed_in(s);
-        linked(s, true);
-        if let Some(status) = s.troupe_connect.model.host_status.as_mut() {
-            status.e2ee_only = true;
-        }
-    });
-    assert!(present(&rt, "remote-access-popover-lock"));
-    let connecting = popover(|s| {
-        signed_in(s);
-        linked(s, false);
-        if let Some(status) = s.troupe_connect.model.host_status.as_mut() {
-            status.e2ee_only = true;
-        }
-    });
-    assert!(!present(&connecting, "remote-access-popover-lock"), "only while online");
-}
-
-#[test]
-fn a_desktop_connected_to_a_remote_host_has_no_remote_access_button() {
-    // React's popover is about this computer (the Tauri host's own status), so another host's
-    // sharing state must not read as "this computer".
-    let mut s = loaded();
-    local(&mut s);
-    s.host_switcher.active_host_id = "remote-1".into();
-    s.first_run.config = Some(crate::device_trust_tests::host_config());
-    let mut rt = runtime_with(s, (1280.0, 800.0));
-    redraw(&mut rt);
-    assert!(!present(&rt, BUTTON));
-    let mut attached = loaded();
-    attached.host_switcher.is_local_supervised = false;
-    let mut rt = runtime_with(attached, (1280.0, 800.0));
-    redraw(&mut rt);
-    assert!(!present(&rt, BUTTON), "an attached server may be on another machine too");
-}
-
-fn button_info(rt: &Runtime<State>) -> rune::ElementInfo {
-    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(BUTTON) && !e.exiting).expect("the button")
-}
-
-#[test]
-fn the_button_is_named_remote_access_and_says_the_status_while_online() {
-    let rt = popover(|_| {});
-    let info = button_info(&rt);
-    assert_eq!(info.label.as_deref(), Some("Remote access"));
-    assert_eq!(info.description, None, "nothing extra while it is off");
-    let rt = popover(|s| {
-        signed_in(s);
-        linked(s, true);
-    });
-    let info = button_info(&rt);
-    assert_eq!(info.label.as_deref(), Some("Remote access"), "the name stays the page's");
-    assert_eq!(info.description.as_deref(), Some("HOME is online"), "React's sr-only title");
-}
-
-#[test]
-fn a_lost_link_offers_link_again_which_relinks() {
-    let mut rt = popover(|s| {
-        s.troupe_connect.model.session = Some(sample_session());
-        linked(s, false);
-        s.troupe_connect.model.host_status.as_mut().unwrap().link_lost = true;
-    });
     rt.update_if(|s, _| {
         s.troupe_connect.model.loading = false;
         s.troupe_connect.model.linking_host = false;
         true
     });
     redraw(&mut rt);
-    let model = rt.state.remote_popover_model();
-    assert_eq!(model.state_name, "link-lost");
-    assert_eq!(model.action, Some(crate::remote_access_popover::Action::LinkAgain { loading: false }));
-    assert_eq!(text_of(&rt, "remote-access-popover-status"), "Troupe Connect lost HOME's link");
-    assert!(shows(&rt, "Your devices cannot reach it through Troupe Connect until you link it again."));
+    rt
+}
 
+fn phone(id: &str, name: &str) -> Value {
+    json!({ "id": id, "name": name, "platform": "iOS", "firstSeen": NOW_MS, "lastSeen": NOW_MS,
+            "access": "view-only", "approval": "pending", "revoked": false })
+}
+
+/// Devices pair while the strip shows: their codes arrive, the popover's tick reads the list
+/// once, and the host answers it.
+fn devices_ask(rt: &mut Runtime<State>, devices: &[(&str, &str, &str)]) {
+    for (id, name, code) in devices {
+        let event = WsEvent {
+            sid: None,
+            seq: 0,
+            kind: WsEventType::DevicePaired,
+            payload: json!({ "device": phone(id, name), "approvalCode": code }),
+        };
+        rt.update_if(move |s, _| {
+            s.apply(Output::Event(event.clone()));
+            true
+        });
+    }
+    rt.update_if(|s, _| s.remote_popover_tick());
+    let (list, _) = last_call_of(rt, WsRequestType::DevicesList).expect("the tick reads the device list");
+    let rows: Vec<Value> = devices.iter().map(|(id, name, _)| phone(id, name)).collect();
+    reply_ok(rt, list, Value::Array(rows));
+    redraw(rt);
+}
+
+#[test]
+fn not_set_up_a_grey_remote_button_and_set_up_starts_the_flow() {
+    let mut rt = strip(|_| {});
+    assert_eq!(button_label(&rt), "Remote");
+    assert_eq!(words_in(&rt, BUTTON), ["Remote"]);
+    assert_eq!(rt.state.remote_button_state().0, Lamp::Muted);
+
+    tap(&mut rt, BUTTON);
+    redraw(&mut rt);
+    assert!(present(&rt, "remote-popover"));
+    assert_eq!(text_of(&rt, "remote-popover-title"), "Remote");
+    assert_eq!(text_of(&rt, "remote-share-status"), "Remote access is off");
+    assert_eq!(text_of(&rt, "remote-share-body"), "Open contabo from your phone or another computer. Two steps, about a minute.");
+    assert_eq!(text_of(&rt, "remote-open-signed-out"), "Sign in during setup and your other computers appear here.");
+    assert!(!present(&rt, "remote-add-computer"));
+
+    tap(&mut rt, "remote-share-action");
+    redraw(&mut rt);
+    assert!(rt.state.remote_access_setup.open, "Set up starts the guided flow");
+    assert!(!rt.state.remote_popover.open, "the popover closes behind it");
+}
+
+#[test]
+fn connecting_the_line_waits_with_no_action() {
+    let rt = popover(|s| {
+        signed_in(s);
+        linked(s, false);
+    });
+    assert_eq!(rt.state.remote_button_state().0, Lamp::Spinner);
+    assert_eq!(text_of(&rt, "remote-share-status"), "Connecting contabo…");
+    assert_eq!(text_of(&rt, "remote-share-body"), "This takes a few seconds.");
+    assert!(!present(&rt, "remote-share-action"));
+    assert!(!present(&rt, "remote-connect-device"));
+}
+
+#[test]
+fn online_shared_with_the_share_switch_on_and_connect_a_device_opens_add_a_device() {
+    let mut rt = popover(shared);
+    assert_eq!(rt.state.remote_button_state().0, Lamp::Connection);
+    assert_eq!(text_of(&rt, "remote-popover-account"), "@gnoviawan");
+    assert_eq!(text_of(&rt, "remote-share-status"), "contabo is shared");
+    assert!(present(&rt, "remote-share-switch"));
+
+    tap(&mut rt, "remote-connect-device");
+    redraw(&mut rt);
+    assert_eq!(rt.state.settings_page().id, PAGE);
+    assert!(rt.state.remote_access.sheet_open, "the existing Add a device sheet");
+    assert!(!rt.state.remote_popover.open);
+}
+
+#[test]
+fn turning_the_share_switch_off_unlinks_this_computer() {
+    let mut rt = popover(shared);
     rt.state.troupe_connect.sent.clear();
-    tap(&mut rt, "remote-access-popover-link-again");
+    tap(&mut rt, "remote-share-switch");
     let sent: Vec<_> = rt.state.troupe_connect.sent.iter().map(|(tag, req)| (tag.clone(), req.path.clone())).collect();
-    assert_eq!(sent, vec![(ConnectFetch::LinkHost, "/connect/link".to_owned())]);
-}
-
-/// #2983: the status line and the switch read one value, so a view-only policy never leaves the
-/// line saying devices can make changes while the switch is off.
-#[test]
-fn the_status_line_follows_the_switch_under_a_view_only_policy() {
-    let rt = popover(|s| {
-        s.first_run.remote_policy = Some("view-only".into());
-        signed_in(s);
-        linked(s, true);
-        s.troupe_connect.notice_host_writes = Some(true);
-    });
-    assert!(shows(&rt, "Your devices can open it at app.usetroupe.dev. They can only view."));
-    assert!(!shows(&rt, "and make changes."));
-    assert!(!rt.state.remote_popover_model().writes.unwrap().checked);
+    assert_eq!(sent, vec![(ConnectFetch::UnlinkHost, "/connect/unlink".to_owned())]);
 }
 
 #[test]
-fn while_the_host_setting_is_unread_the_status_line_makes_no_claim() {
-    let rt = popover(|s| {
-        signed_in(s);
-        linked(s, true);
-        s.troupe_connect.notice_host_writes = None;
+fn open_another_computer_lists_this_window_and_why_home_is_offline_then_adds_one() {
+    let mut rt = popover(|s| {
+        shared(s);
+        home(s, false);
     });
-    assert!(shows(&rt, "Your devices can open it at app.usetroupe.dev."));
-    assert!(!shows(&rt, "They can only view."));
-    assert!(!shows(&rt, "and make changes."));
+    assert_eq!(words_in(&rt, "remote-open-list"), ["contabo", "This window", "HOME", "Troupe isn't running there"]);
+
+    tap(&mut rt, "remote-add-computer");
+    redraw(&mut rt);
+    assert!(present(&rt, &format!("{ADD_COMPUTER}-dialog")), "the sheet opens");
+    assert!(rt.state.add_computer.showing, "and watches the account");
+    assert!(shows(&rt, "Add a computer"));
+    assert!(shows(&rt, "Open it from here like contabo."));
+    assert_eq!(text_of(&rt, "add-computer-spots"), "Free plan: 1 of 3 spots left.");
+    assert!(present(&rt, "add-computer-tab-screen"));
+
+    tap(&mut rt, "add-computer-close");
+    redraw(&mut rt);
+    assert!(!present(&rt, &format!("{ADD_COMPUTER}-dialog")));
+    assert!(!rt.state.add_computer.showing, "closing stops the watch");
+}
+
+#[test]
+fn on_the_web_picking_another_computer_opens_it_in_this_window() {
+    let mut rt = popover(|s| {
+        web(s);
+        shared(s);
+        home(s, true);
+    });
+    tap(&mut rt, "remote-open-host-home");
+    assert_eq!(rt.state.host_switcher.switched_hosts, ["host-home"]);
+    assert!(!rt.state.remote_popover.open);
+}
+
+#[test]
+fn a_device_asking_the_button_counts_it_and_allow_full_control_lets_it_in() {
+    let mut rt = strip(shared);
+    devices_ask(&mut rt, &[("dev-phone", "Safari on iPhone", "482913")]);
+    assert_eq!(button_label(&rt), "Remote · 1 asking");
+    assert_eq!(rt.state.remote_button_state().0, Lamp::Warning);
+    assert_eq!(words_in(&rt, BUTTON), ["Remote", "1"], "the count sits on the button");
+
+    tap(&mut rt, BUTTON);
+    redraw(&mut rt);
+    assert_eq!(
+        words_in(&rt, "remote-request-dev-phone")[..5],
+        ["Safari on iPhone", " wants to join. It should show ", "482 913", ".", "Allow, full control"]
+    );
+    tap(&mut rt, "remote-request-full-dev-phone");
+    let (_, payload) = last_call_of(&rt, WsRequestType::DevicesApprove).expect("devices.approve");
+    assert_eq!(payload, json!({ "deviceId": "dev-phone", "approvalCode": "482913", "access": "view-only" }));
+}
+
+#[test]
+fn a_device_asking_view_only_lets_it_in_as_view_only_and_deny_turns_it_away() {
+    let mut rt = strip(shared);
+    devices_ask(&mut rt, &[("dev-phone", "Safari on iPhone", "482913"), ("dev-tablet", "Chrome on iPad", "111222")]);
+    assert_eq!(button_label(&rt), "Remote · 2 asking");
+    tap(&mut rt, BUTTON);
+    redraw(&mut rt);
+    tap(&mut rt, "remote-request-view-dev-phone");
+    tap(&mut rt, "remote-request-deny-dev-tablet");
+    let (_, approve) = last_call_of(&rt, WsRequestType::DevicesApprove).expect("devices.approve");
+    assert_eq!(approve, json!({ "deviceId": "dev-phone", "approvalCode": "482913", "access": "view-only" }));
+    let (_, reject) = last_call_of(&rt, WsRequestType::DevicesReject).expect("devices.reject");
+    assert_eq!(reject, json!({ "deviceId": "dev-tablet" }));
+    assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
+}
+
+#[test]
+fn offline_computer_this_window_lost_its_computer_and_the_line_says_why() {
+    let rt = popover(|s| {
+        web(s);
+        shared(s);
+        s.session.connection.note_control(&Status::HostOffline, s.now);
+    });
+    assert_eq!(rt.state.remote_button_state().0, Lamp::Muted);
+    assert_eq!(text_of(&rt, "remote-share-status"), "contabo is offline");
+    assert_eq!(text_of(&rt, "remote-share-body"), "Troupe isn't running on contabo. Start it there.");
+    assert!(!present(&rt, "remote-share-action"));
+}
+
+#[test]
+fn signed_out_sign_in_again_opens_the_flow() {
+    let mut rt = popover(|s| linked(s, true));
+    assert_eq!(rt.state.remote_button_state().0, Lamp::Warning);
+    assert_eq!(text_of(&rt, "remote-share-status"), "You were signed out");
+    assert!(shows(&rt, "Sign in again"));
+    tap(&mut rt, "remote-share-action");
+    redraw(&mut rt);
+    assert!(rt.state.remote_access_setup.open);
+}
+
+#[test]
+fn remote_access_settings_opens_the_page() {
+    let mut rt = popover(|_| {});
+    tap(&mut rt, "remote-popover-settings");
+    redraw(&mut rt);
+    assert_eq!(rt.state.settings_page().id, PAGE);
+    assert!(!rt.state.remote_popover.open);
+}
+
+fn focused(rt: &mut Runtime<State>) -> Option<String> {
+    let mut out = None;
+    rt.update(|_, tx| out = tx.focused().map(str::to_owned));
+    out
+}
+
+fn press(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
+    rt.frame(0.3);
+    rt.frame(0.35);
+}
+
+#[test]
+fn keyboard_tab_follows_the_visual_order_and_escape_closes_back_to_the_button() {
+    let mut rt = popover(shared);
+    // Opening focuses the first control that takes focus (the Share switch waits while the
+    // account loads, as in React); from there Tab walks down the popover and wraps.
+    let visual = ["remote-share-switch", "remote-connect-device", "remote-add-computer", "remote-popover-settings"];
+    let start = focused(&mut rt).expect("the popover holds focus");
+    let at = visual.iter().position(|key| *key == start).expect("focus starts on a popover control");
+    for step in 1..=visual.len() {
+        press(&mut rt, Key::Tab);
+        assert_eq!(focused(&mut rt).as_deref(), Some(visual[(at + step) % visual.len()]), "Tab {step}");
+    }
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.remote_popover.open, "Escape closes it");
+    assert!(!present(&rt, "remote-popover"));
+    assert_eq!(focused(&mut rt).as_deref(), Some(BUTTON), "focus goes back to the button");
 }
