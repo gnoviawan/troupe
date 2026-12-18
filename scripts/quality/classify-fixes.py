@@ -85,6 +85,11 @@ out.append("- **needs Rune check**: a renderer-only fix; it's in scope only if `
 out.append("- **needs review**: the path-based classification wasn't enough")
 out.append("- **partial**: one part of the fix is tested (the Test cell names it); the rest is still todo in the unit noted in the Property cell\n")
 out.append("Status, Property and Test are filled in by hand. Rerunning the script keeps them.\n")
+# Rows are keyed by nine characters, so two commits sharing them would share hand-filled cells.
+clash = sorted(h for h,count in collections.Counter(r[0] for r in rows).items() if count > 1)
+if clash:
+    raise SystemExit(f"{len(clash)} nine-character ids are shared by more than one commit: {', '.join(clash)}. "
+                     "Lengthen the id in commits() and the catalog. Nothing was written.")
 final=[]
 for h,d,pr,area,cls,reason,s,n in rows:
     st="todo" if cls in("in scope","needs Rune check","needs review") else reason
@@ -94,9 +99,10 @@ for h,d,pr,area,cls,reason,s,n in rows:
         if k_prop or k_test or k_st!=st: st,prop,test=k_st,k_prop,k_test
     final.append((h,d,pr,area,cls,st,prop,test,s))
 # A hand-filled row this revision doesn't produce would be dropped on write: refuse instead.
-HAND = ("tested", "partial", "no property")
+# Statuses the generator writes itself; any other status was set by hand.
+GENERATED = {"todo", "CI only", "docs only", "landing (out of scope)", "CSS only", "tooling/scripts only", "no files"}
 listed = {r[0] for r in final}
-lost = sorted(h for h,(k_st,k_prop,k_test) in kept.items() if h not in listed and (k_prop or k_test or k_st.startswith(HAND)))
+lost = sorted(h for h,(k_st,k_prop,k_test) in kept.items() if h not in listed and (k_prop or k_test or k_st not in GENERATED))
 if lost:
     raise SystemExit(f"{out_path}: {len(lost)} hand-filled rows are not in {rev}'s history: {', '.join(lost)}. "
                      "Regenerate from a revision that contains them. Nothing was written.")
