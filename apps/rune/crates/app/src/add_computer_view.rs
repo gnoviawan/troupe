@@ -4,8 +4,6 @@
 //! and calls `add_computer_show` / `add_computer_hide`. Every string comes from
 //! `model::remote_access`.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the redesign's slices mount these steps; drop this when one does"))]
-
 use model::remote_access::{Lamp, copy, fill};
 use rune::{El, col, row, text};
 use theme::Tokens;

@@ -8,8 +8,6 @@
 //! [`State::add_computer_hide`]; while they show, the account is read every
 //! [`WATCH_SECS`], so a new computer or a server's join request appears by itself.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the redesign's slices mount these steps; drop this when one does"))]
-
 use rune::{TextEdit, Tx};
 
 use crate::State;

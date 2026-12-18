@@ -224,6 +224,10 @@ mod host_switcher_tests;
 mod host_switcher_view;
 mod host_switcher_writes;
 mod offline_host_view;
+mod opening;
+#[cfg(test)]
+mod opening_tests;
+mod opening_view;
 pub use remote_hosts::{WebBaseUrlResolution, resolve_web_launch_route};
 mod first_run;
 #[cfg(test)]
@@ -440,7 +444,6 @@ mod settings_troupe_connect_restore_tests;
 mod settings_troupe_connect_session_tests;
 #[cfg(test)]
 mod settings_troupe_connect_tests;
-mod settings_troupe_connect_view;
 mod settings_lan;
 #[cfg(test)]
 mod settings_lan_tests;
@@ -699,6 +702,8 @@ pub struct State {
     pub remote_access_setup: remote_access_setup::SetupUi,
     /// Add a computer's steps (screen, server, link), wherever a surface shows them.
     pub add_computer: add_computer::AddComputerUi,
+    /// Your computers on the token screen and the computer it is opening.
+    pub home: first_run_fleet::Home,
     /// Settings → Troupe MCP: the host's status, its refresh and the copy labels.
     pub troupe_mcp: settings_troupe_mcp::TroupeMcpUi,
     /// The browser-auth paste-back and device-code prompts.
@@ -858,6 +863,7 @@ impl Default for State {
             remote_access: settings_remote_access::RemoteAccessUi::default(),
             remote_access_setup: remote_access_setup::SetupUi::default(),
             add_computer: add_computer::AddComputerUi::default(),
+            home: first_run_fleet::Home::default(),
             troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
             bug: bug_report::BugReportUi::default(),

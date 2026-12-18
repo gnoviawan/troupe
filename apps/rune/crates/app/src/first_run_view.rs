@@ -33,6 +33,10 @@ pub fn screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
         Gate::Setup => return Some(wizard(s, t, layer)),
         Gate::Off | Gate::Ok => {}
     }
+    // A computer opened from Your computers: its steps, or the code while it asks first.
+    if let Some(opening) = crate::opening_view::screen(s, t, phone) {
+        return Some(opening);
+    }
     if let Some(gate) = crate::device_trust_gate_view::gate_screen(s, t, phone) {
         return Some(gate);
     }
@@ -40,7 +44,7 @@ pub fn screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
         return Some(crate::policy_off_view::screen(s, t, phone));
     }
     if f.auth == AuthGate::Unauthorized {
-        return Some(token_gate(s, t, phone));
+        return Some(crate::first_run_fleet::home(s, t, phone, layer).unwrap_or_else(|| token_gate(s, t, phone)));
     }
     let screen = s.onboarding_shown().then(|| onboarding(s, t, phone));
     if screen.is_some() {
@@ -342,11 +346,10 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .autofocus()
         .on_edit_menu(|s: &mut State| &mut s.first_run.token)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.submit_token());
-    // A server opened directly gets a card for this computer, never the fleet lobby.
+    // A server opened directly gets a card for this computer; signed in elsewhere, Your
+    // computers takes the whole screen (`first_run_fleet::home`).
     let connect_card = if s.first_run_is_direct() {
         crate::first_run_direct::card(s, t, phone, f.submitting)
-    } else if s.troupe_connect.model.session.is_some() {
-        crate::first_run_fleet::card(s, t, phone)
     } else {
         sign_in_card(s, t, f.submitting, phone)
     };
@@ -394,7 +397,7 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
 /// Why the token screen came back after a live link: the computer refused this device's key
 /// for good and the key is gone. A computer on the signed-in Connect account pairs again with a
 /// fresh grant; any other needs a new pairing link or the server token below.
-fn refused_key_notice(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
+pub(crate) fn refused_key_notice(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let (host_id, name) = crate::first_run_direct::refused_key_host(s)?;
     let mut notice = col().key("token-refused-key").w_full().gap(8.0).child(ui::settings::toned_notice(
         t,

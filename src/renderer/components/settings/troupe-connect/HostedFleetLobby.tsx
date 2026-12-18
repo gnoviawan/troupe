@@ -1,41 +1,62 @@
-import { useEffect, useState } from 'react'
-import { GitBranch, Lock, Monitor, RefreshCw } from '@/components/icons'
+import { remoteAccessStatus, remoteAccessStatusLamp } from '@shared/remote-access/status'
+import { type FormEvent, useEffect, useId, useState } from 'react'
+import { Monitor, Plus, X } from '@/components/icons'
+import { AddComputerSteps } from '@/components/remote-access/AddComputerSteps'
+import { RowMenu } from '@/components/settings/RowMenu'
+import { orderComputers } from '@/components/settings/remote-access/ComputersGroup'
+import { InlineLink, Lamp } from '@/components/settings/remote-access/parts'
+import {
+  fillCopy,
+  REMOTE_ACCESS_COPY
+} from '@/components/settings/remote-access/remote-access-copy'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
+import { Label } from '@/components/ui/label'
+import { PANEL_FIELD_CLASS } from '@/components/ui/panel-styles'
 import { Spinner } from '@/components/ui/spinner'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
+import { formatDeviceLastSeen } from '@/hooks/use-device-trust'
 import { switchHost } from '@/lib/host-context'
+import { logFrontendError } from '@/lib/log-api'
+import type { FleetHostRecord } from '@/lib/troupe-connect/client'
 import { isFleetLoading, useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { cn } from '@/lib/utils'
-import { SettingsCard, SettingsGroup } from '../SettingsGroup'
+import { SETTINGS_CARD_CLASS } from '../SettingsGroup'
 import { SettingsNotice } from '../SettingsNotice'
 import { humanFleetStatus, planSummaryLabel } from './troupe-connect-copy'
+
+/**
+ * Your computers: the page a signed-in browser or phone lands on (build
+ * contract 2026-12-18, mockups `Home.dc.html` and `Phone.dc.html`). Open is
+ * the only button on a row; Disconnect sits in the row's menu; an offline row
+ * says why instead of a dead Open. The Rune twin is `first_run_fleet.rs`.
+ */
 
 /** The computer list before its first read (Rune `first_run_fleet::FLEET_LOADING`). */
 export const FLEET_LOADING = 'Loading your computers…'
 
-export function HostedFleetLobby(): React.JSX.Element {
-  const {
-    initialized,
-    loading,
-    connectUrl,
-    meta,
-    session,
-    entitlement,
-    fleetHosts,
-    fleetReadFor,
-    pendingRequests,
-    githubRepos,
-    error,
-    quotaExceeded,
-    initialize,
-    refresh,
-    signOut,
-    approvePendingHost,
-    removeFleetHost
-  } = useTroupeConnectStore()
+/** How often the account is read while the page shows. */
+const REFRESH_MS = 5000
 
-  const [approvalCodes, setApprovalCodes] = useState<Record<string, string>>({})
+/**
+ * Add a computer opens by itself while the account has no computer or a
+ * server waits for its code, until the user closes it.
+ */
+type AddSection = 'auto' | 'open' | 'closed'
+
+function log(message: string): void {
+  void logFrontendError({ level: 'info', source: 'HostedFleetLobby', message })
+}
+
+export function HostedFleetLobby(): React.JSX.Element {
+  const initialized = useTroupeConnectStore((s) => s.initialized)
+  const session = useTroupeConnectStore((s) => s.session)
+  const initialize = useTroupeConnectStore((s) => s.initialize)
   const hasSession = Boolean(session)
 
   useEffect(() => {
@@ -46,17 +67,9 @@ export function HostedFleetLobby(): React.JSX.Element {
     if (!hasSession) return
     const timer = window.setInterval(() => {
       void useTroupeConnectStore.getState().refresh()
-    }, 5000)
+    }, REFRESH_MS)
     return () => window.clearInterval(timer)
   }, [hasSession])
-
-  const maxHosts = entitlement?.maxHosts ?? meta?.defaultMaxHosts ?? 3
-  const activeCount = entitlement?.activeHosts ?? fleetHosts.length
-  const planName = entitlement?.plan ?? 'free'
-  const login = session?.user?.githubLogin ?? 'you'
-  const firstOnlineId = fleetHosts.find((h) => h.online)?.hostId ?? null
-  const isDefaultConnectUrl = connectUrl === 'https://connect.usetroupe.dev'
-  const fleetLoading = isFleetLoading({ session, fleetHosts, fleetReadFor })
 
   if (!initialized && !session) {
     return (
@@ -68,259 +81,277 @@ export function HostedFleetLobby(): React.JSX.Element {
       </div>
     )
   }
+  if (!session) return <WebTokenGateScreen />
+  return <YourComputers />
+}
 
-  if (!session) {
-    return <WebTokenGateScreen />
-  }
+function YourComputers(): React.JSX.Element {
+  const { meta, session, entitlement, fleetHosts, fleetReadFor, pendingRequests, error } =
+    useTroupeConnectStore()
+  const quotaExceeded = useTroupeConnectStore((s) => s.quotaExceeded)
+  const [addSection, setAddSection] = useState<AddSection>('auto')
+
+  const login = session?.user?.githubLogin ?? 'you'
+  const maxHosts = entitlement?.maxHosts ?? meta?.defaultMaxHosts ?? 3
+  const activeHosts = entitlement?.activeHosts ?? fleetHosts.length
+  const plan = entitlement?.plan ?? 'free'
+  const fleetLoading = isFleetLoading({ session, fleetHosts, fleetReadFor })
+  const computers = orderComputers(fleetHosts, null)
+  const firstOnlineId = computers.find((h) => h.online)?.hostId ?? null
+  const addOpen =
+    addSection === 'open' ||
+    (addSection === 'auto' &&
+      !fleetLoading &&
+      (computers.length === 0 || pendingRequests.length > 0))
 
   return (
     <div
-      className="fixed inset-0 overflow-y-auto bg-background px-6 py-10"
+      className="fixed inset-0 flex flex-col overflow-y-auto overscroll-contain bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
       data-testid="hosted-fleet-lobby"
     >
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <h1 className="text-lg font-semibold text-foreground">Troupe Connect</h1>
-            <p className="text-xs text-muted-foreground">
-              Pick an online computer to open its workspace, or link a computer below.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="secondary"
-              size="xs"
-              disabled={loading}
-              onClick={() => {
-                void refresh()
-              }}
-            >
-              {loading ? (
-                <Spinner size={12} decorative className="mr-1.5" />
-              ) : (
-                <RefreshCw className="mr-1.5 size-3" />
-              )}
-              Refresh
-            </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => {
-                void signOut()
-              }}
-            >
-              Sign out
-            </Button>
-          </div>
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b-[0.5px] border-border px-5">
+        <span className="text-sm font-semibold text-foreground">Troupe</span>
+        <AccountMenu login={login} />
+      </header>
+      <main className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-8">
+        <div className="flex flex-col gap-1.5">
+          <h1 className="text-lg font-semibold text-foreground">
+            {REMOTE_ACCESS_COPY['home.title']}
+          </h1>
+          <p className="text-sm text-muted-foreground">{REMOTE_ACCESS_COPY['home.body']}</p>
         </div>
-
-        <SettingsGroup
-          title="Account"
-          meta={
-            session && (!fleetLoading || entitlement)
-              ? planSummaryLabel(planName, activeCount, maxHosts)
-              : undefined
-          }
-        >
-          <SettingsCard>
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-              <div className="flex items-center gap-2">
-                <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
-                <span className="text-sm font-medium text-foreground">@{login}</span>
-              </div>
-              <span className="font-mono text-xs text-muted-foreground">{connectUrl}</span>
-            </div>
-          </SettingsCard>
-          {quotaExceeded && (
-            <SettingsNotice tone="warning">
-              Computer limit reached ({quotaExceeded.activeHosts} of {quotaExceeded.maxHosts}).{' '}
-              {quotaExceeded.message}
-            </SettingsNotice>
-          )}
-          {error && !quotaExceeded && <SettingsNotice tone="danger">{error}</SettingsNotice>}
-        </SettingsGroup>
-
-        {pendingRequests.length > 0 && (
-          <SettingsGroup
-            title="Waiting for approval"
-            description="Enter the 6-digit verification code shown on your server terminal."
+        {quotaExceeded ? (
+          <SettingsNotice tone="warning">
+            {fillCopy('status.limit.title', {
+              n: quotaExceeded.activeHosts,
+              max: quotaExceeded.maxHosts
+            })}
+            . {REMOTE_ACCESS_COPY['status.limit.action']}
+          </SettingsNotice>
+        ) : error ? (
+          <SettingsNotice tone="danger">{error}</SettingsNotice>
+        ) : null}
+        {fleetLoading ? (
+          <div
+            className="flex items-center gap-2 rounded-lg px-4 py-4 text-xs text-muted-foreground ring-[0.5px] ring-border"
+            role="status"
+            data-testid="hosted-fleet-lobby-fleet-loading"
           >
-            <SettingsCard>
-              {pendingRequests.map((req) => {
-                const draft = approvalCodes[req.requestId] ?? ''
-                return (
-                  <div
-                    key={req.requestId}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                  >
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-sm font-medium text-foreground">{req.displayName}</span>
-                      <span className="font-mono text-xs text-muted-foreground">{req.hostId}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Input
-                        value={draft}
-                        onChange={(e) =>
-                          setApprovalCodes((prev) => ({
-                            ...prev,
-                            [req.requestId]: e.target.value.replace(/\D+/g, '').slice(0, 6)
-                          }))
-                        }
-                        placeholder="6-digit code"
-                        aria-label={`Verification code for ${req.displayName}`}
-                        className="h-7 w-32 font-mono text-xs tracking-widest placeholder:tracking-normal"
-                      />
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        disabled={draft.length !== 6 || loading}
-                        onClick={() => {
-                          void approvePendingHost(req.requestId, draft)
-                        }}
-                      >
-                        Approve
-                      </Button>
-                    </div>
-                  </div>
-                )
-              })}
-            </SettingsCard>
-          </SettingsGroup>
-        )}
-
-        <SettingsGroup
-          title="Your computers"
-          description="Computers linked to your GitHub account appear here automatically."
-          meta={fleetLoading ? undefined : `${fleetHosts.length} of ${maxHosts}`}
-        >
-          <SettingsCard>
-            {fleetLoading ? (
-              <div
-                className="flex items-center gap-2 px-4 py-4 text-xs text-muted-foreground"
-                role="status"
-                data-testid="hosted-fleet-lobby-fleet-loading"
-              >
-                <Spinner size={14} decorative />
-                <span>{FLEET_LOADING}</span>
-              </div>
-            ) : fleetHosts.length === 0 ? (
-              <div className="flex flex-col gap-3 px-4 py-4">
-                <span className="text-sm font-medium text-foreground">No computers linked yet</span>
-                <div className="flex flex-col gap-2 text-xs text-muted-foreground">
-                  <p>
-                    <strong className="font-medium text-foreground">1. Troupe Desktop:</strong> Open{' '}
-                    <span className="text-foreground">Settings → Troupe Connect</span>
-                    {!isDefaultConnectUrl ? (
-                      <>
-                        , set server under <span className="text-foreground">Advanced options</span>{' '}
-                        to <code className="font-mono text-foreground">{connectUrl}</code>
-                      </>
-                    ) : null}
-                    , sign in with GitHub, and turn on{' '}
-                    <span className="text-foreground">Include this computer in Troupe Connect</span>
-                    .
-                  </p>
-                  <p>
-                    <strong className="font-medium text-foreground">
-                      2. Headless VPS / Linux:
-                    </strong>{' '}
-                    Run this command on your server, then open the link it prints:
-                  </p>
-                  <pre className="overflow-x-auto rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-[11px] text-foreground">
-                    {`troupe-server connect${isDefaultConnectUrl ? '' : ` --url ${connectUrl}`}`}
-                  </pre>
-                </div>
-              </div>
-            ) : (
-              fleetHosts.map((host) => {
-                const statusWord = humanFleetStatus(host)
-                const isPrimary = host.hostId === firstOnlineId
-                return (
-                  <div
-                    key={host.hostId}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <Monitor className="size-4 shrink-0 text-muted-foreground" />
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <span className="truncate text-sm font-medium text-foreground">
-                          {host.displayName}
-                        </span>
-                        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                          <span
-                            className={cn(
-                              'size-1.5 rounded-full',
-                              host.online ? 'bg-success' : 'bg-muted-foreground'
-                            )}
-                            aria-hidden="true"
-                          />
-                          <span>{statusWord}</span>
-                          {host.repos.length > 0 && (
-                            <span>
-                              · {host.repos.length}{' '}
-                              {host.repos.length === 1 ? 'project' : 'projects'}
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        variant={isPrimary ? 'default' : 'secondary'}
-                        size="xs"
-                        disabled={!host.online}
-                        onClick={() => switchHost(host.hostId)}
-                      >
-                        Open
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => {
-                          void removeFleetHost(host.hostId)
-                        }}
-                      >
-                        Disconnect
-                      </Button>
-                    </div>
-                  </div>
-                )
-              })
+            <Spinner size={14} decorative />
+            <span>{FLEET_LOADING}</span>
+          </div>
+        ) : computers.length > 0 ? (
+          <ul
+            aria-label={REMOTE_ACCESS_COPY['home.title']}
+            className={cn(
+              'flex flex-col divide-y-[0.5px] divide-border overflow-hidden',
+              SETTINGS_CARD_CLASS
             )}
-          </SettingsCard>
-        </SettingsGroup>
-
-        {githubRepos.length > 0 && (
-          <SettingsGroup
-            title="Accessible GitHub repositories"
-            description="Available in the chat composer once you open any connected computer above."
-            meta={`${githubRepos.length} repos`}
           >
-            <SettingsCard>
-              {githubRepos.slice(0, 8).map((repo) => (
-                <div
-                  key={repo.fullName}
-                  className="flex items-center justify-between gap-3 px-4 py-2.5"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    {repo.private ? (
-                      <Lock className="size-3.5 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
-                    )}
-                    <span className="truncate text-xs font-medium text-foreground">
-                      {repo.fullName}
-                    </span>
-                  </div>
-                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                    {repo.defaultBranch}
-                  </span>
-                </div>
-              ))}
-            </SettingsCard>
-          </SettingsGroup>
+            {computers.map((host) => (
+              <ComputerRow key={host.hostId} host={host} primary={host.hostId === firstOnlineId} />
+            ))}
+          </ul>
+        ) : null}
+        {addOpen ? (
+          <section
+            aria-labelledby="home-add-computer"
+            className="flex flex-col gap-4 rounded-lg p-4 ring-[0.5px] ring-border"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 id="home-add-computer" className="text-sm font-semibold text-foreground">
+                {REMOTE_ACCESS_COPY['addComputer.title']}
+              </h2>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={REMOTE_ACCESS_COPY['addComputer.close']}
+                className="pointer-coarse:size-11"
+                onClick={() => setAddSection('closed')}
+              >
+                <X size={14} aria-hidden />
+              </Button>
+            </div>
+            <AddComputerSteps initialTab={pendingRequests.length > 0 ? 'server' : 'screen'} />
+          </section>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11"
+            onClick={() => {
+              log('Add a computer opened on Your computers')
+              setAddSection('open')
+            }}
+          >
+            <Plus size={14} aria-hidden />
+            {REMOTE_ACCESS_COPY['addComputer.title']}
+          </Button>
+        )}
+        <Footer
+          planLine={
+            fleetLoading && !entitlement
+              ? null
+              : plan === 'free'
+                ? fillCopy('home.plan', { n: activeHosts, max: maxHosts })
+                : planSummaryLabel(plan, activeHosts, maxHosts)
+          }
+        />
+      </main>
+    </div>
+  )
+}
+
+function ComputerRow({
+  host,
+  primary
+}: {
+  host: FleetHostRecord
+  primary: boolean
+}): React.JSX.Element {
+  const removeFleetHost = useTroupeConnectStore((s) => s.removeFleetHost)
+  const status = remoteAccessStatus({
+    isThisComputer: false,
+    adminOff: false,
+    linked: true,
+    online: host.online,
+    directRoute: false,
+    needsYou: false,
+    linkLost: false
+  })
+  const line = host.online
+    ? fillCopy('home.online.line', { n: host.repos.length })
+    : host.lastSeenAtMs > 0
+      ? fillCopy('home.offline.line', { rel: formatDeviceLastSeen(host.lastSeenAtMs) })
+      : humanFleetStatus(host)
+  return (
+    <li
+      data-testid={`home-computer-${host.hostId}`}
+      className="flex items-center gap-3 py-3 pr-2 pl-4 pointer-coarse:min-h-11"
+    >
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-foreground/[0.05] text-muted-foreground">
+        <Monitor size={14} aria-hidden="true" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-sm font-medium text-foreground">{host.displayName}</span>
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Lamp lamp={remoteAccessStatusLamp(status)} />
+          {line}
+        </span>
+        {!host.online && (
+          <span className="text-xs text-foreground">
+            {fillCopy('home.offline.why', { name: host.displayName })}
+          </span>
         )}
       </div>
+      {host.online && (
+        <Button
+          type="button"
+          variant={primary ? 'default' : 'secondary'}
+          size="sm"
+          className="shrink-0 pointer-coarse:h-11"
+          onClick={() => {
+            log(`opening ${host.hostId} from Your computers`)
+            switchHost(host.hostId)
+          }}
+        >
+          {REMOTE_ACCESS_COPY['home.open']}
+        </Button>
+      )}
+      <RowMenu label={fillCopy('home.menu.more', { name: host.displayName })}>
+        <DropdownMenuItem
+          className="text-destructive focus:text-destructive"
+          onSelect={() => {
+            log(`disconnecting ${host.hostId} from Your computers`)
+            void removeFleetHost(host.hostId)
+          }}
+        >
+          {REMOTE_ACCESS_COPY['home.menu.disconnect']}
+        </DropdownMenuItem>
+      </RowMenu>
+    </li>
+  )
+}
+
+function AccountMenu({ login }: { login: string }): React.JSX.Element {
+  const signOut = useTroupeConnectStore((s) => s.signOut)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground pointer-coarse:h-11 data-[state=open]:bg-foreground/[0.06]"
+        >
+          {fillCopy('account.login', { login })}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-44">
+        <DropdownMenuItem
+          onSelect={() => {
+            log('signed out from Your computers')
+            void signOut()
+          }}
+        >
+          {REMOTE_ACCESS_COPY['account.signOut']}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** The plan line, and the own-server link that opens the server field from setup. */
+function Footer({ planLine }: { planLine: string | null }): React.JSX.Element {
+  const connectUrl = useTroupeConnectStore((s) => s.connectUrl)
+  const setConnectUrl = useTroupeConnectStore((s) => s.setConnectUrl)
+  const [ownServer, setOwnServer] = useState(false)
+  const [url, setUrl] = useState(connectUrl)
+  const urlId = useId()
+
+  const save = (event: FormEvent): void => {
+    event.preventDefault()
+    const next = url.trim()
+    if (!next || next === connectUrl) return
+    log('switching Your computers to another Troupe Connect server')
+    setConnectUrl(next)
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted-foreground">
+        <span>{planLine}</span>
+        <InlineLink aria-expanded={ownServer} onClick={() => setOwnServer((v) => !v)}>
+          {REMOTE_ACCESS_COPY['home.ownServer']}
+        </InlineLink>
+      </div>
+      {ownServer && (
+        <form className="flex items-end gap-2" onSubmit={save}>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <Label htmlFor={urlId} className="text-xs">
+              {REMOTE_ACCESS_COPY['advanced.serverUrl']}
+            </Label>
+            <input
+              id={urlId}
+              type="url"
+              value={url}
+              spellCheck={false}
+              onChange={(event) => setUrl(event.target.value)}
+              className={cn(PANEL_FIELD_CLASS, 'h-8 w-full px-3 pointer-coarse:h-11')}
+            />
+          </div>
+          <Button
+            type="submit"
+            variant="secondary"
+            size="sm"
+            className="pointer-coarse:h-11"
+            disabled={!url.trim() || url.trim() === connectUrl}
+          >
+            {REMOTE_ACCESS_COPY['advanced.save']}
+          </Button>
+        </form>
+      )}
     </div>
   )
 }
