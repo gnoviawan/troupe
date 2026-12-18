@@ -301,7 +301,7 @@
       }
     },
     {
-      "name": "a device waiting for approval is active until it goes stale",
+      "name": "a device waiting for you is never stale: asking to join or to make changes",
       "thisDeviceId": null,
       "devices": [
         {
@@ -337,11 +337,34 @@
           "revoked": false,
           "origin": "connect",
           "changesRequested": true
+        },
+        {
+          "id": "changes-long-ago",
+          "name": "changes-long-ago",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1761000000000,
+          "access": "view-only",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect",
+          "changesRequested": true
+        },
+        {
+          "id": "seen-long-ago",
+          "name": "seen-long-ago",
+          "platform": "web",
+          "firstSeen": 1758224000000,
+          "lastSeen": 1760000000000,
+          "access": "view-only",
+          "approval": "approved",
+          "revoked": false,
+          "origin": "connect"
         }
       ],
       "expect": {
-        "active": ["asking", "changes"],
-        "stale": ["asking-long-ago"],
+        "active": ["asking", "changes", "asking-long-ago", "changes-long-ago"],
+        "stale": ["seen-long-ago"],
         "legacy": [],
         "removedCount": 0
       }

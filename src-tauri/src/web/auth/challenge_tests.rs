@@ -110,3 +110,29 @@ fn literal_http_signature_vector() {
     p["signature"] = json!("IxyR7kYxos3So-C8FIgOr3pjIbMg5Biwgas-lCdvygPDWpSCU1yOQdyYQxifnQZi1S5RiaGYkFef5K8e-CIekA");
     assert_eq!(c.verify(&p, &r, 1).unwrap().id, "device");
 }
+
+fn last_seen(dir: &std::path::Path, id: &str) -> u64 {
+    DeviceRegistry::load(dir).unwrap().list_public().into_iter().find(|d| d.id == id).unwrap().last_seen
+}
+
+#[test]
+fn a_device_that_reconnects_with_its_saved_credential_is_seen_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut challenge = Challenge::new(dir.path().to_path_buf(), "ws").unwrap();
+    let phone = register_signed_test_device(dir.path(), "phone", "phone-secret", Approval::Approved);
+    let before = now();
+    challenge.authenticate(&phone.payload(&challenge.payload())).unwrap();
+    assert!(last_seen(dir.path(), "phone") >= before, "a phone in daily use is not 'not seen in 30 days'");
+}
+
+#[test]
+fn a_device_that_reconnects_within_a_minute_does_not_rewrite_its_last_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut challenge = Challenge::new(dir.path().to_path_buf(), "ws").unwrap();
+    let phone = register_signed_test_device(dir.path(), "phone", "phone-secret", Approval::Approved);
+    let mut registry = DeviceRegistry::load(dir.path()).unwrap();
+    let recent = now() - 10_000;
+    registry.touch_last_seen(dir.path(), "phone", recent).unwrap();
+    challenge.authenticate(&phone.payload(&challenge.payload())).unwrap();
+    assert_eq!(last_seen(dir.path(), "phone"), recent);
+}
