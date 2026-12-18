@@ -20,7 +20,7 @@ When submitting a bug report, include:
 - A clear, descriptive title
 - Steps to reproduce the issue
 - Expected behavior vs actual behavior
-- Your environment (OS, Node.js version, etc.)
+- Your environment (OS, Troupe version, install method)
 - Screenshots if applicable
 - Error messages or logs
 
@@ -46,8 +46,9 @@ Feature requests are welcome! Please:
    ```bash
    bun install
    ```
-4. Create a feature branch:
+4. Create a feature branch from `dev`, the default branch:
    ```bash
+   git checkout dev
    git checkout -b feature/your-feature-name
    ```
 
@@ -102,7 +103,7 @@ docs: update installation instructions
    ```bash
    git push origin feature/your-feature-name
    ```
-2. Open a Pull Request on GitHub
+2. Open a Pull Request on GitHub against the `dev` branch. Search open and closed PRs first, and keep the PR to one problem and 50 changed files or fewer
 3. Fill in the PR template with:
    - Description of changes
    - Related issue (if any)
@@ -215,16 +216,16 @@ bun run build:tauri:linux      # Linux (x64)
 Releases are automated via GitHub Actions when a version tag is pushed:
 
 1. Ensure version numbers match in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`
-2. Push a version tag: `git tag v0.3.7 && git push origin v0.3.7`
+2. Push a version tag, using the release version from step 1 in place of `X.Y.Z` (for example `0.7.1`; the release workflow rejects any tag that is not `v` plus a numeric version): `git tag vX.Y.Z && git push origin vX.Y.Z`
 3. CI will build, sign, and publish a draft release
 4. Verify the release assets include `.sig` files and `latest.json`
 5. Publish the draft release
 
 ### Signing Key Management
 
-Update signing is secured with a minisign keypair. The public key is embedded in the app at `src-tauri/tauri.conf.json` (line 39), and the private key is stored in the GitHub secret `TAURI_SIGNING_PRIVATE_KEY`.
+Update signing is secured with a minisign keypair. The public key is embedded in the app in the `pubkey` field of `src-tauri/tauri.conf.json`, and the private key is stored in the GitHub secret `TAURI_SIGNING_PRIVATE_KEY`.
 
-**Important**: If you need to rotate signing keys, follow the procedure documented in [docs/auto-update-release-verification.md](docs/auto-update-release-verification.md#key-rotation-procedure). The key rotation must ship the new public key in a release signed with the old key BEFORE rotating the private key in CI, otherwise existing users will fail to verify future updates.
+**Important**: If you need to rotate signing keys, coordinate with the other maintainers first (see "Operational Risks and Release Checklist" in [docs/deployment-guide.md](docs/deployment-guide.md#operational-risks-and-release-checklist)). The key rotation must ship the new public key in a release signed with the old key BEFORE rotating the private key in CI, otherwise existing users will fail to verify future updates.
 
 Current key ID: `6E47FAD95783D992`
 

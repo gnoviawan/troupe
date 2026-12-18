@@ -283,7 +283,7 @@ cd src-tauri && cargo check --all-targets && cargo test
 
 If changing release/update behavior, also review:
 
-- `docs/auto-update-release-verification.md`
+- `docs/deployment-guide.md`
 - `.github/workflows/release.yml`
 - `src-tauri/tauri.conf.json`
 
