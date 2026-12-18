@@ -204,6 +204,38 @@ fn a_server_waiting_to_join_opens_add_a_computer_on_its_a_server() {
     assert!(has_text(&rt, "troupe-server connect request --for gnoviawan"));
 }
 
+fn vps_request() -> PendingHeadlessHostRequest {
+    PendingHeadlessHostRequest {
+        request_id: "req-1".into(),
+        code: "123456".into(),
+        host_id: "host-vps".into(),
+        display_name: "vps".into(),
+        created_at_ms: 0,
+        expires_at_ms: u64::MAX,
+    }
+}
+
+#[test]
+fn a_server_that_asks_to_join_after_add_a_computer_opened_brings_its_a_server_forward() {
+    let mut rt = runtime(signed_in(vec![]), (1280.0, 800.0));
+    assert!(present(&rt, "add-computer-panel-screen"));
+
+    rt.state.troupe_connect.model.pending_requests = vec![vps_request()];
+    draw(&mut rt, 1.0);
+    assert!(present(&rt, "add-computer-panel-server"));
+}
+
+#[test]
+fn a_tab_the_user_picked_stays_when_a_server_asks_to_join_later() {
+    let mut rt = runtime(signed_in(vec![]), (1280.0, 800.0));
+    tap(&mut rt, "add-computer-tab-screen");
+    draw(&mut rt, 1.0);
+
+    rt.state.troupe_connect.model.pending_requests = vec![vps_request()];
+    draw(&mut rt, 2.0);
+    assert!(present(&rt, "add-computer-panel-screen"));
+}
+
 #[test]
 fn leaving_the_home_stops_add_a_computer_watching() {
     let mut rt = runtime(signed_in(vec![]), (1280.0, 800.0));

@@ -237,6 +237,46 @@ describe('Your computers', () => {
     expect(screen.getByText('troupe-server connect request --for octo')).toBeTruthy()
   })
 
+  it("a server that asks to join after Add a computer opened brings It's a server forward", async () => {
+    const request: PendingHeadlessHostRequest = {
+      requestId: 'req-1',
+      code: '123456',
+      hostId: 'vps',
+      displayName: 'vps',
+      createdAtMs: Date.now(),
+      expiresAtMs: Date.now() + 600_000
+    }
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([]))
+    render(<HostedFleetLobby />)
+    const tabs = await screen.findByRole('tablist', { name: 'Add a computer' })
+    const server = within(tabs).getByRole('tab', { name: "It's a server" })
+    expect(server).toHaveAttribute('aria-selected', 'false')
+
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([], [request]))
+    await act(() => useTroupeConnectStore.getState().refresh())
+    expect(server).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('a tab the user picked stays when a server asks to join later', async () => {
+    const request: PendingHeadlessHostRequest = {
+      requestId: 'req-1',
+      code: '123456',
+      hostId: 'vps',
+      displayName: 'vps',
+      createdAtMs: Date.now(),
+      expiresAtMs: Date.now() + 600_000
+    }
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([]))
+    render(<HostedFleetLobby />)
+    const tabs = await screen.findByRole('tablist', { name: 'Add a computer' })
+    const screenTab = within(tabs).getByRole('tab', { name: 'It has a screen' })
+    fireEvent.click(screenTab)
+
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([], [request]))
+    await act(() => useTroupeConnectStore.getState().refresh())
+    expect(screenTab).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('at the plan limit says so and what to do', async () => {
     mocks.fetchConnectFleet.mockResolvedValue(fleet([CONTABO, HOME]))
     render(<HostedFleetLobby />)

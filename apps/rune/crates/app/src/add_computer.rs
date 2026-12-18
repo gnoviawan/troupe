@@ -56,6 +56,8 @@ struct Retry {
 #[derive(Default)]
 pub struct AddComputerUi {
     pub tab: Tab,
+    /// The user chose a tab; the surface's own choice no longer moves it.
+    pub picked: bool,
     /// Some surface shows the steps; the account is watched while it does.
     pub showing: bool,
     next_watch: Option<f64>,
@@ -100,6 +102,7 @@ impl State {
 
     pub(crate) fn add_computer_pick(&mut self, tab: Tab) {
         self.add_computer.tab = tab;
+        self.add_computer.picked = true;
     }
 
     /// The GitHub login this client is signed in with; the screen and server tabs need it.

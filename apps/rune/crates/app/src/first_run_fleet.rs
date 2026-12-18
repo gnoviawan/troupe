@@ -156,13 +156,18 @@ impl State {
             }
     }
 
-    /// Start or stop Add a computer's account watch as the section comes and goes.
+    /// Start or stop Add a computer's account watch as the section comes and goes. A server
+    /// that asks to join while it shows brings It's a server forward, until the user picks a
+    /// tab themselves (React `AddComputerSteps`).
     pub(crate) fn home_sync_add(&mut self) {
         let open = self.home_add_open();
+        let waiting = !self.troupe_connect.model.pending_requests.is_empty();
         if open && !self.home.add_shown {
-            let waiting = !self.troupe_connect.model.pending_requests.is_empty();
             self.add_computer_show(if waiting { Tab::Server } else { Tab::Screen });
             self.home.add_shown = true;
+        } else if open && waiting && !self.add_computer.picked && self.add_computer.tab != Tab::Server {
+            log::info!("[home] a server asks to join: Add a computer shows It's a server");
+            self.add_computer.tab = Tab::Server;
         } else if !open && self.home.add_shown {
             self.add_computer_hide();
             self.home.add_shown = false;

@@ -73,9 +73,22 @@ export interface AddComputerStepsProps {
 
 export function AddComputerSteps(props: AddComputerStepsProps): React.JSX.Element {
   const [tab, setTab] = useState<AddComputerTab>(props.initialTab ?? 'screen')
+  /** The user chose a tab; the container's `initialTab` no longer moves it. */
+  const [picked, setPicked] = useState(false)
   const login = useTroupeConnectStore((s) => s.session?.user?.githubLogin ?? null)
   const id = useId()
   const tabRefs = useRef(new Map<AddComputerTab, HTMLButtonElement>())
+
+  // A server that asks to join after the steps opened brings It's a server forward, until the
+  // user picks a tab themselves (Rune's `home_sync_add`).
+  useEffect(() => {
+    if (props.initialTab === 'server' && !picked) setTab('server')
+  }, [props.initialTab, picked])
+
+  const pick = (to: AddComputerTab): void => {
+    setPicked(true)
+    setTab(to)
+  }
 
   // Arrows, Home and End pick a tab and move focus to it (Rune's `focus_group`); only the
   // chosen tab is a Tab stop. Enter and Space press the focused tab as any button.
@@ -83,7 +96,7 @@ export function AddComputerSteps(props: AddComputerStepsProps): React.JSX.Elemen
     const to = tabFromKey(event.key, from)
     if (!to) return
     event.preventDefault()
-    setTab(to)
+    pick(to)
     tabRefs.current.get(to)?.focus()
   }
 
@@ -116,7 +129,7 @@ export function AddComputerSteps(props: AddComputerStepsProps): React.JSX.Elemen
             aria-selected={tab === value}
             aria-controls={`${id}-panel`}
             tabIndex={tab === value ? 0 : -1}
-            onClick={() => setTab(value)}
+            onClick={() => pick(value)}
             onKeyDown={(event) => onTabKey(event, value)}
             className={`h-8 justify-center pointer-coarse:h-11 ${segmentClass(tab === value)}`}
           >
