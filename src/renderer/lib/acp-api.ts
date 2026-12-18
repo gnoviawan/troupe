@@ -1592,14 +1592,21 @@ export async function acpCancelPrompt(agentId: AgentId, sessionId: SessionId): P
   await getAcpTransport().cancelPrompt(agentId, sessionId)
 }
 
-/** Send input into the running turn (`steer_prompt`); see `AcpTransport.steerPrompt`. */
+/**
+ * Send input into the running turn (`steer_prompt`); see `AcpTransport.steerPrompt`.
+ * The host ledgers it with payload replay, so a lost reply is resent under the
+ * same `commandId` and the agent never takes the input twice.
+ */
 export async function acpSteerPrompt(
   agentId: AgentId,
   sessionId: SessionId,
   content: ContentBlock[],
   steerId: string
 ): Promise<SteerPromptReply> {
-  return getAcpTransport().steerPrompt(agentId, sessionId, content, steerId)
+  const run = await ledgered('steer_prompt', `${agentId}|${sessionId}|${steerId}`, (call) =>
+    getAcpTransport().steerPrompt(agentId, sessionId, content, steerId, call)
+  )
+  return run.result
 }
 
 /**

@@ -2170,15 +2170,17 @@ export class WsAcpTransport implements AcpTransport {
     agentId: AgentId,
     sessionId: SessionId,
     content: ContentBlock[],
-    steerId: string
+    steerId: string,
+    options?: CommandCallOptions
   ): Promise<SteerPromptReply> {
     await this.subscribeSession(sessionId)
-    return this.request<SteerPromptReply>('steer_prompt', {
-      agentId,
-      sessionId,
-      content,
-      steerId
-    })
+    // Ledgered on the host: the frame needs the caller's `command_id`.
+    return this.request<SteerPromptReply>(
+      'steer_prompt',
+      { agentId, sessionId, content, steerId },
+      undefined,
+      options
+    )
   }
 
   async stopSubagent(

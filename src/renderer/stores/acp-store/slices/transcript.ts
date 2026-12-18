@@ -1445,6 +1445,9 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
   // bubble below it.
   _onUserSteer: (e, eventSeq) => {
     if (isHistoryCoveredEvent(e.sessionId, eventSeq)) return
+    // Commit the agent text still in the coalesce buffer first: it came
+    // before the steer and belongs above its bubble.
+    flushCoalescedSync()
     const content = [...wireBlocksToDisplay(e.content ?? [])].map(clampLiveContentBlock)
     if (content.length === 0) return
     const id = e.steerId ? `steer:${e.steerId}` : newId('msg')

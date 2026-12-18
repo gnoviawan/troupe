@@ -154,6 +154,7 @@ import { mockAcpSession } from '@/lib/test-utils/acp'
 import {
   _flushCoalescedForTesting,
   _installTransportRecoveryForTesting,
+  _isCoalescePendingForTesting,
   _resetAcpAuthForTesting,
   _resetBusyQueueRetriesForTesting,
   _resetCoalesceForTesting,
@@ -1132,7 +1133,9 @@ describe('acp-store', () => {
         agentId: 'agent-1',
         sessionId: 's1',
         content: [{ type: 'text', text: 'use staging' }],
-        steerId: 'q-steer'
+        steerId: 'q-steer',
+        // Ledgered on the host: a steer without one is refused before it runs.
+        commandId: expect.any(String)
       })
       expect(invoke).not.toHaveBeenCalledWith('acp_cancel_prompt', expect.anything())
       expect(invoke).not.toHaveBeenCalledWith('acp_send_prompt', expect.anything())
@@ -1211,6 +1214,35 @@ describe('acp-store', () => {
         sessionId: 's1'
       })
     })
+  })
+
+  it('_onUserSteer lands below agent text still in the coalesce buffer', () => {
+    seedSession('s1', 'agent-1', true)
+    useAcpStore.getState()._onMessageChunk(
+      {
+        agentId: 'agent-1',
+        sessionId: 's1',
+        role: 'agent',
+        content: { type: 'text', text: '1 2 3' }
+      },
+      2
+    )
+    expect(_isCoalescePendingForTesting()).toBe(true)
+    useAcpStore.getState()._onUserSteer(
+      {
+        agentId: 'agent-1',
+        sessionId: 's1',
+        steerId: 'q-steer',
+        content: [{ type: 'text', text: 'use staging' }]
+      },
+      3
+    )
+    _flushCoalescedForTesting()
+    const rows = useAcpStore.getState().messages['s1'].map((m) => [m.role, m.steered === true])
+    expect(rows).toEqual([
+      ['agent', false],
+      ['user', true]
+    ])
   })
 
   it('_onUserSteer adds a steered user bubble once and leaves the turn running', () => {

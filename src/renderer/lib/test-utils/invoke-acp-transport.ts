@@ -480,8 +480,14 @@ export function createInvokeAcpTransport(): AcpTransport {
     cancelPrompt: async (agentId, sessionId) => {
       await invoke('acp_cancel_prompt', { agentId, sessionId })
     },
-    steerPrompt: (agentId, sessionId, content, steerId) =>
-      invoke<SteerPromptReply>('acp_steer_prompt', { agentId, sessionId, content, steerId }),
+    steerPrompt: (agentId, sessionId, content, steerId, options) =>
+      invoke<SteerPromptReply>('acp_steer_prompt', {
+        agentId,
+        sessionId,
+        content,
+        steerId,
+        ...(options?.commandId ? { commandId: options.commandId } : {})
+      }),
     stopSubagent: (agentId, rootSessionId, subagentId) =>
       invoke('acp_stop_subagent', { agentId, rootSessionId, subagentId }),
     setConfigOption: (agentId, sessionId, configId, valueId) =>

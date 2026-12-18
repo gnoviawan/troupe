@@ -750,7 +750,8 @@ export interface AcpTransport {
     agentId: AgentId,
     sessionId: SessionId,
     content: ContentBlock[],
-    steerId: string
+    steerId: string,
+    options?: CommandCallOptions
   ): Promise<SteerPromptReply>
   /**
    * Stop one subagent of chat `rootSessionId`. Rejects with `not_found` (no
