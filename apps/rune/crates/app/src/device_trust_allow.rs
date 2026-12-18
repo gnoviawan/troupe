@@ -40,6 +40,7 @@ impl State {
                 log::info!("[device-trust] devices.allow approved the device as view-only");
                 self.device_trust.list.apply_action_ok(id);
                 self.device_trust.manual_codes.remove(id);
+                self.remote_access_setup_approved(id);
                 self.refresh_devices();
                 if access == DeviceAccess::FullControl {
                     self.device_trust.list.begin_action(id);

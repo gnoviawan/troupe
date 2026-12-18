@@ -430,7 +430,8 @@ export interface DeviceListState {
    * raise it to full control when `access` is `'full'`. When that second step
    * fails the device stays approved as View only and `actionError` says why.
    * The code checked is the live `device.paired` one, else `code`: the six
-   * digits the device shows, typed here.
+   * digits the device shows, typed here. Resolves `true` once the host
+   * approved the device, even when raising it failed.
    */
   allowDevice: (deviceId: string, access: AllowAccess, code?: string) => Promise<boolean>
 }
@@ -714,7 +715,7 @@ export function useDeviceList({
         })
         await load()
       }
-      return ok
+      return approved
     },
     [remotePolicy, getTransport, runAction, load]
   )

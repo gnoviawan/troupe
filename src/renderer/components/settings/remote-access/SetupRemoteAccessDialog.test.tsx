@@ -3,14 +3,18 @@ import type {
   DeviceAccess,
   DevicePublic
 } from '@shared/types/generated/protocol'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _resetDeviceTrustStoreForTesting } from '@/hooks/use-device-trust'
-import type { AcpTransport } from '@/lib/acp-transport'
+import { type AcpTransport, AcpTransportError } from '@/lib/acp-transport'
 import type { FleetHostRecord } from '@/lib/troupe-connect/client'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { useRemoteStatusStore } from '@/stores/remote-status-store'
-import { SetupRemoteAccessDialog, setupPhoneState } from './SetupRemoteAccessDialog'
+import {
+  RemoteAccessSetupHost,
+  SetupRemoteAccessDialog,
+  setupPhoneState
+} from './SetupRemoteAccessDialog'
 import {
   closeRemoteAccessSetup,
   SETUP_RESUME_KEY,
@@ -24,13 +28,16 @@ vi.mock('qrcode.react', () => ({
   QRCodeSVG: ({ value }: { value: string }) => <div data-testid="qr-value" data-value={value} />
 }))
 
+const { desktop } = vi.hoisted(() => ({ desktop: { current: true } }))
 vi.mock('@/lib/tauri-runtime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/tauri-runtime')>()),
-  isTauriContext: () => true
+  isTauriContext: () => desktop.current
 }))
 
-const { hostWritesRef, setAllowWrites } = vi.hoisted(() => ({
+const { hostWritesRef, writesSavingRef, setAllowWrites } = vi.hoisted(() => ({
   hostWritesRef: { current: false as boolean | null },
+  /** A change to "Let my devices make changes" is out from this window. */
+  writesSavingRef: { current: false },
   setAllowWrites: vi.fn(async (_allow: boolean) => true)
 }))
 const { remoteStart } = vi.hoisted(() => ({ remoteStart: vi.fn() }))
@@ -41,7 +48,7 @@ vi.mock('@/hooks/use-host-remote-writes', () => ({
   withDesktopRemoteLock: <T,>(run: () => Promise<T>) => run(),
   useHostRemoteWrites: () => hostWritesRef.current,
   useSetHostRemoteWrites: () => ({
-    saving: false,
+    saving: writesSavingRef.current,
     error: null,
     unavailableReason: null,
     setAllowWrites
@@ -120,6 +127,15 @@ function connect(over: {
 
 const reachable = (): void =>
   connect({ signedIn: true, host: { linked: true, relayConnected: true } })
+
+/** A first setup: signed in on an unlinked computer, which the dialog's link links (relay up). */
+function linksHere(): void {
+  connect({ signedIn: true })
+  actions.linkCurrentHost.mockImplementationOnce(async () => {
+    useTroupeConnectStore.setState({ hostStatus: { ...HOST, linked: true, relayConnected: true } })
+    return true
+  })
+}
 
 function phoneDevice(over: Partial<DevicePublic> = {}): DevicePublic {
   return {
@@ -203,7 +219,9 @@ function tabOrder(): string[] {
 describe('Set up remote access: two steps, then allow on join', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    desktop.current = true
     hostWritesRef.current = false
+    writesSavingRef.current = false
     setAllowWrites.mockResolvedValue(true)
     remoteStart.mockImplementation(async ({ allowWrites }: { allowWrites: boolean }) => ({
       success: true,
@@ -223,6 +241,7 @@ describe('Set up remote access: two steps, then allow on join', () => {
       }
     })
   })
+  afterEach(() => vi.restoreAllMocks())
 
   describe('step 1: sign in', () => {
     it("signed out: Step 1 of 2, the computer's name to edit, and Sign in with GitHub", () => {
@@ -257,6 +276,49 @@ describe('Set up remote access: two steps, then allow on join', () => {
       await waitFor(() =>
         expect(actions.linkCurrentHost).toHaveBeenCalledWith({ displayName: 'studio' })
       )
+    })
+
+    it('signed in before the host status arrives: links under its name, not "This computer"', async () => {
+      // A web sign-in's return, or a saved session landing on #setup=remote-access.
+      connect({ signedIn: true })
+      useTroupeConnectStore.setState({ hostStatus: null })
+      renderFlow()
+      expect(actions.linkCurrentHost).not.toHaveBeenCalled()
+      act(() => useTroupeConnectStore.setState({ hostStatus: HOST }))
+      await waitFor(() => expect(actions.linkCurrentHost).toHaveBeenCalled())
+      expect(actions.linkCurrentHost.mock.calls).toEqual([[{ displayName: 'HOME' }]])
+    })
+
+    it('a name typed before a web sign-in redirect is kept, and the computer links under it on return', async () => {
+      window.sessionStorage.clear()
+      desktop.current = false
+      // jsdom does not navigate; the redirect is only its remembered state.
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      connect({})
+      useTroupeConnectStore.setState({
+        meta: {
+          connectPublicUrl: 'https://connect.usetroupe.dev',
+          appPublicUrl: window.location.origin,
+          issuerPublicSpki: 's',
+          defaultMaxHosts: 3,
+          proMaxHosts: 15,
+          devAuthEnabled: false
+        }
+      })
+      renderFlow()
+      fireEvent.change(screen.getByLabelText("This computer's name"), {
+        target: { value: 'studio' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in with GitHub' }))
+
+      // The page comes back signed in, and the flow opens again.
+      cleanup()
+      useRemoteAccessSetupStore.setState({ open: false, startStep: null, source: null })
+      connect({ signedIn: true })
+      render(<RemoteAccessSetupHost />)
+      await waitFor(() => expect(actions.linkCurrentHost).toHaveBeenCalled())
+      expect(actions.linkCurrentHost.mock.calls).toEqual([[{ displayName: 'studio' }]])
+      expect(screen.getByLabelText("This computer's name")).toHaveValue('studio')
     })
 
     it('waits for the browser with Cancel', async () => {
@@ -441,13 +503,39 @@ describe('Set up remote access: two steps, then allow on join', () => {
       expect(onClose).toHaveBeenCalled()
     })
 
-    it('desktop: lets devices make changes and starts remote access, once', async () => {
-      reachable()
+    it('a first setup lets devices make changes and starts remote access, once', async () => {
+      linksHere()
       renderFlow()
+      expect(await screen.findByRole('heading', { name: 'Connect your phone' })).toBeVisible()
       await waitFor(() => expect(remoteStart).toHaveBeenCalledWith({ allowWrites: true }))
       expect(setAllowWrites).toHaveBeenCalledWith(true)
       expect(useRemoteStatusStore.getState().status?.running).toBe(true)
       expect(remoteStart).toHaveBeenCalledTimes(1)
+    })
+
+    it('reopened on a linked computer: Let my devices make changes stays off when the user turned it off', async () => {
+      hostWritesRef.current = false
+      reachable()
+      renderFlow()
+      await screen.findByText(WAITING)
+      await waitFor(() => expect(remoteStart).toHaveBeenCalledWith({ allowWrites: false }))
+      expect(setAllowWrites).not.toHaveBeenCalled()
+    })
+
+    it('a first setup waits for a writes change already out, then lets devices make changes', async () => {
+      // Turning "Let my devices make changes" off is still out; the host still reads on.
+      hostWritesRef.current = true
+      writesSavingRef.current = true
+      linksHere()
+      renderFlow()
+      expect(await screen.findByRole('heading', { name: 'Connect your phone' })).toBeVisible()
+      expect(setAllowWrites).not.toHaveBeenCalled()
+
+      // It lands: devices may no longer make changes.
+      hostWritesRef.current = false
+      writesSavingRef.current = false
+      act(() => useTroupeConnectStore.setState({ error: null }))
+      await waitFor(() => expect(setAllowWrites).toHaveBeenCalledWith(true))
     })
 
     it('desktop: running remote access with changes allowed is left alone', async () => {
@@ -562,6 +650,71 @@ describe('Set up remote access: two steps, then allow on join', () => {
       expect(within(dialog()).getByRole('alert')).toBeInTheDocument()
     })
 
+    it('a failed raise still shows a device that enrolled before setup as connected, view only', async () => {
+      reachable()
+      const { transport } = host([phoneDevice({ firstSeen: 1 })])
+      transport.setDeviceAccess.mockRejectedValueOnce(new Error('The host refused the change'))
+      renderFlow({ transport })
+      fireEvent.change(await screen.findByLabelText('Code shown on Pixel 8'), {
+        target: { value: '482913' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+
+      expect(await screen.findByRole('heading', { name: 'Pixel 8 is connected' })).toBeVisible()
+      expect(dialog()).toHaveTextContent('It can open HOME whenever Troupe runs here, view only.')
+      expect(within(dialog()).getByRole('alert')).toBeInTheDocument()
+    })
+
+    it('Done waits until Full control is set', async () => {
+      reachable()
+      const { transport, asks } = host()
+      const raiseNow = transport.setDeviceAccess.getMockImplementation()!
+      let raise = (): void => {}
+      transport.setDeviceAccess.mockImplementationOnce(
+        (id, access) =>
+          new Promise((resolve) => {
+            raise = () => resolve(raiseNow(id, access))
+          })
+      )
+      renderFlow({ transport })
+      await screen.findByText(WAITING)
+      asks(phoneDevice(), '482913')
+      fireEvent.click(await screen.findByRole('button', { name: 'Allow' }))
+      await waitFor(() => expect(transport.setDeviceAccess).toHaveBeenCalled())
+
+      // The list reads the device approved, View only, while Full control is still out.
+      const reads = transport.listDevices.mock.calls.length
+      act(() => window.dispatchEvent(new Event('focus')))
+      await waitFor(() => expect(transport.listDevices).toHaveBeenCalledTimes(reads + 1))
+      await act(async () => {})
+      expect(screen.getByRole('heading', { name: 'Pixel 8 wants to open HOME' })).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled()
+
+      await act(async () => raise())
+      expect(await screen.findByRole('heading', { name: 'Pixel 8 is connected' })).toBeVisible()
+      expect(dialog()).toHaveTextContent('with full control')
+    })
+
+    it('a refused Allow does not count: approved elsewhere later, it is not shown as connected here', async () => {
+      reachable()
+      const { transport } = host([phoneDevice({ firstSeen: 1 })])
+      transport.approveDevice.mockRejectedValueOnce(
+        new AcpTransportError('INVALID_CODE', 'wrong code')
+      )
+      renderFlow({ transport })
+      fireEvent.change(await screen.findByLabelText('Code shown on Pixel 8'), {
+        target: { value: '000000' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+      expect(await within(dialog()).findByRole('alert')).toBeInTheDocument()
+
+      // Another window approves it with the right code.
+      transport.listDevices.mockResolvedValue([phoneDevice({ firstSeen: 1, approval: 'approved' })])
+      act(() => window.dispatchEvent(new Event('focus')))
+      expect(await screen.findByRole('heading', { name: 'Connect your phone' })).toBeVisible()
+      expect(screen.queryByRole('heading', { name: 'Pixel 8 is connected' })).toBeNull()
+    })
+
     it('Deny rejects it, and the dialog waits for a phone again', async () => {
       reachable()
       const { transport, asks } = host()
@@ -633,6 +786,28 @@ describe('Set up remote access: two steps, then allow on join', () => {
       )
     })
 
+    it('Connect another device shows a second phone that already joined', async () => {
+      reachable()
+      const opened = Date.now()
+      const { transport } = host([
+        phoneDevice({ approval: 'approved', firstSeen: opened + 1_000 }),
+        phoneDevice({
+          id: 'ipad',
+          name: 'Safari on iPad',
+          approval: 'approved',
+          firstSeen: opened + 2_000
+        })
+      ])
+      renderFlow({ transport })
+      expect(await screen.findByRole('heading', { name: 'Pixel 8 is connected' })).toBeVisible()
+      // A minute later.
+      vi.spyOn(Date, 'now').mockReturnValue(opened + 60_000)
+      fireEvent.click(screen.getByRole('button', { name: 'Connect another device' }))
+      expect(
+        await screen.findByRole('heading', { name: 'Safari on iPad is connected' })
+      ).toBeVisible()
+    })
+
     it('a device that joins without asking shows as connected with its access', async () => {
       reachable()
       const { transport } = host([
@@ -657,12 +832,13 @@ describe('setupPhoneState', () => {
     revoked: false
   }
   const watch = { since: 1_000_000, allowed: [] as string[], settled: [] as string[] }
+  const idle = new Set<string>()
 
   it('a device asking to join comes first, whenever it enrolled, never this one', () => {
     const fresh = { ...base, id: 'fresh', firstSeen: 1_001_000 }
     const asking = { ...base, id: 'asking', firstSeen: 100, approval: 'pending' as const }
     const mine = { ...base, id: 'mine', firstSeen: 50, approval: 'pending' as const }
-    expect(setupPhoneState([fresh, asking, mine], watch, 'mine')).toEqual({
+    expect(setupPhoneState([fresh, asking, mine], watch, 'mine', idle)).toEqual({
       kind: 'asking',
       device: asking
     })
@@ -675,17 +851,19 @@ describe('setupPhoneState', () => {
     const second = { ...base, id: 'second', firstSeen: 1_002_000 }
     const first = { ...base, id: 'first', firstSeen: 1_001_000 }
     const all = [old, rejected, revoked, second, first]
-    expect(setupPhoneState(all, watch, null)).toEqual({ kind: 'done', device: first })
-    expect(setupPhoneState(all, { ...watch, allowed: ['old'] }, null)).toEqual({
+    expect(setupPhoneState(all, watch, null, idle)).toEqual({ kind: 'done', device: first })
+    expect(setupPhoneState(all, { ...watch, allowed: ['old'] }, null, idle)).toEqual({
       kind: 'done',
       device: old
     })
-    expect(setupPhoneState([old, rejected, revoked], watch, null)).toEqual({ kind: 'waiting' })
+    expect(setupPhoneState([old, rejected, revoked], watch, null, idle)).toEqual({
+      kind: 'waiting'
+    })
   })
 
   it('Connect another device moves past the one shown', () => {
     const first = { ...base, id: 'first', firstSeen: 1_001_000 }
-    expect(setupPhoneState([first], { ...watch, settled: ['first'] }, null)).toEqual({
+    expect(setupPhoneState([first], { ...watch, settled: ['first'] }, null, idle)).toEqual({
       kind: 'waiting'
     })
   })
