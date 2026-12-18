@@ -177,9 +177,8 @@ impl State {
                 } else {
                     self.book.send_now.insert(session_id.clone(), SendNow { item });
                 }
-                if self.book.steers.get(&session_id).is_none_or(Vec::is_empty) {
-                    self.resume_send_now(&session_id, env, fx);
-                }
+                // Waits while another steer is still out (`resume_send_now`).
+                self.resume_send_now(&session_id, env, fx);
                 return;
             }
             SteerOutcome::Failed { message } => {
@@ -194,18 +193,29 @@ impl State {
                     format!("Steer into chat {session_id} failed: {message}"),
                 ));
                 fx.push(Effect::rejected(message));
-                if self.book.steers.contains_key(&session_id) {
-                    return;
-                }
-                self.suppress_queue_flush.remove(&session_id);
+                // The failed prompt heads the queue: it waits to be sent again.
+                self.steers_back(&session_id, false, env, fx);
                 return;
             }
         }
-        // The last steer out: the queue runs again. A turn end while it was out
-        // skipped its flush (a no-op while the turn still runs).
-        if !self.book.steers.contains_key(&session_id) {
-            self.suppress_queue_flush.remove(&session_id);
-            self.flush_next_queued_prompt(&session_id, env, fx);
+        self.steers_back(&session_id, true, env, fx);
+    }
+
+    /// After a steer settled: once the last steer out is back, a fallback
+    /// waiting in `send_now` goes first (the flush stays suppressed while it
+    /// does), else the queue runs again. A turn end while a steer was out
+    /// skipped its flush (a no-op while the turn still runs).
+    fn steers_back(&mut self, session_id: &str, flush: bool, env: &mut Env<'_>, fx: &mut Vec<Effect>) {
+        if self.book.steers.contains_key(session_id) {
+            return;
+        }
+        if self.book.send_now.contains_key(session_id) {
+            self.resume_send_now(session_id, env, fx);
+            return;
+        }
+        self.suppress_queue_flush.remove(session_id);
+        if flush {
+            self.flush_next_queued_prompt(session_id, env, fx);
         }
     }
 
