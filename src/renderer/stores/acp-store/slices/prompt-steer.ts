@@ -37,23 +37,28 @@ const MAX_LANDED_STEERS = 256
  * `user_steer` drops them or the turn ends without one, when
  * `flushNextQueuedPrompt` puts them back at the head of the queue.
  */
-const parkedSteers = new Map<SessionId, QueuedPrompt>()
+const parkedSteers = new Map<SessionId, QueuedPrompt[]>()
 
 /** Hold a steer whose reply was outcome-uncertain until its turn ends. */
 export function parkSteer(sessionId: SessionId, item: QueuedPrompt): void {
-  parkedSteers.set(sessionId, item)
+  parkedSteers.set(sessionId, [...(parkedSteers.get(sessionId) ?? []), item])
 }
 
-/** A parked steer that never landed, to send again now that its turn ended. */
-export function takeParkedSteer(sessionId: SessionId): QueuedPrompt | undefined {
-  const item = parkedSteers.get(sessionId)
+/** The parked steers that never landed, in Steer order, to send now their turn ended. */
+export function takeParkedSteers(sessionId: SessionId): QueuedPrompt[] {
+  const items = parkedSteers.get(sessionId) ?? []
   parkedSteers.delete(sessionId)
-  return item
+  return items
 }
 
 /** `_onUserSteer`: the host recorded this steer. */
 export function noteLandedSteer(sessionId: SessionId, steerId: string): void {
-  if (parkedSteers.get(sessionId)?.id === steerId) parkedSteers.delete(sessionId)
+  const parked = parkedSteers.get(sessionId)
+  if (parked) {
+    const rest = parked.filter((item) => item.id !== steerId)
+    if (rest.length > 0) parkedSteers.set(sessionId, rest)
+    else parkedSteers.delete(sessionId)
+  }
   landedSteers.add(`${sessionId}|${steerId}`)
   if (landedSteers.size > MAX_LANDED_STEERS) {
     const oldest = landedSteers.values().next().value

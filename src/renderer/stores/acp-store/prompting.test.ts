@@ -1261,6 +1261,29 @@ describe('acp-store', () => {
       expect(sends[0][1].content).toEqual([{ type: 'text', text: 'use staging' }])
     })
 
+    it('keeps every held steer of a turn and sends the unlanded ones in order', async () => {
+      steerable()
+      useAcpStore.setState((s) => ({
+        promptQueues: {
+          s1: [
+            ...(s.promptQueues.s1 ?? []),
+            { id: 'q-two', blocks: [{ type: 'text', text: 'and the docs' }], createdAt: 2 }
+          ]
+        }
+      }))
+      uncertainSteer()
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-two')
+      expect(useAcpStore.getState().promptQueues['s1']).toEqual([])
+
+      await endTurn()
+      const first = (invoke as ReturnType<typeof vi.fn>).mock.calls.filter(
+        ([cmd]) => cmd === 'acp_send_prompt'
+      )
+      expect(first.map(([, args]) => args.content[0].text)).toEqual(['use staging'])
+      expect(useAcpStore.getState().promptQueues['s1'].map((q) => q.id)).toEqual(['q-two'])
+    })
+
     it('drops a queued copy when its user_steer arrives', () => {
       steerable()
       useAcpStore.getState()._onUserSteer(landed, 7)

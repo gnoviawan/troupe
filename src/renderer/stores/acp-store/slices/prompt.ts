@@ -103,7 +103,7 @@ import {
   clearPromptReconcile,
   recheckPendingPrompt
 } from './prompt-reconcile'
-import { parkSteer, steerQueuedPrompt, takeLandedSteer, takeParkedSteer } from './prompt-steer'
+import { parkSteer, steerQueuedPrompt, takeLandedSteer, takeParkedSteers } from './prompt-steer'
 import { clampLiveToolCallFields, flushCoalescedSync } from './transcript'
 
 /** Send the next queued prompt after the current turn closes. */
@@ -113,13 +113,13 @@ export function flushNextQueuedPrompt(set: TurnEndSetter, sessionId: SessionId):
   const session = state.sessions[sessionId]
   if (!session || session.status === 'closed' || sessionTurnBusy(session)) return
 
-  // A steer whose reply was uncertain and that never landed goes first.
-  const parked = takeParkedSteer(sessionId)
-  if (parked) {
+  // Steers whose reply was uncertain and that never landed go first, in order.
+  const parked = takeParkedSteers(sessionId)
+  if (parked.length > 0) {
     set((s) => ({
       promptQueues: {
         ...s.promptQueues,
-        [sessionId]: [parked, ...(s.promptQueues[sessionId] ?? [])]
+        [sessionId]: [...parked, ...(s.promptQueues[sessionId] ?? [])]
       }
     }))
   }
