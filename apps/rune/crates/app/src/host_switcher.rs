@@ -775,29 +775,37 @@ impl State {
     }
 
     pub fn submit_add_host(&mut self) {
-        let Some(parsed) = parse_connect_host_url(&self.host_switcher.connect_input.text) else {
-            self.host_switcher.connect_error =
-                Some("Enter a valid http:// or https:// host or pairing link.".to_owned());
-            return;
+        let raw = self.host_switcher.connect_input.text.clone();
+        match self.open_connect_link(&raw) {
+            Ok(()) => {
+                self.host_switcher.connect_error = None;
+                self.host_switcher.connect_input = TextEdit::default();
+                self.host_switcher.add_open = false;
+            }
+            Err(message) => self.host_switcher.connect_error = Some(message),
+        }
+    }
+
+    /// Open a pasted host or pairing link (Add host, and Add a computer's I have a link): a relay
+    /// pairing link pairs through Troupe Connect, any other link connects to its address. The
+    /// error to show when the link is not one.
+    pub(crate) fn open_connect_link(&mut self, raw: &str) -> Result<(), String> {
+        let Some(parsed) = parse_connect_host_url(raw) else {
+            return Err("Enter a valid http:// or https:// host or pairing link.".to_owned());
         };
         // #2840 H3: a relay pairing link pairs through Troupe Connect, not the link's address.
-        let relay = match crate::relay_pairing::relay_pairing_from_link(&parsed) {
-            Ok(relay) => relay,
-            Err(message) => {
-                self.host_switcher.connect_error = Some(message);
-                return;
-            }
-        };
+        let relay = crate::relay_pairing::relay_pairing_from_link(&parsed)?;
         // #2844 review: the link's relay must be a Connect server this app trusts.
         if let Some(Err(message)) = relay.as_ref().map(|r| self.check_relay_pairing_origin(r)) {
-            self.host_switcher.connect_error = Some(message);
-            return;
+            return Err(message);
         }
-        self.host_switcher.connect_error = None;
-        self.host_switcher.connect_input = TextEdit::default();
-        self.host_switcher.add_open = false;
         self.close(KEY);
         log::info!("[host-switcher] opening pairing/connect link");
+        self.open_parsed_connect_link(parsed, relay);
+        Ok(())
+    }
+
+    fn open_parsed_connect_link(&mut self, parsed: String, relay: Option<crate::relay_pairing::RelayPairing>) {
         #[cfg(test)]
         self.host_switcher.connect_targets.push(parsed.clone());
 

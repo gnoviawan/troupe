@@ -124,7 +124,7 @@ fn sign_in_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
     let c = &t.colors;
     let phase = s.remote_access_setup_sign_in_phase();
     let vars = [("name", name)];
-    let mut body = col().key("remote-access-setup-sign-in").w_full().gap(16.0).child(body_text(t, copy("setup.signIn.body")));
+    let mut body = col().key("remote-access-setup-sign-in").w_full().gap(16.0).child(body_text(t, fill("setup.signIn.body", &vars)));
     match phase {
         SignInPhase::SigningIn => {
             let cancel = Button::new(copy("account.cancel"))
@@ -208,7 +208,7 @@ fn sign_in_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
     body
 }
 
-/// "I run my own Troupe Connect server" expands the server URL field inline.
+/// "I run my own server" expands the server URL field inline.
 fn own_server(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
     let expanded = s.remote_access_setup.own_server;

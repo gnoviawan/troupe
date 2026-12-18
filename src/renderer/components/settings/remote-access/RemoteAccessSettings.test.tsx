@@ -442,7 +442,7 @@ describe('Remote access page', () => {
       error: 'limit'
     })
     render(<RemoteAccessSettings />)
-    expect(screen.getByText("HOME isn't linked")).toBeInTheDocument()
+    expect(screen.getByText('3 of 3 computers')).toBeInTheDocument()
     const sw = screen.getByRole('switch', { name: 'Reachable through Troupe Connect' })
     expect(sw).toBeDisabled()
     expect(sw).not.toBeChecked()
@@ -456,7 +456,7 @@ describe('Remote access page', () => {
   it('administrator off: the card and How devices connect say so', () => {
     remotePolicyRef.current = 'off'
     render(<RemoteAccessSettings />)
-    expect(screen.getByText('Remote access is turned off')).toBeInTheDocument()
+    expect(screen.getByText('Turned off by your admin')).toBeInTheDocument()
     expect(screen.getByText('Your administrator turned off remote access.')).toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: 'End-to-end encrypted only' })).toBeNull()
   })

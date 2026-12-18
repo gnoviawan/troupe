@@ -197,13 +197,11 @@ describe('RemoteAccessPopover (compact status popover, #2840)', () => {
     ).not.toBeChecked()
   })
 
-  it('signed out while linked: Sign in with GitHub opens the flow at sign-in', () => {
+  it('signed out while linked: Sign in again opens the flow at sign-in', () => {
     state({ signedIn: false, host: { linked: true } })
     const popover = renderPopover()
-    expect(within(popover).getByRole('status')).toHaveTextContent(
-      'Sign in again to keep HOME online'
-    )
-    fireEvent.click(within(popover).getByRole('button', { name: 'Sign in with GitHub' }))
+    expect(within(popover).getByRole('status')).toHaveTextContent('You were signed out')
+    fireEvent.click(within(popover).getByRole('button', { name: 'Sign in again' }))
     expect(useRemoteAccessSetupStore.getState()).toMatchObject({ open: true, startStep: null })
   })
 
@@ -229,7 +227,7 @@ describe('RemoteAccessPopover (compact status popover, #2840)', () => {
       quotaExceeded: { plan: 'free', maxHosts: 3, activeHosts: 3, message: 'limit' }
     })
     const popover = renderPopover()
-    expect(within(popover).getByRole('status')).toHaveTextContent("HOME isn't linked")
+    expect(within(popover).getByRole('status')).toHaveTextContent('3 of 3 computers')
     fireEvent.click(within(popover).getByRole('button', { name: 'Show my computers' }))
     expect(useSettingsModalStore.getState()).toMatchObject({
       view: 'app',
@@ -244,7 +242,7 @@ describe('RemoteAccessPopover (compact status popover, #2840)', () => {
   it('administrator off: the status says so and offers only the settings link', () => {
     state({ remote: { remotePolicy: 'off' } })
     const popover = renderPopover()
-    expect(within(popover).getByRole('status')).toHaveTextContent('Remote access is turned off')
+    expect(within(popover).getByRole('status')).toHaveTextContent('Turned off by your admin')
     expect(within(popover).queryByRole('switch')).toBeNull()
     expect(
       within(popover)

@@ -504,7 +504,7 @@ export const SETTINGS: Surface[] = [
     'components/settings/remote-access/SetupRemoteAccessDialog.tsx',
     'Remote access',
     'Set up remote access',
-    ['Step 1 of 3', 'Sign in with GitHub', 'I run my own Troupe Connect server']
+    ['Step 1 of 3', 'Sign in with GitHub', 'I run my own server']
   ),
   {
     id: 'settings.remote-access-device-confirms',

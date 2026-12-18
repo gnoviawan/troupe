@@ -17,6 +17,10 @@
 
 #![forbid(unsafe_code)]
 
+mod add_computer;
+#[cfg(test)]
+mod add_computer_tests;
+mod add_computer_view;
 mod agent_auth;
 #[cfg(test)]
 mod agent_auth_tests;
@@ -165,6 +169,9 @@ mod controls;
 mod controls_tests;
 mod device_trust;
 mod device_trust_access;
+mod device_trust_allow;
+#[cfg(test)]
+mod device_trust_allow_tests;
 mod device_trust_changes;
 #[cfg(test)]
 mod device_trust_changes_tests;
@@ -690,6 +697,8 @@ pub struct State {
     pub remote_access: settings_remote_access::RemoteAccessUi,
     /// "Set up remote access", the guided flow (#2840 spec section 3).
     pub remote_access_setup: remote_access_setup::SetupUi,
+    /// Add a computer's steps (screen, server, link), wherever a surface shows them.
+    pub add_computer: add_computer::AddComputerUi,
     /// Settings → Troupe MCP: the host's status, its refresh and the copy labels.
     pub troupe_mcp: settings_troupe_mcp::TroupeMcpUi,
     /// The browser-auth paste-back and device-code prompts.
@@ -848,6 +857,7 @@ impl Default for State {
             troupe_connect: settings_troupe_connect::TroupeConnectUi::default(),
             remote_access: settings_remote_access::RemoteAccessUi::default(),
             remote_access_setup: remote_access_setup::SetupUi::default(),
+            add_computer: add_computer::AddComputerUi::default(),
             troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
             bug: bug_report::BugReportUi::default(),
@@ -1201,6 +1211,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= troupe_connect_changed;
     let (remote_access_changed, next_remote_access) = state.remote_access_tick(now, tx);
     changed |= remote_access_changed;
+    let (add_computer_changed, next_add_computer) = state.add_computer_tick(now);
+    changed |= add_computer_changed;
     let next_accounts = state.accounts_tick(now);
     let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
@@ -1281,6 +1293,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_troupe_mcp,
         next_troupe_connect,
         next_remote_access,
+        next_add_computer,
         next_accounts,
         next_codex_auth,
         next_chips,

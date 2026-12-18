@@ -130,9 +130,9 @@ fn signed_out_it_opens_on_sign_in_with_the_step_line_and_own_server_link() {
     for words in [
         "Step 1 of 3",
         "Open HOME from anywhere",
-        "Sign in with GitHub to reach this computer from your phone or another computer. Traffic between them is end-to-end encrypted.",
+        "Sign in with GitHub so your phone and your other computers can find HOME. Connections are end-to-end encrypted, and GitHub is only used to know it's you.",
         "Sign in with GitHub",
-        "I run my own Troupe Connect server",
+        "I run my own server",
         "Not now",
     ] {
         assert!(shows(&rt, words), "{words}");

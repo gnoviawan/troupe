@@ -122,7 +122,7 @@ pub struct SetupUi {
     pub opened_at_ms: u64,
     /// When step 3 polls next (app clock).
     pub next_poll: f64,
-    /// "I run my own Troupe Connect server" is expanded.
+    /// "I run my own server" is expanded.
     pub own_server: bool,
     /// Copy put the host link on the clipboard; the button reads as copied until then.
     pub copied_until: Option<f64>,

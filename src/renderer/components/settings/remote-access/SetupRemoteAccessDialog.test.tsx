@@ -189,7 +189,7 @@ describe('Set up remote access (#2840 spec section 3.2)', () => {
       expect(within(dialog()).getByText('Step 1 of 3', { selector: 'span' })).toBeInTheDocument()
       expect(screen.getByRole('heading', { name: 'Open HOME from anywhere' })).toBeInTheDocument()
       expect(dialog()).toHaveTextContent(
-        'Sign in with GitHub to reach this computer from your phone or another computer. Traffic between them is end-to-end encrypted.'
+        "Sign in with GitHub so your phone and your other computers can find HOME. Connections are end-to-end encrypted, and GitHub is only used to know it's you."
       )
       expect(actions.initialize).toHaveBeenCalled()
     })
@@ -291,10 +291,10 @@ describe('Set up remote access (#2840 spec section 3.2)', () => {
       expect(actions.clearError).toHaveBeenCalled()
     })
 
-    it('I run my own Troupe Connect server expands a URL field', () => {
+    it('I run my own server expands a URL field', () => {
       connect({})
       renderFlow()
-      fireEvent.click(screen.getByRole('button', { name: 'I run my own Troupe Connect server' }))
+      fireEvent.click(screen.getByRole('button', { name: 'I run my own server' }))
       fireEvent.change(screen.getByLabelText('Troupe Connect server'), {
         target: { value: 'https://connect.example.com' }
       })
