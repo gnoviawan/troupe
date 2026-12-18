@@ -282,8 +282,9 @@ fn host_row(s: &State, t: &'static Tokens, phone: bool, host: &FleetHostRecord, 
             move |s: &mut State| s.overlays.open(key.clone())
         });
     let close_key = key.clone();
+    // React's `min-w-44`: the row sets the width, so "Disconnect from my account" fits.
     let menu = Menu::new(key.clone())
-        .width(176.0)
+        .min_width(176.0)
         .placement(Placement::BottomEnd)
         .open(s.overlays.is_open(&key))
         .on_close(move |s: &mut State| s.close(&close_key))
@@ -304,7 +305,7 @@ fn account_menu(s: &State, t: &'static Tokens, phone: bool, login: &str, layer: 
     }
     let trigger = trigger.build(t).key("home-account").on_press(|s: &mut State| s.overlays.open(ACCOUNT_MENU));
     Menu::new(ACCOUNT_MENU)
-        .width(176.0)
+        .min_width(176.0)
         .placement(Placement::BottomEnd)
         .open(open)
         .on_close(|s: &mut State| s.close(ACCOUNT_MENU))

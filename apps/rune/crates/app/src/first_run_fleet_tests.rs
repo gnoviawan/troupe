@@ -171,6 +171,23 @@ fn disconnect_is_in_the_rows_menu_and_removes_the_computer_from_the_account() {
 }
 
 #[test]
+fn the_rows_menu_is_wide_enough_for_disconnect_from_my_account() {
+    for size in [(1280.0, 800.0), (390.0, 844.0)] {
+        let mut rt = runtime(signed_in(vec![contabo()]), size);
+        tap(&mut rt, "token-fleet-more-contabo");
+        draw(&mut rt, 1.0);
+        let menu = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("home-computer-menu-contabo-menu"))
+            .expect("the row's menu");
+        // A fixed 176 px cut the label to "Disconnect from my acc…"; the row sets the width now.
+        assert!(menu.rect[2] > 176.0, "at {size:?} the menu is {:?}", menu.rect);
+        assert!(menu.rect[0] >= 0.0 && menu.rect[0] + menu.rect[2] <= size.0, "at {size:?} the menu leaves the window: {:?}", menu.rect);
+    }
+}
+
+#[test]
 fn an_account_with_no_computer_opens_add_a_computer_and_close_folds_it() {
     let mut rt = runtime(signed_in(vec![]), (1280.0, 800.0));
     assert!(present(&rt, "add-computer-tabs"), "Add a computer is open");
