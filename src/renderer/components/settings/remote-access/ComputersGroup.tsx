@@ -155,6 +155,7 @@ export function ComputersGroup(props: ComputersGroupProps): React.JSX.Element {
   const [codes, setCodes] = useState<Record<string, string>>({})
   const [renaming, setRenaming] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
+  const addButton = useRef<HTMLButtonElement>(null)
   const thisRecord = props.hosts.find((h) => h.hostId === props.thisHostId)
   const others = orderComputers(props.hosts.filter((h) => h.hostId !== props.thisHostId))
   const left = Math.max(0, props.max - props.hosts.length)
@@ -336,7 +337,13 @@ export function ComputersGroup(props: ComputersGroupProps): React.JSX.Element {
         })}
 
         <div className="px-2.5 py-2">
-          <Button type="button" variant="ghost" size="sm" onClick={() => showAdd(true)}>
+          <Button
+            ref={addButton}
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => showAdd(true)}
+          >
             <Plus size={12} aria-hidden="true" />
             {REMOTE_ACCESS_COPY['popover.addComputer']}
           </Button>
@@ -344,7 +351,14 @@ export function ComputersGroup(props: ComputersGroupProps): React.JSX.Element {
       </SettingsCard>
 
       <Dialog open={addOpen} onOpenChange={showAdd}>
-        <DialogContent className="max-w-lg [&>*]:min-w-0">
+        <DialogContent
+          className="max-w-lg [&>*]:min-w-0"
+          onCloseAutoFocus={(event) => {
+            // Closing puts focus back on + Add a computer, which opened it.
+            event.preventDefault()
+            addButton.current?.focus()
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{REMOTE_ACCESS_COPY['addComputer.title']}</DialogTitle>
             <DialogDescription>

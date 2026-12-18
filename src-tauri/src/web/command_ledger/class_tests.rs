@@ -153,6 +153,7 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "install_acp_agent",
             "acp_deliver_auth_redirect",
             "record_agent_switch",
+            "steer_prompt",
             "add_claude_account",
             "finish_claude_link_login",
             "add_codex_account",

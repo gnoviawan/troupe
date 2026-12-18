@@ -126,3 +126,19 @@ fn a_new_install_asks_before_a_new_device_joins_and_an_existing_host_keeps_its_c
     assert!(!DeviceRegistry::seed_new_install(existing.path()).unwrap());
     assert!(!DeviceRegistry::load(existing.path()).unwrap().require_approval);
 }
+
+#[test]
+fn a_new_install_takes_the_computers_name_not_host() {
+    let linked = tempfile::tempdir().unwrap();
+    crate::web::auth::connect_grant::ConnectConfigFile { display_name: Some("Studio Mac".into()), ..Default::default() }
+        .save(linked.path())
+        .unwrap();
+    DeviceRegistry::seed_new_install(linked.path()).unwrap();
+    let auth = crate::web::auth::principal::RemoteAuth::shared(linked.path().to_path_buf()).unwrap();
+    assert_eq!(auth.host().display_name, "Studio Mac");
+
+    let unlinked = tempfile::tempdir().unwrap();
+    DeviceRegistry::seed_new_install(unlinked.path()).unwrap();
+    let auth = crate::web::auth::principal::RemoteAuth::shared(unlinked.path().to_path_buf()).unwrap();
+    assert_eq!(auth.host().display_name, crate::remote::connect_service::default_host_display_name());
+}

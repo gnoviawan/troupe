@@ -112,11 +112,11 @@ export function StatusCard(props: StatusCardProps): React.JSX.Element {
   const vars = { name: props.name, n: props.limit?.n ?? 0, max: props.limit?.max ?? 0 }
   const shares = props.accountSignedIn || props.linked
 
-  const button = (label: string, onClick: () => void, variant?: 'secondary'): React.JSX.Element => (
+  const button = (label: string, onClick: () => void, id?: string): React.JSX.Element => (
     <Button
       type="button"
       size="sm"
-      variant={variant}
+      id={id}
       disabled={props.busy}
       className="pointer-coarse:min-h-11"
       onClick={onClick}
@@ -191,7 +191,12 @@ export function StatusCard(props: StatusCardProps): React.JSX.Element {
     case 'not-set-up':
       title = REMOTE_ACCESS_COPY['status.notSetUp.title']
       body = fillCopy('popover.share.off.body', vars)
-      actions = button(REMOTE_ACCESS_COPY['popover.share.off.action'], props.onSetUp)
+      // Set up stands in for the Share switch a "Change" link points at.
+      actions = button(
+        REMOTE_ACCESS_COPY['popover.share.off.action'],
+        props.onSetUp,
+        REMOTE_ACCESS_ANCHORS.reachable
+      )
       break
     case 'connecting':
       title = fillCopy('status.connecting.title', vars)

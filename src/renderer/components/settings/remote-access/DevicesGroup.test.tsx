@@ -213,7 +213,7 @@ describe('Remote access > Devices', () => {
     expect(screen.queryAllByTestId(/^removed-device-row-/)).toHaveLength(0)
   })
 
-  it('Show reveals the devices not seen in 30 days; Remove all revokes each one', async () => {
+  it('Show reveals the devices not seen in 30 days; Remove all asks, then revokes each one', async () => {
     const transport = fakeTransport([LAPTOP, stale('a', 31), stale('b', 60)])
     renderGroup(transport)
     const row = await screen.findByTestId('devices-stale')
@@ -223,11 +223,69 @@ describe('Remote access > Devices', () => {
     expect(screen.getByTestId('device-row-a')).toBeInTheDocument()
     expect(screen.getByTestId('device-row-b')).toBeInTheDocument()
     expect(within(row).queryByRole('button', { name: 'Show' })).toBeNull()
+
     fireEvent.click(within(row).getByRole('button', { name: 'Remove all 2' }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(within(dialog).getByText('Remove all 2?')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        "They can't connect. Restore one to let it back in as view only, or delete it."
+      )
+    ).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(transport.revokeDevice).not.toHaveBeenCalled()
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Remove all 2' }))
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove all 2' })
+    )
     await waitFor(() => expect(transport.revokeDevice).toHaveBeenCalledTimes(2))
     expect(transport.revokeDevice).toHaveBeenCalledWith('a')
     expect(transport.revokeDevice).toHaveBeenCalledWith('b')
     expect(transport.revokeDevice).not.toHaveBeenCalledWith(LAPTOP.id)
+    await waitFor(() => expect(screen.queryByTestId('devices-stale')).toBeNull())
+  })
+
+  it('a device that failed to go stays beside Remove all with why', async () => {
+    const transport = fakeTransport([LAPTOP, stale('a', 31), stale('b', 60)])
+    transport.revokeDevice.mockImplementationOnce(async () => {
+      throw new AcpTransportError('INTERNAL', 'disk full')
+    })
+    renderGroup(transport)
+    const row = await screen.findByTestId('devices-stale')
+    fireEvent.click(within(row).getByRole('button', { name: 'Remove all 2' }))
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove all 2' })
+    )
+    await waitFor(() => expect(transport.revokeDevice).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(within(row).getByText('1 devices not seen in 30 days')).toBeInTheDocument()
+    )
+    expect(within(row).getByRole('alert')).toHaveTextContent(
+      'Could not update device trust. Try again.'
+    )
+    expect(within(row).getByRole('button', { name: 'Remove all 1' })).toBeEnabled()
+  })
+
+  it('a device not seen in 30 days that asks to join or to make changes is listed with its request', async () => {
+    const oldAsking: DevicePublic = { ...PENDING_PHONE, lastSeen: NOW - 40 * DAY }
+    const oldChanges: DevicePublic = { ...CONNECT_VIEWER, lastSeen: NOW - 45 * DAY }
+    const transport = fakeTransport([LAPTOP, oldAsking, oldChanges, stale('a', 31)])
+    renderGroup(transport)
+    const join = await screen.findByTestId(`device-request-${PENDING_PHONE.id}`)
+    expect(join).toHaveTextContent('Pixel 8 wants to join.')
+    expect(within(join).getByRole('button', { name: 'Deny' })).toBeInTheDocument()
+    const changes = screen.getByTestId(`device-request-${CONNECT_VIEWER.id}`)
+    expect(within(changes).getByText('Pixel 9 wants to make changes')).toBeInTheDocument()
+    const row = screen.getByTestId('devices-stale')
+    expect(within(row).getByText('1 devices not seen in 30 days')).toBeInTheDocument()
+    fireEvent.click(within(row).getByRole('button', { name: 'Remove all 1' }))
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove all 1' })
+    )
+    await waitFor(() => expect(transport.revokeDevice).toHaveBeenCalledWith('a'))
+    expect(transport.revokeDevice).toHaveBeenCalledTimes(1)
   })
 
   it('devices on an old access link share one row that says what rotating the token does', async () => {
