@@ -36,9 +36,20 @@ pub(crate) fn lamp(t: &Tokens, lamp: Lamp) -> Option<El> {
     }
 }
 
-/// A `variant="link"` `size="xs"` button.
+/// A quiet in-text link (React `InlineLink`): 12 px foreground text, underlined, no padding.
 pub(crate) fn link(t: &'static Tokens, label: &str, key: impl Into<String>) -> El {
-    Button::new(label).variant(ButtonVariant::Link).size(ButtonSize::Xs).build(t).key(key.into())
+    let c = &t.colors;
+    text(label.to_owned())
+        .key(key.into())
+        .role("button")
+        .label(label.to_owned())
+        .font(sans(12.0, 400.0, 16.0))
+        .color(c.foreground)
+        .spans(vec![rune::Span::new(0, label.len()).underline(c.foreground)])
+        .single_line()
+        .focusable(true)
+        .focus_ring(2.0, 2.0, c.focus_ring)
+        .press_on_return()
 }
 
 pub(crate) fn small(t: &'static Tokens, label: &str, variant: ButtonVariant, key: impl Into<String>) -> El {

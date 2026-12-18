@@ -24,7 +24,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
 use crate::remote_access_setup::{KEY, PhoneState, SignInPhase, Step};
-use crate::settings_remote_access_view::{continue_to_github, glyph, muted};
+use crate::settings_remote_access_view::{continue_to_github, glyph, link, muted};
 
 /// The QR's side (React `size={144}`).
 const QR_SIDE: f32 = 144.0;
@@ -144,21 +144,6 @@ pub(crate) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
     dialog.open(s.overlays.is_open(KEY)).on_close(|s: &mut State| s.remote_access_setup_close()).build(t, layer);
 }
 
-/// A quiet text button: 12 px foreground, underlined (React `InlineLink`).
-fn inline_link(t: &Tokens, words: &str, key: &str) -> El {
-    let c = &t.colors;
-    text(words.to_owned())
-        .key(key.to_owned())
-        .role("button")
-        .font(sans(12.0, 400.0, 16.0))
-        .color(c.foreground)
-        .spans(vec![rune::Span::new(0, words.len()).underline(c.foreground)])
-        .single_line()
-        .focusable(true)
-        .focus_ring(2.0, 2.0, c.focus_ring)
-        .press_on_return()
-}
-
 fn not_now(t: &'static Tokens, phone: bool) -> El {
     action(Button::new(copy("setup.notNow")).variant(ButtonVariant::Ghost).build(t), phone, "remote-access-setup-not-now")
         .on_press(|s: &mut State| s.remote_access_setup_close())
@@ -263,7 +248,7 @@ fn sign_in_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
     let sign_in = action(Button::new(copy("setup.signIn.action")).icon(glyph("Github")).build(t), phone, "remote-access-setup-sign-in-action")
         .on_press(|s: &mut State| s.remote_access_setup_sign_in());
     let expanded = s.remote_access_setup.own_server;
-    let own_server = inline_link(t, copy("setup.signIn.ownServer"), "remote-access-setup-own-server-toggle")
+    let own_server = link(t, copy("setup.signIn.ownServer"), "remote-access-setup-own-server-toggle")
         .expanded(expanded)
         .on_press(|s: &mut State| s.remote_access_setup.own_server = !s.remote_access_setup.own_server);
     body = body
