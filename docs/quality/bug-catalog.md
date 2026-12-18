@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 17, tested 10, todo 834.
+Progress on rows that aren't skipped: no property 2, partial 18, tested 12, todo 831.
 
 ## Rows
 
@@ -205,7 +205,7 @@ Progress on rows that aren't skipped: no property 2, partial 17, tested 10, todo
 | `e0998d224` | 2026-12-09 |  | rune | in scope | todo |  |  | fix(rune): install /ws snapshot events and reconcile lost prompts |
 | `277582675` | 2026-12-08 | #2565 | rune | in scope | todo |  |  | fix(rune): close a table Download menu when its row or chat leaves (#2565) |
 | `34db2ead4` | 2026-12-08 |  | rune | in scope | todo |  |  | fix(rune): send a platform name from the web client |
-| `f8e3d6bbd` | 2026-12-08 | #2552 | rune | in scope | todo |  |  | fix(rune): no panic on non-ASCII links, paths and timestamps; quoted code-only reply saves as code (#2552) |
+| `f8e3d6bbd` | 2026-12-08 | #2552 | rune | in scope | partial | timestamp parse and link/path parsing never panic on any text, and found path ranges fall on character boundaries (tested). The quoted code-only reply excerpt in rendered.rs: P1.2 | `the_timestamp_parse_never_panics` in `apps/rune/crates/model/src/settings/account_chip_props_tests.rs`, `link_parsing_never_panics_and_ranges_fall_on_characters` in `apps/rune/crates/ui/src/markdown/links_props_tests.rs` | fix(rune): no panic on non-ASCII links, paths and timestamps; quoted code-only reply saves as code (#2552) |
 | `e28c37e93` | 2026-12-08 | #2545 | rune | in scope | todo |  |  | fix(rune): ui polish 2 — panel fields centre their line, chevrons turn only their glyph (#2545) |
 | `8b9d91d26` | 2026-12-08 | #2526 | rune | in scope | todo |  |  | fix(rune): ui polish — field focus edge, launcher wrap at 320 px, new tab menu width, collapsed rail (#2526) |
 | `bdf5365d6` | 2026-12-08 | #2540 | rune | in scope | todo |  |  | fix(rune): keep the web canvas painting while sub-agents run (#2540) |
@@ -270,11 +270,11 @@ Progress on rows that aren't skipped: no property 2, partial 17, tested 10, todo
 | `e1cf94bc8` | 2026-11-29 | #2224 | acp | in scope | todo |  |  | fix(acp): keep a parent agent alive while its orchestrated sub-agents run (#2224) |
 | `6f6d71cd0` | 2026-11-29 | #2220 | landing | skipped | landing (out of scope) |  |  | fix(landing): no OS flash on download button, OS-aware subline (#2220) |
 | `6914bf77a` | 2026-11-29 | #2207 | subagents | in scope | todo |  |  | fix(subagents): list the composer's agents as sub-agents (#2207) |
-| `ff10afd85` | 2026-11-29 | #2208 | rune | in scope | todo |  |  | fix(rune): preserve valid chats beside malformed persisted rows (#2208) |
+| `ff10afd85` | 2026-11-29 | #2208 | rune | in scope | tested | a missing title reads as "Untitled Chat", so valid rows survive beside it | `every_chat_in_the_list_reads_whatever_its_title` in `apps/rune/crates/model/src/chats_props_tests.rs` | fix(rune): preserve valid chats beside malformed persisted rows (#2208) |
 | `72ad09df5` | 2026-11-28 | #2147 | projects | in scope | tested | Volume GUID roots and names a plain path would read differently keep their verbatim spelling | `a_volume_guid_root_is_kept`, `a_verbatim_path_without_a_plain_twin_is_kept` in `src-tauri/src/path_validation/props_tests.rs` | fix(projects): keep Volume GUID and trailing dot/space roots verbatim (#2147) |
 | `099b2658d` | 2026-11-28 | #2144 | server | in scope | todo |  |  | fix(server): point qr localhost hint at Settings → About and list openapi in --help (#2144) |
 | `5911a9c4e` | 2026-11-28 | #2193 | acp | in scope | todo |  |  | fix(acp): let host MCP tools run in agent-initiated turns (#2193) |
-| `139eb3ec7` | 2026-11-27 | #2185 | rune | in scope | todo |  |  | fix(rune): list every chat when one has no title yet (#2185) |
+| `139eb3ec7` | 2026-11-27 | #2185 | rune | in scope | tested | every chat row reads whatever its title; a null title reads as "Untitled Chat" | `every_chat_in_the_list_reads_whatever_its_title` in `apps/rune/crates/model/src/chats_props_tests.rs` | fix(rune): list every chat when one has no title yet (#2185) |
 | `32f83b1a5` | 2026-11-27 | #2170 | browser | in scope | todo |  |  | fix(browser): fix annotation QA bugs, PR #2145 review findings, and nightly skip logic (#2170) |
 | `2a268b544` | 2026-11-27 | #2165 | chat | needs Rune check | todo |  |  | fix(chat): let scroll anchoring follow the stream instead of forcing scroll (#2165) |
 | `8c8a8d82c` | 2026-11-26 | #2145 | browser | in scope | todo |  |  | fix(browser): fix dropdown black screen, annotation save, ruler UX, hide toggle, and clipboard screenshots (#2145) |
