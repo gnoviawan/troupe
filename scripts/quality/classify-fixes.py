@@ -1,12 +1,30 @@
 """Classify fix commits for docs/quality/bug-catalog.md (#3012).
 
-Usage: python3 -I scripts/quality/classify-fixes.py [REV] > docs/quality/bug-catalog.md
-REV defaults to origin/dev. Non-merge commits whose subject starts with "fix"
-are classified by the paths they touch; every row is reviewed by hand after.
+Usage: python3 -I scripts/quality/classify-fixes.py [REV] [--out PATH]
+REV defaults to origin/dev and PATH to docs/quality/bug-catalog.md. Non-merge
+commits whose subject starts with "fix" are classified by the paths they
+touch; every row is reviewed by hand after. Hand-filled Status, Property and
+Test cells already in PATH are kept, matched by commit hash.
 """
-import sys, re, collections, subprocess
+import sys, re, collections, subprocess, os
 
-rev = sys.argv[1] if len(sys.argv) > 1 else "origin/dev"
+args = sys.argv[1:]
+out_path = "docs/quality/bug-catalog.md"
+if "--out" in args:
+    i = args.index("--out"); out_path = args[i + 1]; del args[i:i + 2]
+rev = args[0] if args else "origin/dev"
+
+ROW = re.compile(r"^\| `([0-9a-f]+)` \|")
+def split_cells(line):
+    return [c.strip() for c in re.split(r"(?<!\\)\|", line.strip())[1:-1]]
+
+kept = {}
+if os.path.exists(out_path):
+    for line in open(out_path, encoding="utf-8"):
+        m = ROW.match(line)
+        if not m: continue
+        cells = split_cells(line)
+        kept[m.group(1)] = (cells[5], cells[6], cells[7])
 def git(*args):
     return subprocess.run(["git", *args], capture_output=True, check=True).stdout.decode("utf-8", "surrogateescape")
 
@@ -60,15 +78,28 @@ out.append("- **tested**: the test exists, and fails without the fix")
 out.append("- **no property**: there's nothing to state as a property; the reason is given")
 out.append("- **skipped**: out of scope; the reason is given")
 out.append("- **needs Rune check**: a renderer-only fix; it's in scope only if `apps/rune/crates/model` has the same logic")
-out.append("- **needs review**: the path-based classification wasn't enough\n")
+out.append("- **needs review**: the path-based classification wasn't enough")
+out.append("- **partial**: one part of the fix is tested (the Test cell names it); the rest is still todo in the unit noted in the Property cell\n")
+out.append("Status, Property and Test are filled in by hand. Rerunning the script keeps them.\n")
+final=[]
+for h,d,pr,area,cls,reason,s,n in rows:
+    st="todo" if cls in("in scope","needs Rune check","needs review") else reason
+    prop=test=""
+    if h in kept:
+        k_st,k_prop,k_test=kept[h]
+        if k_prop or k_test or k_st!=st: st,prop,test=k_st,k_prop,k_test
+    final.append((h,d,pr,area,cls,st,prop,test,s))
 out.append("## Totals\n")
 for k in ["in scope","needs Rune check","needs review","skipped"]: out.append(f"- {k}: {c.get(k,0)}")
 sk=collections.Counter(r[5] for r in rows if r[4]=="skipped")
 for k,v in sk.most_common(): out.append(f"  - skipped, {k}: {v}")
+progress=collections.Counter(r[5].split(":")[0] for r in final if r[4]!="skipped")
+out.append("\nProgress on rows that aren't skipped: " + ", ".join(f"{k} {v}" for k,v in sorted(progress.items())) + ".")
 out.append("\n## Rows\n")
 out.append("| Commit | Date | PR | Area | Class | Status | Property | Test | Subject |")
 out.append("|---|---|---|---|---|---|---|---|---|")
-for h,d,pr,area,cls,reason,s,n in rows:
-    st="todo" if cls in("in scope","needs Rune check","needs review") else reason
-    out.append(f"| `{h}` | {d} | {('#'+pr) if pr else ''} | {md(area)} | {cls} | {st} |  |  | {md(s)} |")
-print("\n".join(out))
+for h,d,pr,area,cls,st,prop,test,s in final:
+    out.append(f"| `{h}` | {d} | {('#'+pr) if pr else ''} | {md(area)} | {cls} | {st} | {prop} | {test} | {md(s)} |")
+with open(out_path, "w", encoding="utf-8") as f:
+    f.write("\n".join(out) + "\n")
+print(f"wrote {out_path}: {len(final)} rows", file=sys.stderr)
