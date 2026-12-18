@@ -215,7 +215,9 @@ fn host_row(s: &State, t: &'static Tokens, phone: bool, host: &FleetHostRecord, 
     let c = &t.colors;
     let id = host.host_id.clone();
     let status = if host.online { Status::Online } else { Status::Offline };
-    let line = if host.online {
+    let line = if host.online && host.repos.len() == 1 {
+        copy("home.online.one").to_owned()
+    } else if host.online {
         fill("home.online.line", &[("n", &host.repos.len().to_string())])
     } else if host.last_seen_at_ms > 0 {
         let rel = model::device_trust::format_device_last_seen_with(host.last_seen_at_ms, s.device_trust_now_ms(), |ms| {

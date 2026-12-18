@@ -221,7 +221,9 @@ function ComputerRow({
     linkLost: false
   })
   const line = host.online
-    ? fillCopy('home.online.line', { n: host.repos.length })
+    ? host.repos.length === 1
+      ? REMOTE_ACCESS_COPY['home.online.one']
+      : fillCopy('home.online.line', { n: host.repos.length })
     : host.lastSeenAtMs > 0
       ? fillCopy('home.offline.line', { rel: formatDeviceLastSeen(host.lastSeenAtMs) })
       : humanFleetStatus(host)

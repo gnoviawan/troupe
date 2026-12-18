@@ -102,6 +102,16 @@ afterEach(() => {
 })
 
 describe('Your computers', () => {
+  it('an online computer with one project says "1 project", not "1 projects"', async () => {
+    const solo = host('solo', { repos: ['octo/only'] })
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([solo]))
+    render(<HostedFleetLobby />)
+
+    const row = await screen.findByTestId('home-computer-solo')
+    expect(within(row).getByText('Online · 1 project')).toBeTruthy()
+    expect(within(row).queryByText('Online · 1 projects')).toBeNull()
+  })
+
   it('an online computer has one Open; an offline one says why and has no Open', async () => {
     mocks.fetchConnectFleet.mockResolvedValue(fleet([HOME, CONTABO]))
     render(<HostedFleetLobby />)

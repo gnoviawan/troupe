@@ -87,6 +87,17 @@ fn pinned_now(s: &mut State) -> u64 {
 }
 
 #[test]
+fn an_online_computer_with_one_project_says_1_project() {
+    let mut s = signed_in(vec![]);
+    s.troupe_connect.model.fleet_hosts = vec![FleetHostRecord { display_name: "solo".into(), repos: vec!["octo/only".into()], ..fleet_host("solo") }];
+    let rt = runtime(s, (1280.0, 800.0));
+
+    let row = texts_in(&rt, "token-fleet-solo");
+    assert!(row.contains(&"Online · 1 project".to_owned()), "{row:?}");
+    assert!(!row.contains(&"Online · 1 projects".to_owned()), "{row:?}");
+}
+
+#[test]
 fn an_online_computer_has_one_open_and_an_offline_one_says_why_with_no_open() {
     let mut s = signed_in(vec![]);
     let now = pinned_now(&mut s);

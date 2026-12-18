@@ -352,6 +352,7 @@ export const REMOTE_ACCESS_COPY = {
   'home.offline.line': 'Offline · last seen {rel}',
   'home.offline.why': "Troupe isn't running on {name}. Start it there and Open comes back here.",
   'home.online.line': 'Online · {n} projects',
+  'home.online.one': 'Online · 1 project',
   'home.plan': "Free plan · {n} of {max} computers · phones and browsers don't count",
   'home.ownServer': 'Using your own Troupe Connect server?',
   'home.menu.more': 'More for {name}',
