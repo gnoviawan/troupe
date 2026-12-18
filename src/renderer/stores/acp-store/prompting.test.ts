@@ -174,6 +174,7 @@ import {
 import { normalizeUserMessageBlocks } from './helpers'
 import { forgetHostReports } from './host-session-reports'
 import { flushNextQueuedPrompt } from './slices/prompt'
+import { _resetLandedSteersForTesting } from './slices/prompt-steer'
 import { deferred, FRESH, flushTurnEnd, seedSession } from './testkit'
 
 // GitHub links, host reports, busy-queue retries and turn-end tracking live
@@ -1109,6 +1110,7 @@ describe('acp-store', () => {
 
   describe('sendQueuedPromptNow on an agent that steers', () => {
     const steerable = (): void => {
+      _resetLandedSteersForTesting()
       seedSession('s1', 'agent-1', true)
       useAcpStore.setState((s) => ({
         agents: {
@@ -1185,6 +1187,45 @@ describe('acp-store', () => {
       )
       expect(useAcpStore.getState().promptQueues['s1'].map((q) => q.id)).toEqual(['q-steer'])
       expect(invoke).not.toHaveBeenCalledWith('acp_cancel_prompt', expect.anything())
+    })
+
+    const landed = {
+      agentId: 'agent-1',
+      sessionId: 's1',
+      turnId: 'seed-turn',
+      steerId: 'q-steer',
+      content: [{ type: 'text' as const, text: 'use staging' }]
+    }
+
+    it('does not put a steer back when its reply was lost but it landed', async () => {
+      steerable()
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: string) => {
+        if (cmd === 'acp_steer_prompt') {
+          // The host recorded it, then the reply never came back.
+          useAcpStore.getState()._onUserSteer(landed, 7)
+          throw new AcpTransportError('outcome_unknown', 'no longer known')
+        }
+        return undefined
+      })
+
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+
+      expect(useAcpStore.getState().promptQueues['s1']).toEqual([])
+      expect(useAcpStore.getState().messages['s1'].map((m) => m.id)).toEqual(['steer:q-steer'])
+    })
+
+    it('drops a queued copy when the user_steer arrives after the item went back', async () => {
+      steerable()
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: string) => {
+        if (cmd === 'acp_steer_prompt') throw new AcpTransportError('outcome_unknown', 'gone')
+        return undefined
+      })
+      await expect(useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')).rejects.toThrow()
+      expect(useAcpStore.getState().promptQueues['s1'].map((q) => q.id)).toEqual(['q-steer'])
+
+      useAcpStore.getState()._onUserSteer(landed, 7)
+
+      expect(useAcpStore.getState().promptQueues['s1']).toEqual([])
     })
 
     it('keeps cancel-and-send for an agent without steering', async () => {

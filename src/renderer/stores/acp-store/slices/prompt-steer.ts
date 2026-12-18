@@ -22,6 +22,34 @@ import type { AcpState } from '../types'
  */
 export type SteerAttempt = 'injected' | 'promptRequired' | 'unavailable'
 
+/**
+ * Steers the host recorded (`user_steer`), by session and steer id. A steer
+ * whose reply was lost may still have landed; `sendQueuedPromptNow` reads this
+ * so it never puts a landed steer back in the queue. Bounded: the oldest
+ * entries go first.
+ */
+const landedSteers = new Set<string>()
+const MAX_LANDED_STEERS = 256
+
+/** `_onUserSteer`: the host recorded this steer. */
+export function noteLandedSteer(sessionId: SessionId, steerId: string): void {
+  landedSteers.add(`${sessionId}|${steerId}`)
+  if (landedSteers.size > MAX_LANDED_STEERS) {
+    const oldest = landedSteers.values().next().value
+    if (oldest !== undefined) landedSteers.delete(oldest)
+  }
+}
+
+/** Whether the host recorded this steer (and forget it: one answer per steer). */
+export function takeLandedSteer(sessionId: SessionId, steerId: string): boolean {
+  return landedSteers.delete(`${sessionId}|${steerId}`)
+}
+
+/** Test-only: forget every landed steer. */
+export function _resetLandedSteersForTesting(): void {
+  landedSteers.clear()
+}
+
 /** Whether the session's agent takes input into its running turn. */
 export function sessionCanSteer(state: AcpState, sessionId: SessionId): boolean {
   const session = state.sessions[sessionId]
@@ -45,6 +73,8 @@ export async function steerQueuedPrompt(
   try {
     const reply = await acpApi.steerPrompt(session.agentId, sessionId, item.blocks, item.id)
     outcome = reply.outcome === 'injected' ? 'injected' : 'promptRequired'
+    // Answered: the landed mark has done its job.
+    takeLandedSteer(sessionId, item.id)
   } catch (err) {
     // The roster said yes but the host disagrees (a restarted agent without
     // steering): fall back to cancel-and-send.

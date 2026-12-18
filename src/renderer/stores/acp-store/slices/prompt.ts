@@ -103,7 +103,7 @@ import {
   clearPromptReconcile,
   recheckPendingPrompt
 } from './prompt-reconcile'
-import { steerQueuedPrompt } from './prompt-steer'
+import { steerQueuedPrompt, takeLandedSteer } from './prompt-steer'
 import { clampLiveToolCallFields, flushCoalescedSync } from './transcript'
 
 /** Send the next queued prompt after the current turn closes. */
@@ -1041,6 +1041,9 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         item.displayBlocks ? { displayBlocks: item.displayBlocks } : undefined
       )
     } catch (err) {
+      // A steer whose reply was lost may still have landed: its `user_steer`
+      // already showed it, so putting it back would send it twice.
+      if (takeLandedSteer(sessionId, item.id)) return
       set((s) => ({
         promptQueues: {
           ...s.promptQueues,

@@ -92,6 +92,7 @@ import type {
   OpenCodeSessionNotice
 } from '../types'
 import { clearPromptReconcile, clearPromptReconcileForTurn } from './prompt-reconcile'
+import { noteLandedSteer } from './prompt-steer'
 import {
   anchorIndex,
   newestOfPreviousBand,
@@ -1444,6 +1445,22 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
   // before the agent's next update, so the reply after it opens its own
   // bubble below it.
   _onUserSteer: (e, eventSeq) => {
+    // The steer landed: a copy back in the queue (its reply was lost and the
+    // send put it back) must not run again.
+    if (e.steerId) {
+      noteLandedSteer(e.sessionId, e.steerId)
+      const queued = get().promptQueues[e.sessionId] ?? []
+      if (queued.some((item) => item.id === e.steerId)) {
+        set((s) => ({
+          promptQueues: {
+            ...s.promptQueues,
+            [e.sessionId]: (s.promptQueues[e.sessionId] ?? []).filter(
+              (item) => item.id !== e.steerId
+            )
+          }
+        }))
+      }
+    }
     if (isHistoryCoveredEvent(e.sessionId, eventSeq)) return
     // Commit the agent text still in the coalesce buffer first: it came
     // before the steer and belongs above its bubble.
