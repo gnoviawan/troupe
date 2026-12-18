@@ -114,7 +114,7 @@ pub fn account_chip<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChi
         .items_center()
         .min_w(0.0)
         .radius(6.0)
-        .hover(c.foreground.alpha(0.06))
+        .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
         .disabled(view.switching)
         .child(lead)
         .child(text(view.name.clone()).font(label_font).color(c.muted_foreground).single_line().truncate().max_w(96.0));
@@ -131,7 +131,7 @@ pub fn account_chip<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChi
                 .gap(4.0)
                 .items_center()
                 .child(text(r.short.clone()).font(label_font).color(tone_ink(t, r.tone)).single_line().truncate().max_w(96.0))
-                .child(text(format!("{}%", r.percent)).font(label_font).color(tone_ink(t, r.tone)).single_line()),
+                .child(text(format!("{}%", r.percent)).font(label_font.features("'tnum' 1")).color(tone_ink(t, r.tone)).single_line()),
         );
     }
     if !view.switching {
@@ -168,7 +168,7 @@ pub fn account_chip<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChi
             .child(mark);
         if !r.disabled {
             let (pick, id) = (on.clone(), r.id.clone());
-            item = item.hover(c.foreground.alpha(0.06)).on_press(move |s: &mut S| pick(s, provider, AccountAct::Choose(id.clone())));
+            item = item.hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS)).on_press(move |s: &mut S| pick(s, provider, AccountAct::Choose(id.clone())));
         }
         list = list.child(item);
     }
@@ -184,7 +184,7 @@ pub fn account_chip<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChi
             .py(6.0)
             .items_center()
             .radius(6.0)
-            .hover(c.foreground.alpha(0.06))
+            .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
             .focusable(true)
             .child(text("Manage accounts").font(sans(12.0, 400.0, 16.0)).color(c.foreground).grow(1.0))
             .child(icon(&i::EXTERNAL_LINK, 12.0).color(c.muted_foreground).a11y_hidden())

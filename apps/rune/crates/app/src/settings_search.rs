@@ -46,7 +46,11 @@ impl State {
     /// `openResult`: the page, its closed disclosure opened, the row scrolled to and marked.
     pub(crate) fn open_search_result(&mut self, w: Window, entry: &'static Entry, tx: &mut rune::Tx) {
         log::info!("[settings] search result opens {} (row: {})", entry.page, entry.anchor.is_some());
+        let before = self.window_page(w).id;
         self.pick_page(w, entry.page);
+        if entry.anchor.is_none() && entry.page != before {
+            tx.scroll_to_y(PAGE_SCROLL, 0.0);
+        }
         if let Some(id) = entry.reveal
             && !self.settings_ui.open.contains(&id)
         {
@@ -73,8 +77,11 @@ impl State {
         }
     }
 
-    /// Each poll: the scroll a late row asked for.
+    /// Each poll: the focus Settings asked for, and the scroll a late row asked for.
     pub(crate) fn settings_rescroll_tick(&mut self, tx: &mut rune::Tx) {
+        if let Some(key) = self.settings_ui.refocus.take() {
+            tx.focus(key, true);
+        }
         if !std::mem::take(&mut self.settings_ui.rescroll) {
             return;
         }
@@ -139,6 +146,15 @@ pub(crate) fn field(s: &State, t: &'static Tokens, phone: bool) -> El {
     row().key("settings-search-band").w_full().px(12.0).pt(4.0).pb(8.0).child(well)
 }
 
+/// Where a result lives: "Group · Page", or the page alone when the group has its name
+/// ("Terminal", not "Terminal · Terminal").
+pub(crate) fn breadcrumb(group: Option<&str>, label: &str) -> String {
+    match group {
+        Some(group) if !group.eq_ignore_ascii_case(label) => format!("{group} · {label}"),
+        _ => label.to_owned(),
+    }
+}
+
 /// The rail's list while searching: the count and the results, or the empty state. On a phone
 /// the count hides (`hidden md:block`) and the results run along the strip.
 pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> Vec<El> {
@@ -181,10 +197,7 @@ pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> 
     for (i, hit) in hits.into_iter().enumerate() {
         let entry = hit.entry;
         let page = pages::find(all, entry.page);
-        let place = match page.group {
-            Some(group) => format!("{group} · {}", page.label),
-            None => page.label.to_owned(),
-        };
+        let place = breadcrumb(page.group, page.label);
         let words = col()
             .key("words")
             .min_w(0.0)
@@ -202,7 +215,10 @@ pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> 
             .radius(6.0)
             .items_center()
             .focusable(true)
-            // A list row's highlight: the hover wash, and Return presses the focused result.
+            // A list row's highlight: the hover wash, a firmer press, and Return presses the
+            // focused result.
+            .hover(c.foreground.alpha(0.04))
+            .press(c.foreground.alpha(0.08))
             .focus_highlight(c.foreground.alpha(0.04))
             .child(words)
             .on_press(move |s: &mut State, tx: &mut rune::Tx| s.open_search_result(w, entry, tx));

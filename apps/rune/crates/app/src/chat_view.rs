@@ -58,6 +58,7 @@ pub(crate) fn lenses() -> Lenses<State> {
         has_selection: |s: &State, session_id| s.session.chat.selection.held.as_ref().is_some_and(|h| h.session == session_id && !h.dragging && !h.cleared && s.selection_visible(h)),
         save_selection: |s: &mut State, tx| s.save_selection_note_written(tx),
         exit_select: |s: &mut State| s.close(crate::chat_select::MESSAGE_SELECT),
+        chat_scope: |s: &State, session_id| s.chat_scope(session_id),
     }
 }
 

@@ -362,13 +362,15 @@ pub fn cards_and_wires(
             let split = key.clone();
             let insert: Option<Box<dyn FnOnce([f32; 2]) -> El>> = marks.editing.then(|| {
                 Box::new(move |mid: [f32; 2]| {
-                    plus(
-                        t,
-                        edge_size,
-                        "Insert a step here".to_owned(),
-                        format!("automation-insert-{split}"),
+                    ui::paint::shadows(
+                        plus(
+                            t,
+                            edge_size,
+                            "Insert a step here".to_owned(),
+                            format!("automation-insert-{split}"),
+                        ),
+                        &t.shadows.elevation_xs,
                     )
-                    .shadow(1.0, 2.0, rune::Color::BLACK.alpha(0.05))
                     .on_press(move |s: &mut State| {
                         let corner = [mid[0] + edge_size / 2.0, mid[1] - edge_size / 2.0];
                         let anchor = view_point(s, corner);

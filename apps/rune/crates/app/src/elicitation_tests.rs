@@ -120,7 +120,7 @@ fn stepper_keys_pick_page_move_and_cancel() {
 }
 
 #[test]
-fn a_phone_focuses_the_field_that_fails_and_a_select_clears() {
+fn a_phone_focuses_the_field_that_fails_and_a_select_lists_only_its_options() {
     let mut rt = chat_at((390.0, 844.0));
     ask(
         &mut rt,
@@ -128,19 +128,20 @@ fn a_phone_focuses_the_field_that_fails_and_a_select_clears() {
             "agentId": "agent-1", "sessionId": "chat-1", "requestId": "el-1", "mode": "form", "message": "Settings",
             "fields": [
                 { "name": "branch", "kind": "enum", "required": true, "title": "Branch", "options": [{ "value": "main", "label": "main" }] },
-                { "name": "runs", "kind": "integer", "required": false, "title": "Runs", "options": [] },
+                { "name": "runs", "kind": "integer", "required": true, "title": "Runs", "options": [] },
             ],
         }),
     );
+    let label = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.label);
     tap(&mut rt, "elicitation-field-branch-trigger");
-    tap(&mut rt, "option1");
-    tap(&mut rt, "elicitation-field-branch-trigger");
+    assert_eq!(label(&rt, "option0").as_deref(), Some("main"), "the list holds the options alone, no \"Select\" row to check");
+    assert!(!present(&rt, "option1"));
     tap(&mut rt, "option0");
-    assert_eq!(rt.state.session.chat.reader.form_of("el-1").map(|f| f.picks.contains_key("branch")), Some(false), "the Select row empties the field");
+    assert_eq!(rt.state.session.chat.reader.form_of("el-1").and_then(|f| f.picks.get("branch").cloned()), Some(vec!["main".to_owned()]));
     tap(&mut rt, "elicitation-accept-el-1");
     assert!(sent(&rt.state).is_empty());
-    assert_eq!(focused(&mut rt).as_deref(), Some("elicitation-field-branch-trigger"), "focus moves to the failing field");
-    assert!(present(&rt, "elicitation-error-branch"), "with the reason under it");
+    assert_eq!(focused(&mut rt).as_deref(), Some("elicitation-field-runs"), "focus moves to the failing field");
+    assert!(present(&rt, "elicitation-error-runs"), "with the reason under it");
 
     tap(&mut rt, "elicitation-field-runs");
     press(&mut rt, Key::Text("4x".into()));
@@ -195,4 +196,43 @@ fn the_question_batch_minimises_to_a_bar_with_its_step_and_resumes() {
 
 fn texts(rt: &Runtime<State>) -> Vec<String> {
     rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+}
+
+/// The card's footer says "esc close": it takes focus as it appears, in the empty composer's
+/// place, so its keys work before any click (S12 of the December 2026 UI audit).
+#[test]
+fn a_question_card_takes_focus_as_it_appears_so_its_keys_work_at_once() {
+    let mut rt = chat_at((1280.0, 800.0));
+    // The field stays disabled until a host is set. A quiet host starts no socket thread.
+    rt.update_if(|s, _| {
+        s.session.host = Some(crate::host::Host::quiet());
+        true
+    });
+    rt.frame(0.06);
+    tap(&mut rt, "composer-chat-chat-1-field");
+    assert_eq!(focused(&mut rt).as_deref(), Some("composer-chat-chat-1-field"), "the empty composer has focus");
+    ask(&mut rt, batch());
+    assert_eq!(focused(&mut rt).as_deref(), Some("elicitation-option-scope-0"), "the first option takes focus");
+    press(&mut rt, Key::Down);
+    assert_eq!(focused(&mut rt).as_deref(), Some("elicitation-option-scope-1"), "arrows move at once");
+    press(&mut rt, Key::Escape);
+    assert_eq!(sent(&rt.state), [json!({ "agentId": "agent-1", "requestId": "el-q", "action": "cancel", "content": null })], "Escape closes it at once");
+}
+
+/// Focus the user holds outside the chat (here the rail's Search; a terminal, another pane or
+/// a side panel alike) stays: the card takes focus only from inside its own pane.
+#[test]
+fn a_question_card_leaves_focus_outside_the_chat_alone() {
+    let mut rt = chat_at((1280.0, 800.0));
+    rt.update(|_, tx| tx.focus("rail-search".to_owned(), false));
+    rt.frame(0.08);
+    rt.frame(0.09);
+    assert_eq!(focused(&mut rt).as_deref(), Some("rail-search"));
+    ask(&mut rt, batch());
+    assert_eq!(focused(&mut rt).as_deref(), Some("rail-search"));
+    // It mounts once: frames after it appeared take nothing either.
+    for n in 0..5 {
+        rt.frame(0.3 + f64::from(n) * 0.05);
+    }
+    assert_eq!(focused(&mut rt).as_deref(), Some("rail-search"));
 }

@@ -41,7 +41,6 @@ fn round(t: &Tokens, key: &str, glyph: &'static rune::Icon, label: String) -> El
         .radius(22.0)
         .center()
         .hover(ink.alpha(0.1))
-        .cursor(rune::Cursor::Pointer)
         .focusable(true)
         // `focus-visible:ring-2 ring-primary-foreground/40`.
         .focus_ring(2.0, 0.0, ink.alpha(0.4))
@@ -100,6 +99,7 @@ pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option
             // The fitted rectangle itself, so a press in the bands beside it reaches the slide.
             .aspect_fit(w.max(1) as f32 / h.max(1) as f32)
             .pixels_fit(picture.pixels(), SurfaceFit::Fill)
+            .cursor(rune::Cursor::Default)
             .on_press(|_: &mut S| {});
         middle = middle.child(col().absolute(0.0, 0.0).w_full().h_full().px(16.0).items_center().justify_center().child(image.role("image")));
     }

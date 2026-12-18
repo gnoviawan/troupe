@@ -77,6 +77,28 @@ fn without_traffic_lights_or_collapsed_the_mark_centres_on_the_icon_column() {
     }
 }
 
+/// Given the toggle while collapsed (and no traffic lights), the header shows it on the icon
+/// column in the mark's place, so the control that expands the rail stays in the rail.
+#[test]
+fn a_collapsed_header_given_the_toggle_keeps_it_on_the_icon_column() {
+    fn view(&(collapsed, lights): &(bool, f32), _: &mut rune::Cx<(bool, f32)>) -> rune::El {
+        let t = theme::tokens("termul", true);
+        rail_header(t, collapsed, Some(rune::el().key("toggle").w(28.0).h(28.0)), lights)
+    }
+    let rects = |collapsed: bool, lights: f32| {
+        let mut rt = Runtime::new((collapsed, lights), view, (COLLAPSED_RAIL, TOP_ROW), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.elements().into_iter().filter_map(|e| e.key.map(|k| (k.to_string(), e.rect))).collect::<Vec<_>>()
+    };
+    let collapsed = rects(true, 0.0);
+    let toggle = rect_of(&collapsed, "toggle").expect("the toggle");
+    assert_eq!(toggle[0] + toggle[2] / 2.0, COLLAPSED_RAIL / 2.0, "centred on the icon column");
+    assert_eq!(toggle[1] + toggle[3] / 2.0, TOP_ROW / 2.0, "on the top row's centre");
+    assert_eq!(rect_of(&collapsed, "rail-header-mark"), None, "in the mark's place");
+    // With the lights over the header, the mark stays and the caller keeps its own toggle.
+    assert!(rect_of(&rects(true, 82.0), "rail-header-mark").is_some());
+}
+
 #[test]
 fn the_traffic_lights_centre_on_the_top_row() {
     assert_eq!(TRAFFIC_LIGHTS.1 + 14.0 / 2.0, TOP_ROW / 2.0);

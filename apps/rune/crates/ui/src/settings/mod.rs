@@ -164,6 +164,7 @@ pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El 
             .label(label.to_owned())
             .w(32.0)
             .h(30.0)
+            .radius(6.0)
             .items_center()
             .justify_center()
             .child(icon(g, 14.0).color(c.muted_foreground).a11y_hidden())
@@ -171,7 +172,7 @@ pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El 
         if disabled {
             b = b.opacity(0.35);
         } else {
-            b = wire(&key, b.focusable(true).press(c.foreground.alpha(0.06)));
+            b = wire(&key, b.focusable(true).hover(c.foreground.alpha(0.04)).press(c.foreground.alpha(0.08)));
         }
         b
     };
@@ -213,7 +214,7 @@ pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El 
             // technology, and with no press.
             b = b.opacity(0.4).disabled(true);
         } else {
-            b = b.focusable(true).hover(c.secondary);
+            b = b.focusable(true).hover(c.secondary).press(c.foreground.alpha(0.08));
             b = wire(&format!("{}-reset", s.key), b);
         }
         out = out.child(b);
@@ -346,6 +347,7 @@ pub fn filter(
             .center()
             .radius(6.0)
             .hover(c.foreground.alpha(0.04))
+            .press(c.foreground.alpha(0.08))
             .child(icon(x, 13.0).color(c.muted_foreground))
             .pin(None, Some(if coarse { 0.0 } else { 4.0 }), Some(if coarse { 0.0 } else { 4.0 }), None);
         out = out.child(wire_clear(clear));
@@ -391,6 +393,9 @@ pub fn segmented(t: &Tokens, key: &str, label: &str, options: &[(&str, Option<us
             .child(words);
         if on {
             b = shadows(b.fill(c.muted), &t.shadows.shadow_control);
+        } else {
+            // The same washes as a rail row: hover, then a firmer press.
+            b = b.hover(c.foreground.alpha(0.04)).press(c.foreground.alpha(0.08));
         }
         out = out.child(wire(i, b));
     }

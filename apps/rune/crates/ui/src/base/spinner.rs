@@ -1,5 +1,7 @@
 //! `Spinner` (`components/ui/spinner.tsx`): the comet ring, a full ring that fades into its tail
-//! with a dot at its head, one lap every 500 ms. Reduced motion holds it still. The ring is drawn
+//! with a dot at its head, one lap every 500 ms. Reduced motion holds it still: the spinner reads
+//! the window's setting itself ([`crate::base::shimmer_text::reduced_motion`]), so no caller has
+//! to remember to pass it. The ring is drawn
 //! from short arcs whose opacity climbs to the head, as the CSS conic gradient does.
 
 use std::sync::OnceLock;
@@ -72,8 +74,10 @@ impl Spinner {
         self
     }
 
-    /// The ring in `ink` (the web client's `currentColor`); `still` under reduced motion.
+    /// The ring in `ink` (the web client's `currentColor`). It holds still when `still` or when
+    /// the window reduces motion.
     pub fn build(self, ink: rune::Color, still: bool) -> El {
+        let still = still || crate::base::shimmer_text::reduced_motion();
         let ring = icon(comet(), self.size).color(ink);
         let ring = if still { ring } else { ring.looping(LoopSpec::rotation(0.5)) };
         match self.label {
@@ -88,3 +92,7 @@ impl Default for Spinner {
         Spinner::new()
     }
 }
+
+#[cfg(test)]
+#[path = "spinner_tests.rs"]
+mod tests;

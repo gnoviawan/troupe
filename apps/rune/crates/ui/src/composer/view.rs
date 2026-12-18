@@ -465,7 +465,12 @@ fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, lay
             .role("button")
             .label("Add to chat")
             .focusable(!spec.disabled)
-            .child(icon(&i::PLUS, 20.0).color(c.muted_foreground))
+            // The ghost button's wash (`secondary` is the card's own fill in dark themes): one on
+            // hover, a second stacked under a press.
+            .hover(c.foreground.alpha(crate::base::button::GHOST_HOVER))
+            .press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
+            .hover_group()
+            .child(icon(&i::PLUS, 20.0).color(c.muted_foreground).group_color(c.foreground))
             .on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
     }
     let open = hooks.add_menu.clone();
@@ -474,10 +479,14 @@ fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, lay
         .w(32.0)
         .h(32.0)
         .center()
+        .radius(8.0)
         .role("button")
         .label("Add to chat")
         .focusable(!spec.disabled)
-        .child(icon(&i::PLUS, 16.0).color(c.muted_foreground))
+        .hover(c.foreground.alpha(crate::base::button::GHOST_HOVER))
+        .press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
+        .hover_group()
+        .child(icon(&i::PLUS, 16.0).color(c.muted_foreground).group_color(c.foreground))
         .on_press(move |s: &mut S| open(s, true));
     let pick = |id: &'static str| {
         let add = hooks.add.clone();
@@ -831,6 +840,8 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         );
     // At rest the row is the toolbar's middle, between its two groups.
     let input_row = if rest { input_row.grow(1.0).min_w(0.0) } else { input_row.w_full() };
+    // The row around the field reads as the field: a press there types, so the I-beam, not a hand.
+    let input_row = input_row.cursor(rune::Cursor::Text);
     let input_row = if spec.fold == Fold::Off {
         let field_key = format!("{}-field", spec.key);
         input_row.on_press(move |_: &mut S, tx: &mut rune::Tx| tx.focus(field_key.clone(), false))
@@ -926,7 +937,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     let (toolbar, input_row) = if rest {
         // The body's empty area (between and around the groups) opens it too.
         let open = hooks.open.clone();
-        let toolbar = toolbar.gap(6.0).child(input_row).on_press(move |s: &mut S, tx: &mut rune::Tx| open(s, tx));
+        let toolbar = toolbar.gap(6.0).child(input_row).cursor(rune::Cursor::Text).on_press(move |s: &mut S, tx: &mut rune::Tx| open(s, tx));
         (toolbar, None)
     } else {
         (toolbar, Some(input_row))

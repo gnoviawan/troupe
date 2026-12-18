@@ -259,3 +259,24 @@ fn a_browser_consent_answer_pressed_before_the_card_armed_sends_nothing() {
         [json!({ "agentId": "agent-1", "requestId": "host:ticket-1", "optionId": "allow_session" })]
     );
 }
+
+/// The question card's footer says "esc close": as it appears (nothing has focus, or focus is
+/// in its own pane) it takes focus on its first option, so Escape works before any click
+/// (S12 of the December 2026 UI audit).
+#[test]
+fn a_question_card_takes_focus_as_it_appears_so_escape_closes_it_at_once() {
+    let mut rt = chat();
+    ask(
+        &mut rt,
+        json!({ "_onQuestionRequest": [{
+            "agentId": "agent-1", "sessionId": "chat-1", "questionId": "q-7", "question": "Which branch?",
+            "options": [{ "value": "main", "label": "main" }, { "value": "dev", "label": "dev" }],
+        }, 6] }),
+    );
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some("question-option-0"), "the first option takes focus");
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    settle(&mut rt);
+    assert!(rt.state.session.chat.acp.pending_questions.is_empty(), "Escape closes the question at once");
+}

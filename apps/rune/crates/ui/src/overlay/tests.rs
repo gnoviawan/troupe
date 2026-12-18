@@ -525,3 +525,50 @@ fn right_opens_the_focused_rows_submenu_and_does_nothing_on_a_plain_row() {
     let line = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tools-item0")).expect("the submenu row");
     assert_eq!(line.label.as_deref(), Some("Computer Use"));
 }
+
+/// The ✕ on a dialog and on a modal: a ghost button big enough to hit, in the Tab order.
+#[test]
+fn dialog_and_modal_close_buttons_are_focusable_and_big_enough_to_hit() {
+    #[derive(Default)]
+    struct M {
+        modal_open: bool,
+        closed: u32,
+    }
+    fn modal_view(s: &M, _: &mut Cx<M>) -> El {
+        let t = theme::tokens("termul", true);
+        let mut layer = Vec::new();
+        if s.modal_open {
+            Modal::new("group", "Create new group")
+                .child(rune::text("Body"))
+                .open(true)
+                .on_close(|s: &mut M| {
+                    s.modal_open = false;
+                    s.closed += 1;
+                })
+                .build(t, &mut layer);
+        } else {
+            Dialog::new("bug", "Report a bug")
+                .open(true)
+                .on_close(|s: &mut M| s.closed += 1)
+                .build(t, &mut layer);
+        }
+        root(col(), layer)
+    }
+    for (modal, min) in [(false, 32.0), (true, 28.0)] {
+        let mut rt = Runtime::new(M { modal_open: modal, closed: 0 }, modal_view, (800.0, 600.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        let close = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("close") && !e.exiting).expect("the close button");
+        assert!(close.rect[2] >= min && close.rect[3] >= min, "modal {modal}: at least {min} points: {:?}", close.rect);
+        assert!(close.focusable, "modal {modal}: Tab reaches the close button");
+        assert_eq!(close.label.as_deref(), Some("Close"));
+        rt.key(KeyEvent { key: Key::Tab, mods: Mods::default() });
+        rt.frame(0.016);
+        let focus = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focus.as_deref(), Some("close"), "modal {modal}: the ✕ is the only stop, so Tab lands on it");
+        let (x, y) = rt.find("close").expect("the close button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.032);
+        assert_eq!(rt.state.closed, 1, "modal {modal}: a press closes");
+    }
+}

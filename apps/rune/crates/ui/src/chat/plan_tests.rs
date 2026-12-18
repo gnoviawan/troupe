@@ -84,7 +84,7 @@ fn motion_specs_match_the_react_panel() {
     assert_eq!(ICON_POP[0].opacity, 0.0, "iconPop fades the new mark in");
     assert_eq!(ICON_POP[0].scale, 0.96);
     assert_eq!(ICON_POP[1].at, 0.25, "ICON_ENTER: 250 ms");
-    assert_eq!(ICON_POP[1].easing, rune::Easing::EASE_IN_OUT);
+    assert_eq!(ICON_POP[1].easing, rune::Easing::EASE_OUT, "an entrance eases out");
     assert!(status_pop(false).is_some());
     assert_eq!(status_pop(true), None);
     let t = theme::tokens("termul", true);

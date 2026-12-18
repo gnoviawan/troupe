@@ -79,8 +79,9 @@ pub fn viewer<S: 'static>(
         .grow(1.0)
         .min_h(0.0)
         .center()
+        .cursor(rune::Cursor::Default)
         .on_press(close)
-        .child(picture.on_press(|_: &mut S| {}));
+        .child(picture.cursor(rune::Cursor::Default).on_press(|_: &mut S| {}));
     let foot = row()
         .key("viewer-footer")
         .w_full()

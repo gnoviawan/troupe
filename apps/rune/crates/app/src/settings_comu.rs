@@ -194,7 +194,7 @@ pub fn app_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         out.push(pv::failure(t, "comu-switch-error", error));
     }
     out.push(described(t, "comu-general", "General", "", vec![], vec![card(t, "comu-general-card", vec![
-        pv::switch(t, k, w, "settings-comu-enabled", "Enable Computer Use (Troupe Comu)", "Let agents inspect and operate native desktop apps on this machine using the comu_* tools. Troupe itself is always off-limits.", policy.enabled, locked, |enabled| json!({ "op": "set_enabled", "enabled": enabled })),
+        pv::switch(t, k, w, "settings-comu-enabled", "Enable Computer Use", "Let agents see and operate the desktop apps on this computer that you allow below. Troupe itself is always off-limits.", policy.enabled, locked, |enabled| json!({ "op": "set_enabled", "enabled": enabled })),
         pv::switch(t, k, w, "settings-comu-cursor", "Show virtual agent cursor", "Draw a click-through agent cursor badge over target windows while an agent clicks, drags, or types.", policy.cursor_enabled, locked || !policy.enabled, |enabled| json!({ "op": "set_cursor_enabled", "enabled": enabled })),
         pv::switch(t, k, w, "settings-comu-screen-indicator", "Show screen-edge indicator", "Glow around every screen edge, with a label naming the agent, while an agent uses this computer.", policy.screen_indicator_enabled, locked || !policy.enabled, |enabled| json!({ "op": "set_screen_indicator_enabled", "enabled": enabled })),
     ])]));

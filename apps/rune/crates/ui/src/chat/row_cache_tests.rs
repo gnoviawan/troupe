@@ -56,6 +56,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         keeps_notes: |_, _| true,
         has_selection: |_, _| false,
         save_selection: |_, _| false,
+        chat_scope: |_, _| None,
         exit_select: |s: &mut S| {
             s.reader.exit_select(None);
         },

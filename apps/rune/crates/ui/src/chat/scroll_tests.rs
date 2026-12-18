@@ -60,6 +60,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         keeps_notes: |_, _| false,
         has_selection: |_, _| false,
         save_selection: |_, _| false,
+        chat_scope: |_, _| None,
         exit_select: |_| {},
     };
     transcript(theme::tokens("termul", true), s, "c1", lenses, Hooks::default())

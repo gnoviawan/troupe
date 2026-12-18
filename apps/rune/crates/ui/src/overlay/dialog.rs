@@ -137,18 +137,10 @@ impl Dialog {
             panel = panel.child(row().key("footer").w_full().justify_end().gap(8.0).children(self.footer));
         }
         if !alert {
-            let x = theme::icons::named("X").expect("bundled icon");
-            let button = close.press(
-                row()
-                    .key("close")
-                    .role("button")
-                    .label("Close")
-                    .size(16.0, 16.0)
-                    .radius(8.0)
-                    .opacity(0.7)
-                    .child(icon(x, 16.0).color(c.foreground)),
-            );
-            panel = panel.child(row().key("corner").absolute(0.0, 17.0).w_full().pr(17.0).justify_end().child(button));
+            // A 32 px ghost ✕ whose glyph keeps the old 16 px spot (17 in from the top and the
+            // right edge), so the title clears it as before.
+            let button = close.press(super::close_button(t, "Close", 32.0));
+            panel = panel.child(row().key("corner").absolute(0.0, 9.0).w_full().pr(9.0).justify_end().child(button));
         }
         let panel = close.surface(shadows(panel, &t.shadows.elevation_lg));
         layer.push(scrim(format!("{}-scrim", self.key), c.overlay.alpha(wash)));
@@ -268,7 +260,7 @@ impl ConfirmDialog {
                 .children(self.extra.map(|extra| extra.mt(8.0))),
         );
         let disabled = self.loading;
-        let mut cancel_button = Button::new(self.cancel_label).variant(ButtonVariant::Ghost).size(ButtonSize::Sm).disabled(disabled).build(t).key("cancel");
+        let mut cancel_button = Button::new(self.cancel_label).variant(ButtonVariant::Outline).size(ButtonSize::Sm).disabled(disabled).build(t).key("cancel");
         let confirm_variant = if danger { ButtonVariant::Destructive } else { ButtonVariant::Default };
         let label = if self.loading { "Loading...".to_owned() } else { self.confirm_label };
         let mut confirm_button = Button::new(label).variant(confirm_variant).size(ButtonSize::Sm).disabled(disabled).build(t).key("confirm");

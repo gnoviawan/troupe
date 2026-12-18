@@ -112,7 +112,7 @@ pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, com
         .gap(6.0)
         .items_center()
         .radius(8.0)
-        .hover(c.foreground.alpha(0.06))
+        .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
         .child(icon(glyph, 14.0).color(ink))
         .on_press(move |s: &mut S| toggle(s, ControlAct::ModeMenu(!open)));
     chip = if compact {
@@ -167,7 +167,7 @@ pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, com
                 .py(6.0)
                 .items_start()
                 .radius(6.0)
-                .hover(c.foreground.alpha(0.06))
+                .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
                 .focusable(true)
                 .child(icon(glyph, 16.0).color(if *group == Risk::Danger { c.warning } else { c.muted_foreground }))
                 .child(words)
@@ -282,13 +282,13 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
             .items_center()
             .child(el().size(6.0, 6.0).radius(3.0).fill(dot))
             .child(text(name.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).grow(1.0))
-            .child(text(token_count(n)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+            .child(text(token_count(n)).font(sans(12.0, 400.0, 16.0).features("'tnum' 1")).color(c.muted_foreground))
     };
-    // `RollingText`: the digits roll to their new value on the 400 ms curve of the ring and bar;
+    // `RollingText`: the digits roll to their new value in 300 ms (the ceiling for a live readout);
     // reduced motion lands the value at once (`motion-reduce:transition-none`).
     let kit = theme::kit(&t.family, t.dark);
     let rolling = |name: String, label: String, ink: rune::Color| {
-        rune_kit::RollingText::new(name, label).font(sans(12.0, 400.0, 16.0)).color(ink).duration(0.4).reduced_motion(crate::base::shimmer_text::reduced_motion()).build(kit)
+        rune_kit::RollingText::new(name, label).font(sans(12.0, 400.0, 16.0).features("'tnum' 1")).color(ink).duration(0.3).reduced_motion(crate::base::shimmer_text::reduced_motion()).build(kit)
     };
     let card = col()
         .key(format!("{key}-context-card"))

@@ -15,7 +15,7 @@ use ui::base::Switch;
 use ui::overlay::{Menu, MenuItem};
 use ui::settings::{Stepper, card, described, group, notice, segmented, setting, stepper, switch_row};
 use ui::type_::{mono, sans};
-use ui::{Button, ButtonSize, Input, Textarea};
+use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
 
 use crate::State;
 use crate::sync::Pending;
@@ -236,7 +236,7 @@ impl State {
     }
 
     /// `addProfile`: a profile of `agent`, a copy of `base` when given, named after `stem`, opened.
-    pub(crate) fn subagents_add(&mut self, agent: &str, stem: &str, base: Option<Object>) {
+    pub(crate) fn subagents_add(&mut self, agent: &str, stem: &str, base: Option<Object>) -> String {
         let profiles = self.subagents_view().map(|v| rules::profiles_of(&v)).unwrap_or_default();
         let id = rules::unique_id(stem, &profiles);
         let profile = match base {
@@ -249,6 +249,7 @@ impl State {
         self.subagents_commit_open();
         self.subagents_change(Change::Add(profile));
         self.subagents_expand(&id);
+        id
     }
 
     pub(crate) fn subagents_edit(&mut self, id: &str, pairs: &[(&str, Value)]) {
@@ -333,7 +334,7 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer:
             let agent = dup["agentId"].as_str().unwrap_or_default().to_owned();
             let implicit = dup.get("implicit") == Some(&json!(true));
             let stem = if implicit { rules::agent_short_name(&agent) } else { dup["id"].as_str().unwrap_or_default().to_owned() };
-            s.subagents_add(&agent, &stem, Some(rules::stored(&dup)));
+            let _ = s.subagents_add(&agent, &stem, Some(rules::stored(&dup)));
         }))
         .separator()
         .item(delete);
@@ -450,11 +451,24 @@ pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
     let profiles = rules::profiles_of(&view);
     let first = profiles.iter().find(|p| p.get("agentName").is_some_and(|n| !n.is_null())).and_then(|p| p["agentId"].as_str()).map(str::to_owned);
     let on = profiles.iter().filter(|p| p.get("enabled") == Some(&json!(true)) && p.get("agentName").is_some_and(|n| !n.is_null())).count();
-    let add = Button::new("Add profile").size(ButtonSize::Sm).icon(glyph("Plus")).disabled(first.is_none()).build(t).key("add-profile").on_press(move |s: &mut State| {
-        if let Some(agent) = first.clone() {
-            s.subagents_add(&agent, &rules::agent_short_name(&agent), None);
-        }
-    });
+    // Secondary, as every other settings "Add" action (Profiles, MCP servers, Accounts).
+    let add = Button::new("Add profile")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Sm)
+        .icon(glyph("Plus"))
+        .disabled(first.is_none())
+        .build(t)
+        .key("add-profile")
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+            if let Some(agent) = first.clone() {
+                let id = s.subagents_add(&agent, &rules::agent_short_name(&agent), None);
+                // The new profile opens at the end of the list, often below the fold: bring
+                // its editor into view and put the caret in its Name.
+                tx.scroll_into_view_in(crate::settings_search::PAGE_SCROLL, format!("subagent-profile-{id}"));
+                // One profile is open at a time, so its Name is the only `name-input`.
+                tx.focus("name-input", false);
+            }
+        });
     let rows: Vec<El> = if profiles.is_empty() {
         vec![setting(t, "no-agents", "No agents yet", "Install an agent and its default profile appears here.", None)]
     } else {

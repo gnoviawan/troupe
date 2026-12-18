@@ -28,6 +28,9 @@ static ALIVE_IN: [Beat; 2] = [
     Beat::new(0.15).opacity(1.0).easing(Easing::cubic(0.23, 1.0, 0.32, 1.0)),
 ];
 
+/// The tab close button's hit square: the whole 24 px close slot, its 11 px X centred in it.
+pub(super) const CLOSE_HIT: f32 = 24.0;
+
 pub(super) fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
@@ -213,7 +216,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
         EditorSlot::Saved => format!("Close {file_name}"),
         EditorSlot::Idle => "Close tab".to_owned(),
     };
-    let mut close_slot = row().w(24.0).h(32.0).center();
+    let mut close_slot = row().w(CLOSE_HIT).h(32.0).center();
     if dirty {
         close_slot = close_slot.child(
             el().key(format!("tab-dirty-{}", tab.id()))
@@ -241,9 +244,13 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
         .role("button")
         .label(close_label.clone())
         .help(close_label)
-        .size(16.0, 16.0)
+        // The whole 24 px slot is the target; its own wash answers hover and press.
+        .size(CLOSE_HIT, CLOSE_HIT)
         .radius(6.0)
         .center()
+        .hover(c.secondary)
+        // `secondary` is opaque, so the press stacks a translucent wash to read as held.
+        .press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
         .focusable(active && !close_guarded)
         .disabled(close_guarded)
         .group_opacity(if matches!(slot, EditorSlot::Saved) || (active && !dirty) { 1.0 } else { 0.0 }, 1.0)
@@ -327,7 +334,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
     chrome = if active {
         shadows(chrome.fill(c.keycap_fill), &t.shadows.keycap_shadow)
     } else {
-        chrome.hover(c.secondary)
+        chrome.hover(c.secondary).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
     };
     if matches!(tab, Tab::AgentChat { .. }) && chat.busy {
         let edge = el().key(format!("tab-live-{}", tab.id()))

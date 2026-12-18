@@ -122,10 +122,25 @@ fn submit_project_origin(s: &mut State) {
 fn ready<P: serde::de::DeserializeOwned>(s: &State, t: &Tokens, which: Which) -> Result<P, El> {
     match &s.policies.scope(Kind::Browser, which).resource {
         Resource::Loading => Err(pv::loading(t, LOADING)),
-        Resource::Error(f) => Err(pv::failure(t, "browser-error", &crate::settings_policy::describe(Kind::Browser, f))),
+        Resource::Error(f) => Err(unavailable(t, which, &crate::settings_policy::describe(Kind::Browser, f))),
         Resource::Ready(policy) => serde_json::from_value(policy.clone())
             .map_err(|_| pv::failure(t, "browser-error", "Troupe could not read the browser rules this host sent.")),
     }
+}
+
+/// A failed read: what went wrong, where the rules live, and Try again to read them again.
+fn unavailable(t: &Tokens, which: Which, message: &str) -> El {
+    let body = format!("{message} The rules are kept on the computer Troupe runs on. Try again, and if it keeps failing, restart Troupe on that computer.");
+    let retry = Button::new("Try again")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Xs)
+        .build(t)
+        .key("browser-retry")
+        .on_press(move |s: &mut State| {
+            log::info!("[settings] browser rules: try again ({which:?})");
+            s.policy_open(Kind::Browser, which);
+        });
+    ui::settings::toned_notice_with(t, "browser-error", ui::settings::Tone::Danger, &body, Some(retry)).role("alert")
 }
 
 #[allow(clippy::too_many_arguments)]

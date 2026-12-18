@@ -94,7 +94,7 @@ impl Switch {
             .radius(PILL)
             .fill(thumb);
         if self.size == SwitchSize::Ios {
-            knob_el = knob_el.shadow(1.0, 2.0, rune::Color::BLACK.alpha(0.4));
+            knob_el = crate::paint::shadows(knob_el, &t.shadows.switch_thumb_shadow);
         }
         let mut e = row()
             .role("switch")
