@@ -46,6 +46,7 @@ type ExtraEventTypes =
   | 'claude_limit_action'
   | 'codex_limit_action'
   | 'antigravity_limit_action'
+  | 'user_steer'
 check<Same<Exclude<G.WsEventType, H.WsEventType>, ExtraEventTypes>>()
 check<Fits<H.WsEventType, G.WsEventType>>()
 check<Same<Omit<G.WsEvent, 'type'>, Omit<H.WsEvent, 'type'>>>()
@@ -263,7 +264,8 @@ describe('generated constants', () => {
       'device.paired',
       'device.approved',
       'device.revoked',
-      'device.enrolled'
+      'device.enrolled',
+      'user_steer'
     ])
   })
 })
