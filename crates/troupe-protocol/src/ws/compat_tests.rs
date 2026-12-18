@@ -1,0 +1,129 @@
+//! Mixed-version properties of the `/ws` contract (#3012, P1.1).
+//!
+//! A phone or a remote Rune client often runs a different Troupe version
+//! than the host it talks to. These properties pin the rules that let an
+//! older and a newer side keep understanding each other when a fix adds a
+//! field or a name.
+
+use proptest::prelude::*;
+use serde_json::{json, Value};
+
+use super::{ConnectLinkStatus, DeleteSessionPayload};
+
+fn opt<T: std::fmt::Debug + Clone + 'static>(
+    inner: impl Strategy<Value = T> + 'static,
+) -> impl Strategy<Value = Option<T>> {
+    proptest::option::of(inner)
+}
+
+fn connect_link_status() -> impl Strategy<Value = ConnectLinkStatus> {
+    (
+        (
+            any::<bool>(),
+            ".*",
+            ".*",
+            ".*",
+            any::<bool>(),
+            ".*",
+            any::<bool>(),
+        ),
+        (
+            opt(any::<u64>()),
+            opt(".*"),
+            opt(".*"),
+            opt(".*"),
+            opt(any::<u32>()),
+            opt(any::<u32>()),
+            opt(".*"),
+        ),
+        any::<bool>(),
+    )
+        .prop_map(
+            |(
+                (
+                    linked,
+                    connect_url,
+                    host_id,
+                    display_name,
+                    e2ee_only,
+                    workspace_root,
+                    relay_connected,
+                ),
+                (
+                    github_user_id,
+                    github_login,
+                    managed_hostname,
+                    plan,
+                    max_hosts,
+                    active_hosts,
+                    last_error,
+                ),
+                link_lost,
+            )| ConnectLinkStatus {
+                linked,
+                connect_url,
+                host_id,
+                display_name,
+                e2ee_only,
+                workspace_root,
+                relay_connected,
+                github_user_id,
+                github_login,
+                managed_hostname,
+                plan,
+                max_hosts,
+                active_hosts,
+                last_error,
+                link_lost,
+            },
+        )
+}
+
+proptest! {
+    /// Any link status survives a trip through JSON unchanged.
+    #[test]
+    fn connect_link_status_round_trips(status in connect_link_status()) {
+        let wire = serde_json::to_value(&status).unwrap();
+        let back: ConnectLinkStatus = serde_json::from_value(wire).unwrap();
+        prop_assert_eq!(back, status);
+    }
+
+    /// From cffba6c78 (#2987): a host from before `linkLost` existed sends no
+    /// such key. A newer client must still read its status, as "not lost".
+    #[test]
+    fn connect_link_status_from_an_older_host_reads_as_not_lost(status in connect_link_status()) {
+        let mut wire = serde_json::to_value(&status).unwrap();
+        wire.as_object_mut().unwrap().remove("linkLost");
+        let back: ConnectLinkStatus = serde_json::from_value(wire).unwrap();
+        prop_assert!(!back.link_lost);
+        prop_assert_eq!(back, ConnectLinkStatus { link_lost: false, ..status });
+    }
+
+    /// Any `delete_session` payload survives a trip through JSON unchanged.
+    #[test]
+    fn delete_session_payload_round_trips(session_id in ".*", only_if_empty in any::<bool>()) {
+        let payload = DeleteSessionPayload { session_id, only_if_empty };
+        let wire = serde_json::to_value(&payload).unwrap();
+        let back: DeleteSessionPayload = serde_json::from_value(wire).unwrap();
+        prop_assert_eq!(back, payload);
+    }
+
+    /// From f19ff59df (#2664): `DeleteSessionPayload` denies unknown fields,
+    /// so a host from before `onlyIfEmpty` rejects any request that carries
+    /// it. A plain delete from a newer client must stay byte-for-byte the
+    /// old shape, so older hosts keep accepting it.
+    #[test]
+    fn plain_delete_session_keeps_the_old_wire_shape(session_id in ".*") {
+        let payload = DeleteSessionPayload { session_id: session_id.clone(), only_if_empty: false };
+        prop_assert_eq!(serde_json::to_value(&payload).unwrap(), json!({ "sessionId": session_id }));
+    }
+
+    /// The reverse direction of f19ff59df: a request from an older client
+    /// (no `onlyIfEmpty`) is a plain delete, never an empty-only one.
+    #[test]
+    fn delete_session_from_an_older_client_is_a_plain_delete(session_id in ".*") {
+        let wire: Value = json!({ "sessionId": session_id });
+        let back: DeleteSessionPayload = serde_json::from_value(wire).unwrap();
+        prop_assert!(!back.only_if_empty);
+    }
+}
