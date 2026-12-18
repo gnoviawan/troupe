@@ -11,7 +11,7 @@ use rune::Runtime;
 use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource, WsRequestType};
 
 use crate::State;
-use crate::host_switcher::{HostReachability, TRIGGER_KEY};
+use crate::host_switcher::{DRAWER_TRIGGER_KEY, HostReachability};
 use crate::host_switcher_writes::HostWriteKind;
 use crate::tests::{loaded, present, runtime_with, tap};
 
@@ -105,6 +105,17 @@ fn seeded_state(desktop: bool, active_host_id: &str) -> (State, Arc<MemoryDevice
     (s, store)
 }
 
+/// Opens the picker as the phone drawer's row does; the desktop strip lists the computers in the
+/// Remote popover instead (`remote_access_popover_tests`).
+fn open_picker(rt: &mut Runtime<State>) {
+    rt.update_if(|s, _| {
+        s.toggle_host_switcher(DRAWER_TRIGGER_KEY);
+        true
+    });
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
 fn texts(rt: &Runtime<State>) -> Vec<String> {
     rt.elements()
         .into_iter()
@@ -126,7 +137,7 @@ fn two_hosts_render_with_active_marked_and_statuses() {
     let (s, _store) = seeded_state(false, "host-alpha");
     let mut rt = runtime_with(s, (1280.0, 800.0));
 
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
 
     let painted = texts(&rt);
     assert!(painted.iter().any(|t| t == "Computers"));
@@ -146,7 +157,7 @@ fn desktop_shows_this_computer_first_above_saved_hosts() {
     let (s, _store) = seeded_state(true, LOCAL_HOST_ID);
     let mut rt = runtime_with(s, (1280.0, 800.0));
 
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
 
     let painted = texts(&rt);
     assert!(painted.iter().any(|t| t == LOCAL_HOST_LABEL));
@@ -195,7 +206,7 @@ fn selecting_the_other_host_switches_exactly_once_without_killing_ptys() {
     s.session.sync.sent.clear();
     let mut rt = runtime_with(s, (1280.0, 800.0));
 
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     tap(&mut rt, "host-select-host-beta");
 
     assert_eq!(rt.state.host_switcher.switched_hosts, vec!["host-beta"]);
@@ -378,7 +389,7 @@ fn remove_requires_confirmation_and_leaves_other_host_record_cache_and_credentia
     client::device::native_file::save_credential(&file, "host-beta", &store.load("host-beta").unwrap());
 
     let mut rt = runtime_with(s, (1280.0, 800.0));
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     tap(&mut rt, "host-remove-host-beta");
 
     assert!(present(&rt, "host-remove-dialog"));
@@ -422,7 +433,7 @@ fn rename_validates_persists_to_disk_and_survives_reconnect() {
     crate::remote_hosts::save(&s.remote_hosts);
     let mut rt = runtime_with(s, (1280.0, 800.0));
 
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     tap(&mut rt, "host-rename-host-alpha");
     assert!(present(&rt, "host-rename-input"));
 
@@ -471,7 +482,7 @@ fn add_host_validates_and_opens_pairing_url_and_archive_is_local_only() {
     let (s, _store) = seeded_state(false, "host-alpha");
     let mut rt = runtime_with(s, (1280.0, 800.0));
 
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     tap(&mut rt, "host-archive-host-beta");
     assert!(texts(&rt).iter().any(|t| t == "Archived (local only)"));
     assert!(rt.state.remote_hosts.get("host-beta", NOW).unwrap().archived);
@@ -549,7 +560,7 @@ fn remove_keeps_saved_host_and_does_not_switch_when_credential_clear_fails() {
     client::device::native_file::save_credential(&file, "host-alpha", &seed_store.load("host-alpha").unwrap());
 
     let mut rt = runtime_with(s, (1280.0, 800.0));
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     tap(&mut rt, "host-remove-host-alpha");
     tap(&mut rt, "confirm");
 
@@ -591,7 +602,7 @@ fn remove_keeps_saved_host_and_credential_when_offline_chat_delete_fails() {
     client::device::native_file::save_credential(&file, "host-alpha", &store.load("host-alpha").unwrap());
 
     let mut rt = runtime_with(s, (1280.0, 800.0));
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     tap(&mut rt, "host-remove-host-alpha");
     tap(&mut rt, "confirm");
 
@@ -660,7 +671,7 @@ fn remove_deletes_cache_and_credential_before_removing_saved_host_record() {
     client::device::native_file::save_credential(&file, "host-alpha", &seed_store.load("host-alpha").unwrap());
 
     let mut rt = runtime_with(s, (1280.0, 800.0));
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     tap(&mut rt, "host-remove-host-alpha");
     tap(&mut rt, "confirm");
 
@@ -774,7 +785,7 @@ fn rename_and_archive_fail_closed_when_the_saved_host_write_fails() {
     let (s, _store) = seeded_state(false, "host-alpha");
     let mut rt = runtime_with(s, (1280.0, 800.0));
 
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     tap(&mut rt, "host-archive-host-beta");
     assert_eq!(
         rt.state.host_switcher.action_error.as_deref(),
@@ -876,7 +887,7 @@ fn remove_deletes_chat_payload_dir_and_push_prefs_before_the_saved_host_record()
     );
 
     let mut rt = runtime_with(s, (1280.0, 800.0));
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     tap(&mut rt, "host-remove-host-beta");
     tap(&mut rt, "confirm");
 
@@ -943,7 +954,7 @@ fn remove_keeps_the_saved_host_when_the_chat_payload_dir_delete_fails() {
     crate::remote_hosts::save_offline_chats(&s.offline_chats);
 
     let mut rt = runtime_with(s, (1280.0, 800.0));
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     tap(&mut rt, "host-remove-host-beta");
     tap(&mut rt, "confirm");
 
@@ -999,7 +1010,7 @@ fn remove_keeps_the_saved_host_when_push_prefs_clear_fails() {
 
     let mut rt = runtime_with(s, (1280.0, 800.0));
     memory.set_fail_writes(true);
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     tap(&mut rt, "host-remove-host-beta");
     tap(&mut rt, "confirm");
 
@@ -1062,7 +1073,7 @@ fn archive_error_renders_above_the_host_list_and_clears_when_an_archive_starts()
         true
     });
     rt.frame(0.016);
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
 
     assert!(present(&rt, "host-action-error"));
     assert!(
@@ -1111,7 +1122,7 @@ fn picker_rows_use_the_one_name_tag_order_and_status_words() {
     assert_eq!(HostReachability::Unknown.status_label(None, NOW), "Saved");
 
     let mut rt = runtime_with(s, (1280.0, 800.0));
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     let painted = texts(&rt);
     assert!(painted.iter().any(|t| t == "HOME"));
     assert!(painted.iter().any(|t| t == "This computer"), "the tag");
@@ -1133,7 +1144,7 @@ fn opening_the_picker_deletes_a_saved_copy_of_this_computer() {
     s.troupe_connect.model.host_status = Some(status);
     let mut rt = runtime_with(s, (1280.0, 800.0));
 
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     let ids: Vec<String> = rt.state.remote_hosts.hosts().into_iter().map(|h| h.id).collect();
     assert_eq!(ids, vec!["host-beta".to_owned()]);
     let saved: Vec<String> = crate::remote_hosts::load().hosts().into_iter().map(|h| h.id).collect();
@@ -1148,7 +1159,7 @@ fn opening_the_picker_deletes_a_saved_copy_of_this_computer() {
 fn remote_access_settings_row_opens_the_page() {
     let (s, _store) = seeded_state(true, LOCAL_HOST_ID);
     let mut rt = runtime_with(s, (1280.0, 800.0));
-    tap(&mut rt, TRIGGER_KEY);
+    open_picker(&mut rt);
     tap(&mut rt, "host-remote-access-settings");
     assert!(!rt.state.overlays.is_open(crate::host_switcher::KEY));
     assert!(rt.state.overlays.is_open(crate::settings_view::APP));

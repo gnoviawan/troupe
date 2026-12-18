@@ -152,7 +152,6 @@ export function OfflineHostScreen({
           </div>
           <div className="w-48 shrink-0">
             <HostSwitcher
-              variant="row"
               hostsStore={store}
               chatCache={cache}
               activeHostId={hostId}

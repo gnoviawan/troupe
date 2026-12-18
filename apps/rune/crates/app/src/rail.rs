@@ -310,6 +310,8 @@ impl State {
             }
             crate::theme_picker::KEY => self.picker_closed(),
             crate::host_switcher::KEY => self.host_switcher_closed(),
+            // Add a computer's sheet stops watching the account when it goes.
+            crate::remote_access_popover::ADD_COMPUTER => self.add_computer_hide(),
             // Back or Escape on Add a device clears the sheet and unmounts its pairing code.
             crate::settings_remote_access::ADD_DEVICE => self.remote_access_close_sheet(),
             crate::host_switcher::REMOVE_CONFIRM => self.host_remove_closed(),

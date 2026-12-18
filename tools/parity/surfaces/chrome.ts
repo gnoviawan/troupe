@@ -107,27 +107,38 @@ export const CHROME: Surface[] = [
   {
     id: 'remote.access',
     area: 'remote',
-    title: 'Remote access popover (status, share, Let my devices make changes)',
+    title: 'Remote button and popover (share this computer, open another computer)',
     source: { overlay: ['components/RemoteAccessPopover.tsx'] },
-    reference: 'tauri',
-    blocked:
-      'the shared-live host is desktop only; the web client shows its connection status in that slot',
-    steps: []
-  },
-  {
-    id: 'remote.server-qr-popover',
-    area: 'remote',
-    title: 'Connect another device popover (server QR code)',
-    source: { overlay: ['components/ServerQrPopover.tsx'] },
+    // Build contract 2026-12-18 slice A: one Remote button on every surface. The
+    // seeded server is not on a Troupe account, so the popover shows "Remote
+    // access is off" and the saved computers.
     steps: [
       DASHBOARD,
       step(
         'b-popover',
-        [click(label('Show server QR code'))],
+        [click(label('Remote'))],
         see(
-          'Connect another device',
-          'Scan the QR code to pair a phone or tablet with this Troupe server.'
+          'Share this computer',
+          'Remote access is off',
+          'Set up',
+          'Open another computer',
+          'Remote access settings'
         )
+      )
+    ]
+  },
+  {
+    id: 'remote.add-computer',
+    area: 'remote',
+    title: 'Add a computer sheet from the Remote popover',
+    source: { overlay: ['components/RemoteAccessPopover.tsx'] },
+    steps: [
+      DASHBOARD,
+      step('b-popover', [click(label('Remote'))], see('Open another computer')),
+      step(
+        'c-sheet',
+        [click(label('Add a computer'))],
+        see('Add a computer', 'It has a screen', "It's a server", 'I have a link', 'Close')
       )
     ]
   },
@@ -136,34 +147,17 @@ export const CHROME: Surface[] = [
     area: 'remote',
     title: 'Saved host switcher popover',
     source: { overlay: ['components/HostSwitcher.tsx'] },
-    // #2840 R2 + N2: both clients title it "Computers" and end on "Remote access settings".
-    steps: [
-      DASHBOARD,
-      step(
-        'b-switcher',
-        [click(label('Switch host'))],
-        see('Computers', 'Add host', 'Remote access settings')
-      )
-    ]
+    blocked:
+      'opens from the phone drawer and the offline screen only; at desktop width the Remote popover lists the computers (remote.access)',
+    steps: []
   },
   {
     id: 'remote.host-remove',
     area: 'remote',
     title: 'Remove saved host confirmation',
     source: { overlay: ['components/HostSwitcher.tsx'] },
-    steps: [
-      DASHBOARD,
-      step('b-switcher', [click(label('Switch host'))], see('Computers', 'Add host')),
-      step(
-        'c-confirm',
-        [click(label('Remove Troupe'))],
-        see(
-          'Remove host',
-          'Remove "Troupe" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other hosts are not affected.',
-          'Cancel',
-          'Remove'
-        )
-      )
-    ]
+    blocked:
+      'opens from the host picker, which the phone drawer and the offline screen show; the desktop strip has none',
+    steps: []
   }
 ]
