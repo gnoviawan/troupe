@@ -586,7 +586,7 @@ impl WorktreeManager {
     }
 }
 
-fn is_only_plain_folder_names(name: &str) -> bool {
+pub(super) fn is_only_plain_folder_names(name: &str) -> bool {
     let mut components = Path::new(name).components().peekable();
     // `components()` silently drops interior `.`, so `feat/./login` would alias `feat/login`.
     components.peek().is_some()
