@@ -436,6 +436,14 @@ fn ensure_mutable_pending(device: &crate::web::auth::registry::Device) -> Result
     Ok(())
 }
 
+/// The registry an offline write changes. A state dir with none yet gets the one the host's
+/// first start writes (asking before a new device joins, under the computer's name), never
+/// `load`'s approval-off default; an existing registry keeps its saved choice.
+fn load_for_write(state_dir: &Path) -> Result<DeviceRegistry, String> {
+    DeviceRegistry::seed_new_install(state_dir).map_err(|error| registry_error("create the device registry", error))?;
+    DeviceRegistry::load(state_dir).map_err(|error| registry_error("load the device registry", error))
+}
+
 fn offline_approval(state_dir: &Path, setting: ApprovalSetting) -> Result<CommandOutcome, String> {
     let ApprovalSetting::Set(require) = setting else {
         return match DeviceRegistry::load_existing(state_dir) {
@@ -447,8 +455,7 @@ fn offline_approval(state_dir: &Path, setting: ApprovalSetting) -> Result<Comman
         };
     };
     let _locks = offline_lock(state_dir)?;
-    let mut registry = DeviceRegistry::load(state_dir)
-        .map_err(|error| registry_error("load the device registry", error))?;
+    let mut registry = load_for_write(state_dir)?;
     registry.require_approval = require;
     registry
         .save(state_dir)
@@ -467,8 +474,7 @@ fn offline_mutate(state_dir: &Path, command: &DevicesCommand) -> Result<CommandO
         // is no policy or change-request state to check it against.
         DevicesCommand::ApproveCode { .. } => Err(OFFLINE_CODE_APPROVAL_MESSAGE.to_string()),
         DevicesCommand::Approve { device_id, access } => {
-            let mut registry = DeviceRegistry::load(state_dir)
-                .map_err(|error| registry_error("load the device registry", error))?;
+            let mut registry = load_for_write(state_dir)?;
             let current = find_device(&registry, device_id)?;
             ensure_mutable_pending(&current)?;
             let access = access.clone().unwrap_or(current.access);
@@ -481,8 +487,7 @@ fn offline_mutate(state_dir: &Path, command: &DevicesCommand) -> Result<CommandO
             ))
         }
         DevicesCommand::Reject { device_id } => {
-            let mut registry = DeviceRegistry::load(state_dir)
-                .map_err(|error| registry_error("load the device registry", error))?;
+            let mut registry = load_for_write(state_dir)?;
             let current = find_device(&registry, device_id)?;
             if current.revoked {
                 return Err(crate::web::auth::principal::DEVICE_REVOKED_MESSAGE.to_string());
@@ -498,8 +503,7 @@ fn offline_mutate(state_dir: &Path, command: &DevicesCommand) -> Result<CommandO
             Ok(CommandOutcome::Rejected(device_id.clone()))
         }
         DevicesCommand::Revoke { device_id } => {
-            let mut registry = DeviceRegistry::load(state_dir)
-                .map_err(|error| registry_error("load the device registry", error))?;
+            let mut registry = load_for_write(state_dir)?;
             find_device(&registry, device_id)?;
             registry
                 .revoke(state_dir, device_id)
