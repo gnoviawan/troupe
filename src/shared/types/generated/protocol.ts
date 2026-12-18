@@ -1585,6 +1585,7 @@ export type WsEventType =
   | 'local_title_generated'
   | 'agent_working'
   | 'background_commands'
+  | 'prompt_suggestions'
   | 'gap'
   | 'heartbeat'
   | 'question_request'
@@ -1630,6 +1631,7 @@ export const WsEventTypeValues = [
   'local_title_generated',
   'agent_working',
   'background_commands',
+  'prompt_suggestions',
   'gap',
   'heartbeat',
   'question_request',

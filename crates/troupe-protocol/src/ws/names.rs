@@ -393,6 +393,7 @@ wire_enum! {
         LocalTitleGenerated = "local_title_generated",
         AgentWorking = "agent_working",
         BackgroundCommands = "background_commands",
+        PromptSuggestions = "prompt_suggestions",
         Gap = "gap",
         Heartbeat = "heartbeat",
         QuestionRequest = "question_request",

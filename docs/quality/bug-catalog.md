@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
+Progress on rows that aren't skipped: no property 2, partial 12, tested 8, todo 841.
 
 ## Rows
 
@@ -47,7 +47,7 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `1b48f3372` | 2026-12-17 | #2994 | remote | in scope | todo |  |  | fix(remote): keep hidden web sessions alive and make offline Reconnect reach the host (#2994) |
 | `551d74d07` | 2026-12-17 | #2972 | rune | in scope | todo |  |  | fix(rune): make Computer Use and the agent browser work in Rune desktop (#2972) |
 | `a6ce3b203` | 2026-12-17 | #2991 | remote | in scope | todo |  |  | fix(remote): hold device-session HTTP until /ws signs the device in (#2991) |
-| `838ea319a` | 2026-12-17 | #2992 | remote | in scope | todo |  |  | fix(remote): drop a revoked device key and stop retrying (#2992) |
+| `838ea319a` | 2026-12-17 | #2992 | remote | in scope | todo | the model part is copy only; refusing a revoked key lives in the client crate: P1.3 |  | fix(remote): drop a revoked device key and stop retrying (#2992) |
 | `4e48a3a36` | 2026-12-17 | #2989 | connect | in scope | todo |  |  | fix(connect): computer list loading state and web-client toasts (#2989) |
 | `15e44af05` | 2026-12-16 |  | - | in scope | todo |  |  | Fix Rail filter review findings in both clients |
 | `ef64e4723` | 2026-12-16 |  | rail | in scope | todo |  |  | fix(rail): match the needs-you count to drawn rows; keep renamed rows shown |
@@ -85,7 +85,7 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `e16635539` | 2026-12-14 | #2923 | auth | in scope | todo |  |  | fix(auth): the direct desktop skips compat device enrollment (#2923) |
 | `586cf6205` | 2026-12-14 | #2898 | rune | in scope | todo |  |  | fix(rune): send attachments as bytes and hide local openers on a remote host (#2898) |
 | `8ec77d72b` | 2026-12-14 | #2924 | acp | in scope | todo |  |  | fix(acp): recover when npx cannot find a cached agent executable on any shell (#2924) |
-| `93657eff2` | 2026-12-14 | #2919 | connect | in scope | todo |  |  | fix(connect): open a server's own domain straight in, without the Connect lobby (#2919) |
+| `93657eff2` | 2026-12-14 | #2919 | connect | in scope | todo | the model part is copy only; opening a direct domain lives in the client crate: P1.3 |  | fix(connect): open a server's own domain straight in, without the Connect lobby (#2919) |
 | `3eb0044f3` | 2026-12-14 | #2920 | connect | in scope | todo |  |  | fix(connect): treat inbound frames as liveness during resubscribe (React + Rune) (#2920) |
 | `18dee71d7` | 2026-12-14 | #2921 | rune | in scope | todo |  |  | fix(rune): authenticate HTTP and the direct terminal with the enrolled device (#2921) |
 | `f51f616cc` | 2026-12-14 | #2915 | ws | in scope | todo |  |  | fix(ws): serve cursor subscribes from the ring or the log tail, not a full log read (#2915) |
@@ -96,12 +96,12 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `59c442628` | 2026-12-14 | #2895 | rune | in scope | todo |  |  | fix(rune): gate Git and GitHub writes on a read-only server and port the worktree write block (#2895) |
 | `c86cf17e7` | 2026-12-14 | #2894 | rune | in scope | todo |  |  | fix(rune): send LF for Shift+Enter in the terminal and toast a failed write once (#2894) |
 | `d1de4e05e` | 2026-12-13 | #2867 | rune | in scope | todo |  |  | fix(rune): list Computer Use in Troupe tools, with each tool's icon and line (#2867) |
-| `67e59a931` | 2026-12-13 | #2866 | connect | in scope | todo |  |  | fix(connect): web sign-in on self-hosted hosts uses the poll flow (#2866) |
+| `67e59a931` | 2026-12-13 | #2866 | connect | in scope | todo | the model part is copy only; the poll sign-in flow lives in the client crate: P1.3 |  | fix(connect): web sign-in on self-hosted hosts uses the poll flow (#2866) |
 | `dda1e13b3` | 2026-12-13 | #2757 | browser | in scope | todo |  |  | fix(browser): move the annotation crop write off the async runtime (#2757) |
 | `e990b278d` | 2026-12-13 | #2641 | terminal | needs Rune check | todo |  |  | fix(terminal): mark terminal disconnected on exit in primary init effect (#2641) |
 | `6b416bdb9` | 2026-12-13 | #2854 | rune | needs Rune check | todo |  |  | fix(rune): show the Rune fallback toast on desktop (#2854) |
 | `b84985dd1` | 2026-12-13 | #2837 | rune | in scope | todo |  |  | fix(rune): create the macOS tray after NSApplication launches (#2837) |
-| `2a6d16306` | 2026-12-13 | #2842 | connect | in scope | todo |  |  | fix(connect): allow full control from the Connect page in both clients, list this PC once, explain pairing under relay-only (#2842) |
+| `2a6d16306` | 2026-12-13 | #2842 | connect | in scope | partial | Connect fleet sync saves every computer except this one (tested). Host-side Allow full control: P1.5 | `fleet_sync_saves_every_computer_but_this_one` in `apps/rune/crates/model/src/connect_props_tests.rs` | fix(connect): allow full control from the Connect page in both clients, list this PC once, explain pairing under relay-only (#2842) |
 | `8166fb1f1` | 2026-12-13 | #2807 | rune | in scope | todo |  |  | fix(rune): editor held-save edges, explorer folders and document view parity (#2807) |
 | `2448b4cea` | 2026-12-12 | #2808 | rune | in scope | todo |  |  | fix(rune): settings rail arrows, phone drawer swipe, pairing Copied indicator, nightly retries (#2808) |
 | `f8cd8edeb` | 2026-12-12 | #2802 | rune | in scope | todo |  |  | fix(rune): git panel discard timing, toast pause, date locale and worktree symlinks (#2802) |
@@ -148,7 +148,7 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `e9295ef72` | 2026-12-11 | #2647 | rune | in scope | todo |  |  | fix(rune): wrap a long field title in the agent request card (#2647) |
 | `b7d921ac2` | 2026-12-11 | #2716 | remote | in scope | todo |  |  | fix(remote): follow-ups from the v1a review (#2716) |
 | `d81e8d86c` | 2026-12-11 | #2704 | rune | in scope | todo |  |  | fix(rune): one rail row after an agent switch and full chat references (#2704) |
-| `c4f2590f7` | 2026-12-11 | #2713 | rune | in scope | todo |  |  | fix(rune): remote access follow-ups for offline chats, host removal and push cache (#2713) |
+| `c4f2590f7` | 2026-12-11 | #2713 | rune | in scope | partial | the offline reader reads every block and skips handoff markers (tested). Durable rename and archive, push cache: P1.3 | `offline_transcripts_read_every_block_and_skip_handoff_markers` in `apps/rune/crates/model/src/remote_cache_props_tests.rs` | fix(rune): remote access follow-ups for offline chats, host removal and push cache (#2713) |
 | `ffd61bcc2` | 2026-12-11 | #2702 | rune | in scope | todo |  |  | fix(rune): git unstage-all race, stash actions, and worktree-aware changes panel (#2702) |
 | `5983995f3` | 2026-12-11 | #2705 | rune | in scope | todo |  |  | fix(rune): terminal Ctrl+V, phone key bar paste and focus, and the terminal limit message (#2705) |
 | `f05acdf40` | 2026-12-11 | #2706 | rune | in scope | todo |  |  | fix(rune): editor auto save and Overwrite/Reload after a refused save (#2706) |
@@ -165,7 +165,7 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `b19af35d4` | 2026-12-10 | #2681 | nightly | in scope | todo |  |  | fix(nightly): stop the build keychain auto-locking and the host MCP thread leak (#2681) |
 | `e5075b67d` | 2026-12-10 | #2656 | rune | in scope | todo |  |  | fix(rune): keep a multi-line command's tool row one line tall (#2656) |
 | `192abda03` | 2026-12-10 | #2652 | rune | in scope | todo |  |  | fix(rune): a new terminal takes the keyboard, as React's does (#2652) |
-| `dc5c39483` | 2026-12-10 | #2630 | rune | in scope | todo |  |  | fix(rune): single-use pairing on the desktop tunnel card and pairing panel follow-ups (#2630) |
+| `dc5c39483` | 2026-12-10 | #2630 | rune | in scope | tested | the pairing countdown follows the code's age alone, even while a New code request is in flight | `the_pairing_countdown_ignores_an_in_flight_new_code` in `apps/rune/crates/model/src/device_trust_props_tests.rs` | fix(rune): single-use pairing on the desktop tunnel card and pairing panel follow-ups (#2630) |
 | `870255017` | 2026-12-10 | #2659 | rune | in scope | todo |  |  | fix(rune): show the composer effort picker as a flyout like the classic app (#2659) |
 | `1890ba255` | 2026-12-10 | #2676 | rune | in scope | todo |  |  | fix(rune): zoom keys in a focused text field zoom the ui, not the browser page (#2676) |
 | `f87001e28` | 2026-12-09 | #2674 | rune | in scope | todo |  |  | fix(rune): keep a toast reachable over the open phone drawer (#2674) |
@@ -271,19 +271,19 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `6f6d71cd0` | 2026-11-29 | #2220 | landing | skipped | landing (out of scope) |  |  | fix(landing): no OS flash on download button, OS-aware subline (#2220) |
 | `6914bf77a` | 2026-11-29 | #2207 | subagents | in scope | todo |  |  | fix(subagents): list the composer's agents as sub-agents (#2207) |
 | `ff10afd85` | 2026-11-29 | #2208 | rune | in scope | todo |  |  | fix(rune): preserve valid chats beside malformed persisted rows (#2208) |
-| `72ad09df5` | 2026-11-28 | #2147 | projects | in scope | todo |  |  | fix(projects): keep Volume GUID and trailing dot/space roots verbatim (#2147) |
+| `72ad09df5` | 2026-11-28 | #2147 | projects | in scope | tested | Volume GUID roots and names a plain path would read differently keep their verbatim spelling | `a_volume_guid_root_is_kept`, `a_verbatim_path_without_a_plain_twin_is_kept` in `src-tauri/src/path_validation/props_tests.rs` | fix(projects): keep Volume GUID and trailing dot/space roots verbatim (#2147) |
 | `099b2658d` | 2026-11-28 | #2144 | server | in scope | todo |  |  | fix(server): point qr localhost hint at Settings → About and list openapi in --help (#2144) |
 | `5911a9c4e` | 2026-11-28 | #2193 | acp | in scope | todo |  |  | fix(acp): let host MCP tools run in agent-initiated turns (#2193) |
 | `139eb3ec7` | 2026-11-27 | #2185 | rune | in scope | todo |  |  | fix(rune): list every chat when one has no title yet (#2185) |
 | `32f83b1a5` | 2026-11-27 | #2170 | browser | in scope | todo |  |  | fix(browser): fix annotation QA bugs, PR #2145 review findings, and nightly skip logic (#2170) |
 | `2a268b544` | 2026-11-27 | #2165 | chat | needs Rune check | todo |  |  | fix(chat): let scroll anchoring follow the stream instead of forcing scroll (#2165) |
 | `8c8a8d82c` | 2026-11-26 | #2145 | browser | in scope | todo |  |  | fix(browser): fix dropdown black screen, annotation save, ruler UX, hide toggle, and clipboard screenshots (#2145) |
-| `277f23dcb` | 2026-11-26 | #2146 | project-registry | in scope | todo |  |  | fix(project-registry): store project roots without the \\\\?\\ prefix so Antigravity can list models (#2146) |
+| `277f23dcb` | 2026-11-26 | #2146 | project-registry | in scope | partial | project roots are stored in their plain spelling when one names the same folder (tested). Lenient registry load of old roots: P1.4 | `a_verbatim_path_with_a_plain_twin_is_rewritten` in `src-tauri/src/path_validation/props_tests.rs` | fix(project-registry): store project roots without the \\\\?\\ prefix so Antigravity can list models (#2146) |
 | `5db51c17e` | 2026-11-26 | #2133 | renderer | in scope | todo |  |  | fix(renderer): keep relative paths relative in normalizePath (#2133) |
 | `ac041b50a` | 2026-11-26 | #2121 | mcp | in scope | todo |  |  | fix(mcp): fix desktop, web, and chat-install MCP OAuth flows (#2121) |
 | `4bb1b6c9d` | 2026-11-26 | #2131 | web | in scope | todo |  |  | fix(web): fuse the /fs/raw body stream so a poll after the last chunk cannot panic (#2131) |
 | `8f3e5325c` | 2026-11-25 | #2117 | landing | skipped | landing (out of scope) |  |  | fix(landing): keep the tab icon visible and serve favicon.ico (#2117) |
-| `51c91afd0` | 2026-11-25 | #2010 | pty | in scope | todo |  |  | fix(pty): expand $VAR references in project env against the process env (#2010) |
+| `51c91afd0` | 2026-11-25 | #2010 | pty | in scope | partial | `value_references_var` reports a variable exactly when expansion substitutes it (tested). Refreshing PATH on the spawn path in `resolve.rs`: P1.4 | `a_reference_is_reported_exactly_when_expansion_substitutes_it` in `src-tauri/src/pty/env_expand/props_tests.rs` | fix(pty): expand $VAR references in project env against the process env (#2010) |
 | `1ff16c8fe` | 2026-11-25 | #2105 | rune | in scope | todo |  |  | fix(rune): time-limit cancel-then-switch and close the R6f review lows (R6f follow-up) (#2105) |
 | `c3dd37f95` | 2026-11-25 | #2078 | antigravity | in scope | todo |  |  | fix(antigravity): stop reading quota through Google's Cloud Code API (#2078) |
 | `3ec4c4801` | 2026-11-24 | #2055 | acp | in scope | todo |  |  | fix(acp): install Google Antigravity on Linux by raising the archive download cap (#2055) |
@@ -332,7 +332,7 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `1d5d80b07` | 2026-11-12 | #1814 | acp | needs Rune check | todo |  |  | fix(acp): explain an npx cache entry that lost its package.json (#1814) |
 | `90ee4159b` | 2026-11-12 | #1818 | acp | needs Rune check | todo |  |  | fix(acp): send the MCP server list when opening a discovered session (#1818) |
 | `aee84171d` | 2026-11-12 | #1817 | remote | needs Rune check | todo |  |  | fix(remote): wrap long remote access errors inside the popover (#1817) |
-| `83012e7fd` | 2026-11-12 | #1735 | worktree | in scope | todo |  |  | fix(worktree): strip Windows verbatim paths before git (#1735) |
+| `83012e7fd` | 2026-11-12 | #1735 | worktree | in scope | partial | `windows_git_path` rewrites only verbatim paths with a plain twin (tested). Scrubbing the git cwd and operands at each call site: P1.4 | `a_verbatim_path_with_a_plain_twin_is_rewritten`, `a_verbatim_path_without_a_plain_twin_is_kept` in `src-tauri/src/path_validation/props_tests.rs` | fix(worktree): strip Windows verbatim paths before git (#1735) |
 | `0cb92e5a0` | 2026-11-12 | #1806 | server | in scope | todo |  |  | fix(server): skip the missing dist-web warning when the UI is embedded (#1806) |
 | `f619c6d7e` | 2026-11-12 | #1807 | mcp-catalog | needs Rune check | todo |  |  | fix(mcp-catalog): reserve the real sync row in the source card placeholder (#1807) |
 | `48939f336` | 2026-11-12 | #1746 | chat | needs Rune check | todo |  |  | fix(chat): resend hand-off instructions when retrying a failed launch (#1746) |
@@ -621,9 +621,9 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `79d37c39d` | 2026-10-04 |  | ui | needs review | todo |  |  | fix(ui): raise mobile header and context-bar touch targets to 44px |
 | `b4db26651` | 2026-10-04 | #885 | server | in scope | todo |  |  | fix(server): resolve --state-dir before HOME/XDG defaults (#885) |
 | `23f65a528` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): post-merge union repair for session persistence tests + fold parity with #842 markers |
-| `4c39b7c22` | 2026-10-04 |  | server,web | in scope | todo |  |  | fix(server,web): CodeRabbit fixes for shared-claim cap and fs-watcher filters (#851, #856) |
+| `4c39b7c22` | 2026-10-04 |  | server,web | in scope | partial | shared claims stay at 8 or fewer, the primary always verifies, and the newest 7 shared stay live (tested). The fs-watcher filter: P1.4 | `shared_claims_stay_bounded_and_the_primary_always_verifies` in `src-tauri/src/pty/claims/props_tests.rs` | fix(server,web): CodeRabbit fixes for shared-claim cap and fs-watcher filters (#851, #856) |
 | `22ef32b97` | 2026-10-04 | #851 | server | in scope | todo |  |  | fix(server): clippy cleanups in shared-claim verification (#851) |
-| `853edc8f9` | 2026-10-04 |  | web | in scope | todo |  |  | fix(web): terminal restart UX, multi-device PTY attach + web reaper, explorer FS watcher (#850 #851 #856) |
+| `853edc8f9` | 2026-10-04 |  | web | in scope | partial | a shared claim is only issued for the terminal's own project (tested). Terminal restart UX and the web reaper: P1.4/P1.5 | `shared_claims_stay_bounded_and_the_primary_always_verifies` in `src-tauri/src/pty/claims/props_tests.rs` | fix(web): terminal restart UX, multi-device PTY attach + web reaper, explorer FS watcher (#850 #851 #856) |
 | `72ac25a74` | 2026-10-04 |  | web | needs Rune check | todo |  |  | fix(web): derive open turn on resumeLiveSession; clear accepted turns on agent crash (#838, #846) |
 | `26eeca34b` | 2026-10-04 | #836 | server | in scope | todo |  |  | fix(server): dispatch note\_session\_registered through the EventSink trait (#836) |
 | `fd43c8566` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): terminate replay on durable holes, fan out agent chunks, derive turn state (#836 #846 #847 #838 #844c) |
@@ -817,20 +817,20 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `6fabb2c15` | 2026-06-16 | #375 | ui | needs review | todo |  |  | fix(ui): consistent typography scale and left-panel density (#375) |
 | `600d2061e` | 2026-06-16 | #371 | acp | needs Rune check | todo |  |  | fix(acp): surface agent error messages when session\_id is None (#371) |
 | `a07ffc89a` | 2026-06-16 | #372 | file-explorer | needs Rune check | todo |  |  | fix(file-explorer): use theme primary color for SSH folder icons (#372) |
-| `be696dfc8` | 2026-06-16 | #364 | file-explorer | in scope | todo |  |  | fix(file-explorer): stream filename search via rg --files to fix 0-count regression (#364) |
+| `be696dfc8` | 2026-06-16 | #364 | file-explorer | in scope | partial | only a leading `\\?\` is rewritten; leading whitespace stays (tested). Streaming filename search via rg: P1.4 | `a_path_without_the_prefix_is_returned_as_is` in `src-tauri/src/path_validation/props_tests.rs` | fix(file-explorer): stream filename search via rg --files to fix 0-count regression (#364) |
 | `8497923d5` | 2026-06-16 | #273 | browser | in scope | todo |  |  | fix(browser): escape double quotes, newlines, and Unicode separators in annotation JS injection (#273) |
 | `d824fabc3` | 2026-06-16 | #274 | search | in scope | todo |  |  | fix(search): cap search query length to prevent resource exhaustion (#274) |
 | `418ca1653` | 2026-06-15 | #352 | pty | in scope | todo |  |  | fix(pty): strip verbatim \\?\\ CWD prefix so cmd.exe starts in project (#352) |
 | `3434f6ff1` | 2026-06-15 | #345 | desktop | needs Rune check | todo |  |  | fix(desktop): prevent external file drop from navigating the webview (#345) |
 | `6a498a6e5` | 2026-06-15 | #295 | pty | in scope | todo |  |  | fix(pty): canonicalize CWD to resolve symlinks and reject invalid paths (#295) |
-| `63e68fc7a` | 2026-06-14 | #347 | worktree | in scope | todo |  |  | fix(worktree): strip verbatim \\?\\ path prefix so git accepts worktree paths (#347) |
+| `63e68fc7a` | 2026-06-14 | #347 | worktree | in scope | tested | a drive or UNC verbatim path whose plain spelling names the same folder is rewritten for git | `a_verbatim_path_with_a_plain_twin_is_rewritten` in `src-tauri/src/path_validation/props_tests.rs` | fix(worktree): strip verbatim \\?\\ path prefix so git accepts worktree paths (#347) |
 | `dc6231ed6` | 2026-06-13 | #342 | chat | needs Rune check | todo |  |  | fix(chat): restore list-style-type for markdown ul/ol in agent chat (#342) |
 | `622dfe18d` | 2026-06-13 | #344 | ui | in scope | todo |  |  | fix(ui): add global macOS titlebar zone aligned with Windows h-8 strip (#344) |
 | `878d57eef` | 2026-06-08 | #324 | landing | skipped | landing (out of scope) |  |  | fix(landing): add more domain to CSP whitelist (#324) |
 | `2391e4d2c` | 2026-06-06 | #317 | ui | needs Rune check | todo |  |  | fix(ui): compact macOS top titlebar strip (#317) |
 | `b89b56212` | 2026-06-06 | #315 | acp | needs Rune check | todo |  |  | fix(acp): show slash command menu and reactivate history sessions (#315) |
 | `bc5bc180c` | 2026-06-06 | #312 | acp | needs Rune check | todo |  |  | fix(acp): isolate agent processes per project cwd (#312) |
-| `39ab564ec` | 2026-06-06 | #309 | pty | in scope | todo |  |  | fix(pty): protect open-project terminals from orphan reaping (#309) |
+| `39ab564ec` | 2026-06-06 | #309 | pty | in scope | no property | orphan reaping was removed in b1f1440bb; the invariant "a live PTY ends only by kill, exit or shutdown" moves to P2.3 |  | fix(pty): protect open-project terminals from orphan reaping (#309) |
 | `5cbac5f4e` | 2026-06-06 | #311 | acp | in scope | todo |  |  | fix(acp): hide agent console window on Windows and warm up agents (#311) |
 | `a03d62d87` | 2026-06-05 | #303 | macos | in scope | todo |  |  | fix(macos): cmd+W closes active tab instead of entire window (#303) |
 | `466d73af0` | 2026-06-04 | #293 | acp | needs Rune check | todo |  |  | fix(acp): don't wipe live transcript when reopening chat from history (#293) |
@@ -846,7 +846,7 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `e34973992` | 2026-06-02 | #237 | editor | needs Rune check | todo |  |  | fix(editor): restore Ctrl+S save in markdown preview (#213) (#237) |
 | `bc3865cb1` | 2026-06-02 | #241 | terminal | needs Rune check | todo |  |  | fix(terminal): clear sidebar activity indicator on tab unmount (#218) (#241) |
 | `59d8a4e48` | 2026-06-02 | #239 | git | needs Rune check | todo |  |  | fix(git): restore staging controls after editor tab overlay (#217) (#239) |
-| `0662a84a9` | 2026-06-02 | #204 | security | in scope | todo |  |  | fix(security): add path validation for file search operations (#204) |
+| `0662a84a9` | 2026-06-02 | #204 | security | in scope | tested | an accepted search path is always the canonical form of an existing folder inside the canonical root; `..` is refused | `a_search_path_never_resolves_outside_the_project` in `src-tauri/src/path_validation/props_tests.rs` | fix(security): add path validation for file search operations (#204) |
 | `585a29dbe` | 2026-06-01 | #223 | ci | skipped | CI only |  |  | fix(ci): deploy landing from its own dir so Pages bundles functions (#223) |
 | `32d74a98a` | 2026-06-01 | #197 | security | in scope | todo |  |  | fix(security): add path validation to worktree commands (#197) |
 | `9e4652387` | 2026-05-31 | #211 | security | needs review | todo |  |  | fix(security): resolve CodeQL alerts for v0.4.0 release (#211) |
@@ -901,7 +901,7 @@ Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 | `9fc535ab7` | 2026-03-12 | #76 | - | needs review | todo |  |  | fix: restore tab drag-and-drop pane splitting (#76) |
 | `1ae289df8` | 2026-03-12 | #74 | - | needs Rune check | todo |  |  | fix: consolidate tab drag-and-drop to native HTML5 API (#74) |
 | `6de0374a5` | 2026-03-11 | #71 | - | needs Rune check | todo |  |  | fix: terminal scrollback truncation on project switch (#71) |
-| `58f273db7` | 2026-03-11 | #70 | - | in scope | todo |  |  | fix: terminal kill panic and preserve sessions across project switches (#70) |
+| `58f273db7` | 2026-03-11 | #70 | - | in scope | no property | orphan reaping was removed in b1f1440bb; the invariant "a live PTY ends only by kill, exit or shutdown" moves to P2.3 |  | fix: terminal kill panic and preserve sessions across project switches (#70) |
 | `80fe7057b` | 2026-03-10 | #69 | - | needs Rune check | todo |  |  | fix: persist workspace panel visibility across restarts (#69) |
 | `e527ed75d` | 2026-03-09 | #67 | - | needs Rune check | todo |  |  | fix: persist context bar settings across restarts (#67) |
 | `01eaba1bf` | 2026-03-09 | #65 | - | needs Rune check | todo |  |  | fix: preserve live terminal sessions (#65) |

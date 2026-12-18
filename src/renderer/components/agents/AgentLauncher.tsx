@@ -127,6 +127,7 @@ import {
 } from '@/lib/agents/supported-acp-agents'
 import { dialogApi, persistenceApi } from '@/lib/api'
 import { registerSessionTempFiles } from '@/lib/attachment-temp-cleanup'
+import { requestLaunchFocus } from '@/lib/composer/launch-focus'
 import { fileMentionBlocks } from '@/lib/composer/retry-wire'
 import type { TermulToolId } from '@/lib/composer/termul-tools'
 import { mergeRecoveredPrompt, onRecoveredLaunchDraft } from '@/lib/launch-draft-recovery'
@@ -1578,7 +1579,10 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
           configOptions: configOptionsSnapshot,
           initialUserBlocks: syncBlocks.length > 0 ? syncBlocks : undefined
         },
-        onOpened: resetComposer,
+        onOpened: (placeholderId) => {
+          requestLaunchFocus(placeholderId)
+          resetComposer()
+        },
         onWorktreeCreating: (creating) => {
           if (isCurrentLaunch()) setWorktreeCreating(creating)
         },
@@ -1616,6 +1620,7 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
 
     const seededOptimistic = syncBlocks.length > 0
     if (seededOptimistic) useAcpStore.getState().seedLaunchUserMessage(claimedId, syncBlocks)
+    requestLaunchFocus(claimedId)
     useWorkspaceStore.getState().addAgentChatTab(claimedId, paneSnapshot)
     resetComposer()
 

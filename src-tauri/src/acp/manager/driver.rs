@@ -718,6 +718,15 @@ pub(super) async fn drive_connection(
         // subagent records; everything else passes on unchanged.
         .on_receive_notification(
             async move |raw: super::native_subagents::RawSessionUpdate, cx| {
+                // A predicted next prompt has no typed variant in this SDK;
+                // it is claimed here and never reaches the typed handler.
+                if super::prompt_suggestions::deliver_prompt_suggestions(
+                    &raw_sinks,
+                    &raw_agent_id,
+                    &raw.0,
+                ) {
+                    return Ok(agent_client_protocol::Handled::Yes);
+                }
                 let claimed = super::native_subagents::deliver_session_update(
                     &raw_state,
                     raw_persistence.as_ref(),

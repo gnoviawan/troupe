@@ -19,6 +19,9 @@
  * - `matrix error` fails the turn with `TURN_ERROR` (the error notice).
  * - `matrix form` asks a form elicitation (`elicitation/create`: a required
  *   whole number and an optional pick), then replies with the answer.
+ * - `matrix suggest` replies, and after the turn's result predicts the next
+ *   prompt (`prompt_suggestions_update`, the composer's suggestion), the way
+ *   Claude Agent ACP does for a client that advertised the capability.
  *
  * With `MATRIX_AGENT_OPTIONS=1` in its environment, each new session also
  * offers modes and a model option (the composer's mode chip and model
@@ -66,8 +69,12 @@ export const MATRIX_PROMPTS = {
   error: 'matrix error',
   form: 'matrix form',
   media: 'matrix media',
-  image: 'matrix image'
+  image: 'matrix image',
+  suggest: 'matrix suggest'
 } as const
+export const SUGGEST_REPLY = 'The router tests are written.'
+export const SUGGESTION = 'Run the router tests and fix what breaks'
+
 export const FORM_MESSAGE = 'How many test runs should I do?'
 export const TOOLS_REPLY = 'The tool calls are done.'
 export const TURN_ERROR = 'Stream closed: NGHTTP2_INTERNAL_ERROR'
@@ -477,6 +484,26 @@ async function image(sessionId: string): Promise<void> {
   say(sessionId, 'Here is the screenshot.')
 }
 
+async function suggestReply(sessionId: string): Promise<void> {
+  say(sessionId, SUGGEST_REPLY)
+}
+
+/** After the turn's result, as Claude Agent ACP sends its prediction. */
+function suggestNext(sessionId: string): void {
+  if (!promptSuggestionsAdvertised) return
+  update(sessionId, {
+    sessionUpdate: 'prompt_suggestions_update',
+    suggestions: [{ prompt: [{ type: 'text', text: SUGGESTION }] }]
+  })
+}
+
+/** The client advertised `session.promptSuggestions` in `initialize`. */
+let promptSuggestionsAdvertised = false
+
+const AFTER_TURN: Record<string, (sessionId: string) => void> = {
+  [MATRIX_PROMPTS.suggest]: suggestNext
+}
+
 const HANDLERS: Record<string, (sessionId: string) => Promise<void>> = {
   [MATRIX_PROMPTS.plan]: plan,
   [MATRIX_PROMPTS.permission]: permission,
@@ -487,13 +514,15 @@ const HANDLERS: Record<string, (sessionId: string) => Promise<void>> = {
   [MATRIX_PROMPTS.error]: failTurn,
   [MATRIX_PROMPTS.form]: form,
   [MATRIX_PROMPTS.media]: media,
-  [MATRIX_PROMPTS.image]: image
+  [MATRIX_PROMPTS.image]: image,
+  [MATRIX_PROMPTS.suggest]: suggestReply
 }
 
 async function answer(
   id: Id,
   sessionId: string,
-  handler: (sessionId: string) => Promise<void>
+  handler: (sessionId: string) => Promise<void>,
+  after?: (sessionId: string) => void
 ): Promise<void> {
   cancelled = false
   turnSession = sessionId
@@ -501,6 +530,7 @@ async function answer(
     await handler(sessionId)
     reportUsage(sessionId)
     send({ id, result: { stopReason: cancelled ? 'cancelled' : 'end_turn' } })
+    if (!cancelled) after?.(sessionId)
   } catch (error) {
     console.error(`[matrix-agent] prompt failed: ${error}`)
     const message = error instanceof Error ? error.message : String(error)
@@ -529,7 +559,8 @@ function intercept(frame: Frame): boolean {
     .trim()
   const handler = Object.hasOwn(HANDLERS, text) ? HANDLERS[text] : undefined
   if (!handler) return false
-  void answer(frame.id, frame.params?.sessionId ?? '', handler)
+  const after = Object.hasOwn(AFTER_TURN, text) ? AFTER_TURN[text] : undefined
+  void answer(frame.id, frame.params?.sessionId ?? '', handler, after)
   return true
 }
 
@@ -548,6 +579,13 @@ if (import.meta.main) {
     try {
       const frame = JSON.parse(line) as Frame
       if (frame.method === 'session/new' && frame.id !== undefined) newSessionIds.add(frame.id)
+      if (frame.method === 'initialize') {
+        const caps = (frame.params as { clientCapabilities?: { session?: object } } | undefined)
+          ?.clientCapabilities
+        promptSuggestionsAdvertised = Boolean(
+          (caps?.session as { promptSuggestions?: object } | undefined)?.promptSuggestions
+        )
+      }
       if (!setOption(frame) && !intercept(frame)) child.stdin.write(`${line}\n`)
     } catch (error) {
       console.error(`[matrix-agent] bad frame: ${error}`)

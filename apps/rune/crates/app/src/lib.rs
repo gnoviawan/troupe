@@ -137,6 +137,12 @@ mod composer_fold;
 #[cfg(test)]
 mod composer_fold_tests;
 mod composer_keys;
+mod composer_launch_focus;
+#[cfg(test)]
+mod composer_launch_focus_tests;
+mod composer_suggestion;
+#[cfg(test)]
+mod composer_suggestion_tests;
 mod composer_mention_contexts;
 #[cfg(test)]
 mod composer_mention_contexts_tests;
@@ -1133,6 +1139,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     // Before `sync_new_chat`, so the launcher New chat opened gets its focus this poll.
     changed |= state.run_workspace_requests();
     state.sync_new_chat(tx);
+    state.launch_focus_tick(tx);
     state.launcher_warm();
     state.selector_rejected_tick();
     state.link_previews_tick();

@@ -72,6 +72,7 @@ import {
   type PermissionResolvedEvent,
   type PlanUpdateEvent,
   type PromptCompleteEvent,
+  type PromptSuggestionsEvent,
   type QuestionCancelledEvent,
   type SessionClosedEvent,
   type SessionCreatedEvent,
@@ -99,6 +100,7 @@ import { useChatStartPickStore } from '@/stores/chat-start-pick-store'
 import { useComuControlStore } from '@/stores/comu-control-store'
 import { getAgentChatSessionIdsInAllTrees, useWorkspaceStore } from '@/stores/workspace-store'
 import type { QueuedPrompt } from '../prompt-queue-orchestration'
+import { usePromptSuggestionStore } from '../prompt-suggestion-store'
 import { attachAgentRosterWatch } from './agent-roster-watch'
 import { persistComposerOptions } from './composer-options'
 import {
@@ -738,6 +740,9 @@ export function initAcpEventListeners(): () => void {
     ),
     acpApi.onEvent<BackgroundCommandsEvent>(ACP_EVENTS.backgroundCommands, (e) =>
       useAcpStore.getState()._onBackgroundCommands(e)
+    ),
+    acpApi.onEvent<PromptSuggestionsEvent>(ACP_EVENTS.promptSuggestions, (e) =>
+      usePromptSuggestionStore.getState().receive(e, useAcpStore.getState().sessions[e.sessionId])
     ),
     acpApi.onEvent<PermissionRequestEvent>(ACP_EVENTS.permissionRequest, (e, eventSeq) =>
       useAcpStore.getState()._onPermissionRequest(e, eventSeq)

@@ -652,6 +652,7 @@ impl State {
         } else {
             log::warn!("[launch] {} is not on screen; chat {session_id} opens from the rail", launch.project_id);
         }
+        self.request_launch_focus(&session_id);
         self.send_launch(session_id, launch.send);
     }
 
@@ -663,6 +664,7 @@ impl State {
         self.register_sent_temps(&session_id, &sent);
         if self.new_chat.quick == Some(QuickView::Starting) {
             self.new_chat.quick = Some(QuickView::Chat(session_id.clone()));
+            self.request_launch_focus(&session_id);
         } else {
             log::info!("[launch] the quick chat view closed; quick chat {session_id} opens from the rail");
         }
