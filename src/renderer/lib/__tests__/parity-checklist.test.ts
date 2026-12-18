@@ -523,12 +523,13 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/export\s*\{[^}]*\bacpCatalogApi\b[^}]*\}/)
     })
 
-    it('Web adapter hits the catalog routes (GET /acp/catalog + POST /acp/catalog/opt-in)', () => {
+    it('Web adapter uses catalog HTTP routes directly and the control socket on the relay', () => {
       const content = readFileSync(WebAdapter, 'utf-8')
       expect(content).toMatch(/\/acp\/catalog/)
       expect(content).toMatch(/\/acp\/catalog\/opt-in/)
-      // Network/parse failures must map to `NETWORK_ERROR`.
-      expect(content).toMatch(/NETWORK_ERROR/)
+      expect(content).toMatch(/getActiveRemoteRoute\(\)\?\.route\.kind === 'relay'/)
+      expect(content).toMatch(/getAcpTransport\(\)\.listCatalog\(/)
+      expect(content).toMatch(/getAcpTransport\(\)\.setCatalogOptIn\(/)
     })
 
     it('shared types file exists with expected exports', () => {
@@ -1695,10 +1696,12 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/browserTabOpenDevtools/)
     })
 
-    it('ProjectSidebar.tsx handleRowContextMenu calls stopPropagation so the global trigger does not fire', () => {
-      const sidebar = join(LIB_DIR, '..', 'components', 'ProjectSidebar.tsx')
-      expect(existsSync(sidebar), 'ProjectSidebar.tsx should exist').toBe(true)
-      const content = readFileSync(sidebar, 'utf-8')
+    // ProjectSidebar's handlers live in its controller hook (`useRailController`).
+    const railController = join(LIB_DIR, '..', 'components', 'sidebar', 'use-rail-controller.tsx')
+
+    it('useRailController handleRowContextMenu calls stopPropagation so the global trigger does not fire', () => {
+      expect(existsSync(railController), 'use-rail-controller.tsx should exist').toBe(true)
+      const content = readFileSync(railController, 'utf-8')
       // One handler serves project and group rows. It must stopPropagation so
       // the global Radix trigger doesn't double-fire over the sidebar menus.
       // It must NOT call preventDefault (F1): Radix would skip opening the menu.
@@ -1710,9 +1713,12 @@ describe('Parity Checklist Automation', () => {
     })
 
     it('ProjectSidebar.tsx routes project and group rows through handleRowContextMenu', () => {
+      // The controller hands the handler to ProjectList's props, which ProjectSidebar spreads.
+      expect(readFileSync(railController, 'utf-8')).toMatch(
+        /onRowContextMenu: handleRowContextMenu/
+      )
       const sidebar = join(LIB_DIR, '..', 'components', 'ProjectSidebar.tsx')
-      const content = readFileSync(sidebar, 'utf-8')
-      expect(content).toMatch(/onRowContextMenu=\{handleRowContextMenu\}/)
+      expect(readFileSync(sidebar, 'utf-8')).toMatch(/<ProjectList\s+\{\.\.\.list\}/)
     })
 
     it('FileExplorer.tsx handleContextMenu calls stopPropagation (pre-existing pattern)', () => {
@@ -4184,8 +4190,24 @@ describe('Remote access copy and status parity (React, Rune)', () => {
   it('the status vectors live in src/shared/remote-access and cover every input', () => {
     const vectors = JSON.parse(
       readFileSync(join(ROOT, 'src', 'shared', 'remote-access', 'status-vectors.json'), 'utf-8')
-    ) as { cases: unknown[] }
-    expect(vectors.cases).toHaveLength(64)
+    ) as { cases: { input: Record<string, boolean> }[] }
+    const keys = [
+      'isThisComputer',
+      'adminOff',
+      'linked',
+      'online',
+      'directRoute',
+      'needsYou',
+      'linkLost'
+    ]
+    expect(vectors.cases).toHaveLength(2 ** keys.length)
+    const seen = new Set(
+      vectors.cases.map(({ input }) => {
+        expect(Object.keys(input).sort()).toEqual([...keys].sort())
+        return keys.map((key) => (input[key] ? '1' : '0')).join('')
+      })
+    )
+    expect(seen.size).toBe(2 ** keys.length)
   })
 
   it.skipIf(!existsSync(RUNE_REMOTE_ACCESS))(
@@ -4246,6 +4268,8 @@ describe('Device trust parity (desktop, web, shared-live, standalone server)', (
       'devices.revoke',
       'devices.set_access',
       'devices.request_changes',
+      'devices.restore',
+      'devices.forget',
       'device.paired',
       'device.approved',
       'device.revoked'
@@ -4261,6 +4285,8 @@ describe('Device trust parity (desktop, web, shared-live, standalone server)', (
       'revokeDevice',
       'setDeviceAccess',
       'requestDeviceChanges',
+      'restoreDevice',
+      'forgetDevice',
       'getAuthenticatedDeviceId',
       'cancelPendingDevice'
     ]) {

@@ -357,6 +357,7 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .w_full()
         .max_w(384.0)
         .gap(16.0)
+        .children(refused_key_notice(s, t, phone))
         .child(connect_card)
         .child(
             col()
@@ -388,6 +389,32 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
             .on_press(|s: &mut State| s.submit_token()),
     );
     col().key("token-gate").w_full().h_full().fill(c.background).px(24.0).center().child(form)
+}
+
+/// Why the token screen came back after a live link: the computer refused this device's key
+/// for good and the key is gone. A computer on the signed-in Connect account pairs again with a
+/// fresh grant; any other needs a new pairing link or the server token below.
+fn refused_key_notice(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
+    let (host_id, name) = crate::first_run_direct::refused_key_host(s)?;
+    let mut notice = col().key("token-refused-key").w_full().gap(8.0).child(ui::settings::toned_notice(
+        t,
+        "token-refused-key-line",
+        ui::settings::Tone::Warning,
+        &model::remote_access::fill("hosts.needsPairing", &[("host", &name)]),
+    ));
+    let in_fleet = s.troupe_connect.model.session.is_some()
+        && host_id.as_ref().is_some_and(|id| s.troupe_connect.model.fleet_hosts.iter().any(|h| &h.host_id == id));
+    if let Some(id) = host_id.filter(|_| in_fleet) {
+        notice = notice.child(
+            Button::new(model::remote_access::copy("devices.legacy.pairAgain"))
+                .build(t)
+                .key("token-pair-again")
+                .w_full()
+                .h(if phone { 44.0 } else { 36.0 })
+                .on_press(move |s: &mut State| s.pair_again_host(&id)),
+        );
+    }
+    Some(notice)
 }
 
 fn sign_in_card(s: &State, t: &'static Tokens, submitting: bool, phone: bool) -> El {

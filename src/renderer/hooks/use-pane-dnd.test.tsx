@@ -442,6 +442,23 @@ describe('use-pane-dnd routing', () => {
       expect(result.current.dragPayload).toEqual({ type: 'chat', sessionId: 's-1' })
     })
 
+    it('endChatDrag ends the drag without a dragend, as a Rail reorder drop needs', () => {
+      const { result } = renderHook(() => usePaneDnd(), { wrapper })
+      act(() => {
+        result.current.startChatDrag('s-1', createDragEvent())
+        result.current.setPreviewTarget('pane-a', 'left')
+      })
+      expect(result.current.isDragging).toBe(true)
+
+      act(() => {
+        result.current.endChatDrag()
+      })
+
+      expect(result.current.isDragging).toBe(false)
+      expect(result.current.dragPayload).toBeNull()
+      expect(result.current.previewTarget).toBeNull()
+    })
+
     it('places the chat for an edge drop and stamps lastDrop when the tree changed', () => {
       vi.mocked(openAgentChatPlaced).mockImplementation(() => {
         bumpRoot()

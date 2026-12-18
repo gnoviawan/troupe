@@ -1,7 +1,15 @@
 import type { DeviceAccess, DevicePublic } from '@shared/types/generated/protocol'
 import { useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
-import { AlertTriangle, Monitor, QrCode, Smartphone, Tablet } from '@/components/icons'
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  Monitor,
+  QrCode,
+  Smartphone,
+  Tablet
+} from '@/components/icons'
 import { RowMenu } from '@/components/settings/RowMenu'
 import { SettingsEmptyState } from '@/components/settings/SettingsEmptyState'
 import { SettingsCard, SettingsGroup } from '@/components/settings/SettingsGroup'
@@ -14,6 +22,7 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import {
+  canRestoreDevice,
   DEVICE_TRUST_COPY,
   deviceDisplayState,
   formatChangesCodeLabel,
@@ -23,6 +32,7 @@ import {
 } from '@/hooks/use-device-trust'
 import type { AcpTransport } from '@/lib/acp-transport'
 import type { ServerRemotePolicy } from '@/lib/tauri-runtime'
+import { effectiveHostWrites, shownDeviceAccess } from './effective-writes'
 import { ConflictReason, CopyWithCode, Tag } from './parts'
 import { fillCopy, REMOTE_ACCESS_ANCHORS, REMOTE_ACCESS_COPY } from './remote-access-copy'
 
@@ -120,6 +130,8 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
     approve,
     reject,
     revoke,
+    restore,
+    forget,
     setAccess
   } = useDeviceList({
     enabled: props.enabled,
@@ -129,11 +141,17 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
   const [manualCodes, setManualCodes] = useState<Record<string, string>>({})
   const [removeTarget, setRemoveTarget] = useState<DevicePublic | null>(null)
   const [lowerTarget, setLowerTarget] = useState<DevicePublic | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<DevicePublic | null>(null)
+  const [removedOpen, setRemovedOpen] = useState(false)
 
   const adminOff = props.remotePolicy === 'off' || errorKind === 'policy-off'
   const adminViewOnly = props.remotePolicy === 'view-only'
-  const writesOn = props.hostWrites === true && props.remotePolicy === 'unrestricted'
+  const writes = effectiveHostWrites(props.remotePolicy, props.hostWrites)
+  const writesOn = writes === true
   const visible = devices.filter((d) => !d.revoked && deviceDisplayState(d) !== 'rejected')
+  // Removed and denied devices stay listed (collapsed) so the owner can see
+  // why one is refused and restore or delete it.
+  const removed = devices.filter((d) => d.revoked || deviceDisplayState(d) === 'rejected')
   const approved = visible.filter((d) => deviceDisplayState(d) === 'approved')
   // Row B: devices waiting for approval, and (H2) approved view-only devices
   // that signed in through Troupe Connect and ask to make changes. An asking
@@ -194,6 +212,9 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
           : 'devices.remove.confirm',
       { device: removeTarget?.name ?? '' }
     )
+  )
+  const forgetQuestion = splitQuestion(
+    fillCopy('devices.removed.deleteConfirm', { device: deleteTarget?.name ?? '' })
   )
   const dialogError = (target: DevicePublic | null): React.ReactNode =>
     target && actionError?.deviceId === target.id ? (
@@ -460,7 +481,7 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
                           ...o,
                           disabled: o.value === 'full-control' && raiseBlocked
                         }))}
-                        value={device.access}
+                        value={shownDeviceAccess(device.access, writes)}
                         disabled={!writesOn || busy}
                         onValueChange={(next) => onAccess(device, next)}
                       />
@@ -482,7 +503,87 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
             })
           )}
         </SettingsCard>
-        {!loading && !errorMessage && visible.length === 0 && (
+        {!loading && !errorMessage && removed.length > 0 && (
+          <SettingsCard data-testid="removed-devices">
+            <button
+              type="button"
+              aria-expanded={removedOpen}
+              className="flex w-full items-center gap-2 px-4 py-3 text-left text-xs font-medium text-foreground"
+              onClick={() => setRemovedOpen((open) => !open)}
+            >
+              {removedOpen ? (
+                <ChevronDown size={12} aria-hidden="true" />
+              ) : (
+                <ChevronRight size={12} aria-hidden="true" />
+              )}
+              {fillCopy('devices.removed.title', { n: removed.length })}
+            </button>
+            {removedOpen && (
+              <>
+                <p className="-mt-1 px-4 pb-2 text-xs leading-4 text-muted-foreground">
+                  {REMOTE_ACCESS_COPY['devices.removed.body']}
+                </p>
+                {removed.map((device) => {
+                  const busy = busyDeviceIds.has(device.id)
+                  const canRestore = canRestoreDevice(device)
+                  return (
+                    <div
+                      key={device.id}
+                      data-testid={`removed-device-row-${device.id}`}
+                      className="flex flex-wrap items-center gap-3 px-4 py-3"
+                    >
+                      <DeviceIcon platform={device.platform} />
+                      <div className="min-w-0 flex-1">
+                        <p className="flex flex-wrap items-center gap-2 text-xs font-medium leading-4 text-foreground">
+                          <span className="truncate">{device.name}</span>
+                          <Tag>
+                            {device.revoked
+                              ? REMOTE_ACCESS_COPY['devices.removed.tag']
+                              : REMOTE_ACCESS_COPY['devices.removed.deniedTag']}
+                          </Tag>
+                        </p>
+                        <p className="mt-0.5 text-xs leading-4 text-muted-foreground">
+                          {deviceMetaLine(device, props.login)}
+                        </p>
+                        {actionError?.deviceId === device.id && !deleteTarget && (
+                          <p role="alert" className="mt-1 text-xs text-destructive">
+                            {actionError.message}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {canRestore && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="xs"
+                            disabled={busy}
+                            onClick={() => void restore(device.id)}
+                          >
+                            {REMOTE_ACCESS_COPY['devices.removed.restore']}
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          disabled={busy}
+                          onClick={() => {
+                            clearActionError(device.id)
+                            setDeleteTarget(device)
+                          }}
+                        >
+                          {REMOTE_ACCESS_COPY['devices.removed.delete']}
+                        </Button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </>
+            )}
+          </SettingsCard>
+        )}
+        {!loading && !errorMessage && visible.length === 0 && removed.length === 0 && (
           <SettingsEmptyState
             icon={<Smartphone size={20} />}
             title={REMOTE_ACCESS_COPY['devices.empty.title']}
@@ -522,6 +623,29 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
         }}
       >
         {dialogError(removeTarget)}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        isOpen={deleteTarget !== null}
+        title={forgetQuestion.title}
+        message={forgetQuestion.body}
+        confirmLabel={REMOTE_ACCESS_COPY['devices.removed.delete']}
+        cancelLabel="Cancel"
+        variant="danger"
+        isLoading={deleteTarget !== null && busyDeviceIds.has(deleteTarget.id)}
+        onConfirm={() => {
+          if (!deleteTarget) return
+          const id = deleteTarget.id
+          void forget(id).then((ok) => {
+            if (ok) setDeleteTarget((t) => (t?.id === id ? null : t))
+          })
+        }}
+        onCancel={() => {
+          if (deleteTarget && busyDeviceIds.has(deleteTarget.id)) return
+          setDeleteTarget(null)
+        }}
+      >
+        {dialogError(deleteTarget)}
       </ConfirmDialog>
 
       <ConfirmDialog

@@ -515,8 +515,12 @@ impl State {
                 self.restore_project(&project);
                 return;
             }
-            self.group_step(ProjectEvent::MoveProjectToGroup(project.clone(), Some(group_id.to_owned()), None));
+            // The project opens whether or not its group is still there, as React's does.
             self.select_project(&project);
+            if self.group_gone(group_id, &name, false) {
+                return;
+            }
+            self.group_step(ProjectEvent::MoveProjectToGroup(project.clone(), Some(group_id.to_owned()), None));
             self.toasts.push(
                 self.now,
                 ToastKind::Message,
@@ -590,6 +594,9 @@ impl State {
         };
         self.new_project.group_import_inflight.retain(|_, id| id != project);
         for group in groups {
+            if self.group_gone(&group, &name, true) {
+                continue;
+            }
             self.group_step(ProjectEvent::MoveProjectToGroup(project.to_owned(), Some(group), None));
             self.toasts.push(
                 self.now,
@@ -601,6 +608,21 @@ impl State {
         self.reconcile_worktrees_at(project, path);
     }
 
+    /// Whether `group` is gone (another device deleted it while the folder picker was open):
+    /// then the project is not moved, and the toast says so (`handleAddNewProjectToGroup`).
+    fn group_gone(&mut self, group: &str, name: &str, added: bool) -> bool {
+        if self.session.projects.store.groups.iter().any(|g| g.id == group) {
+            return false;
+        }
+        let description = if added {
+            format!("Created project \"{name}\", but its group is gone. Move it to another group.")
+        } else {
+            format!("\"{name}\" stays where it is: its group is gone.")
+        };
+        self.toasts.push(self.now, ToastKind::Error, "Group not found", Some(&description));
+        true
+    }
+
     /// A restored existing project can now join the group its import chose.
     pub(crate) fn group_import_restored(&mut self, project: &str) {
         let Some(groups) = self.new_project.restore_group_imports.remove(project) else {
@@ -609,6 +631,9 @@ impl State {
         self.new_project.group_import_inflight.retain(|_, id| id != project);
         let name = self.project_by_id(project).map_or_else(|| "The project".to_owned(), |p| p.name.clone());
         for group in groups {
+            if self.group_gone(&group, &name, false) {
+                continue;
+            }
             self.group_step(ProjectEvent::MoveProjectToGroup(project.to_owned(), Some(group), None));
             self.toasts.push(
                 self.now,

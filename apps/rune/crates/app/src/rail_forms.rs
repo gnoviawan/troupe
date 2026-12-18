@@ -138,12 +138,27 @@ pub fn chat_rename_field(t: &Tokens, edit: &TextEdit, title: &str) -> El {
     )
 }
 
+/// A chat folder's rename field (`RailChatFolderRenameField`): 30 px tall, from the chat rows'
+/// fill (22 px in) to 8 px from the end; Return or focus leaving it saves, Escape cancels.
+pub fn folder_rename_field(t: &Tokens, edit: &TextEdit, name: &str) -> El {
+    let c = &t.colors;
+    rune::el().w_full().pl(22.0).pr(8.0).child(
+        rename_field(t, edit)
+            .label(format!("Rename folder {name}"))
+            .w_full()
+            .h(30.0)
+            .px(8.0)
+            .radius(6.0)
+            .fill(c.background),
+    )
+}
+
 impl State {
     /// `onBlur={() => onSave(id)}` on the chat rename field: once the field has
     /// held focus, focus anywhere else saves like Return. Escape and Return already closed the
     /// field, so they never reach here. True when it saved.
     pub(crate) fn chat_rename_blur_tick(&mut self, focused: Option<&str>) -> bool {
-        if !self.rail.rename.as_ref().is_some_and(|r| matches!(r.target, Paint::Chat(_))) {
+        if !self.rail.rename.as_ref().is_some_and(|r| matches!(r.target, Paint::Chat(_) | Paint::Folder(_))) {
             self.rail.rename_focused = false;
             return false;
         }
@@ -155,7 +170,7 @@ impl State {
             return false;
         }
         self.rail.rename_focused = false;
-        log::info!("[rail] the chat rename field lost focus; saving");
+        log::info!("[rail] the rename field lost focus; saving");
         self.save_rename();
         true
     }
@@ -218,6 +233,12 @@ impl State {
                 .find(|g| g.id == *id)
                 .map(|g| g.name.clone()),
             Paint::Chat(id) => self.session.chats.get(id).map(|c| c.title.clone()),
+            Paint::Folder(id) => self
+                .session
+                .sidebar
+                .shown()
+                .and_then(|l| l.folders.get(id))
+                .map(|f| f.name.clone()),
         };
         let Some(name) = name else { return };
         let mut edit = TextEdit::new(&name);
@@ -243,6 +264,10 @@ impl State {
             self.rename_chat(id, &edit.text, &previous, &shown);
             return;
         }
+        if let Paint::Folder(id) = &target {
+            self.rename_chat_folder(id, &edit.text);
+            return;
+        }
         let name = edit.text.trim().to_owned();
         if name.is_empty() {
             return;
@@ -256,7 +281,7 @@ impl State {
                 },
             )),
             Paint::Group(id) => self.group_step(ProjectEvent::RenameGroup(id, name)),
-            Paint::Chat(_) => {}
+            Paint::Chat(_) | Paint::Folder(_) => {}
         }
     }
 }

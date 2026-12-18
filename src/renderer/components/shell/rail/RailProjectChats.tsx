@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { ChatDeleteConfirmDialog } from '@/components/chat/ChatHistoryTab'
+import { Pin } from '@/components/icons'
 import { ProjectIcon } from '@/components/ProjectIcon'
 import {
   CHAT_LIVE_STATE_WORD,
@@ -9,9 +10,10 @@ import {
 import { usePaneDnd } from '@/hooks/use-pane-dnd'
 import { isContextMenuKey, openContextMenuFrom } from '@/lib/context-menu-key'
 import { formatRailRelativeTime } from '@/lib/relative-time'
+import { ownEntry } from '@/lib/sidebar-layout'
 import { cn } from '@/lib/utils'
 import { useAcpStore } from '@/stores/acp-store'
-import { useProjectChatsHidden } from '@/stores/shell-layout-store'
+import { useSidebarLayout } from '@/stores/sidebar-layout-store'
 import type { Project } from '@/types/project'
 import type { ChatCardData } from '../chat-cards'
 import {
@@ -25,6 +27,16 @@ import { useChatCardActions } from '../use-chat-card-actions'
 import { type ChatRowMenuActions, useChatRowMenuActions } from '../use-chat-row-menu-actions'
 import { isOpenChatCard, useChatLiveState, useProjectChats } from '../use-project-chats'
 import { RailChatAgents, stackAgentIds } from './rail-agent-stack'
+import { RailArchivedShelf } from './rail-archived-shelf'
+import {
+  type ChatArrange,
+  type ChatDropEdge,
+  chatDropEdge,
+  chatMoveKey,
+  railChatListRows,
+  useChatArrange
+} from './rail-chat-arrange'
+import { RailChatFolderRow, useRailFolderRename } from './rail-chat-folders'
 import { RailChatMenu } from './rail-chat-menu'
 import {
   isRenameKey,
@@ -46,15 +58,26 @@ import {
   RailChatTitle,
   RailChatTooltip,
   RailChatTrailSlot,
-  RailShowMore
+  RailShowMore,
+  railOpenRowIndex
 } from './rail-chats'
 import { RailDensityProvider, useRailCollapsed } from './rail-density'
+import { useRailFilterHit } from './rail-filter'
+import { useProjectChatsExpanded } from './rail-folds'
 import {
   RailHoverPanel,
   RailHoverPanelContent,
   RailHoverPanelProjectRow,
   RailHoverPanelTrigger
 } from './rail-hover-panel'
+import {
+  focusRailNeighbour,
+  focusRailProject,
+  moveRailFocus,
+  RAIL_ROW_ATTR,
+  RAIL_ROW_PROJECT_ATTR,
+  railRowKey
+} from './rail-keys'
 import { RailWorktreeBranch } from './worktree-switcher'
 
 /**
@@ -80,9 +103,25 @@ interface RailProjectChatRowProps extends React.ComponentPropsWithoutRef<'button
   onDragChatEnd: () => void
   menuActions: Omit<ChatRowMenuActions, 'onDelete'>
   onRequestDelete: (entry: ProjectChatEntry) => void
-  /** Opens the row's inline rename field (menu "Rename" or F2). */
-  onRequestRename: (entry: ProjectChatEntry) => void
+  /**
+   * Opens the row's inline rename field (menu "Rename" or F2). Absent on an
+   * archived row: the Archived shelf has no rename field, so it offers none.
+   */
+  onRequestRename?: (entry: ProjectChatEntry) => void
   onMenuOpenChange: (open: boolean) => void
+  /** Pin and move this chat (shared sidebar layout); absent on the peek or before it is read. */
+  arrange?: ChatArrange
+  /**
+   * The project of a Rail row (not the peek's): the row takes Up, Down and
+   * Left (to this project) whether or not the shared layout is read yet.
+   */
+  railProjectId?: string
+  /** The chat being dragged, when it is one this row could take (see `ChatArrange.takes`). */
+  reorderDraggedId?: string | null
+  /** Where the dragged chat would land on this row: the insertion line shows there. */
+  dropEdge?: ChatDropEdge
+  /** The dragged chat is over this row's `edge` (`null`: it left the row). */
+  onDropMark?: (edge: ChatDropEdge | null) => void
 }
 
 /**
@@ -106,6 +145,11 @@ function RailProjectChatRow({
   onRequestDelete,
   onRequestRename,
   onMenuOpenChange,
+  arrange,
+  railProjectId,
+  reorderDraggedId,
+  dropEdge,
+  onDropMark,
   ...props
 }: RailProjectChatRowProps): React.JSX.Element {
   const { entry } = card
@@ -123,8 +167,49 @@ function RailProjectChatRow({
       onRequestDelete={onRequestDelete}
       onRename={onRequestRename}
       onOpenChange={onMenuOpenChange}
+      arrange={arrange}
     >
-      <RailChatRowFrame>
+      <RailChatRowFrame
+        data-drop-edge={dropEdge}
+        className={cn(
+          // The insertion line of a chat dropped here, between this row and its neighbour.
+          dropEdge &&
+            'before:pointer-events-none before:absolute before:inset-x-1 before:z-10 before:h-0.5 before:rounded-full before:bg-primary',
+          dropEdge === 'before' && 'before:-top-px',
+          dropEdge === 'after' && 'before:-bottom-px'
+        )}
+        onDragOver={
+          reorderDraggedId && arrange?.takes(reorderDraggedId)
+            ? (event) => {
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'move'
+                const rect = event.currentTarget.getBoundingClientRect()
+                onDropMark?.(chatDropEdge(event.clientY, rect))
+              }
+            : undefined
+        }
+        onDragLeave={
+          dropEdge
+            ? (event) => {
+                // Moving onto a child of the row is still over the row.
+                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+                onDropMark?.(null)
+              }
+            : undefined
+        }
+        onDrop={
+          reorderDraggedId && arrange?.takes(reorderDraggedId)
+            ? (event) => {
+                event.preventDefault()
+                const rect = event.currentTarget.getBoundingClientRect()
+                arrange.drop(reorderDraggedId, chatDropEdge(event.clientY, rect))
+                // The move can take the dragged row out of the list, and an unmounted
+                // drag source gets no dragend: end the drag here, as a pane drop does.
+                onDragChatEnd()
+              }
+            : undefined
+        }
+      >
         <RailChatTooltip
           title={entry.title}
           state={liveState}
@@ -157,11 +242,46 @@ function RailProjectChatRow({
               if (endedAt !== null && performance.now() - endedAt < CLICK_AFTER_DRAG_MS) return
               onOpenChat(entry)
             }}
-            {...{ [RAIL_CHAT_ROW_ATTR]: entry.id }}
+            {...{
+              [RAIL_CHAT_ROW_ATTR]: entry.id,
+              [RAIL_ROW_ATTR]: railProjectId === undefined ? undefined : 'chat',
+              [RAIL_ROW_PROJECT_ATTR]: railProjectId
+            }}
             onKeyDown={(event) => {
-              if (isRenameKey(event)) {
+              // The Rail's rows (not the peek's): Up and Down move between them, Left goes to the
+              // project, P pins or unpins and E archives (an archived row unarchives).
+              const rowKey = railProjectId === undefined ? null : railRowKey(event)
+              if (rowKey === 'up' || rowKey === 'down') {
+                if (moveRailFocus(event.currentTarget, rowKey === 'up' ? -1 : 1)) {
+                  event.preventDefault()
+                }
+                return
+              }
+              if (rowKey === 'fold' && railProjectId !== undefined) {
+                if (focusRailProject(event.currentTarget, railProjectId)) event.preventDefault()
+                return
+              }
+              if (rowKey === 'pin' && arrange && !arrange.archived) {
+                event.preventDefault()
+                arrange.pin(!arrange.pinned)
+                return
+              }
+              if (rowKey === 'archive' && arrange && railProjectId !== undefined) {
+                event.preventDefault()
+                // The row leaves its list (to the shelf, or back from it): hand focus on first.
+                focusRailNeighbour(event.currentTarget, railProjectId)
+                arrange.archive(!arrange.archived)
+                return
+              }
+              if (onRequestRename && isRenameKey(event)) {
                 event.preventDefault()
                 onRequestRename(entry)
+                return
+              }
+              const step = arrange ? chatMoveKey(event) : null
+              if (step !== null) {
+                event.preventDefault()
+                arrange?.move(step)
                 return
               }
               // WebKit sends no contextmenu event for Shift+F10.
@@ -171,6 +291,7 @@ function RailProjectChatRow({
             }}
             aria-label={[
               entry.title,
+              arrange?.pinned ? 'pinned' : null,
               agentCount >= 2 ? `${agentCount} agents` : null,
               entry.startedByLabel,
               statusWord
@@ -188,6 +309,14 @@ function RailProjectChatRow({
               {collapsed && <RailChatStatusDot state={liveState} />}
             </RailChatIcon>
             <RailChatTitle>{entry.title}</RailChatTitle>
+            {arrange?.pinned && !collapsed && (
+              <Pin
+                size={10}
+                aria-hidden="true"
+                className="shrink-0 text-muted-foreground"
+                data-testid="rail-chat-pinned"
+              />
+            )}
             {!collapsed && (
               <RailChatTrailSlot>
                 <ChatRowTrail
@@ -309,11 +438,45 @@ export function RailProjectChats({
   rename: renameProp
 }: RailProjectChatsProps): React.JSX.Element | null {
   const collapsed = useRailCollapsed()
-  const { cards, openChatId } = useProjectChats(project)
+  const { cards: allCards, archived: allArchived, openChatId } = useProjectChats(project)
+  // The Rail filter: a project kept for some of its chats lists only those,
+  // unfolded and in full, with no Archived shelf. Kept by its own (or its
+  // group's) name, it lists as it is. The peek is not filtered.
+  const filterHit = useRailFilterHit(project.id)
+  const narrowed = !peek && filterHit !== undefined && !filterHit.all
+  const cards = useMemo(
+    () =>
+      narrowed ? allCards.filter((card) => filterHit.chatIds.includes(card.entry.id)) : allCards,
+    [narrowed, allCards, filterHit]
+  )
+  const archived = narrowed ? [] : allArchived
+  // Archived chats take Unarchive from the same arrange actions as the rest.
+  const arrangeCards = useMemo(() => [...allCards, ...allArchived], [allCards, allArchived])
+  const layout = useSidebarLayout()
+  // A folder of this project being named keeps the list open, so its field shows.
+  const namingFolderId = useRailFolderRename((state) =>
+    state.editingId !== null &&
+    ownEntry(layout?.folders ?? {}, state.editingId)?.projectId === project.id
+      ? state.editingId
+      : null
+  )
+  const namingFolder = namingFolderId !== null
   // The peek always lists the chats: it is how the collapsed Rail shows them.
-  const hidden = useProjectChatsHidden(project.id) && !peek
+  const hidden = !useProjectChatsExpanded(project.id) && !peek && !namingFolder && !narrowed
+  // While the filter narrows the list, a folder shows when it holds a match, its
+  // own name matched (empty or not), or it is being named (a new folder is empty).
+  const keptFolders = useMemo(
+    () =>
+      narrowed
+        ? namingFolderId === null
+          ? filterHit.folderIds
+          : [...filterHit.folderIds, namingFolderId]
+        : null,
+    [narrowed, filterHit, namingFolderId]
+  )
   const { onOpen } = useChatCardActions()
   const { onDelete, ...menuActions } = useChatRowMenuActions(project.id)
+  const arrangeFor = useChatArrange(project.id, arrangeCards)
   const [deleteTarget, setDeleteTarget] = useState<ProjectChatEntry | null>(null)
   const [chatMenuOpen, setChatMenuOpen] = useState(false)
   const groupRef = useRef<HTMLDivElement>(null)
@@ -331,9 +494,25 @@ export function RailProjectChats({
   )
   const ownRename = useRailChatRename(storedTitleOf)
   const rename = renameProp ?? ownRename
+  // The collapsed Rail draws no folder rows: its chats stand in a flat column.
+  // The chat being renamed stays under a folded folder, so its field shows.
+  const rows = useMemo(
+    () =>
+      railChatListRows(
+        cards,
+        layout,
+        project.id,
+        collapsed && !peek,
+        keptFolders,
+        rename.editingId
+      ),
+    [cards, layout, project.id, collapsed, peek, keptFolders, rename.editingId]
+  )
+  // The folder being named stays past the row limit, so its field shows.
+  const editingFolderId = useRailFolderRename((state) => state.editingId)
   // A collapsed row is a bare icon: its rename field shows in the peek.
   const showRenameField = (id: string): boolean => rename.editingId === id && (!collapsed || peek)
-  const { startChatDrag, dragPayload } = usePaneDnd()
+  const { startChatDrag, endChatDrag, dragPayload } = usePaneDnd()
   const [hoveredChatId, setHoveredChatId] = useState<string | null>(null)
   const [peekOpen, setPeekOpen] = useState(false)
   // A drag from the peek keeps the peek mounted (hidden) until the drag
@@ -370,7 +549,17 @@ export function RailProjectChats({
     },
     [startChatDrag, peek, collapsed, closePeekAfterDragStart, onChatDragStart]
   )
-  const endDragChat = useCallback(() => onChatDragEnd?.(), [onChatDragEnd])
+  const [dropMark, setDropMark] = useState<{ id: string; edge: ChatDropEdge } | null>(null)
+  const endDragChat = useCallback(() => {
+    setDropMark(null)
+    endChatDrag()
+    onChatDragEnd?.()
+  }, [endChatDrag, onChatDragEnd])
+  // A chat of this list being dragged can be dropped between its rows to reorder them.
+  const reorderDraggedId =
+    !peek && draggedChatId && cards.some((card) => card.entry.id === draggedChatId)
+      ? draggedChatId
+      : null
 
   // The confirm outlives the row (a deleted chat's row goes away).
   const deleteConfirm = peek ? null : (
@@ -391,15 +580,15 @@ export function RailProjectChats({
   )
 
   // The collapsed Rail has no chevron: a hidden list is simply not drawn.
-  if (cards.length === 0 || (hidden && collapsed)) return deleteConfirm
-  const openIndex = cards.findIndex((card) => isOpenChatCard(card, openChatId))
+  if ((rows.length === 0 && archived.length === 0) || (hidden && collapsed)) return deleteConfirm
   const group = (
     <RailChatGroup
       ref={groupRef}
       expandedKey={peek ? undefined : project.id}
       id={peek ? undefined : railChatsListId(project.id)}
-      total={cards.length}
-      pinnedIndex={openIndex === -1 ? undefined : openIndex}
+      total={rows.length}
+      pinnedIndex={railOpenRowIndex(rows, openChatId)}
+      showAll={narrowed}
       data-testid={peek ? 'rail-chat-peek-chats' : 'rail-project-chats'}
       // Marks the open project's list (every project lists its chats).
       data-open-project={(isOpenProject && !peek) || undefined}
@@ -407,7 +596,33 @@ export function RailProjectChats({
       // with the width (`RailChatRow` `nested`); only titles and trails fade.
     >
       <RailChatList aria-label={`Chats in ${project.name}`}>
-        {cards.map((card, index) => {
+        {rows.map((row, index) => {
+          if (row.kind === 'folder') {
+            return (
+              <RailChatItem
+                key={`folder:${row.id}`}
+                index={index}
+                keepShown={editingFolderId === row.id}
+              >
+                <RailChatFolderRow
+                  id={row.id}
+                  name={row.name}
+                  count={row.count}
+                  collapsed={row.collapsed}
+                  forcedOpen={narrowed}
+                  readOnly={peek}
+                  draggedChatId={reorderDraggedId}
+                  onFileChat={(chatId) => {
+                    arrangeFor(chatId)?.file(row.id)
+                    // Filing into a folded folder takes the dragged row off the list, so the
+                    // browser's dragend never reaches the document: end the drag here.
+                    endChatDrag()
+                  }}
+                />
+              </RailChatItem>
+            )
+          }
+          const { card } = row
           const id = card.entry.id
           return (
             <RailChatItem key={id} index={index} keepShown={showRenameField(id)}>
@@ -426,6 +641,21 @@ export function RailProjectChats({
                   onRequestDelete={requestDelete}
                   onRequestRename={rename.onStart}
                   onMenuOpenChange={changeChatMenuOpen}
+                  arrange={peek ? undefined : arrangeFor(id)}
+                  railProjectId={peek ? undefined : project.id}
+                  reorderDraggedId={reorderDraggedId}
+                  dropEdge={dropMark?.id === id && reorderDraggedId ? dropMark.edge : undefined}
+                  onDropMark={(edge) =>
+                    setDropMark((current) =>
+                      edge
+                        ? current?.id === id && current.edge === edge
+                          ? current
+                          : { id, edge }
+                        : current?.id === id
+                          ? null
+                          : current
+                    )
+                  }
                   data-highlighted={(peek && id === highlightedChatId) || undefined}
                   className={cn(
                     peek &&
@@ -444,6 +674,28 @@ export function RailProjectChats({
         })}
       </RailChatList>
       <RailShowMore nested />
+      {!peek && !collapsed && (
+        <RailArchivedShelf projectId={project.id} count={archived.length}>
+          {archived.map((card) => (
+            <li key={card.entry.id}>
+              <RailProjectChatRow
+                card={card}
+                open={isOpenChatCard(card, openChatId)}
+                dragging={false}
+                canDrag={false}
+                onOpenChat={openChat}
+                onDragChat={dragChat}
+                onDragChatEnd={endDragChat}
+                menuActions={menuActions}
+                onRequestDelete={requestDelete}
+                onMenuOpenChange={changeChatMenuOpen}
+                arrange={arrangeFor(card.entry.id)}
+                railProjectId={project.id}
+              />
+            </li>
+          ))}
+        </RailArchivedShelf>
+      )}
     </RailChatGroup>
   )
   if (!collapsed) {

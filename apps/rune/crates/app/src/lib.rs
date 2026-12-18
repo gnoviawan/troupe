@@ -173,6 +173,9 @@ mod device_trust_changes;
 mod device_trust_changes_tests;
 mod device_trust_changes_view;
 mod device_trust_gate_view;
+mod device_trust_removed;
+#[cfg(test)]
+mod device_trust_removed_tests;
 #[cfg(test)]
 mod device_trust_tests;
 mod device_trust_view;
@@ -278,6 +281,7 @@ mod host_motion;
 mod host_fetch;
 mod host_plaintext;
 mod host_session_backstop;
+mod host_session_wait;
 mod host_socket_http;
 mod html_preview_host;
 #[cfg(test)]
@@ -311,6 +315,10 @@ mod mcp_card;
 mod mcp_card_tests;
 mod mcp_catalog;
 mod mcp_host;
+mod rail_arrange;
+mod rail_filter;
+mod rail_keys;
+mod sidebar_sync;
 mod mcp_icons;
 mod mcp_install;
 mod mcp_install_view;
@@ -605,6 +613,8 @@ impl Route {
 #[derive(Clone, Debug, Default)]
 pub struct Launch {
     pub config: Option<Config>,
+    /// The durable identity reported by the managed desktop server's readiness probe.
+    pub local_host_id: Option<String>,
     pub route: Route,
     /// The browser device-key security state; `Ready` outside the browser.
     pub device_security: client::device::DeviceSecurityState,
@@ -794,6 +804,7 @@ impl Default for State {
                 secrets: project_secrets::Gate::default(),
                 project_ui: project_settings::ProjectSettingsUi::default(),
                 snapshots: snapshots::SnapshotsUi::default(),
+                sidebar: sidebar_sync::SidebarSync::default(),
                 #[cfg(test)]
                 race_host: None,
             },
@@ -998,15 +1009,13 @@ pub(crate) fn reload_for_host(
 }
 
 fn setup(state: &mut State, wake: Waker) {
-    let config = LAUNCH.get().and_then(|l| l.config.clone());
+    let launch = LAUNCH.get();
+    let config = launch.and_then(|l| l.config.clone());
     setup_with_config(state, wake, config);
     // Every saved computer connects in the background, so the Projects list can show its
     // projects without switching to it.
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        state.load_background_sync();
-        state.connect_saved_hosts();
-    }
+    state.start_saved_hosts(launch.and_then(|l| l.local_host_id.clone()));
 }
 
 fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
@@ -1093,6 +1102,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.host_switcher_tick();
     changed |= state.worktree_autoname();
     let next_worktrees = state.worktree_reconcile_tick(now);
+    let next_prefs = state.sidebar_prefs_tick(now);
+    let next_import = state.sidebar_import_tick(now);
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
@@ -1249,6 +1260,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_read,
         next_html_preview,
         next_worktrees,
+        next_prefs,
+        next_import,
         state.toasts.next_expiry(),
         next_retry,
         state.next_icon_retry(),
@@ -1307,6 +1320,10 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.session.workspace.reveal_active_tabs(tx);
     state.persist_workspace();
     if let Some(due) = state.pages_wake() {
+        tx.wake_at(due);
+    }
+    // Last among the host work: requests held for the `/ws` sign-in this poll start their clock.
+    if let Some(due) = state.session.host.as_mut().and_then(|host| host.session_wait_due(now)) {
         tx.wake_at(due);
     }
     // Last: the route the app moved to this poll, after the store effects wrote theirs.

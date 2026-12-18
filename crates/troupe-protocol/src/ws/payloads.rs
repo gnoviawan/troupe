@@ -772,6 +772,28 @@ pub struct DevicesRejectReply {
     pub rejected: True,
 }
 
+/// `devices.restore` request payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesRestorePayload {
+    pub device_id: String,
+}
+
+/// `devices.forget` request payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesForgetPayload {
+    pub device_id: String,
+}
+
+/// `devices.forget` reply payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesForgetReply {
+    pub device_id: String,
+    pub forgotten: True,
+}
+
 /// `device.approved` event payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

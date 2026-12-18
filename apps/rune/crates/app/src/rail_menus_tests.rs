@@ -866,3 +866,57 @@ fn the_chat_reference_names_the_folder_the_chat_ran_in() {
     });
     assert!(crate::rail_menus::chat_reference(&rt.state, rt.state.session.chats.get("chat-1").expect("the chat")).contains("\nFolder: /w/a\\nChat ID: x\n"));
 }
+
+fn group(id: &str, members: &[&str]) -> model::projects::Group {
+    model::projects::Group {
+        id: id.into(),
+        name: "Work".into(),
+        project_ids: members.iter().map(|m| (*m).to_owned()).collect(),
+        is_collapsed: None,
+        color: None,
+    }
+}
+
+#[test]
+fn a_group_delete_asks_again_when_another_device_changed_the_group() {
+    let mut s = loaded();
+    s.session.projects.store.groups = vec![group("g", &["p-b"])];
+    s.rail.group = Some(("g".into(), true));
+    s.rail.group_members = s.group_members("g");
+    s.overlays.open(DELETE_GROUP);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    // Another device moves p-c into the group while the confirm is open.
+    rt.state.session.projects.store.groups = vec![group("g", &["p-b", "p-c"])];
+    tap(&mut rt, "confirm");
+    assert!(rt.state.overlays.is_open(DELETE_GROUP), "the confirm stays, with the new count");
+    assert_eq!(rt.state.rail.group_members, ["p-b", "p-c"]);
+    assert!(rt.state.session.projects.store.groups.iter().any(|g| g.id == "g"));
+    tap(&mut rt, "confirm");
+    assert!(!rt.state.overlays.is_open(DELETE_GROUP));
+    assert!(rt.state.session.projects.store.groups.is_empty());
+}
+
+#[test]
+fn a_project_is_not_moved_into_a_group_that_is_gone() {
+    let mut s = loaded();
+    s.session.projects.store.groups = vec![group("h", &["p-b"])];
+    s.projects_step(model::projects::Event::MoveProjectToGroup("p-b".into(), Some("gone".into()), None));
+    assert_eq!(s.session.projects.store.groups, vec![group("h", &["p-b"])]);
+}
+
+#[test]
+fn a_group_delete_names_its_projects_so_a_swap_shows() {
+    use crate::rail_menus::group_projects_phrase;
+    assert_eq!(group_projects_phrase(&[]), "no projects");
+    assert_eq!(group_projects_phrase(&["Alpha"]), "its project Alpha");
+    assert_eq!(group_projects_phrase(&["Alpha", "Beta"]), "its 2 projects (Alpha, Beta)");
+}
+
+#[test]
+fn a_project_with_the_id_quick_chats_keeps_its_own_show_more_on_this_device() {
+    let mut s = loaded();
+    assert!(s.session.sidebar.shown().is_none(), "no shared layout: this device's state");
+    s.toggle_chats_shown_all("quick-chats");
+    assert!(s.chats_shown_all("quick-chats"), "the project's list shows all");
+    assert!(!s.rail.shown_all.contains("quick-chats"), "Quick chats' own Show more is untouched");
+}

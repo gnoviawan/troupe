@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { HostSwitcher } from '@/components/HostSwitcher'
 import { OfflineHostChats } from '@/components/OfflineHostChats'
+import { switchHost } from '@/lib/host-context'
 import { loadOfflineHostChats, type OfflineCachedChatSummary } from '@/lib/host-management'
+import { useHostsNeedingPairing } from '@/lib/host-pairing-needed'
 import { logFrontendError } from '@/lib/log-api'
 import { offlineChatCache } from '@/lib/offline-chat-cache'
 import {
@@ -10,6 +12,7 @@ import {
   subscribePendingOfflineCachedChat
 } from '@/lib/push-deep-link'
 import { type SavedHost, type SavedHostsStore, savedHostsStore } from '@/lib/saved-hosts'
+import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { checkWebAuthGate } from '@/lib/web-auth-gate'
 import { retryHostOffline, useShownConnectionStore } from '@/stores/connection-status-store'
 
@@ -19,6 +22,8 @@ export interface OfflineHostScreenProps {
   chatCache?: Pick<typeof offlineChatCache, 'listHost' | 'deleteHost'>
   onReconnect?: () => void
   onSwitchHost?: (hostId: string) => void
+  /** Pair again with a computer on the signed-in Connect account (defaults to reopening it, which mints a fresh grant). */
+  onPairAgainWithConnect?: (hostId: string) => void
   now?: number
 }
 
@@ -33,12 +38,18 @@ export function OfflineHostScreen({
   chatCache: injectedChatCache,
   onReconnect,
   onSwitchHost,
+  onPairAgainWithConnect,
   now
 }: OfflineHostScreenProps): React.JSX.Element {
   const store = injectedHostsStore ?? savedHostsStore()
   const cache = injectedChatCache ?? offlineChatCache
   const controlChannel = useShownConnectionStore((state) => state.controlChannel)
   const reconnecting = controlChannel === 'reconnecting' || controlChannel === 'connecting'
+  const needsPairing = useHostsNeedingPairing().includes(hostId)
+  const inFleet = useTroupeConnectStore(
+    (state) => Boolean(state.session) && state.fleetHosts.some((host) => host.hostId === hostId)
+  )
+  const [pairingRequest, setPairingRequest] = useState(0)
 
   const [host, setHost] = useState<SavedHost | null>(null)
   const [chats, setChats] = useState<OfflineCachedChatSummary[]>([])
@@ -83,7 +94,22 @@ export function OfflineHostScreen({
 
   const hostName = host?.displayName ?? hostId
 
+  // A refused key is already dropped, so reconnecting has nothing to sign with: a computer on
+  // the Connect account reopens with a fresh grant, any other needs a new pairing link.
+  const handlePairAgain = (): void => {
+    if (inFleet) {
+      if (onPairAgainWithConnect) onPairAgainWithConnect(hostId)
+      else switchHost(hostId)
+      return
+    }
+    setPairingRequest((n) => n + 1)
+  }
+
   const handleReconnect = (): void => {
+    if (needsPairing) {
+      handlePairAgain()
+      return
+    }
     if (onReconnect) {
       onReconnect()
       return
@@ -133,6 +159,7 @@ export function OfflineHostScreen({
               isDesktop={false}
               onSwitchHost={onSwitchHost}
               onReconnect={() => handleReconnect()}
+              pairingRequest={pairingRequest}
               now={now}
             />
           </div>
@@ -151,7 +178,8 @@ export function OfflineHostScreen({
           hostName={hostName}
           chats={chats}
           loading={loading}
-          reconnecting={reconnecting}
+          reconnecting={reconnecting && !needsPairing}
+          needsPairing={needsPairing}
           archived={host?.archived}
           onReconnect={handleReconnect}
           onToggleArchive={host ? () => void handleToggleArchive() : undefined}

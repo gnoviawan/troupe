@@ -10,6 +10,10 @@
 //! `{code}`, `{platform}`, `{rel}`, `{server}`, `{hostId}` and `{app}` (the Troupe Connect app
 //! address without its scheme); fill them with [`fill`].
 
+use troupe_protocol::ws::DeviceAccess;
+
+use crate::device_trust::RemotePolicy;
+
 /// The page id (`REMOTE_ACCESS_PAGE_ID`).
 pub const PAGE: &str = "remote-access";
 /// The retired page id; it stays an alias so old links and search hits work.
@@ -64,6 +68,7 @@ pub const REMOTE_ACCESS_COPY: &[(&str, &str)] = &[
     ("status.connecting.title", "Connecting {name}…"),
     ("status.connecting.body", "This takes a few seconds."),
     ("status.online.title", "{name} is online"),
+    ("status.online.body", "Your devices can open it at app.usetroupe.dev."),
     ("status.onlineViewOnly.body", "Your devices can open it at app.usetroupe.dev. They can only view."),
     ("status.onlineViewOnly.link", "Let devices make changes"),
     ("status.onlineChanges.body", "Your devices can open it at app.usetroupe.dev and make changes."),
@@ -75,6 +80,9 @@ pub const REMOTE_ACCESS_COPY: &[(&str, &str)] = &[
     ("status.limit.title", "{name} isn't linked"),
     ("status.limit.body", "You've linked {n} of {max} computers. Disconnect one below or upgrade to Pro."),
     ("status.limit.link", "Show my computers"),
+    ("status.linkLost.title", "Troupe Connect lost {name}'s link"),
+    ("status.linkLost.body", "Your devices cannot reach it through Troupe Connect until you link it again."),
+    ("status.linkLost.action", "Link again"),
     ("status.adminOff.title", "Remote access is turned off"),
     ("status.adminOff.body", "Your administrator turned it off on this computer."),
     ("account.title", "Account"),
@@ -128,7 +136,15 @@ pub const REMOTE_ACCESS_COPY: &[(&str, &str)] = &[
     ("devices.legacy.rotate", "Uses the server token. Rotate it to stop this device from joining again."),
     ("devices.remove.confirmLegacy", "Remove {device}? It uses the server token, so it can join again until you rotate that token."),
     ("devices.legacy.pairAgain", "Pair again"),
+    ("hosts.needsPairing", "{host} no longer accepts this device's key. Pair again to connect with a new one."),
     ("devices.lower.confirm", "Change this device to View only? You'll lose full control here, including managing devices. Only another device that can make changes can undo this."),
+    ("devices.removed.title", "Removed devices ({n})"),
+    ("devices.removed.body", "They can't connect. Restore one to let it back in as view only, or delete it."),
+    ("devices.removed.tag", "Removed"),
+    ("devices.removed.deniedTag", "Denied"),
+    ("devices.removed.restore", "Restore"),
+    ("devices.removed.delete", "Delete"),
+    ("devices.removed.deleteConfirm", "Delete {device}? It disappears from this list and stays blocked. To let it back in, pair it again with a new code."),
     ("devices.empty.title", "No devices yet"),
     ("devices.empty.body", "Sign in with GitHub on your phone at app.usetroupe.dev. It shows up here."),
     ("notice.enrolled.title", "New device signed in"),
@@ -296,6 +312,7 @@ pub enum Status {
     Offline,
     NotSetUp,
     NeedsYou,
+    LinkLost,
     Off,
 }
 
@@ -324,6 +341,8 @@ pub struct StatusInput {
     pub direct_route: bool,
     /// Session expired, computer limit reached, or a device waits for approval.
     pub needs_you: bool,
+    /// Linked, but Troupe Connect no longer has a record of the host.
+    pub link_lost: bool,
 }
 
 /// `remoteAccessStatus`: the one status function every surface uses.
@@ -331,6 +350,8 @@ pub struct StatusInput {
 pub const fn remote_access_status(host: StatusInput) -> Status {
     if host.admin_off {
         Status::Off
+    } else if host.link_lost {
+        Status::LinkLost
     } else if host.needs_you {
         Status::NeedsYou
     } else if host.online {
@@ -354,6 +375,7 @@ impl Status {
             Status::Offline => "Offline",
             Status::NotSetUp => "Not set up",
             Status::NeedsYou => "Needs you",
+            Status::LinkLost => "Link lost",
             Status::Off => "Off",
         }
     }
@@ -366,7 +388,7 @@ impl Status {
             Status::Connecting => Lamp::Spinner,
             Status::Offline | Status::Off => Lamp::Muted,
             Status::NotSetUp => Lamp::None,
-            Status::NeedsYou => Lamp::Warning,
+            Status::NeedsYou | Status::LinkLost => Lamp::Warning,
         }
     }
 
@@ -379,6 +401,7 @@ impl Status {
             Status::Offline => "offline",
             Status::NotSetUp => "not_set_up",
             Status::NeedsYou => "needs_you",
+            Status::LinkLost => "link_lost",
             Status::Off => "off",
         }
     }
@@ -409,10 +432,12 @@ pub struct CardInput {
     pub linked: bool,
     /// The relay is up for this computer.
     pub relay_connected: bool,
+    /// Linked, but Troupe Connect no longer has a record of this computer.
+    pub link_lost: bool,
     /// The account is at its computer limit and this computer could not link: `(n, max)`.
     pub limit: Option<(u32, u32)>,
-    /// The host lets devices make changes ("Let my devices make changes").
-    pub writes: bool,
+    /// Whether devices may make changes ([`effective_writes`]); `None` while unknown.
+    pub writes: Option<bool>,
     /// The running web address, when one is up.
     pub web_url: Option<String>,
 }
@@ -422,10 +447,13 @@ pub struct CardInput {
 pub enum Card {
     NotSetUp,
     Connecting,
+    /// Online, and whether devices may make changes is not known yet.
+    Online,
     OnlineViewOnly,
     OnlineChanges,
     OnlineWebOnly { url: String },
     SignedOut,
+    LinkLost,
     Limit { n: u32, max: u32 },
     AdminOff,
 }
@@ -439,13 +467,20 @@ pub fn status_card(input: &CardInput) -> Card {
     if input.linked && !input.signed_in {
         return Card::SignedOut;
     }
+    if input.linked && input.link_lost {
+        return Card::LinkLost;
+    }
     if let Some((n, max)) = input.limit
         && !input.linked
     {
         return Card::Limit { n, max };
     }
     if input.linked && input.relay_connected {
-        return if input.writes { Card::OnlineChanges } else { Card::OnlineViewOnly };
+        return match input.writes {
+            None => Card::Online,
+            Some(true) => Card::OnlineChanges,
+            Some(false) => Card::OnlineViewOnly,
+        };
     }
     if input.linked {
         return Card::Connecting;
@@ -463,8 +498,8 @@ impl Card {
         match self {
             Card::NotSetUp => Lamp::None,
             Card::Connecting => Lamp::Spinner,
-            Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. } => Lamp::Connection,
-            Card::SignedOut | Card::Limit { .. } => Lamp::Warning,
+            Card::Online | Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. } => Lamp::Connection,
+            Card::SignedOut | Card::LinkLost | Card::Limit { .. } => Lamp::Warning,
             Card::AdminOff => Lamp::Muted,
         }
     }
@@ -475,8 +510,11 @@ impl Card {
         let key = match self {
             Card::NotSetUp => "status.notSetUp.title",
             Card::Connecting => "status.connecting.title",
-            Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. } => "status.online.title",
+            Card::Online | Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. } => {
+                "status.online.title"
+            }
             Card::SignedOut => "status.signedOut.title",
+            Card::LinkLost => "status.linkLost.title",
             Card::Limit { .. } => "status.limit.title",
             Card::AdminOff => "status.adminOff.title",
         };
@@ -489,16 +527,38 @@ impl Card {
         match self {
             Card::NotSetUp => copy("status.notSetUp.body").to_owned(),
             Card::Connecting => copy("status.connecting.body").to_owned(),
+            Card::Online => copy("status.online.body").to_owned(),
             Card::OnlineViewOnly => copy("status.onlineViewOnly.body").to_owned(),
             Card::OnlineChanges => copy("status.onlineChanges.body").to_owned(),
             Card::OnlineWebOnly { url } => fill("status.onlineWebOnly.body", &[("url", url)]),
             Card::SignedOut => copy("status.signedOut.body").to_owned(),
+            Card::LinkLost => copy("status.linkLost.body").to_owned(),
             Card::Limit { n, max } => {
                 fill("status.limit.body", &[("n", &n.to_string()), ("max", &max.to_string())])
             }
             Card::AdminOff => copy("status.adminOff.body").to_owned(),
         }
     }
+}
+
+/// Whether devices may make changes: the one value the status card, the "Let my devices make
+/// changes" switch and every device row show (React `effectiveHostWrites`). The host's setting
+/// already includes `--allow-remote-writes` and a saved choice that overrides it; administrator
+/// policy caps it. `None` while either is unknown.
+#[must_use]
+pub fn effective_writes(policy: RemotePolicy, host_writes: Option<bool>) -> Option<bool> {
+    match policy {
+        RemotePolicy::Off | RemotePolicy::ViewOnly => Some(false),
+        RemotePolicy::Unrestricted => host_writes,
+        RemotePolicy::Unresolved => None,
+    }
+}
+
+/// The access a device row shows: Make changes only while the host allows it
+/// (React `shownDeviceAccess`).
+#[must_use]
+pub fn shown_device_access(access: DeviceAccess, writes: Option<bool>) -> DeviceAccess {
+    if writes == Some(true) { access } else { DeviceAccess::ViewOnly }
 }
 
 /// The meta line's "how it joined" part (`devices.joined.*`): signed in through Troupe

@@ -423,3 +423,61 @@ fn a_nudge_past_the_slop_on_one_axis_drags_and_opens_nothing() {
     assert_eq!(chat_pane(&rt, "chat-1"), None, "released inside the row: a drag is not a click");
     assert_eq!(rt.state.session.workspace.root(), &before, "and places nothing");
 }
+
+/// A rail drawn from `s`, with the filter at `query` (none when empty).
+fn drawn(s: State, query: &str) -> Runtime<State> {
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    if !query.is_empty() {
+        rt.update(|s, _| s.rail.filter = Some(rune::TextEdit::new(query)));
+    }
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn a_chat_row_hidden_by_show_less_keeps_its_rect_but_takes_no_drop() {
+    // `chat-6` was drawn (Show more), then hidden (Show less): its rect stays, as no row
+    // reports leaving.
+    let mut rt = drawn(crate::tests::shared_layout_state(8), "");
+    assert!(!present(&rt, "rail-chat-chat-6"));
+    let spot = [20.0, 700.0];
+    rt.state.rail.drag.chat_rows.insert("chat-6".into(), ("p-a".into(), [8.0, 690.0, 232.0, 30.0]));
+    rt.state.rail.drag.chat_rows.insert("chat-0".into(), ("p-a".into(), [8.0, 300.0, 232.0, 30.0]));
+    assert_eq!(rt.state.chat_drop_at("chat-0", spot), None);
+}
+
+#[test]
+fn a_folder_the_filter_hides_keeps_its_rect_but_takes_no_drop() {
+    let mut s = crate::tests::shared_layout_state(3);
+    s.sidebar_apply(model::sidebar_layout::Op::AddFolder {
+        id: "f".into(),
+        project_id: "p-a".into(),
+        name: "Docs".into(),
+        color: None,
+        before: None,
+        after: None,
+    });
+    crate::tests::confirm_write(&mut s);
+    s.file_chat("chat-2", Some("f"));
+    crate::tests::confirm_write(&mut s);
+    // "chat 1" leaves the folder holding no match: it is not drawn.
+    let mut rt = drawn(s, "chat 1");
+    assert!(!present(&rt, "rail-chat-folder-f"));
+    assert!(present(&rt, "rail-chat-chat-1"));
+    // The folder's old rect lies where `chat-1` now shows.
+    let rect = [8.0, 300.0, 232.0, 30.0];
+    rt.state.rail.drag.folder_rows.insert("f".into(), ("p-a".into(), rect));
+    rt.state.rail.drag.chat_rows.insert("chat-1".into(), ("p-a".into(), rect));
+    rt.state.rail.drag.chat_rows.insert("chat-0".into(), ("p-a".into(), [8.0, 400.0, 232.0, 30.0]));
+    let drop = rt.state.chat_drop_at("chat-0", [20.0, 325.0]);
+    assert_eq!(
+        drop,
+        Some(crate::rail_drag::ChatDrop {
+            project: "p-a".into(),
+            target: "chat-1".into(),
+            edge: crate::rail_arrange::DropEdge::After,
+            into_folder: false,
+        }),
+        "the drop goes to the chat drawn there, not into the folder"
+    );
+}

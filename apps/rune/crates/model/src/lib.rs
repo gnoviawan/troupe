@@ -55,6 +55,7 @@ pub mod settings;
 pub mod setup;
 pub mod shell_layout;
 pub mod shortcuts;
+pub mod sidebar_layout;
 pub mod snapshots;
 pub mod ssh;
 pub mod terminal;

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Lock, Monitor, QrCode } from '@/components/icons'
+import { effectiveHostWrites } from '@/components/settings/remote-access/effective-writes'
 import { InlineLink, Lamp } from '@/components/settings/remote-access/parts'
 import {
   fillCopy,
@@ -47,6 +48,11 @@ function statusLine(
         title: fillCopy('status.connecting.title', vars),
         body: REMOTE_ACCESS_COPY['status.connecting.body']
       }
+    case 'online':
+      return {
+        title: fillCopy('status.online.title', vars),
+        body: REMOTE_ACCESS_COPY['status.online.body']
+      }
     case 'online-view-only':
       return {
         title: fillCopy('status.online.title', vars),
@@ -66,6 +72,11 @@ function statusLine(
       return {
         title: fillCopy('status.signedOut.title', vars),
         body: REMOTE_ACCESS_COPY['status.signedOut.body']
+      }
+    case 'link-lost':
+      return {
+        title: fillCopy('status.linkLost.title', vars),
+        body: REMOTE_ACCESS_COPY['status.linkLost.body']
       }
     case 'limit':
       return {
@@ -94,6 +105,7 @@ export function RemoteAccessPopover(): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const summary = useRemoteAccessSummary()
   const hostWrites = useHostRemoteWrites(open)
+  const writesOn = effectiveHostWrites(summary.remotePolicy, hostWrites)
   const writes = useSetHostRemoteWrites()
   const loading = useTroupeConnectStore((s) => s.loading || s.linkingHost)
 
@@ -102,9 +114,10 @@ export function RemoteAccessPopover(): React.JSX.Element {
     signedIn: summary.signedIn,
     linked: summary.linked,
     relayConnected: summary.relayConnected,
+    linkLost: summary.linkLost,
     limitReached: summary.limit !== null,
     webUrl: summary.webUrl,
-    hostWrites
+    hostWrites: writesOn
   }
   const state = statusCardState(input)
   const online = state.startsWith('online')
@@ -210,6 +223,20 @@ export function RemoteAccessPopover(): React.JSX.Element {
               {REMOTE_ACCESS_COPY['status.signedOut.action']}
             </Button>
           )}
+          {state === 'link-lost' && (
+            <Button
+              type="button"
+              size="sm"
+              className="w-full"
+              disabled={loading}
+              onClick={() => {
+                log('Link again')
+                void useTroupeConnectStore.getState().linkCurrentHost({ displayName: summary.name })
+              }}
+            >
+              {REMOTE_ACCESS_COPY['status.linkLost.action']}
+            </Button>
+          )}
           {online && (
             <Button
               type="button"
@@ -237,7 +264,7 @@ export function RemoteAccessPopover(): React.JSX.Element {
               </label>
               <Switch
                 id={WRITES_SWITCH_ID}
-                checked={hostWrites === true && summary.remotePolicy === 'unrestricted'}
+                checked={writesOn === true}
                 disabled={
                   summary.remotePolicy !== 'unrestricted' ||
                   hostWrites === null ||

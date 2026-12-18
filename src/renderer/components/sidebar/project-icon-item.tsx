@@ -9,6 +9,12 @@ import {
   RailHoverPanelProjectRow,
   RailHoverPanelTrigger
 } from '@/components/shell/rail/rail-hover-panel'
+import {
+  moveRailFocus,
+  RAIL_ROW_ATTR,
+  RAIL_ROW_PROJECT_ATTR,
+  railRowKey
+} from '@/components/shell/rail/rail-keys'
 import { RAIL_COLLAPSED_ROW_CLASS } from '@/components/shell/rail/rail-motion'
 import { RailWorktreeBranch } from '@/components/shell/rail/worktree-switcher'
 import { RAIL_ICON_BOX_CLASS } from '@/components/shell/rail-layout'
@@ -30,6 +36,10 @@ export interface ProjectIconItemProps {
   crashed?: boolean
   /** A worktree is picked: a small branch mark on the icon's bottom-right corner. */
   worktree?: boolean
+  /** Whether the project's chats show under the icon; absent when it has none. */
+  chatsExpanded?: boolean
+  /** Folds or unfolds the chats (Left and Right, as on the expanded row). */
+  onToggleChats?: () => void
 }
 
 /**
@@ -49,7 +59,9 @@ export const ProjectIconItem = memo(function ProjectIconItem({
   renderContextMenu,
   diffStat = null,
   crashed = false,
-  worktree = false
+  worktree = false,
+  chatsExpanded,
+  onToggleChats
 }: ProjectIconItemProps): React.JSX.Element {
   return (
     <div data-testid={`project-item-${project.id}`}>
@@ -61,7 +73,22 @@ export const ProjectIconItem = memo(function ProjectIconItem({
                 type="button"
                 onClick={onClick}
                 onContextMenu={onContextMenu}
+                {...{ [RAIL_ROW_ATTR]: 'project', [RAIL_ROW_PROJECT_ATTR]: project.id }}
                 onKeyDown={(e) => {
+                  // The collapsed Rail's rows take the expanded rows' keys.
+                  const key = railRowKey(e)
+                  if (key === 'up' || key === 'down') {
+                    if (moveRailFocus(e.currentTarget, key === 'up' ? -1 : 1)) e.preventDefault()
+                    return
+                  }
+                  if (
+                    onToggleChats &&
+                    ((key === 'fold' && chatsExpanded) || (key === 'unfold' && !chatsExpanded))
+                  ) {
+                    e.preventDefault()
+                    onToggleChats()
+                    return
+                  }
                   if (!isContextMenuKey(e)) return
                   e.preventDefault()
                   openContextMenuFrom(e.currentTarget)

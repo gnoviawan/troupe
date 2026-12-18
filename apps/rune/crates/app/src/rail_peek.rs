@@ -134,7 +134,7 @@ impl State {
         match target {
             Target::Card(_) => true,
             Target::Chats(_) => {
-                self.layout.record.chats_hidden_by_project.get(id) != Some(&true) && !self.rail_project_chats(project).is_empty()
+                self.project_chats_expanded(id) && !self.rail_project_chats(project).is_empty()
             }
         }
     }

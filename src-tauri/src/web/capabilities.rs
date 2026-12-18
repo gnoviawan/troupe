@@ -453,6 +453,8 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "devices.approve"
         | "devices.reject"
         | "devices.set_access"
+        | "devices.restore"
+        | "devices.forget"
         // A view-only device asks for itself; the handler checks it is an
         // approved Troupe Connect device.
         | "devices.request_changes"

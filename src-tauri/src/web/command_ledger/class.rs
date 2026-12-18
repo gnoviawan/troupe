@@ -227,6 +227,8 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("devices.approve", CommandClass::command(Replay::Never)),
     ("devices.reject", CommandClass::idempotent()),
     ("devices.set_access", CommandClass::idempotent()),
+    ("devices.restore", CommandClass::idempotent()),
+    ("devices.forget", CommandClass::idempotent()),
     // The reply carries the comparison code, so not even a receipt keeps it.
     ("devices.request_changes", CommandClass::command(Replay::Never)),
     (

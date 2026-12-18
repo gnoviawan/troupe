@@ -240,12 +240,9 @@ impl State {
                 .is_some_and(|c| c.host_local.is_some())
         {
             self.troupe_connect.orig_local_config = self.first_run.config.clone();
-            self.troupe_connect.orig_local_host_id = self
-                .troupe_connect
-                .model
-                .host_status
-                .as_ref()
-                .map(|h| h.host_id.clone());
+            // A browser has no desktop id; its host's live status is the one to come back to.
+            self.troupe_connect.orig_local_host_id = this_host_id
+                .or_else(|| self.troupe_connect.model.host_status.as_ref().map(|h| h.host_id.clone()));
         }
 
         if self.troupe_connect.orig_local_host_id.as_deref() == Some(host_id)
@@ -403,6 +400,9 @@ impl State {
             &self.troupe_connect.local_host_repos,
         );
         self.session.sync = Default::default();
+        // The sidebar layout's record, queued edits and read flags were the last host's: the
+        // next host's first frame must not replay them (a same-host reconnect keeps them).
+        self.session.sidebar = Default::default();
         self.unread_note_screens();
         self.device_approval_reset_for_host_switch();
     }

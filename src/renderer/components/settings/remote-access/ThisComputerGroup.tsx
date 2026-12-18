@@ -14,6 +14,8 @@ export interface ThisComputerGroupProps {
   signedIn: boolean
   linked: boolean
   relayConnected: boolean
+  /** Linked, but Troupe Connect no longer has a record of this computer. */
+  linkLost?: boolean
   adminOff: boolean
   /** Set while the account is at its computer limit and this one isn't linked. */
   limit: { n: number; max: number } | null
@@ -51,7 +53,8 @@ export function ThisComputerGroup(props: ThisComputerGroupProps): React.JSX.Elem
     linked: props.linked,
     online: props.linked && props.relayConnected,
     directRoute: false,
-    needsYou: false
+    needsYou: false,
+    linkLost: props.linked && props.linkLost === true
   })
   const limitReached = props.limit !== null && !props.linked
   const reachableDisabled =

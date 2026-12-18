@@ -4,20 +4,14 @@ use serde_json::json;
 
 use super::{hidden_count, row_shown};
 use crate::State;
-use crate::tests::{connected, present, projects_frame, read_reply, runtime_with, tap};
+use crate::tests::{
+    chats_state, chats_state_with, confirm_layout_write as confirm, connected, layout_write, present, projects_frame, read_reply,
+    runtime_with, shared_layout_runtime, tap, with_shared_layout,
+};
 
 /// The seeded state with `n` chats in alpha, `chat-0` the newest.
 fn with_chats(n: usize) -> Runtime<State> {
-    let mut s = connected();
-    for call in 1..=5 {
-        s.apply(read_reply(call, serde_json::Value::Null));
-    }
-    s.apply(projects_frame());
-    let chats: Vec<_> = (0..n)
-        .map(|i| json!({ "sessionId": format!("chat-{i}"), "projectId": "p-a", "title": format!("Chat {i}"), "lastActivityAt": 1000.0 - i as f64 }))
-        .collect();
-    s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
-    runtime_with(s, (1280.0, 800.0))
+    runtime_with(chats_state(n), (1280.0, 800.0))
 }
 
 fn label(rt: &Runtime<State>, key: &str) -> Option<String> {
@@ -485,4 +479,114 @@ fn a_chat_row_with_no_agent_icon_wears_bot_not_a_letter() {
         .collect();
     assert_eq!(glyphs.len(), 1, "one glyph left of the title: {glyphs:?}");
     assert_eq!([glyphs[0][2], glyphs[0][3]], [12.0, 12.0], "the 12 px Bot glyph: {glyphs:?}");
+}
+
+#[test]
+fn focus_mode_shows_only_the_open_projects_chats_and_a_folded_row_counts_them() {
+    let beta = json!({ "sessionId": "chat-b", "projectId": "p-b", "title": "Beta chat", "lastActivityAt": 2000.0 });
+    let mut rt = shared_layout_runtime(chats_state_with(3, vec![beta]));
+    assert!(rt.state.session.sidebar.shown().is_some_and(|l| l.focus_mode));
+    assert_eq!(listed(&rt), 3, "alpha is the open project");
+    assert!(!present(&rt, "rail-chat-chat-b"), "beta is not open: its chat is hidden");
+    tap(&mut rt, "project-item-p-b");
+    assert!(present(&rt, "rail-chat-chat-b"), "beta is open now: its chat shows");
+    assert_eq!(listed(&rt), 0, "alpha's chats hide when it is no longer open");
+    tap(&mut rt, "project-item-p-a");
+    assert!(!present(&rt, "rail-chat-chat-b"));
+    assert_eq!(listed(&rt), 3);
+    assert!(!present(&rt, "project-chats-count-p-a"));
+    tap(&mut rt, "project-chats-toggle-p-a");
+    assert_eq!(listed(&rt), 0, "shown at once, before the host confirms");
+    assert_eq!(label(&rt, "project-chats-count-p-a"), None);
+    assert!(present(&rt, "project-chats-count-p-a"));
+    let (_, value) = layout_write(&rt.state).expect("the fold is written");
+    assert_eq!(value["data"]["projects"]["p-a"]["collapsed"], json!(true));
+    assert!(rt.state.layout.record.chats_hidden_by_project.is_empty(), "the device fold is not used");
+    confirm(&mut rt);
+    assert_eq!(listed(&rt), 0);
+}
+
+#[test]
+fn show_more_is_kept_in_the_shared_layout() {
+    let mut rt = with_shared_layout(8);
+    tap(&mut rt, "rail-show-more-p-a");
+    assert_eq!(listed(&rt), 8);
+    let (_, value) = layout_write(&rt.state).expect("Show more is written");
+    assert_eq!(value["data"]["sections"]["project:p-a"], json!({ "showAll": true }));
+    assert!(rt.state.rail.shown_all.is_empty());
+}
+
+#[test]
+fn the_fold_menu_collapses_all_expands_all_and_turns_focus_mode_off() {
+    let mut rt = with_shared_layout(3);
+    tap(&mut rt, "rail-fold-menu");
+    assert!(rt.state.overlays.is_open(crate::rail::FOLD_MENU));
+    tap_text(&mut rt, "Collapse all");
+    assert_eq!(listed(&rt), 0);
+    confirm(&mut rt);
+    tap(&mut rt, "rail-fold-menu");
+    tap_text(&mut rt, "Expand all");
+    assert_eq!(listed(&rt), 3);
+    confirm(&mut rt);
+    tap(&mut rt, "rail-fold-menu");
+    tap_text(&mut rt, "Focus mode");
+    let (_, value) = layout_write(&rt.state).expect("focus mode is written");
+    assert_eq!(value["data"]["focusMode"], json!(false));
+}
+
+#[test]
+fn without_the_shared_layout_the_fold_menu_is_not_offered() {
+    let rt = with_chats(3);
+    assert!(!present(&rt, "rail-fold-menu"));
+}
+
+
+/// Presses the menu item labelled `label`.
+fn tap_text(rt: &mut Runtime<State>, label: &str) {
+    let el = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.label.as_deref() == Some(label) && !e.exiting)
+        .unwrap_or_else(|| panic!("no element labelled {label}"));
+    let key = el.key.unwrap_or_else(|| panic!("{label} has no key"));
+    tap(rt, &key);
+}
+
+#[test]
+fn a_fold_made_while_the_link_settles_again_is_kept_and_written_once_it_has() {
+    let mut rt = with_shared_layout(3);
+    // A new link: the record held from the last one stays shown until the watch reads it again.
+    rt.state.sidebar_begin();
+    tap(&mut rt, "project-chats-toggle-p-a");
+    assert_eq!(listed(&rt), 0, "the fold shows at once");
+    assert!(rt.state.layout.record.chats_hidden_by_project.is_empty(), "not a device fold");
+    let before = layout_write(&rt.state).map(|(call, _)| call);
+    let held = rt.state.session.sidebar.layout.clone().expect("the record held");
+    let value = json!({ "_version": 1, "data": held });
+    rt.state.apply(Output::WatchState {
+        watch: troupe_protocol::ws::WsWatchName::Store,
+        scope: crate::sidebar_sync::KEY.into(),
+        state: json!({ "exists": true, "value": value }),
+    });
+    let (call, value) = layout_write(&rt.state).expect("the fold is written once settled");
+    assert_ne!(Some(call), before);
+    assert_eq!(value["data"]["projects"]["p-a"]["collapsed"], json!(true));
+}
+
+#[test]
+fn quick_chats_show_more_leaves_a_quick_chats_projects_shared_show_more_alone() {
+    let mut rt = with_shared_layout(3);
+    let s = &mut rt.state;
+    assert!(s.session.sidebar.shown().is_some(), "the shared layout is read");
+    assert!(!s.chats_shown_all("quick-chats"));
+    // Quick chats' Show more (its list key is `quick-chats` too) stays on this device, and the
+    // shared Show more of a project whose id is `quick-chats` is left as it is.
+    s.rail.shown_all.insert("quick-chats".to_owned());
+    assert!(!s.chats_shown_all("quick-chats"), "the project's list is untouched");
+    s.toggle_chats_shown_all("quick-chats");
+    assert!(s.chats_shown_all("quick-chats"));
+    assert!(s.rail.shown_all.contains("quick-chats"), "Quick chats' own Show more is untouched");
+    let (_, value) = layout_write(s).expect("the project's Show more is written");
+    assert_eq!(value["data"]["sections"]["project:quick-chats"]["showAll"], json!(true));
+    assert!(value["data"]["sections"].get("quick-chats").is_none());
 }

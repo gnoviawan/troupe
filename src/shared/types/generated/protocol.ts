@@ -271,6 +271,11 @@ export type ConnectLinkStatus = {
   githubUserId?: number
   hostId: string
   lastError?: string
+  /**
+   * Troupe Connect answered `HOST_NOT_LINKED`: it has no record of this
+   * linked host. Linking again restores it.
+   */
+  linkLost: boolean
   linked: boolean
   managedHostname?: string
   maxHosts?: number
@@ -440,6 +445,17 @@ export type DevicesApprovePayload = {
   deviceId: string
 }
 
+/** `devices.forget` request payload. */
+export type DevicesForgetPayload = {
+  deviceId: string
+}
+
+/** `devices.forget` reply payload. */
+export type DevicesForgetReply = {
+  deviceId: string
+  forgotten: true
+}
+
 /** `devices.list` request payload: no fields. */
 export type DevicesListPayload = Record<string, never>
 
@@ -472,6 +488,11 @@ export type DevicesRequestChangesPayload = Record<string, never>
  */
 export type DevicesRequestChangesReply = {
   approvalCode: string
+  deviceId: string
+}
+
+/** `devices.restore` request payload. */
+export type DevicesRestorePayload = {
   deviceId: string
 }
 
@@ -1679,6 +1700,8 @@ export type WsRequestType =
   | 'devices.reject'
   | 'devices.set_access'
   | 'devices.request_changes'
+  | 'devices.restore'
+  | 'devices.forget'
   | 'authenticate_agent'
   | 'logout_agent'
   | 'delete_agent_session'
@@ -1831,6 +1854,8 @@ export const WsRequestTypeValues = [
   'devices.reject',
   'devices.set_access',
   'devices.request_changes',
+  'devices.restore',
+  'devices.forget',
   'authenticate_agent',
   'logout_agent',
   'delete_agent_session',

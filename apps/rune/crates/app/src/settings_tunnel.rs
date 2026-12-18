@@ -122,6 +122,12 @@ impl State {
         !crate::settings_about::is_web(self) && self.about.tunnel.relay_only && !self.about.tunnel.running
     }
 
+    /// The web address follows the saved End-to-end encrypted only switch, as the host and React's
+    /// `addressBlocked` do; `relay_only` alone misses it once the computer is unlinked.
+    pub(crate) fn web_address_blocked(&self) -> bool {
+        self.about.tunnel.relay_only || self.troupe_connect.model.host_status.as_ref().is_some_and(|h| h.e2ee_only)
+    }
+
     pub(crate) fn tunnel_allowed(&self) -> bool {
         self.remote_writes_allowed() && self.about.tunnel.credential_available
     }
@@ -151,7 +157,7 @@ impl State {
     pub(crate) fn save_tunnel(&mut self) {
         // Saving while the address runs restarts only the address (the host stops and reopens the
         // tunnel on a mode change); open devices reconnect (#2840: no more "turn it off first").
-        if !self.tunnel_allowed() || self.about.tunnel.loading || self.about.tunnel.busy || self.about.tunnel.load_failed || self.about.tunnel.relay_only { return; }
+        if !self.tunnel_allowed() || self.about.tunnel.loading || self.about.tunnel.busy || self.about.tunnel.load_failed || self.web_address_blocked() { return; }
         if self.about.tunnel.off_picked {
             self.stop_tunnel();
             return;

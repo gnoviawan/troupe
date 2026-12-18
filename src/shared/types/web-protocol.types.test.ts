@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 150 request types including device access changes, requests to make changes, chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect including its http.invoke workspace bridge', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(150)
+  it('exports exactly 152 request types including device access changes, restoring and deleting removed devices, requests to make changes, chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect including its http.invoke workspace bridge', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(152)
     const expected = [
       'connect.status',
       'connect.link',
@@ -156,6 +156,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'devices.set_access',
       // An approved view-only Troupe Connect device asks to make changes.
       'devices.request_changes',
+      'devices.restore',
+      'devices.forget',
       // A signed device polls its own approval state while it is pending.
       'get_auth_status',
       'authenticate_agent',

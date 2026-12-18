@@ -244,6 +244,11 @@ pub fn step(model: &mut Model, event: Event, ids: &mut dyn Ids) -> Out {
             });
         }
         Event::MoveProjectToGroup(project_id, target, index) => {
+            // A group gone meanwhile (another device deleted it) takes nothing: the project stays
+            // in the group it is in.
+            if target.as_ref().is_some_and(|t| !store.groups.iter().any(|g| g.id == *t)) {
+                return out;
+            }
             for group in &mut store.groups {
                 group.project_ids.retain(|id| *id != project_id);
             }

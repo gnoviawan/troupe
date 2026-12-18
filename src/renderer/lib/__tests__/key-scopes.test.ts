@@ -44,7 +44,8 @@ const DECLARED_SCOPES: Record<keyof typeof PersistenceKeys, KeyScope> = {
   mobileFileExplorerFolder: 'device',
   activeProject: 'device',
   workspace: 'device',
-  shellLayout: 'device'
+  shellLayout: 'device',
+  sidebarLayout: 'sharedCas'
 }
 
 /** The logical key an entry stands for; parametrized entries get sample ids. */
@@ -97,9 +98,10 @@ describe('scopeOf', () => {
     expect([...KEY_SCOPES.sharedLww]).toHaveLength(9)
   })
 
-  it('classifies ssh/profiles as shared-cas', () => {
+  it('classifies ssh/profiles and sidebar/layout as shared-cas', () => {
     expect(scopeOf('ssh/profiles')).toBe('sharedCas')
-    expect([...KEY_SCOPES.sharedCas]).toEqual(['ssh/profiles'])
+    expect(scopeOf('sidebar/layout')).toBe('sharedCas')
+    expect([...KEY_SCOPES.sharedCas]).toEqual(['ssh/profiles', 'sidebar/layout'])
   })
 
   it('keeps keys outside the table device-scoped', () => {

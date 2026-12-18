@@ -36,13 +36,25 @@ function renderItem(props: Partial<ProjectItemProps> = {}) {
 }
 
 describe('ProjectItem chat list chevron', () => {
-  it('swaps the icon for a chevron on hover or focus and names what it does', () => {
+  it('keeps a chevron at the row end, always visible, and names what it does', () => {
     renderItem()
     const toggle = screen.getByRole('button', { name: 'Hide chats in Alpha' })
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(toggle).toHaveAttribute('aria-controls', 'rail-chats-p1')
-    expect(toggle).toHaveClass('invisible', 'group-hover:visible', 'group-focus-within:visible')
+    expect(toggle).not.toHaveClass('invisible')
     expect(toggle.querySelector('svg')).toHaveClass('rotate-90', 'motion-reduce:transition-none')
+    // The project icon stays: the chevron no longer takes its place on hover.
+    const iconColumn = toggle
+      .closest('[data-project-row]')
+      ?.querySelector('[data-rail-icon-column]')
+    expect(iconColumn).not.toBeNull()
+    expect(iconColumn?.contains(toggle)).toBe(false)
+    expect(screen.queryByTestId('project-chats-count')).not.toBeInTheDocument()
+  })
+
+  it('shows how many chats a folded list hides', () => {
+    renderItem({ chatsExpanded: false, chatCount: 7 })
+    expect(screen.getByTestId('project-chats-count')).toHaveTextContent('7')
   })
 
   it('toggles without opening the project', () => {

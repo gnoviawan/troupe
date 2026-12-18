@@ -256,6 +256,12 @@ impl Tabs {
             self.close(label).await;
             return Err(format!("the tab did not accept its setup ({:?})", e.kind));
         }
+        // The target already shows about:blank. Navigating there again would
+        // publish a hop and commit the core's first-navigation waiter claims
+        // before the agent tab's real URL loads (`FirstLoad::ViaBlank`).
+        if url == "about:blank" {
+            return Ok(());
+        }
         self.navigate(label, url).await
     }
 

@@ -228,6 +228,36 @@ async fn click_type_and_navigate_a_local_page() {
         .await;
 }
 
+/// An agent tab is built at about:blank and then sent to its URL: the
+/// blank build must publish no hop or commit, or the core's first-navigation
+/// waiter would finish on the blank page before the URL commits.
+#[tokio::test]
+async fn a_tab_built_blank_publishes_only_its_real_navigation() {
+    let base = serve_pages().await;
+    let Some(mut h) = harness(InternalAddresses::Allow, "about:blank").await else {
+        return;
+    };
+    let page = format!("{base}/");
+    h.tabs.navigate(LABEL, &page).await.expect("navigation starts");
+    let first = h
+        .wait_for("the first navigation event", |e| {
+            matches!(e, TabEvent::NavStarting { .. } | TabEvent::NavCommitted { .. })
+        })
+        .await;
+    match first {
+        TabEvent::NavStarting { nav_id, url, .. } => assert_eq!((nav_id, url.as_str()), (1, page.as_str())),
+        other => panic!("expected the page's start hop first, got {other:?}"),
+    }
+    let committed = h
+        .wait_for("the page to commit", |e| matches!(e, TabEvent::NavCommitted { .. }))
+        .await;
+    match committed {
+        TabEvent::NavCommitted { nav_id, url, .. } => assert_eq!((nav_id, url.as_str()), (Some(1), page.as_str())),
+        _ => unreachable!(),
+    }
+    h.tabs.close(LABEL).await;
+}
+
 #[tokio::test]
 async fn a_loopback_page_is_refused_by_default() {
     let base = serve_pages().await;
