@@ -775,6 +775,10 @@ impl State {
         {
             return;
         }
+        // A steer still out may yet stop this turn or land: its reply sends this.
+        if self.book.steers.contains_key(session_id) {
+            return;
+        }
         if let Some(pending) = self.book.send_now.remove(session_id) {
             self.send_now(session_id, pending.item, env, fx);
         }

@@ -426,3 +426,38 @@ fn a_steer_reply_after_the_chat_closed_brings_nothing_back() {
     assert!(kinds(&late).is_empty());
     assert!(!chat.state.prompt_queues.contains_key("s1"));
 }
+
+#[test]
+fn a_fallback_waits_for_the_other_steer_out_even_past_the_turn_end() {
+    let mut chat = Chat::new(true);
+    with_second(&mut chat);
+    chat.steer_now();
+    chat.apply(Event::SendQueuedPromptNow("s1".into(), json!("q-two")));
+    // A's turn already ended on the host; B is still out.
+    assert!(kinds(&chat.settle(SteerOutcome::PromptRequired)).is_empty());
+    assert!(
+        !kinds(&chat.end_turn()).contains(&"dispatch"),
+        "A waits for B, a turn end does not send it"
+    );
+    // B lands: A goes now, once.
+    assert_eq!(kinds(&chat.settle_id("q-two", SteerOutcome::Injected)), ["dispatch"]);
+    assert!(!chat.state.book.send_now.contains_key("s1"));
+}
+
+#[test]
+fn a_fallback_goes_once_the_last_steer_fails_too() {
+    let mut chat = Chat::new(true);
+    with_second(&mut chat);
+    chat.steer_now();
+    chat.apply(Event::SendQueuedPromptNow("s1".into(), json!("q-two")));
+    chat.end_turn();
+    chat.settle(SteerOutcome::PromptRequired);
+    let failed = chat.settle_id(
+        "q-two",
+        SteerOutcome::Failed {
+            message: "agent busy".into(),
+        },
+    );
+    assert_eq!(kinds(&failed), ["rejected", "dispatch"]);
+    assert_eq!(chat.queue_ids(), [json!("q-two")]);
+}
