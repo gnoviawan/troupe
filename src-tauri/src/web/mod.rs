@@ -225,8 +225,8 @@ pub async fn serve(
         cfg.allow_remote_writes = false;
     }
     // A new install asks before a new device joins; an existing registry keeps
-    // the owner's saved choice. A seed that fails leaves the pre-seed default
-    // rather than stopping the local service the desktop app runs on.
+    // the owner's saved choice. A seed that fails doesn't stop the local service
+    // the desktop app runs on: remote auth seeds again before it opens.
     match crate::web::auth::registry::DeviceRegistry::seed_new_install(&cfg.service_account_state_dir()) {
         Ok(true) => info!(target: "termul::web::auth", "new install: new devices ask before they join"),
         Ok(false) => {}
