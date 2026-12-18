@@ -2881,6 +2881,8 @@ mod jsonl_tests;
 #[cfg(test)]
 mod torn_tail_props_tests;
 #[cfg(test)]
+mod open_turn_props_tests;
+#[cfg(test)]
 mod log_scan_tests;
 #[cfg(test)]
 mod store_hygiene_tests;
