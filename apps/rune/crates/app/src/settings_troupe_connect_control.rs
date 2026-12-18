@@ -332,6 +332,7 @@ impl State {
             }
             ConnectControlAsk::ApproveHostRequest { request_id } => {
                 self.troupe_connect.approving_requests.remove(&request_id);
+                let ok = result.is_ok();
                 match result {
                     Ok(_) => {
                         self.troupe_connect
@@ -350,6 +351,7 @@ impl State {
                         err.details.as_ref(),
                     ),
                 }
+                self.add_computer_join_replied(&request_id, ok);
             }
             ConnectControlAsk::RemoveFleetHost { host_id } => {
                 self.troupe_connect.removing_hosts.remove(&host_id);

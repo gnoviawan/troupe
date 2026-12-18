@@ -15,6 +15,7 @@ import { ToolStrip } from '@/components/shell/tool-strip/ToolStrip'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { openConnectLink } from '@/lib/connect-link'
 import { getActiveHostId, switchHost } from '@/lib/host-context'
 import {
   DESKTOP_LOCAL_ONLY_NOTE,
@@ -22,7 +23,6 @@ import {
   LOCAL_HOST_LABEL,
   loadOfflineHostChats,
   type OfflineCachedChatSummary,
-  parseConnectHostUrl,
   removeSavedHostData,
   selectBestRouteForDesktopBrowser
 } from '@/lib/host-management'
@@ -576,18 +576,9 @@ export function HostSwitcher({
 
   const handleConnectSubmit = (event: FormEvent): void => {
     event.preventDefault()
-    const parsed = parseConnectHostUrl(connectUrl)
-    if (!parsed) {
-      setConnectError('Enter a valid http:// or https:// host or pairing link.')
-      return
-    }
-    setConnectError(null)
-    setOpen(false)
-    if (desktop) {
-      void openerApi.openUrlWithSystemBrowser(parsed)
-    } else if (typeof window !== 'undefined') {
-      window.location.assign(parsed)
-    }
+    const error = openConnectLink(connectUrl, desktop)
+    setConnectError(error)
+    if (!error) setOpen(false)
   }
 
   const handleReconnect = (hostId: string): void => {
