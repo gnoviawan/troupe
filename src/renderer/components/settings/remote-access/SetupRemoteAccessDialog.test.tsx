@@ -650,6 +650,21 @@ describe('Set up remote access: two steps, then allow on join', () => {
       expect(within(dialog()).getByRole('alert')).toBeInTheDocument()
     })
 
+    it('a failed raise still shows a device that enrolled before setup as connected, view only', async () => {
+      reachable()
+      const { transport } = host([phoneDevice({ firstSeen: 1 })])
+      transport.setDeviceAccess.mockRejectedValueOnce(new Error('The host refused the change'))
+      renderFlow({ transport })
+      fireEvent.change(await screen.findByLabelText('Code shown on Pixel 8'), {
+        target: { value: '482913' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+
+      expect(await screen.findByRole('heading', { name: 'Pixel 8 is connected' })).toBeVisible()
+      expect(dialog()).toHaveTextContent('It can open HOME whenever Troupe runs here, view only.')
+      expect(within(dialog()).getByRole('alert')).toBeInTheDocument()
+    })
+
     it('Done waits until Full control is set', async () => {
       reachable()
       const { transport, asks } = host()
@@ -817,12 +832,13 @@ describe('setupPhoneState', () => {
     revoked: false
   }
   const watch = { since: 1_000_000, allowed: [] as string[], settled: [] as string[] }
+  const idle = new Set<string>()
 
   it('a device asking to join comes first, whenever it enrolled, never this one', () => {
     const fresh = { ...base, id: 'fresh', firstSeen: 1_001_000 }
     const asking = { ...base, id: 'asking', firstSeen: 100, approval: 'pending' as const }
     const mine = { ...base, id: 'mine', firstSeen: 50, approval: 'pending' as const }
-    expect(setupPhoneState([fresh, asking, mine], watch, 'mine')).toEqual({
+    expect(setupPhoneState([fresh, asking, mine], watch, 'mine', idle)).toEqual({
       kind: 'asking',
       device: asking
     })
@@ -835,17 +851,19 @@ describe('setupPhoneState', () => {
     const second = { ...base, id: 'second', firstSeen: 1_002_000 }
     const first = { ...base, id: 'first', firstSeen: 1_001_000 }
     const all = [old, rejected, revoked, second, first]
-    expect(setupPhoneState(all, watch, null)).toEqual({ kind: 'done', device: first })
-    expect(setupPhoneState(all, { ...watch, allowed: ['old'] }, null)).toEqual({
+    expect(setupPhoneState(all, watch, null, idle)).toEqual({ kind: 'done', device: first })
+    expect(setupPhoneState(all, { ...watch, allowed: ['old'] }, null, idle)).toEqual({
       kind: 'done',
       device: old
     })
-    expect(setupPhoneState([old, rejected, revoked], watch, null)).toEqual({ kind: 'waiting' })
+    expect(setupPhoneState([old, rejected, revoked], watch, null, idle)).toEqual({
+      kind: 'waiting'
+    })
   })
 
   it('Connect another device moves past the one shown', () => {
     const first = { ...base, id: 'first', firstSeen: 1_001_000 }
-    expect(setupPhoneState([first], { ...watch, settled: ['first'] }, null)).toEqual({
+    expect(setupPhoneState([first], { ...watch, settled: ['first'] }, null, idle)).toEqual({
       kind: 'waiting'
     })
   })

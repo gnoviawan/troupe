@@ -2,6 +2,8 @@
 //! `SetupRemoteAccessDialog.test.tsx` covers, with the same keyboard, the first-run landing and
 //! the pure helpers.
 
+use std::collections::BTreeSet;
+
 use client::http::HttpError;
 use client::ws::Output;
 use rune::{Key, KeyEvent, Mods, Runtime};
@@ -212,13 +214,14 @@ fn the_setup_fragment_comes_off_the_launch_hash_and_onto_the_landing() {
 #[test]
 fn the_phone_state_follows_the_device_list() {
     let watch = PhoneWatch { since_ms: NOW_MS, ..PhoneWatch::default() };
+    let idle = BTreeSet::new();
     let fresh = device("fresh", NOW_MS + 1_000);
     let mut asking = device("asking", 100);
     asking.approval = DeviceApproval::Pending;
     let mut mine = device("mine", 50);
     mine.approval = DeviceApproval::Pending;
     let list = [fresh.clone(), asking.clone(), mine];
-    assert_eq!(phone_state(&list, &watch, Some("mine")), PhoneState::Asking(&asking));
+    assert_eq!(phone_state(&list, &watch, Some("mine"), &idle), PhoneState::Asking(&asking));
 
     let old = device("old", NOW_MS - 60_000);
     let mut rejected = device("no", NOW_MS + 100);
@@ -227,16 +230,16 @@ fn the_phone_state_follows_the_device_list() {
     revoked.revoked = true;
     let second = device("second", NOW_MS + 2_000);
     let all = [old.clone(), rejected.clone(), revoked.clone(), second, fresh.clone()];
-    assert_eq!(phone_state(&all, &watch, None), PhoneState::Done(&fresh));
+    assert_eq!(phone_state(&all, &watch, None, &idle), PhoneState::Done(&fresh));
     let allowed = PhoneWatch { allowed: vec!["old".into()], ..watch.clone() };
-    assert_eq!(phone_state(&all, &allowed, None), PhoneState::Done(&old));
-    assert_eq!(phone_state(&[old, rejected, revoked], &watch, None), PhoneState::Waiting);
+    assert_eq!(phone_state(&all, &allowed, None, &idle), PhoneState::Done(&old));
+    assert_eq!(phone_state(&[old, rejected, revoked], &watch, None, &idle), PhoneState::Waiting);
     // Within the clock skew still counts as new.
     let skewed = device("skew", NOW_MS - 4_000);
-    assert_eq!(phone_state(std::slice::from_ref(&skewed), &watch, None), PhoneState::Done(&skewed));
+    assert_eq!(phone_state(std::slice::from_ref(&skewed), &watch, None, &idle), PhoneState::Done(&skewed));
 
     let settled = PhoneWatch { settled: vec!["fresh".into()], ..watch };
-    assert_eq!(phone_state(&[fresh], &settled, None), PhoneState::Waiting);
+    assert_eq!(phone_state(&[fresh], &settled, None, &idle), PhoneState::Waiting);
 }
 
 #[test]
@@ -676,6 +679,24 @@ fn a_failed_raise_leaves_it_connected_view_only_and_says_why() {
     assert!(present(&rt, "remote-access-setup-done-error"));
 }
 
+/// A device that enrolled before setup, allowed here: a failed raise still shows it connected, View
+/// only, with the reason (the approval counts on its own).
+#[test]
+fn a_failed_raise_still_shows_a_device_that_enrolled_before_setup_as_connected() {
+    let mut old = phone_json("pixel", "Pixel 8", "pending", "view-only");
+    old["firstSeen"] = json!(1);
+    let mut rt = on_phone();
+    asks(&mut rt, 13.0, old.clone(), "482913");
+    allowed_view_only(&mut rt, "pixel", "Pixel 8");
+    let (raise, _) = last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access");
+    reply_err(&mut rt, raise, "INTERNAL", "set_access failed");
+    old["approval"] = json!("approved");
+    answer_list(&mut rt, json!([old]));
+    assert!(shows(&rt, "Pixel 8 is connected"));
+    assert!(shows(&rt, "It can open HOME whenever Troupe runs here, view only."));
+    assert!(present(&rt, "remote-access-setup-done-error"));
+}
+
 /// Allow with Full control: the dialog stays on the approval until the host has set it, so Done
 /// never shows View only first or lets the dialog close before a refusal can show.
 #[test]
@@ -839,6 +860,25 @@ fn the_first_run_landing_opens_the_flow_once_live() {
     assert!(rt.state.overlays.is_open(KEY));
     assert!(!rt.state.remote_access_setup.boot_intent);
     assert!(present(&rt, "remote-access-setup-dialog"));
+}
+
+/// A web sign-in that left from the flow comes back with the name typed before it left: the field
+/// shows it and the computer links under it, not under the host's name.
+#[test]
+fn a_name_typed_before_a_web_sign_in_redirect_is_kept_on_return() {
+    let mut s = loaded();
+    signed_in(&mut s);
+    status(&mut s, false, false);
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.first_run.config = Some(host_config());
+    s.remote_access_setup.boot_intent = true;
+    s.remote_access_setup.resume_name = Some("studio".into());
+    let mut rt = runtime_with(s, (1280.0, 1400.0));
+    tick(&mut rt, 1.0);
+    assert!(rt.state.overlays.is_open(KEY));
+    tick(&mut rt, 2.0);
+    assert_eq!(rt.state.remote_access_setup.name.text, "studio");
+    assert_eq!(linked_names(&rt), ["studio"]);
 }
 
 /// Not a check: renders each state of the dialog to `setup-*.png` in the temp dir, for the PR
