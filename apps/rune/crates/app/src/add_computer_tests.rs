@@ -61,6 +61,15 @@ fn type_into(rt: &mut Runtime<State>, key: &str, words: &str) {
     tick(rt);
 }
 
+/// The account answers the approval of `req-1`.
+fn answer(rt: &mut Runtime<State>, result: Result<serde_json::Value, ConnectApiError>) {
+    rt.update_if(move |s, _| {
+        s.troupe_connect_control_replied(ConnectControlAsk::ApproveHostRequest { request_id: "req-1".into() }, result.clone());
+        true
+    });
+    rt.frame(0.016);
+}
+
 fn approvals(rt: &Runtime<State>) -> Vec<(String, Option<serde_json::Value>)> {
     rt.state
         .troupe_connect
@@ -139,11 +148,7 @@ fn approve_takes_the_six_digit_code_and_says_the_server_joined() {
     assert!(sent[0].0.ends_with("/v1/host-requests/req-1/approve"), "{}", sent[0].0);
     assert_eq!(sent[0].1, Some(json!({ "code": "482913" })));
 
-    rt.state.troupe_connect_control_replied(
-        ConnectControlAsk::ApproveHostRequest { request_id: "req-1".into() },
-        Ok(json!({ "approved": true })),
-    );
-    rt.frame(0.016);
+    answer(&mut rt, Ok(json!({ "approved": true })));
     assert!(shows(&rt, "vps-jakarta joined your account and is online."));
     assert_eq!(rt.state.add_computer.code.text, "");
 }
@@ -177,11 +182,10 @@ fn a_refused_approval_shows_the_account_error_and_no_joined_line() {
     let mut rt = steps(true, Tab::Server, vec![request()]);
     type_into(&mut rt, "add-computer-code", "482913");
     tap(&mut rt, "add-computer-approve");
-    rt.state.troupe_connect_control_replied(
-        ConnectControlAsk::ApproveHostRequest { request_id: "req-1".into() },
+    answer(
+        &mut rt,
         Err(ConnectApiError { status: 400, code: Some("CODE_EXPIRED".into()), message: "That code expired.".into(), details: None }),
     );
-    rt.frame(0.016);
     let error = rt.state.troupe_connect.model.error.clone().expect("the account error");
     assert!(shows(&rt, &error), "{error}");
     assert!(!present(&rt, "add-computer-joined"));
