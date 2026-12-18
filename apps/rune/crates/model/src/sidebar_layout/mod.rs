@@ -186,4 +186,6 @@ pub(crate) fn sort_by_key<'a, T: Keyed>(
 }
 
 #[cfg(test)]
+mod props_tests;
+#[cfg(test)]
 mod tests;
