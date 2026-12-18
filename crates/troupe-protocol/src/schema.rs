@@ -153,6 +153,10 @@ pub fn protocol_schema() -> Value {
     add::<ws::SessionCursorReply>(g);
     add::<ws::PersistedSessionSummary>(g);
     add::<ws::UserPromptEvent>(g);
+    add::<ws::UserSteerEvent>(g);
+    add::<ws::SteerPromptPayload>(g);
+    add::<ws::SteerOutcome>(g);
+    add::<ws::SteerPromptReply>(g);
     add::<ws::StoreReadPayload>(g);
     add::<ws::StoreReadReply>(g);
     add::<ws::StoreWritePayload>(g);

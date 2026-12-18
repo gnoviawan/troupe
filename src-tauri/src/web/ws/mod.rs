@@ -86,6 +86,9 @@ mod prompts;
 mod relay;
 mod sessions;
 mod ssh;
+mod steer;
+#[cfg(test)]
+mod steer_tests;
 mod store;
 mod subagents;
 mod subscribe;
@@ -115,6 +118,7 @@ use prompts::*;
 use relay::*;
 use sessions::*;
 use ssh::*;
+use steer::*;
 use store::*;
 use subagents::*;
 use subscribe::*;

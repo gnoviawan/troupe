@@ -89,7 +89,7 @@ pub(super) async fn run_command_loop(
         tokio::time::timeout(profile.init_timeout, cx.send_request(init_message).block_task()).await;
     let (supports_session_close, supports_session_list, api_key_shapes) = match init_outcome {
         Ok(Ok(value)) => {
-            let response: InitializeResponse = match serde_json::from_value(value) {
+            let mut response: InitializeResponse = match serde_json::from_value(value) {
                 Ok(response) => response,
                 Err(error) => {
                     let message = format!("initialize response was not valid ACP: {error}");
@@ -119,15 +119,21 @@ pub(super) async fn run_command_loop(
             let session_caps = &response.agent_capabilities.session_capabilities;
             let supports_session_close = session_caps.close.is_some();
             let supports_session_list = session_caps.list.is_some();
+            let supports_resume = session_caps.resume.is_some();
+            let steering = super::steer::merge_steering_meta(
+                &mut response.agent_capabilities,
+                response.meta.as_ref(),
+            );
             log::info!(
                 "[acp] agent {agent_id} initialized: protocol={:?} auth_methods={:?} \
-                 loadSession={} sessionCapabilities.list={} resume={} close={}",
+                 loadSession={} sessionCapabilities.list={} resume={} close={} steering={}",
                 response.protocol_version,
                 auth_method_ids,
                 response.agent_capabilities.load_session,
                 supports_session_list,
-                session_caps.resume.is_some(),
+                supports_resume,
                 supports_session_close,
+                steering,
             );
 
             let agent_name = response.agent_info.as_ref().map(|info| info.name.as_str());
@@ -1434,6 +1440,20 @@ pub(super) async fn run_command_loop(
                     send_reply(&task_slot, Ok(()));
                 });
             }
+
+            AcpCommand::Steer {
+                session_id,
+                content,
+                on_injected,
+                reply,
+            } => super::steer::run_steer(
+                &cx,
+                &driver_state,
+                session_id,
+                content,
+                on_injected,
+                reply,
+            ),
 
             AcpCommand::CancelPrompt { session_id, reply } => {
                 // Signal the active turn to wind down (bounding its wait) and

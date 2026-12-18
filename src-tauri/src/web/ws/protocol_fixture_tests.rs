@@ -5,7 +5,8 @@
 use serde::de::DeserializeOwned;
 use troupe_protocol::ws::{
     AcpAuthenticateReply, ChatReadMark, DeleteSessionPayload, RecordAgentSwitchPayload,
-    StoreDeletePayload, StoreMigrateLegacyDevicePayload, StoreReadPayload, StoreWritePayload,
+    SteerPromptPayload, StoreDeletePayload, StoreMigrateLegacyDevicePayload, StoreReadPayload,
+    StoreWritePayload,
 };
 
 use super::*;
@@ -103,6 +104,7 @@ fn every_ws_request_parses_as_its_handler_reads_it() {
             }
             "delete_session" => parses::<DeleteSessionPayload>(&request.payload),
             "record_agent_switch" => parses::<RecordAgentSwitchPayload>(&request.payload),
+            "steer_prompt" => parses::<SteerPromptPayload>(&request.payload),
             _ => Ok(()),
         };
         if let Err(error) = typed {
