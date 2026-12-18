@@ -1,6 +1,12 @@
-import { FORM_MESSAGE, MATRIX_PROMPTS, QUESTION } from '../agent/matrix-agent'
+import {
+  FORM_MESSAGE,
+  HOLD_REPLY,
+  MATRIX_PROMPTS,
+  QUESTION,
+  STEER_REPLY
+} from '../agent/matrix-agent'
 import type { Action, Surface } from '../types'
-import { ATTACH_IMAGE, useOptionsAgent } from '../world'
+import { ATTACH_IMAGE, useOptionsAgent, useSteeringAgent } from '../world'
 import {
   CHAT_SETTLED,
   choose,
@@ -312,6 +318,28 @@ export const CHAT: Surface[] = [
         see('Explore the router', 'Write the router tests')
       ),
       step('c-panel', [click(txt('Explore the router'))], see('Subagent of this chat'))
+    ]
+  },
+  {
+    id: 'chat.steer',
+    area: 'chat',
+    title: 'Steer a queued prompt into the running turn',
+    source: { journey: 'steer' },
+    prepare: useSteeringAgent,
+    steps: [
+      DASHBOARD,
+      step('b-hold', ask(MATRIX_PROMPTS.hold, 3000), see(HOLD_REPLY)),
+      // A second send while the turn runs lands in the queue.
+      step(
+        'c-queued',
+        [composerField, type('use staging'), press('Enter'), wait(1500)],
+        see('1 queued')
+      ),
+      step(
+        'd-steered',
+        [click(label('Steer')), wait(3000)],
+        see('Steered', 'use staging', `${STEER_REPLY} use staging`)
+      )
     ]
   },
   {

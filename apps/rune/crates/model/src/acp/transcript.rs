@@ -399,7 +399,11 @@ impl State {
         let trailing_user = list
             .iter()
             .rev()
-            .find(|message| message.role == Role::User && !is_splice(message));
+            .find(|message| {
+                message.role == Role::User
+                    && !is_splice(message)
+                    && message.rest.get("steered").and_then(Value::as_bool) != Some(true)
+            });
         let duplicate = turn_message_id
             .as_ref()
             .is_some_and(|id| list.iter().any(|message| message.id == *id))

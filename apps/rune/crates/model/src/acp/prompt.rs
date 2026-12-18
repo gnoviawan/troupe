@@ -177,7 +177,7 @@ impl State {
 
     /// The guard of a read-only GitHub chat: its link's when this client
     /// linked it, else the newest turn that carried it (`readOnlyGuardOf`).
-    fn read_only_guard(&self, session_id: &str) -> Option<String> {
+    pub(super) fn read_only_guard(&self, session_id: &str) -> Option<String> {
         if let Some(guard) = self.book.read_only_guards.get(session_id) {
             return Some(guard.clone());
         }
@@ -275,8 +275,12 @@ impl State {
         // A handoff takes over the trailing draft bubble its caller painted
         // (never a spliced record of the old agent), or shows none for a
         // summary-only handoff.
+        // A steered row joined a turn rather than opening one: never the one
+        // a resend takes over (it stays its own row).
         let own_user = list.iter().rposition(|message| {
-            message.role == Role::User && !message.id.starts_with(super::splice::SPLICE_PREFIX)
+            message.role == Role::User
+                && !message.id.starts_with(super::splice::SPLICE_PREFIX)
+                && message.rest.get("steered").and_then(Value::as_bool) != Some(true)
         });
         // A Retry's resend takes over its own last bubble too, re-stamped to the
         // turn so the host's echo is matched and a busy host takes it off again.
@@ -608,6 +612,11 @@ impl State {
         if session.status == SessionStatus::Closed || session.turn_busy() {
             return;
         }
+        // A steer whose reply was uncertain and that never landed goes first.
+        if let Some(parked) = self.book.parked_steers.remove(session_id) {
+            let queue = self.prompt_queues.entry(session_id.to_owned()).or_default();
+            queue.splice(0..0, parked);
+        }
         let Some(queue) = self
             .prompt_queues
             .get_mut(session_id)
@@ -711,11 +720,18 @@ impl State {
         }
         let busy = session.turn_busy();
         let agent_id = session.agent_id.clone();
+        let steers = busy && self.session_can_steer(session_id);
         if let Some(queue) = self.prompt_queues.get_mut(session_id) {
             queue.retain(|queued| queued.get("id") != Some(queue_id));
         }
         self.suppress_queue_flush
             .insert(session_id.to_owned(), json!(true));
+        if steers {
+            // The agent takes it into the running turn; the host's
+            // `user_steer` draws the bubble.
+            self.steer_queued_prompt(session_id, agent_id, item, fx);
+            return;
+        }
         if busy {
             fx.push(Effect::CancelPrompt {
                 agent_id,

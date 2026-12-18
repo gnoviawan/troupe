@@ -96,6 +96,9 @@ mod chat_snapshot;
 #[cfg(test)]
 mod chat_snapshot_tests;
 mod chat_start;
+mod chat_steer;
+#[cfg(test)]
+mod chat_steer_tests;
 mod chat_start_pick;
 #[cfg(test)]
 mod chat_start_pick_tests;

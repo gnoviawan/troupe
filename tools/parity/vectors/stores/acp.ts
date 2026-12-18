@@ -417,6 +417,7 @@ import { reopenSwitchScenarios } from './acp-scenarios-reopen-switch'
 import { restoreScenarios } from './acp-scenarios-restore'
 import { rosterScenarios } from './acp-scenarios-roster'
 import { sessionScenarios } from './acp-scenarios-session'
+import { steerScenarios } from './acp-scenarios-steer'
 import { subagentScenarios } from './acp-scenarios-subagents'
 import { armScenarios, pendingPickScenarios, switchScenarios } from './acp-scenarios-switch'
 import { switchRunScenarios } from './acp-scenarios-switch-run'
@@ -456,5 +457,6 @@ export const acpScenarios = [
   ...pendingPickScenarios,
   ...launcherOptionScenarios,
   ...switchRunScenarios,
-  ...reopenSwitchScenarios
+  ...reopenSwitchScenarios,
+  ...steerScenarios
 ]

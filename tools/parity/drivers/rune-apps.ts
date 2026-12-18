@@ -265,6 +265,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'chat.header-option-menu',
   'chat.selector-option-rows',
   'chat.selector-effort-rows',
+  // OpenCode's mid-turn steering: the matrix agent with `MATRIX_AGENT_STEERING`.
+  'chat.steer',
   'settings.claude-remove-account',
   'settings.codex-remove-account',
   'settings.auto-switch-risk',

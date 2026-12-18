@@ -33,6 +33,10 @@
  * With `MATRIX_AGENT_EFFORT=1` as well, the model option gains a `thought_level` companion
  * (Thinking: Low, Medium, High) and a plain `Style` option (Terse, Detailed), so the model panel
  * shows its effort row and flyout and a footer row.
+ * With `MATRIX_AGENT_STEERING=1`, `initialize` advertises `_meta.steering` (OpenCode's
+ * mid-turn steering) and the proxy answers `_session/steering`: during a running turn it
+ * answers `injected`, says `STEER_REPLY` with the steered text and ends the turn; with no
+ * turn running it answers `promptRequired`. Off by default.
  * `matrix image` replies with one image content block (`agent_message_chunk` of type `image`),
  * the way an agent returns a screenshot, so the chat holds an image to open.
  *
@@ -89,6 +93,11 @@ export const PLAN_ENTRIES = [
 export const PERMISSION_TITLE = 'Run the router test suite'
 export const PERMISSION_GRANTED = 'Permission answer: allow-once'
 export const HOLD_REPLY = 'Holding this turn open for the queue.'
+/** The reply to a steer: `STEER_REPLY` then the steered text. */
+export const STEER_REPLY = 'Steered:'
+const STEERING = process.env.MATRIX_AGENT_STEERING === '1'
+/** Set while a turn runs; a steer ends it after its reply. */
+let steered = false
 export const QUESTION = 'Which branch should the router tests run on?'
 export const QUESTION_OPTIONS = [
   { value: 'main', label: 'main (Recommended)', description: 'The default branch.' },
@@ -169,7 +178,34 @@ async function permission(sessionId: string): Promise<void> {
 async function hold(sessionId: string): Promise<void> {
   say(sessionId, HOLD_REPLY)
   const until = Date.now() + HOLD_MS
-  while (!cancelled && Date.now() < until) await sleep(100)
+  while (!cancelled && !steered && Date.now() < until) await sleep(100)
+}
+
+/** `_session/steering`: take the input into the running turn, or ask for a prompt. */
+function steer(frame: Frame): boolean {
+  if (!STEERING || frame.method !== '_session/steering' || frame.id === undefined) return false
+  const sessionId = frame.params?.sessionId ?? ''
+  if (turnSession !== sessionId || cancelled || steered || !turnRunning) {
+    send({ id: frame.id, result: { outcome: 'promptRequired', reason: 'noRunningTurn' } })
+    return true
+  }
+  send({ id: frame.id, result: { outcome: 'injected' } })
+  const text = (frame.params?.prompt ?? []).map((block) => block.text ?? '').join('')
+  say(sessionId, `${STEER_REPLY} ${text}`)
+  steered = true
+  return true
+}
+
+/** `initialize` with `_meta.steering` when steering is on. */
+function withSteering(line: string, initializeIds: Set<Id>): string {
+  if (!STEERING || initializeIds.size === 0) return line
+  const frame = JSON.parse(line) as { id?: Id; result?: Record<string, unknown> }
+  if (frame.id === undefined || !initializeIds.delete(frame.id) || !frame.result) return line
+  const meta = (frame.result._meta as Record<string, unknown> | undefined) ?? {}
+  return JSON.stringify({
+    ...frame,
+    result: { ...frame.result, _meta: { ...meta, steering: { supported: true } } }
+  })
 }
 
 async function question(sessionId: string): Promise<void> {
@@ -323,6 +359,7 @@ async function failTurn(_sessionId: string): Promise<void> {
 }
 
 let turnSession = ''
+let turnRunning = false
 
 export const OPTIONS_ENV = 'MATRIX_AGENT_OPTIONS'
 const OPTIONS = process.env[OPTIONS_ENV] === '1'
@@ -525,7 +562,9 @@ async function answer(
   after?: (sessionId: string) => void
 ): Promise<void> {
   cancelled = false
+  steered = false
   turnSession = sessionId
+  turnRunning = true
   try {
     await handler(sessionId)
     reportUsage(sessionId)
@@ -535,6 +574,8 @@ async function answer(
     console.error(`[matrix-agent] prompt failed: ${error}`)
     const message = error instanceof Error ? error.message : String(error)
     send({ id, error: { code: -32603, message, data: { retryable: true } } })
+  } finally {
+    turnRunning = false
   }
 }
 
@@ -569,9 +610,13 @@ if (import.meta.main) {
     stdio: ['pipe', 'pipe', 'inherit']
   })
   const newSessionIds = new Set<Id>()
+  const initializeIds = new Set<Id>()
   void (async () => {
     for await (const line of createInterface({ input: child.stdout })) {
-      if (line.trim()) process.stdout.write(`${withOptions(line, newSessionIds)}\n`)
+      if (line.trim()) {
+        const out = withSteering(withOptions(line, newSessionIds), initializeIds)
+        process.stdout.write(`${out}\n`)
+      }
     }
   })()
   for await (const line of createInterface({ input: process.stdin })) {
@@ -580,13 +625,17 @@ if (import.meta.main) {
       const frame = JSON.parse(line) as Frame
       if (frame.method === 'session/new' && frame.id !== undefined) newSessionIds.add(frame.id)
       if (frame.method === 'initialize') {
+        if (frame.id !== undefined) initializeIds.add(frame.id)
         const caps = (frame.params as { clientCapabilities?: { session?: object } } | undefined)
           ?.clientCapabilities
         promptSuggestionsAdvertised = Boolean(
           (caps?.session as { promptSuggestions?: object } | undefined)?.promptSuggestions
         )
       }
-      if (!setOption(frame) && !intercept(frame)) child.stdin.write(`${line}\n`)
+      if (!setOption(frame) && !steer(frame) && !intercept(frame)) {
+        child.stdin.write(`${line}
+`)
+      }
     } catch (error) {
       console.error(`[matrix-agent] bad frame: ${error}`)
     }
