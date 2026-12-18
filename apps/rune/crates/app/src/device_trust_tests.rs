@@ -427,17 +427,17 @@ fn approve_reject_and_revoke_send_exact_methods_and_revoke_requires_confirmation
         ]),
     );
 
-    // Verify rendered metadata, badges, and short code (#2840 spec, Devices rows A, B).
-    assert!(shows(&rt, "Alice's iPhone wants to make changes"));
+    // Verify rendered metadata, badges, and short code (build contract 2026-12-18 request line).
+    assert!(shows(&rt, "Alice's iPhone wants to join. It should show"));
     assert!(shows(&rt, "482 913"));
-    assert!(shows(&rt, "Check that Alice's iPhone shows"));
     assert!(shows(&rt, "Work MacBook"));
     assert!(shows(&rt, "This device"));
     assert!(shows(&rt, "macOS · Paired with a code · Last seen 2m ago"));
     assert!(shows(&rt, "Linux · Paired with a code · Last seen 3m ago"));
 
-    // Approve sends devices.approve with exact deviceId, approvalCode, and access.
-    tap(&mut rt, "device-approve-dev-pending");
+    // Allow, full control approves with the exact deviceId and approvalCode as view only,
+    // then raises the device to full control (`allowDevice`).
+    tap(&mut rt, "device-allow-full-dev-pending");
     let (approve_call, approve_payload) =
         last_call_of(&rt, WsRequestType::DevicesApprove).expect("devices.approve sent");
     assert_eq!(
@@ -445,7 +445,7 @@ fn approve_reject_and_revoke_send_exact_methods_and_revoke_requires_confirmation
         json!({
             "deviceId": "dev-pending",
             "approvalCode": "482913",
-            "access": "full-control",
+            "access": "view-only",
         })
     );
     reply_ok(
@@ -457,11 +457,13 @@ fn approve_reject_and_revoke_send_exact_methods_and_revoke_requires_confirmation
             "platform": "iOS",
             "firstSeen": now_ms - 10_000,
             "lastSeen": now_ms - 5_000,
-            "access": "full-control",
+            "access": "view-only",
             "approval": "approved",
             "revoked": false
         }),
     );
+    let (_, raise) = last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
+    assert_eq!(raise, json!({ "deviceId": "dev-pending", "access": "full-control" }));
 
     // Reject sends devices.reject with exact deviceId.
     tap(&mut rt, "device-reject-dev-reject-me");
@@ -680,7 +682,7 @@ fn manual_six_digit_code_enables_approve_when_no_live_event_was_received() {
         true
     });
     settle(&mut rt);
-    tap(&mut rt, "device-approve-dev-manual");
+    tap(&mut rt, "device-allow-view-dev-manual");
     let (_, payload) =
         last_call_of(&rt, WsRequestType::DevicesApprove).expect("devices.approve sent");
     assert_eq!(
@@ -872,7 +874,7 @@ fn unresolved_remote_policy_fails_closed_until_health_resolves() {
     });
     settle(&mut rt);
     assert!(!present(&rt, "device-trust-policy-unresolved"));
-    assert!(present(&rt, "remote-access-add-device"));
+    assert!(present(&rt, "remote-access-devices-card"));
     assert_eq!(calls_of(&rt, WsRequestType::DevicesList).len(), 1);
 
     // If policy instead resolves to "off", it locks down to the admin-off notice.
@@ -1079,7 +1081,7 @@ fn a_shared_live_web_client_pairs_only_as_a_full_control_device() {
     assert!(calls_of(&view_only, WsRequestType::PairingCreate).is_empty());
 
     let mut shared = web_about(false, DeviceAccess::FullControl);
-    assert!(present(&shared, "remote-access-add-device"));
+    assert!(present(&shared, "remote-access-devices-card"));
     pair_toggle(&mut shared);
     assert_eq!(calls_of(&shared, WsRequestType::PairingCreate).len(), 1);
 }
@@ -1382,7 +1384,7 @@ fn policy_off_then_view_only_then_unrestricted_reloads_the_list_and_mints_fresh_
     let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).unwrap();
     reply_ok(&mut rt, list_call, json!([device_row("dev-a")]));
     assert!(rt.state.device_trust.list.has_loaded);
-    assert!(present(&rt, "remote-access-add-device"), "Add a device is offered again");
+    assert!(present(&rt, "remote-access-devices-card"), "Devices is back");
     pairing_ready(&mut rt, "view-secret-2");
     assert!(present(&rt, "device-trust-pairing-qr"));
 
@@ -2077,6 +2079,12 @@ fn desktop_about_with_policy(policy: &str) -> Runtime<State> {
     open_about_runtime(s)
 }
 
+/// A device's access menu, then its Full control (`0`) or View only (`1`) item.
+fn pick_access(rt: &mut Runtime<State>, id: &str, item: usize) {
+    tap(rt, &format!("device-access-{id}"));
+    tap(rt, &format!("remote-access-device-access-{id}-item{item}"));
+}
+
 #[test]
 fn change_access_sends_devices_set_access_both_ways_and_refreshes() {
     let mut rt = desktop_about();
@@ -2090,38 +2098,40 @@ fn change_access_sends_devices_set_access_both_ways_and_refreshes() {
             approved_device("dev-full", "Studio iPad", "full-control", now_ms),
         ]),
     );
-    // #2840: View only | Make changes, the active segment neutral.
-    assert!(present(&rt, "device-access-dev-viewer-make-changes"));
-    assert!(shows(&rt, "Make changes"));
-
-    tap(&mut rt, "device-access-dev-viewer-make-changes");
+    // The access menu's button reads the device's access; picking the access a device already
+    // has sends nothing.
+    assert!(shows(&rt, "View only") && shows(&rt, "Full control"));
+    pick_access(&mut rt, "dev-full", 0);
+    assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
+    tap(&mut rt, "device-access-dev-viewer");
+    assert!(shows(&rt, "Prompt agents, run commands and edit files."), "each choice says what it allows");
+    assert!(shows(&rt, "Watch chats and terminals, browse files."));
+    tap(&mut rt, "remote-access-device-access-dev-viewer-item0");
     let (call, payload) =
         last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
     assert_eq!(payload, json!({ "deviceId": "dev-viewer", "access": "full-control" }));
     let lists_before = calls_of(&rt, WsRequestType::DevicesList).len();
     reply_ok(&mut rt, call, approved_device("dev-viewer", "Pocket Phone", "full-control", now_ms));
     assert_eq!(calls_of(&rt, WsRequestType::DevicesList).len(), lists_before + 1, "list refreshes");
-    // The returned device lands in its row before the refresh replies: the label and the
-    // target flip at once, so a second press lowers the device instead of raising it again.
+    // The returned device lands in its row before the refresh replies, so View only lowers it.
     let row = rt.state.device_trust.list.devices.iter().find(|d| d.id == "dev-viewer").unwrap();
     assert_eq!(row.access, DeviceAccess::FullControl);
     assert!(!rt.state.device_trust.list.is_busy("dev-viewer"));
-    // The active segment now is Make changes: pressing View only lowers the device.
-    tap(&mut rt, "device-access-dev-viewer-view-only");
+    pick_access(&mut rt, "dev-viewer", 1);
     let (_, payload) =
         last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
     assert_eq!(payload, json!({ "deviceId": "dev-viewer", "access": "view-only" }));
 
-    tap(&mut rt, "device-access-dev-full-view-only");
+    pick_access(&mut rt, "dev-full", 1);
     let (_, payload) =
         last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
     assert_eq!(payload, json!({ "deviceId": "dev-full", "access": "view-only" }));
 }
 
-/// #2840: with "Let my devices make changes" off every device is view only, so the per-device
-/// controls are disabled under one caption, and the switch changes the host live.
+/// With "Let my devices make changes" off every device is view only, so the access menus are
+/// off under one line whose Change link opens Advanced on the switch.
 #[test]
-fn the_host_switch_off_disables_every_device_control_under_one_caption() {
+fn the_host_switch_off_disables_every_access_menu_under_one_line() {
     let mut rt = desktop_about();
     let now_ms = 1_700_000_000_000_u64;
     rt.update_if(|s, _| {
@@ -2129,10 +2139,18 @@ fn the_host_switch_off_disables_every_device_control_under_one_caption() {
         true
     });
     let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).expect("devices.list on open");
-    reply_ok(&mut rt, list_call, json!([approved_device("dev-viewer", "Pocket Phone", "view-only", now_ms)]));
+    reply_ok(&mut rt, list_call, json!([approved_device("dev-viewer", "Pocket Phone", "full-control", now_ms)]));
     assert!(shows(&rt, "All devices are view only while this is off."));
-    tap(&mut rt, "device-access-dev-viewer-make-changes");
-    assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty(), "disabled while the switch is off");
+    let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("device-access-dev-viewer")).and_then(|e| e.label);
+    assert_eq!(label.as_deref(), Some("Access for Pocket Phone: View only"), "a full-control device shows View only");
+    tap(&mut rt, "device-access-dev-viewer");
+    assert!(!rt.state.overlays.is_open("remote-access-device-access-dev-viewer"), "the menu stays shut");
+    assert!(!present(&rt, "remote-access-device-access-dev-viewer-item0"));
+    assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
+    tap(&mut rt, "remote-access-devices-writes-change");
+    assert!(rt.state.settings_ui.open.contains(&crate::settings_remote_access::ADVANCED));
+    assert!(rt.state.remote_access_pulsing(model::remote_access::anchor::DEVICE_WRITES));
+    settle(&mut rt);
     tap(&mut rt, "remote-access-device-writes-switch");
     let sent = rt.state.troupe_connect.sent.last().map(|(_, r)| (r.path.clone(), r.body.clone()));
     assert_eq!(sent, Some(("/server/remote-writes".into(), Some(json!({ "allowWrites": true })))));
@@ -2151,20 +2169,20 @@ fn change_access_to_full_control_is_disabled_with_admin_text_under_view_only_pol
             approved_device("dev-full", "Studio iPad", "full-control", now_ms),
         ]),
     );
-    // #2840 spec section 4: under an administrator view-only policy the switch and every
-    // per-device control are disabled, with one caption and no Change link.
+    // Under an administrator view-only policy every access menu is off, under one line with no
+    // Change link.
     assert!(shows(&rt, "Set to view only by your administrator."));
-    tap(&mut rt, "device-access-dev-viewer-make-changes");
-    assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
+    assert!(!present(&rt, "remote-access-devices-writes-change"));
+    for id in ["dev-viewer", "dev-full"] {
+        tap(&mut rt, &format!("device-access-{id}"));
+        assert!(!rt.state.overlays.is_open(&format!("remote-access-device-access-{id}")), "{id}: the menu stays shut");
+    }
     // The state guard refuses too, whatever the view does.
     rt.update_if(|s, _| {
         s.set_device_access("dev-viewer", DeviceAccess::FullControl);
         true
     });
     assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
-
-    tap(&mut rt, "device-access-dev-full-view-only");
-    assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty(), "the controls are disabled");
 }
 
 #[test]
@@ -2187,12 +2205,12 @@ fn change_this_device_to_view_only_asks_for_confirmation_first() {
     );
 
     // Another device's downgrade still sends at once.
-    tap(&mut rt, "device-access-dev-other-view-only");
+    pick_access(&mut rt, "dev-other", 1);
     assert!(!rt.state.overlays.is_open(ACCESS_CONFIRM));
     assert_eq!(calls_of(&rt, WsRequestType::DevicesSetAccess).len(), 1);
 
     // This device's downgrade stages the confirmation and sends nothing.
-    tap(&mut rt, "device-access-dev-self-view-only");
+    pick_access(&mut rt, "dev-self", 1);
     assert!(rt.state.overlays.is_open(ACCESS_CONFIRM));
     assert_eq!(calls_of(&rt, WsRequestType::DevicesSetAccess).len(), 1);
     assert!(shows(&rt, "Change this device to View only?"));
@@ -2207,7 +2225,7 @@ fn change_this_device_to_view_only_asks_for_confirmation_first() {
     assert_eq!(calls_of(&rt, WsRequestType::DevicesSetAccess).len(), 1);
 
     // Confirm sends view-only and closes on success.
-    tap(&mut rt, "device-access-dev-self-view-only");
+    pick_access(&mut rt, "dev-self", 1);
     tap(&mut rt, "confirm");
     let (call, payload) =
         last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
@@ -2218,7 +2236,7 @@ fn change_this_device_to_view_only_asks_for_confirmation_first() {
 }
 
 #[test]
-fn change_access_is_not_offered_for_a_legacy_compatibility_device() {
+fn a_legacy_compatibility_device_gets_no_access_menu() {
     let mut rt = desktop_about();
     let now_ms = 1_700_000_000_000_u64;
     let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).expect("devices.list on open");
@@ -2231,22 +2249,10 @@ fn change_access_is_not_offered_for_a_legacy_compatibility_device() {
         list_call,
         json!([compat, approved_device("dev-viewer", "Pocket Phone", "view-only", now_ms)]),
     );
-    // #2840: an old access link shows Pair again instead of a dead-end control.
-    // A legacy token keeps the access it was granted (React `deviceMetaLine`), with the rotate warning.
-    assert!(shows(&rt, "iOS · Old access link · Make changes · Last seen 3m ago"));
-    assert!(shows(&rt, "Uses the server token. Rotate it to stop this device from joining again."));
-    assert!(!present(&rt, "remote-access-device-rotate-dev-viewer"));
-    assert!(present(&rt, "remote-access-pair-again-dev-compat"));
-    assert!(!present(&rt, "device-access-dev-compat-make-changes"));
-    assert!(!present(&rt, "remote-access-pair-again-dev-viewer"));
-    tap(&mut rt, "remote-access-pair-again-dev-compat");
-    assert!(rt.state.remote_access.sheet_open, "Pair again opens Add a device");
-    rt.update_if(|s, _| {
-        s.remote_access_close_sheet();
-        true
-    });
-    settle(&mut rt);
-    assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
+    // An old access link joins the one old access link row instead of a row of its own.
+    assert!(!present(&rt, "device-row-dev-compat"));
+    assert!(!present(&rt, "device-access-dev-compat"));
+    assert!(present(&rt, "remote-access-devices-legacy"));
     // The state guard refuses too, whatever the view does.
     let device = rt.state.device_trust.list.devices.iter().find(|d| d.id == "dev-compat").unwrap().clone();
     rt.update_if(|s, _| {
@@ -2255,8 +2261,8 @@ fn change_access_is_not_offered_for_a_legacy_compatibility_device() {
     });
     assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
 
-    // Signed devices keep the action; a host refusal shows the legacy copy.
-    tap(&mut rt, "device-access-dev-viewer-make-changes");
+    // Signed devices keep the menu; a host refusal shows the legacy copy.
+    pick_access(&mut rt, "dev-viewer", 0);
     let (call, _) =
         last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
     reply_err(&mut rt, call, "DEVICE_ACCESS_COMPAT_UNSUPPORTED", "legacy device");

@@ -489,14 +489,15 @@ export const SETTINGS: Surface[] = [
     steps: []
   },
   // Remote access (#2840): Add a device, and the two device confirms.
-  prefDialog(
-    'remote-access-add-device',
-    'Remote access: Add a device sheet',
-    'components/settings/remote-access/AddDeviceSheet.tsx',
-    'Remote access',
-    'Add a device',
-    ['Sign in with GitHub on the device', 'Pair without GitHub']
-  ),
+  {
+    id: 'settings.remote-access-add-device',
+    area: 'settings',
+    title: 'Remote access: Add a device sheet',
+    source: { overlay: ['components/settings/remote-access/AddDeviceSheet.tsx'] },
+    blocked:
+      'the hero offers Connect a device only while this computer is shared; the seeded host has no Troupe Connect link or web address, so it offers Set up; covered by RemoteAccessSettings.test.tsx and Rune settings_remote_access_tests.rs',
+    steps: []
+  },
   // Remote access: the guided flow in two steps, from the status card. Step 1 signs in with
   // this computer's name to edit; the seeded world has no Troupe Connect, so step 2 and a device
   // asking to join are covered by the unit tests of both clients.
@@ -505,7 +506,7 @@ export const SETTINGS: Surface[] = [
     'Remote access: Set up remote access (guided flow)',
     'components/settings/remote-access/SetupRemoteAccessDialog.tsx',
     'Remote access',
-    'Set up remote access',
+    'Set up',
     ['Step 1 of 2', "This computer's name", 'Sign in with GitHub', 'I run my own server']
   ),
   {

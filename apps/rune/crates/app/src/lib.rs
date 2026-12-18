@@ -465,8 +465,13 @@ mod settings_remote_access;
 mod settings_remote_access_approval;
 #[cfg(test)]
 mod settings_remote_access_approval_tests;
+mod settings_remote_access_computers_view;
+#[cfg(test)]
+mod settings_remote_access_computers_view_tests;
 mod settings_remote_access_connection_view;
 mod settings_remote_access_devices_view;
+#[cfg(test)]
+mod settings_remote_access_devices_view_tests;
 #[cfg(test)]
 mod settings_remote_access_tests;
 mod settings_remote_access_view;

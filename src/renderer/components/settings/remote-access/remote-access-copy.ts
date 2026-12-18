@@ -74,7 +74,6 @@ export const REMOTE_ACCESS_COPY = {
   'status.online.body': 'Your devices can open it at app.usetroupe.dev.',
   'status.onlineViewOnly.body':
     'Your devices can open it at app.usetroupe.dev. They can only view.',
-  'status.onlineViewOnly.link': 'Let devices make changes',
   'status.onlineChanges.body': 'Your devices can open it at app.usetroupe.dev and make changes.',
   'status.onlineWebOnly.body': 'Devices you pair can open it at {url}.',
   'status.openOnAnotherDevice': 'Open on another device',
@@ -107,19 +106,11 @@ export const REMOTE_ACCESS_COPY = {
   'account.tryAgain': 'Try again',
 
   // Section 3: This computer
-  'thisComputer.title': 'This computer',
   'thisComputer.name': 'Name',
   'thisComputer.name.description': 'Shown on your other devices and in the computer picker.',
   'thisComputer.save': 'Save',
   'thisComputer.reachable': 'Reachable through Troupe Connect',
-  'thisComputer.reachable.on': 'Your signed-in devices can open {name} while Troupe is running.',
-  'thisComputer.reachable.signedOut': 'Sign in with GitHub first.',
   'thisComputer.reachable.signIn': 'Sign in',
-  'thisComputer.reachable.limit':
-    "You've linked {n} of {max} computers. Disconnect one under Your computers, or upgrade to Pro.",
-  'thisComputer.route.connect': 'Reached through Troupe Connect',
-  'thisComputer.route.url': 'Reached through Troupe Connect and {url}',
-  'thisComputer.route.lan': 'Reached through Troupe Connect and same Wi-Fi',
   'thisComputer.tag': 'This computer',
 
   // Section 4: Devices
@@ -130,9 +121,6 @@ export const REMOTE_ACCESS_COPY = {
     'Prompt agents, run commands and edit files. When off, devices can only watch.',
   'devices.writes.offCaption': 'All devices are view only while this is off.',
   'devices.writes.adminViewOnly': 'Set to view only by your administrator.',
-  'devices.approval': 'Require approval for new devices',
-  'devices.approval.description':
-    'Off: any device signed in to your Troupe Connect account gets full access. On: new devices wait until you approve them here or with `troupe-server devices approve --code`.',
   'devices.adminOff': 'Your administrator turned off remote access.',
   'devices.request.title': '{device} wants to make changes',
   'devices.request.code': 'Check that {device} shows {code}.',
@@ -150,8 +138,6 @@ export const REMOTE_ACCESS_COPY = {
   'devices.remove.confirmSelf':
     'Remove {device}? This is the device you are using. It disconnects now and needs to sign in or pair again from another device.',
   'devices.legacy.meta': 'Old access link',
-  'devices.legacy.rotate':
-    'Uses the server token. Rotate it to stop this device from joining again.',
   'devices.remove.confirmLegacy':
     'Remove {device}? It uses the server token, so it can join again until you rotate that token.',
   'devices.legacy.pairAgain': 'Pair again',
@@ -159,7 +145,6 @@ export const REMOTE_ACCESS_COPY = {
     "{host} no longer accepts this device's key. Pair again to connect with a new one.",
   'devices.lower.confirm':
     "Change this device to View only? You'll lose full control here, including managing devices. Only another device that can make changes can undo this.",
-  'devices.removed.title': 'Removed devices ({n})',
   'devices.removed.body':
     "They can't connect. Restore one to let it back in as view only, or delete it.",
   'devices.removed.tag': 'Removed',
@@ -207,13 +192,8 @@ export const REMOTE_ACCESS_COPY = {
   'computers.join.title': '{server} wants to join your account',
   'computers.join.body': 'Enter the 6-digit code shown in its terminal.',
   'computers.join.approve': 'Approve',
-  'computers.empty':
-    'Only this computer so far. To add a server, run `troupe-server connect request --for {login}` on it.',
 
-  // Section 6: How devices connect
-  'connection.title': 'How devices connect',
-  'connection.description':
-    'Troupe Connect works everywhere and needs no setup. Use these only if you want a direct address.',
+  // Section 6: How devices connect (now in Advanced)
   'connection.e2ee': 'End-to-end encrypted only',
   'connection.e2ee.description':
     "Every connection goes through Troupe Connect's encrypted relay. Web addresses are turned off.",

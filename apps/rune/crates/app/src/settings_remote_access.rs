@@ -7,8 +7,10 @@
 //!
 //! Boundary logs record the action only, never tokens, codes or URLs with credentials.
 
+use model::device_groups::{DeviceGroups, group_devices};
 use model::remote_access::{self, StatusInput};
-use rune::Tx;
+use rune::{TextEdit, Tx};
+use serde_json::json;
 
 use crate::State;
 
@@ -17,6 +19,19 @@ pub const PAGE: &str = remote_access::PAGE;
 pub const ADVANCED: &str = remote_access::anchor::ADVANCED;
 /// Overlay key of the Add a device sheet.
 pub const ADD_DEVICE: &str = "remote-access-add-device-sheet";
+/// Overlay key of the Add a computer dialog (Your computers' last row).
+pub const ADD_COMPUTER: &str = "remote-access-add-computer";
+/// Overlay key of Devices → stale row → Remove all's confirmation.
+pub const STALE_CONFIRM: &str = "remote-access-stale-confirm";
+/// The rows a "Change" link may point at that live in the collapsed Advanced disclosure.
+const IN_ADVANCED: &[&str] = &[
+    remote_access::anchor::SERVER_URL,
+    remote_access::anchor::WORKSPACE_FOLDER,
+    remote_access::anchor::DEVICE_WRITES,
+    remote_access::anchor::E2EE_ONLY,
+    remote_access::anchor::WEB_ADDRESS,
+    remote_access::anchor::LAN,
+];
 /// The hosted Troupe web app (React `DEFAULT_APP_URL`).
 const DEFAULT_APP_URL: &str = "https://app.usetroupe.dev";
 /// Why Pair without GitHub waits on a web client whose server settings did not load; the sheet
@@ -58,6 +73,14 @@ pub struct RemoteAccessUi {
     pub github_qr: Option<(String, rune::Pixels)>,
     /// "Require approval for new devices" and the new-device notices.
     pub approval: crate::settings_remote_access_approval::DeviceApprovalUi,
+    /// Devices → "{n} devices not seen in 30 days" was opened with Show, for this visit.
+    pub stale_shown: bool,
+    /// This computer's name is an input (Your computers → `…` → Rename).
+    pub renaming: bool,
+    /// The Add a computer dialog is open from this page and shows the shared steps.
+    pub add_computer_open: bool,
+    /// Devices → old access link → Rotate token.
+    pub rotation: crate::settings_lan::TokenRotationUi,
 }
 
 impl State {
@@ -78,13 +101,19 @@ impl State {
         self.remote_access.next_refresh = self.now + REFRESH_SECS;
     }
 
-    /// Settings moved off Remote access, or closed: the sheet and its pairing code go.
+    /// Settings moved off Remote access, or closed: the sheet and its pairing code go, and the
+    /// rows Show and History opened fold again.
     pub(crate) fn remote_access_left(&mut self) {
         self.remote_access_close_sheet();
+        self.remote_access_add_computer_close();
+        self.remote_access_rename_cancel();
         self.remote_access.pulse = None;
         self.remote_access.focus = None;
         self.remote_access.device_menu = None;
         self.remote_access.computer_menu = None;
+        self.remote_access.stale_shown = false;
+        self.close(STALE_CONFIRM);
+        self.device_trust.removed_open = false;
         self.device_trust_left_about();
     }
 
@@ -112,6 +141,11 @@ impl State {
             } else {
                 next.push(until);
             }
+        }
+        // Escape or Back closed the Add a computer dialog without its own close: stop watching.
+        if self.remote_access.add_computer_open && !self.overlays.is_open(ADD_COMPUTER) {
+            self.remote_access_add_computer_close();
+            changed = true;
         }
         let (setup_changed, setup_next) = self.remote_access_setup_tick(now);
         changed |= setup_changed;
@@ -145,10 +179,8 @@ impl State {
     /// A "Change" link or a status card link: scroll to `key`, focus it, and ring it for 1.5 s.
     pub(crate) fn remote_access_focus(&mut self, key: &'static str) {
         log::info!("[remote-access] focus {key}");
-        if key == remote_access::anchor::SERVER_URL || key == remote_access::anchor::WORKSPACE_FOLDER {
-            if !self.settings_ui.open.contains(&ADVANCED) {
-                self.settings_ui.open.push(ADVANCED);
-            }
+        if IN_ADVANCED.contains(&key) && !self.settings_ui.open.contains(&ADVANCED) {
+            self.settings_ui.open.push(ADVANCED);
         }
         self.remote_access.pulse = Some((key, self.now + PULSE_SECS));
         self.remote_access.focus = Some(key);
@@ -157,6 +189,99 @@ impl State {
     /// Whether `key` carries the "Change" ring now.
     pub(crate) fn remote_access_pulsing(&self, key: &str) -> bool {
         self.remote_access.pulse.is_some_and(|(k, until)| k == key && until > self.now)
+    }
+
+    /// The device list in Devices' groups, as of now.
+    pub(crate) fn remote_access_device_groups(&self) -> DeviceGroups {
+        let list = &self.device_trust.list;
+        group_devices(&list.sorted_devices(), self.device_trust_now_ms(), list.current_device_id.as_deref())
+    }
+
+    /// Devices → stale row → Show: the stale devices list under it for this visit.
+    pub(crate) fn remote_access_show_stale(&mut self) {
+        log::info!("[remote-access] showing devices not seen in 30 days");
+        self.remote_access.stale_shown = true;
+    }
+
+    /// Devices → stale row → Remove all: ask first (React `ConfirmDialog`, danger).
+    pub(crate) fn remote_access_remove_stale(&mut self) {
+        if !self.remote_access_device_groups().stale.is_empty() {
+            self.overlays.open(STALE_CONFIRM);
+        }
+    }
+
+    /// The confirmation's Cancel (or Escape): nothing is removed.
+    pub(crate) fn remote_access_cancel_remove_stale(&mut self) {
+        self.close(STALE_CONFIRM);
+    }
+
+    /// The confirmation's Remove all: revoke each stale device. They land in History, where each
+    /// can be restored as view only; devices waiting for you are never stale.
+    pub(crate) fn remote_access_confirm_remove_stale(&mut self) {
+        self.close(STALE_CONFIRM);
+        let stale = self.remote_access_device_groups().stale;
+        log::info!("[remote-access] removing {} devices not seen in 30 days", stale.len());
+        for device in stale {
+            if !self.device_trust.list.is_busy(&device.id) {
+                self.revoke_device_now(device.id);
+            }
+        }
+    }
+
+    /// Devices → History: the removed devices list in the card for this visit.
+    pub(crate) fn remote_access_show_history(&mut self) {
+        log::info!("[remote-access] showing removed devices");
+        self.device_trust.removed_open = true;
+    }
+
+    /// Your computers → this computer's `…` → Rename: the name becomes an input holding it.
+    pub(crate) fn remote_access_rename_start(&mut self) {
+        self.troupe_connect.name_edit = TextEdit::new(self.remote_access_name());
+        self.remote_access.renaming = true;
+    }
+
+    /// The typed name, when it differs from the name shown and is not empty.
+    pub(crate) fn remote_access_rename_ready(&self) -> Option<String> {
+        let typed = self.troupe_connect.name_edit.text.trim();
+        (!typed.is_empty() && typed != self.remote_access_name()).then(|| typed.to_owned())
+    }
+
+    /// Rename's Save (or Enter): send the new name; nothing when it is empty or unchanged.
+    pub(crate) fn remote_access_rename_save(&mut self) {
+        let Some(name) = self.remote_access_rename_ready() else { return };
+        log::info!("[remote-access] renaming this computer");
+        self.troupe_connect_update_settings(json!({ "displayName": name }));
+        self.remote_access.renaming = false;
+    }
+
+    /// Rename's Cancel (or Escape): the input goes and holds the saved name again, which a link
+    /// sends.
+    pub(crate) fn remote_access_rename_cancel(&mut self) {
+        if !self.remote_access.renaming {
+            return;
+        }
+        self.remote_access.renaming = false;
+        let saved = self.troupe_connect.model.host_status.as_ref().map(|h| h.display_name.trim().to_owned()).unwrap_or_default();
+        self.troupe_connect.name_edit = TextEdit::new(saved);
+    }
+
+    /// Your computers → + Add a computer: the dialog with the shared steps, on It has a screen.
+    pub(crate) fn remote_access_add_computer_open(&mut self) {
+        log::info!("[remote-access] add a computer opened");
+        self.remote_access.add_computer_open = true;
+        self.overlays.open(ADD_COMPUTER);
+        self.add_computer_show(crate::add_computer::Tab::Screen);
+    }
+
+    /// The dialog closed (Close, Escape, the backdrop, or the page left): the steps stop
+    /// watching the account.
+    pub(crate) fn remote_access_add_computer_close(&mut self) {
+        if !self.remote_access.add_computer_open {
+            return;
+        }
+        self.remote_access.add_computer_open = false;
+        self.close(ADD_COMPUTER);
+        self.add_computer_hide();
     }
 
     /// The status card's "Set up remote access" opens the guided flow (spec 3.1).
@@ -224,6 +349,21 @@ impl State {
             .map(|meta| meta.app_public_url.trim_end_matches('/'))
             .filter(|url| !url.is_empty())
             .unwrap_or(DEFAULT_APP_URL)
+    }
+
+    /// The hero's line while this computer is shared: where devices open it (the app address
+    /// without its scheme) and, while "Ask before a new device joins" is on, that new devices
+    /// ask first. Off, only the first sentence.
+    pub(crate) fn remote_access_shared_body(&self) -> String {
+        let url = self.remote_access_app_url();
+        let app = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
+        let line = remote_access::copy("hero.shared.body");
+        let line = if self.remote_access.approval.required == Some(true) {
+            line
+        } else {
+            line.find(". ").map_or(line, |at| &line[..=at])
+        };
+        remote_access::fill_text(line.trim(), &[("app", app)])
     }
 
     /// The sheet's Copy: the host link on the clipboard.
@@ -360,6 +500,24 @@ impl State {
                 .as_ref()
                 .filter(|e| m.session.is_some() && !linked && e.active_hosts >= e.max_hosts)
                 .map(|e| (e.active_hosts, e.max_hosts))
+        })
+    }
+
+    /// This computer's status word in Your computers: linked and reached through the relay, or
+    /// through its own web address or Same Wi-Fi.
+    pub(crate) fn remote_access_this_status(&self) -> remote_access::Status {
+        let status = self.troupe_connect.model.host_status.as_ref();
+        let linked = status.is_some_and(|h| h.linked);
+        let tunnel = &self.about.tunnel;
+        let direct_route = tunnel.running || tunnel.lan.on();
+        remote_access::remote_access_status(StatusInput {
+            is_this_computer: true,
+            admin_off: self.device_trust_policy() == model::device_trust::RemotePolicy::Off,
+            linked,
+            online: (linked && status.is_some_and(|h| h.relay_connected)) || direct_route,
+            direct_route,
+            needs_you: false,
+            link_lost: linked && status.is_some_and(|h| h.link_lost),
         })
     }
 

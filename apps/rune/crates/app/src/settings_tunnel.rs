@@ -1,5 +1,5 @@
 //! Tunnel selection uses the server's host-local administration routes on every client. Its
-//! row is Remote access > How devices connect > Web address (`settings_remote_access_connection_view`).
+//! row is Remote access > Advanced > Web address (`settings_remote_access_connection_view`).
 use client::http::{HttpError, HttpRequest, Method};
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -57,7 +57,7 @@ pub fn connect_unavailable_message(reason: &str) -> Option<&'static str> {
     }
 }
 impl TunnelUi {
-    /// The Web address select (#2840 spec, How devices connect): each option's copy key and
+    /// The Web address select (#2840 spec; Remote access > Advanced): each option's copy key and
     /// the tunnel mode it picks; `None` is Off. Off is offered while no address runs, and on the
     /// desktop also while one runs (saving it stops the address). The Troupe Connect address
     /// shows when the host may select it.
