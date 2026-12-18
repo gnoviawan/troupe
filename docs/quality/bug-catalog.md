@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 15, tested 9, todo 837.
+Progress on rows that aren't skipped: no property 2, partial 15, tested 10, todo 836.
 
 ## Rows
 
@@ -606,7 +606,7 @@ Progress on rows that aren't skipped: no property 2, partial 15, tested 9, todo 
 | `dc8d2fcf5` | 2026-10-09 | #958 | updater | needs Rune check | todo |  |  | fix(updater): model the downloaded store state in the update toast test (#958) |
 | `f580dc178` | 2026-10-08 | #936 | acp | in scope | todo |  |  | fix(acp): render agent multi-question elicitations as styled question cards (#936) |
 | `a88ceaafb` | 2026-10-08 | #923 | chat | needs Rune check | todo |  |  | fix(chat): prevent duplicate image paste attachments (#923) |
-| `7f4b1ea2a` | 2026-10-07 | #933 | acp | in scope | todo |  |  | fix(acp): stop resurrecting superseded turns in persisted turn\_active (#933) |
+| `7f4b1ea2a` | 2026-10-07 | #933 | acp | in scope | tested | only the last user prompt can be open; it closes on a later agent switch, a completion that names it, or any completion when it has no name; a null or empty turnId is no name. Checked on every log of up to 5 records (177,656 logs) | `only_the_last_prompt_can_be_open_in_every_log_of_up_to_five_records` in `src-tauri/src/acp/session_persistence/open_turn_props_tests.rs` | fix(acp): stop resurrecting superseded turns in persisted turn\_active (#933) |
 | `32f646319` | 2026-10-07 | #921 | acp | needs review | todo |  |  | fix(acp): un-stick dead turns — reopen never attaches to dead agents, dead-agent chats always close (#921) |
 | `de641b953` | 2026-10-07 | #911 | acp | in scope | todo |  |  | fix(acp): align the Codex client with stable ACP duties (#911) |
 | `7d6def8f3` | 2026-10-06 | #920 | web | needs review | todo |  |  | fix(web): stamp isGitRepo from the git-branch probe so the launcher shows the worktree picker (#920) |
