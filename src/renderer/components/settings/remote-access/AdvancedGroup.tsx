@@ -30,6 +30,8 @@ export interface HostWritesRow {
 
 function WritesRow(props: HostWritesRow): React.JSX.Element {
   const adminViewOnly = props.remotePolicy === 'view-only'
+  // An administrator who set view only, or turned remote access off, decides this.
+  const adminSet = adminViewOnly || props.remotePolicy === 'off'
   const on = effectiveHostWrites(props.remotePolicy, props.value) === true
   return (
     <div id={REMOTE_ACCESS_ANCHORS.deviceWrites} className="scroll-mt-4">
@@ -38,14 +40,14 @@ function WritesRow(props: HostWritesRow): React.JSX.Element {
         label={REMOTE_ACCESS_COPY['devices.writes']}
         description={REMOTE_ACCESS_COPY['devices.writes.description']}
         layout="inline"
-        disabled={adminViewOnly}
+        disabled={adminSet}
       >
         <Switch
           id={WRITES_SWITCH_ID}
           aria-describedby={settingsDescriptionId(WRITES_SWITCH_ID)}
           checked={on}
           disabled={
-            adminViewOnly ||
+            adminSet ||
             Boolean(props.unavailableReason) ||
             props.remotePolicy === 'unresolved' ||
             props.value === null ||

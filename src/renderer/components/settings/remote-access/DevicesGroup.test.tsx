@@ -233,7 +233,7 @@ describe('Remote access > Devices', () => {
       )
     ).toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByRole('alertdialog')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(transport.revokeDevice).not.toHaveBeenCalled()
 
     fireEvent.click(within(row).getByRole('button', { name: 'Remove all 2' }))

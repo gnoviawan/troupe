@@ -6,9 +6,13 @@ export const STALE_AFTER_MS = 30 * 86_400_000
 
 /** The Devices section's groups (build contract, data shape 3). */
 export interface DeviceGroups {
-  /** This device first, then the most recently seen. Pending devices included. */
+  /** This device first, then the most recently seen. Devices waiting for you included. */
   active: DevicePublic[]
-  /** Not seen in 30 days, never this device or an old access link one. */
+  /**
+   * Not seen in 30 days: never this device, an old access link one, or one
+   * waiting for you (to join or to make changes), so Remove all only revokes
+   * devices History can restore.
+   */
   stale: DevicePublic[]
   /** On an old access link (the server token). */
   legacy: DevicePublic[]
@@ -19,6 +23,10 @@ export interface DeviceGroups {
 export function isRemovedDevice(device: DevicePublic): boolean {
   return device.revoked || device.approval === 'rejected'
 }
+
+/** Asking to join, or to make changes: its request shows whatever its age. */
+const waitsForYou = (device: DevicePublic): boolean =>
+  device.approval === 'pending' || device.changesRequested === true
 
 const newestFirst = (a: DevicePublic, b: DevicePublic): number => b.lastSeen - a.lastSeen
 
@@ -36,7 +44,11 @@ export function groupDevices(
   for (const device of devices) {
     if (isRemovedDevice(device)) groups.removedCount += 1
     else if (isCompatDevice(device) || device.requiresTokenRotation) groups.legacy.push(device)
-    else if (device.id !== thisDeviceId && now - device.lastSeen > STALE_AFTER_MS)
+    else if (
+      device.id !== thisDeviceId &&
+      !waitsForYou(device) &&
+      now - device.lastSeen > STALE_AFTER_MS
+    )
       groups.stale.push(device)
     else groups.active.push(device)
   }

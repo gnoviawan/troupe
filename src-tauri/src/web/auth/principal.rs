@@ -115,8 +115,9 @@ fn preferred_host_name(dir: &Path) -> String {
 }
 
 /// Load (or create) the host identity under its one name. An identity still
-/// named the pre-#2840 default takes the preferred name once.
-fn open_host_identity(dir: &Path) -> Result<HostIdentity> {
+/// named the pre-#2840 default takes the preferred name once. The first start's
+/// registry seed creates it here too, so a new install never names itself "Host".
+pub(super) fn open_host_identity(dir: &Path) -> Result<HostIdentity> {
     let preferred = preferred_host_name(dir);
     let host = HostIdentity::load_or_create(dir, &preferred)?;
     if host.display_name == super::identity::LEGACY_DEFAULT_NAME
@@ -212,6 +213,14 @@ impl RemoteAuth {
 
     pub fn approve(&self, id: &str, access: Access) -> Result<()> {
         self.registry.write().approve(&self.storage_dir, id, access)
+    }
+
+    /// A device signed in with its saved credential: it was seen now. A failed write
+    /// only leaves the older time; the sign-in stands.
+    pub fn note_seen(&self, id: &str, time: u64) {
+        if self.registry.write().touch_last_seen(&self.storage_dir, id, time).is_err() {
+            log::warn!("Remote device last-seen update failed");
+        }
     }
 
     pub fn revoke(&self, id: &str) -> Result<()> {

@@ -450,7 +450,7 @@ describe('Remote access page', () => {
     )
   })
 
-  it('+ Add a computer opens the shared steps in a dialog with the free spots left', () => {
+  it('+ Add a computer opens the shared steps in a dialog with the free spots left', async () => {
     signedInLinked()
     render(<RemoteAccessSettings />)
     fireEvent.click(screen.getByRole('button', { name: 'Add a computer' }))
@@ -460,7 +460,9 @@ describe('Remote access page', () => {
     expect(within(dialog).getByRole('tab', { name: 'It has a screen' })).toBeInTheDocument()
     fireEvent.click(within(dialog).getByText('Close', { selector: 'button' }))
     expect(screen.queryByRole('dialog', { name: 'Add a computer' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Add a computer' })).toHaveFocus()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Add a computer' })).toHaveFocus()
+    )
   })
 
   it('Advanced holds how devices connect, your own server, the folder and the write level, in order', () => {

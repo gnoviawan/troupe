@@ -133,6 +133,9 @@ pub struct DeviceRegistry {
 /// written). [`DeviceRegistry::default`] stays the empty in-memory registry.
 pub const NEW_INSTALL_REQUIRES_APPROVAL: bool = true;
 
+/// How far behind a device's `last_seen` may fall before a reconnect writes it again.
+pub const LAST_SEEN_RESOLUTION_MS: u64 = 60_000;
+
 impl Default for DeviceRegistry {
     fn default() -> Self {
         Self { host_id: String::new(), version: 1, require_approval: false, identity_generation: 0, devices: vec![], ceiling_capped_devices: vec![], forgotten_keys: vec![], forgotten_compat_ids: vec![] }
@@ -167,7 +170,7 @@ impl DeviceRegistry {
         if path.exists() {
             return Ok(false);
         }
-        let identity = super::identity::HostIdentity::load_or_create(dir, "Host")?;
+        let identity = super::principal::open_host_identity(dir)?;
         let value = Self {
             host_id: identity.id,
             identity_generation: identity.generation,
@@ -334,8 +337,16 @@ impl DeviceRegistry {
             Ok(())
         })
     }
-    pub fn touch_last_seen(&mut self, dir: &Path, id: &str, time: u64) -> Result<()> {
-        self.change(dir, |s| { s.device(id)?.last_seen = time; Ok(()) })
+    /// A device authenticated at `time`: move its `last_seen` there, which the Devices list
+    /// groups by ("not seen in 30 days"). Writes only once the stored time is
+    /// [`LAST_SEEN_RESOLUTION_MS`] old, so a device that reconnects often doesn't rewrite the
+    /// registry each time. Returns whether it wrote.
+    pub fn touch_last_seen(&mut self, dir: &Path, id: &str, time: u64) -> Result<bool> {
+        if time.saturating_sub(self.device(id)?.last_seen) < LAST_SEEN_RESOLUTION_MS {
+            return Ok(false);
+        }
+        self.change(dir, |s| { s.device(id)?.last_seen = time; Ok(()) })?;
+        Ok(true)
     }
     pub fn is_forgotten_key(&self, public_spki: &str) -> bool {
         self.forgotten_keys.iter().any(|key| key == public_spki)

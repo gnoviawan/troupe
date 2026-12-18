@@ -148,6 +148,7 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
   const [lowerTarget, setLowerTarget] = useState<DevicePublic | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<DevicePublic | null>(null)
   const [staleShown, setStaleShown] = useState(false)
+  const [staleConfirm, setStaleConfirm] = useState(false)
   const [historyShown, setHistoryShown] = useState(false)
 
   const adminOff = props.remotePolicy === 'off' || errorKind === 'policy-off'
@@ -400,9 +401,6 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
     )
   }
 
-  const listedRow = (device: DevicePublic): React.JSX.Element =>
-    isPending(device) ? joinRow(device) : deviceRow(device)
-
   const removedRow = (device: DevicePublic): React.JSX.Element => {
     const busy = busyDeviceIds.has(device.id)
     return (
@@ -451,10 +449,18 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
     )
   }
 
-  // Each stale device is revoked in turn, no confirm: History can restore them.
+  // After the confirm, each stale device is revoked in turn; History can restore
+  // them. Devices waiting for you are never stale (`groupDevices`).
   const removeStale = async (): Promise<void> => {
     for (const device of groups.stale) await revoke(device.id)
   }
+  const removeAll = fillCopy('devices.stale.removeAll', { n: groups.stale.length })
+  // A stale device that failed to go keeps its error beside Remove all while the
+  // list is folded; shown, its own row says it.
+  const staleError =
+    !staleShown && actionError && groups.stale.some((d) => d.id === actionError.deviceId)
+      ? actionError.message
+      : null
 
   const lower = splitQuestion(REMOTE_ACCESS_COPY['devices.lower.confirm'])
   const remove = splitQuestion(
@@ -565,9 +571,16 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
 
               {groups.stale.length > 0 && (
                 <div data-testid="devices-stale" className={ROW_CLASS}>
-                  <p className="min-w-0 flex-1 text-xs font-medium leading-4 text-foreground">
-                    {fillCopy('devices.stale', { n: groups.stale.length })}
-                  </p>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium leading-4 text-foreground">
+                      {fillCopy('devices.stale', { n: groups.stale.length })}
+                    </p>
+                    {staleError && (
+                      <p role="alert" className="mt-1 text-xs text-destructive">
+                        {staleError}
+                      </p>
+                    )}
+                  </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {!staleShown && (
                       <Button
@@ -584,14 +597,14 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
                       variant="secondary"
                       size="xs"
                       disabled={staleBusy}
-                      onClick={() => void removeStale()}
+                      onClick={() => setStaleConfirm(true)}
                     >
-                      {fillCopy('devices.stale.removeAll', { n: groups.stale.length })}
+                      {removeAll}
                     </Button>
                   </div>
                 </div>
               )}
-              {staleShown && groups.stale.map(listedRow)}
+              {staleShown && groups.stale.map(deviceRow)}
 
               {groups.legacy.length > 0 && (
                 <div data-testid="devices-legacy" className="bg-warning/10 px-4 py-3">
@@ -674,6 +687,20 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
       >
         {dialogError(removeTarget)}
       </ConfirmDialog>
+
+      <ConfirmDialog
+        isOpen={staleConfirm}
+        title={`${removeAll}?`}
+        message={REMOTE_ACCESS_COPY['devices.removed.body']}
+        confirmLabel={removeAll}
+        cancelLabel="Cancel"
+        variant="danger"
+        onConfirm={() => {
+          setStaleConfirm(false)
+          void removeStale()
+        }}
+        onCancel={() => setStaleConfirm(false)}
+      />
 
       <ConfirmDialog
         isOpen={deleteTarget !== null}
