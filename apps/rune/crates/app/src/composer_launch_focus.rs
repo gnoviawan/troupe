@@ -30,6 +30,9 @@ pub struct LaunchFocus {
     /// The launcher's field going away moves focus on its own (to the next focusable): only a
     /// change from this is the user's.
     pub(crate) baseline: Option<Option<String>>,
+    /// The launcher field that held focus when the launch was first polled: the one leaving.
+    /// Another launcher the user opens meanwhile is not it.
+    pub(crate) leaving: Option<String>,
 }
 
 impl State {
@@ -54,13 +57,8 @@ impl State {
         let on_screen = self.session.chat.drawn.borrow().contains(&id);
         let drawn = self.session.composer.launch_focus.drawn.get().filter(|_| on_screen);
         let now = tx.focused().map(str::to_owned);
-        let launcher = |key: &Option<String>| key.as_deref().is_some_and(|k| k.starts_with("composer-launcher-"));
         let focus = &mut self.session.composer.launch_focus;
-        // While the launcher holds focus, and the frame it lets go, follow focus along.
-        if focus.baseline.as_ref().is_none_or(launcher) || launcher(&now) {
-            focus.baseline = Some(now.clone());
-        }
-        let moved = focus.baseline.as_ref().is_some_and(|b| *b != now) && now.as_deref() != Some(field.as_str());
+        let moved = follow_focus(&mut focus.baseline, &mut focus.leaving, &now, &field);
         let left = !on_screen && self.session.composer.launch_focus.seen;
         let outcome = match drawn {
             _ if moved => Some("dropped: the user moved focus"),
@@ -80,4 +78,24 @@ impl State {
             None => self.session.composer.launch_focus.seen |= drawn.is_some(),
         }
     }
+}
+
+/// Whether the user moved focus since the launch, keeping `baseline` and `leaving` up to date.
+/// The first poll records where focus is and, when a launcher field holds it, that launcher as
+/// the one leaving. When that launcher lets go (its field goes away and focus lands somewhere
+/// on its own), the baseline follows once. Any other change, another launcher included, is the
+/// user's; focus already in the chat's own `field` is not a move.
+pub(crate) fn follow_focus(baseline: &mut Option<Option<String>>, leaving: &mut Option<String>, now: &Option<String>, field: &str) -> bool {
+    match baseline {
+        None => {
+            *leaving = now.clone().filter(|k| k.starts_with("composer-launcher-"));
+            *baseline = Some(now.clone());
+        }
+        Some(b) if b.is_some() && *b == *leaving && *now != *leaving => {
+            *baseline = Some(now.clone());
+            *leaving = None;
+        }
+        Some(_) => {}
+    }
+    baseline.as_ref().is_some_and(|b| b != now) && now.as_deref() != Some(field)
 }

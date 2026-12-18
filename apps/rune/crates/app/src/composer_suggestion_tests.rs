@@ -175,6 +175,23 @@ fn leaving_the_chat_drops_the_suggestion_it_offered() {
 }
 
 #[test]
+fn a_suggestion_hidden_by_history_is_still_dropped_when_the_chat_is_left() {
+    use model::workspace::Event;
+    let mut rt = chat_at((1280.0, 800.0));
+    suggest(&mut rt, "agent-1", &["Run the tests"]);
+    assert!(shown(&rt, HINT));
+    // A recalled history prompt hides it: the frame no longer draws it.
+    rt.state.note_suggestion_drawn(&host(), false);
+    rt.update_if(|s, _| {
+        s.session.workspace.step(Event::AddTerminalTab("term-1".into(), None));
+        true
+    });
+    rt.frame(0.3);
+    rt.update_if(|s, tx| crate::poll(s, 0.35, tx));
+    assert!(rt.state.session.composer.suggestions.is_empty(), "seen before history hid it, so leaving drops it");
+}
+
+#[test]
 fn a_suggestion_for_a_chat_out_of_sight_waits_for_it() {
     use model::workspace::Event;
     let mut rt = chat_at((1280.0, 800.0));

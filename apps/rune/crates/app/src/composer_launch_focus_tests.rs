@@ -112,3 +112,30 @@ fn reopening_a_chat_asks_for_no_focus() {
     frame(&mut rt, 0.15);
     assert_ne!(focused(&mut rt).as_deref(), Some(FIELD));
 }
+
+#[test]
+fn only_the_leaving_launcher_counts_as_the_hand_off() {
+    use crate::composer_launch_focus::follow_focus;
+    let key = |k: &str| Some(k.to_owned());
+    let (mut baseline, mut leaving) = (None, None);
+    // The launch is first polled while its launcher holds focus.
+    assert!(!follow_focus(&mut baseline, &mut leaving, &key(LAUNCHER), FIELD));
+    // Its field goes away and focus lands on its own somewhere: not the user.
+    assert!(!follow_focus(&mut baseline, &mut leaving, &key("tool-strip-explorer"), FIELD));
+    // The user opens another pane's launcher and types in it: that is a move.
+    assert!(follow_focus(&mut baseline, &mut leaving, &key("composer-launcher-p-b-field"), FIELD));
+    // Focus in the chat's own field never is.
+    assert!(!follow_focus(&mut baseline, &mut leaving, &key(FIELD), FIELD));
+}
+
+#[test]
+fn a_second_launcher_holding_focus_at_the_first_poll_is_left_alone_once_it_changes() {
+    use crate::composer_launch_focus::follow_focus;
+    let key = |k: &str| Some(k.to_owned());
+    let (mut baseline, mut leaving) = (None, None);
+    assert!(!follow_focus(&mut baseline, &mut leaving, &key(LAUNCHER), FIELD));
+    // Straight from the leaving launcher into another launcher: the baseline follows once
+    // (the leaving one let go), and a further change to the user's launcher is a move.
+    assert!(!follow_focus(&mut baseline, &mut leaving, &None, FIELD));
+    assert!(follow_focus(&mut baseline, &mut leaving, &key("composer-launcher-p-b-field"), FIELD));
+}

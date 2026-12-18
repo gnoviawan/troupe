@@ -24,6 +24,8 @@ impl State {
         };
         let session = self.session.chat.acp.sessions.get(&update.session_id);
         if prompt_suggestion::apply(&mut self.session.composer.suggestions, &update, session) {
+            // A new suggestion has not been seen yet; the next frame that draws it marks it.
+            self.session.composer.suggestion_seen.borrow_mut().remove(&update.session_id);
             log::info!("{LOG} {} prompt suggestion(s) received", update.texts.len());
         }
     }
@@ -45,6 +47,7 @@ impl State {
         let mut drawn = self.session.composer.suggestion_drawn.borrow_mut();
         if shown {
             drawn.insert(id.clone());
+            self.session.composer.suggestion_seen.borrow_mut().insert(id.clone());
         } else {
             drawn.remove(id);
         }
@@ -63,14 +66,15 @@ impl State {
         }
     }
 
-    /// Each frame: a chat whose composer offered its suggestion and is no longer drawn anywhere
+    /// Each frame: a chat whose composer showed its suggestion (even if a recalled history prompt
+    /// hides it now) and is no longer drawn anywhere
     /// (the user switched chats, closed the tab or left the workspace) drops it, so coming back
     /// does not offer a prediction the user already walked away from. A suggestion that arrives
     /// while its chat is not drawn waits: the user has not seen it yet.
     pub(crate) fn suggestion_left_tick(&mut self) {
         let left: Vec<String> = {
             let drawn = self.session.chat.drawn.borrow();
-            self.session.composer.suggestion_drawn.borrow().iter().filter(|id| !drawn.contains(*id)).cloned().collect()
+            self.session.composer.suggestion_seen.borrow().iter().filter(|id| !drawn.contains(*id)).cloned().collect()
         };
         for id in left {
             log::info!("{LOG} dropped: its chat was left");
@@ -81,6 +85,7 @@ impl State {
     fn dismiss_suggestion(&mut self, session_id: &str) {
         self.session.composer.suggestions.remove(session_id);
         self.session.composer.suggestion_drawn.borrow_mut().remove(session_id);
+        self.session.composer.suggestion_seen.borrow_mut().remove(session_id);
     }
 
     /// Tab fills the empty field with the suggestion (caret at the end) and sends nothing;

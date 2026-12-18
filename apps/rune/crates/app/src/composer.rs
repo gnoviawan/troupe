@@ -246,6 +246,10 @@ pub struct ComposerUi {
     pub(crate) suggestions: BTreeMap<String, model::prompt_suggestion::Held>,
     /// The chats whose composer the last view build drew offering its suggestion.
     pub(crate) suggestion_drawn: std::cell::RefCell<std::collections::BTreeSet<String>>,
+    /// The chats whose composer has shown its suggestion since it arrived. Unlike
+    /// `suggestion_drawn`, a recalled history prompt hiding it does not clear this: leaving
+    /// the chat drops a suggestion the user saw (`suggestion_left_tick`).
+    pub(crate) suggestion_seen: std::cell::RefCell<std::collections::BTreeSet<String>>,
     /// The chat the last launch hands keyboard focus to (`composer_launch_focus`).
     pub(crate) launch_focus: crate::composer_launch_focus::LaunchFocus,
     /// The agent reads went out on this link.

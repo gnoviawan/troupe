@@ -384,9 +384,12 @@ fn suggestion_hint<S: 'static>(t: &Tokens, spec: &Spec, hooks: &Hooks<S>, text_v
     let c = &t.colors;
     let phone = spec.place == Place::Phone;
     let spoken = format!("Suggestion: {text_value}. {}", if phone { "Use it with the Use button." } else { "Press Tab to use it." });
+    // On the phone the row is the Use button's 44 points tall, centred on the 24-point line.
+    let (top, min_h) = if phone { (-10.0, 44.0) } else { (0.0, 0.0) };
     let line = row()
         .key(format!("{}-suggestion", spec.key))
-        .absolute(0.0, 0.0)
+        .absolute(0.0, top)
+        .min_h(min_h)
         .w_full()
         .items_center()
         .gap(6.0)
@@ -398,10 +401,19 @@ fn suggestion_hint<S: 'static>(t: &Tokens, spec: &Spec, hooks: &Hooks<S>, text_v
     }
     let key = hooks.key.clone();
     let tab = KeyEvent { key: rune::Key::Tab, mods: rune::Mods::default() };
-    let use_button = pad(row().key(format!("{}-suggestion-use", spec.key)), [3.0, 8.0, 3.0, 8.0])
+    // Phone floor (DESIGN.md): 15px text and a 44-point tap target. The chip stays small; the
+    // pressable box around it is 44 by 44, centred on the field's line (the overlay is out of
+    // flow, so the field does not grow).
+    let chip = pad(row(), [0.0, 8.0, 0.0, 8.0])
         .radius(6.0)
         .border(1.0, c.border)
-        .child(text("Use").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+        .child(text("Use").font(sans(15.0, 500.0, 24.0)).color(c.foreground));
+    let use_button = row()
+        .key(format!("{}-suggestion-use", spec.key))
+        .min_h(44.0)
+        .min_w(44.0)
+        .center()
+        .child(chip)
         .role("button")
         .label("Use suggestion")
         .focusable(!spec.disabled)
