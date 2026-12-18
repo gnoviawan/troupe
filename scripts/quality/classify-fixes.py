@@ -24,7 +24,11 @@ if os.path.exists(out_path):
         m = ROW.match(line)
         if not m: continue
         cells = split_cells(line)
-        kept[m.group(1)] = (cells[5], cells[6], cells[7])
+        if len(cells) != 9:
+            raise SystemExit(f"{out_path}: row {m.group(1)} has {len(cells)} cells, not 9. "
+                             "Write a literal '|' in a hand-filled cell as '\\|'. Nothing was written.")
+        # Keys are nine characters, like the generated ones, whatever length the file holds.
+        kept[m.group(1)[:9]] = (cells[5], cells[6], cells[7])
 def git(*args):
     return subprocess.run(["git", *args], capture_output=True, check=True).stdout.decode("utf-8", "surrogateescape")
 
@@ -89,6 +93,13 @@ for h,d,pr,area,cls,reason,s,n in rows:
         k_st,k_prop,k_test=kept[h]
         if k_prop or k_test or k_st!=st: st,prop,test=k_st,k_prop,k_test
     final.append((h,d,pr,area,cls,st,prop,test,s))
+# A hand-filled row this revision doesn't produce would be dropped on write: refuse instead.
+HAND = ("tested", "partial", "no property")
+listed = {r[0] for r in final}
+lost = sorted(h for h,(k_st,k_prop,k_test) in kept.items() if h not in listed and (k_prop or k_test or k_st.startswith(HAND)))
+if lost:
+    raise SystemExit(f"{out_path}: {len(lost)} hand-filled rows are not in {rev}'s history: {', '.join(lost)}. "
+                     "Regenerate from a revision that contains them. Nothing was written.")
 out.append("## Totals\n")
 for k in ["in scope","needs Rune check","needs review","skipped"]: out.append(f"- {k}: {c.get(k,0)}")
 sk=collections.Counter(r[5] for r in rows if r[4]=="skipped")
