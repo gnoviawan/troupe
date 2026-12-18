@@ -509,16 +509,36 @@ export const SETTINGS: Surface[] = [
     'Set up',
     ['Step 1 of 2', "This computer's name", 'Sign in with GitHub', 'I run my own server']
   ),
+  // Your computers → Add a computer: the shared steps in a dialog. The seeded host is signed out,
+  // so under the three tabs It has a screen shows the signed-out line.
+  prefDialog(
+    'remote-access-add-computer',
+    'Remote access: Add a computer dialog',
+    'components/settings/remote-access/ComputersGroup.tsx',
+    'Remote access',
+    'Add a computer',
+    ['It has a screen', "It's a server", 'I have a link']
+  ),
   {
     id: 'settings.remote-access-device-confirms',
     area: 'settings',
-    title: 'Remote access: remove a device, and lower This device to View only',
+    title:
+      'Remote access: remove a device, delete a removed one, and lower This device to View only',
     source: {
       overlay: [
+        'components/settings/remote-access/DevicesGroup.tsx',
         'components/settings/remote-access/DevicesGroup.tsx',
         'components/settings/remote-access/DevicesGroup.tsx'
       ]
     },
+    blocked: 'needs an approved paired device and a removed one; the seeded host has none',
+    steps: []
+  },
+  {
+    id: 'settings.remote-access-device-access-menu',
+    area: 'settings',
+    title: "Remote access: a device's access menu (Full control or View only)",
+    source: { overlay: ['components/settings/remote-access/DevicesGroup.tsx'] },
     blocked: 'needs an approved paired device; the seeded host has none',
     steps: []
   }
