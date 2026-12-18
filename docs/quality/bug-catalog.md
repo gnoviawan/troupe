@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: partial 4, todo 859.
+Progress on rows that aren't skipped: partial 4, tested 4, todo 855.
 
 ## Rows
 
@@ -53,8 +53,8 @@ Progress on rows that aren't skipped: partial 4, todo 859.
 | `ef64e4723` | 2026-12-16 |  | rail | in scope | todo |  |  | fix(rail): match the needs-you count to drawn rows; keep renamed rows shown |
 | `2bb2771bf` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): sidebar layout sync review round 5 (#2957) |
 | `ce9c55e7b` | 2026-12-16 |  | rail | in scope | todo |  |  | fix(rail): keep row keys to rail rows, collapsed rows and focus on archive |
-| `b864d3c7b` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): folding an unplaced project keeps the project order (#2957) |
-| `219cbe530` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): a move into a folder that is gone changes nothing (#2957) |
+| `b864d3c7b` | 2026-12-16 | #2957 | sidebar | in scope | tested | folding or unfolding any projects never changes the project order | `folding_never_changes_the_project_order` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): folding an unplaced project keeps the project order (#2957) |
+| `219cbe530` | 2026-12-16 | #2957 | sidebar | in scope | tested | a chat move into a folder that is gone changes nothing | `a_move_into_a_folder_that_is_gone_changes_nothing` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): a move into a folder that is gone changes nothing (#2957) |
 | `df70c48e0` | 2026-12-16 | #2957 | sidebar | needs Rune check | todo |  |  | fix(sidebar): React layout sync review round 5 (#2957) |
 | `57780aa9f` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): review round 4 on the shared layout sync (#2957) |
 | `99fe99442` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): review round 3 on the shared layout sync (#2957) |
@@ -63,12 +63,12 @@ Progress on rows that aren't skipped: partial 4, todo 859.
 | `7824483fb` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): a refused arrangement leaves the project store at once (#2957) |
 | `77a056485` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): folds place in one op, held record takes ops, peek and Show more follow it (#2957) |
 | `058ce8adb` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): sync holds store edits over echoes, checks newer writes, deleted and later records (#2957) |
-| `60895018e` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): a chat's key follows the list it shows in (#2957) |
+| `60895018e` | 2026-12-16 | #2957 | sidebar | in scope | tested | unpinned chats sort by `order_key`, chats in a folder by `folder_key`, each falling back to activity | `each_chat_list_sorts_by_its_own_key` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): a chat's key follows the list it shows in (#2957) |
 | `a86704202` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): sync follows watch frames, waits for prefs, never gives up a read (#2957) |
 | `7795057ad` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): own-entry lookups, id-only reserve, folder places apart (#2957) |
 | `bd5f78854` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): a missed-frame read waits for a write sent in the same reply (#2957) |
 | `7e377c8d4` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): make the shared layout sync safe under races and reconnects (#2957) |
-| `1582c4f48` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): no layout table holds the id \_\_proto\_\_ (#2957) |
+| `1582c4f48` | 2026-12-16 | #2957 | sidebar | in scope | tested | an op naming `\_\_proto\_\_` changes nothing; parse never keeps that id | `an_op_naming_the_reserved_id_changes_nothing`, `parse_drops_the_reserved_id` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): no layout table holds the id \_\_proto\_\_ (#2957) |
 | `070a6f012` | 2026-12-16 | #2956 | acp | in scope | todo |  |  | fix(acp): drive Windows agent stdio through tokio so an idle acp-agent thread stays parked (#2956) |
 | `f08ebaf40` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): read the sidebar layout from its watch's first frame (#2957) |
 | `3c8ee5000` | 2026-12-16 | #2843 | rune | in scope | todo |  |  | fix(rune): toast only after the installed agent config is saved (#2843) |
