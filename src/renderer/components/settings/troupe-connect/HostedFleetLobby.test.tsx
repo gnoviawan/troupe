@@ -319,4 +319,24 @@ describe('Your computers', () => {
     expect(await screen.findByTestId('sign-in-gate')).toBeTruthy()
     expect(useTroupeConnectStore.getState().connectUrl).toBe('https://connect.mine.test')
   })
+
+  it("signing in on your own server uses that server's sign-in metadata, not the last one's", async () => {
+    const hosted = { appPublicUrl: 'https://app.troupe.test', devAuthEnabled: false }
+    const mine = { appPublicUrl: 'https://troupe.mine.test', devAuthEnabled: false }
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([CONTABO]))
+    mocks.fetchConnectMeta.mockImplementation(async (url: string) =>
+      url === 'https://connect.mine.test' ? mine : hosted
+    )
+    useTroupeConnectStore.setState({ meta: hosted as never })
+    render(<HostedFleetLobby />)
+    await screen.findByTestId('home-computer-contabo')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Using your own Troupe Connect server?' }))
+    fireEvent.change(screen.getByLabelText('Troupe Connect server'), {
+      target: { value: 'https://connect.mine.test' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByTestId('sign-in-gate')).toBeTruthy()
+    expect(useTroupeConnectStore.getState().meta).toEqual(mine)
+  })
 })

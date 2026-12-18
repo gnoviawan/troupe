@@ -307,17 +307,20 @@ function AccountMenu({ login }: { login: string }): React.JSX.Element {
 /** The plan line, and the own-server link that opens the server field from setup. */
 function Footer({ planLine }: { planLine: string | null }): React.JSX.Element {
   const connectUrl = useTroupeConnectStore((s) => s.connectUrl)
-  const setConnectUrl = useTroupeConnectStore((s) => s.setConnectUrl)
+  const switchConnectServer = useTroupeConnectStore((s) => s.switchConnectServer)
   const [ownServer, setOwnServer] = useState(false)
   const [url, setUrl] = useState(connectUrl)
+  const [switching, setSwitching] = useState(false)
   const urlId = useId()
 
   const save = (event: FormEvent): void => {
     event.preventDefault()
     const next = url.trim()
-    if (!next || next === connectUrl) return
+    if (!next || next === connectUrl || switching) return
     log('switching Your computers to another Troupe Connect server')
-    setConnectUrl(next)
+    setSwitching(true)
+    // The sign-in screen comes once the new server's metadata is read.
+    void switchConnectServer(next).finally(() => setSwitching(false))
   }
 
   return (
@@ -348,7 +351,7 @@ function Footer({ planLine }: { planLine: string | null }): React.JSX.Element {
             variant="secondary"
             size="sm"
             className="pointer-coarse:h-11"
-            disabled={!url.trim() || url.trim() === connectUrl}
+            disabled={!url.trim() || url.trim() === connectUrl || switching}
           >
             {REMOTE_ACCESS_COPY['advanced.save']}
           </Button>

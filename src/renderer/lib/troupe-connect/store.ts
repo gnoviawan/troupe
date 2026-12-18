@@ -175,6 +175,8 @@ export interface TroupeConnectState {
   composerTargetRepo: ConnectRemoteRepo | null
 
   setConnectUrl: (url: string) => void
+  /** Use the server at `url` once its sign-in metadata is read, so sign-in there never runs on the previous server's. */
+  switchConnectServer: (url: string) => Promise<void>
   /** Use `url` here and save it as the host's Connect URL before sign-in. */
   saveConnectUrl: (url: string) => Promise<void>
   setComposerTargetHostId: (hostId: string | null) => void
@@ -396,6 +398,8 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
         signingIn: false,
         signInContinueUrl: null,
         connectUrl: normalized,
+        // The metadata (sign-in route, dev auth) was the previous server's.
+        meta: prevUrl === normalized ? get().meta : null,
         session: null,
         entitlement: null,
         fleetHosts: [],
@@ -409,6 +413,13 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       return
     }
     set({ connectUrl: normalized })
+  },
+
+  switchConnectServer: async (url) => {
+    const normalized = normalizeConnectServerUrl(url)
+    const meta = await fetchConnectMeta(normalized).catch(() => null)
+    get().setConnectUrl(normalized)
+    set({ meta })
   },
 
   saveConnectUrl: async (url) => {
