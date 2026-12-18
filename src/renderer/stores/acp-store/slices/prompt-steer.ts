@@ -8,7 +8,7 @@
  */
 
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
-import { acpApi, agentSupportsSteering, type SessionId } from '@/lib/acp-api'
+import { acpApi, agentSupportsSteering, type ContentBlock, type SessionId } from '@/lib/acp-api'
 import { AcpTransportError } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
 import type { QueuedPrompt } from '../../prompt-queue-orchestration'
@@ -64,14 +64,19 @@ export function sessionCanSteer(state: AcpState, sessionId: SessionId): boolean 
 export async function steerQueuedPrompt(
   get: () => AcpState,
   sessionId: SessionId,
-  item: QueuedPrompt
+  item: QueuedPrompt,
+  /** A read-only GitHub chat's guard: every dispatch leads with it, steers too. */
+  readOnlyGuard: string | null = null
 ): Promise<SteerAttempt> {
   const state = get()
   const session = state.sessions[sessionId]
   if (!session || !sessionCanSteer(state, sessionId)) return 'unavailable'
   let outcome: SteerAttempt
   try {
-    const reply = await acpApi.steerPrompt(session.agentId, sessionId, item.blocks, item.id)
+    const blocks: ContentBlock[] = readOnlyGuard
+      ? [{ type: 'text', text: readOnlyGuard }, ...item.blocks]
+      : item.blocks
+    const reply = await acpApi.steerPrompt(session.agentId, sessionId, blocks, item.id)
     outcome = reply.outcome === 'injected' ? 'injected' : 'promptRequired'
     // Answered: the landed mark has done its job.
     takeLandedSteer(sessionId, item.id)

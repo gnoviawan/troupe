@@ -384,9 +384,10 @@ async function installTransportRecovery(
       openRole = null
       const rawSteerId = payload.steerId
       const steerId = typeof rawSteerId === 'string' && rawSteerId.length > 0 ? rawSteerId : null
-      const blocks = wireBlocksToDisplay(
+      const guarded = splitReadOnlyGuard(
         Array.isArray(payload.content) ? (payload.content as ContentBlock[]) : []
       )
+      const blocks = wireBlocksToDisplay(guarded.blocks)
       if (blocks.length === 0) continue
       messages.push({
         id: steerId ? `steer:${steerId}` : `steer:seq-${event.seq}`,
@@ -395,7 +396,8 @@ async function installTransportRecovery(
         streaming: false,
         timestamp: Date.now(),
         seq: event.seq,
-        steered: true
+        steered: true,
+        ...(guarded.guard ? { readOnlyGuard: guarded.guard } : {})
       })
     } else if (event.type === 'message_chunk') {
       // Subagent text is transparent to the run (host fold parity) and

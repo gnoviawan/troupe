@@ -1020,13 +1020,24 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       suppressQueueFlush: { ...s.suppressQueueFlush, [sessionId]: true }
     }))
 
+    // A steer the agent took leaves the rest of the queue to the turn end;
+    // when the turn ended while the steer was out, that flush was suppressed.
+    let steered = false
     try {
       if (sessionTurnBusy(session)) {
         // An agent that steers takes the prompt into the running turn; the
         // host's `user_steer` renders it. `promptRequired`: the turn already
         // ended on the host, so wait for it locally and send a prompt.
-        const steer = await steerQueuedPrompt(get, sessionId, item)
-        if (steer === 'injected') return
+        const steer = await steerQueuedPrompt(
+          get,
+          sessionId,
+          item,
+          readOnlyGuardOf(get(), sessionId)
+        )
+        if (steer === 'injected') {
+          steered = true
+          return
+        }
         if (steer === 'unavailable') await acpApi.cancelPrompt(session.agentId, sessionId)
         await waitForTurnClear(sessionId, get, useAcpStore.subscribe)
       }
@@ -1043,7 +1054,10 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     } catch (err) {
       // A steer whose reply was lost may still have landed: its `user_steer`
       // already showed it, so putting it back would send it twice.
-      if (takeLandedSteer(sessionId, item.id)) return
+      if (takeLandedSteer(sessionId, item.id)) {
+        steered = true
+        return
+      }
       set((s) => ({
         promptQueues: {
           ...s.promptQueues,
@@ -1055,6 +1069,8 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       set((s) => ({
         suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
       }))
+      // No-op while the turn still runs; its own end flushes then.
+      if (steered) flushNextQueuedPrompt(set, sessionId)
     }
   },
 

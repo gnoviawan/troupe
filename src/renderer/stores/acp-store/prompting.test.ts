@@ -1228,6 +1228,80 @@ describe('acp-store', () => {
       expect(useAcpStore.getState().promptQueues['s1']).toEqual([])
     })
 
+    it("leads a read-only chat's steer with its guard and keeps it off the bubble", async () => {
+      steerable()
+      const guard = buildReadOnlyGuard({ repo: 'acme/app', kind: 'pr', number: 7 })
+      useAcpStore.setState((s) => ({
+        messages: {
+          s1: [
+            {
+              id: 'turn:t0',
+              role: 'user',
+              blocks: [{ type: 'text', text: 'review it' }],
+              streaming: false,
+              timestamp: 1,
+              readOnlyGuard: guard
+            }
+          ]
+        },
+        promptQueues: s.promptQueues
+      }))
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: string) =>
+        cmd === 'acp_steer_prompt' ? { outcome: 'injected' } : undefined
+      )
+
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+
+      const call = (invoke as ReturnType<typeof vi.fn>).mock.calls.find(
+        ([cmd]) => cmd === 'acp_steer_prompt'
+      )
+      expect(call?.[1].content).toEqual([
+        { type: 'text', text: guard },
+        { type: 'text', text: 'use staging' }
+      ])
+      useAcpStore
+        .getState()
+        ._onUserSteer({ ...landed, content: [{ type: 'text', text: guard }, ...landed.content] }, 7)
+      const bubble = useAcpStore.getState().messages['s1'].find((m) => m.id === 'steer:q-steer')
+      expect(bubble?.blocks).toEqual([{ type: 'text', text: 'use staging' }])
+      expect(bubble?.readOnlyGuard).toBe(guard)
+    })
+
+    it('sends the rest of the queue when the turn ended while the steer was out', async () => {
+      steerable()
+      useAcpStore.setState((s) => ({
+        promptQueues: {
+          s1: [
+            ...(s.promptQueues.s1 ?? []),
+            { id: 'q-next', blocks: [{ type: 'text', text: 'then the docs' }], createdAt: 2 }
+          ]
+        }
+      }))
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: string) => {
+        if (cmd === 'acp_steer_prompt') {
+          // The turn ends before the reply: its queue flush is suppressed.
+          useAcpStore.getState()._onPromptComplete({
+            agentId: 'agent-1',
+            sessionId: 's1',
+            stopReason: 'end_turn'
+          })
+          await flushTurnEnd()
+          return { outcome: 'injected' }
+        }
+        if (cmd === 'acp_send_prompt') return 'end_turn'
+        return undefined
+      })
+
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      await flushTurnEnd()
+
+      expect(invoke).toHaveBeenCalledWith(
+        'acp_send_prompt',
+        expect.objectContaining({ content: [{ type: 'text', text: 'then the docs' }] })
+      )
+      expect(useAcpStore.getState().promptQueues['s1']).toEqual([])
+    })
+
     it('keeps cancel-and-send for an agent without steering', async () => {
       steerable()
       useAcpStore.setState((s) => ({
