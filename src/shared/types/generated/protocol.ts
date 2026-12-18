@@ -1588,6 +1588,7 @@ export type WsEventType =
   | 'prompt_suggestions'
   | 'gap'
   | 'heartbeat'
+  | 'user_steer'
   | 'question_request'
   | 'question_cancelled'
   | 'permission_resolved'
@@ -1605,7 +1606,6 @@ export type WsEventType =
   | 'device.approved'
   | 'device.revoked'
   | 'device.enrolled'
-  | 'user_steer'
 
 export const WsEventTypeValues = [
   'agent_spawned',
@@ -1634,6 +1634,7 @@ export const WsEventTypeValues = [
   'prompt_suggestions',
   'gap',
   'heartbeat',
+  'user_steer',
   'question_request',
   'question_cancelled',
   'permission_resolved',
@@ -1650,8 +1651,7 @@ export const WsEventTypeValues = [
   'device.paired',
   'device.approved',
   'device.revoked',
-  'device.enrolled',
-  'user_steer'
+  'device.enrolled'
 ] as const
 
 /**

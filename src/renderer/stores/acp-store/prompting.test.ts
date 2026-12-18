@@ -1106,6 +1106,137 @@ describe('acp-store', () => {
     ])
   })
 
+  describe('sendQueuedPromptNow on an agent that steers', () => {
+    const steerable = (): void => {
+      seedSession('s1', 'agent-1', true)
+      useAcpStore.setState((s) => ({
+        agents: {
+          ...s.agents,
+          'agent-1': { id: 'agent-1', capabilities: { _meta: { steering: { supported: true } } } }
+        },
+        promptQueues: {
+          s1: [{ id: 'q-steer', blocks: [{ type: 'text', text: 'use staging' }], createdAt: 1 }]
+        }
+      }))
+    }
+
+    it('sends into the running turn without cancelling it', async () => {
+      steerable()
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: string) =>
+        cmd === 'acp_steer_prompt' ? { outcome: 'injected' } : undefined
+      )
+
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+
+      expect(invoke).toHaveBeenCalledWith('acp_steer_prompt', {
+        agentId: 'agent-1',
+        sessionId: 's1',
+        content: [{ type: 'text', text: 'use staging' }],
+        steerId: 'q-steer'
+      })
+      expect(invoke).not.toHaveBeenCalledWith('acp_cancel_prompt', expect.anything())
+      expect(invoke).not.toHaveBeenCalledWith('acp_send_prompt', expect.anything())
+      expect(useAcpStore.getState().promptQueues['s1']).toEqual([])
+      expect(useAcpStore.getState().sessions['s1'].activeTurn).toBe(true)
+      // The host's `user_steer` renders the bubble, not the send.
+      expect(useAcpStore.getState().messages['s1']).toEqual([])
+    })
+
+    it('sends a prompt when the turn already ended on the host', async () => {
+      steerable()
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: string) => {
+        if (cmd === 'acp_steer_prompt') {
+          useAcpStore.getState()._onPromptComplete({
+            agentId: 'agent-1',
+            sessionId: 's1',
+            stopReason: 'end_turn'
+          })
+          return { outcome: 'promptRequired', reason: 'noRunningTurn' }
+        }
+        if (cmd === 'acp_send_prompt') return 'end_turn'
+        return undefined
+      })
+
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      await flushTurnEnd()
+
+      expect(invoke).not.toHaveBeenCalledWith('acp_cancel_prompt', expect.anything())
+      expect(invoke).toHaveBeenCalledWith(
+        'acp_send_prompt',
+        expect.objectContaining({ content: [{ type: 'text', text: 'use staging' }] })
+      )
+      expect(useAcpStore.getState().messages['s1'][0].blocks).toEqual([
+        { type: 'text', text: 'use staging' }
+      ])
+    })
+
+    it('puts the prompt back in the queue when the steer fails', async () => {
+      steerable()
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: string) => {
+        if (cmd === 'acp_steer_prompt') throw new Error('agent gone')
+        return undefined
+      })
+
+      await expect(useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')).rejects.toThrow(
+        'agent gone'
+      )
+      expect(useAcpStore.getState().promptQueues['s1'].map((q) => q.id)).toEqual(['q-steer'])
+      expect(invoke).not.toHaveBeenCalledWith('acp_cancel_prompt', expect.anything())
+    })
+
+    it('keeps cancel-and-send for an agent without steering', async () => {
+      steerable()
+      useAcpStore.setState((s) => ({
+        agents: { ...s.agents, 'agent-1': { id: 'agent-1', capabilities: {} } }
+      }))
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: string) => {
+        if (cmd === 'acp_cancel_prompt') {
+          useAcpStore.getState()._onPromptComplete({
+            agentId: 'agent-1',
+            sessionId: 's1',
+            stopReason: 'cancelled'
+          })
+          return undefined
+        }
+        if (cmd === 'acp_send_prompt') return 'end_turn'
+        return undefined
+      })
+
+      await useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      await flushTurnEnd()
+
+      expect(invoke).not.toHaveBeenCalledWith('acp_steer_prompt', expect.anything())
+      expect(invoke).toHaveBeenCalledWith('acp_cancel_prompt', {
+        agentId: 'agent-1',
+        sessionId: 's1'
+      })
+    })
+  })
+
+  it('_onUserSteer adds a steered user bubble once and leaves the turn running', () => {
+    seedSession('s1', 'agent-1', true)
+    const event = {
+      agentId: 'agent-1',
+      sessionId: 's1',
+      turnId: 'seed-turn',
+      steerId: 'q-steer',
+      content: [{ type: 'text' as const, text: 'use staging' }]
+    }
+    useAcpStore.getState()._onUserSteer(event, 7)
+    useAcpStore.getState()._onUserSteer(event, 7)
+
+    const messages = useAcpStore.getState().messages['s1']
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      id: 'steer:q-steer',
+      role: 'user',
+      steered: true,
+      blocks: [{ type: 'text', text: 'use staging' }]
+    })
+    expect(useAcpStore.getState().sessions['s1'].activeTurn).toBe(true)
+    expect(useAcpStore.getState().sessions['s1'].openTurnId).toBe('seed-turn')
+  })
+
   it('sendQueuedPromptNow leaves the item queued while a history reopen is in flight', async () => {
     // A stopped chat's automatic resume keeps the record 'closed' until the
     // open lands; Send now must not throw — the open's finally flushes it.

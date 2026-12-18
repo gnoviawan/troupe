@@ -11,8 +11,10 @@ import { previewQueuedPrompt } from './prompt-queue-utils'
 interface PromptQueuePanelProps {
   items: QueuedPrompt[]
   onRemove: (queueId: string) => void
-  /** Steer: stop the running turn and send this prompt now. */
+  /** Steer: send this prompt now (into the running turn, or stop it first). */
   onSendNow: (queueId: string) => void
+  /** The agent takes input into its running turn, so Steer does not stop it. */
+  steerJoinsTurn?: boolean
   /** Move a prompt to `toIndex`. Without it the rows have no drag handle. */
   onMove?: (queueId: string, toIndex: number) => void
   /** Drop every queued prompt. Without it the header has no clear action. */
@@ -82,6 +84,7 @@ interface QueueRowProps {
   dragging: boolean
   onRemove: (queueId: string) => void
   onSendNow: (queueId: string) => void
+  steerJoinsTurn: boolean
   onEdit?: (item: QueuedPrompt, text: string) => void
   onMove?: (queueId: string, toIndex: number) => void
   onHandlePointerDown?: (event: React.PointerEvent, queueId: string) => void
@@ -96,6 +99,7 @@ const QueueRow = memo(function QueueRow({
   dragging,
   onRemove,
   onSendNow,
+  steerJoinsTurn,
   onEdit,
   onMove,
   onHandlePointerDown,
@@ -149,7 +153,9 @@ const QueueRow = memo(function QueueRow({
         <span className={cn('flex shrink-0 items-center gap-0.5', ON_ROW_HOVER)}>
           <QueueAction
             label={named('Steer')}
-            hint="Stop the turn and send this now"
+            hint={
+              steerJoinsTurn ? 'Send this into the running turn' : 'Stop the turn and send this now'
+            }
             onClick={() => onSendNow(item.id)}
             className="relative inline-flex h-[22px] shrink-0 items-center rounded-md border-[0.5px] border-field-border/40 bg-muted px-2 text-xs font-medium text-foreground shadow-xs transition-colors duration-150 ease-out hover:bg-[color-mix(in_oklab,oklch(var(--muted)),oklch(var(--foreground))_4%)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring motion-reduce:transition-none after:absolute after:-inset-y-[3px] after:inset-x-0 after:content-[''] pointer-coarse:after:-inset-y-[11px]"
           >
@@ -200,6 +206,7 @@ export function PromptQueuePanel({
   items,
   onRemove,
   onSendNow,
+  steerJoinsTurn = false,
   onMove,
   onClear,
   onEdit,
@@ -307,6 +314,7 @@ export function PromptQueuePanel({
               dragging={dragId === item.id}
               onRemove={onRemove}
               onSendNow={onSendNow}
+              steerJoinsTurn={steerJoinsTurn}
               onEdit={onEdit}
               onMove={onMove ? move : undefined}
               onHandlePointerDown={startDrag}

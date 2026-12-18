@@ -33,6 +33,7 @@ import type {
   CodexAccountUsage,
   RemovedCodexAccount
 } from '@shared/types/codex-accounts.types'
+import type { SteerPromptReply } from '@shared/types/generated/protocol'
 import type { IpcResult } from '@shared/types/ipc.types'
 import type {
   McpCatalogIconPayload,
@@ -479,6 +480,8 @@ export function createInvokeAcpTransport(): AcpTransport {
     cancelPrompt: async (agentId, sessionId) => {
       await invoke('acp_cancel_prompt', { agentId, sessionId })
     },
+    steerPrompt: (agentId, sessionId, content, steerId) =>
+      invoke<SteerPromptReply>('acp_steer_prompt', { agentId, sessionId, content, steerId }),
     stopSubagent: (agentId, rootSessionId, subagentId) =>
       invoke('acp_stop_subagent', { agentId, rootSessionId, subagentId }),
     setConfigOption: (agentId, sessionId, configId, valueId) =>

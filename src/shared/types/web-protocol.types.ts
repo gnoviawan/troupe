@@ -192,7 +192,10 @@ export const WS_EVENT_TYPES = [
   // Top-level frame `{ type: 'heartbeat' }` (no `seq`): the host writes one
   // every 10 s straight to the socket, so the client judges liveness from any
   // host frame instead of a ping round trip.
-  'heartbeat'
+  'heartbeat',
+  // Durable: user input the agent took into its running turn
+  // (`steer_prompt`). Belongs to that turn; opens no turn (reliable tier).
+  'user_steer'
 ] as const
 
 /** Union of all WS event `type` strings. */
@@ -555,7 +558,8 @@ export const WS_EVENT_TIERS: Readonly<Record<WsEventType, ReliabilityTier>> = {
   // Frames about delivery itself: a gap must reach the client in order, and a
   // heartbeat is never queued, so neither may be a lossy event.
   gap: WS_RELAY_TIERS.RELIABLE,
-  heartbeat: WS_RELAY_TIERS.RELIABLE
+  heartbeat: WS_RELAY_TIERS.RELIABLE,
+  user_steer: WS_RELAY_TIERS.RELIABLE
 }
 
 /**

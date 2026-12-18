@@ -721,6 +721,7 @@ A session log event has one of three delivery tiers (`tier_of` in `src-tauri/src
 | `acp:session_closed` | session | Session log event (reliable). `reason` is `killed`, `reaped`, `crashed` or `closed`. |
 | `acp:session_info_update` | session | Session log event (reliable). Carries the agent-supplied title and metadata. |
 | `acp:user_prompt` | session | Session log event (reliable). Host-authored record of an accepted prompt, `{agentId, sessionId, turnId, content}`. |
+| `acp:user_steer` | session | Session log event (reliable). Host-authored record of input the agent took into its running turn (`steer_prompt`), `{agentId, sessionId, turnId, steerId, content}`. Opens no turn. |
 | `acp:message_chunk` | session | Session log event (lossy). One streamed message or thought chunk. |
 | `acp:tool_call` | session | Session log event (reliable). A tool call the agent started. |
 | `acp:tool_call_update` | session | Session log event (lossy). An update to an in-flight tool call. |

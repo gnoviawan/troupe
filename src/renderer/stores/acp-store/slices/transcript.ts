@@ -1064,6 +1064,7 @@ type TranscriptSliceState = Pick<
   | 'loadOlderMessages'
   | 'clearSessionBackfill'
   | '_onUserPrompt'
+  | '_onUserSteer'
   | '_onMessageChunk'
   | '_onToolCall'
   | '_onToolCallUpdate'
@@ -1435,6 +1436,33 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
             }
           : s.sessions
       }
+    })
+  },
+
+  // A steer joins the running turn: a user bubble (`steer:<steerId>`, the
+  // reopen fold's id) that leaves the turn state alone. The host publishes it
+  // before the agent's next update, so the reply after it opens its own
+  // bubble below it.
+  _onUserSteer: (e, eventSeq) => {
+    if (isHistoryCoveredEvent(e.sessionId, eventSeq)) return
+    const content = [...wireBlocksToDisplay(e.content ?? [])].map(clampLiveContentBlock)
+    if (content.length === 0) return
+    const id = e.steerId ? `steer:${e.steerId}` : newId('msg')
+    set((s) => {
+      if (!s.sessions[e.sessionId]) return {}
+      const list = s.messages[e.sessionId] ?? []
+      if (list.some((message) => message.id === id)) return {}
+      const message: ChatMessage = {
+        id,
+        role: 'user',
+        blocks: content,
+        streaming: false,
+        timestamp: Date.now(),
+        seq: nextSeq(),
+        hostSeq: eventSeq,
+        steered: true
+      }
+      return { messages: { ...s.messages, [e.sessionId]: [...list, message] } }
     })
   },
 

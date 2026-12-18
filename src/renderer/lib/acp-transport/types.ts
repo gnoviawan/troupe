@@ -37,7 +37,8 @@ import type {
   PushSubscribePayload,
   PushSubscribeReply,
   PushUnsubscribePayload,
-  PushUnsubscribeReply
+  PushUnsubscribeReply,
+  SteerPromptReply
 } from '@shared/types/generated/protocol'
 import type {
   McpCatalogIconPayload,
@@ -739,6 +740,18 @@ export interface AcpTransport {
     displayContent?: ContentBlock[]
   ): Promise<PromptDispatchResult>
   cancelPrompt(agentId: AgentId, sessionId: SessionId): Promise<void>
+  /**
+   * Send `content` into the session's running turn (`_session/steering`).
+   * `injected`: the agent took it and the host records a `user_steer` event.
+   * `promptRequired`: no turn was running; send it as a prompt instead.
+   * Rejects with `unsupported` for an agent without steering.
+   */
+  steerPrompt(
+    agentId: AgentId,
+    sessionId: SessionId,
+    content: ContentBlock[],
+    steerId: string
+  ): Promise<SteerPromptReply>
   /**
    * Stop one subagent of chat `rootSessionId`. Rejects with `not_found` (no
    * such agent or subagent) or `unsupported` (the agent offers no stop for it).

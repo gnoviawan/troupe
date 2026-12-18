@@ -396,6 +396,9 @@ wire_enum! {
         PromptSuggestions = "prompt_suggestions",
         Gap = "gap",
         Heartbeat = "heartbeat",
+        // User input the agent took into its running turn (`steer_prompt`).
+        // Does not open a turn, unlike `user_prompt`.
+        UserSteer = "user_steer",
         QuestionRequest = "question_request",
         QuestionCancelled = "question_cancelled",
         PermissionResolved = "permission_resolved",
@@ -413,9 +416,6 @@ wire_enum! {
         DeviceApproved = "device.approved",
         DeviceRevoked = "device.revoked",
         DeviceEnrolled = "device.enrolled",
-        // User input the agent took into its running turn (`steer_prompt`).
-        // Does not open a turn, unlike `user_prompt`.
-        UserSteer = "user_steer",
     }
 }
 

@@ -103,6 +103,7 @@ import {
   clearPromptReconcile,
   recheckPendingPrompt
 } from './prompt-reconcile'
+import { steerQueuedPrompt } from './prompt-steer'
 import { clampLiveToolCallFields, flushCoalescedSync } from './transcript'
 
 /** Send the next queued prompt after the current turn closes. */
@@ -1021,7 +1022,12 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
 
     try {
       if (sessionTurnBusy(session)) {
-        await acpApi.cancelPrompt(session.agentId, sessionId)
+        // An agent that steers takes the prompt into the running turn; the
+        // host's `user_steer` renders it. `promptRequired`: the turn already
+        // ended on the host, so wait for it locally and send a prompt.
+        const steer = await steerQueuedPrompt(get, sessionId, item)
+        if (steer === 'injected') return
+        if (steer === 'unavailable') await acpApi.cancelPrompt(session.agentId, sessionId)
         await waitForTurnClear(sessionId, get, useAcpStore.subscribe)
       }
       await runPromptTurn(

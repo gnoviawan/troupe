@@ -283,6 +283,70 @@ describe('replay render dedup on reconnect (story 11 / CAP-3 client half)', () =
     ])
   })
 
+  it('recovers a steer as a steered user bubble that splits the reply', async () => {
+    seedSession('s-rec-steer', 'agent-1', true)
+    const chunk = (seq: number, text: string) => ({
+      sid: 's-rec-steer',
+      seq,
+      type: 'message_chunk',
+      payload: { role: 'agent', content: { type: 'text', text } }
+    })
+    await _installTransportRecoveryForTesting({
+      sessionId: 's-rec-steer',
+      watermark: 4,
+      events: [
+        {
+          sid: 's-rec-steer',
+          seq: 1,
+          type: 'user_prompt',
+          payload: { turnId: 't1', content: [{ type: 'text', text: 'count' }] }
+        },
+        chunk(2, '1 2 3'),
+        {
+          sid: 's-rec-steer',
+          seq: 3,
+          type: 'user_steer',
+          payload: {
+            turnId: 't1',
+            steerId: 'q-1',
+            content: [{ type: 'text', text: 'PINEAPPLE' }]
+          }
+        },
+        chunk(4, 'PINEAPPLE')
+      ]
+    } as never)
+
+    const rows = useAcpStore
+      .getState()
+      .messages['s-rec-steer'].map((m) => [m.id, m.role, m.steered === true])
+    expect(rows).toEqual([
+      ['turn:t1', 'user', false],
+      ['snapshot:agent:2', 'agent', false],
+      ['steer:q-1', 'user', true],
+      ['snapshot:agent:4', 'agent', false]
+    ])
+  })
+
+  it('keeps the steered mark a reopened payload carries', async () => {
+    seedServerPayload(
+      's-steer-payload',
+      [
+        msg('turn:t1', 'user', 'count', 1),
+        msg('snapshot:agent:2', 'agent', '1 2 3', 2),
+        { ...msg('steer:q-1', 'user', 'PINEAPPLE', 3), steered: true }
+      ],
+      3
+    )
+    seedServerTransport()
+
+    await useAcpStore.getState().openHistorySession('s-steer-payload')
+
+    const steer = useAcpStore
+      .getState()
+      .messages['s-steer-payload'].find((m) => m.id === 'steer:q-1')
+    expect(steer?.steered).toBe(true)
+  })
+
   function commandsSnapshot(sessionId: string, logEpoch: string, seq: number, name: string): never {
     return {
       sessionId,
