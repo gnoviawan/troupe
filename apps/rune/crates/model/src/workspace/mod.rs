@@ -17,6 +17,8 @@ mod sync;
 mod tabs;
 #[cfg(test)]
 mod tabs_tests;
+#[cfg(test)]
+mod tabs_props_tests;
 pub(crate) mod tree;
 
 use std::collections::BTreeMap;

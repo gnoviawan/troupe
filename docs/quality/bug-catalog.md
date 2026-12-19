@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 20, tested 14, todo 827.
+Progress on rows that aren't skipped: no property 2, partial 20, tested 15, todo 826.
 
 ## Rows
 
@@ -105,7 +105,7 @@ Progress on rows that aren't skipped: no property 2, partial 20, tested 14, todo
 | `8166fb1f1` | 2026-12-13 | #2807 | rune | in scope | partial | the document word count keeps a leading prose block, drops map front matter and fenced code, and reads at 200 wpm (tested). Held-save edges and explorer folders: P1.2 | `a_leading_block_of_prose_is_counted`, `map_front_matter_is_not_counted`, `fenced_code_is_not_counted`, `read_time_follows_the_word_count` in `apps/rune/crates/model/src/editor/stats_props_tests.rs` | fix(rune): editor held-save edges, explorer folders and document view parity (#2807) |
 | `2448b4cea` | 2026-12-12 | #2808 | rune | in scope | todo |  |  | fix(rune): settings rail arrows, phone drawer swipe, pairing Copied indicator, nightly retries (#2808) |
 | `f8cd8edeb` | 2026-12-12 | #2802 | rune | in scope | todo |  |  | fix(rune): git panel discard timing, toast pause, date locale and worktree symlinks (#2802) |
-| `5b65c4749` | 2026-12-12 | #2817 | rune | in scope | todo |  |  | fix(rune): rename the editor tab in every pane holding the file (#2776) (#2817) |
+| `5b65c4749` | 2026-12-12 | #2817 | rune | in scope | tested | after a rename no tab names the old path, every pane that showed it shows the new path once, no pane holds a tab twice, and each active tab is in its pane | `a_rename_moves_the_file_in_every_pane_and_leaves_no_duplicates` in `apps/rune/crates/model/src/workspace/tabs_props_tests.rs` | fix(rune): rename the editor tab in every pane holding the file (#2776) (#2817) |
 | `44fee5a3a` | 2026-12-12 | #2818 | rune | in scope | todo |  |  | fix(rune): launcher saved picks and selector refusal follow-ups (#2818) |
 | `1ed2b1861` | 2026-12-12 | #2803 | rune | in scope | todo |  |  | fix(rune): composer follow-ups and the MCP-skipped toast detail (#2803) |
 | `640b10e9a` | 2026-12-12 | #2827 | rune | in scope | todo |  |  | fix(rune): selection bar's Add to context and Save to Notes take clicks (#2827) |
