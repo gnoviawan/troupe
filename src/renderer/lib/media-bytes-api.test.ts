@@ -3,14 +3,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   isTauriContext: vi.fn(() => false),
-  logFrontendError: vi.fn(() => Promise.resolve())
+  logFrontendError: vi.fn(() => Promise.resolve()),
+  callHostWs: vi.fn()
 }))
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
 vi.mock('./tauri-runtime', () => ({ isTauriContext: () => mocks.isTauriContext() }))
 vi.mock('./log-api', () => ({ logFrontendError: mocks.logFrontendError }))
 vi.mock('./web-auth-token', () => ({ authHeader: () => ({ Authorization: 'Bearer t0ken' }) }))
+vi.mock('./acp-transport', () => ({ getAcpTransport: () => ({ callHostWs: mocks.callHostWs }) }))
 
+import { setActiveHostBaseUrl } from './active-host-base'
+import {
+  __resetActiveRemoteRouteForTesting,
+  setActiveRemoteDeviceSession,
+  setActiveRemoteRoute
+} from './active-remote-route'
+import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
 import { readMediaBytes } from './media-bytes-api'
 
 /** jsdom's Blob lacks `arrayBuffer()`; a fetch Response's Blob is Node's and has it. */
@@ -227,5 +236,83 @@ describe('readMediaBytes on web', () => {
       error: 'readMediaBytes timed out',
       code: 'NETWORK_ERROR'
     })
+  })
+})
+
+describe('readMediaBytes through a Troupe Connect relay', () => {
+  const fetchMock = vi.fn()
+  const path = '/root/proj/frame-01.png'
+  const rawPath = `/fs/raw?path=${encodeURIComponent(path)}`
+
+  function adoptRelay(health: Response): void {
+    setActiveHostId('host-1')
+    setActiveHostBaseUrl('host-1', 'https://connect.example')
+    setActiveRemoteRoute({
+      hostId: 'host-1',
+      hostPublicSpki: 'spki',
+      route: { url: 'https://connect.example', kind: 'relay' }
+    })
+    setActiveRemoteDeviceSession('host-1', 'device-session', Date.now() + 600_000)
+    fetchMock.mockImplementation(async (input: string) => {
+      if (input.endsWith('/health')) return health
+      if (input.startsWith('https://connect.example/v1/relay/host-1/fs/raw')) {
+        return new Response(new Uint8Array([80, 78, 71]), {
+          headers: { 'content-type': 'image/png' }
+        })
+      }
+      return new Response(JSON.stringify({ error: 'Not found', code: 'NOT_FOUND' }), {
+        status: 404
+      })
+    })
+  }
+
+  beforeEach(() => {
+    mocks.isTauriContext.mockReturnValue(false)
+    mocks.callHostWs.mockReset()
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+
+  afterEach(() => {
+    __resetActiveRemoteRouteForTesting()
+    __resetHostAuthenticationForTesting()
+    setActiveHostBaseUrl('host-1', null)
+    vi.unstubAllGlobals()
+  })
+
+  it('reads through the relay endpoint with the device session', async () => {
+    adoptRelay(new Response('ok', { status: 200 }))
+
+    const result = await readMediaBytes(path)
+
+    const raw = fetchMock.mock.calls.find(([input]) => String(input).includes('/fs/raw'))
+    expect(raw?.[0]).toBe(`https://connect.example/v1/relay/host-1${rawPath}`)
+    expect(raw?.[1].headers).toEqual({ Authorization: 'Bearer device-session' })
+    if (!result.success) throw new Error(`${result.code}: ${result.error}`)
+    expect(await blobText(result.data)).toBe('PNG')
+  })
+
+  it('reads over the encrypted socket when the computer is E2EE-only', async () => {
+    adoptRelay(
+      new Response(JSON.stringify({ success: false, code: 'E2EE_ONLY', error: 'E2EE only' }), {
+        status: 403
+      })
+    )
+    mocks.callHostWs.mockResolvedValueOnce({
+      status: 200,
+      headers: { 'content-type': 'image/png' },
+      bodyB64: btoa('PNG')
+    })
+
+    const result = await readMediaBytes(path)
+
+    expect(mocks.callHostWs).toHaveBeenCalledWith('http.invoke', {
+      method: 'GET',
+      path: rawPath,
+      headers: {}
+    })
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/fs/raw'))).toBe(false)
+    if (!result.success) throw new Error(`${result.code}: ${result.error}`)
+    expect(await blobText(result.data)).toBe('PNG')
   })
 })
