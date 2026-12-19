@@ -1,0 +1,153 @@
+package dev.usetroupe.android
+
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.fakes.FakeHostsPort
+import dev.usetroupe.android.fakes.FakeSessions
+import dev.usetroupe.android.fakes.FakeSignIn
+import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.projects.shell.ShellEvent
+import dev.usetroupe.android.nav.AppCopy
+import dev.usetroupe.android.nav.AppViewModels
+import dev.usetroupe.android.nav.InMemoryLastPlaceStore
+import dev.usetroupe.android.nav.LastPlace
+import dev.usetroupe.android.nav.TroupeApp
+import dev.usetroupe.android.session.LinkState
+import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.HostsViewModel
+import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.ui.ShellViewModel
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * One capture per top-level route, rendered through the real navigation from ViewModels fed by
+ * fakes (no network, no Keystore). 412x915 dp matches the PWA's phone viewport.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w412dp-h915dp-xxhdpi")
+class AppRoutesScreenshotTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private class App(
+        hosts: FakeHostsPort,
+        sessions: FakeSessions,
+        place: LastPlace = LastPlace(),
+    ) {
+        val places = InMemoryLastPlaceStore(place)
+        val vms = AppViewModels(
+            hosts = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { Fixtures.NOW }),
+            shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW }),
+            chat = ChatViewModel(sessions, places),
+            launcher = LauncherViewModel(sessions),
+        )
+    }
+
+    private fun savedHosts() = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"), Fixtures.host(Fixtures.HOST_B, "Laptop", relay = false))
+
+    private fun show(app: App, name: String, dark: Boolean = true, before: () -> Unit = {}) {
+        composeRule.setContent {
+            TroupeTheme(dark = dark, reducedMotion = true) {
+                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, onOpenUrl = {}, onExit = {})
+            }
+        }
+        composeRule.waitForIdle()
+        before()
+        composeRule.waitForIdle()
+        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/app_$name.png")
+    }
+
+    private fun connected(link: LinkState = LinkState.Connected(write = true)): Pair<FakeHostsPort, FakeSessions> {
+        val ws = FakeWorkspace().apply { live("c1") }
+        return FakeHostsPort(saved = savedHosts(), signedIn = true) to FakeSessions(ws, link)
+    }
+
+    @Test
+    fun signIn() = show(App(FakeHostsPort(), FakeSessions()), "01_sign_in_dark")
+
+    @Test
+    fun signInLight() = show(App(FakeHostsPort(), FakeSessions()), "01_sign_in_light", dark = false)
+
+    @Test
+    fun noHosts() = show(App(FakeHostsPort(signedIn = true), FakeSessions()), "02_no_hosts_picker_dark")
+
+    @Test
+    fun addHost() {
+        val app = App(FakeHostsPort(), FakeSessions())
+        show(app, "03_add_host_dark") { composeRule.onNodeWithText(AppCopy.PAIR_INSTEAD).performClick() }
+    }
+
+    @Test
+    fun workspaceHome() {
+        val (hosts, sessions) = connected()
+        show(App(hosts, sessions), "04_workspace_launcher_dark")
+    }
+
+    @Test
+    fun workspaceDrawer() {
+        val (hosts, sessions) = connected()
+        val app = App(hosts, sessions)
+        show(app, "05_workspace_drawer_dark") { app.vms.shell.onEvent(ShellEvent.OpenDrawer) }
+    }
+
+    @Test
+    fun hostPicker() {
+        val (hosts, sessions) = connected()
+        val app = App(hosts, sessions)
+        show(app, "06_host_picker_dark") { app.vms.shell.onEvent(ShellEvent.OpenHostSwitcher) }
+    }
+
+    @Test
+    fun chat() {
+        val (hosts, sessions) = connected()
+        show(App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1")), "07_chat_restored_dark")
+    }
+
+    @Test
+    fun chatLight() {
+        val (hosts, sessions) = connected()
+        show(App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1")), "07_chat_restored_light", dark = false)
+    }
+
+    @Test
+    fun chatViewOnly() {
+        val (hosts, sessions) = connected(LinkState.Connected(write = false))
+        show(App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1")), "08_chat_view_only_dark")
+    }
+
+    @Test
+    fun launcherOverChat() {
+        val (hosts, sessions) = connected()
+        val app = App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1"))
+        show(app, "09_launcher_quick_chat_dark") { app.vms.shell.onEvent(ShellEvent.NewQuickChat) }
+    }
+
+    @Test
+    fun pendingApproval() {
+        val (hosts, sessions) = connected(LinkState.Pending("K7Q2"))
+        show(App(hosts, sessions), "10_cover_pending_dark")
+    }
+
+    @Test
+    fun needsPairing() {
+        val (hosts, sessions) = connected(LinkState.NeedsPairing(rejected = false))
+        show(App(hosts, sessions), "11_cover_needs_pairing_dark")
+    }
+
+    @Test
+    fun policyOff() {
+        val (hosts, sessions) = connected(LinkState.PolicyOff)
+        show(App(hosts, sessions), "12_cover_policy_off_dark")
+    }
+}
