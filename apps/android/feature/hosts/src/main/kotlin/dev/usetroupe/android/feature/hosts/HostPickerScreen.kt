@@ -58,7 +58,6 @@ fun HostPickerScreen(state: HostPickerUiState, onEvent: (HostPickerEvent) -> Uni
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
