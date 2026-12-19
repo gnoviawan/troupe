@@ -108,12 +108,21 @@ object HostFingerprint {
     /** Throws [InvalidKeyException] when [spki] is not base64url. */
     fun of(spki: String): String {
         val der = Base64Url.decodeOrNull(spki) ?: throw InvalidKeyException("invalid base64url SPKI")
-        return Base64Url.encode(sha256(der).copyOf(LENGTH))
+        return Base64Url.encode(digest(der))
     }
 
-    /** Whether [spki] is the key a pairing link's `key=` [fingerprint] names. */
-    fun matches(spki: String, fingerprint: String): Boolean =
-        Base64Url.decodeOrNull(spki) != null && of(spki) == fingerprint
+    /**
+     * Whether [spki] is the key a pairing link's `key=` [fingerprint] names. Compares the
+     * truncated digests in constant time; strict base64url makes that equal to comparing the
+     * encoded strings.
+     */
+    fun matches(spki: String, fingerprint: String): Boolean {
+        val der = Base64Url.decodeOrNull(spki) ?: return false
+        val expected = Base64Url.decodeOrNull(fingerprint) ?: return false
+        return MessageDigest.isEqual(digest(der), expected)
+    }
+
+    private fun digest(der: ByteArray): ByteArray = sha256(der).copyOf(LENGTH)
 }
 
 internal fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
