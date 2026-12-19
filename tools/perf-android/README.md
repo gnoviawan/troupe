@@ -1,0 +1,94 @@
+# Android perf gate: base against head
+
+`.github/workflows/android-perf.yml` gates `apps/android` on the four macrobenchmarks, comparing the
+PR's **base** commit against its **head** commit in one job, on one emulator, with the legs
+interleaved **ABAB**.
+
+This exists because of what Q1 measured: the same code's cold start took 602 ms in one run and
+925 ms in another, on different runners (`/root/mobile-research/reports/Q1-perf-harness.md`). A
+single-side run cannot tell a regression from a different machine, so the workflow compares the two
+sides inside one runner instead of comparing a number against a stored baseline.
+
+## What a run does
+
+1. Checks out the head, resolves the base (the PR's `base.sha`; on a push, the previous commit; on a
+   manual run, the `base_sha` input or the previous commit) and checks that commit out too.
+2. Builds `:app:assembleBenchmarkStaging` from both trees, and the harness
+   (`:macrobenchmark:assembleBenchmarkStaging`) from the head only. Both app APKs are R8-minified
+   `benchmarkStaging` builds carrying the committed baseline profile; both are signed with the CI
+   runner's debug keystore, so they install over each other.
+3. Boots one API 34 emulator and runs four legs on it: `A1` (base), `B1` (head), `A2` (base), `B2`
+   (head). Each leg installs that side's app APK, runs `coldStart`, `openLongChat`, `scrollLongChat`
+   and `loadOlderPages` under `CompilationMode.Partial(BaselineProfileMode.Require)` (five iterations
+   each, ten cold starts), and pulls the `benchmarkData.json`. A discarded warm-up runs before `A1`.
+4. Compares the legs with `compare.ts` and appends the table to the job summary. The job fails when a
+   rule below fails.
+
+Why `Partial(Require)` and not `None`: the shipped APK is compiled with the committed profile, so
+this is the configuration a user runs. It is also the mode that notices a profile that no longer
+matches the code — a stale profile loses most of its gain, and that is a real regression.
+
+## The rules
+
+| Journey | Metric | Limit |
+| --- | --- | --- |
+| `openLongChat` | `frameOverrunMs` P90 | head more than **15 %** worse than base |
+| `coldStart` | `timeToInitialDisplayMs` median | head more than **10 %** worse than base |
+
+Everything else in the table is informational. Both rules come from the M3 section of the wave 2
+plan.
+
+## Reading the table
+
+Each cell is the percentile **inside each iteration**, then the **median across iterations**, then
+the median across the legs of that side. Open-chat frames are few (about seven per iteration), so a
+percentile over a whole leg rests on a handful of values; taking it per iteration first keeps one
+slow iteration from owning the leg. The same function runs on both sides, which is what keeps an
+A-against-A ratio near 1.
+
+`Head/Base` is the ratio. `A spread` and `B spread` are the movement between the two legs of one
+side: that is the noise floor of the run. A gate whose noise floor is as wide as its limit flips on
+unrelated changes.
+
+GitHub's job summary drops inline colours, so a failing row is marked `🟥` in the Journey and Gate
+columns and restated under **Verdict** rather than painted red.
+
+## Running it
+
+- **On a PR:** automatic for anything touching `apps/android/**`, `tools/perf-android/**` or the
+  workflow. Base is the PR's base commit.
+- **A-against-A (noise check):** dispatch the workflow on the head commit with `base_sha` set to
+  that same commit. The job then also requires the A-against-A spread of every gated metric to stay
+  under 5 % and fails if it does not.
+- **Canary:** dispatch on a scratch commit that adds a 50 ms sleep to the transcript fold; the
+  `openLongChat` row must fail.
+- **The compare script on its own:**
+
+  ```sh
+  cd tools/perf-android && bun test          # 10 tests over two fixed result files
+  bun compare.ts --base A1.json --base A2.json --head B1.json --head B2.json \
+    --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --json perf-gate.json
+  ```
+
+  Run it from this directory: the repository's `bunfig.toml` preloads a jsdom setup that needs the
+  JS dependencies installed, which the Android perf job does not have.
+
+## Files
+
+| File | What it is |
+| --- | --- |
+| `compare.ts` | Reads the legs, builds the table, applies the rules, writes the JSON. |
+| `compare.test.ts` | `bun test`: two fixed result files, the failing row, the A-against-A spread. |
+| `__fixtures__/base.json` | A healthy pair of numbers. |
+| `__fixtures__/head-open-regression.json` | The same run with every open-chat frame 19 % slower. |
+| `run-legs.sh` | Installs each side's APK, runs the four journeys, pulls the JSONs (ABAB). |
+| `gradle-with-retry.sh` | One Gradle command, retried once: a Maven 429 on a cold cache is a flake. |
+
+## Limits
+
+- **Emulator numbers are relative.** A software GPU on a shared runner says nothing about a phone.
+  Read the ratio, not the milliseconds.
+- **The gate costs about as long as the benchmarks it replaces** (two builds plus four legs on one
+  emulator). It replaced the head-only benchmark job rather than adding to it.
+- **Five iterations per journey is what the plan asks for.** The A-against-A spread is the number to
+  watch: if a change to the journeys widens it, the limits need revisiting, not the change.

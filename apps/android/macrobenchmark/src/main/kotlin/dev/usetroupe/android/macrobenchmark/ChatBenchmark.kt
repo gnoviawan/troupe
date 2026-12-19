@@ -55,8 +55,9 @@ class ChatBenchmark {
         flingTranscript(times = 10, towardOlder = false)
     }
 
-    // Three iterations: each scrolls about four pages of history.
-    private fun loadOlderPages(mode: CompilationMode) = frames(mode, iterations = 3, setup = {
+    // Five iterations like the other journeys, so the gate compares like with like. Each one
+    // scrolls through about four pages of history.
+    private fun loadOlderPages(mode: CompilationMode) = frames(mode, iterations = 5, setup = {
         startFresh()
         openChat(Bench.PAGED_CHAT, Bench.PAGED_CHAT_READY)
     }) {
