@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.ContentMemo
 import kotlinx.coroutines.delay
 
 /**
@@ -52,7 +53,9 @@ fun AgentProse(
 ) {
     val text = rememberThrottledText(markdown, streaming)
     val parser = remember(filePathLinks) { MarkdownStreamParser(MarkdownOptions(filePathLinks = filePathLinks)) }
-    val blocks = remember(parser, text, streaming) { parser.update(text, streaming) }
+    val blocks = remember(parser, text, streaming) {
+        if (streaming) parser.update(text, streaming = true) else settledMarkdown(text, filePathLinks) { parser.update(text, streaming = false) }
+    }
     val animate = streaming && !TroupeTheme.reducedMotion
     CompositionLocalProvider(
         LocalProseStreaming provides streaming,
@@ -61,6 +64,21 @@ fun AgentProse(
         MarkdownBlocks(blocks, caret = streaming, animate = animate, modifier = modifier)
     }
 }
+
+private data class SettledMarkdown(val source: String, val filePathLinks: Boolean)
+
+/**
+ * Parsed settled replies by content. A row's `remember` is lost when it scrolls out of the list,
+ * when its key changes (the cached render's keys differ from the host page's) and when the chat is
+ * reopened; the parse is not. A streaming reply is never cached: its text changes every commit.
+ */
+internal object MarkdownMemo {
+    val settled = ContentMemo<Any, List<MdBlock>>(128)
+}
+
+/** The blocks of a settled reply: from [MarkdownMemo] when this text was parsed before, else [parse]. */
+internal fun settledMarkdown(source: String, filePathLinks: Boolean, parse: () -> List<MdBlock>): List<MdBlock> =
+    MarkdownMemo.settled.getOrPut(SettledMarkdown(source, filePathLinks), parse)
 
 /** Commits [text] at most every [intervalMs] while streaming; the final text commits at once. */
 @Composable

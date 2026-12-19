@@ -21,10 +21,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.ContentMemo
 import dev.usetroupe.android.feature.chat.transcript.highlight.SyntaxHighlighter
 import dev.usetroupe.android.feature.chat.transcript.highlight.SyntaxPalette
 import dev.usetroupe.android.feature.chat.transcript.highlight.highlightedCode
@@ -39,6 +41,13 @@ internal fun codeLanguageLabel(language: String?): String = language?.lowercase(
 internal fun codeFileName(language: String?): String {
     val label = codeLanguageLabel(language)
     return if (label == "text") "file.txt" else "file.$label"
+}
+
+private data class HighlightKey(val code: String, val language: String?, val palette: SyntaxPalette, val highlight: Boolean)
+
+/** Highlighted closed code blocks by content (see [MarkdownMemo] for why `remember` is not enough). */
+internal object HighlightMemo {
+    val code = ContentMemo<Any, AnnotatedString>(64)
 }
 
 /** Whether to colour a block now: never for plain, and not for a long fence still streaming. */
@@ -63,7 +72,15 @@ internal fun CodeBlockView(block: MdCodeBlock, modifier: Modifier = Modifier) {
     val palette = if (colors.isDark) SyntaxPalette.Dark else SyntaxPalette.Light
     val highlight = shouldHighlight(block)
     val code = remember(block.code, block.language, palette, highlight) {
-        highlightedCode(block.code.trimEnd('\n'), block.language, palette, highlight)
+        val source = block.code.trimEnd('\n')
+        // A closed fence never changes again: highlight it once per content, not once per composition.
+        if (block.closed) {
+            HighlightMemo.code.getOrPut(HighlightKey(source, block.language, palette, highlight)) {
+                highlightedCode(source, block.language, palette, highlight)
+            }
+        } else {
+            highlightedCode(source, block.language, palette, highlight)
+        }
     }
     val label = codeLanguageLabel(block.language)
     Box(
