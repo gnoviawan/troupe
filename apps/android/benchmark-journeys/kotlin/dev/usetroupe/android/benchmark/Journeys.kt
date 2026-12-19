@@ -1,0 +1,81 @@
+package dev.usetroupe.android.benchmark
+
+import android.os.SystemClock
+import androidx.benchmark.macro.MacrobenchmarkScope
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
+import java.util.regex.Pattern
+
+/**
+ * The user journeys the baseline profile generator and the macrobenchmarks share. They drive the
+ * `benchmarkStaging` / `nonMinifiedStaging` app, whose in-app host serves the chats named here
+ * (`app/src/fakeHost/.../bench/BenchFixture.kt`).
+ */
+object Bench {
+    /** The staging application id; the benchmark build types keep its `.staging` suffix. */
+    const val PACKAGE = "dev.usetroupe.android.staging"
+
+    /** About 600 transcript items in its first page, plus a live turn. */
+    const val LONG_CHAT = "Benchmark: long transcript"
+
+    /** A 50-message tail and exactly three older pages. */
+    const val PAGED_CHAT = "Benchmark: paged history"
+
+    /** The last line of the long chat's live reply: the transcript drew at its live edge. */
+    const val LONG_CHAT_READY = "measure the frame time while paging"
+
+    /** In every turn summary of the generated history. */
+    const val PAGED_CHAT_READY = "tests pass"
+
+    /** The banner once the host reports the start of the log. */
+    const val START_OF_CHAT = "Start of this chat"
+
+    const val OLDER_PAGES = 3
+}
+
+/** The shell's menu button; its label gains a count when other chats need attention. */
+private val MENU = Pattern.compile("Open menu.*")
+
+/** Cold or warm start has drawn the shell (the menu button is there). */
+fun MacrobenchmarkScope.waitForShell() {
+    check(device.wait(Until.hasObject(By.desc(MENU)), 20_000L)) { "The shell never drew." }
+}
+
+/** Opens [title] from the drawer and waits until [readyText] shows in the transcript. */
+fun MacrobenchmarkScope.openChat(title: String, readyText: String) {
+    waitForShell()
+    device.findObject(By.desc(MENU)).click()
+    check(device.wait(Until.hasObject(By.text(title)), 10_000L)) { "\"$title\" is not in the drawer." }
+    device.findObject(By.text(title)).click()
+    check(device.wait(Until.hasObject(By.textContains(readyText)), 20_000L)) { "\"$title\" never drew its transcript." }
+}
+
+/**
+ * Flings the transcript [times] times: toward older rows (finger down) or back toward the live
+ * edge. Each fling gets time to settle so its frames land in the trace.
+ */
+fun MacrobenchmarkScope.flingTranscript(times: Int, towardOlder: Boolean) {
+    val x = device.displayWidth / 2
+    val upper = device.displayHeight * 3 / 10
+    val lower = device.displayHeight * 7 / 10
+    repeat(times) {
+        if (towardOlder) device.swipe(x, upper, x, lower, FLING_STEPS) else device.swipe(x, lower, x, upper, FLING_STEPS)
+        SystemClock.sleep(SETTLE_MS)
+    }
+}
+
+/**
+ * Flings toward older rows until the host's start-of-chat banner shows: every older page the
+ * chat has loads on the way. Returns false when [maxFlings] ran out first.
+ */
+fun MacrobenchmarkScope.loadAllOlderPages(maxFlings: Int = 120): Boolean {
+    repeat(maxFlings) {
+        if (device.hasObject(By.text(Bench.START_OF_CHAT))) return true
+        flingTranscript(1, towardOlder = true)
+    }
+    return device.hasObject(By.text(Bench.START_OF_CHAT))
+}
+
+/** Five 5 ms steps: a fast flick, not a drag. */
+private const val FLING_STEPS = 5
+private const val SETTLE_MS = 500L

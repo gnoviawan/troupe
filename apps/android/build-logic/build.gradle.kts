@@ -9,6 +9,7 @@ dependencies {
     implementation(libs.compose.compiler.gradle.plugin)
     implementation(libs.kotlin.serialization.gradle.plugin)
     implementation(libs.roborazzi.gradle.plugin)
+    implementation(libs.baselineprofile.gradle.plugin)
 }
 
 gradlePlugin {
@@ -32,6 +33,10 @@ gradlePlugin {
         register("androidApplication") {
             id = "troupe.android.application"
             implementationClass = "TroupeAndroidApplicationPlugin"
+        }
+        register("androidBenchmark") {
+            id = "troupe.android.benchmark"
+            implementationClass = "TroupeAndroidBenchmarkPlugin"
         }
         register("androidScreenshots") {
             id = "troupe.android.screenshots"

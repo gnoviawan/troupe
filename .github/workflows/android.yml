@@ -1,7 +1,8 @@
 name: Android
 
-# Builds the Android app in apps/android: debug APK, JVM unit and Roborazzi
-# screenshot tests, Android lint. Uploads the APK, screenshots and reports.
+# Builds the Android app in apps/android: debug and staging APKs, JVM unit and
+# Roborazzi screenshot tests, Android lint, Compose compiler stability reports.
+# Uploads the APKs, screenshots and reports. Emulator benchmarks: android-perf.yml.
 
 on:
   pull_request:
@@ -28,7 +29,7 @@ jobs:
   build:
     name: Assemble, test and lint
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: apps/android
@@ -57,6 +58,26 @@ jobs:
         with:
           name: app-debug-apk
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Assemble staging APK and Compose reports
+        # Staging is the R8-minified, debug-signed build to test on a phone. The same compile
+        # writes Compose stability reports; no build cache so every compile task runs and
+        # writes them.
+        run: ./gradlew :app:assembleStaging -Ptroupe.composeReports=true --no-build-cache
+
+      - name: Upload staging APK
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: app-staging-apk
+          path: apps/android/app/build/outputs/apk/staging/app-staging.apk
+          if-no-files-found: error
+
+      - name: Upload Compose reports
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: compose-reports
+          path: apps/android/**/build/compose_compiler/
           if-no-files-found: error
 
       - name: Unit and screenshot tests

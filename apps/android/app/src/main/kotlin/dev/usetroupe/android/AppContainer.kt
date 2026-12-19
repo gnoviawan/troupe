@@ -36,6 +36,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 
@@ -44,7 +45,7 @@ import okhttp3.OkHttpClient
  * one [HostSessionManager], one Connect client, one database, one OkHttp client; the network
  * callback and the process lifecycle observer are registered here and nowhere else.
  */
-class AppContainer(context: Context) {
+class AppContainer(context: Context) : AppGraph {
     private val app = context.applicationContext
 
     /** Main-thread scope for the domain repositories (they are dispatcher-confined) and controllers. */
@@ -59,7 +60,7 @@ class AppContainer(context: Context) {
     val hostRepository = HostRepository(db, AesGcmSecretCipher(AndroidKeystoreSecretKeys()), hostKeys)
     val connectSessions = ConnectSessionStore.create(app)
     private val chatCache = ChatCache(db)
-    val appState = AppStateStore.create(app)
+    override val appState = AppStateStore.create(app)
 
     /** One small DataStore read at start: the socket needs the install id before any connect. */
     private val installId = DeviceId(runBlocking(Dispatchers.IO) { InstallIdStore.create(app).installId() })
@@ -105,13 +106,13 @@ class AppContainer(context: Context) {
 
     private val gateway = ClientConnectGateway(ConnectClient(httpClient = http))
 
-    val sessions = AppSessions(
+    override val sessions = AppSessions(
         manager = manager,
         cacheFor = { hostId -> ChatCacheTranscriptCache(chatCache, hostId) },
         scope = appScope,
     )
 
-    val hosts = HostsController(
+    override val hosts = HostsController(
         repository = hostRepository,
         credentials = credentials,
         sessions = connectSessions,
@@ -123,5 +124,7 @@ class AppContainer(context: Context) {
         scope = appScope,
     )
 
-    val signIn = SignInCoordinator(gateway = gateway, sink = hosts, scope = appScope)
+    override val signIn = SignInCoordinator(gateway = gateway, sink = hosts, scope = appScope)
+
+    override val signInUrls: Flow<String> get() = signIn.openUrl
 }

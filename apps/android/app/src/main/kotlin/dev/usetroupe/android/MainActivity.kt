@@ -23,12 +23,12 @@ import dev.usetroupe.android.ui.ShellViewModel
 import kotlinx.coroutines.launch
 
 /**
- * The only activity. It builds the screen models from the [AppContainer], opens Connect sign-in in
+ * The only activity. It builds the screen models from the [AppGraph], opens Connect sign-in in
  * a Custom Tab, polls the sign-in when the user comes back, and hands pairing links (App Link or
  * `troupe://pair`) to the hosts model.
  */
 class MainActivity : ComponentActivity() {
-    private val container: AppContainer get() = (application as TroupeApplication).container
+    private val container: AppGraph get() = (application as TroupeApplication).container
     private var hosts: HostsViewModel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
         val c = container
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                c.signIn.openUrl.collect(::openCustomTab)
+                c.signInUrls.collect(::openCustomTab)
             }
         }
         setContent {

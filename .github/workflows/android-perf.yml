@@ -1,0 +1,191 @@
+name: Android perf
+
+# Emulator jobs for apps/android (API 34, x86_64, KVM):
+# - baseline-profile: runs the :baselineprofile generator on nonMinifiedStaging and uploads the
+#   profile as `baseline-profile`. A person commits it as
+#   app/src/main/generated/baselineProfiles/baseline-prof.txt (this token is read-only, and a
+#   commit pushed by CI would not trigger the run that checks it).
+# - macrobenchmark: startup and frame-time benchmarks on benchmarkStaging, with no compilation
+#   and with the committed baseline profile. Uploads `perf-results` (JSON) and writes a summary.
+# Emulator numbers are noisy: compare them with each other, not with a phone.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [feat/android, dev]
+    paths:
+      - '.github/workflows/android-perf.yml'
+      - 'apps/android/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+
+jobs:
+  baseline-profile:
+    name: Generate baseline profile
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build the app and the generator
+        run: ./gradlew :app:assembleNonMinifiedStaging :baselineprofile:assembleNonMinifiedStaging
+
+      - name: Generate on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: ${{ env.EMULATOR_OPTIONS }}
+          working-directory: apps/android
+          script: ./gradlew :baselineprofile:connectedNonMinifiedStagingAndroidTest -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=BaselineProfile
+
+      - name: Collect the profile
+        run: |
+          mkdir -p "$RUNNER_TEMP/baseline-profile"
+          generated=$(find baselineprofile/build -name '*-baseline-prof.txt' -print | head -n 1)
+          if [ -z "$generated" ]; then
+            echo "::error::The generator wrote no *-baseline-prof.txt"
+            find baselineprofile/build/outputs -type f | head -n 50
+            exit 1
+          fi
+          cp "$generated" "$RUNNER_TEMP/baseline-profile/baseline-prof.txt"
+          committed=app/src/main/generated/baselineProfiles/baseline-prof.txt
+          {
+            echo "## Baseline profile"
+            echo
+            echo "Generated $(wc -l < "$generated") rules from \`$(basename "$generated")\`."
+            if [ ! -f "$committed" ]; then
+              echo "No committed profile yet: commit the \`baseline-profile\` artifact as \`apps/android/$committed\`."
+            elif cmp -s <(sort "$generated") <(sort "$committed"); then
+              echo "Same rules as the committed profile."
+            else
+              echo "Differs from the committed profile by $(comm -3 <(sort "$generated") <(sort "$committed") | wc -l) lines (run-to-run variation is normal)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the profile
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: baseline-profile
+          path: ${{ runner.temp }}/baseline-profile/
+          if-no-files-found: error
+
+      - name: Upload test outputs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: baseline-profile-outputs
+          path: |
+            apps/android/baselineprofile/build/outputs/
+            apps/android/baselineprofile/build/reports/
+          if-no-files-found: warn
+
+  macrobenchmark:
+    name: Macrobenchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build the app and the benchmarks
+        run: ./gradlew :app:assembleBenchmarkStaging :macrobenchmark:assembleBenchmarkStaging
+
+      - name: Benchmark on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: ${{ env.EMULATOR_OPTIONS }}
+          working-directory: apps/android
+          script: ./gradlew :macrobenchmark:connectedBenchmarkStagingAndroidTest -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark
+
+      - name: Collect results
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/perf-results"
+          find macrobenchmark/build -name '*benchmarkData.json' -exec cp {} "$RUNNER_TEMP/perf-results/" \;
+          ls -la "$RUNNER_TEMP/perf-results"
+          python3 -I tools/perf/summarize.py "$RUNNER_TEMP"/perf-results/*.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: perf-results
+          path: ${{ runner.temp }}/perf-results/
+          if-no-files-found: error
+
+      - name: Upload test outputs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: macrobenchmark-outputs
+          path: |
+            apps/android/macrobenchmark/build/outputs/
+            apps/android/macrobenchmark/build/reports/
+          if-no-files-found: warn

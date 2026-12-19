@@ -1,5 +1,6 @@
 // The module list is fixed so parallel units never edit this file: add code inside an
-// existing module instead of adding a module.
+// existing module instead of adding a module. (`:baselineprofile` and `:macrobenchmark` are
+// device-only test modules, added by the perf harness unit.)
 pluginManagement {
     includeBuild("build-logic")
     repositories {
@@ -29,4 +30,8 @@ include(
     ":feature:projects",
     ":feature:chat",
     ":feature:settings",
+    // Device-only test modules: they drive the app APK, nothing depends on them but `:app`'s
+    // baseline profile.
+    ":baselineprofile",
+    ":macrobenchmark",
 )

@@ -17,6 +17,8 @@ The module list in `settings.gradle.kts` is fixed. Add code inside an existing m
 | `:feature:projects` | Project switcher and chat list | `troupe.android.feature` |
 | `:feature:chat` | Transcript and composer | `troupe.android.feature` |
 | `:feature:settings` | Settings | `troupe.android.feature` |
+| `:baselineprofile` | Baseline profile generator (device only) | `troupe.android.benchmark` |
+| `:macrobenchmark` | Startup and frame-time benchmarks (device only) | `troupe.android.benchmark` |
 
 Convention plugins live in `build-logic/src/main/kotlin/TroupePlugins.kt`. Every dependency
 coordinate lives in `gradle/libs.versions.toml`. `troupe.android.screenshots` adds Roborazzi
@@ -32,3 +34,32 @@ screenshot tests on Robolectric to a module.
 
 CI (`.github/workflows/android.yml`) runs the same three steps and uploads `app-debug-apk`,
 `screenshots` and `reports` artifacts on each run.
+
+## Staging and performance
+
+`staging` is the build to try on a phone: R8-minified and resource-shrunk like a release, not
+debuggable, signed with the debug key, application id `dev.usetroupe.android.staging` so it sits
+beside the debug app. CI uploads it as `app-staging-apk`.
+
+```sh
+./gradlew :app:assembleStaging -Ptroupe.composeReports=true   # + Compose stability reports in */build/compose_compiler
+```
+
+The baseline profile plugin adds `benchmarkStaging` and `nonMinifiedStaging` build types. Those
+two compile `app/src/fakeHost` instead of `app/src/liveHost`: an in-app host that serves a fixed
+large transcript through the domain's `HostLink`, so the real repositories, fold, mapping and
+Compose code run without a socket. The journeys both test modules drive are in
+`benchmark-journeys/`.
+
+```sh
+./gradlew :baselineprofile:connectedNonMinifiedStagingAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=BaselineProfile
+./gradlew :macrobenchmark:connectedBenchmarkStagingAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark
+```
+
+`.github/workflows/android-perf.yml` runs both on an API 34 emulator: it uploads the generated
+profile (`baseline-profile`, committed by hand as
+`app/src/main/generated/baselineProfiles/baseline-prof.txt`) and the benchmark JSON
+(`perf-results`), and writes a None vs Partial table to the job summary. Emulator numbers are
+relative baselines, not phone timings.
