@@ -128,14 +128,15 @@ class Ws {
   /**
    * One request frame `{id, type, payload, command_id}` (`crates/troupe-protocol/src/ws/frames.rs`
    * `WsRequest`). Ledgered commands such as `spawn_agent` are refused without a `command_id`
-   * (`src-tauri/src/web/ws/commands.rs`), reads ignore it, so every request after
-   * `authenticate` carries a fresh one. `send_prompt`'s must equal its `turnId`.
+   * (`src-tauri/src/web/ws/commands.rs`, classes in `command_ledger/class.rs`), so those carry
+   * a fresh one. `send_prompt`'s must equal its `turnId`. Operator requests such as
+   * `pairing.create` go without one.
    */
   request<T = Record<string, unknown>>(
     type: string,
     payload: unknown,
     timeoutMs = 30_000,
-    commandId: string | null = type === 'authenticate' ? null : randomUUID()
+    commandId: string | null = LEDGERED.has(type) ? randomUUID() : null
   ): Promise<T> {
     const id = `fx-${++this.next}`
     return new Promise<T>((done, fail) => {
@@ -156,6 +157,9 @@ class Ws {
     this.socket.close()
   }
 }
+
+/** The ledgered requests the fixture sends (`src-tauri/src/web/command_ledger/class.rs`). */
+const LEDGERED = new Set(['spawn_agent', 'create_session', 'send_prompt'])
 
 class Fixture {
   private child: ChildProcess | null = null
