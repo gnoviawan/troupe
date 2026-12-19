@@ -186,7 +186,7 @@ fn unknown_dependencies_cycles_and_the_unsettled_cap_are_refused() {
 }
 
 #[test]
-fn a_capacity_refusal_requeues_the_task_and_the_next_settle_claims_it() {
+fn a_parked_queued_task_stays_queued_until_the_next_settle_claims_it() {
     let mut graph = TaskGraph::default();
     let ids = graph
         .add_tasks(caller(), vec![spec("a", &[]), spec("b", &[])])
@@ -195,8 +195,6 @@ fn a_capacity_refusal_requeues_the_task_and_the_next_settle_claims_it() {
     assert_eq!(titles(&ready), vec!["Task a", "Task b"]);
     let run_a = RunId("sub-a".to_string());
     assert!(graph.mark_running(&ids[0], run_a.clone()));
-    assert!(graph.mark_running(&ids[1], RunId("sub-capacity".to_string())));
-    graph.requeue(&ids[1]);
     assert_eq!(graph.snapshot(&ids[1]).unwrap().state, TaskState::Queued);
     assert_eq!(graph.snapshot(&ids[1]).unwrap().subagent_id, None);
     assert!(
@@ -206,6 +204,19 @@ fn a_capacity_refusal_requeues_the_task_and_the_next_settle_claims_it() {
 
     let effects = graph.on_run_settled(&run_a, completed("alpha"));
     assert_eq!(titles(&effects.ready), vec!["Task b"]);
+}
+
+#[test]
+fn fail_queued_marks_task_failed_and_blocks_dependents() {
+    let (mut graph, ids) = diamond();
+    assert_eq!(titles(&graph.ready()), vec!["Task a"]);
+    graph.fail_queued(&ids[0], 42);
+    assert_eq!(graph.snapshot(&ids[0]).unwrap().state, TaskState::Failed);
+    assert_eq!(graph.snapshot(&ids[0]).unwrap().ended_at, Some(42));
+    for dep in &ids[1..] {
+        assert_eq!(graph.snapshot(dep).unwrap().state, TaskState::Blocked);
+    }
+    assert!(graph.ready().is_empty());
 }
 
 #[test]
@@ -449,6 +460,117 @@ async fn engine_capacity_queues_graph_tasks_and_starts_one_when_a_run_settles() 
         states,
         vec![TaskState::Running, TaskState::Queued],
         "one slot starts one graph task and keeps the other queued"
+    );
+    engine.chat_closed("chat-1").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn engine_capacity_never_marks_excess_queued_tasks_running() {
+    let Some(harness) = capacity_harness() else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let engine = harness.engine.clone();
+    engine
+        .update_settings(|settings| {
+            settings.max_running = 1;
+        })
+        .expect("settings");
+
+    let stop_observer = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let max_running = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let missing_run_id = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observer = {
+        let engine = engine.clone();
+        let caller = harness.caller.clone();
+        let stop = stop_observer.clone();
+        let max_seen = max_running.clone();
+        let missing = missing_run_id.clone();
+        std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let snapshot = engine.list_tasks(&caller);
+                let running = snapshot
+                    .iter()
+                    .filter(|task| task.state == TaskState::Running)
+                    .collect::<Vec<_>>();
+                max_seen.fetch_max(running.len(), std::sync::atomic::Ordering::Relaxed);
+                if running.iter().any(|task| task.subagent_id.is_none()) {
+                    missing.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                std::hint::spin_loop();
+            }
+        })
+    };
+
+    let blocker = engine
+        .start(harness.caller.clone(), hanging_start())
+        .await
+        .expect("blocker starts");
+
+    let created = engine
+        .create_tasks(
+            harness.caller.clone(),
+            vec![
+                hanging_spec("a"),
+                hanging_spec("b"),
+                hanging_spec("c"),
+                hanging_spec("d"),
+            ],
+        )
+        .await
+        .expect("graph batch is valid even at capacity");
+    assert_eq!(created.len(), 4);
+
+    engine
+        .stop(harness.caller.clone(), blocker.run.clone())
+        .await
+        .expect("blocker stop");
+    let outcome = engine
+        .wait(
+            harness.caller.clone(),
+            blocker.run,
+            std::time::Duration::from_secs(30),
+        )
+        .await
+        .expect("blocker wait");
+    assert!(matches!(outcome, WaitOutcome::Settled(_)));
+
+    let mut states = Vec::new();
+    for _ in 0..200 {
+        states = engine
+            .list_tasks(&harness.caller)
+            .into_iter()
+            .map(|task| task.state)
+            .collect::<Vec<_>>();
+        if states.contains(&TaskState::Running) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+
+    stop_observer.store(true, std::sync::atomic::Ordering::Relaxed);
+    observer.join().expect("observer join");
+
+    assert!(
+        !missing_run_id.load(std::sync::atomic::Ordering::Relaxed),
+        "every running graph task must hold a reserved subagent run id"
+    );
+    let max_seen = max_running.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(
+        max_seen <= 1,
+        "observed {max_seen} simultaneous Running graph tasks while max_running is 1"
+    );
+    assert_eq!(
+        states,
+        vec![
+            TaskState::Running,
+            TaskState::Queued,
+            TaskState::Queued,
+            TaskState::Queued
+        ],
+        "one slot starts one graph task and keeps the remaining tasks queued"
     );
     engine.chat_closed("chat-1").await;
 }
