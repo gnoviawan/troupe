@@ -162,6 +162,27 @@ class RequestGoldenTest {
     }
 
     @Test
+    fun chatActionsNameTheirChat() {
+        val rename = roundTrip("rename_session", WsMethods.RenameSession) as RenameSessionPayload
+        assertEquals(RenameSessionPayload(SessionId("sess-79c4aab6"), "Quick fixture chat"), rename)
+        assertNull(request("rename_session").commandId)
+
+        val delete = roundTrip("delete_session", WsMethods.DeleteSession) as DeleteSessionPayload
+        assertEquals(SessionId("sess-bba60978"), delete.sessionId)
+        assertEquals(false, delete.onlyIfEmpty)
+        assertEquals(setOf("sessionId"), request("delete_session").payload.jsonObject.keys, "a user's delete is a plain delete")
+        val discard = WsMethods.DeleteSession.request("d", DeleteSessionPayload(SessionId("s"), onlyIfEmpty = true)).payload.jsonObject
+        assertEquals(JsonPrimitive(true), discard["onlyIfEmpty"])
+
+        val close = roundTrip("close_session", WsMethods.CloseSession) as AgentSessionPayload
+        assertEquals(AgentSessionPayload(AgentId("e57cf051-ca37-42f1-ba67-7be8bfeb93c0"), SessionId("sess-b9ac9edb")), close)
+        assertEquals(CommandId("fixture-close"), request("close_session").commandId, "close_session is ledgered")
+
+        val default = roundTrip("set_default_project", WsMethods.SetDefaultProject) as SetDefaultProjectPayload
+        assertEquals(ProjectId("fixture-proj-a"), default.projectId)
+    }
+
+    @Test
     fun storeReadNamesItsKey() {
         assertEquals("device/fixture-device/fixture/key", (roundTrip("store_read", WsMethods.StoreRead) as StoreReadPayload).key)
     }
@@ -199,6 +220,10 @@ object V1 {
         "set_model" to WsMethods.SetModel,
         "set_mode" to WsMethods.SetMode,
         "set_config_option" to WsMethods.SetConfigOption,
+        "rename_session" to WsMethods.RenameSession,
+        "delete_session" to WsMethods.DeleteSession,
+        "close_session" to WsMethods.CloseSession,
+        "set_default_project" to WsMethods.SetDefaultProject,
     )
 
     /** Second replies to a v1 request, labelled `<request>.<case>`. */

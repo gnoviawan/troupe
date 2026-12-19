@@ -43,6 +43,10 @@ value class WsRequestType(val value: String) {
         val SetModel = WsRequestType("set_model")
         val SetMode = WsRequestType("set_mode")
         val SetConfigOption = WsRequestType("set_config_option")
+        val RenameSession = WsRequestType("rename_session")
+        val DeleteSession = WsRequestType("delete_session")
+        val CloseSession = WsRequestType("close_session")
+        val SetDefaultProject = WsRequestType("set_default_project")
     }
 }
 

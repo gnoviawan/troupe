@@ -41,6 +41,14 @@ data class ProjectSummary(
 )
 
 /**
+ * `set_default_project` request (`src-tauri/src/web/ws/projects.rs` `SetDefaultProjectPayload`).
+ * The host answers `{}` and every device sees the new default in the `projects` watch; an
+ * unknown, archived or pathless project is `not_found`.
+ */
+@Serializable
+data class SetDefaultProjectPayload(val projectId: ProjectId)
+
+/**
  * `chat_history` delta: the chats whose index entry changed, ids only; empty = changed in
  * bulk. Refetch with `list_persisted_sessions` (`watch.rs` `ChatHistoryWatchDelta`).
  */

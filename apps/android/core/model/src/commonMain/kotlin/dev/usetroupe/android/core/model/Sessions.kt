@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 // The chat index, transcript paging and the per-session cursor model
@@ -272,7 +273,10 @@ internal object SendPromptReplySerializer :
     }
 }
 
-/** A request on one live agent's session: `cancel_prompt` (`prompts.rs` `SessionOnlyPayload`). */
+/**
+ * A request on one live agent's session: `cancel_prompt` (`prompts.rs` `SessionOnlyPayload`) and
+ * `close_session` (`src-tauri/src/web/ws/lifecycle.rs` `CloseSessionPayload`).
+ */
 @Serializable
 data class AgentSessionPayload(val agentId: AgentId, val sessionId: SessionId)
 
@@ -317,3 +321,51 @@ data class SetConfigOptionPayload(
     val configId: String,
     val valueId: JsonPrimitive,
 )
+
+/**
+ * `rename_session` request (`src-tauri/src/web/ws/sessions.rs` `RenameSessionPayload`, which
+ * denies unknown fields). The host stores [title] as the chat's own title (`local_alias`), which
+ * later agent titles never replace.
+ */
+@Serializable
+data class RenameSessionPayload(val sessionId: SessionId, val title: String)
+
+/** `rename_session` reply: the title the host stored, trimmed and bounded by the host. */
+@Serializable
+data class RenameSessionReply(val sessionId: SessionId, val title: String? = null)
+
+/**
+ * `delete_session` request (`crates/troupe-protocol/src/ws/payloads.rs` `DeleteSessionPayload`).
+ * [onlyIfEmpty] is the empty-chat discard; a user's delete leaves it off the wire.
+ */
+@Serializable
+data class DeleteSessionPayload(val sessionId: SessionId, val onlyIfEmpty: Boolean = false)
+
+/**
+ * `delete_session` reply (`sessions.rs` `handle_delete_session`): [deleted] is false when the
+ * record was already gone, which is still the end state a delete asks for. [kept] answers an
+ * [DeleteSessionPayload.onlyIfEmpty] discard of a chat that has messages. An older host answers
+ * a bare boolean (`payloads.rs`), read as [deleted].
+ */
+@Serializable(with = DeleteSessionReplySerializer::class)
+data class DeleteSessionReply(val deleted: Boolean, val kept: Boolean = false)
+
+internal object DeleteSessionReplySerializer :
+    JsonTreeSerializer<DeleteSessionReply>("dev.usetroupe.android.core.model.DeleteSessionReply") {
+    @Serializable
+    private data class Body(val deleted: Boolean = false, val kept: Boolean = false)
+
+    override fun fromJson(element: JsonElement, json: Json): DeleteSessionReply {
+        if (element is JsonPrimitive && !element.isString) {
+            return DeleteSessionReply(deleted = element.content == "true")
+        }
+        val body = json.decodeFromJsonElement(Body.serializer(), element.asObject("delete_session reply"))
+        return DeleteSessionReply(body.deleted, body.kept)
+    }
+
+    override fun toJson(value: DeleteSessionReply, json: Json): JsonElement {
+        val fields = linkedMapOf<String, JsonElement>("deleted" to JsonPrimitive(value.deleted))
+        if (value.kept) fields["kept"] = JsonPrimitive(true)
+        return JsonObject(fields)
+    }
+}

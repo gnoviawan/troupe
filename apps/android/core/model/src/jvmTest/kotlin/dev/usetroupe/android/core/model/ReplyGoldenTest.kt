@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.model
 
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -181,6 +182,28 @@ class ReplyGoldenTest {
         val mark = roundTrip("mark_chat_read", WsMethods.MarkChatRead) as ChatReadMark
         assertEquals(62L, mark.seq)
         assertEquals(63L, reply("mark_chat_read").visibleAt)
+    }
+
+    @Test
+    fun chatActionRepliesTypeTheirOutcome() {
+        val renamed = roundTrip("rename_session", WsMethods.RenameSession) as RenameSessionReply
+        assertEquals(RenameSessionReply(SessionId("sess-79c4aab6"), "Quick fixture chat"), renamed)
+        assertEquals(DeleteSessionReply(deleted = true), roundTrip("delete_session", WsMethods.DeleteSession))
+        assertEquals(Empty, roundTrip("set_default_project", WsMethods.SetDefaultProject))
+        val close = reply("close_session") as WsReply.Err
+        assertEquals(WsErrorCode.Unsupported, close.error.code)
+        assertEquals("agent does not support session/close", close.error.message)
+    }
+
+    @Test
+    fun deleteReplyReadsEveryHostShape() {
+        fun decode(payload: JsonElement) = WsMethods.DeleteSession.decodeReply(WsReply.Ok("d", payload))
+        assertEquals(DeleteSessionReply(deleted = false), decode(JsonObject(mapOf("deleted" to JsonPrimitive(false)))))
+        assertEquals(
+            DeleteSessionReply(deleted = false, kept = true),
+            decode(JsonObject(mapOf("deleted" to JsonPrimitive(false), "kept" to JsonPrimitive(true)))),
+        )
+        assertEquals(DeleteSessionReply(deleted = true), decode(JsonPrimitive(true)))
     }
 
     @Test
