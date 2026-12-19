@@ -1,0 +1,258 @@
+package dev.usetroupe.android.core.data.domain
+
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.core.model.PermissionOption
+import dev.usetroupe.android.core.model.PlanEntry
+import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.ToolCallLocation
+import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.model.ToolKind
+import dev.usetroupe.android.core.model.TurnId
+
+/**
+ * One chat's renderable transcript: the shape the chat screen maps onto Compose.
+ *
+ * It is built from two sources, in this order:
+ * 1. the cached render of the last events, so a chat opens before the host answers;
+ * 2. the host tail page, then the live `subscribe` stream ([TranscriptFold]).
+ *
+ * [items] is ordered by log seq. [turns] is the same list split at each user message: a UI
+ * renders one turn block at a time, with [Turn.state] deciding the spinner, the queued
+ * follow-up hint and the error row. Plan cards, errors and permission cards sit in the turn
+ * they arrived in.
+ */
+data class TranscriptModel(
+    val chatId: SessionId,
+    val agentId: AgentId? = null,
+    val title: String? = null,
+    val items: List<TranscriptItem> = emptyList(),
+    val runState: RunState = RunState.Idle,
+    /** Compaction and retry lines under the working row (`opencodeStatusLine` in the React client). */
+    val notices: List<Notice> = emptyList(),
+    val lastError: TranscriptError? = null,
+    /** The last applied log seq within [logEpoch]; the cursor to resume from (protocol.md §4.1). */
+    val lastSeq: Long = 0,
+    val logEpoch: String? = null,
+    /** A `get_session_payload_before` page can still be fetched above [items]. */
+    val hasOlder: Boolean = true,
+    /** The model is the cached render: the host tail has not arrived yet. */
+    val fromCache: Boolean = false,
+    /** `not_found` from the host: the chat no longer exists; the screen offers a new chat. */
+    val gone: Boolean = false,
+    /** Turn ids already ended in this model: a replayed `prompt_complete` for one of them is a no-op. */
+    val completedTurns: Set<TurnId> = emptySet(),
+    /** The turn the host echoes as open (`user_prompt` seen, no `prompt_complete` yet). */
+    val openTurn: TurnId? = null,
+    /** `agent_working.working`: busy outside a prompt turn. */
+    val agentWorking: Boolean = false,
+) {
+    /** The transcript split at each user message; items before the first prompt form a leading turn. */
+    val turns: List<Turn>
+        get() = turnsOf(items, completedTurns, runState)
+
+    val lastTurn: Turn? get() = turns.lastOrNull()
+
+    /** Permission cards waiting for an answer, oldest first. */
+    val pendingPermissions: List<PermissionCard>
+        get() = items.mapNotNull { item ->
+            when (item) {
+                is TranscriptItem.Permission -> item.takeIf { it.answeredBy == null }?.card
+                else -> null
+            }
+        }
+
+    /** True while the agent is writing, thinking or running a tool. */
+    val busy: Boolean
+        get() = runState == RunState.Running ||
+            items.any { (it is TranscriptItem.AssistantText && it.streaming) || (it is TranscriptItem.Thought && it.streaming) }
+
+    /** The line above the composer while a turn runs, e.g. "Compacting context". */
+    val statusLine: String?
+        get() = notices.lastOrNull { it.kind != NoticeKind.Error }?.text
+
+    internal companion object {
+        @Suppress("UNUSED_PARAMETER")
+        fun turnsOf(items: List<TranscriptItem>, completed: Set<TurnId>, runState: RunState): List<Turn> {
+            val turns = ArrayList<Turn>()
+            var id: TurnId? = null
+            var buffer = ArrayList<TranscriptItem>()
+
+            fun flush(isLast: Boolean) {
+                if (buffer.isEmpty() && id == null) return
+                val state = when {
+                    // A failure outranks "completed": the error row belongs to the turn that failed.
+                    isLast && runState == RunState.Failed -> TurnState.Failed
+                    isLast && runState == RunState.Running -> TurnState.Running
+                    else -> TurnState.Complete
+                }
+                turns.add(Turn(id, buffer.toList(), state))
+                buffer = ArrayList()
+            }
+
+            for (item in items) {
+                if (item is TranscriptItem.UserMessage) {
+                    flush(isLast = false)
+                    id = item.turnId
+                }
+                buffer.add(item)
+            }
+            flush(isLast = true)
+            return turns
+        }
+    }
+}
+
+/** Where one chat's turn stands. */
+enum class RunState { Idle, Running, NeedsInput, Failed }
+
+/** One prompt turn: the user's message and everything the agent answered until the next prompt. */
+data class Turn(
+    val id: TurnId?,
+    val items: List<TranscriptItem>,
+    val state: TurnState,
+)
+
+enum class TurnState { Running, Complete, Failed }
+
+/** Everything the chat timeline draws, in log order. */
+sealed interface TranscriptItem {
+    /** Identity used to fold a repeated event and to key the Compose list. */
+    val key: String
+    val seq: Long
+
+    /** The host echo of an accepted prompt (`user_prompt`); [key] is `turn:<turnId>`. */
+    data class UserMessage(
+        override val key: String,
+        override val seq: Long,
+        val turnId: TurnId?,
+        val blocks: List<ContentBlock>,
+        val text: String,
+    ) : TranscriptItem
+
+    /** Streamed visible reply text (`message_chunk` role `agent`); chunks with one [messageId] are one bubble. */
+    data class AssistantText(
+        override val key: String,
+        override val seq: Long,
+        val messageId: String?,
+        val text: String,
+        val streaming: Boolean,
+    ) : TranscriptItem
+
+    /** Streamed reasoning (`message_chunk` role `thought`). Collapsed by default in the UI. */
+    data class Thought(
+        override val key: String,
+        override val seq: Long,
+        val messageId: String?,
+        val text: String,
+        val streaming: Boolean,
+    ) : TranscriptItem
+
+    /**
+     * A tool card (`tool_call` + `tool_call_update`). [added]/[removed] are the line counts
+     * computed from the diffs; a restored history card carries the host's diff stat instead
+     * and no diff text.
+     */
+    data class ToolCall(
+        override val key: String,
+        override val seq: Long,
+        val toolCallId: String,
+        val title: String,
+        val kind: ToolKind,
+        val status: ToolCallStatus,
+        val locations: List<ToolCallLocation> = emptyList(),
+        val diffs: List<FileDiff> = emptyList(),
+        val added: Long = 0,
+        val removed: Long = 0,
+        val restored: Boolean = false,
+        /** Text a subagent wrote into this dispatch card (`_meta["termul/subagent"]`). */
+        val subagentText: String? = null,
+    ) : TranscriptItem
+
+    /** The agent's plan; newest wins, an empty plan removes the card (`plan_update`). */
+    data class Plan(
+        override val seq: Long,
+        val entries: List<PlanEntry>,
+        override val key: String = KEY,
+    ) : TranscriptItem {
+        companion object {
+            const val KEY: String = "plan"
+        }
+    }
+
+    /** A non-fatal agent failure (`agent_error`), drawn where it happened. */
+    data class Error(
+        override val key: String,
+        override val seq: Long,
+        val message: String,
+        val code: Long? = null,
+        val providerCode: String? = null,
+    ) : TranscriptItem
+
+    /** A permission card. [answeredBy] is set from `permission_resolved`, not from this device's reply. */
+    data class Permission(
+        override val key: String,
+        override val seq: Long,
+        val card: PermissionCard,
+        val answeredBy: String? = null,
+    ) : TranscriptItem
+}
+
+/** A file change inside a tool card, as ACP sends it (`ToolCallContent.Diff`). */
+data class FileDiff(
+    val path: String,
+    val oldText: String? = null,
+    val newText: String,
+) {
+    /** Lines the edit adds, without a trailing-newline phantom line. */
+    val addedLines: Long get() = lineCount(newText)
+
+    /** Lines the edit removes; a new file removes nothing. */
+    val removedLines: Long get() = lineCount(oldText)
+
+    companion object {
+        internal fun lineCount(text: String?): Long {
+            if (text.isNullOrEmpty()) return 0
+            val newlines = text.count { it == '\n' }
+            return if (text.endsWith("\n")) newlines.toLong() else (newlines + 1).toLong()
+        }
+    }
+}
+
+/** One waiting permission card, the shape both the event and the pending lists give (`permission_request`). */
+data class PermissionCard(
+    val requestId: String,
+    val sessionId: SessionId,
+    val agentId: AgentId?,
+    val title: String,
+    val kind: ToolKind,
+    val toolCallId: String?,
+    val options: List<PermissionOption>,
+    val turnId: TurnId? = null,
+    val seq: Long = 0,
+) {
+    /** A host browser-consent ticket (`requestId` starts `host:`): no agent, no tool call id. */
+    val isHostTicket: Boolean get() = requestId.startsWith("host:")
+
+    /** The option a single tap on "Allow" picks: `allow_once`, else the first allow, else none. */
+    val allowOption: PermissionOption?
+        get() = options.firstOrNull { it.kind.value == "allow_once" }
+            ?: options.firstOrNull { it.kind.value.startsWith("allow") }
+
+    /** The option "Deny" picks: `reject_once`, else the first reject. */
+    val denyOption: PermissionOption?
+        get() = options.firstOrNull { it.kind.value == "reject_once" }
+            ?: options.firstOrNull { it.kind.value.startsWith("reject") }
+}
+
+/** A status line under the working row. */
+data class Notice(val kind: NoticeKind, val text: String)
+
+enum class NoticeKind { Compaction, Retry, Error }
+
+/** Why the last turn failed, from `prompt_complete.error` or a history `lastTurnError`. */
+data class TranscriptError(
+    val message: String,
+    val code: Long? = null,
+    val providerCode: String? = null,
+)

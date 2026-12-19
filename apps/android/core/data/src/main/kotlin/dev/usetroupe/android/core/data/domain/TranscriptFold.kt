@@ -1,0 +1,514 @@
+package dev.usetroupe.android.core.data.domain
+
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.ChunkRole
+import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.core.model.MaterializedSessionPayload
+import dev.usetroupe.android.core.model.SessionEvent
+import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.TitleChange
+import dev.usetroupe.android.core.model.ToolCall
+import dev.usetroupe.android.core.model.ToolCallContent
+import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.model.ToolCallUpdate
+import dev.usetroupe.android.core.model.ToolKind
+import dev.usetroupe.android.core.model.TurnId
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+
+/**
+ * Folds one chat's log into a [TranscriptModel]. Pure: no connection, no clock, no storage, so a
+ * recorded event sequence always produces the same model (the golden tests feed the contract
+ * fixtures through here).
+ *
+ * The rules, and where they come from:
+ * - `user_prompt` starts a turn; its bubble id is `turn:<turnId>` (`src-tauri/src/web/prompt_turn.rs:298`).
+ * - `message_chunk` with one `messageId` appends to one bubble; `role` picks visible text from
+ *   `thought`. A non-empty `parentToolCallId` is subagent text, attached to its dispatch card
+ *   (`apps/rune/crates/model/src/acp/transcript.rs:450-456`).
+ * - `tool_call` creates a card keyed by `toolCallId`; `tool_call_update` merges into it and keeps
+ *   its first seq; `content` replaces the whole list (`ACP/tool_call.rs:184-275`). A live diff
+ *   carries no stat, so the line counts are computed from `oldText`/`newText`.
+ * - `plan_update` newest wins, empty entries remove the card.
+ * - `prompt_complete` ends the turn, is idempotent by `turnId`, and its `error` is the turn's error
+ *   (`src-tauri/src/acp/events.rs:816-849`).
+ * - `session_info_update`'s title is tri-state; `local_title_generated` is the durable title.
+ * - `permission_request` adds a card, `permission_resolved` closes it everywhere
+ *   (`src-tauri/src/web/sink/tickets.rs:23-34`).
+ * - `agent_working` is busy outside a turn; `agent_error` is non-fatal.
+ *
+ * Events this model does not draw (`models_update`, `mode_update`, `config_options_update`,
+ * `session_created`, `usage_update`, `agent_switch`, `commands_update`, unknown and malformed
+ * payloads) are ignored here; [PickerRepository] owns the first three.
+ */
+object TranscriptFold {
+    /**
+     * Applies one event at log [seq] (`0` for non-log events). A replayed event folds to the
+     * same model it produced the first time: user bubbles are deduped by key, chunks append to
+     * the open bubble, cards merge, and a `prompt_complete` for a finished turn is a no-op.
+     */
+    fun apply(model: TranscriptModel, seq: Long, event: SessionEvent): TranscriptModel {
+        val items = model.items.toMutableList()
+        var next = model
+        when (event) {
+            is SessionEvent.UserPrompt -> {
+                val key = event.turnId?.let { "turn:${it.value}" } ?: "user:seq-$seq"
+                if (items.none { it.key == key }) {
+                    closeStreams(items)
+                    items.add(
+                        TranscriptItem.UserMessage(
+                            key = key,
+                            seq = seq,
+                            turnId = event.turnId,
+                            blocks = event.content,
+                            text = event.content.blockText(),
+                        ),
+                    )
+                }
+                next = next.copy(
+                    agentId = next.agentId ?: event.agentId,
+                    openTurn = event.turnId,
+                    agentWorking = false,
+                    lastError = null,
+                )
+            }
+
+            is SessionEvent.MessageChunk -> next = applyChunk(next, items, seq, event)
+
+            is SessionEvent.ToolCallStarted -> {
+                closeStreams(items)
+                upsertTool(items, toolItem(seq, event.toolCall))
+            }
+
+            is SessionEvent.ToolCallUpdated -> {
+                val id = event.update.toolCallId ?: return next.recompute()
+                closeStreams(items)
+                val index = items.indexOfFirst { it is TranscriptItem.ToolCall && it.toolCallId == id }
+                if (index >= 0) {
+                    val current = items[index] as TranscriptItem.ToolCall
+                    items[index] = mergeTool(current, event.update)
+                } else {
+                    items.add(placeholderTool(seq, id, event.update))
+                }
+            }
+
+            is SessionEvent.PlanUpdated -> {
+                closeStreams(items)
+                val index = items.indexOfFirst { it is TranscriptItem.Plan }
+                if (event.plan.entries.isEmpty()) {
+                    if (index >= 0) items.removeAt(index)
+                } else if (index >= 0) {
+                    items[index] = TranscriptItem.Plan(seq = seq, entries = event.plan.entries)
+                } else {
+                    items.add(TranscriptItem.Plan(seq = seq, entries = event.plan.entries))
+                }
+            }
+
+            is SessionEvent.PromptCompleted -> {
+                closeStreams(items)
+                val ended = event.turnId
+                next = next.copy(
+                    openTurn = if (ended == null || next.openTurn == ended) null else next.openTurn,
+                    completedTurns = ended?.let { next.completedTurns + it } ?: next.completedTurns,
+                    lastError = event.error?.let { TranscriptError(it.message, it.code, it.providerCode) },
+                )
+            }
+
+            is SessionEvent.SessionInfoUpdated -> next = applyInfo(next, event)
+
+            is SessionEvent.LocalTitleGenerated -> next = next.copy(title = event.title)
+
+            is SessionEvent.AgentWorking -> next = next.copy(
+                agentId = next.agentId ?: event.agentId,
+                agentWorking = event.working,
+            )
+
+            is SessionEvent.AgentError -> {
+                items.add(
+                    TranscriptItem.Error(
+                        key = "error:$seq",
+                        seq = seq,
+                        message = event.message,
+                        code = event.code,
+                        providerCode = event.providerCode,
+                    ),
+                )
+                next = next.copy(lastError = TranscriptError(event.message, event.code, event.providerCode))
+            }
+
+            is SessionEvent.PermissionRequested -> {
+                val key = "perm:${event.requestId}"
+                val card = PermissionCard(
+                    requestId = event.requestId,
+                    sessionId = event.sessionId,
+                    agentId = event.agentId,
+                    title = event.toolCall.title ?: event.toolCall.kind?.value.orEmpty(),
+                    kind = event.toolCall.kind ?: ToolKind.Other,
+                    toolCallId = event.toolCall.toolCallId,
+                    options = event.options,
+                    turnId = event.turnId,
+                    seq = seq,
+                )
+                val index = items.indexOfFirst { it is TranscriptItem.Permission && it.card.requestId == event.requestId }
+                if (index >= 0) {
+                    items[index] = TranscriptItem.Permission(key = key, seq = seq, card = card)
+                } else {
+                    items.add(TranscriptItem.Permission(key = key, seq = seq, card = card))
+                }
+            }
+
+            is SessionEvent.PermissionResolved -> {
+                val index = items.indexOfFirst {
+                    it is TranscriptItem.Permission && it.card.requestId == event.requestId
+                }
+                if (index >= 0) {
+                    val current = items[index] as TranscriptItem.Permission
+                    items[index] = current.copy(answeredBy = event.answeredBy ?: "another device")
+                }
+            }
+
+            is SessionEvent.SessionCreated -> next = next.copy(agentId = next.agentId ?: event.agentId)
+
+            else -> Unit
+        }
+        return next.copy(items = items.toList(), lastSeq = maxOf(next.lastSeq, seq)).recompute()
+    }
+
+    /** Folds a batch in log order. */
+    fun applyAll(model: TranscriptModel, events: Iterable<Pair<Long, SessionEvent>>): TranscriptModel {
+        var next = model
+        for ((seq, event) in events) next = apply(next, seq, event)
+        return next
+    }
+
+    /**
+     * A `subscribe` snapshot: **replace** the transcript with [events] (protocol.md §4.3). The
+     * new cursor is `(logEpoch, watermark)`; `headSeq` is the replay frontier the next batch is
+     * judged against by the socket.
+     */
+    fun fromSnapshot(
+        model: TranscriptModel,
+        logEpoch: String?,
+        watermark: Long,
+        events: List<Pair<Long, SessionEvent>>,
+    ): TranscriptModel {
+        val fresh = model.copy(
+            items = emptyList(),
+            completedTurns = emptySet(),
+            openTurn = null,
+            agentWorking = false,
+            lastError = null,
+            notices = emptyList(),
+            lastSeq = 0,
+            logEpoch = logEpoch,
+            gone = false,
+            fromCache = false,
+        )
+        val folded = applyAll(fresh, events)
+        return folded.copy(lastSeq = maxOf(watermark, folded.lastSeq))
+    }
+
+    /**
+     * A restored history page (`get_session_payload_tail` / `_before`): messages and the
+     * path-level tool summaries, interleaved by seq. Restored cards carry the host's diff stat,
+     * never diff text (`session_payload.rs:26-48`), and a restored chat has no permission cards:
+     * those come from the `subscribe` pending list.
+     */
+    fun fromHistory(
+        chatId: SessionId,
+        payload: MaterializedSessionPayload,
+        agentId: AgentId? = payload.metadata.agentId,
+    ): TranscriptModel {
+        val meta = payload.metadata
+        val rows = ArrayList<Pair<Long, Int>>()
+        val items = ArrayList<TranscriptItem>()
+        for (message in payload.messages) {
+            val key = message.id.ifBlank { "${message.role.value}:${message.seq}" }
+            val item = when (message.role) {
+                ChunkRole.User -> TranscriptItem.UserMessage(
+                    key = key,
+                    seq = message.seq,
+                    turnId = message.id.removePrefix("turn:").takeIf { message.id.startsWith("turn:") }?.let(::TurnId),
+                    blocks = message.blocks,
+                    text = message.blocks.blockText(),
+                )
+                ChunkRole.Thought -> TranscriptItem.Thought(
+                    key = key,
+                    seq = message.seq,
+                    messageId = key,
+                    text = message.blocks.blockText(),
+                    streaming = false,
+                )
+                else -> TranscriptItem.AssistantText(
+                    key = key,
+                    seq = message.seq,
+                    messageId = key,
+                    text = message.blocks.blockText(),
+                    streaming = false,
+                )
+            }
+            rows.add(message.seq to items.size)
+            items.add(item)
+        }
+        for (summary in payload.toolCalls.orEmpty()) {
+            rows.add(
+                summary.seq to items.size,
+            )
+            items.add(
+                TranscriptItem.ToolCall(
+                    key = "tool:${summary.toolCallId}",
+                    seq = summary.seq,
+                    toolCallId = summary.toolCallId,
+                    title = summary.title ?: summary.kind.value,
+                    kind = summary.kind,
+                    status = summary.status ?: ToolCallStatus.Completed,
+                    locations = summary.locations.orEmpty(),
+                    added = summary.diffStat?.added ?: 0,
+                    removed = summary.diffStat?.removed ?: 0,
+                    restored = summary.restoredSummary,
+                ),
+            )
+        }
+        // Stable by seq: a message and a card that share a seq keep the order the host wrote them.
+        val ordered = rows.withIndex().sortedBy { (_, row) -> row.first }.map { (_, row) -> items[row.second] }
+        val lastError = meta.lastTurnError?.let {
+            TranscriptError(it.message ?: it.stopReason.value, it.code, it.providerCode)
+        }
+        return TranscriptModel(
+            chatId = chatId,
+            agentId = agentId,
+            title = meta.title?.takeUnless { it.isBlank() || it == UNTITLED },
+            items = ordered,
+            lastError = lastError,
+            lastSeq = meta.lastSeq,
+            logEpoch = meta.logEpoch,
+            hasOlder = payload.exhausted != true,
+            fromCache = false,
+        ).recompute()
+    }
+
+    /** The title the host uses for a chat nobody named (`session_payload.rs`). */
+    const val UNTITLED: String = "Untitled Chat"
+
+    // ---- event helpers -----------------------------------------------------------------------
+
+    private fun applyChunk(
+        model: TranscriptModel,
+        items: MutableList<TranscriptItem>,
+        seq: Long,
+        event: SessionEvent.MessageChunk,
+    ): TranscriptModel {
+        val text = listOf(event.content).blockText()
+        val parent = event.parentToolCallId?.takeIf { it.isNotBlank() }
+        if (parent != null) {
+            val index = items.indexOfFirst { it is TranscriptItem.ToolCall && it.toolCallId == parent }
+            if (index >= 0) {
+                val card = items[index] as TranscriptItem.ToolCall
+                items[index] = card.copy(subagentText = (card.subagentText.orEmpty() + text).ifBlank { text })
+            } else {
+                items.add(
+                    TranscriptItem.AssistantText(
+                        key = "sub:$parent:${event.messageId ?: seq}",
+                        seq = seq,
+                        messageId = event.messageId,
+                        text = text,
+                        streaming = true,
+                    ),
+                )
+            }
+            return model.copy(agentId = model.agentId ?: event.agentId)
+        }
+        val role = event.role
+        if (role == ChunkRole.User) {
+            val key = event.messageId?.let { "chunk-user:$it" } ?: "chunk-user:$seq"
+            if (items.none { it.key == key }) {
+                closeStreams(items)
+                items.add(
+                    TranscriptItem.UserMessage(
+                        key = key,
+                        seq = seq,
+                        turnId = null,
+                        blocks = listOf(event.content),
+                        text = text,
+                    ),
+                )
+            }
+            return model.copy(agentId = model.agentId ?: event.agentId)
+        }
+        val thought = role == ChunkRole.Thought
+        val messageId = event.messageId
+        val key = when {
+            messageId != null -> "msg:${role.value}:$messageId"
+            thought -> (items.lastOrNull() as? TranscriptItem.Thought)
+                ?.takeIf { it.streaming }?.key ?: "msg:thought:$seq"
+            else -> (items.lastOrNull() as? TranscriptItem.AssistantText)
+                ?.takeIf { it.streaming }?.key ?: "msg:${role.value}:$seq"
+        }
+        val index = items.indexOfFirst { it.key == key }
+        var appended = index >= 0
+        if (index >= 0) {
+            when (val current = items[index]) {
+                is TranscriptItem.AssistantText -> if (!thought) {
+                    items[index] = current.copy(text = current.text + text, streaming = true)
+                } else {
+                    appended = false
+                }
+                is TranscriptItem.Thought -> if (thought) {
+                    items[index] = current.copy(text = current.text + text, streaming = true)
+                } else {
+                    appended = false
+                }
+                else -> appended = false
+            }
+        }
+        if (!appended) {
+            closeStreams(items)
+            items.add(
+                if (thought) {
+                    TranscriptItem.Thought(key, seq, messageId, text, streaming = true)
+                } else {
+                    TranscriptItem.AssistantText(key, seq, messageId, text, streaming = true)
+                },
+            )
+        } else {
+            // One bubble streams at a time: a different key closed the previous one.
+            for (i in items.indices) {
+                val item = items[i]
+                if (item.key == key) continue
+                when (item) {
+                    is TranscriptItem.AssistantText -> if (item.streaming) items[i] = item.copy(streaming = false)
+                    is TranscriptItem.Thought -> if (item.streaming) items[i] = item.copy(streaming = false)
+                    else -> Unit
+                }
+            }
+        }
+        return model.copy(agentId = model.agentId ?: event.agentId)
+    }
+
+    private fun closeStreams(items: MutableList<TranscriptItem>) {
+        for (i in items.indices) {
+            when (val item = items[i]) {
+                is TranscriptItem.AssistantText -> if (item.streaming) items[i] = item.copy(streaming = false)
+                is TranscriptItem.Thought -> if (item.streaming) items[i] = item.copy(streaming = false)
+                else -> Unit
+            }
+        }
+    }
+
+    private fun toolItem(seq: Long, tool: ToolCall): TranscriptItem.ToolCall {
+        val diffs = tool.content.orEmpty().mapNotNull(::fileDiff)
+        return TranscriptItem.ToolCall(
+            key = "tool:${tool.toolCallId}",
+            seq = seq,
+            toolCallId = tool.toolCallId,
+            title = tool.title,
+            kind = tool.effectiveKind,
+            status = tool.effectiveStatus,
+            locations = tool.locations.orEmpty(),
+            diffs = diffs,
+            added = diffs.sumOf { it.addedLines },
+            removed = diffs.sumOf { it.removedLines },
+        )
+    }
+
+    private fun placeholderTool(seq: Long, id: String, update: ToolCallUpdate): TranscriptItem.ToolCall {
+        val diffs = update.content.orEmpty().mapNotNull(::fileDiff)
+        return TranscriptItem.ToolCall(
+            key = "tool:$id",
+            seq = seq,
+            toolCallId = id,
+            title = update.title ?: update.kind?.value.orEmpty(),
+            kind = update.kind ?: ToolKind.Other,
+            status = update.status ?: ToolCallStatus.Pending,
+            locations = update.locations.orEmpty(),
+            diffs = diffs,
+            added = diffs.sumOf { it.addedLines },
+            removed = diffs.sumOf { it.removedLines },
+        )
+    }
+
+    private fun mergeTool(card: TranscriptItem.ToolCall, update: ToolCallUpdate): TranscriptItem.ToolCall {
+        val content = update.content
+        val diffs = content?.mapNotNull(::fileDiff)
+        return card.copy(
+            title = update.title ?: card.title,
+            kind = update.kind ?: card.kind,
+            status = update.status ?: card.status,
+            locations = update.locations ?: card.locations,
+            diffs = diffs ?: card.diffs,
+            added = diffs?.sumOf { it.addedLines } ?: card.added,
+            removed = diffs?.sumOf { it.removedLines } ?: card.removed,
+        )
+    }
+
+    private fun upsertTool(items: MutableList<TranscriptItem>, tool: TranscriptItem.ToolCall) {
+        val index = items.indexOfFirst { it is TranscriptItem.ToolCall && it.toolCallId == tool.toolCallId }
+        if (index >= 0) {
+            val current = items[index] as TranscriptItem.ToolCall
+            items[index] = tool.copy(seq = current.seq, subagentText = current.subagentText ?: tool.subagentText)
+        } else {
+            items.add(tool)
+        }
+    }
+
+    private fun fileDiff(content: ToolCallContent): FileDiff? = when (content) {
+        is ToolCallContent.Diff -> FileDiff(content.path, content.oldText, content.newText)
+        else -> null
+    }
+
+    private fun applyInfo(model: TranscriptModel, event: SessionEvent.SessionInfoUpdated): TranscriptModel {
+        var next = model
+        when (val title = event.title) {
+            TitleChange.Unchanged -> Unit
+            TitleChange.Cleared -> next = next.copy(title = null)
+            is TitleChange.Set -> next = next.copy(title = title.title)
+        }
+        val notices = next.notices.toMutableList()
+        val compaction = event.compaction
+        if (compaction != null) {
+            val text = when (compaction.status) {
+                "started" -> "Compacting context"
+                "failed" -> "Compaction failed"
+                else -> null
+            }
+            notices.removeAll { it.kind == NoticeKind.Compaction }
+            if (text != null) notices.add(Notice(NoticeKind.Compaction, text))
+        }
+        val retry = event.retry
+        if (retry != null) {
+            notices.removeAll { it.kind == NoticeKind.Retry }
+            if (retry != JsonNull) {
+                val attempt = (retry as? JsonObject)?.get("attempt") as? JsonPrimitive
+                val number = attempt?.longOrNull ?: attempt?.intOrNull?.toLong()
+                notices.add(Notice(NoticeKind.Retry, "Retrying, attempt ${number ?: 1}"))
+            }
+        }
+        return next.copy(notices = notices).recompute()
+    }
+
+    /**
+     * The run state after a fold: an open turn or a working agent is running, waiting cards ask
+     * for input, and a remembered error with nothing running is a failed turn.
+     */
+    private fun TranscriptModel.recompute(): TranscriptModel {
+        val state = when {
+            openTurn != null || agentWorking -> RunState.Running
+            pendingPermissions.isNotEmpty() -> RunState.NeedsInput
+            lastError != null -> RunState.Failed
+            else -> RunState.Idle
+        }
+        return if (state == runState) this else copy(runState = state)
+    }
+
+    /** The visible text of a block list: text blocks joined, no reasoning, no images. */
+    internal fun List<ContentBlock>.blockText(): String = mapNotNull { block ->
+        when (block) {
+            is ContentBlock.Text -> block.text
+            is ContentBlock.ResourceLink -> block.title ?: block.name
+            else -> null
+        }
+    }.joinToString("\n")
+}

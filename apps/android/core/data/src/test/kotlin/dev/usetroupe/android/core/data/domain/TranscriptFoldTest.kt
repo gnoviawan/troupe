@@ -1,0 +1,367 @@
+package dev.usetroupe.android.core.data.domain
+
+import dev.usetroupe.android.core.model.SessionEvent
+import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.model.ToolKind
+import dev.usetroupe.android.core.model.TurnId
+import dev.usetroupe.android.core.model.WsEventType
+import kotlinx.serialization.json.JsonNull
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/**
+ * Golden folds over recorded frames. Each test names the fixture it feeds, and asserts the
+ * transcript a UI would draw: one bubble per message id, one card per tool call, a permission
+ * card that disappears when it is resolved, and a turn that ends exactly once.
+ */
+@RunWith(RobolectricTestRunner::class)
+class TranscriptFoldTest {
+    private val chat = SessionId(Fixtures.CHAT)
+
+    private fun empty() = TranscriptModel(chatId = chat)
+
+    private fun fold(vararg frames: String): TranscriptModel =
+        TranscriptFold.applyAll(empty(), frames.map(Fixtures::at))
+
+    @Test
+    fun `a recorded turn folds to one prompt turn with text, plan, tool card and permission`() {
+        val model = fold(
+            Fixtures.SESSION_CREATED,
+            Fixtures.USER_PROMPT,
+            Fixtures.PLAN_UPDATE,
+            Fixtures.TOOL_CALL,
+            Fixtures.PERMISSION_REQUEST,
+            Fixtures.MESSAGE_CHUNK,
+            Fixtures.PROMPT_COMPLETE,
+        )
+
+        assertEquals(Fixtures.AGENT, model.agentId?.value)
+        assertEquals(26L, model.lastSeq)
+        // The turn ended but its permission card still waits: the chip is "needs input", not idle.
+        assertEquals(RunState.NeedsInput, model.runState)
+        assertNull(model.openTurn)
+
+        val turn = model.turns.single()
+        assertEquals(TurnId(Fixtures.TURN), turn.id)
+        assertEquals(TurnState.Complete, turn.state)
+
+        val prompt = turn.items.filterIsInstance<TranscriptItem.UserMessage>().single()
+        assertEquals("turn:${Fixtures.TURN}", prompt.key)
+        assertEquals("record fixtures", prompt.text)
+
+        val plan = turn.items.filterIsInstance<TranscriptItem.Plan>().single()
+        assertEquals(5, plan.entries.size)
+        assertEquals("in_progress", plan.entries[3].status.value)
+
+        val tool = turn.items.filterIsInstance<TranscriptItem.ToolCall>().single()
+        assertEquals("fake-edit-1", tool.toolCallId)
+        assertEquals(ToolKind.Edit, tool.kind)
+        assertEquals(ToolCallStatus.Completed, tool.status)
+        assertEquals(10L, tool.added)
+        assertEquals(0L, tool.removed)
+        assertEquals("src/auth.ts", tool.diffs.single().path)
+
+        val card = model.pendingPermissions.single()
+        assertEquals("perm-fixture", card.requestId)
+        assertEquals("npm test -- auth", card.title)
+        assertEquals("allow-once", card.allowOption?.optionId)
+        assertEquals("reject-once", card.denyOption?.optionId)
+        assertFalse(card.isHostTicket)
+
+        val text = turn.items.filterIsInstance<TranscriptItem.AssistantText>().single()
+        assertEquals("chunk-1 t=0s", text.text)
+        assertFalse(text.streaming)
+    }
+
+    @Test
+    fun `chunks that share a message id append to one streaming bubble`() {
+        val first = chunk(seq = 10, text = "Hel", messageId = "m1")
+        val second = chunk(seq = 11, text = "lo", messageId = "m1")
+
+        var model = TranscriptFold.apply(empty(), 10, first)
+        model = TranscriptFold.apply(model, 11, second)
+
+        val bubble = model.items.filterIsInstance<TranscriptItem.AssistantText>().single()
+        assertEquals("Hello", bubble.text)
+        assertTrue(bubble.streaming)
+        assertEquals("msg:agent:m1", bubble.key)
+        assertEquals(RunState.Idle, model.runState)
+    }
+
+    @Test
+    fun `a new message id closes the previous bubble and starts a second`() {
+        var model = TranscriptFold.apply(empty(), 10, chunk(seq = 10, text = "one", messageId = "m1"))
+        model = TranscriptFold.apply(model, 11, chunk(seq = 11, text = "two", messageId = "m2"))
+
+        val bubbles = model.items.filterIsInstance<TranscriptItem.AssistantText>()
+        assertEquals(2, bubbles.size)
+        assertFalse(bubbles[0].streaming)
+        assertTrue(bubbles[1].streaming)
+        assertEquals("one", bubbles[0].text)
+        assertEquals("two", bubbles[1].text)
+    }
+
+    @Test
+    fun `chunks without a message id merge into the open bubble`() {
+        var model = TranscriptFold.apply(empty(), 10, chunk(seq = 10, text = "a"))
+        model = TranscriptFold.apply(model, 11, chunk(seq = 11, text = "b"))
+
+        val bubble = model.items.filterIsInstance<TranscriptItem.AssistantText>().single()
+        assertEquals("ab", bubble.text)
+        assertEquals(10L, bubble.seq)
+    }
+
+    @Test
+    fun `thoughts are their own items and a thought closes the visible bubble`() {
+        var model = TranscriptFold.apply(empty(), 10, chunk(seq = 10, text = "answer"))
+        model = TranscriptFold.apply(model, 11, chunk(seq = 11, text = "thinking", role = "thought"))
+
+        assertEquals(1, model.items.filterIsInstance<TranscriptItem.AssistantText>().size)
+        assertEquals("thinking", model.items.filterIsInstance<TranscriptItem.Thought>().single().text)
+        assertFalse(model.items.filterIsInstance<TranscriptItem.AssistantText>().single().streaming)
+        assertTrue(model.items.filterIsInstance<TranscriptItem.Thought>().single().streaming)
+    }
+
+    @Test
+    fun `a tool call update merges into its card and keeps the first seq`() {
+        var model = fold(Fixtures.USER_PROMPT, Fixtures.TOOL_CALL)
+        model = TranscriptFold.apply(
+            model,
+            12,
+            Fixtures.typed(
+                WsEventType.ToolCallUpdate,
+                """{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}","update":{"toolCallId":"fake-edit-1","status":"failed","title":"Edit src/auth.ts (failed)","content":[{"type":"diff","path":"src/auth.ts","oldText":"a\nb","newText":"a\nb\nc"}]}}""",
+            ),
+        )
+
+        val tool = model.items.filterIsInstance<TranscriptItem.ToolCall>().single()
+        assertEquals(6L, tool.seq)
+        assertEquals(ToolCallStatus.Failed, tool.status)
+        assertEquals("Edit src/auth.ts (failed)", tool.title)
+        // The update replaces the content: "a\nb\nc" adds three lines, "a\nb" removes two.
+        assertEquals(3L, tool.added)
+        assertEquals(2L, tool.removed)
+    }
+
+    @Test
+    fun `an update for an unknown card creates it`() {
+        val model = TranscriptFold.apply(
+            empty(),
+            9,
+            Fixtures.typed(
+                WsEventType.ToolCallUpdate,
+                """{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}","update":{"toolCallId":"late-card","status":"completed","title":"Read a file"}}""",
+            ),
+        )
+        val tool = model.items.filterIsInstance<TranscriptItem.ToolCall>().single()
+        assertEquals("late-card", tool.toolCallId)
+        assertEquals(ToolCallStatus.Completed, tool.status)
+    }
+
+    @Test
+    fun `an empty plan removes the card`() {
+        var model = fold(Fixtures.PLAN_UPDATE)
+        assertEquals(1, model.items.filterIsInstance<TranscriptItem.Plan>().size)
+        model = TranscriptFold.apply(
+            model,
+            8,
+            Fixtures.typed(
+                WsEventType.PlanUpdate,
+                """{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}","plan":{"entries":[]}}""",
+            ),
+        )
+        assertTrue(model.items.filterIsInstance<TranscriptItem.Plan>().isEmpty())
+    }
+
+    @Test
+    fun `a replayed prompt complete for the same turn changes nothing`() {
+        val once = fold(Fixtures.USER_PROMPT, Fixtures.PROMPT_COMPLETE)
+        val twice = TranscriptFold.apply(once, 26, Fixtures.at(Fixtures.PROMPT_COMPLETE).second)
+        assertEquals(once, twice)
+        assertEquals(setOf(TurnId(Fixtures.TURN)), once.completedTurns)
+    }
+
+    @Test
+    fun `a failed turn carries its error and the turn item`() {
+        val model = fold(
+            Fixtures.USER_PROMPT,
+            """{"sid":"sess-b9ac9edb","seq":27,"type":"prompt_complete","payload":{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}","stopReason":"error","turnId":"${Fixtures.TURN}","error":{"message":"provider quota","code":-32000,"providerCode":"provider_quota_exceeded"}}}""",
+        )
+        assertEquals(RunState.Failed, model.runState)
+        assertEquals("provider quota", model.lastError?.message)
+        assertEquals(TurnState.Failed, model.turns.single().state)
+
+        val next = TranscriptFold.apply(model, 28, Fixtures.at(Fixtures.USER_PROMPT).second)
+        assertNull(next.lastError)
+        assertEquals(RunState.Running, next.runState)
+    }
+
+    @Test
+    fun `a resolved permission disappears from the pending list but stays in the timeline`() {
+        var model = fold(Fixtures.PERMISSION_REQUEST)
+        assertEquals(1, model.pendingPermissions.size)
+        assertEquals(RunState.NeedsInput, model.runState)
+
+        model = TranscriptFold.apply(model, 8, Fixtures.at(Fixtures.PERMISSION_RESOLVED).second)
+
+        assertTrue(model.pendingPermissions.isEmpty())
+        val card = model.items.filterIsInstance<TranscriptItem.Permission>().single()
+        assertEquals("claude-code", card.answeredBy)
+        assertEquals(RunState.Idle, model.runState)
+    }
+
+    @Test
+    fun `a host browser ticket has no agent and no tool call id`() {
+        val model = fold(
+            """{"sid":"sess-b9ac9edb","seq":3,"type":"permission_request","payload":{"sessionId":"${Fixtures.CHAT}","requestId":"host:123","toolCall":{"kind":"fetch","status":"pending","title":"Open example.com"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"}]}}""",
+        )
+        val card = model.pendingPermissions.single()
+        assertTrue(card.isHostTicket)
+        assertNull(card.agentId)
+        assertNull(card.toolCallId)
+    }
+
+    @Test
+    fun `session info titles are tri-state and compaction and retry become notices`() {
+        var model = fold(Fixtures.SESSION_INFO_TITLE)
+        assertEquals("Fix the login redirect", model.title)
+
+        model = TranscriptFold.apply(
+            model,
+            8,
+            Fixtures.typed(
+                WsEventType.SessionInfoUpdate,
+                """{"agentId":"agent-fixture","sessionId":"sess-fixture","compaction":{"status":"started"}}""",
+            ),
+        )
+        assertEquals("Compacting context", model.statusLine)
+
+        model = TranscriptFold.apply(
+            model,
+            9,
+            Fixtures.typed(
+                WsEventType.SessionInfoUpdate,
+                """{"agentId":"agent-fixture","sessionId":"sess-fixture","retry":{"attempt":3}}""",
+            ),
+        )
+        assertEquals("Retrying, attempt 3", model.statusLine)
+
+        model = TranscriptFold.apply(
+            model,
+            10,
+            Fixtures.typed(
+                WsEventType.SessionInfoUpdate,
+                """{"agentId":"agent-fixture","sessionId":"sess-fixture","title":null,"retry":null,"compaction":{"status":"completed"}}""",
+            ),
+        )
+        assertNull(model.title)
+        assertNull(model.statusLine)
+    }
+
+    @Test
+    fun `local title sets the durable title`() {
+        assertEquals("Fix the login redirect", fold(Fixtures.LOCAL_TITLE).title)
+    }
+
+    @Test
+    fun `agent working is busy outside a turn`() {
+        val model = fold(Fixtures.AGENT_WORKING)
+        assertEquals(RunState.Running, model.runState)
+        val idle = TranscriptFold.apply(
+            model,
+            28,
+            Fixtures.typed(
+                WsEventType.AgentWorking,
+                """{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}","working":false}""",
+            ),
+        )
+        assertEquals(RunState.Idle, idle.runState)
+    }
+
+    @Test
+    fun `agent error adds an error item and fails the transcript until the next prompt`() {
+        val model = fold(Fixtures.AGENT_ERROR)
+        val error = model.items.filterIsInstance<TranscriptItem.Error>().single()
+        assertEquals("Upstream quota reached", error.message)
+        assertEquals(-32000L, error.code)
+        assertEquals("provider_quota_exceeded", error.providerCode)
+        assertEquals(RunState.Failed, model.runState)
+    }
+
+    @Test
+    fun `subagent text attaches to its dispatch card`() {
+        var model = fold(Fixtures.TOOL_CALL)
+        model = TranscriptFold.apply(
+            model,
+            11,
+            Fixtures.typed(
+                WsEventType.MessageChunk,
+                """{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}","role":"agent","content":{"type":"text","text":"reviewing…"},"parentToolCallId":"fake-edit-1"}""",
+            ),
+        )
+        val tool = model.items.filterIsInstance<TranscriptItem.ToolCall>().single()
+        assertEquals("reviewing…", tool.subagentText)
+        assertTrue(model.items.filterIsInstance<TranscriptItem.AssistantText>().isEmpty())
+    }
+
+    @Test
+    fun `an unknown or malformed event advances the cursor and draws nothing`() {
+        var model = TranscriptFold.apply(
+            empty(),
+            5,
+            Fixtures.typed(WsEventType("usage_update"), """{"agentId":"a","sessionId":"${Fixtures.CHAT}","used":1,"size":2}"""),
+        )
+        assertTrue(model.items.isEmpty())
+        assertEquals(5L, model.lastSeq)
+
+        model = TranscriptFold.apply(model, 6, SessionEvent.Malformed(WsEventType.MessageChunk, JsonNull, "bad"))
+        assertTrue(model.items.isEmpty())
+        assertEquals(6L, model.lastSeq)
+    }
+
+    @Test
+    fun `a permission card with only a reject option offers no allow`() {
+        val card = PermissionCard(
+            requestId = "p",
+            sessionId = chat,
+            agentId = null,
+            title = "t",
+            kind = ToolKind.Other,
+            toolCallId = null,
+            options = listOf(
+                dev.usetroupe.android.core.model.PermissionOption(
+                    optionId = "no",
+                    name = "Deny",
+                    kind = dev.usetroupe.android.core.model.PermissionOptionKind.RejectOnce,
+                ),
+            ),
+        )
+        assertNull(card.allowOption)
+        assertNotNull(card.denyOption)
+    }
+
+    @Test
+    fun `file diffs count lines without a trailing phantom`() {
+        assertEquals(0L, FileDiff("a", null, "").addedLines)
+        assertEquals(1L, FileDiff("a", null, "one").addedLines)
+        assertEquals(2L, FileDiff("a", null, "one\ntwo").addedLines)
+        assertEquals(2L, FileDiff("a", null, "one\ntwo\n").addedLines)
+        assertEquals(0L, FileDiff("a", null, "new").removedLines)
+    }
+
+    private fun chunk(seq: Long, text: String, role: String = "agent", messageId: String? = null): SessionEvent {
+        val id = if (messageId != null) ",\"messageId\":\"$messageId\"" else ""
+        return Fixtures.typed(
+            WsEventType.MessageChunk,
+            """{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}","role":"$role","content":{"type":"text","text":"$text"}$id}""",
+        )
+    }
+
+}
