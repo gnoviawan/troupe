@@ -1397,9 +1397,16 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
             !message.steered &&
             !message.id.startsWith(SWITCH_SPLICE_ID_PREFIX)
         )
+      // A row stamped with another turn is another prompt, even with the
+      // same text (a second device sending it again): only a row with no turn
+      // of its own (an unconfirmed draft) is matched by its text.
+      const otherTurn =
+        Boolean(e.turnId) &&
+        trailingUser?.id.startsWith('turn:') === true &&
+        trailingUser.id !== `turn:${e.turnId}`
       const duplicate =
         (e.turnId && list.some((message) => message.id === `turn:${e.turnId}`)) ||
-        (trailingUser && sameBlocks(trailingUser.blocks, content))
+        (trailingUser && !otherTurn && sameBlocks(trailingUser.blocks, content))
       // Issue #838: a live `user_prompt` echo means a turn is running — the
       // sending tab set `activeTurn` itself, but a second device (or a
       // reloaded tab that reconnected mid-turn) only sees this echo. Mark the
