@@ -40,6 +40,23 @@ function seedStore(fixture: Fixture, screen: Screen): Store {
   return store
 }
 
+/** `SavedHost` records (`lib/saved-hosts.ts`) for every fixture host but the page's own. */
+function savedHosts(fixture: Fixture) {
+  return fixture.hosts
+    .filter((host) => host.id !== fixture.activeHostId)
+    .map((host) => {
+      const seen = fixture.now - host.lastSeenAgoMs
+      const url = host.route === 'relay' ? 'https://connect.usetroupe.dev' : `https://${host.id}.example.com`
+      return {
+        id: host.id,
+        displayName: host.name,
+        publicSpki: `spki-${host.id}`,
+        routes: [{ kind: host.route, url, source: 'manual', firstSeenAt: seen, lastSeenAt: seen }],
+        archived: false
+      }
+    })
+}
+
 async function settle(page: Page): Promise<void> {
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(1_500)
@@ -111,7 +128,7 @@ export async function captureScreen(
     locale: 'en-US'
   })
   await context.addInitScript(
-    ({ deviceId, now }) => {
+    ({ deviceId, now, savedHosts }) => {
       localStorage.setItem('termul.deviceId', deviceId)
       localStorage.setItem('termul.renameNotice', 'dismissed')
       const RealDate = Date
@@ -128,8 +145,20 @@ export async function captureScreen(
       }
       // biome-ignore lint/suspicious/noGlobalAssign: the page clock is pinned to the fixture's
       Date = FixedDate as DateConstructor
+      // The other saved computers, in the client's saved-hosts database (`lib/remote-db.ts`).
+      const open = indexedDB.open('troupe-remote-v1', 3)
+      open.onupgradeneeded = () => {
+        open.result.createObjectStore('hosts', { keyPath: 'id' })
+        open.result.createObjectStore('keys')
+        open.result.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] })
+      }
+      open.onsuccess = () => {
+        const tx = open.result.transaction('hosts', 'readwrite')
+        for (const host of savedHosts) tx.objectStore('hosts').put(host)
+        tx.oncomplete = () => open.result.close()
+      }
     },
-    { deviceId: DEVICE_ID, now: fixture.now }
+    { deviceId: DEVICE_ID, now: fixture.now, savedHosts: savedHosts(fixture) }
   )
   const log = await installStubHost(
     context,
@@ -155,6 +184,28 @@ export async function captureScreen(
   try {
     await page.goto(`${ORIGIN}/`)
     await reach(page, screen)
+    if (process.env.PARITY_DEBUG) {
+      const saved = await page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            const open = indexedDB.open('troupe-remote-v1')
+            open.onsuccess = () => {
+              const all = open.result.transaction('hosts').objectStore('hosts').getAll()
+              all.onsuccess = () => resolve(all.result)
+            }
+          })
+      )
+      console.error(`[capture] saved hosts ${JSON.stringify(saved)}`)
+      const dom = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('[data-testid], [aria-label], input, textarea, header, nav, footer'))
+          .map((el) => {
+            const r = el.getBoundingClientRect()
+            return `${el.tagName.toLowerCase()} testid=${el.getAttribute('data-testid')} label=${el.getAttribute('aria-label')} ph=${el.getAttribute('placeholder')} [${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}]`
+          })
+          .join('\n')
+      )
+      writeFileSync(join(out, `${screen.name}.dom.txt`), dom)
+    }
     await settle(page)
     await page.screenshot({ path: join(out, `${screen.name}.png`) })
     writeFileSync(

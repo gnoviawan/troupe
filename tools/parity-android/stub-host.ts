@@ -43,6 +43,29 @@ export function projectSummaries(fixture: Fixture) {
   }))
 }
 
+/** `AcpCatalog` (`src/shared/types/acp-catalog.types.ts`) with the fixture's agents. */
+export function catalog(fixture: Fixture) {
+  return {
+    host: {
+      os: 'linux',
+      arch: 'x86_64',
+      runtimes: { npx: true, uvx: true, node: true, bun: true, python3: true, npm: true, nodeMajor: 22 }
+    },
+    agents: fixture.agents.map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      version: '1.0.0',
+      description: agent.name,
+      source: 'bundled',
+      distribution: { npx: { package: `@parity/${agent.id}@1.0.0`, args: [] } },
+      runtimeRequirements: ['npx'],
+      status: agent.status,
+      platformTargets: [],
+      installed: agent.command ? { command: agent.command, args: [] } : null
+    }))
+  }
+}
+
 /** The live agent that owns every fixture chat (`ws-reply.json` `list_agents`). */
 export function agentSummaries(fixture: Fixture) {
   const agent = fixture.runtimeAgent
@@ -225,6 +248,19 @@ function wsReply(
       })
     case 'ping':
       return ok({})
+    case 'connect.status': {
+      // `handwritten.json` `connect.status`: the page host's own Connect link.
+      const self = fixture.hosts.find((host) => host.id === fixture.activeHostId)
+      return ok({
+        linked: true,
+        connectUrl: 'https://connect.usetroupe.dev',
+        hostId: self?.id ?? null,
+        displayName: self?.name ?? null,
+        e2eeOnly: false,
+        workspaceRoot: '/src',
+        relayConnected: true
+      })
+    }
     case 'list_claude_accounts':
     case 'list_codex_accounts':
     case 'list_antigravity_accounts':
@@ -243,6 +279,21 @@ function wsReply(
       return ok(persistedSessions(fixture))
     case 'list_agents':
       return ok(agentSummaries(fixture))
+    case 'spawn_agent': {
+      // The launcher warms its agent; answer with a second runtime agent (`ws-reply.json` `spawn_agent`).
+      const summary = agentSummaries(fixture)[0]
+      const config = (payload.config ?? {}) as { configId?: string }
+      return ok({
+        agentId: 'agent-launcher',
+        capabilities: summary.capabilities,
+        authMethods: [],
+        hostAuthReady: true,
+        stableNamespace: `config:${config.configId ?? summary.configId}`
+      })
+    }
+    case 'create_session':
+      // The launcher's warm session (`ws-reply.json` `create_session`); it stays empty.
+      return ok({ sessionId: 'launcher-session' })
     case 'get_session_payload':
     case 'get_session_payload_tail':
     case 'get_session_payload_before':
@@ -282,6 +333,8 @@ export async function installStubHost(
         })
       case '/log/frontend-error':
         return json({})
+      case '/acp/catalog':
+        return json({ success: true, data: catalog(fixture) })
     }
     if (await serve(route, url.pathname)) return
     log.unknownHttp.add(`${route.request().method()} ${url.pathname}`)
