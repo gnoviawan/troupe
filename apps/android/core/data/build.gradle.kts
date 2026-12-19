@@ -20,6 +20,10 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.room.runtime)
+    // ProcessLifecycleOwner: the session manager's foreground/background signal.
+    implementation(libs.androidx.lifecycle.process)
     ksp(libs.androidx.room.compiler)
+    // The migration test builds a v1 database from a test-only @Database.
+    kspTest(libs.androidx.room.compiler)
     testImplementation(libs.robolectric)
 }
