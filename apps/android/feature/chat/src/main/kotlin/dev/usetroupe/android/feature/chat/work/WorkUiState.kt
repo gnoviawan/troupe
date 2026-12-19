@@ -1,7 +1,7 @@
 package dev.usetroupe.android.feature.chat.work
 
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import dev.usetroupe.android.core.model.BackgroundCommand
 
 /**
@@ -165,7 +165,12 @@ data class WorkEnvironment(
     val onEvent: (WorkEvent) -> Unit = {},
 )
 
-val LocalWorkEnvironment = staticCompositionLocalOf { WorkEnvironment() }
+/**
+ * Dynamic, not static: [WorkEnvironment.nowMs] ticks every second while a turn runs, and a static
+ * local would recompose the whole chat column under [ChatWorkScreen] (transcript, every visible row,
+ * composer) on each tick. A dynamic one recomposes only the rows that read it.
+ */
+val LocalWorkEnvironment = compositionLocalOf { WorkEnvironment() }
 
 /** The environment a [ChatWorkUiState] implies. */
 fun ChatWorkUiState.environment(onEvent: (WorkEvent) -> Unit): WorkEnvironment = WorkEnvironment(

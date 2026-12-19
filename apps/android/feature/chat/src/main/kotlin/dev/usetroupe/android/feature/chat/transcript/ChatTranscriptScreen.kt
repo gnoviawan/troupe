@@ -101,6 +101,11 @@ fun ChatTranscriptScreen(
                     if (state.phase != ChatPhase.Ready) {
                         ChatPhaseScreen(state.phase, onEvent)
                     } else {
+                        // The row lambda captures only what rows draw with, not the whole state: a new
+                        // state (every transcript update) keeps the same lambda, so rows that did not
+                        // change skip.
+                        val notesEnabled = state.notesEnabled
+                        val filePathLinks = state.filePathLinks
                         TimelineStage(
                             empty = state.rows.isEmpty() && !state.runningIndicator,
                             hero = { ChatEmptyState(state.hero) },
@@ -112,7 +117,8 @@ fun ChatTranscriptScreen(
                                         TranscriptRowContent(
                                             row = row,
                                             selecting = row.key == selectingKey,
-                                            state = state,
+                                            notesEnabled = notesEnabled,
+                                            filePathLinks = filePathLinks,
                                             callbacks = callbacks,
                                             agentWork = agentWork,
                                         )
@@ -189,13 +195,14 @@ private fun TimelineStage(empty: Boolean, hero: @Composable () -> Unit, transcri
 private fun TranscriptRowContent(
     row: TranscriptRow,
     selecting: Boolean,
-    state: ChatTranscriptUiState,
+    notesEnabled: Boolean,
+    filePathLinks: Boolean,
     callbacks: MessageCallbacks,
     agentWork: @Composable (TranscriptRow.AgentWork) -> Unit,
 ) {
     when (row) {
-        is TranscriptRow.User -> UserMessage(row, selecting, state.notesEnabled, callbacks)
-        is TranscriptRow.Assistant -> AssistantMessage(row, selecting, state.notesEnabled, state.filePathLinks, callbacks)
+        is TranscriptRow.User -> UserMessage(row, selecting, notesEnabled, callbacks)
+        is TranscriptRow.Assistant -> AssistantMessage(row, selecting, notesEnabled, filePathLinks, callbacks)
         is TranscriptRow.AgentSwitch -> AgentSwitchSeparator(row)
         is TranscriptRow.AgentReloaded -> AgentReloadedDivider()
         is TranscriptRow.AgentWork -> agentWork(row)

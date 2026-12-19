@@ -51,6 +51,31 @@ class WorkMappingTest {
     private fun TranscriptRow.AgentWork.payload() = work as WorkTranscriptItem
 
     @Test
+    fun aPrependedPageKeepsEveryRowKeyButTheLeadingTurnsWorkRow() {
+        fun reply(seq: Long, text: String) = TranscriptItem.AssistantText("snapshot:agent:$seq", seq, "snapshot:agent:$seq", text, streaming = false)
+        val tail = TranscriptModel(
+            chatId = SessionId(WorkFixtures.CHAT),
+            items = listOf(
+                reply(50, "Reading the file first."),
+                TranscriptItem.ToolCall(key = "tool:read-1", seq = 51, toolCallId = "read-1", title = "Read a.kt", kind = ToolKind.Read, status = ToolCallStatus.Completed),
+                reply(55, "final answer"),
+                TranscriptItem.UserMessage("turn:t2", 60, TurnId("t2"), listOf(ContentBlock.Text("next")), "next"),
+                reply(62, "done"),
+            ),
+        )
+        val page = TranscriptItem.UserMessage("user:seq-3", 3, null, listOf(ContentBlock.Text("earlier")), "earlier")
+
+        val before = WorkMapping.rows(tail).map { it.key }
+        val after = WorkMapping.rows(tail.copy(items = listOf(page) + tail.items)).map { it.key }
+
+        // The tail starts mid-turn: its work row is keyed by the turn's first item until the page
+        // above brings the user message. Every other row keeps its key, so the list can hold its
+        // place by key; the transcript list anchors past the re-keyed row (`anchorAfterRekey`).
+        assertEquals(listOf("activity:snapshot:agent:50", "snapshot:agent:55", "turn:t2", "snapshot:agent:62"), before)
+        assertEquals(listOf("user:seq-3", "activity:user:seq-3", "snapshot:agent:55", "turn:t2", "snapshot:agent:62"), after)
+    }
+
+    @Test
     fun aFinishedTurnIsItsUserRowOneFoldedActivityAndTheReply() {
         val rows = WorkMapping.rows(settled)
         assertEquals(listOf("turn:t2", "activity:turn:t2", "msg:agent:m2"), rows.map { it.key })

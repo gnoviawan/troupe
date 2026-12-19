@@ -33,6 +33,26 @@ class TranscriptLogicTest {
     }
 
     @Test
+    fun aPrependThatKeepsTheFirstVisibleKeyIsLeftToTheList() {
+        val old = listOf("turn:t2", "activity:turn:t2", "snapshot:agent:55")
+        val new = listOf("user:seq-3", "activity:user:seq-3", "snapshot:agent:4") + old
+        assertNull(TranscriptFollow.anchorAfterRekey(old, new, firstVisible = 0))
+    }
+
+    @Test
+    fun aRekeyedLeadingWorkRowKeepsTheReadersPlace() {
+        // The tail starts mid-turn: its work row is keyed by the turn's first item until the page
+        // above brings the turn's user message.
+        val old = listOf("activity:snapshot:agent:50", "snapshot:agent:55", "turn:t2", "activity:turn:t2")
+        val new = listOf("user:seq-3", "activity:user:seq-3", "snapshot:agent:55", "turn:t2", "activity:turn:t2")
+        // The re-keyed row sits right above the reply that survived, as it did before.
+        assertEquals(1, TranscriptFollow.anchorAfterRekey(old, new, firstVisible = 0))
+        assertNull(TranscriptFollow.anchorAfterRekey(old, new, firstVisible = 2))
+        assertNull(TranscriptFollow.anchorAfterRekey(old, listOf("x", "y"), firstVisible = 0))
+        assertNull(TranscriptFollow.anchorAfterRekey(emptyList(), new, firstVisible = 0))
+    }
+
+    @Test
     fun repinsOnlyWhenScrollingTowardNewerWithinThreshold() {
         assertTrue(TranscriptFollow.repins(towardNewer = true, distancePx = 40, thresholdPx = 144))
         assertFalse(TranscriptFollow.repins(towardNewer = false, distancePx = 0, thresholdPx = 144))

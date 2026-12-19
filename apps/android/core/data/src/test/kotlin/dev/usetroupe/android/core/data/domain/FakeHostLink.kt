@@ -38,6 +38,7 @@ class FakeHostLink : HostLink {
     private val handlers = mutableMapOf<String, (Any?) -> WsResult<Any>>()
     private val watchFlows = mutableMapOf<String, MutableSharedFlow<WatchUpdate>>()
     private val streams = mutableMapOf<String, FakeSessionStream>()
+    private val holds = mutableMapOf<String, CompletableDeferred<Unit>>()
 
     val calls = mutableListOf<Call>()
     val sentPrompts = mutableListOf<SendPromptPayload>()
@@ -71,6 +72,9 @@ class FakeHostLink : HostLink {
             MutableSharedFlow(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         }
 
+    /** Holds every [type] request until the returned gate completes. */
+    fun hold(type: WsRequestType): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also { holds[type.value] = it }
+
     fun stream(chatId: String): FakeSessionStream = streams.getOrPut(chatId) { FakeSessionStream(SessionId(chatId)) }
 
     fun callsOf(type: WsRequestType): List<Call> = calls.filter { it.type == type.value }
@@ -79,6 +83,7 @@ class FakeHostLink : HostLink {
 
     override suspend fun <P, R> request(method: WsMethod<P, R>, payload: P): WsResult<R> {
         calls += Call(method.type.value, payload, null)
+        holds[method.type.value]?.await()
         return dispatch(method, payload)
     }
 
@@ -142,10 +147,16 @@ class FakeTranscriptCache : TranscriptCache {
     val events = mutableMapOf<String, MutableList<CachedEvent>>()
     val chats = mutableMapOf<String, CachedChat>()
 
+    /** Writes so far; a test sets [appendGate] to hold each write until it completes. */
+    var appendCalls: Int = 0
+    var appendGate: CompletableDeferred<Unit>? = null
+
     override suspend fun recentEvents(sessionId: String, limit: Int): List<CachedEvent> =
         events[sessionId].orEmpty().takeLast(limit)
 
     override suspend fun appendEvents(sessionId: String, events: List<CachedEvent>, keep: Int) {
+        appendCalls++
+        appendGate?.await()
         val list = this.events.getOrPut(sessionId) { mutableListOf() }
         for (event in events) {
             val index = list.indexOfFirst { it.seq == event.seq }

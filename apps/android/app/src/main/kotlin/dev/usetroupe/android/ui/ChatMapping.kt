@@ -50,6 +50,7 @@ object ChatMapping {
         olderPhase: OlderHistoryPhase,
         projectName: String?,
         quick: Boolean,
+        projection: WorkProjection? = null,
     ): ChatTranscriptUiState {
         val hero = EmptyHero(projectName = projectName, quick = quick)
         val phase = when {
@@ -61,7 +62,7 @@ object ChatMapping {
         if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero)
         return ChatTranscriptUiState(
             phase = phase,
-            rows = WorkMapping.rows(model),
+            rows = WorkMapping.rows(model, projection ?: WorkMapping.project(model)),
             runningIndicator = model.busy,
             olderHistory = OlderHistory(phase = olderPhase, atHead = !model.hasOlder),
             hero = hero,
