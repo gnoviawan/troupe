@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 16, tested 10, todo 835.
+Progress on rows that aren't skipped: no property 2, partial 17, tested 10, todo 834.
 
 ## Rows
 
@@ -480,7 +480,7 @@ Progress on rows that aren't skipped: no property 2, partial 16, tested 10, todo
 | `9e60ff873` | 2026-10-17 | #1305 | worktree | in scope | todo |  |  | fix(worktree): preview merges with git merge-tree (#1305) |
 | `05cc50779` | 2026-10-17 | #913 | agents | needs Rune check | todo |  |  | fix(agents): stack welcome sign-in actions above the prompt (#913) |
 | `284c9ba73` | 2026-10-17 | #1248 | chat | in scope | todo |  |  | fix(chat): match restored Changed files counts to the live diff on large rewrites (#1248) |
-| `eeb92153a` | 2026-10-17 | #1296 | acp | in scope | todo |  |  | fix(acp): skip slash-command lists older than the one a session holds (#1296) |
+| `eeb92153a` | 2026-10-17 | #1296 | acp | in scope | partial | Rune model: within one log, the newest record's command list wins in any order through either path; another log or an unpointed list always installs (tested). Host newest_command_list carrying its seq: P1.4 | `the_newest_records_list_wins_in_any_order`, `a_new_log_or_an_unpointed_list_always_installs` in `apps/rune/crates/model/src/acp/commands_props_tests.rs` | fix(acp): skip slash-command lists older than the one a session holds (#1296) |
 | `ff6da6fa4` | 2026-10-17 | #1241 | search | in scope | todo |  |  | fix(search): return root-relative file-name hits on desktop and open them in the explorer (#1241) |
 | `df527b900` | 2026-10-17 | #1249 | acp | in scope | todo |  |  | fix(acp): check the agent registry on every surface and warn when the check fell back to the cache (#1249) |
 | `36f477e5e` | 2026-10-17 | #1188 | chat | needs Rune check | todo |  |  | fix(chat): show agent error code and data in the error notice (#1188) |
