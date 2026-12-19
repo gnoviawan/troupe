@@ -160,7 +160,8 @@ private fun paint(svg: String, brand: AgentBrand?, dark: Boolean, tint: Color): 
     val defs = "<defs><linearGradient id=\"agent-brand\" x1=\"0\" y1=\"1\" x2=\"1\" y2=\"0\">" +
         "<stop offset=\"0\" stop-color=\"${stops.first}\"/><stop offset=\"1\" stop-color=\"${stops.second}\"/>" +
         "</linearGradient></defs><style>path{fill:url(#agent-brand)}</style>"
-    return coloured.replaceFirst(Regex("<svg\\b[^>]*>")) { it.value + defs }
+    val end = Regex("<svg\\b[^>]*>").find(coloured)?.range?.last?.plus(1) ?: return coloured
+    return coloured.substring(0, end) + defs + coloured.substring(end)
 }
 
 private fun hex(color: Color): String = "#%06X".format(color.toArgb() and 0xFFFFFF)
