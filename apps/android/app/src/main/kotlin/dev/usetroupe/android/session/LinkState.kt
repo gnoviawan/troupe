@@ -1,0 +1,68 @@
+package dev.usetroupe.android.session
+
+import dev.usetroupe.android.core.data.session.HostSessionState
+import dev.usetroupe.android.core.data.session.HostStatus
+import dev.usetroupe.android.core.net.ws.RefusalReason
+
+/**
+ * Where the shown host's connection stands, in the words the screens need. It is a pure
+ * projection of [HostSessionState] so the ViewModels and their tests never build a socket.
+ *
+ * Only [NeedsPairing], [PolicyOff] and [Refused] ask the user to act. Every other state heals
+ * by itself: there is no Reconnect button for a transient drop (W1 `HostStatus`).
+ */
+sealed interface LinkState {
+    /** Not started yet, or stopped. */
+    data object Offline : LinkState
+
+    /** The first connect since start. */
+    data object Connecting : LinkState
+
+    /** Retrying on its own after a drop; shown quietly. */
+    data class Reconnecting(val attempt: Int) : LinkState
+
+    /** Signed in. [write] is the host's `capabilities.write`. */
+    data class Connected(val write: Boolean) : LinkState
+
+    /** Waiting for the host owner to approve this device. */
+    data class Pending(val approvalCode: String?) : LinkState
+
+    /** The host no longer trusts this device: pair again. [rejected] is a refusal by the owner. */
+    data class NeedsPairing(val rejected: Boolean) : LinkState
+
+    /** `REMOTE_POLICY_OFF`: remote access is turned off on the host. */
+    data object PolicyOff : LinkState
+
+    /** Terminal for another reason (host key changed, protocol mismatch, no usable route). */
+    data class Refused(val message: String) : LinkState
+
+    val needsUserAction: Boolean
+        get() = this is NeedsPairing || this is PolicyOff || this is Refused
+
+    companion object {
+        fun of(state: HostSessionState?): LinkState = when (val status = state?.status) {
+            null, HostStatus.Offline -> Offline
+            HostStatus.Connecting -> Connecting
+            is HostStatus.Reconnecting -> Reconnecting(status.attempt)
+            is HostStatus.Connected -> Connected(state.write)
+            is HostStatus.PendingApproval -> Pending(status.approvalCode ?: state.approvalCode)
+            is HostStatus.NeedsPairing -> NeedsPairing(rejected = status.reason is RefusalReason.Rejected)
+            is HostStatus.Refused -> refused(status.reason)
+        }
+
+        private fun refused(reason: RefusalReason): LinkState = when (reason) {
+            RefusalReason.RemotePolicyOff -> PolicyOff
+            RefusalReason.NoCredential -> NeedsPairing(rejected = false)
+            is RefusalReason.Rejected -> NeedsPairing(rejected = true)
+            is RefusalReason.Revoked, is RefusalReason.RePair -> NeedsPairing(rejected = false)
+            RefusalReason.HostKeyChanged ->
+                Refused("This computer's key changed. Remove it and pair again if you trust it.")
+            is RefusalReason.HostIdMismatch -> Refused("This address answered as a different computer.")
+            is RefusalReason.ProtocolMismatch -> Refused("This computer runs a Troupe version this app cannot talk to.")
+            RefusalReason.InsecureRoute ->
+                Refused("This computer is only reachable over plain http, which this app does not use.")
+            is RefusalReason.InvalidRoute -> Refused("This computer has no address this phone can reach.")
+            is RefusalReason.Unauthorized -> Refused(reason.message.ifBlank { "This computer refused the sign-in." })
+        }
+    }
+}

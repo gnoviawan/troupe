@@ -1,0 +1,139 @@
+package dev.usetroupe.android.session
+
+import dev.usetroupe.android.core.data.domain.ChatSummary
+import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.ControlResult
+import dev.usetroupe.android.core.data.domain.HostDomain
+import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.data.domain.OlderResult
+import dev.usetroupe.android.core.data.domain.PermissionResult
+import dev.usetroupe.android.core.data.domain.Project
+import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.ReopenResult
+import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.StopResult
+import dev.usetroupe.android.core.data.domain.SubmitResult
+import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.ProjectId
+import dev.usetroupe.android.core.model.SessionId
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.json.JsonPrimitive
+
+/**
+ * Everything the screens ask of one connected host: the W2 repositories behind one seam, so the
+ * ViewModels are tested against a fake and the production object is a thin pass-through
+ * ([DomainWorkspace]). Only the active host has a workspace on screen at a time; switching
+ * project goes through [selectProject] and never touches the connection.
+ */
+interface HostWorkspace {
+    val hostId: String
+    val projects: StateFlow<ProjectsState>
+    val chats: StateFlow<List<ChatSummary>>
+    val agentEntries: StateFlow<List<ComposerAgentEntry>>
+
+    fun selectProject(projectId: ProjectId?)
+
+    /** Re-reads what has no watch: the chat index, live agents and the agent catalog. */
+    suspend fun refresh()
+
+    suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel>
+
+    fun closeTranscript(chatId: SessionId)
+
+    suspend fun loadOlder(chatId: SessionId): OlderResult
+
+    fun prompt(chatId: SessionId): StateFlow<PromptState>
+
+    fun controls(chatId: SessionId): StateFlow<SessionControls>
+
+    /** The live agent that owns [chatId], if any. */
+    fun agentFor(chatId: SessionId): AgentId?
+
+    fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult
+
+    fun cancelQueued(chatId: SessionId, queuedId: String)
+
+    suspend fun stop(chatId: SessionId): StopResult
+
+    suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult
+
+    suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?): NewChatResult
+
+    suspend fun reopen(chat: ChatSummary): ReopenResult
+
+    suspend fun markRead(chatId: SessionId)
+
+    suspend fun setModel(chatId: SessionId, agentId: AgentId, modelId: String): ControlResult
+
+    suspend fun setMode(chatId: SessionId, agentId: AgentId, modeId: String): ControlResult
+
+    suspend fun setOption(chatId: SessionId, agentId: AgentId, optionId: String, value: JsonPrimitive): ControlResult
+}
+
+/** [HostWorkspace] over one W2 [HostDomain]. */
+class DomainWorkspace(override val hostId: String, private val domain: HostDomain) : HostWorkspace {
+    override val projects: StateFlow<ProjectsState> get() = domain.projects.state
+    override val chats: StateFlow<List<ChatSummary>> get() = domain.chats.chats
+    override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
+
+    override fun selectProject(projectId: ProjectId?) = domain.projects.select(projectId)
+
+    override suspend fun refresh() {
+        domain.chats.refresh()
+        domain.agents.refresh()
+        domain.picker.refresh()
+    }
+
+    override suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel> =
+        domain.transcript.open(chatId, domain.agents.agentFor(chatId)?.id)
+
+    override fun closeTranscript(chatId: SessionId) = domain.transcript.close(chatId)
+
+    override suspend fun loadOlder(chatId: SessionId): OlderResult = domain.transcript.older(chatId)
+
+    override fun prompt(chatId: SessionId): StateFlow<PromptState> = domain.actions.prompt(chatId)
+
+    override fun controls(chatId: SessionId): StateFlow<SessionControls> = domain.picker.controlsFor(chatId)
+
+    override fun agentFor(chatId: SessionId): AgentId? = domain.agents.agentFor(chatId)?.id
+
+    override fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult =
+        domain.actions.submit(chatId, agentId, text)
+
+    override fun cancelQueued(chatId: SessionId, queuedId: String) = domain.actions.cancelQueued(chatId, queuedId)
+
+    override suspend fun stop(chatId: SessionId): StopResult = domain.actions.stop(chatId)
+
+    override suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult =
+        domain.actions.answerPermission(requestId, agentId, optionId)
+
+    override suspend fun newChat(
+        project: Project?,
+        entry: ComposerAgentEntry,
+        draft: String,
+        modelId: String?,
+    ): NewChatResult = domain.actions.newChat(project, entry, draft = draft, modelId = modelId)
+
+    override suspend fun reopen(chat: ChatSummary): ReopenResult = domain.actions.openChat(chat)
+
+    override suspend fun markRead(chatId: SessionId) {
+        domain.chats.markRead(chatId)
+    }
+
+    override suspend fun setModel(chatId: SessionId, agentId: AgentId, modelId: String): ControlResult =
+        domain.picker.setModel(chatId, agentId, modelId)
+
+    override suspend fun setMode(chatId: SessionId, agentId: AgentId, modeId: String): ControlResult =
+        domain.picker.setMode(chatId, agentId, modeId)
+
+    override suspend fun setOption(
+        chatId: SessionId,
+        agentId: AgentId,
+        optionId: String,
+        value: JsonPrimitive,
+    ): ControlResult = domain.picker.setConfigOption(chatId, agentId, optionId, value)
+
+    fun close() = domain.close()
+}
