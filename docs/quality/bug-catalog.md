@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 20, tested 15, todo 826.
+Progress on rows that aren't skipped: no property 2, partial 20, tested 16, todo 825.
 
 ## Rows
 
@@ -136,7 +136,7 @@ Progress on rows that aren't skipped: no property 2, partial 20, tested 15, todo
 | `688173d9c` | 2026-12-11 | #2745 | rune | in scope | todo |  |  | fix(rune): reload selector refusals on agent change and never overwrite them after a failed read (#2745) |
 | `40f3feb74` | 2026-12-11 | #2759 | connect | needs Rune check | todo |  |  | fix(connect): recover failed cross-project launches in place, stop retry loops, and bound sign-out (#2759) |
 | `283f52f4d` | 2026-12-11 | #2746 | rune | in scope | todo |  |  | fix(rune): disable Chat Changes' Discard all while a git write runs (#2746) |
-| `75b9b6dc9` | 2026-12-11 | #2744 | rune | in scope | todo |  |  | fix(rune): warn when a launched chat skips MCP servers (#2744) |
+| `75b9b6dc9` | 2026-12-11 | #2744 | rune | in scope | tested | every enabled registry MCP server is either sent to the agent or named as skipped, never both, in order; disabled ones go nowhere; stdio always goes; HTTP and SSE go while capabilities are pending or when advertised | `every_enabled_server_is_sent_or_named_as_skipped` in `apps/rune/crates/model/src/acp/create_props_tests.rs` | fix(rune): warn when a launched chat skips MCP servers (#2744) |
 | `d4ef3b491` | 2026-12-11 | #2726 | rune | in scope | todo |  |  | fix(rune): editor saves survive renames and queued saves keep their toasts (#2726) |
 | `03f6c5f58` | 2026-12-11 | #2737 | rune | in scope | todo |  |  | fix(rune): wrap long field title in question-batch stepper (#2737) |
 | `a2d5b224d` | 2026-12-11 | #2725 | rune | in scope | todo |  |  | fix(rune): selected agent follows React on removal, folderless projects and moved chats (#2725) |
