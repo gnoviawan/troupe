@@ -13,7 +13,8 @@ package dev.usetroupe.android.feature.hosts
  *   `src/renderer/components/DevicePendingScreen.tsx`, `components/RemotePolicyOffScreen.tsx`
  * - `src/renderer/components/chat/AgentChatPanel.tsx` (transport pill)
  * - `src/renderer/components/DeviceChangesBanner.tsx` + `lib/device-changes-request.ts`
- * - `src/renderer/components/onboarding/*` (first run)
+ * - `src/renderer/components/onboarding/` (`Onboarding.tsx`, `OnboardingFrame.tsx`, `WelcomeStep.tsx`,
+ *   `AgentsStep.tsx`, `AgentSetupRow.tsx`, `ProjectStep.tsx`) — first run
  *
  * Placeholders are `{name}` / `{host}` / `{code}` / `{login}` / `{rel}` / `{n}` / `{device}` and are
  * filled by [fill]. Unknown placeholders stay as written, like the PWA's `fillCopy`.

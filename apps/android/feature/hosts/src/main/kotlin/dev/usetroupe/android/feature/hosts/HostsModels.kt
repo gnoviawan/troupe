@@ -311,7 +311,7 @@ sealed interface DeviceChangesEvent {
 }
 
 // ---------------------------------------------------------------------------------------------
-// First run (`components/onboarding/*`)
+// First run (`components/onboarding/Onboarding.tsx`)
 // ---------------------------------------------------------------------------------------------
 
 enum class FirstRunStep { Welcome, Agents, Project }
