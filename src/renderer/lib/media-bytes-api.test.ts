@@ -20,7 +20,7 @@ import {
   setActiveRemoteRoute
 } from './active-remote-route'
 import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
-import { readMediaBytes } from './media-bytes-api'
+import { MEDIA_WINDOW_BYTES, readMediaBytes } from './media-bytes-api'
 
 /** jsdom's Blob lacks `arrayBuffer()`; a fetch Response's Blob is Node's and has it. */
 function blobText(blob: Blob): Promise<string> {
@@ -128,7 +128,9 @@ describe('readMediaBytes on web', () => {
     const result = await readMediaBytes('/proj/my chart.png')
 
     const [url, init] = fetchMock.mock.calls[0]
-    expect(url).toBe(`${window.location.origin}/fs/raw?path=%2Fproj%2Fmy%20chart.png`)
+    expect(url).toBe(
+      `${window.location.origin}/fs/raw?path=%2Fproj%2Fmy%20chart.png&offset=0&length=${MEDIA_WINDOW_BYTES}`
+    )
     expect(init.headers).toEqual({ Authorization: 'Bearer t0ken' })
     if (!result.success) throw new Error(result.error)
     expect(result.data.type).toBe('image/png')
@@ -209,6 +211,78 @@ describe('readMediaBytes on web', () => {
     })
   })
 
+  function partial(bytes: Uint8Array): Response {
+    return new Response(bytes, { status: 206, headers: { 'content-type': 'video/mp4' } })
+  }
+
+  function windowOffsets(): number[] {
+    return fetchMock.mock.calls.map(([url]) =>
+      Number(new URL(String(url)).searchParams.get('offset'))
+    )
+  }
+
+  it('reads a large file window by window and joins the pieces', async () => {
+    fetchMock
+      .mockResolvedValueOnce(partial(new Uint8Array(MEDIA_WINDOW_BYTES).fill(65)))
+      .mockResolvedValueOnce(partial(new Uint8Array(MEDIA_WINDOW_BYTES).fill(66)))
+      .mockResolvedValueOnce(partial(new Uint8Array([67, 67, 67])))
+
+    const result = await readMediaBytes('/proj/clip.mp4')
+
+    expect(windowOffsets()).toEqual([0, MEDIA_WINDOW_BYTES, 2 * MEDIA_WINDOW_BYTES])
+    if (!result.success) throw new Error(result.error)
+    expect(result.data.size).toBe(2 * MEDIA_WINDOW_BYTES + 3)
+    expect(result.data.type).toBe('video/mp4')
+    expect(
+      (await blobText(result.data)).slice(MEDIA_WINDOW_BYTES - 1, MEDIA_WINDOW_BYTES + 1)
+    ).toBe('AB')
+  })
+
+  it('stops at 416 when the file ends exactly on a window boundary', async () => {
+    fetchMock
+      .mockResolvedValueOnce(partial(new Uint8Array(MEDIA_WINDOW_BYTES).fill(65)))
+      .mockResolvedValueOnce(new Response(null, { status: 416 }))
+
+    const result = await readMediaBytes('/proj/clip.mp4')
+
+    expect(windowOffsets()).toEqual([0, MEDIA_WINDOW_BYTES])
+    if (!result.success) throw new Error(result.error)
+    expect(result.data.size).toBe(MEDIA_WINDOW_BYTES)
+  })
+
+  it('takes a 200 as the whole file, as a host without windows answers', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(new Uint8Array(MEDIA_WINDOW_BYTES + 5).fill(65), {
+        headers: { 'content-type': 'video/mp4' }
+      })
+    )
+
+    const result = await readMediaBytes('/proj/clip.mp4')
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    if (!result.success) throw new Error(result.error)
+    expect(result.data.size).toBe(MEDIA_WINDOW_BYTES + 5)
+  })
+
+  it('fails the read when a later window fails', async () => {
+    fetchMock
+      .mockResolvedValueOnce(partial(new Uint8Array(MEDIA_WINDOW_BYTES).fill(65)))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ success: false, error: 'file not found', code: 'NOT_FOUND' }),
+          {
+            status: 404
+          }
+        )
+      )
+
+    expect(await readMediaBytes('/proj/clip.mp4')).toEqual({
+      success: false,
+      error: 'file not found',
+      code: 'NOT_FOUND'
+    })
+  })
+
   it('maps a thrown fetch to NETWORK_ERROR', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
 
@@ -242,7 +316,7 @@ describe('readMediaBytes on web', () => {
 describe('readMediaBytes through a Troupe Connect relay', () => {
   const fetchMock = vi.fn()
   const path = '/root/proj/frame-01.png'
-  const rawPath = `/fs/raw?path=${encodeURIComponent(path)}`
+  const rawPath = `/fs/raw?path=${encodeURIComponent(path)}&offset=0&length=${MEDIA_WINDOW_BYTES}`
 
   function adoptRelay(health: Response): void {
     setActiveHostId('host-1')

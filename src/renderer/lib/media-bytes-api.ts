@@ -85,11 +85,46 @@ async function readDesktop(path: string): Promise<MediaReadResult> {
   }
 }
 
-function readWeb(path: string): Promise<MediaReadResult> {
+/**
+ * Bytes per `/fs/raw` window. A relay carries each reply as one socket message
+ * (`http.invoke` caps it at 3 MiB), so a large file is read in windows.
+ */
+export const MEDIA_WINDOW_BYTES = 2 * 1024 * 1024
+
+type MediaWindow =
+  | { kind: 'whole'; bytes: Blob }
+  | { kind: 'part'; bytes: ArrayBuffer; type: string }
+  | { kind: 'past-end' }
+
+type WindowRead = { success: true; data: MediaWindow } | MediaReadFailure
+
+async function readWeb(path: string): Promise<MediaReadResult> {
+  const parts: ArrayBuffer[] = []
+  let type = ''
+  for (let offset = 0; ; offset += MEDIA_WINDOW_BYTES) {
+    const read = await readWindow(path, offset)
+    if (!read.success) return read
+    const slice = read.data
+    if (slice.kind === 'whole') return { success: true, data: slice.bytes }
+    if (slice.kind === 'past-end') break
+    parts.push(slice.bytes)
+    type ||= slice.type
+    if (slice.bytes.byteLength < MEDIA_WINDOW_BYTES) break
+  }
+  type ||= mediaMimeForPath(path) ?? 'application/octet-stream'
+  return { success: true, data: new Blob(parts, { type }) }
+}
+
+function windowRead(window: MediaWindow): WindowRead {
+  return { success: true, data: window }
+}
+
+/** A host that predates windows ignores them and answers the whole file (200). */
+function readWindow(path: string, offset: number): Promise<WindowRead> {
   return boundedFsRequest('readMediaBytes', async (signal) => {
     try {
       const res = await fetchServerWithAuth(
-        `/fs/raw?path=${encodeURIComponent(path)}`,
+        `/fs/raw?path=${encodeURIComponent(path)}&offset=${offset}&length=${MEDIA_WINDOW_BYTES}`,
         (auth) => ({
           method: 'GET',
           headers: auth,
@@ -97,7 +132,15 @@ function readWeb(path: string): Promise<MediaReadResult> {
         }),
         signal
       )
-      if (res.ok) return { success: true, data: await res.blob() }
+      if (res.status === 200) return windowRead({ kind: 'whole', bytes: await res.blob() })
+      if (res.status === 206) {
+        return windowRead({
+          kind: 'part',
+          bytes: await res.arrayBuffer(),
+          type: res.headers.get('content-type') ?? ''
+        })
+      }
+      if (res.status === 416) return windowRead({ kind: 'past-end' })
       const body: unknown = await res.json().catch(() => null)
       if (
         typeof body === 'object' &&
