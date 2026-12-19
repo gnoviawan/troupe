@@ -84,7 +84,7 @@ sealed interface AppSettingsEvent {
 
 /**
  * Copy. Group and row wording follows the web Preferences window (`pages/AppPreferences.tsx`,
- * `pages/app-preferences/*`, `remote-access-copy.ts`); rows the web client has no twin for are
+ * `pages/app-preferences/`, `remote-access-copy.ts`); rows the web client has no twin for are
  * written in the same voice.
  */
 object AppSettingsCopy {
