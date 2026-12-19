@@ -1496,7 +1496,7 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/isTauriContext\(\)/)
       expect(content).toMatch(/invoke<ArrayBuffer>\('read_media_bytes'/)
       expect(content).toMatch(/\/fs\/raw\?path=/)
-      expect(content).toMatch(/deviceFetch\(/)
+      expect(content).toMatch(/fetchServerWithAuth\(/)
       expect(content).toMatch(/boundedFsRequest\(/)
     })
 
