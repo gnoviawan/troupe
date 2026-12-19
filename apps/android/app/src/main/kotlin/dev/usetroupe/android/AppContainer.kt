@@ -1,7 +1,6 @@
 package dev.usetroupe.android
 
 import android.content.Context
-import android.os.Build
 import dev.usetroupe.android.connect.ClientConnectGateway
 import dev.usetroupe.android.connect.SignInCoordinator
 import dev.usetroupe.android.core.data.cache.ChatCache
@@ -15,6 +14,7 @@ import dev.usetroupe.android.core.data.host.HostRepository
 import dev.usetroupe.android.core.data.identity.InstallIdStore
 import dev.usetroupe.android.core.data.session.ConnectSessionStore
 import dev.usetroupe.android.core.data.session.ConnectivityNetworkMonitor
+import dev.usetroupe.android.core.data.session.DataStoreAppearanceSettings
 import dev.usetroupe.android.core.data.session.HostConnectionFactory
 import dev.usetroupe.android.core.data.session.HostSessionManager
 import dev.usetroupe.android.core.data.session.ProcessForegroundSignal
@@ -67,7 +67,9 @@ class AppContainer(context: Context) : AppGraph {
     /** One small DataStore read at start: the socket needs the install id before any connect. */
     private val installId = DeviceId(runBlocking(Dispatchers.IO) { InstallIdStore.create(app).installId() })
     private val clientInstanceId = UUID.randomUUID().toString()
-    private val deviceName = (Build.MODEL ?: "Android").take(80)
+
+    /** Read before the first frame, so the app opens in the chosen theme. */
+    override val appearance = runBlocking(Dispatchers.IO) { DataStoreAppearanceSettings.create(app) }
 
     private val credentials = RepositoryHostCredentialStore(hostRepository, db, hostKeys, installId)
     val enrollments = PendingEnrollments()

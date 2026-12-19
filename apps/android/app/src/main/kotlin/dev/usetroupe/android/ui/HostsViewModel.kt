@@ -113,7 +113,7 @@ class HostsViewModel(
     private val signIn: SignInPort,
     private val lastPlace: LastPlaceStore,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val connectionLog: (hostId: String?) -> List<String> = { ConnectionLog.lines(it, LOG_LINES) },
+    private val connectionLog: (hostId: String?) -> List<String> = { ConnectionLog.lines(it, ConnectionReport.LOG_LINES) },
     private val offlineChats: OfflineChats = OfflineChats.None,
     private val offlineAfterMs: Long = OFFLINE_AFTER_MS,
 ) : ViewModel() {
@@ -306,36 +306,7 @@ class HostsViewModel(
         return false
     }
 
-    /**
-     * The shown host's connection steps for a bug report: which computer, how it stands, the
-     * routes it has, then the newest [LOG_LINES] log lines. Nothing secret is in any of them.
-     */
-    private fun connectionReport(): String {
-        val hostId = sessions.activeHostId.value
-        val host = hosts.hosts.value?.firstOrNull { it.hostId == hostId }
-        val link = hostId?.let { sessions.links.value[it] }
-        val header = buildList {
-            add("Troupe connection log")
-            add("Computer: ${host?.name ?: "none"} (${hostId ?: "no computer shown"})")
-            add("State: ${describe(link)}")
-            host?.routes?.forEach { add("Route: ${it.kind.wire} ${it.url}") }
-            add("Fleet online: ${hostId?.let { hosts.fleet.value.online[it] } ?: "unknown"}")
-        }
-        val lines = connectionLog(hostId).ifEmpty { listOf("(no connection steps logged yet)") }
-        return ConnectionLog.redact((header + "" + lines).joinToString("\n"))
-    }
-
-    private fun describe(link: LinkState?): String = when (link) {
-        null -> "not started"
-        is LinkState.Reconnecting -> "reconnecting, attempt ${link.attempt}${link.detail?.let { ": $it" }.orEmpty()}"
-        is LinkState.Refused -> "refused: ${link.message}"
-        LinkState.Offline -> "offline"
-        LinkState.Connecting -> "connecting"
-        is LinkState.Connected -> "connected, write=${link.write}"
-        is LinkState.Pending -> "waiting for approval"
-        is LinkState.NeedsPairing -> if (link.rejected) "rejected by the owner" else "needs pairing"
-        LinkState.PolicyOff -> "remote access is off"
-    }
+    private fun connectionReport(): String = ConnectionReport.build(hosts, sessions, connectionLog)
 
     private fun saveRename() {
         val local = pickerLocal.value
@@ -600,9 +571,6 @@ class HostsViewModel(
     private data class OfflineLocal(val reader: OpenReader? = null, val archiveError: String? = null)
 
     private companion object {
-        /** How many log lines "Copy connection log" takes. */
-        const val LOG_LINES = 200
-
         /** `INITIAL_UNREACHABLE_BUDGET_MS` (`lib/acp-transport/ws-transport.ts:369`). */
         const val OFFLINE_AFTER_MS = 10_000L
     }
