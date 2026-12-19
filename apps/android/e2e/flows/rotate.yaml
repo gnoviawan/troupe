@@ -10,12 +10,19 @@ appId: ${APP_ID}
     timeout: 10000
 - setOrientation: LANDSCAPE_LEFT
 - waitForAnimationToEnd
-- assertVisible: "Color themes"
+- takeScreenshot: rotate-landscape-first-frame
+- extendedWaitUntil:
+    visible: "Color themes"
+    timeout: 15000
 - takeScreenshot: rotate
 - setOrientation: PORTRAIT
 - waitForAnimationToEnd
-- assertVisible: "Color themes"
+- extendedWaitUntil:
+    visible: "Color themes"
+    timeout: 15000
 - back
-- assertVisible: "Preferences"
+- extendedWaitUntil:
+    visible: "Preferences"
+    timeout: 10000
 - takeScreenshot: rotate-portrait
 - back

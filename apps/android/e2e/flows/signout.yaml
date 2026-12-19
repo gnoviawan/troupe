@@ -11,7 +11,7 @@ appId: ${APP_ID}
 - takeScreenshot: signout-confirm
 - tapOn:
     text: "Sign out"
-    index: 1
+    below: "Sign out of Troupe.*"
 - extendedWaitUntil:
     visible: "Pair a computer with a code instead"
     timeout: 30000

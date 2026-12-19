@@ -1,13 +1,20 @@
 # M5 lane 7: open a cached chat while the server is down. Pass: it renders read-only in the
 # offline screen's reader, with no composer (offline-chat.png).
 appId: ${APP_ID}
+onFlowComplete:
+  # The server comes back even when a step fails, so later lanes find it up.
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/start
 ---
 - runFlow: common/offline-with-cache.yaml
 - tapOn: "(?s).*Seeded chat from the fixture.*"
-- extendedWaitUntil:
-    visible: "(?s).*cached before the server stops.*"
-    timeout: 10000
+# The reader lists the cached messages oldest first; the newest is at its end.
+- scrollUntilVisible:
+    element: "(?s).*cached before the server stops.*"
+    direction: DOWN
+    timeout: 20000
 - assertVisible: "You"
 - takeScreenshot: offline-chat
 - tapOn: "Back"
-- runFlow: common/server-start.yaml
