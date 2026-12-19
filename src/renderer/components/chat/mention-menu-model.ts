@@ -7,10 +7,12 @@
  * token is "active" while the caret sits within `(at, end]`. See ADR 0003.
  */
 
+import { defaultFilter } from 'cmdk'
 import type { CanvasRef } from '@/lib/composer/canvas-tokens'
 import { basename } from '@/lib/path-basename'
 import { isComposerTriggerBoundary } from '@/lib/skill-tokens'
 import type { NoteColor } from '@/lib/thread-notes/note-model'
+import { bestFirst, type MatchFields, rankByFields, type Scored, scoreFields } from './menu-match'
 
 export interface MentionToken {
   /** Index of the `@` in the composer value. */
@@ -305,15 +307,8 @@ function conversationItem(c: ConversationMatch): MentionItem {
   }
 }
 
-export function filterConversations(
-  conversations: ConversationMatch[],
-  filter: string
-): ConversationMatch[] {
-  const q = filter.trim().toLowerCase()
-  if (q === '') return conversations
-  return conversations.filter(
-    (c) => c.title.toLowerCase().includes(q) || (c.agentName?.toLowerCase().includes(q) ?? false)
-  )
+function conversationFields(c: ConversationMatch): MatchFields {
+  return { names: [c.title], details: [c.agentName] }
 }
 
 function noteItem(n: NoteMatch): MentionItem {
@@ -326,15 +321,8 @@ function noteItem(n: NoteMatch): MentionItem {
   }
 }
 
-export function filterNotes(notes: NoteMatch[], filter: string): NoteMatch[] {
-  const q = filter.trim().toLowerCase()
-  if (q === '') return notes
-  return notes.filter(
-    (n) =>
-      n.title.toLowerCase().includes(q) ||
-      n.text.toLowerCase().includes(q) ||
-      (n.author?.toLowerCase().includes(q) ?? false)
-  )
+function noteFields(n: NoteMatch): MatchFields {
+  return { names: [n.title], details: [n.text, n.author] }
 }
 
 function canvasSections(canvas: CanvasListing | undefined, filter: string): MentionSection[] {
@@ -344,11 +332,12 @@ function canvasSections(canvas: CanvasListing | undefined, filter: string): Ment
   if (canvas.status === 'error') {
     return [{ id: 'canvas-status', notice: CANVAS_ERROR_LABEL, items: [] }]
   }
-  const q = filter.trim().toLowerCase()
-  const matches = (name: string): boolean => q === '' || name.toLowerCase().includes(q)
   const sections: MentionSection[] = []
   const { selection } = canvas
-  if (selection && (matches(selection.ref.label) || matches('selection'))) {
+  if (
+    selection &&
+    scoreFields(filter, { names: [selection.ref.label, 'selection'], details: [] }) !== null
+  ) {
     sections.push({
       id: 'canvas-selection',
       heading: 'Selection',
@@ -363,21 +352,22 @@ function canvasSections(canvas: CanvasListing | undefined, filter: string): Ment
       ]
     })
   }
-  const layers = canvas.layers
-    .filter((layer) => matches(layer.name))
-    .map(
-      (layer): MentionItem => ({
-        key: `canvas-layer:${layer.id}`,
-        label: layer.name,
-        description: layer.detail,
-        ignored: false,
-        row: {
-          kind: 'canvas-layer',
-          ref: { label: layer.name, ids: [layer.id] },
-          selection: false
-        }
-      })
-    )
+  const layers = rankByFields(canvas.layers, filter, (layer) => ({
+    names: [layer.name],
+    details: []
+  })).map(
+    ({ value: layer }): MentionItem => ({
+      key: `canvas-layer:${layer.id}`,
+      label: layer.name,
+      description: layer.detail,
+      ignored: false,
+      row: {
+        kind: 'canvas-layer',
+        ref: { label: layer.name, ids: [layer.id] },
+        selection: false
+      }
+    })
+  )
   if (layers.length > 0) {
     sections.push({ id: 'canvas-layers', heading: canvas.pageName ?? 'Page', items: layers })
   }
@@ -436,30 +426,75 @@ function categorySection(
   }
 }
 
+/**
+ * The best name score among a search section's host-ranked files or folders,
+ * scored on what the host scored: the name, or the relative path when the
+ * query spans folders.
+ */
+function bestMatchScore(section: MentionSection, filter: string): number {
+  const spansFolders = /[\\/]/.test(filter)
+  return Math.max(
+    0,
+    ...section.items.map((item) =>
+      item.row.kind === 'file' || item.row.kind === 'dir'
+        ? defaultFilter(spansFolders ? item.row.match.relPath : item.row.match.name, filter)
+        : 0
+    )
+  )
+}
+
+/**
+ * The root's search: each list keeps its best rows (the caps apply after
+ * ranking), then the sections order by their best row, ties in list order, so
+ * a weak fuzzy chat title never takes the highlight from an exact file name.
+ */
+function rootSearchSections(
+  filter: string,
+  conversations: ConversationMatch[],
+  notes: NoteMatch[],
+  matches: MentionMatch[]
+): MentionSection[] {
+  const sections: Scored<MentionSection>[] = []
+  const chats = rankByFields(conversations, filter, conversationFields).slice(
+    0,
+    MAX_ROOT_CONVERSATION_RESULTS
+  )
+  if (chats.length > 0) {
+    const items = chats.map((s) => conversationItem(s.value))
+    sections.push({
+      value: { id: 'conversations', heading: 'Conversations', items },
+      score: chats[0].score
+    })
+  }
+  const noteHits = rankByFields(notes, filter, noteFields).slice(0, MAX_ROOT_NOTE_RESULTS)
+  if (noteHits.length > 0) {
+    const items = noteHits.map((s) => noteItem(s.value))
+    sections.push({ value: { id: 'notes', heading: 'Notes', items }, score: noteHits[0].score })
+  }
+  for (const section of searchSections(matches)) {
+    sections.push({ value: section, score: bestMatchScore(section, filter) })
+  }
+  return bestFirst(sections)
+}
+
 export function buildMentionSections(input: MentionMenuInput): MentionSection[] {
-  const { panel, root, filter, matches, recents, conversations, listing } = input
+  const { panel, root, recents, conversations, matches, listing } = input
+  const filter = input.filter.trim()
   const notes = input.notes ?? []
-  const searching = filter.trim() !== ''
   if (panel.kind === 'canvas') return canvasSections(input.canvas, filter)
   if (panel.kind === 'notes') {
-    const items = filterNotes(notes, filter).map(noteItem)
+    const items = rankByFields(notes, filter, noteFields).map((s) => noteItem(s.value))
     return items.length > 0 ? [{ id: 'notes', items }] : []
   }
   if (panel.kind === 'conversations') {
-    const items = filterConversations(conversations, filter).map(conversationItem)
+    const items = rankByFields(conversations, filter, conversationFields).map((s) =>
+      conversationItem(s.value)
+    )
     return items.length > 0 ? [{ id: 'conversations', items }] : []
   }
+  const searching = filter !== ''
   if (searching && panel.kind === 'root') {
-    const hits = filterConversations(conversations, filter)
-      .slice(0, MAX_ROOT_CONVERSATION_RESULTS)
-      .map(conversationItem)
-    const noteHits = filterNotes(notes, filter).slice(0, MAX_ROOT_NOTE_RESULTS).map(noteItem)
-    const files = searchSections(matches)
-    return [
-      ...(hits.length > 0 ? [{ id: 'conversations', heading: 'Conversations', items: hits }] : []),
-      ...(noteHits.length > 0 ? [{ id: 'notes', heading: 'Notes', items: noteHits }] : []),
-      ...files
-    ]
+    return rootSearchSections(filter, conversations, notes, matches)
   }
   if (searching) return searchSections(matches)
   if (panel.kind === 'explorer') return explorerSections(panel.dir, root, recents, listing)
