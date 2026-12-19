@@ -13,7 +13,7 @@ use agent_client_protocol::schema::v1::SessionModeState;
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use crate::acp::chat_turn::{is_busy, owner_for_send, start_text_turn};
+use crate::acp::chat_turn::{is_busy, live_owner, owner_for_send, start_text_turn};
 use crate::acp::claude_agent::LaunchChat;
 use crate::acp::claude_limit::decide::Candidate;
 use crate::acp::claude_limit::AccountRef;
@@ -125,7 +125,9 @@ impl WorkerChatError {
             Self::Grandchild => "This chat was started by another chat, so it cannot start chats \
                 of its own. Report back to the chat that started you instead."
                 .to_string(),
-            Self::QuickChat => "Quick chats cannot start other chats; use a project chat.".to_string(),
+            Self::QuickChat => {
+                "Quick chats cannot start other chats; use a project chat.".to_string()
+            }
             Self::ProjectBusy => "This chat's project is being removed or archived.".to_string(),
             Self::CapReached => format!(
                 "This chat already has {MAX_LIVE_CHILDREN} worker chats running, the most it may \
@@ -300,12 +302,17 @@ pub fn install(
 impl WorkerChats {
     /// Start a worker chat for `request.caller` and send it its first prompt.
     /// Runs on the host runtime, not the host tool listener's thread.
-    pub async fn start(self: &Arc<Self>, request: StartChatRequest) -> Result<StartedChat, WorkerChatError> {
+    pub async fn start(
+        self: &Arc<Self>,
+        request: StartChatRequest,
+    ) -> Result<StartedChat, WorkerChatError> {
         let this = Arc::clone(self);
         self.runtime
             .spawn(async move { this.start_here(request).await })
             .await
-            .map_err(|_| WorkerChatError::Failed("starting the chat stopped unexpectedly".to_string()))?
+            .map_err(|_| {
+                WorkerChatError::Failed("starting the chat stopped unexpectedly".to_string())
+            })?
     }
 
     /// Send `prompt` to the worker chat `child` of `caller`.
@@ -319,16 +326,23 @@ impl WorkerChats {
         self.runtime
             .spawn(async move { this.send_here(&caller, &child, prompt).await })
             .await
-            .map_err(|_| WorkerChatError::Failed("sending the message stopped unexpectedly".to_string()))?
+            .map_err(|_| {
+                WorkerChatError::Failed("sending the message stopped unexpectedly".to_string())
+            })?
     }
 
     /// The worker chats `caller` started, newest first.
-    pub async fn list(self: &Arc<Self>, caller: SessionId) -> Result<Vec<ListedChat>, WorkerChatError> {
+    pub async fn list(
+        self: &Arc<Self>,
+        caller: SessionId,
+    ) -> Result<Vec<ListedChat>, WorkerChatError> {
         let this = Arc::clone(self);
         self.runtime
             .spawn(async move { this.list_here(&caller).await })
             .await
-            .map_err(|_| WorkerChatError::Failed("listing the chats stopped unexpectedly".to_string()))?
+            .map_err(|_| {
+                WorkerChatError::Failed("listing the chats stopped unexpectedly".to_string())
+            })?
     }
 
     #[cfg(test)]
@@ -439,7 +453,9 @@ impl WorkerChats {
         {
             Ok(created) => created,
             Err(error) => {
-                log::warn!("[worker-chats] chat {caller}: the worker agent {agent_id} did not open a chat");
+                log::warn!(
+                    "[worker-chats] chat {caller}: the worker agent {agent_id} did not open a chat"
+                );
                 let _ = acp.kill(&agent_id).await;
                 return Err(WorkerChatError::Failed(format!(
                     "The new chat did not open: {error}"
@@ -499,7 +515,14 @@ impl WorkerChats {
                 None
             }
         };
-        inherit_mode(&acp, &request.caller, &agent_id, &child, created.modes.as_ref()).await;
+        inherit_mode(
+            &acp,
+            &request.caller,
+            &agent_id,
+            &child,
+            created.modes.as_ref(),
+        )
+        .await;
         if let Some(title) = request.title.filter(|title| !title.trim().is_empty()) {
             if let Err(error) = crate::acp::manager::record_local_title(
                 &persistence,
@@ -528,7 +551,11 @@ impl WorkerChats {
         log::info!(
             "[worker-chats] chat {caller} started worker chat {} on agent {agent_id} ({})",
             redact_session_id(&child.0),
-            if account.is_some() { "own account" } else { "project account" }
+            if account.is_some() {
+                "own account"
+            } else {
+                "project account"
+            }
         );
         Ok(StartedChat {
             chat_id: child.0,
@@ -600,7 +627,11 @@ impl WorkerChats {
     }
 
     /// Hold a place for one more worker chat of `parent`, or refuse at the cap.
-    fn reserve(&self, acp: &AcpManager, parent: &SessionId) -> Result<Reservation<'_>, WorkerChatError> {
+    fn reserve(
+        &self,
+        acp: &AcpManager,
+        parent: &SessionId,
+    ) -> Result<Reservation<'_>, WorkerChatError> {
         let mut children = self.children.lock();
         children.next += 1;
         let id = children.next;
@@ -645,7 +676,10 @@ impl Reservation<'_> {
         let Some(slots) = children.by_parent.get_mut(&self.parent) else {
             return;
         };
-        if let Some(index) = slots.iter().position(|slot| *slot == Slot::Starting(self.id)) {
+        if let Some(index) = slots
+            .iter()
+            .position(|slot| *slot == Slot::Starting(self.id))
+        {
             match child {
                 Some(child) => slots[index] = Slot::Started(child),
                 None => {
@@ -696,7 +730,13 @@ async fn child_account(
     let roomiest = provider.and_then(|provider| {
         roomiest_account(candidates, &provider.limited_until(acp), SystemTime::now())
     });
-    match pick_account(provider, auto_switch, choice, candidates, roomiest.as_deref())? {
+    match pick_account(
+        provider,
+        auto_switch,
+        choice,
+        candidates,
+        roomiest.as_deref(),
+    )? {
         AccountPick::FollowsProject(reason) => Ok(ChildAccount::FollowsProject(reason)),
         AccountPick::Pinned(provider, id) => {
             let name = accounts
@@ -726,7 +766,10 @@ async fn inherit_mode(
         return;
     };
     if *modes.current_mode_id.0 == *mode
-        || !modes.available_modes.iter().any(|available| *available.id.0 == *mode)
+        || !modes
+            .available_modes
+            .iter()
+            .any(|available| *available.id.0 == *mode)
     {
         return;
     }
