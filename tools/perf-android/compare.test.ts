@@ -179,6 +179,12 @@ describe('the gate', () => {
       true
     )
 
+    expect(
+      wide.failures.some((failure) =>
+        failure.message.includes('moves 6.0% between the two A (base) legs, over the 5.0%')
+      )
+    ).toBe(true)
+
     const narrow = evaluate(options([data, data], [data, data], { maxSpread: 0.05 }))
     expect(narrow.ok).toBe(true)
   })

@@ -1,5 +1,6 @@
 package dev.usetroupe.android.macrobenchmark
 
+import android.os.SystemClock
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.MacrobenchmarkScope
@@ -43,8 +44,13 @@ class ChatBenchmark {
     @Test
     fun loadOlderPagesPartial() = loadOlderPages(Modes.partial)
 
+    // The reply text shows before the turn's completion folds in, and that fold draws the open's
+    // heaviest frames (300 ms and up on the emulator). Without the settle, whether they land in the
+    // trace is a race: an iteration's P90 came out at either about 140 ms or about 340 ms.
     private fun openLongChat(mode: CompilationMode) = frames(mode, setup = { startFresh() }) {
         openChat(Bench.LONG_CHAT, Bench.LONG_CHAT_READY)
+        device.waitForIdle()
+        SystemClock.sleep(OPEN_SETTLE_MS)
     }
 
     private fun scrollLongChat(mode: CompilationMode) = frames(mode, setup = {
@@ -77,4 +83,8 @@ class ChatBenchmark {
         setupBlock = setup,
         measureBlock = measure,
     )
+
+    private companion object {
+        const val OPEN_SETTLE_MS = 1_500L
+    }
 }

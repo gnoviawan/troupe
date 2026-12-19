@@ -26,7 +26,10 @@ sides inside one runner instead of comparing a number against a stored baseline.
    (head). The harness APK is installed first and its instrumentation resolved from the device.
    Each leg installs that side's app APK, runs `coldStart`, `openLongChat`, `scrollLongChat`
    and `loadOlderPages` under `CompilationMode.Partial(BaselineProfileMode.Require)` (five iterations
-   each, ten cold starts), and pulls the `benchmarkData.json`. A discarded warm-up runs before `A1`.
+   each, ten cold starts), and pulls the `benchmarkData.json`. Before `A1` the device settles: it
+   runs the pending background dexopt, then one full discarded leg on the base APK. Without that,
+   the first leg's cold starts ran 30 to 60 percent slower than every later leg's. Each leg logs
+   the emulator's load average.
 4. Compares the legs with `compare.ts` and appends the table to the job summary. The job fails when a
    rule below fails.
 
@@ -58,6 +61,11 @@ unrelated changes.
 
 GitHub's job summary drops inline colours, so a failing row is marked `🟥` in the Journey and Gate
 columns and restated under **Verdict** rather than painted red.
+
+`openLongChat` waits for the UI to go idle and then 1.5 s before its measured block ends. The
+reply text shows before the turn's completion folds in, and that fold draws the open's heaviest
+frames. Without the settle, whether those frames landed in the trace was a race, and each
+iteration's P90 came out at either about 140 ms or about 340 ms.
 
 ## Running it
 

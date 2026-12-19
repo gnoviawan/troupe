@@ -71,29 +71,35 @@ if [ -z "$component" ]; then
 fi
 echo "Harness: $component"
 
-# A discarded warm-up. The first measured leg otherwise pays for the emulator's own cold state
-# (GPU shader cache, CPU governor, the first install) and is systematically slower than the leg
-# opposite it. Nothing here is measured.
+# Settle the device before anything is measured. A freshly booted emulator spends its first
+# minutes on background dexopt and system jobs: the first measured leg's cold starts ran 30 to 60
+# percent slower than every later leg's. Run the pending dexopt now, then one full discarded leg
+# of the same journeys on the base APK, so A1 starts from the state every later leg sees.
+loadavg() { adb shell cat /proc/loadavg | tr -d '\r' | cut -d' ' -f1-3; }
+
 if [ "$WARMUP" = "1" ]; then
-  echo "== warm-up: install the base APK, draw a transcript, discard =="
+  echo "== settle: load $(loadavg) =="
+  if timeout 20m adb shell cmd package bg-dexopt-job >/dev/null 2>&1; then
+    echo "Background dexopt done. Load $(loadavg)."
+  else
+    echo "::warning::cmd package bg-dexopt-job did not finish; continuing."
+  fi
+
+  echo "== warm-up: one discarded leg on the base APK =="
   adb uninstall "$APP_ID" >/dev/null 2>&1 || true
   adb install -r -t "$BASE_APK" >/dev/null
-  launch=$(adb shell cmd package resolve-activity --brief "$APP_ID" | tr -d '\r' | tail -n 1)
-  echo "Launch component: $launch"
-  if [ -n "$launch" ]; then
-    adb shell am start -W -n "$launch" >/dev/null || true
-    sleep 15
-    size=$(adb shell wm size | tr -d '\r' | sed -n 's/.*: *//p' | head -n 1)
-    x=$(echo "$size" | cut -dx -f1)
-    y=$(echo "$size" | cut -dx -f2)
-    for _ in 1 2 3 4 5; do
-      adb shell input swipe "$((x / 2))" "$((y * 3 / 4))" "$((x / 2))" "$((y / 4))" 200 >/dev/null || true
-      sleep 1
-    done
-    adb shell am force-stop "$APP_ID" >/dev/null || true
-  fi
+  clear_results
+  set +e
+  timeout --signal=INT "$LEG_TIMEOUT" adb shell am instrument -w \
+    -e class "$CLASSES" \
+    -e androidx.benchmark.suppressErrors EMULATOR \
+    -e androidx.benchmark.enabledRules Macrobenchmark \
+    "$component" > "$LEGS_DIR/warmup.log" 2>&1
+  set -e
+  echo "Warm-up: $(grep -E '^(OK|FAILURES)' "$LEGS_DIR/warmup.log" | tail -n 1 | tr -d '\r'). Discarded."
+  clear_results
   adb uninstall "$APP_ID" >/dev/null 2>&1 || true
-  echo "Warm-up done."
+  echo "Warm-up done. Load $(loadavg)."
 fi
 
 # The journeys save a window hierarchy and a screenshot to the harness's media dir when a step
@@ -111,7 +117,7 @@ run_leg() {
   local log="$LEGS_DIR/$leg.log"
   local kind="head"
   [ "$side" = "A" ] && kind="base"
-  echo "== leg $leg of 4: $side ($kind ${sha:0:7}) =="
+  echo "== leg $leg of 4: $side ($kind ${sha:0:7}), load $(loadavg) =="
 
   adb uninstall "$APP_ID" >/dev/null 2>&1 || true
   if ! adb install -r -t "$apk" >/dev/null; then

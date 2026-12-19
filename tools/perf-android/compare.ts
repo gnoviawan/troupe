@@ -275,7 +275,7 @@ export function evaluate(options: GateOptions): GateResult {
         if (spread > options.maxSpread) {
           failures.push({
             kind: 'spread',
-            message: `${row.measure.journey} ${row.label} moves ${percent(spread)} between the two ${side} legs, over the ${percent(options.maxSpread)} A-against-A limit`
+            message: `${row.measure.journey} ${row.label} moves ${percentOf(spread)} between the two ${side} legs, over the ${percentOf(options.maxSpread)} A-against-A limit`
           })
         }
       }
