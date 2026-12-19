@@ -74,6 +74,9 @@ pub enum Reply {
     Bare(SchemaFn),
     /// Raw bytes in one of these content types.
     Bytes(&'static [&'static str]),
+    /// Raw bytes that can also be read in byte windows: `206` with `Content-Range`
+    /// for a window inside the file, `416` for one past its end.
+    ByteWindows(&'static [&'static str]),
     /// Always `401` with the envelope (a path that exists only to refuse).
     Refused,
     /// A `303` redirect (the OAuth authorization server's return leg).
