@@ -96,6 +96,8 @@ function makeSessionVisible(sessionId: string): void {
 }
 
 const SESSION_ID = 's1'
+/** Wire turn id of the turn this renderer opened (echoed by the host). */
+const TURN_ID = 'turn-live-1'
 
 describe('shouldNotifyForChatEvent / shouldNotifyForTurnEnd (pure policy)', () => {
   it('notifies for a backgrounded page even when the session is the visible chat', () => {
@@ -154,7 +156,15 @@ describe('useChatNotifications', () => {
     listeners.clear()
     workspaceState.root = { type: 'leaf', id: 'leaf-1', activeTabId: null, tabs: [] }
     useAcpStore.setState({
-      sessions: { [SESSION_ID]: mockAcpSession({ id: SESSION_ID, title: 'Fix login bug' }) },
+      sessions: {
+        [SESSION_ID]: mockAcpSession({
+          id: SESSION_ID,
+          title: 'Fix login bug',
+          activeTurn: true,
+          openTurnId: 'turn-local-1',
+          latestPromptTurnId: TURN_ID
+        })
+      },
       activeSessionId: null,
       agentConfigs: [],
       configToLiveAgent: {},
@@ -177,7 +187,8 @@ describe('useChatNotifications', () => {
     emit('acp:prompt_complete', {
       agentId: 'agent-1',
       sessionId: SESSION_ID,
-      stopReason: 'end_turn'
+      stopReason: 'end_turn',
+      turnId: TURN_ID
     })
 
     expect(sendDesktopNotification).toHaveBeenCalledTimes(1)
@@ -195,7 +206,8 @@ describe('useChatNotifications', () => {
     emit('acp:prompt_complete', {
       agentId: 'agent-1',
       sessionId: SESSION_ID,
-      stopReason: 'end_turn'
+      stopReason: 'end_turn',
+      turnId: TURN_ID
     })
 
     expect(sendDesktopNotification).toHaveBeenCalledTimes(1)
@@ -208,7 +220,8 @@ describe('useChatNotifications', () => {
     emit('acp:prompt_complete', {
       agentId: 'agent-1',
       sessionId: SESSION_ID,
-      stopReason: 'end_turn'
+      stopReason: 'end_turn',
+      turnId: TURN_ID
     })
 
     expect(sendDesktopNotification).not.toHaveBeenCalled()
@@ -221,7 +234,103 @@ describe('useChatNotifications', () => {
     emit('acp:prompt_complete', {
       agentId: 'agent-1',
       sessionId: SESSION_ID,
-      stopReason: 'cancelled'
+      stopReason: 'cancelled',
+      turnId: TURN_ID
+    })
+
+    expect(sendDesktopNotification).not.toHaveBeenCalled()
+  })
+
+  it('does not notify a replayed turn end of a turn that already finished here', () => {
+    renderHook(() => useChatNotifications())
+    setPageHidden(true)
+
+    // A resubscribe/restart replay delivers an older turn's terminator.
+    emit('acp:prompt_complete', {
+      agentId: 'agent-1',
+      sessionId: SESSION_ID,
+      stopReason: 'end_turn',
+      turnId: 'turn-already-finished'
+    })
+
+    expect(sendDesktopNotification).not.toHaveBeenCalled()
+  })
+
+  it('does not notify a rehydrated turn end for a session this renderer never ran', () => {
+    useAcpStore.setState({
+      sessions: {
+        [SESSION_ID]: mockAcpSession({ id: SESSION_ID, title: 'Fix login bug' })
+      }
+    })
+    renderHook(() => useChatNotifications())
+    setPageHidden(true)
+
+    // Restored from history: no locally opened turn, so its last terminator
+    // (live delivery after a reload or a replay) is not news.
+    emit('acp:prompt_complete', {
+      agentId: 'agent-1',
+      sessionId: SESSION_ID,
+      stopReason: 'end_turn',
+      turnId: 'turn-from-history'
+    })
+
+    expect(sendDesktopNotification).not.toHaveBeenCalled()
+  })
+
+  it('notifies for a live turn another client started (no local prompt id)', () => {
+    useAcpStore.setState({
+      sessions: {
+        [SESSION_ID]: mockAcpSession({
+          id: SESSION_ID,
+          title: 'Fix login bug',
+          activeTurn: true,
+          // Adopted from the host's live `user_prompt` echo: another device,
+          // an automation, `start_chat`, a host-flushed prompt or a wake.
+          openTurnId: 'turn:remote-wire-1'
+        })
+      }
+    })
+    renderHook(() => useChatNotifications())
+    setPageHidden(true)
+
+    emit('acp:prompt_complete', {
+      agentId: 'agent-1',
+      sessionId: SESSION_ID,
+      stopReason: 'end_turn',
+      turnId: 'remote-wire-1'
+    })
+
+    expect(sendDesktopNotification).toHaveBeenCalledTimes(1)
+    expect(sendDesktopNotification).toHaveBeenCalledWith(
+      'Fix login bug',
+      'Agent finished',
+      expect.objectContaining({ onClick: expect.any(Function) })
+    )
+  })
+
+  it('does not notify a second delivery after the turn already closed here', () => {
+    // The turn closed (session idle), then its terminator arrives again — a
+    // resubscribe replay, or the same delivery after the dedupe TTL expired.
+    // Nothing is running here, so it is not news.
+    useAcpStore.setState({
+      sessions: {
+        [SESSION_ID]: mockAcpSession({
+          id: SESSION_ID,
+          title: 'Fix login bug',
+          activeTurn: false,
+          openTurnId: null,
+          latestPromptTurnId: TURN_ID
+        })
+      }
+    })
+    renderHook(() => useChatNotifications())
+    setPageHidden(true)
+
+    emit('acp:prompt_complete', {
+      agentId: 'agent-1',
+      sessionId: SESSION_ID,
+      stopReason: 'end_turn',
+      turnId: TURN_ID
     })
 
     expect(sendDesktopNotification).not.toHaveBeenCalled()
@@ -312,7 +421,15 @@ describe('useChatNotifications', () => {
 
   it('falls back to the agent config name when the session has no title', () => {
     useAcpStore.setState({
-      sessions: { [SESSION_ID]: mockAcpSession({ id: SESSION_ID, title: null }) },
+      sessions: {
+        [SESSION_ID]: mockAcpSession({
+          id: SESSION_ID,
+          title: null,
+          activeTurn: true,
+          openTurnId: 'turn-local-1',
+          latestPromptTurnId: TURN_ID
+        })
+      },
       agentConfigs: [{ id: 'cfg-1', name: 'Claude', command: 'claude', args: [], env: {} }],
       configToLiveAgent: { 'cfg-1 /work': 'agent-1' }
     })
@@ -322,7 +439,8 @@ describe('useChatNotifications', () => {
     emit('acp:prompt_complete', {
       agentId: 'agent-1',
       sessionId: SESSION_ID,
-      stopReason: 'end_turn'
+      stopReason: 'end_turn',
+      turnId: TURN_ID
     })
 
     expect(sendDesktopNotification).toHaveBeenCalledWith(
@@ -339,7 +457,8 @@ describe('useChatNotifications', () => {
     emit('acp:prompt_complete', {
       agentId: 'agent-1',
       sessionId: SESSION_ID,
-      stopReason: 'end_turn'
+      stopReason: 'end_turn',
+      turnId: TURN_ID
     })
 
     const onClick = vi.mocked(sendDesktopNotification).mock.calls[0]?.[2]?.onClick
@@ -378,6 +497,17 @@ describe('useChatNotifications', () => {
     )
 
     recordPushNotificationEventId('turn-push-1')
+    useAcpStore.setState({
+      sessions: {
+        [SESSION_ID]: mockAcpSession({
+          id: SESSION_ID,
+          title: 'Fix login bug',
+          activeTurn: true,
+          openTurnId: 'turn-local-1',
+          latestPromptTurnId: 'turn-push-1'
+        })
+      }
+    })
     emit('acp:prompt_complete', {
       agentId: 'agent-1',
       sessionId: SESSION_ID,
