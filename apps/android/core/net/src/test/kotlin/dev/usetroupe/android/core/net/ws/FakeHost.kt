@@ -179,7 +179,7 @@ internal class FakeHost(
         authPayloads += payload
         val secret = payload.credential ?: payload.connectGrant ?: payload.pairingCode ?: payload.token
         val transcript = DeviceAuthTranscript.build(
-            DeviceChallenge(hostId, AuthCarrier.Ws, c.nonce),
+            DeviceChallenge(2, hostId, AuthCarrier.Ws, c.nonce),
             secret.orEmpty(),
             payload.publicSpki.orEmpty(),
         )

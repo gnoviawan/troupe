@@ -27,7 +27,7 @@ import dev.usetroupe.android.core.net.crypto.AuthCarrier
 import dev.usetroupe.android.core.net.crypto.DeviceAuthTranscript
 import dev.usetroupe.android.core.net.crypto.DeviceChallenge
 import dev.usetroupe.android.core.net.crypto.HostKeyChangedException
-import dev.usetroupe.android.core.net.crypto.P256
+import dev.usetroupe.android.core.net.crypto.UnsupportedChallengeVersionException
 import java.security.KeyPair
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineDispatcher
@@ -85,7 +85,7 @@ class HostConnection(
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val random: Random = Random.Default,
-    private val relayEphemeral: () -> KeyPair = { P256.generateKeyPair() },
+    private val relayEphemeral: () -> KeyPair? = { null },
 ) {
     private val confined = dispatcher.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + confined)
@@ -448,6 +448,9 @@ class HostConnection(
         if (challenge.hostId != pin.hostId) {
             return Handshake.Ended(AttemptEnd.Refused(RefusalReason.HostIdMismatch(challenge.hostId)))
         }
+        // A `/ws` challenge is issued for carrier `ws` (`ws/relay/mod.rs:235-255`); anything else is not ours to sign.
+        val carrier = AuthCarrier.fromWire(challenge.carrier)?.takeIf { it == AuthCarrier.Ws }
+            ?: return Handshake.Ended(AttemptEnd.Refused(RefusalReason.ProtocolMismatch("challenge carrier ${challenge.carrier}")))
         val stored = credentials.credential(pin.hostId)
         val enroll = if (stored == null) enrollment.enrollmentSecret(pin.hostId) else null
         val secret = stored?.credential ?: enroll?.value
@@ -455,12 +458,14 @@ class HostConnection(
         val signature = try {
             DeviceAuthTranscript.sign(
                 identity.signer,
-                DeviceChallenge(challenge.hostId, AuthCarrier.Ws, challenge.nonce, challenge.publicSpki),
+                DeviceChallenge(challenge.version, challenge.hostId, carrier, challenge.nonce, challenge.publicSpki),
                 secret,
                 pinnedHostPublicSpki = pin.hostPublicSpki,
             )
         } catch (_: HostKeyChangedException) {
             return Handshake.Ended(AttemptEnd.Refused(RefusalReason.HostKeyChanged))
+        } catch (e: UnsupportedChallengeVersionException) {
+            return Handshake.Ended(AttemptEnd.Refused(RefusalReason.ProtocolMismatch("challenge version ${e.version}")))
         }
         val payload = DeviceAuthenticatePayload(
             clientInstanceId = identity.clientInstanceId,

@@ -3,7 +3,6 @@ package dev.usetroupe.android.core.net.ws
 import dev.usetroupe.android.core.net.crypto.E2eeClient
 import dev.usetroupe.android.core.net.crypto.E2eeException
 import dev.usetroupe.android.core.net.crypto.E2eeSession
-import dev.usetroupe.android.core.net.crypto.P256
 import dev.usetroupe.android.core.net.crypto.RelayFraming
 import dev.usetroupe.android.core.net.crypto.RelayPlaintext
 import java.security.KeyPair
@@ -93,7 +92,7 @@ class OkHttpSocketFactory(private val client: OkHttpClient = OkHttpClient()) : S
 internal class RelayChannel(
     private val pin: HostPin,
     private val upstream: SocketListener,
-    private val ephemeral: () -> KeyPair = { P256.generateKeyPair() },
+    private val ephemeral: () -> KeyPair? = { null },
 ) : SocketListener, FrameSocket {
     private val lock = Any()
     private var raw: FrameSocket? = null
@@ -180,7 +179,7 @@ internal class RelayChannel(
             headers: Map<String, String>,
             pin: HostPin,
             upstream: SocketListener,
-            ephemeral: () -> KeyPair = { P256.generateKeyPair() },
+            ephemeral: () -> KeyPair? = { null },
         ): FrameSocket {
             val channel = RelayChannel(pin, upstream, ephemeral)
             channel.attach(factory.open(url, headers, channel))
