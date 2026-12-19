@@ -1,7 +1,11 @@
 package dev.usetroupe.android.session
 
+import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.data.session.HostSessionState
 import dev.usetroupe.android.core.data.session.HostStatus
+import dev.usetroupe.android.core.net.connect.ConnectRouteKind
+import dev.usetroupe.android.core.net.crypto.E2eeFailure
+import dev.usetroupe.android.core.net.ws.DisconnectReason
 import dev.usetroupe.android.core.net.ws.RefusalReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -33,5 +37,27 @@ class LinkStateTest {
         assertEquals(LinkState.PolicyOff, LinkState.of(state(HostStatus.Refused(RefusalReason.RemotePolicyOff))))
         assertTrue(LinkState.of(state(HostStatus.Refused(RefusalReason.HostKeyChanged))) is LinkState.Refused)
         assertTrue(LinkState.of(state(HostStatus.Refused(RefusalReason.InsecureRoute))) is LinkState.Refused)
+    }
+
+    @Test
+    fun aRetryCarriesTheLastFailureAndItsRoute() {
+        val relay = StoredRoute(url = "https://connect.example.dev", kind = ConnectRouteKind.RELAY)
+        val tunnel = StoredRoute(url = "https://studio.example.dev", kind = ConnectRouteKind.TUNNEL)
+        fun of(reason: DisconnectReason, route: StoredRoute?) =
+            LinkState.of(HostSessionState("h", HostStatus.Reconnecting(2, reason), route, write = false, approvalCode = null))
+
+        assertEquals(
+            LinkState.Reconnecting(2, "Relay refused (503 computer offline)"),
+            of(DisconnectReason.HttpRefused(503, retryAfterMs = null), relay),
+        )
+        assertEquals(
+            LinkState.Reconnecting(2, "Tunnel refused (530 address unreachable)"),
+            of(DisconnectReason.HttpRefused(530, retryAfterMs = null), tunnel),
+        )
+        assertEquals(
+            LinkState.Reconnecting(2, "Handshake failed: host key mismatch · Relay"),
+            of(DisconnectReason.E2ee(E2eeFailure.HostKeyMismatch), relay),
+        )
+        assertEquals(LinkState.Reconnecting(2, "Handshake timed out"), of(DisconnectReason.HandshakeTimeout, null))
     }
 }

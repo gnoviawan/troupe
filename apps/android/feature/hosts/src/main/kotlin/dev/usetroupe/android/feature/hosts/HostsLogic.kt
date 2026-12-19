@@ -50,9 +50,13 @@ object HostsLogic {
         }
     }
 
-    /** Status word first, then the route in muted type; the route is never the status word. */
+    /**
+     * Status word first, then the route in muted type; the route is never the status word. A host
+     * that is retrying or failed shows why ([HostRowUi.statusDetail]) in the route's place.
+     */
     fun statusLine(row: HostRowUi): String {
         val label = statusLabel(row)
+        row.statusDetail?.takeIf { it.isNotBlank() }?.let { return "$label · $it" }
         val route = row.routeLabel?.takeIf { it.isNotBlank() } ?: return label
         return "$label · $route"
     }

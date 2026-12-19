@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.host.SavedHost
+import dev.usetroupe.android.core.net.log.ConnectionLog
 import dev.usetroupe.android.feature.hosts.AddHostEvent
 import dev.usetroupe.android.feature.hosts.AddHostUiState
 import dev.usetroupe.android.feature.hosts.CameraPermission
@@ -98,9 +99,15 @@ class HostsViewModel(
     private val signIn: SignInPort,
     private val lastPlace: LastPlaceStore,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val connectionLog: (hostId: String?) -> List<String> = { ConnectionLog.lines(it, LOG_LINES) },
 ) : ViewModel() {
     private val _nav = MutableSharedFlow<HostsNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<HostsNav> = _nav.asSharedFlow()
+
+    private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Text the screen puts on the clipboard ("Copy connection log"). */
+    val clipboard: SharedFlow<String> = _clipboard.asSharedFlow()
 
     val gate: StateFlow<Gate> = combine(hosts.hosts, hosts.account, hosts.fleet) { saved, account, fleet ->
         when {
@@ -191,8 +198,12 @@ class HostsViewModel(
     /** Returns true when the event closes the picker (the shell owns its visibility). */
     fun onPicker(event: HostPickerEvent): Boolean {
         when (event) {
-            HostPickerEvent.Close -> return true
+            HostPickerEvent.Close -> {
+                pickerLocal.update { it.copy(logCopied = false) }
+                return true
+            }
             is HostPickerEvent.SelectHost -> {
+                pickerLocal.update { it.copy(logCopied = false) }
                 // A chat belongs to one host: switching hosts goes back to the workspace root.
                 if (event.id != sessions.activeHostId.value) _nav.tryEmit(HostsNav.BackToShell)
                 openHost(event.id)
@@ -204,6 +215,10 @@ class HostsViewModel(
                 return true
             }
             HostPickerEvent.OpenRemoteAccessSettings -> Unit
+            HostPickerEvent.CopyConnectionLog -> {
+                _clipboard.tryEmit(connectionReport())
+                pickerLocal.update { it.copy(logCopied = true) }
+            }
             is HostPickerEvent.StartRename -> pickerLocal.update { local ->
                 val name = hosts.hosts.value?.firstOrNull { it.hostId == event.id }?.name.orEmpty()
                 local.copy(renamingId = event.id, renameValue = name, renameError = null)
@@ -223,6 +238,37 @@ class HostsViewModel(
             is HostPickerEvent.Offline -> Unit
         }
         return false
+    }
+
+    /**
+     * The shown host's connection steps for a bug report: which computer, how it stands, the
+     * routes it has, then the newest [LOG_LINES] log lines. Nothing secret is in any of them.
+     */
+    private fun connectionReport(): String {
+        val hostId = sessions.activeHostId.value
+        val host = hosts.hosts.value?.firstOrNull { it.hostId == hostId }
+        val link = hostId?.let { sessions.links.value[it] }
+        val header = buildList {
+            add("Troupe connection log")
+            add("Computer: ${host?.name ?: "none"} (${hostId ?: "no computer shown"})")
+            add("State: ${describe(link)}")
+            host?.routes?.forEach { add("Route: ${it.kind.wire} ${it.url}") }
+            add("Fleet online: ${hostId?.let { hosts.fleet.value.online[it] } ?: "unknown"}")
+        }
+        val lines = connectionLog(hostId).ifEmpty { listOf("(no connection steps logged yet)") }
+        return ConnectionLog.redact((header + "" + lines).joinToString("\n"))
+    }
+
+    private fun describe(link: LinkState?): String = when (link) {
+        null -> "not started"
+        is LinkState.Reconnecting -> "reconnecting, attempt ${link.attempt}${link.detail?.let { ": $it" }.orEmpty()}"
+        is LinkState.Refused -> "refused: ${link.message}"
+        LinkState.Offline -> "offline"
+        LinkState.Connecting -> "connecting"
+        is LinkState.Connected -> "connected, write=${link.write}"
+        is LinkState.Pending -> "waiting for approval"
+        is LinkState.NeedsPairing -> if (link.rejected) "rejected by the owner" else "needs pairing"
+        LinkState.PolicyOff -> "remote access is off"
     }
 
     private fun saveRename() {
@@ -460,6 +506,11 @@ class HostsViewModel(
     }
 
     private data class CoverLocal(val error: String? = null)
+
+    private companion object {
+        /** How many log lines "Copy connection log" takes. */
+        const val LOG_LINES = 200
+    }
 
     private fun cover(link: LinkState?, host: SavedHost?, local: CoverLocal): HostCover {
         host ?: return HostCover.None

@@ -87,6 +87,9 @@ class HostsScreensScreenshotTest {
     @Test
     fun hostPickerRemove() = capture("host_picker_remove_dark") { HostPickerScreen(HostsFakes.pickerRemove) {} }
 
+    @Test
+    fun hostPickerDiagnostics() = capture("host_picker_failure_reason_dark") { HostPickerScreen(HostsFakes.pickerDiagnostics) {} }
+
     // --- Connect sign-in gate --------------------------------------------------
     @Test
     fun connectHosted() = capture("connect_sign_in_dark") { ConnectSignInScreen(HostsFakes.gateHosted) {} }

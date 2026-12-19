@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.hosts
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,11 +47,17 @@ import dev.usetroupe.android.core.design.troupeShadow
  * inside the drawer; the design spec's own gap list recommends rebuilding it as a bottom sheet in
  * Compose. Rows, status vocabulary, lock, tags, archived group, add-host and settings rows and the
  * remove confirmation keep the PWA's content and order.
+ *
+ * @param overlay true when the sheet opens over the workspace: only the sheet's own scrim
+ *   (`overlay` at 80%, `ui/sheet.tsx:22-25`) covers the shell, and a tap on it closes the
+ *   sheet. False for the no-hosts route, where nothing sits beneath and the screen background
+ *   fills in.
  */
 @Composable
-fun HostPickerScreen(state: HostPickerUiState, onEvent: (HostPickerEvent) -> Unit) {
+fun HostPickerScreen(state: HostPickerUiState, overlay: Boolean = false, onEvent: (HostPickerEvent) -> Unit) {
     val colors = TroupeTheme.colors
-    Box(Modifier.fillMaxSize().background(colors.background)) {
+    val backdrop = if (overlay) Modifier.fillMaxSize() else Modifier.fillMaxSize().background(colors.background)
+    Box(backdrop) {
         TroupeMobileSheet(
             visible = true,
             onDismissRequest = { onEvent(HostPickerEvent.Close) },
@@ -161,6 +169,14 @@ fun HostPickerScreen(state: HostPickerUiState, onEvent: (HostPickerEvent) -> Uni
                             color = colors.foreground,
                         )
                     }
+                    QuietRow(onClick = { onEvent(HostPickerEvent.CopyConnectionLog) }) {
+                        Icon(TroupeIcons.Copy, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
+                        Text(
+                            if (state.logCopied) HostsCopy.CONNECTION_LOG_COPIED else HostsCopy.COPY_CONNECTION_LOG,
+                            style = TroupeTheme.typography.caption,
+                            color = colors.mutedForeground,
+                        )
+                    }
                 }
             }
         }
@@ -245,10 +261,16 @@ private fun PickerRow(
         }
         return
     }
+    // The whole row opens the host (`HostSwitcherRow.tsx` row button); the pencil stays its own target.
     Row(
         divider
             .fillMaxWidth()
             .background(if (row.isActive) colors.foreground.copy(alpha = 0.10f) else colors.foreground.copy(alpha = 0f))
+            .clickable(
+                role = Role.Button,
+                onClickLabel = HostsCopy.fill(HostsCopy.OPEN_HOST_ARIA, mapOf("name" to row.name)),
+                onClick = { onEvent(HostPickerEvent.SelectHost(row.id)) },
+            )
             .heightIn(min = 60.dp)
             .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

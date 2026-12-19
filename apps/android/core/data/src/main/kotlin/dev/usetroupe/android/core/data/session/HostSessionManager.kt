@@ -9,9 +9,13 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsMethods
+import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.crypto.RelayBearer
+import dev.usetroupe.android.core.net.log.ConnectionLog
 import dev.usetroupe.android.core.net.ws.ConnectionState
+import dev.usetroupe.android.core.net.ws.ConnectionText
 import dev.usetroupe.android.core.net.ws.DisconnectReason
+import dev.usetroupe.android.core.net.ws.EnrollmentSecret
 import dev.usetroupe.android.core.net.ws.EnrollmentSource
 import dev.usetroupe.android.core.net.ws.HostConnection
 import dev.usetroupe.android.core.net.ws.HostCredentialStore
@@ -62,6 +66,8 @@ data class SessionManagerConfig(
     val journalRetentionMs: Long = 600_000,
     /** How often a healthy standby direct route is re-checked against the switch policy. */
     val standbyCheckMs: Long = 1_000,
+    /** A not-yet-enrolled host moves its Connect grant to the next route after this many failed attempts on one. */
+    val enrollRouteAttempts: Int = 2,
 )
 
 /** The final answer to a journaled command, including one re-sent after a restart. */
@@ -79,7 +85,9 @@ data class CommandSettled(val hostId: String, val commandId: CommandId, val type
  * - **Self-healing.** A transient drop shows [HostStatus.Reconnecting] and heals through the
  *   socket's backoff plus a re-race; only a refusal surfaces [HostStatus.NeedsPairing] or
  *   [HostStatus.Refused]. A device without a credential is never raced: its one-time secret
- *   goes to one route.
+ *   goes to one route at a time. A pairing code stays on the link's route; a Connect grant
+ *   starts on the relay (E2EE, pinned, the route Connect always advertises) and moves to the
+ *   next usable route while one keeps failing, so a dead tunnel never holds it.
  * - **Lifecycle.** [ForegroundSignal] drives `background()`/`foreground()`; [NetworkMonitor]
  *   drives `expedite()` and a re-race.
  * - **Persistence.** Chat cursors and unanswered commands live in [SessionStore]. On start the
@@ -269,6 +277,12 @@ class HostSessionManager(
 
         /** The host has no usable route at all. */
         var noRoute = false
+
+        /** Not enrolled yet: the routes its enrollment secret may try, in order (one for a pairing code). */
+        var enrollRoutes: List<StoredRoute> = emptyList()
+
+        /** Failed attempts on [route] since the session socket moved to it. */
+        var routeFailures = 0
         var racing: Job? = null
 
         /** When the last race started or ended, whichever is later. */
@@ -296,12 +310,34 @@ class HostSessionManager(
             race(host, RaceTrigger.Start)
             return
         }
-        // A one-time secret (pairing code, Connect grant) goes to one route, never raced
-        // (connect-relay §3.2 "Which secret a probe may send").
+        // A one-time secret (pairing code, Connect grant) goes to one route at a time, never
+        // raced (connect-relay §3.2 "Which secret a probe may send").
         val plan = plan(host) ?: return
-        val preferred = preferredRouteUrl?.let(RoutePlanner::normalizeUrl)
-        switchTo(host, plan.firstOrNull { it.route.url == preferred }?.route ?: plan.first().route)
+        val secret = enrollment.enrollmentSecret(hostId)
+        host.enrollRoutes = enrollmentRoutes(plan, preferredRouteUrl, secret)
+        val first = host.enrollRoutes.first()
+        log(hostId, "not enrolled (${secretKind(secret)}): trying ${describe(first)}; then ${host.enrollRoutes.drop(1).joinToString { describe(it) }.ifEmpty { "nothing else" }}")
+        switchTo(host, first)
     }
+
+    /**
+     * Where a device that is not enrolled sends its secret, in order. A pairing link's route is
+     * the only one ([preferredRouteUrl]). A Connect grant or no secret at all starts on the relay:
+     * it is end-to-end encrypted and pinned, Connect advertises it for every fleet host, and it is
+     * the route the web app reaches the host on. The other usable routes follow in plan order;
+     * a plain `http://` route is not usable unless cleartext is allowed.
+     */
+    private fun enrollmentRoutes(plan: List<RouteCandidate>, preferredRouteUrl: String?, secret: EnrollmentSecret?): List<StoredRoute> {
+        val routes = plan.map { it.route }
+        val preferred = preferredRouteUrl?.let(RoutePlanner::normalizeUrl)
+        routes.firstOrNull { it.url == preferred }?.let { return listOf(it) }
+        if (secret is EnrollmentSecret.PairingCode) return listOf(routes.first())
+        val usable = routes.filter { it.isUsable() }.ifEmpty { routes }
+        return usable.filter { it.kind == ConnectRouteKind.RELAY } + usable.filter { it.kind != ConnectRouteKind.RELAY }
+    }
+
+    private fun StoredRoute.isUsable(): Boolean =
+        kind == ConnectRouteKind.RELAY || url.startsWith("https://") || (config.allowCleartextDirect && isDirect)
 
     private suspend fun createHost(hostId: String): Host? {
         val saved = directory.host(hostId)
@@ -344,6 +380,8 @@ class HostSessionManager(
             is ConnectionState.Connected -> {
                 host.everConnected = true
                 host.enrolled = true
+                host.enrollRoutes = emptyList()
+                host.routeFailures = 0
                 host.attempt = 0
                 host.lastReason = null
                 host.rerouting = false
@@ -361,7 +399,14 @@ class HostSessionManager(
             is ConnectionState.Reconnecting -> {
                 host.attempt = state.attempt
                 host.lastReason = state.reason
+                host.routeFailures++
                 host.route?.let { host.policy.noteUnhealthy(it.url) }
+                if (host.running && !host.enrolled && host.routeFailures >= config.enrollRouteAttempts) {
+                    nextEnrollmentRoute(host)?.let { next ->
+                        log(host.hostId, "${host.routeFailures} failures on ${host.route?.let(::describe)}: moving the enrollment to ${describe(next)}")
+                        switchTo(host, next)
+                    }
+                }
                 // The first drop after a good spell re-races at once; a host that keeps failing
                 // re-races on a slower clock while the socket backs off on its own.
                 val sinceRace = clock() - host.lastRaceAt
@@ -386,6 +431,14 @@ class HostSessionManager(
             else -> Unit
         }
         publish(host)
+    }
+
+    /** The route after the current one in [Host.enrollRoutes], wrapping; null when there is no other. */
+    private fun nextEnrollmentRoute(host: Host): StoredRoute? {
+        val routes = host.enrollRoutes
+        if (routes.size < 2) return null
+        val index = routes.indexOfFirst { it.url == host.route?.url }
+        return routes[(index + 1).mod(routes.size)]
     }
 
     private fun onForeground() {
@@ -429,6 +482,7 @@ class HostSessionManager(
         host.lastRaceAt = clock()
         host.racing = scope.launch {
             val plan = plan(host) ?: return@launch
+            log(host.hostId, "race ($trigger): ${plan.joinToString { describe(it.route) + if (it.delayed) " +250ms" else "" }}")
             val bearer = relayBearer()
             val probe = ConnectionProbe(connections, host.pin, credentials) {
                 it.toHostRoute(host.hostId, bearer, config.allowCleartextDirect)
@@ -436,11 +490,15 @@ class HostSessionManager(
             val racer = RouteRacer(probe, close = { it.close() }, timing = config.race)
             when (val result = racer.race(host.pin, plan)) {
                 is RaceResult.Won -> {
+                    log(host.hostId, "race won by ${describe(result.route)}${result.failures.joinToString("") { "; lost ${describe(it.route)}: ${failureText(it.reason)}" }}")
                     // The probe proved the route; the session socket signs in on it next.
                     result.connection.close()
                     applyWinner(host, result.route)
                 }
-                is RaceResult.NoRoute -> onNoRoute(host, plan, result.failures)
+                is RaceResult.NoRoute -> {
+                    log(host.hostId, "race found no route: ${result.failures.joinToString("; ") { "${describe(it.route)}: ${failureText(it.reason)}" }}")
+                    onNoRoute(host, plan, result.failures)
+                }
             }
             host.rerouting = false
             host.lastRaceAt = clock()
@@ -482,8 +540,10 @@ class HostSessionManager(
 
     /**
      * No route authenticated. A refusal is handed to the session socket on the refusing route,
-     * so the one trust path (clear trust, needs pairing, refused) runs there. An unreachable
-     * host keeps the session socket backing off on its current route until the next re-race.
+     * so the one trust path (clear trust, needs pairing, refused) runs there. Otherwise the
+     * session socket backs off on [fallbackRoute] until the next re-race: the relay unless it is
+     * known down, because a probe's 3 s can be too short for a relay handshake from a phone
+     * while the session socket allows 10 s, and a dead tunnel must not hold the session.
      */
     private fun onNoRoute(host: Host, plan: List<RouteCandidate>, failures: List<RouteFailure>) {
         val refusals = failures.filter { it.reason is RouteFailure.Reason.Refused }
@@ -495,9 +555,24 @@ class HostSessionManager(
             return
         }
         val state = host.connection.state.value
-        if (state is ConnectionState.Offline || (state is ConnectionState.Refused && !host.rerouting)) {
-            switchTo(host, host.route ?: plan.first().route)
+        val fallback = fallbackRoute(host, plan, failures)
+        val idle = state is ConnectionState.Offline || (state is ConnectionState.Refused && !host.rerouting)
+        val failingElsewhere = state is ConnectionState.Reconnecting && fallback.url != host.route?.url
+        if (idle || failingElsewhere) {
+            log(host.hostId, "session falls back to ${describe(fallback)}")
+            switchTo(host, fallback)
         }
+    }
+
+    /** The relay when it is not known down, else the current route when it is not, else the first route not known down. */
+    private fun fallbackRoute(host: Host, plan: List<RouteCandidate>, failures: List<RouteFailure>): StoredRoute {
+        val down = failures.filter { it.reason.isHardDown }.map { it.route.url }.toSet()
+        val routes = plan.map { it.route }
+        return routes.firstOrNull { it.kind == ConnectRouteKind.RELAY && it.url !in down }
+            ?: host.route?.takeIf { it.url !in down }
+            ?: routes.firstOrNull { it.url !in down }
+            ?: host.route
+            ?: routes.first()
     }
 
     /** Points the session socket at [route] and (re)starts it. */
@@ -505,6 +580,10 @@ class HostSessionManager(
         if (!host.running) return
         val same = host.route?.url == route.url
         val state = host.connection.state.value
+        if (!same) {
+            host.routeFailures = 0
+            log(host.hostId, "session socket moves to ${describe(route)}")
+        }
         host.route = route
         host.standby?.cancel()
         when {
@@ -663,7 +742,24 @@ class HostSessionManager(
         }
     }
 
+    private fun log(hostId: String, message: String) = ConnectionLog.record(hostId, "manager $message")
+
     private companion object {
+        fun describe(route: StoredRoute): String = "${route.kind.wire} ${route.url}"
+
+        fun secretKind(secret: EnrollmentSecret?): String = when (secret) {
+            is EnrollmentSecret.ConnectGrant -> "Connect grant"
+            is EnrollmentSecret.PairingCode -> "pairing code"
+            null -> "no secret"
+        }
+
+        fun failureText(reason: RouteFailure.Reason): String = when (reason) {
+            RouteFailure.Reason.Timeout -> "no sign-in within the probe deadline"
+            is RouteFailure.Reason.WrongHost -> "answered as another computer"
+            is RouteFailure.Reason.Refused -> ConnectionText.refusal(reason.reason)
+            is RouteFailure.Reason.Dropped -> ConnectionText.reason(reason.reason)
+        }
+
         /** Requests whose journal entries can be re-sent after a restart: the ledgered mutations (protocol.md §4.4). */
         val JOURNALED: Map<String, WsMethod<*, *>> = listOf(
             WsMethods.SendPrompt,
@@ -687,3 +783,8 @@ class HostSessionManager(
 /** A refusal that belongs to one route, not to the host: another route may still work. */
 internal val RefusalReason.isRouteSpecific: Boolean
     get() = this is RefusalReason.HostIdMismatch || this is RefusalReason.InvalidRoute || this == RefusalReason.InsecureRoute
+
+/** The route answered nothing usable at all (DNS, TLS, reset, an HTTP refusal): not merely slow. */
+internal val RouteFailure.Reason.isHardDown: Boolean
+    get() = this is RouteFailure.Reason.Dropped &&
+        (reason is DisconnectReason.Transport || reason is DisconnectReason.HttpRefused)

@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.crypto.SoftwareDeviceSigner
 import dev.usetroupe.android.core.net.ws.DeviceIdentity
 import dev.usetroupe.android.core.net.ws.DisconnectReason
+import dev.usetroupe.android.core.net.ws.EnrollmentSource
 import dev.usetroupe.android.core.net.ws.FrameSocket
 import dev.usetroupe.android.core.net.ws.HostConnection
 import dev.usetroupe.android.core.net.ws.HostCredential
@@ -165,8 +166,18 @@ internal class FakeNetwork(private val scope: CoroutineScope) : SocketFactory {
     val reachable: MutableMap<String, FakeHost> = Collections.synchronizedMap(mutableMapOf())
     val opened: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
+    /** URLs whose open never completes: no upgrade, no failure (a slow or black-holed path). */
+    val silent: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+
     override fun open(url: String, headers: Map<String, String>, listener: SocketListener): FrameSocket {
         opened += url
+        if (url in silent) {
+            return object : FrameSocket {
+                override fun send(text: String) = false
+
+                override fun close(code: Int, reason: String) = Unit
+            }
+        }
         val host = reachable[url]
         if (host == null) {
             scope.launch { listener.onFailure(DisconnectReason.Transport("unreachable $url")) }
@@ -330,13 +341,17 @@ internal class SessionWorld(val test: TestScope) {
     }
 
     /** Plain `http://` LAN is opt-in in production; these tests opt in unless they say otherwise. */
-    fun manager(config: SessionManagerConfig = SessionManagerConfig(allowCleartextDirect = true)): HostSessionManager = HostSessionManager(
+    fun manager(
+        config: SessionManagerConfig = SessionManagerConfig(allowCleartextDirect = true),
+        enrollment: EnrollmentSource = EnrollmentSource.None,
+    ): HostSessionManager = HostSessionManager(
         directory = directory,
         credentials = credentials,
         store = store,
         connections = factory,
         foreground = foreground,
         networks = network,
+        enrollment = enrollment,
         config = config,
         dispatcher = dispatcher,
         clock = { test.testScheduler.currentTime },
@@ -369,9 +384,20 @@ internal class SessionWorld(val test: TestScope) {
 
         val LAN = StoredRoute(url = "http://192.168.1.5:7681", kind = ConnectRouteKind.LAN)
         val TUNNEL = StoredRoute(url = "https://studio.example.dev", kind = ConnectRouteKind.TUNNEL)
+        val CUSTOM = StoredRoute(url = "https://studio.custom.example", kind = ConnectRouteKind.CUSTOM)
 
-        /** `ws(s)://<authority>/ws`, as `RouteTargets` builds it for a direct route. */
-        fun socketUrl(route: StoredRoute): String =
-            route.url.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/ws"
+        /** The Connect origin, as `/v1/fleet` lists it for every host (`infra/connect/src/app.ts`). */
+        val RELAY = StoredRoute(url = "https://connect.example.dev", kind = ConnectRouteKind.RELAY)
+
+        /**
+         * `ws(s)://<authority>/ws` for a direct route; `wss://<connect>/v1/relay/<host>/ws` for
+         * the relay, as `RouteTargets` builds them.
+         */
+        fun socketUrl(route: StoredRoute, hostId: String = "host-a"): String =
+            if (route.kind == ConnectRouteKind.RELAY) {
+                route.url.replaceFirst("https://", "wss://") + "/v1/relay/$hostId/ws"
+            } else {
+                route.url.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/ws"
+            }
     }
 }

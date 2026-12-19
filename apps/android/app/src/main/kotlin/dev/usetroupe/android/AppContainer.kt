@@ -24,6 +24,7 @@ import dev.usetroupe.android.core.model.DeviceId
 import dev.usetroupe.android.core.net.connect.ConnectClient
 import dev.usetroupe.android.core.net.crypto.RelayBearer
 import dev.usetroupe.android.core.net.ws.DeviceIdentity
+import dev.usetroupe.android.core.net.ws.EnrollmentSource
 import dev.usetroupe.android.core.net.ws.HostConnection
 import dev.usetroupe.android.core.net.ws.OkHttpSocketFactory
 import dev.usetroupe.android.hosts.HostsController
@@ -89,6 +90,7 @@ class AppContainer(context: Context) {
                 credentials = store,
                 enrollment = enrollment,
                 sockets = sockets,
+                logLabel = if (enrollment === EnrollmentSource.None) "probe" else "session",
             )
         },
         foreground = foreground,

@@ -73,6 +73,22 @@ object HostsFakes {
 
     val pickerRemove: HostPickerUiState = picker.copy(removeTarget = fleet[3])
 
+    /** A host stuck retrying and one that failed, each showing why (X1 diagnostics). */
+    val pickerDiagnostics: HostPickerUiState = picker.copy(
+        hosts = listOf(
+            fleet[1],
+            fleet[2].copy(isActive = true, statusDetail = "Relay refused (503) · relay"),
+            HostRowUi(
+                id = "host-home",
+                name = "home",
+                status = HostStatusWord.LinkLost,
+                statusDetail = "Handshake failed: host key mismatch · relay",
+            ),
+        ),
+        activeLabel = "build-box",
+        logCopied = true,
+    )
+
     val addHost: AddHostUiState = AddHostUiState()
 
     val addHostScanUnavailable: AddHostUiState = AddHostUiState(

@@ -97,6 +97,43 @@ class ViewModelsTest {
     }
 
     @Test
+    fun aRetryingHostShowsWhyOnItsRowAndTheLogCopies() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val sessions = FakeSessions(ws, LinkState.Reconnecting(4, detail = "Relay refused (503 computer offline)"))
+        val log = mutableListOf<String?>()
+        val vm = HostsViewModel(
+            FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))),
+            sessions,
+            FakeSignIn(),
+            InMemoryLastPlaceStore(),
+            clock = { Fixtures.NOW },
+            connectionLog = { hostId ->
+                log += hostId
+                listOf("12:00:00.000 [$hostId] session#1 open relay wss://connect.example.dev/v1/relay/$hostId/ws")
+            },
+        )
+        backgroundScope.launch { vm.picker.collect {} }
+        val copied = mutableListOf<String>()
+        backgroundScope.launch { vm.clipboard.collect { copied += it } }
+        runCurrent()
+
+        val row = vm.picker.value.hosts.single()
+        assertEquals("Relay refused (503 computer offline)", row.statusDetail)
+
+        assertFalse(vm.onPicker(HostPickerEvent.CopyConnectionLog))
+        runCurrent()
+        assertEquals(listOf<String?>(Fixtures.HOST_A), log)
+        val text = copied.single()
+        assertTrue(text, text.contains("Computer: Studio (${Fixtures.HOST_A})"))
+        assertTrue(text, text.contains("reconnecting, attempt 4: Relay refused (503 computer offline)"))
+        assertTrue(text, text.contains("open relay wss://connect.example.dev/v1/relay/${Fixtures.HOST_A}/ws"))
+        assertTrue(vm.picker.value.logCopied)
+        assertTrue(vm.onPicker(HostPickerEvent.Close))
+        runCurrent()
+        assertFalse(vm.picker.value.logCopied)
+    }
+
+    @Test
     fun aPendingLinkCoversTheShell() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val sessions = FakeSessions(ws, LinkState.Pending("K7Q2"))

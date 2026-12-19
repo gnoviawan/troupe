@@ -1,7 +1,10 @@
 package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.session.HostSessionState
+import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.data.session.HostStatus
+import dev.usetroupe.android.core.net.connect.ConnectRouteKind
+import dev.usetroupe.android.core.net.ws.ConnectionText
 import dev.usetroupe.android.core.net.ws.RefusalReason
 
 /**
@@ -18,8 +21,11 @@ sealed interface LinkState {
     /** The first connect since start. */
     data object Connecting : LinkState
 
-    /** Retrying on its own after a drop; shown quietly. */
-    data class Reconnecting(val attempt: Int) : LinkState
+    /**
+     * Retrying on its own after a drop; shown quietly. [detail] is why the last attempt failed
+     * and on which route ("Relay refused (503 computer offline)"), for the host row's status line.
+     */
+    data class Reconnecting(val attempt: Int, val detail: String? = null) : LinkState
 
     /** Signed in. [write] is the host's `capabilities.write`. */
     data class Connected(val write: Boolean) : LinkState
@@ -43,11 +49,24 @@ sealed interface LinkState {
         fun of(state: HostSessionState?): LinkState = when (val status = state?.status) {
             null, HostStatus.Offline -> Offline
             HostStatus.Connecting -> Connecting
-            is HostStatus.Reconnecting -> Reconnecting(status.attempt)
+            is HostStatus.Reconnecting -> Reconnecting(
+                attempt = status.attempt,
+                detail = status.reason?.let { ConnectionText.reason(it, via = state.route?.let(::routeName)) },
+            )
             is HostStatus.Connected -> Connected(state.write)
             is HostStatus.PendingApproval -> Pending(status.approvalCode ?: state.approvalCode)
             is HostStatus.NeedsPairing -> NeedsPairing(rejected = status.reason is RefusalReason.Rejected)
             is HostStatus.Refused -> refused(status.reason)
+        }
+
+        /** The route kind as the status line names it. */
+        fun routeName(route: StoredRoute): String = when (route.kind) {
+            ConnectRouteKind.LAN -> "LAN"
+            ConnectRouteKind.TAILNET -> "Tailnet"
+            ConnectRouteKind.TUNNEL, ConnectRouteKind.CLOUDFLARED -> "Tunnel"
+            ConnectRouteKind.RELAY, ConnectRouteKind.CONNECT_RELAY -> "Relay"
+            ConnectRouteKind.CUSTOM -> "Custom address"
+            ConnectRouteKind.UNKNOWN -> "Route"
         }
 
         private fun refused(reason: RefusalReason): LinkState = when (reason) {
