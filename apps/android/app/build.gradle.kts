@@ -3,10 +3,18 @@ plugins {
     alias(libs.plugins.troupe.android.screenshots)
 }
 
+// The staging build of a feat/android push or manual run is numbered by CI
+// (.github/workflows/android.yml): versionCode 1000 + the workflow run number, versionName
+// 0.1.0-staging.<run number>+<short commit>. Local and pull request builds pass none of these and
+// keep versionCode 1 and 0.1.0-staging.
+val ciVersionCode = providers.gradleProperty("troupe.versionCode").orNull?.toInt()
+val ciBuildNumber = providers.gradleProperty("troupe.buildNumber").orNull
+val ciCommit = providers.gradleProperty("troupe.commit").orNull
+
 android {
     defaultConfig {
         applicationId = "dev.usetroupe.android"
-        versionCode = 1
+        versionCode = ciVersionCode ?: 1
         versionName = "0.1.0"
     }
     buildFeatures {
@@ -21,7 +29,8 @@ android {
             isShrinkResources = true
             isDebuggable = false
             applicationIdSuffix = ".staging"
-            versionNameSuffix = "-staging"
+            versionNameSuffix =
+                if (ciBuildNumber != null && ciCommit != null) "-staging.$ciBuildNumber+$ciCommit" else "-staging"
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             matchingFallbacks += listOf("release")
