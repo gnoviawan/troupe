@@ -14,9 +14,9 @@ dependencies {
 
 gradlePlugin {
     plugins {
-        register("jvmLibrary") {
-            id = "troupe.jvm.library"
-            implementationClass = "TroupeJvmLibraryPlugin"
+        register("kmpLibrary") {
+            id = "troupe.kmp.library"
+            implementationClass = "TroupeKmpLibraryPlugin"
         }
         register("androidLibrary") {
             id = "troupe.android.library"
