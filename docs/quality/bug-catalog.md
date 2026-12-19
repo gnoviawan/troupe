@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 24, tested 17, todo 820.
+Progress on rows that aren't skipped: no property 2, partial 25, tested 17, todo 819.
 
 ## Rows
 
@@ -75,7 +75,7 @@ Progress on rows that aren't skipped: no property 2, partial 24, tested 17, todo
 | `abcb6382a` | 2026-12-16 | #2819 | rune | in scope | tested | a catalog-derived agent config keeps its distribution's env: the installed env, else the host platform binary's unless managed by npm; npx and uvx env; string values only | `a_derived_config_keeps_its_distributions_env` in `apps/rune/crates/model/src/selector/entries_props_tests.rs` | fix(rune): preserve distribution env in catalog-derived agent configs (#2819) |
 | `3c188dc73` | 2026-12-15 | #2938 | ws | in scope | todo |  |  | fix(ws): cache the cursor-replay order verdict on Windows too (#2938) |
 | `a7a3f7c3b` | 2026-12-15 | #2913 | rune | in scope | todo |  |  | fix(rune): copy a browser's earlier device keys to the host's device id (#2913) |
-| `887bed08f` | 2026-12-15 | #2249 | subagents | in scope | todo |  |  | fix(subagents): end sub-agent rows and tool calls a dead host or agent left running (#2249) |
+| `887bed08f` | 2026-12-15 | #2249 | subagents | in scope | partial | Rune counts a sub-agent as running only while its chat's agent is live, and with a live agent exactly its unfinished, unrestored sub-agent calls (tested). The host's start-up reconciliation of tool-call logs in src-tauri: P1.4 | `a_dead_agent_runs_no_subagents`, `a_live_agent_runs_exactly_its_unfinished_subagents` in `apps/rune/crates/model/src/acp/session_props_tests.rs` | fix(subagents): end sub-agent rows and tool calls a dead host or agent left running (#2249) |
 | `f89be6e2f` | 2026-12-15 | #2933 | antigravity | needs review | todo |  |  | fix(antigravity): let the browser wait for the full usage check (#2933) |
 | `7c03cd4d3` | 2026-12-15 | #2313 | landing | skipped | landing (out of scope) |  |  | fix(landing): list features, pricing, FAQ and compare in llms.txt (#2313) |
 | `d83ccf68d` | 2026-12-15 | #2906 | rune | in scope | todo |  |  | fix(rune): editor, viewer, canvas and notes copy and a local Show in File Manager (#2906) |

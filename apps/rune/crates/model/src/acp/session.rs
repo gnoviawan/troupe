@@ -612,3 +612,7 @@ impl State {
         session.last_error_data = None;
     }
 }
+
+#[cfg(test)]
+#[path = "session_props_tests.rs"]
+mod props_tests;
