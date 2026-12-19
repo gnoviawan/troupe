@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { getActiveHostId } from './host-context'
 import { fetchServerWithAuth } from './ipc/http'
 import { logFrontendError } from './log-api'
 import { mediaMimeForPath } from './media-kind'
@@ -101,7 +102,14 @@ type WindowRead = { success: true; data: MediaWindow } | MediaReadFailure
 async function readWeb(path: string): Promise<MediaReadResult> {
   const parts: ArrayBuffer[] = []
   let type = ''
+  const hostId = getActiveHostId()
   for (let offset = 0; ; offset += MEDIA_WINDOW_BYTES) {
+    if (getActiveHostId() !== hostId) {
+      return failure(
+        'NETWORK_ERROR',
+        'Switched to another computer during the read; open the file again'
+      )
+    }
     const read = await readWindow(path, offset)
     if (!read.success) return read
     const slice = read.data
