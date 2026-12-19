@@ -119,8 +119,9 @@ jobs:
         run: |
           set -euo pipefail
           build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          digest="$("$build_tools/apksigner" verify --print-certs app/build/outputs/apk/staging/app-staging.apk |
-            sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          "$build_tools/apksigner" verify --print-certs app/build/outputs/apk/staging/app-staging.apk > "$RUNNER_TEMP/signer.txt" 2>&1
+          cat "$RUNNER_TEMP/signer.txt"
+          digest="$(sed -n 's/^Signer.* certificate SHA-256 digest: //p' "$RUNNER_TEMP/signer.txt" | head -n 1)"
           echo "Staging APK signer SHA-256: $digest" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$EXPECT_STAGING_KEY" = true ] && [ "$digest" != "$STAGING_CERT_SHA256" ]; then
             echo "::error::The staging APK is not signed with the fixed staging key."
