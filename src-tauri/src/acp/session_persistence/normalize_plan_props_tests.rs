@@ -14,6 +14,11 @@ use super::{
     MAX_DURABLE_PLAN_ENTRIES,
 };
 
+/// The specified bounds, written out so a change to the production constants fails the
+/// expected results instead of moving with them.
+const SPEC_ENTRIES: usize = 100;
+const SPEC_CHARS: usize = 240;
+
 /// The renderer's `PLAN_TOOL_NAMES`.
 const PLAN_NAMES: [&str; 6] = [
     "plan",
@@ -96,14 +101,10 @@ fn item() -> impl Strategy<Value = Value> {
 
 /// What the durable record keeps of one item, as described: the first string among
 /// `content`, `step` and `text`, then `id`, `status` and `priority` when they are strings,
-/// each cut to `MAX_DURABLE_PLAN_CONTENT_CHARS` characters. None for an item without content.
+/// each cut to 240 characters. None for an item without content.
 fn kept(item: &Value) -> Option<Value> {
     let o = item.as_object()?;
-    let cut = |s: &str| {
-        s.chars()
-            .take(MAX_DURABLE_PLAN_CONTENT_CHARS)
-            .collect::<String>()
-    };
+    let cut = |s: &str| s.chars().take(SPEC_CHARS).collect::<String>();
     let content = ["content", "step", "text"]
         .iter()
         .find_map(|k| o.get(*k).and_then(Value::as_str))?;
@@ -140,8 +141,8 @@ proptest! {
 
     /// From c16b9e8ea (#1858): the durable record keeps a bounded copy of the plan. The list
     /// is the first of `todos`, `plan`, `entries` and `tasks` that holds an array; from its
-    /// first `MAX_DURABLE_PLAN_ENTRIES` items, each one with content becomes an entry, in
-    /// order, with every kept field cut to `MAX_DURABLE_PLAN_CONTENT_CHARS` characters.
+    /// first 100 items, each one with content becomes an entry, in order, with every kept
+    /// field cut to 240 characters. An item without content still takes its place.
     #[test]
     fn the_durable_plan_keeps_a_bounded_copy_of_the_first_list(
         lists in proptest::collection::vec(
@@ -155,13 +156,19 @@ proptest! {
             0..4,
         ),
         long in proptest::option::of(MAX_DURABLE_PLAN_ENTRIES - 2..MAX_DURABLE_PLAN_ENTRIES + 20),
+        invalid_first in 0usize..4,
     ) {
         let mut input = Map::new();
         for (key, list) in lists {
             input.insert(key.into(), list);
         }
+        // A long list, sometimes led by items with no content: those still take places under
+        // the cap, so `[null, 100 valid items]` keeps 99 entries.
         if let Some(n) = long {
-            let items: Vec<Value> = (0..n).map(|i| json!({ "content": format!("step {i}") })).collect();
+            let items: Vec<Value> = (0..invalid_first)
+                .map(|i| if i % 2 == 0 { Value::Null } else { json!({ "title": "no content" }) })
+                .chain((0..n).map(|i| json!({ "content": format!("step {i}") })))
+                .collect();
             input.insert("todos".into(), Value::Array(items));
         }
         let mut tool = Map::new();
@@ -171,8 +178,15 @@ proptest! {
             .iter()
             .find_map(|k| input.get(*k).and_then(Value::as_array));
         let want = list.map(|list| {
-            Value::Array(list.iter().take(MAX_DURABLE_PLAN_ENTRIES).filter_map(kept).collect())
+            Value::Array(list.iter().take(SPEC_ENTRIES).filter_map(kept).collect())
         });
         prop_assert_eq!(durable_plan_entries(&tool), want);
     }
+}
+
+/// The bounds are the specified 100 entries of 240 characters each.
+#[test]
+fn the_durable_plan_bounds_are_100_entries_of_240_chars() {
+    assert_eq!(MAX_DURABLE_PLAN_ENTRIES, SPEC_ENTRIES);
+    assert_eq!(MAX_DURABLE_PLAN_CONTENT_CHARS, SPEC_CHARS);
 }
