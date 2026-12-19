@@ -125,7 +125,18 @@ class Ws {
     return ws
   }
 
-  request<T = Record<string, unknown>>(type: string, payload: unknown, timeoutMs = 30_000): Promise<T> {
+  /**
+   * One request frame `{id, type, payload, command_id}` (`crates/troupe-protocol/src/ws/frames.rs`
+   * `WsRequest`). Ledgered commands such as `spawn_agent` are refused without a `command_id`
+   * (`src-tauri/src/web/ws/commands.rs`), reads ignore it, so every request after
+   * `authenticate` carries a fresh one. `send_prompt`'s must equal its `turnId`.
+   */
+  request<T = Record<string, unknown>>(
+    type: string,
+    payload: unknown,
+    timeoutMs = 30_000,
+    commandId: string | null = type === 'authenticate' ? null : randomUUID()
+  ): Promise<T> {
     const id = `fx-${++this.next}`
     return new Promise<T>((done, fail) => {
       const timer = setTimeout(() => {
@@ -137,7 +148,7 @@ class Ws {
         if (frame.ok) done((frame.payload ?? {}) as T)
         else fail(new Error(`${type} refused: ${frame.err?.code} ${frame.err?.message}`))
       })
-      this.socket.send(JSON.stringify({ id, type, payload }))
+      this.socket.send(JSON.stringify(commandId ? { id, type, payload, command_id: commandId } : { id, type, payload }))
     })
   }
 
@@ -264,10 +275,12 @@ class Fixture {
         ephemeral: false,
         projectId: project.id
       })
+      const turnId = randomUUID()
       await ws.request(
         'send_prompt',
-        { agentId: spawned.agentId, sessionId: created.sessionId, text: SEED.chatPrompt, turnId: randomUUID() },
-        60_000
+        { agentId: spawned.agentId, sessionId: created.sessionId, text: SEED.chatPrompt, turnId },
+        60_000,
+        turnId
       )
       this.seededChat = { sessionId: created.sessionId, title: SEED.chatPrompt }
       note(`seeded chat ${created.sessionId} in ${project.id}`)
