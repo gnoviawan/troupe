@@ -28,7 +28,9 @@ import dev.usetroupe.android.core.net.crypto.DeviceAuthTranscript
 import dev.usetroupe.android.core.net.crypto.DeviceChallenge
 import dev.usetroupe.android.core.net.crypto.HostKeyChangedException
 import dev.usetroupe.android.core.net.crypto.UnsupportedChallengeVersionException
+import dev.usetroupe.android.core.net.log.ConnectionLog
 import java.security.KeyPair
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -86,7 +88,14 @@ class HostConnection(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val random: Random = Random.Default,
     private val relayEphemeral: () -> KeyPair? = { null },
+    /** Names this connection in [ConnectionLog]: `session` or `probe`. */
+    private val logLabel: String = "session",
 ) {
+    private val logId = "$logLabel#${SEQUENCE.incrementAndGet()}"
+
+    /** One secret-free step in [ConnectionLog] (connect-relay §1.3: never a token, key or ciphertext). */
+    private fun log(message: String) = ConnectionLog.record(pin.hostId, "$logId $message")
+
     private val confined = dispatcher.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + confined)
 
@@ -301,19 +310,26 @@ class HostConnection(
         while (true) {
             val target = when (val resolved = RouteTargets.resolve(route)) {
                 is RouteTarget.Refused -> {
+                    log("route ${routeName(route)} not used: ${ConnectionText.refusal(resolved.reason)}")
                     refuse(resolved.reason)
                     return
                 }
                 is RouteTarget.Socket -> resolved
             }
             _state.value = ConnectionState.Connecting
+            log(
+                "open ${if (target.relay) "relay" else "direct"} ${target.url}" +
+                    (if (target.relay) " connect-session=${if (target.headers.isEmpty()) "no" else "yes"}" else ""),
+            )
             when (val end = runAttempt(target)) {
                 is AttemptEnd.Refused -> {
+                    log("refused: ${ConnectionText.refusal(end.reason)}")
                     refuse(end.reason)
                     return
                 }
                 is AttemptEnd.Dropped -> {
                     if (end.reconnectNow) {
+                        log("reconnecting now: ${ConnectionText.reason(end.reason)}")
                         attempt = 0
                         continue
                     }
@@ -321,6 +337,7 @@ class HostConnection(
                     val retryAfter = (end.reason as? DisconnectReason.HttpRefused)?.retryAfterMs
                     if (retryAfter != null) delayMs = maxOf(delayMs, retryAfter)
                     attempt++
+                    log("dropped: ${ConnectionText.reason(end.reason)}; retry $attempt in ${delayMs}ms")
                     _state.value = ConnectionState.Reconnecting(attempt, end.reason, delayMs)
                     while (wake.tryReceive().isSuccess) Unit
                     withTimeoutOrNull(delayMs) { wake.receive() }
@@ -369,16 +386,21 @@ class HostConnection(
     private suspend fun readLoop(link: Link) {
         for (input in link.inbox) {
             when (input) {
-                LinkInput.Opened -> link.opened.complete(Unit)
+                LinkInput.Opened -> {
+                    log(if (link.socket is RelayChannel) "relay channel open, e2ee verified" else "socket open")
+                    link.opened.complete(Unit)
+                }
                 is LinkInput.Text -> {
                     link.lastHeardMs = clock()
                     onText(link, input.text)
                 }
                 is LinkInput.Closed -> {
+                    log("closed code=${input.code}${input.reason.takeIf { it.isNotBlank() }?.let { " reason=$it" }.orEmpty()}")
                     link.end.complete(closeOutcome(link, input.code, input.reason))
                     return
                 }
                 is LinkInput.Failed -> {
+                    log("failed: ${ConnectionText.reason(input.reason)}")
                     link.end.complete(AttemptEnd.Dropped(input.reason))
                     return
                 }
@@ -440,7 +462,9 @@ class HostConnection(
 
     private suspend fun drive(link: Link): AttemptEnd {
         val handshake = withTimeoutOrNull(timing.handshakeMs) { handshake(link) }
-            ?: return AttemptEnd.Dropped(DisconnectReason.HandshakeTimeout)
+            ?: return AttemptEnd.Dropped(DisconnectReason.HandshakeTimeout).also {
+                log("handshake timed out after ${timing.handshakeMs}ms (${if (link.opened.isCompleted) "after open" else "socket never opened"})")
+            }
         return when (handshake) {
             is Handshake.Ended -> handshake.end
             is Handshake.Pending -> awaitApproval(link, handshake.approvalCode)
@@ -452,7 +476,10 @@ class HostConnection(
         link.opened.await()
         _state.value = ConnectionState.Authenticating
         val challenge = withTimeoutOrNull(timing.challengeWaitMs) { link.challenge.await() }
-            ?: return Handshake.Ended(AttemptEnd.Dropped(DisconnectReason.ChallengeMissing))
+            ?: return Handshake.Ended(AttemptEnd.Dropped(DisconnectReason.ChallengeMissing)).also {
+                log("no authChallenge within ${timing.challengeWaitMs}ms")
+            }
+        log("authChallenge v${challenge.version} carrier=${challenge.carrier} host=${if (challenge.hostId == pin.hostId) "pinned" else "other"}")
         if (challenge.hostId != pin.hostId) {
             return Handshake.Ended(AttemptEnd.Refused(RefusalReason.HostIdMismatch(challenge.hostId)))
         }
@@ -462,7 +489,9 @@ class HostConnection(
         val stored = credentials.credential(pin.hostId)
         val enroll = if (stored == null) enrollment.enrollmentSecret(pin.hostId) else null
         val secret = stored?.credential ?: enroll?.value
-            ?: return Handshake.Ended(AttemptEnd.Refused(RefusalReason.NoCredential))
+            ?: return Handshake.Ended(AttemptEnd.Refused(RefusalReason.NoCredential)).also {
+                log("no credential and no enrollment secret")
+            }
         val signature = try {
             DeviceAuthTranscript.sign(
                 identity.signer,
@@ -486,6 +515,13 @@ class HostConnection(
             name = identity.name,
             platform = identity.platform,
         )
+        val secretKind = when {
+            stored != null -> "credential"
+            enroll is EnrollmentSecret.ConnectGrant -> "connectGrant"
+            enroll is EnrollmentSecret.PairingCode -> "pairingCode"
+            else -> "none"
+        }
+        log("authenticate v${payload.version} sent with $secretKind")
         val request = WsMethods.AuthenticateDevice.request(host.nextRequestId(), payload)
         val reply = when (val outcome = link.call(request, null, backgrounded = false)) {
             is ReplyOutcome.Reply -> outcome.reply
@@ -493,7 +529,7 @@ class HostConnection(
             else -> awaitCancellation()
         }
         return when (reply) {
-            is WsReply.Err -> when (val refusal = AuthRefusals.classify(reply.error)) {
+            is WsReply.Err -> when (val refusal = AuthRefusals.classify(reply.error).also { log("authenticate refused: ${reply.error.code.value}") }) {
                 is AuthRefusal.Terminal -> Handshake.Ended(AttemptEnd.Refused(refusal.reason))
                 is AuthRefusal.Retry -> Handshake.Ended(AttemptEnd.Dropped(DisconnectReason.AuthRetry(refusal.code)))
             }
@@ -511,6 +547,7 @@ class HostConnection(
         if (body.host.publicSpki != pin.hostPublicSpki) {
             return Handshake.Ended(AttemptEnd.Refused(RefusalReason.HostKeyChanged))
         }
+        log("authenticate ok: approval=${body.device.approval} write=${body.capabilities.write} credential=${if (body.credential != null) "issued" else "kept"}")
         // Issued once: persist it before anything else (connect-relay §1.3).
         body.credential?.let { credentials.saveCredential(pin.hostId, HostCredential(body.device.id, it)) }
         return when (body.device.approval) {
@@ -568,6 +605,7 @@ class HostConnection(
         link.scope.launch { watchdog(link) }
         watches.resendAll(link)
         sessions.resubscribe(link, sessions.priorityOrder(journal.unconfirmedPromptSessions()))
+        log("connected")
         _state.value = ConnectionState.Connected(route, session.capabilities.write, session)
         live.value = link
         journal.resendAll(link)
@@ -641,6 +679,13 @@ class HostConnection(
     }
 
     private companion object {
+        private val SEQUENCE = AtomicInteger()
+
+        fun routeName(route: HostRoute): String = when (route) {
+            is HostRoute.Direct -> route.url
+            is HostRoute.Relay -> "relay ${route.connectUrl}"
+        }
+
         /** Device revoked: stop, do not retry (`reader.rs:53-80`, `devices.rs` `device_wake_close`). */
         const val CLOSE_REVOKED = 4001
 

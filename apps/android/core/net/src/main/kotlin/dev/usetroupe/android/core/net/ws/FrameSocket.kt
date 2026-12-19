@@ -5,6 +5,7 @@ import dev.usetroupe.android.core.net.crypto.E2eeException
 import dev.usetroupe.android.core.net.crypto.E2eeSession
 import dev.usetroupe.android.core.net.crypto.RelayFraming
 import dev.usetroupe.android.core.net.crypto.RelayPlaintext
+import dev.usetroupe.android.core.net.log.ConnectionLog
 import java.security.KeyPair
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -103,7 +104,9 @@ internal class RelayChannel(
         synchronized(lock) { raw = socket }
     }
 
-    override fun onOpen() = Unit
+    override fun onOpen() {
+        ConnectionLog.record(pin.hostId, "relay upgrade accepted (101); waiting for e2ee_hello")
+    }
 
     override fun onText(text: String) {
         val plaintext: String? = try {
@@ -113,7 +116,8 @@ internal class RelayChannel(
                 if (current == null) {
                     val handshake = E2eeClient.accept(text, pin.hostId, pin.hostPublicSpki, ephemeral())
                     session = handshake.session
-                    raw?.send(handshake.clientFrame)
+                    val sent = raw?.send(handshake.clientFrame) ?: false
+                    ConnectionLog.record(pin.hostId, "e2ee_hello verified against the pinned key; e2ee_client ${if (sent) "sent" else "NOT sent"}")
                     null
                 } else {
                     when (val decoded = RelayFraming.decode(current.open(text))) {
@@ -153,6 +157,7 @@ internal class RelayChannel(
     }
 
     private fun fail(error: E2eeException) {
+        ConnectionLog.record(pin.hostId, "e2ee refused a frame: ${error.failure}; closing with 1008")
         val socket = synchronized(lock) {
             if (ended) return
             ended = true
