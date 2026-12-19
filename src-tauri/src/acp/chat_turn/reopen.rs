@@ -4,13 +4,17 @@
 //! Every refusal returned from here is caller-safe: agent stderr (where login
 //! URLs and runtime diagnostics appear) goes only to the host log, masked.
 
+use std::sync::Arc;
+
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::stderr_ring::redact_line;
 use crate::acp::manager::{
     classify_spawn_error, is_launch_refusal, HostMove, LaunchRecipe, SpawnFailure,
     ACP_AUTH_REQUIRED_PREFIX,
 };
-use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceError};
+use crate::acp::session_persistence::{
+    SessionMetadata, SessionPersistence, SessionPersistenceError, WriterClaim,
+};
 use crate::acp::{AcpManager, LaunchChat, SpawnScope};
 use crate::automation::agents::{AgentRegistry, FILE_NAME};
 use crate::logging::redact_session_id;
@@ -51,7 +55,10 @@ pub(crate) fn caller_safe_reason(detail: &str, step: ReopenStep) -> &'static str
         }
         None => {}
     }
-    if is_launch_refusal(detail) {
+    // Only the error itself: an attached agent stderr tail may mention a
+    // missing file for an unrelated reason.
+    let head = detail.split("\nagent stderr:\n").next().unwrap_or(detail);
+    if is_launch_refusal(head) {
         return "agent not installed";
     }
     match step {
@@ -97,21 +104,75 @@ fn refuse(chat: &SessionId, step: ReopenStep, detail: &str) -> String {
     reason.to_string()
 }
 
+/// Log a persistence failure and return the caller-safe reason.
+fn persistence_refusal(chat: &SessionId, error: &SessionPersistenceError) -> String {
+    log::warn!(
+        "[chat-send] chat {} history is not writable: {}",
+        redact_session_id(&chat.0),
+        crate::acp::limit_runtime::scrub(&error.to_string(), chat)
+    );
+    match error {
+        SessionPersistenceError::SessionNotFound => "the chat's saved session is gone",
+        _ => "the chat's history cannot be saved",
+    }
+    .to_string()
+}
+
+/// A writer that failed (still installed, or finalized while failing) is
+/// never used as it is: it is replaced by one that must pass the durability
+/// probe, for `owner` when an agent already holds the chat. A disk that still
+/// cannot persist refuses here, before any agent starts; one that recovered
+/// clears the failure. Returns whether a writer was installed.
+async fn heal_writer(
+    persistence: &SessionPersistence,
+    chat: &SessionId,
+    owner: Option<&AgentId>,
+) -> Result<bool, String> {
+    match persistence.ensure_writer_healthy(&chat.0) {
+        Err(SessionPersistenceError::PersistenceUnhealthy(_)) => {}
+        _ => return Ok(false),
+    }
+    log::info!(
+        "[chat-send] chat {} writer failed earlier; probing a new one",
+        redact_session_id(&chat.0)
+    );
+    persistence
+        .reopen_writer_for(&chat.0, owner.map(|owner| owner.0.as_str()))
+        .await
+        .map(|_| true)
+        .map_err(|error| persistence_refusal(chat, &error))
+}
+
 async fn recover(acp: &AcpManager, chat: &SessionId, moving: &HostMove) -> Result<AgentId, String> {
     let persistence = acp.persistence();
-    // A finalized healthy chat has no writer. A writer that failed (live, or
-    // finalized while unhealthy and not reopened since) keeps refusing.
-    if let Some(persistence) = &persistence {
-        match persistence.ensure_writer_healthy(&chat.0) {
-            Ok(()) | Err(SessionPersistenceError::SessionNotFound) => {}
-            Err(error) => return Err(error.to_string()),
-        }
-    }
     if let Some(owner) = super::live_owner(acp, chat).await {
+        if let Some(persistence) = &persistence {
+            heal_writer(persistence, chat, Some(&owner)).await?;
+        }
         return Ok(owner);
     }
     let persistence = persistence.ok_or("chat persistence is unavailable")?;
-    let metadata = persistence.metadata(&chat.0).map_err(|e| e.to_string())?;
+    let metadata = persistence
+        .metadata(&chat.0)
+        .map_err(|error| persistence_refusal(chat, &error))?;
+    let healed = heal_writer(&persistence, chat, None).await?;
+    let result = reopen_on_new_agent(acp, &persistence, chat, moving, metadata).await;
+    if result.is_err() && healed {
+        // The probed writer this recovery installed has no agent now.
+        persistence
+            .release_claim(&chat.0, None, WriterClaim::Installed)
+            .await;
+    }
+    result
+}
+
+async fn reopen_on_new_agent(
+    acp: &AcpManager,
+    persistence: &Arc<SessionPersistence>,
+    chat: &SessionId,
+    moving: &HostMove,
+    metadata: SessionMetadata,
+) -> Result<AgentId, String> {
     // The saved controls, read before the reopen: resume/load records the
     // model the agent reports, which a failed restore must not leave behind.
     let saved_model = (metadata.model_id.clone(), metadata.model_name.clone());
@@ -184,7 +245,7 @@ async fn recover(acp: &AcpManager, chat: &SessionId, moving: &HostMove) -> Resul
                 .await;
             return Err(refuse(chat, ReopenStep::Settings, &detail));
         }
-        writer_ready(&persistence, chat, &agent).await
+        writer_ready(persistence, chat, &agent).await
     }
     .await;
     if let Err(reason) = reopened {
@@ -200,27 +261,26 @@ async fn recover(acp: &AcpManager, chat: &SessionId, moving: &HostMove) -> Resul
 
 /// The recovered agent must own a healthy durable writer before it takes a
 /// turn. Resume/load claim the writer for `agent`, so a late teardown of the
-/// stopped agent leaves it in place; if the writer is still missing (its
-/// reinstall failed and the resume continued), reinstall it once more.
+/// stopped agent leaves it in place. A writer still missing (its reinstall
+/// failed and the resume continued) or failed is reinstalled once more,
+/// behind the probe.
 async fn writer_ready(
     persistence: &SessionPersistence,
     chat: &SessionId,
     agent: &AgentId,
 ) -> Result<(), String> {
-    match persistence.ensure_writer_healthy(&chat.0) {
-        Ok(()) => return Ok(()),
-        Err(SessionPersistenceError::SessionNotFound) => {}
-        Err(error) => return Err(error.to_string()),
+    if persistence.ensure_writer_healthy(&chat.0).is_ok() {
+        return Ok(());
     }
     log::info!(
-        "[chat-send] chat {} has no writer after reopen; reinstalling it",
+        "[chat-send] chat {} has no healthy writer after reopen; reinstalling it",
         redact_session_id(&chat.0)
     );
     persistence
         .reopen_writer_for(&chat.0, Some(agent.0.as_str()))
         .await
-        .and_then(|()| persistence.ensure_writer_healthy(&chat.0))
-        .map_err(|error| format!("the chat's history could not be reopened: {error}"))
+        .and_then(|_| persistence.ensure_writer_healthy(&chat.0))
+        .map_err(|error| persistence_refusal(chat, &error))
 }
 
 #[cfg(test)]

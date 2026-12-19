@@ -234,6 +234,9 @@ async fn reopening_a_stopped_chat_started_here_takes_a_running_place_first() {
     host.acp.kill(&agent).await.unwrap();
     assert!(host.acp.list_agents().is_empty());
 
+    // A host restart forgets which chats were started here; the reopen
+    // still counts.
+    control.origin.lock().clear();
     // Every running place is taken: the stopped chat is not reopened.
     let mut held = Vec::new();
     for _ in 0..super::MAX_RUNNING_THREADS {

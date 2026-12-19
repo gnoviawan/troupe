@@ -56,3 +56,13 @@ fn other_failures_name_the_step() {
         "the saved model or mode could not be restored"
     );
 }
+
+#[test]
+fn a_missing_file_in_the_stderr_tail_alone_is_not_a_missing_agent() {
+    let detail = "agent initialize failed: exited\nagent stderr:\nopen config.json: \
+        No such file or directory (os error 2)";
+    assert_eq!(
+        caller_safe_reason(detail, ReopenStep::Spawn),
+        "agent failed to start"
+    );
+}

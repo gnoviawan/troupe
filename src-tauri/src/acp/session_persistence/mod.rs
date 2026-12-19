@@ -76,6 +76,7 @@ mod tail_scan;
 mod types;
 mod worktree_branch;
 mod writer;
+mod writer_claim;
 
 use jsonl::*;
 use tail_scan::BoundedTail;
@@ -86,6 +87,7 @@ pub(crate) use worktree_branch::AutoRenameRefusal;
 
 pub use normalize::*;
 pub use types::*;
+pub use writer_claim::WriterClaim;
 
 #[derive(Clone)]
 struct SessionRuntime {
@@ -115,6 +117,9 @@ struct SessionRuntime {
     /// The agent that last claimed this writer on reopen. Only that agent's
     /// teardown may finalize it; `None` lets any teardown finalize it.
     owner: Arc<Mutex<Option<String>>>,
+    /// A teardown left this writer because another agent had claimed it: the
+    /// agent that held it before that claim is gone.
+    teardown_skipped: Arc<AtomicBool>,
 }
 
 impl SessionRuntime {
@@ -761,48 +766,7 @@ impl SessionPersistence {
     /// because the agent subprocess cannot survive a restart. Persisting `Active`
     /// to disk here would lie about liveness after a crash.
     pub async fn reopen_writer(&self, session_id: &str) -> Result<()> {
-        self.reopen_writer_for(session_id, None).await
-    }
-
-    /// [`Self::reopen_writer`] on behalf of agent `owner`. A writer still
-    /// installed by a stopping agent is claimed for `owner`, so that agent's
-    /// late teardown leaves it in place (see [`Self::finalize_session_for`]).
-    /// A newly installed writer must pass a durability probe (the index
-    /// write) before a retained unhealthy finalization stops refusing.
-    pub async fn reopen_writer_for(&self, session_id: &str, owner: Option<&str>) -> Result<()> {
-        let _guard = self.inner.registration_lock.lock().await;
-        // (a) Idempotent: a writer is already installed for this session.
-        let installed = self.inner.sessions.lock().get(session_id).cloned();
-        if let Some(runtime) = installed {
-            if let Some(owner) = owner {
-                *runtime.owner.lock() = Some(owner.to_string());
-            }
-            return Ok(());
-        }
-        // (b) Fetch the catalog metadata. A finalized session keeps its catalog
-        // entry, so this succeeds; a deleted session surfaces SessionNotFound.
-        let mut metadata = self.metadata(session_id)?;
-        // (c) Flip status back to Active — the session is being reopened so a
-        // live writer must accept new durable events. `install_runtime` inserts
-        // the reactivated metadata into both the catalog and the writer map.
-        metadata.status = PersistedSessionStatus::Active;
-        metadata.last_activity_at = now_millis();
-        self.install_runtime(metadata)?;
-        let runtime = self.runtime(session_id)?;
-        *runtime.owner.lock() = owner.map(str::to_string);
-        // (d) Refresh the index so the listing reflects the reactivated
-        // status. The write doubles as the durability probe: a disk that
-        // still cannot persist keeps this writer refused.
-        match self.persist_index().await {
-            Ok(()) => {
-                self.inner.finalized_unhealthy.lock().remove(session_id);
-                Ok(())
-            }
-            Err(error) => {
-                *runtime.unhealthy.lock() = Some(error.to_string());
-                Err(error)
-            }
-        }
+        self.reopen_writer_for(session_id, None).await.map(|_| ())
     }
 
     pub fn enqueue_event(&self, mut record: PersistedEventRecord) -> Result<()> {
@@ -857,6 +821,12 @@ impl SessionPersistence {
                 None => Err(error),
             },
         }
+    }
+
+    /// Test seam: where the index (the reopen durability probe) is written.
+    #[cfg(test)]
+    pub(crate) fn index_path_for_test(&self) -> PathBuf {
+        self.inner.root.join(INDEX_FILE)
     }
 
     /// Test seam: flag the session writer unhealthy, as a failed durable
@@ -1081,52 +1051,6 @@ impl SessionPersistence {
         status: PersistedSessionStatus,
     ) -> Result<()> {
         self.finalize_session_for(session_id, status, None).await
-    }
-
-    /// [`Self::finalize_session`] from the teardown of agent `stopping`.
-    /// Serialized with reopen: a writer another agent claimed since is left
-    /// installed (`Ok`), so a late teardown cannot drop a recovered chat's
-    /// writer. `None` finalizes whoever owns it.
-    pub async fn finalize_session_for(
-        &self,
-        session_id: &str,
-        status: PersistedSessionStatus,
-        stopping: Option<&str>,
-    ) -> Result<()> {
-        let _registration = self.inner.registration_lock.lock().await;
-        let runtime = self.runtime(session_id)?;
-        if let Some(stopping) = stopping {
-            let owner = runtime.owner.lock().clone();
-            if owner.as_deref().is_some_and(|owner| owner != stopping) {
-                log::info!(
-                    "[acp-history] session {} writer was reopened by another agent; teardown leaves it",
-                    crate::logging::redact_session_id(session_id)
-                );
-                return Ok(());
-            }
-        }
-        let (tx, rx) = oneshot::channel();
-        let result =
-            match self.send_command(&runtime, session_id, WriterCommand::Finalize(status, tx)) {
-                Ok(()) => rx
-                    .await
-                    .map_err(|_| SessionPersistenceError::WriterStopped)?,
-                Err(error) => Err(error),
-            };
-        // Finalize is terminal even when the durability boundary fails: never
-        // retain a stopped writer. Catalog metadata remains available for
-        // read-only listing/replay and `unhealthy` preserves observability.
-        // Only a writer that turned unhealthy keeps refusing host sends; a
-        // one-off finalize error does not.
-        if let Some(message) = runtime.unhealthy.lock().clone() {
-            self.inner
-                .finalized_unhealthy
-                .lock()
-                .insert(session_id.to_string(), message);
-        }
-        self.inner.sessions.lock().remove(session_id);
-        result?;
-        self.persist_index().await
     }
 
     /// Mark this process as exiting (standalone SIGTERM or desktop exit).
@@ -2738,6 +2662,7 @@ impl SessionPersistence {
                 overflow: Arc::new(Mutex::new(VecDeque::new())),
                 overflow_active: Arc::new(AtomicBool::new(false)),
                 owner: Arc::new(Mutex::new(None)),
+                teardown_skipped: Arc::new(AtomicBool::new(false)),
             },
         );
         Ok(())

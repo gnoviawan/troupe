@@ -147,7 +147,7 @@ async fn failed_reopen_is_typed_and_does_not_leave_an_agent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_failed_writer_stays_refused_after_its_agent_stops() {
+async fn a_failed_writer_is_refused_until_the_disk_persists_then_reopens() {
     let Some((host, chats)) =
         start_host(&[("default", 90.0), ("Work", 50.0), ("Spare", 10.0)]).await
     else {
@@ -168,13 +168,30 @@ async fn a_failed_writer_stays_refused_after_its_agent_stops() {
     let old = host.acp.launch_recipe(&child).unwrap().agent_id;
     host.acp.kill(&old).await.unwrap();
 
+    // The disk still cannot persist: the probe fails before any agent starts.
+    let index = host.persistence.index_path_for_test();
+    let _ = std::fs::remove_file(&index);
+    std::fs::create_dir_all(index.join("blocker")).unwrap();
     let error = chats
-        .send(caller, child, "pid".to_string())
+        .send(caller.clone(), child.clone(), "pid".to_string())
         .await
         .unwrap_err();
     assert_eq!(error.code(), "reopen_failed");
-    assert!(error.message().contains("disk full"), "{error:?}");
-    assert_eq!(host.acp.list_agents().len(), 1);
+    assert!(
+        error.message().contains("history cannot be saved"),
+        "{error:?}"
+    );
+    assert_eq!(host.acp.list_agents().len(), 1, "no worker agent started");
+
+    // Space is back: the next send probes, reopens and delivers.
+    std::fs::remove_dir_all(&index).unwrap();
+    chats
+        .send(caller, child.clone(), "pid".to_string())
+        .await
+        .expect("a writable disk heals the chat");
+    host.persistence.ensure_writer_healthy(&child.0).unwrap();
+    let records = turn_ended(&host, &child, 2).await;
+    assert_eq!(texts(&records, "user_prompt"), vec!["Troupe first", "pid"]);
     kill_all(&host).await;
 }
 

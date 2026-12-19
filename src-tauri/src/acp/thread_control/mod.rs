@@ -237,8 +237,8 @@ pub struct ThreadControl {
     runtime: tokio::runtime::Handle,
     /// Chats started here, for the running cap. A chat that stopped leaves.
     started: Mutex<HashSet<SessionId>>,
-    /// Every chat started here, kept when it stops, so a follow-up that
-    /// reopens it still takes a place under the running cap.
+    /// Every chat started here, kept when it stops: a follow-up to it takes
+    /// a place under the running cap even while it is live.
     origin: Mutex<HashSet<SessionId>>,
     /// Starts past the cap check that have not recorded their chat yet, so
     /// concurrent starts cannot all pass the cap.
@@ -436,20 +436,22 @@ impl ThreadControl {
             let acp = this.acp()?;
             let chat = this.known_thread(&acp, &thread_id)?;
             // A chat still answering says so first, rather than the cap.
-            if let Some(agent) = live_owner(&acp, &chat).await {
+            let live = live_owner(&acp, &chat).await;
+            if let Some(agent) = &live {
                 if acp
-                    .is_turn_active(&agent, chat.clone())
+                    .is_turn_active(agent, chat.clone())
                     .await
                     .unwrap_or(false)
                 {
                     return Err(ThreadControlError::Busy(thread_id.clone()));
                 }
             }
-            // A follow-up to a chat started here starts a turn too, so it
-            // takes a place under the same cap as a new chat, before a
-            // stopped one is reopened.
-            let started_here = this.origin.lock().contains(&chat);
-            let _slot = if started_here {
+            // A follow-up starts a turn, so a chat started here takes a place
+            // under the same cap as a new chat. Every stopped chat this
+            // service reopens takes one too: it starts an agent, and which
+            // chats were started here is not known after a host restart.
+            let counted = this.origin.lock().contains(&chat) || live.is_none();
+            let _slot = if counted {
                 Some(this.reserve_running(&acp).await?)
             } else {
                 None
@@ -457,8 +459,8 @@ impl ThreadControl {
             let agent = owner_for_send(&acp, &chat)
                 .await
                 .map_err(|reason| ThreadControlError::ReopenFailed(thread_id.clone(), reason))?;
-            if started_here {
-                // A reopened chat left the count when it stopped.
+            if counted {
+                // It counts while it runs; a stopped chat left the count.
                 this.started.lock().insert(chat.clone());
             }
             this.prompt(&acp, &agent, &chat, text).await?;
