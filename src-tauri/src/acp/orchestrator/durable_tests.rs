@@ -344,7 +344,7 @@ async fn deleting_the_parent_chat_forgets_its_runs() {
             .is_none(),
         "no task or result of a deleted chat stays in the ledger"
     );
-    assert!(engine.ledger.lock().runs.get(&mine).is_none());
+    assert!(!engine.ledger.lock().runs.contains_key(&mine));
     assert_eq!(
         stored(data.path(), &other).state,
         LedgerState::Interrupted,
