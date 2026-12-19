@@ -43,11 +43,14 @@ import dev.usetroupe.android.core.design.TroupeTheme
  * unit's report proposes moving the project avatar, host lamp and tag into :core:design.
  */
 
-/** `h3.label-group` (`index.css:1121-1124`): 12sp medium on a 1.4 line, muted by the caller. */
+/**
+ * `h3.label-group` (`index.css:1121-1124`): `text-xs` medium on a 1.4 line, muted by the caller.
+ * The phone text floor (`index.css:926-932`) makes `text-xs` 15px on a touch phone, so 15/21.
+ */
 @Composable
 fun groupLabelStyle(): TextStyle = TroupeTheme.typography.caption.copy(
-    fontSize = 12.sp,
-    lineHeight = 17.sp,
+    fontSize = 15.sp,
+    lineHeight = 21.sp,
     fontWeight = FontWeight.Medium,
 )
 

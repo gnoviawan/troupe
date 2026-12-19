@@ -25,6 +25,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.PopoverAnchor
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
@@ -47,6 +53,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.fadeEnd
 import dev.usetroupe.android.core.design.hairlineBottom
 import dev.usetroupe.android.core.design.hairlineTop
+import dev.usetroupe.android.core.design.popoverAnchor
 
 /**
  * `components/OfflineHostScreen.tsx`: the full screen a phone shows when its host cannot be
@@ -55,9 +62,37 @@ import dev.usetroupe.android.core.design.hairlineTop
  *
  * The PWA has no safe-area padding because the browser supplies it; on Android the root takes the
  * system bar and cutout insets and keeps the PWA's 24dp sides and 32dp top/bottom.
+ *
+ * The host button opens the computer picker as a popover under it ([HostPickerPopover]), as the
+ * PWA's `HostSwitcher` does here. [onPicker] returns true when an event closes the picker.
  */
 @Composable
-fun OfflineHostScreen(state: OfflineHostUiState, onEvent: (OfflineHostEvent) -> Unit) {
+fun OfflineHostScreen(
+    state: OfflineHostUiState,
+    picker: HostPickerUiState = HostPickerUiState(),
+    onPicker: (HostPickerEvent) -> Boolean = { true },
+    onEvent: (OfflineHostEvent) -> Unit,
+) {
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
+    val anchor = remember { PopoverAnchor() }
+    Box(Modifier.fillMaxSize()) {
+        OfflineHostContent(state, anchor, onOpenPicker = { pickerOpen = true }, onEvent = onEvent)
+        HostPickerPopover(
+            visible = pickerOpen,
+            anchor = anchor,
+            state = picker,
+            onEvent = { event -> if (onPicker(event)) pickerOpen = false },
+        )
+    }
+}
+
+@Composable
+private fun OfflineHostContent(
+    state: OfflineHostUiState,
+    anchor: PopoverAnchor,
+    onOpenPicker: () -> Unit,
+    onEvent: (OfflineHostEvent) -> Unit,
+) {
     val colors = TroupeTheme.colors
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     Column(
@@ -99,7 +134,8 @@ fun OfflineHostScreen(state: OfflineHostUiState, onEvent: (OfflineHostEvent) -> 
                 Box(Modifier.width(192.dp)) {
                     HostSwitcherButton(
                         label = state.activeHostLabel ?: state.hostName,
-                        onClick = { onEvent(OfflineHostEvent.OpenHostPicker) },
+                        onClick = onOpenPicker,
+                        modifier = Modifier.popoverAnchor(anchor),
                     )
                 }
             }

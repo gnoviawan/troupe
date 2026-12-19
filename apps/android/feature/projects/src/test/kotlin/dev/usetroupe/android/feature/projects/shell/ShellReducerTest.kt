@@ -121,4 +121,11 @@ class ShellReducerTest {
         assertFalse(switched.drawerOpen)
         assertNull(switched.sheet)
     }
+
+    @Test
+    fun thePickerOpensTheDrawerItHangsFrom() {
+        val next = state().reduce(ShellEvent.OpenHostSwitcher)
+        assertTrue(next.drawerOpen)
+        assertEquals(ShellSheet.Hosts, next.sheet)
+    }
 }

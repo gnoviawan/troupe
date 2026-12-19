@@ -101,37 +101,35 @@ fun DrawerChatList(
     }
 }
 
-/** `h3.label-group`: 12/17 medium, 16dp sides, 12dp top, 4dp bottom. */
+/** `h3.label-group`: 15/21 medium on a phone, 16dp sides, 12dp top, 4dp bottom. */
 @Composable
-private fun GroupHeading(label: String) {
+private fun GroupHeading(label: String, modifier: Modifier = Modifier.fillMaxWidth()) {
     Text(
         text = label,
         style = groupLabelStyle(),
         color = TroupeTheme.colors.mutedForeground,
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
             .semantics { heading() },
     )
 }
 
-/** The Quick chats heading with its + (`MobileRecentsList.tsx:414-431`). */
+/**
+ * The Quick chats heading with its + (`MobileRecentsList.tsx:414-431`): the group heading beside
+ * a 44dp + that sits 8dp down (`mt-2`), both centred in a row 8dp from the right.
+ */
 @Composable
 private fun QuickChatsHeading(onNewQuickChat: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp),
+        Modifier.fillMaxWidth().padding(end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = ChatGroup.QuickChats.label,
-            style = groupLabelStyle(),
-            color = TroupeTheme.colors.mutedForeground,
-            modifier = Modifier.weight(1f).semantics { heading() },
-        )
+        GroupHeading(ChatGroup.QuickChats.label, Modifier.weight(1f))
         TroupeIconButton(
             icon = TroupeIcons.Plus,
             contentDescription = "New quick chat",
             onClick = onNewQuickChat,
+            modifier = Modifier.padding(top = 8.dp),
             iconSize = 16.dp,
         )
     }

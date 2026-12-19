@@ -281,7 +281,6 @@ data class OfflineHostUiState(
 )
 
 sealed interface OfflineHostEvent {
-    data object OpenHostPicker : OfflineHostEvent
     data class SwitchHost(val id: String) : OfflineHostEvent
     data class Chats(val event: OfflineHostChatsEvent) : OfflineHostEvent
 }

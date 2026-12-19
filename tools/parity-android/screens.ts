@@ -34,8 +34,15 @@ export const SCREENS: readonly Screen[] = [
   {
     name: 'shell',
     theme: 'dark',
-    title: 'Drawer: host row, search field, chat rows and footer',
-    tags: ['host-row', 'drawer-search', 'chat-row', 'drawer-settings', 'drawer-new-chat']
+    title: 'Drawer: host row, section tabs, search field, chat rows and footer',
+    tags: [
+      'host-row',
+      'drawer-sections',
+      'drawer-search',
+      'chat-row',
+      'drawer-settings',
+      'drawer-new-chat'
+    ]
   },
   {
     name: 'chat',
@@ -52,8 +59,8 @@ export const SCREENS: readonly Screen[] = [
   {
     name: 'hosts',
     theme: 'dark',
-    title: 'Computers list: the saved hosts',
-    tags: ['computer-row']
+    title: 'Computers popover from the drawer host row: the saved hosts',
+    tags: ['host-row', 'computer-row']
   },
   {
     name: 'chat-light',
@@ -95,24 +102,15 @@ export const TAGS: Record<string, TagSpec> = {
   'picker-search': ':has(> input[placeholder^="Search models"])'
 }
 
-/** The known parity nits seeded into every report until M6 fixes them. */
-export const KNOWN_NITS = [
-  {
-    id: 'search-fill',
-    screen: 'picker',
-    tag: 'picker-search',
-    note: 'The Android search field fill is darker than the PWA field (D1 review, sheet against 05b).'
-  },
-  {
-    id: 'card-ring',
-    screen: 'picker',
-    tag: 'picker-provider',
-    note: 'The Android provider card ring is stronger than the PWA ring (D1 review, sheet against 05b).'
-  },
-  {
-    id: 'settings-icon',
-    screen: 'shell',
-    tag: 'drawer-settings',
-    note: 'The Android footer settings icon sits mid-left instead of at the left edge (F1 review, drawer against 02).'
-  }
-] as const
+export interface KnownNit {
+  id: string
+  screen: string
+  tag: string
+  note: string
+}
+
+/**
+ * Known parity gaps, listed in every report. M6 closed the three from the D1 and F1 reviews
+ * (search-fill, card-ring, settings-icon).
+ */
+export const KNOWN_NITS: readonly KnownNit[] = []

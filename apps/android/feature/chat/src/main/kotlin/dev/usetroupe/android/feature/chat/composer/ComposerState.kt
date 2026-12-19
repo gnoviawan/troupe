@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Immutable
+import dev.usetroupe.android.core.design.AgentLogoSpec
 
 /**
  * The composer draft. v1 is plain text with a selection; inline pills (skills, files, tools) come
@@ -42,6 +43,8 @@ data class AgentChoice(
     val modelCount: Int? = null,
     /** A short badge in the row's value slot (`badgeOf`). */
     val badge: String? = null,
+    /** The row's logo; with none to draw, the row shows the name's first letter. */
+    val logo: AgentLogoSpec = AgentLogoSpec(templateId = null),
 )
 
 /** Provider groups, in this order (`selector-model.ts` `AGENT_GROUPS`). */

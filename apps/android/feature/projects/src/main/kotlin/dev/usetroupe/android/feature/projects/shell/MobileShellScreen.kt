@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.PopoverAnchor
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
 
@@ -40,6 +41,7 @@ fun MobileShellScreen(
     state: ShellUiState,
     onEvent: (ShellEvent) -> Unit,
     modifier: Modifier = Modifier,
+    hostPicker: @Composable BoxScope.(PopoverAnchor) -> Unit = {},
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val colors = TroupeTheme.colors
@@ -51,7 +53,7 @@ fun MobileShellScreen(
             }
         }
 
-        MobileShellDrawerOverlay(open = state.drawerOpen, state = state, onEvent = onEvent)
+        MobileShellDrawerOverlay(open = state.drawerOpen, state = state, onEvent = onEvent, hostPicker = hostPicker)
         ShellSheetHost(state = state, onEvent = onEvent)
 
         state.confirm?.let { confirm ->
@@ -83,7 +85,7 @@ fun MobileShellScreen(
 
 /**
  * Draws whichever sheet [ShellUiState.sheet] names, in front of the drawer. [ShellSheet.Hosts] is
- * drawn by the app (the hosts feature's picker), so it has no sheet here.
+ * the hosts feature's popover inside the drawer (the `hostPicker` slot), so it has no sheet here.
  */
 @Composable
 fun ShellSheetHost(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {

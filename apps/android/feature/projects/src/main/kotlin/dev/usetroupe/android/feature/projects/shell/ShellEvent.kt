@@ -93,7 +93,8 @@ object ShellReducer {
             ShellEvent.OpenMoreSheet -> state.copy(sheet = ShellSheet.More)
             ShellEvent.OpenProjectSwitcher ->
                 state.copy(drawerOpen = false, sheet = ShellSheet.Projects)
-            ShellEvent.OpenHostSwitcher -> state.copy(sheet = ShellSheet.Hosts)
+            // The picker is a popover under the drawer's host row, so it needs the drawer.
+            ShellEvent.OpenHostSwitcher -> state.copy(drawerOpen = true, sheet = ShellSheet.Hosts)
             ShellEvent.CloseSheet -> state.copy(sheet = null)
             is ShellEvent.SetSearch -> state.copy(search = event.query)
             is ShellEvent.SelectChat -> state.copy(

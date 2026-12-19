@@ -77,6 +77,8 @@ import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeShadow
+import dev.usetroupe.android.core.design.AgentLogo
+import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.pressScale
 import dev.usetroupe.android.core.design.troupeShadow
@@ -87,21 +89,27 @@ internal val ComposerCardShape = RoundedCornerShape(20.dp)
 /** Toolbar controls: 36dp, radius 10 (`ComposerAddSheet.tsx:165`, `ComposerSendButton.tsx:43-47`). */
 internal val ControlShape = RoundedCornerShape(10.dp)
 
-/** The composer side gutter: 16dp, or the side safe area when it is wider. */
-internal const val GUTTER_DP = 16
+/** The launcher's side gutter: 16dp, or the side safe area when it is wider. */
+internal val LauncherGutter = 16.dp
 
 /**
- * The composer root's padding: [top], max(16dp, side insets), and 16dp above whichever of the
+ * The chat composer's side gutter: 12dp, or the side safe area when it is wider. `ChatInputBar`
+ * puts `pl-[max(0.75rem,…)]` after `COMPOSER_PHONE_GUTTER_X`, so the 12dp wins on the phone.
+ */
+internal val ChatGutter = 12.dp
+
+/**
+ * The composer root's padding: [top], max([gutter], side insets), and 16dp above whichever of the
  * keyboard and the navigation bar is taller (their union, never the sum).
  */
 @Composable
-internal fun composerRootPadding(top: Dp = 12.dp): PaddingValues {
+internal fun composerRootPadding(gutter: Dp, top: Dp = 12.dp): PaddingValues {
     val dir = LocalLayoutDirection.current
     val sides = WindowInsets.displayCutout.union(WindowInsets.navigationBars).asPaddingValues()
     val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues().calculateBottomPadding()
     return PaddingValues(
-        start = max(GUTTER_DP.dp, sides.calculateStartPadding(dir)),
-        end = max(GUTTER_DP.dp, sides.calculateEndPadding(dir)),
+        start = max(gutter, sides.calculateStartPadding(dir)),
+        end = max(gutter, sides.calculateEndPadding(dir)),
         top = top,
         bottom = 16.dp + bottom,
     )
@@ -258,18 +266,36 @@ internal fun SmallIconAction(
     }
 }
 
-/** The pill's agent glyph: the `Bot` fallback in `foreground` at 80% (`AgentGlyph.tsx:24-67`). */
+/**
+ * The pill's agent glyph (`AgentGlyph.tsx:24-67`): the agent's [logo], else the `Bot` fallback, in
+ * `foreground` at 80% unless the logo carries its own colours.
+ */
 @Composable
-internal fun AgentGlyph(modifier: Modifier = Modifier, size: Dp = 14.dp, tint: Color = TroupeTheme.colors.foreground.copy(alpha = 0.8f)) {
-    Icon(TroupeIcons.Bot, contentDescription = null, tint = tint, modifier = modifier.size(size))
+internal fun AgentGlyph(
+    logo: AgentLogoSpec? = null,
+    modifier: Modifier = Modifier,
+    size: Dp = 14.dp,
+    tint: Color = TroupeTheme.colors.foreground.copy(alpha = 0.8f),
+) {
+    val bot = @Composable { Icon(TroupeIcons.Bot, contentDescription = null, tint = tint, modifier = modifier.size(size)) }
+    if (logo == null) bot() else AgentLogo(logo, size, modifier, tint, placeholder = bot)
 }
 
 /**
- * A sheet row's agent glyph without artwork: the first letter, uppercase, semibold, on
- * `foreground` at 10% in a 16dp radius-4 tile (`pickers.tsx:411-470`).
+ * A sheet row's agent glyph (`EntryGlyph`, `pickers.tsx:411-470`): the agent's [logo] at 16dp,
+ * else the first letter, uppercase, semibold, on `foreground` at 10% in a radius-4 tile.
  */
 @Composable
-internal fun EntryGlyph(name: String, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+internal fun EntryGlyph(name: String, logo: AgentLogoSpec?, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    if (logo == null) {
+        LetterGlyph(name, modifier, size)
+        return
+    }
+    AgentLogo(logo, size, modifier) { LetterGlyph(name, modifier, size) }
+}
+
+@Composable
+private fun LetterGlyph(name: String, modifier: Modifier, size: Dp) {
     val colors = TroupeTheme.colors
     Box(
         modifier.size(size).background(colors.foreground.copy(alpha = 0.10f), TroupeRadii.SmShape),

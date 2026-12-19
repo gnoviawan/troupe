@@ -7,4 +7,6 @@ plugins {
 dependencies {
     // BackHandler for sheets and modals.
     implementation(libs.androidx.activity.compose)
+    // Agent logos are SVG text (bundled assets and the host's overlay).
+    implementation(libs.androidsvg)
 }

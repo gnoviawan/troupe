@@ -182,25 +182,7 @@ fun HostPickerScreen(state: HostPickerUiState, overlay: Boolean = false, onEvent
             }
         }
 
-        val target = state.removeTarget
-        val removeError = state.removeError
-        TroupePhoneModal(
-            visible = target != null,
-            onDismissRequest = { onEvent(HostPickerEvent.DismissRemove) },
-            title = HostsCopy.REMOVE_TITLE,
-            message = target?.let {
-                HostsCopy.fill(HostsCopy.REMOVE_MESSAGE, mapOf("name" to it.name))
-            },
-            confirmLabel = HostsCopy.REMOVE,
-            onConfirm = { onEvent(HostPickerEvent.ConfirmRemove) },
-            dismissLabel = HostsCopy.CANCEL,
-            destructive = true,
-            body = if (removeError != null) {
-                { FormError(removeError) }
-            } else {
-                null
-            },
-        )
+        HostRemoveConfirm(state, onEvent)
     }
 }
 
@@ -230,36 +212,12 @@ private fun PickerRow(
     val colors = TroupeTheme.colors
     val divider = if (first) Modifier else Modifier.hairlineTop(colors.popoverEdge, startInset = 44.dp)
     if (renaming) {
-        Column(
-            divider
-                .fillMaxWidth()
-                .background(colors.foreground.copy(alpha = 0.06f))
-                .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            HostsTextField(
-                value = renameValue,
-                onValueChange = { onEvent(HostPickerEvent.RenameValueChange(it)) },
-                label = "Host name",
-                placeholder = "Host name",
-                onSubmit = { onEvent(HostPickerEvent.SaveRename) },
-            )
-            if (renameError != null) FormError(renameError)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
-                TroupeButton(
-                    text = HostsCopy.CANCEL,
-                    onClick = { onEvent(HostPickerEvent.CancelRename) },
-                    variant = TroupeButtonVariant.Ghost,
-                    size = TroupeButtonSize.Sm,
-                )
-                TroupeButton(
-                    text = "Save",
-                    onClick = { onEvent(HostPickerEvent.SaveRename) },
-                    variant = TroupeButtonVariant.Primary,
-                    size = TroupeButtonSize.Sm,
-                )
-            }
-        }
+        HostRenameForm(
+            renameValue = renameValue,
+            renameError = renameError,
+            onEvent = onEvent,
+            modifier = divider.fillMaxWidth().background(colors.foreground.copy(alpha = 0.06f)),
+        )
         return
     }
     // The whole row opens the host (`HostSwitcherRow.tsx` row button); the pencil stays its own target.
@@ -340,4 +298,65 @@ private fun PickerRow(
             )
         }
     }
+}
+
+/** A host row in rename mode (`HostSwitcherRow.tsx` `HostRenameForm`): the field, an error, Cancel and Save. */
+@Composable
+internal fun HostRenameForm(
+    renameValue: String,
+    renameError: String?,
+    onEvent: (HostPickerEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier.padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        HostsTextField(
+            value = renameValue,
+            onValueChange = { onEvent(HostPickerEvent.RenameValueChange(it)) },
+            label = "Host name",
+            placeholder = "Host name",
+            onSubmit = { onEvent(HostPickerEvent.SaveRename) },
+        )
+        if (renameError != null) FormError(renameError)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+            TroupeButton(
+                text = HostsCopy.CANCEL,
+                onClick = { onEvent(HostPickerEvent.CancelRename) },
+                variant = TroupeButtonVariant.Ghost,
+                size = TroupeButtonSize.Sm,
+            )
+            TroupeButton(
+                text = "Save",
+                onClick = { onEvent(HostPickerEvent.SaveRename) },
+                variant = TroupeButtonVariant.Primary,
+                size = TroupeButtonSize.Sm,
+            )
+        }
+    }
+}
+
+/** The remove confirm (`HostSwitcher.tsx:807-817`), open while [HostPickerUiState.removeTarget] is set. */
+@Composable
+internal fun HostRemoveConfirm(state: HostPickerUiState, onEvent: (HostPickerEvent) -> Unit) {
+    val target = state.removeTarget
+    val removeError = state.removeError
+    TroupePhoneModal(
+        visible = target != null,
+        onDismissRequest = { onEvent(HostPickerEvent.DismissRemove) },
+        title = HostsCopy.REMOVE_TITLE,
+        message = target?.let {
+            HostsCopy.fill(HostsCopy.REMOVE_MESSAGE, mapOf("name" to it.name))
+        },
+        confirmLabel = HostsCopy.REMOVE,
+        onConfirm = { onEvent(HostPickerEvent.ConfirmRemove) },
+        dismissLabel = HostsCopy.CANCEL,
+        destructive = true,
+        body = if (removeError != null) {
+            { FormError(removeError) }
+        } else {
+            null
+        },
+    )
 }
