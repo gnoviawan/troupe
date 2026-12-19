@@ -31,6 +31,20 @@ class P256Test {
     }
 
     @Test
+    fun a_fingerprint_matches_only_its_exact_canonical_encoding() {
+        val cases = listOf(
+            "padded" to "${Rust.PUBLIC_SPKI_FINGERPRINT}==",
+            "truncated" to Rust.PUBLIC_SPKI_FINGERPRINT.dropLast(2),
+            "full digest" to Base64Url.encode(sha256(Base64Url.decode(Rust.PUBLIC_SPKI))),
+            "standard alphabet" to Rust.PUBLIC_SPKI_FINGERPRINT.replace('-', '+'),
+            "empty" to "",
+        )
+        for ((name, fingerprint) in cases) {
+            assertFalse(name, HostFingerprint.matches(Rust.PUBLIC_SPKI, fingerprint))
+        }
+    }
+
+    @Test
     fun rune_device_tests_a_mismatched_pairing_fingerprint_is_refused_before_signing() {
         assertFalse(HostFingerprint.matches(Rust.PUBLIC_SPKI, "wrong"))
     }

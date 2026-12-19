@@ -10,9 +10,10 @@ import java.security.spec.ECPrivateKeySpec
  *
  * - [Rust] is copied from the Rust tests; byte equality is the contract.
  * - [Fixed] is a deterministic relay session: fixed private scalars stand in for the random
- *   keys the Rust E2EE tests generate. It was computed with OpenSSL (Python `cryptography`) and
- *   cross-checked with WebCrypto, the engine the React client runs. ECDSA signatures are
- *   randomized, so a fixed signature is a literal that must verify, as in the Rust vectors.
+ *   keys the Rust E2EE tests generate. `apps/android/tools/crypto-vectors/generate.py` computes
+ *   every byte with OpenSSL (Python `cryptography`) and RFC 6979 deterministic ECDSA; run it
+ *   with `--check` after editing this block. The tests only require the signatures to verify,
+ *   as with the Rust vectors, since the Kotlin signer is randomized.
  */
 object CryptoVectors {
     object Rust {
@@ -64,7 +65,7 @@ object CryptoVectors {
 
         /** The host identity's signature over the hello transcript. */
         const val HELLO_SIGNATURE =
-            "rwuOhnWR1y7EXiCmIkvXg9zdoRFnptg6oGv2N-Z4cycj-0jQShdAdjTA_2iQuzmP5Y5rgYXZPLXQHLwku1QcSw"
+            "DLncT5koLs9L5ZxIiVAPqaJk9uK78y3BAtHBGtHus6-xKAXPQM0jgRLSCSC_DNxZQap0ZoDZ6cXDHUEu072XiQ"
 
         const val SHARED_SECRET = "3c59efd19f5f5acc9dd53040c8a3b8ca3a8cbda07b6d543b226e94d609c47e56"
         const val C2H_KEY = "7255b70fc1dc4495063aefdb27133ed367a8db3e02d53d0b4277a47b8fbae7df"
@@ -87,7 +88,7 @@ object CryptoVectors {
         const val DPOP_CLAIMS =
             "eyJqdGkiOiJub25jZS0xMjM0IiwiaHRtIjoiUE9TVCIsImh0dSI6Ii92MS9ncmFudHMiLCJpYXQiOjE3MDAwMDAwMDAwMDAsInB1YmxpY1Nwa2kiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVOY0pudGxtd1RwTUVuTVJkWlN5Rk0zQlRiamRtVjFMdFRtbUZsQ0ttTU4teFIzRVhJRjBHWUxjSS1ZQ2tMMHJvNDVXM0JacWhXZmVaT0oyejZiMXUxZyJ9"
         const val DPOP_SIGNATURE =
-            "ZrtLcVSoDcQkgPPDxK76OOJqqf8okOv7ZYhLObAa-onu1K7KPQidJsHXzi1516EU0tLN3mwEh_YLArd5M-EvRw"
+            "z6ff1GIhI0LZh6OZurOBm0BeE3J-j0c59lgA5S4Dd2M6j8AKQufjp2_8L6rggM3flRhZBOZetaQNTAeaKTzdww"
 
         fun wire(seq: Long, ct: String): String = """{"type":"e2ee_msg","seq":$seq,"ct":"$ct"}"""
 

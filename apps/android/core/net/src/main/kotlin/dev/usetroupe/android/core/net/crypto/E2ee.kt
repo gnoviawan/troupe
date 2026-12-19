@@ -40,6 +40,9 @@ enum class E2eeFailure {
     TagMismatch,
     InvalidUtf8,
     SequenceExhausted,
+
+    /** The platform crypto provider failed (key generation, key derivation or encryption). */
+    CryptoUnavailable,
 }
 
 class E2eeException(val failure: E2eeFailure, message: String) : GeneralSecurityException(message)
@@ -53,7 +56,8 @@ data class E2eeHello(
     val ephemeralSpki: String,
     val signature: String,
 ) {
-    fun toJson(): String = buildJsonObject {
+    /** The host's wire form; only tests play the host. */
+    internal fun toJson(): String = buildJsonObject {
         put("type", TYPE)
         put("version", version)
         put("hostId", hostId)
@@ -100,19 +104,20 @@ object E2eeClient {
         helloJson: String,
         pinnedHostId: String,
         pinnedHostPublicSpki: String,
-        ephemeral: KeyPair = P256.generateKeyPair(),
+        ephemeral: KeyPair? = null,
     ): E2eeHandshake = accept(E2eeHello.parse(helloJson), pinnedHostId, pinnedHostPublicSpki, ephemeral)
 
     /**
      * Verifies [hello] against the pinned host and derives the session. [ephemeral] is a seam
-     * for deterministic tests; production callers take a fresh key per channel. Unlike Rune, an
-     * empty pin is refused: Android always knows the host key (fleet, saved host or pairing link).
+     * for deterministic tests; production callers pass null for a fresh key per channel. Unlike
+     * Rune, an empty pin is refused: Android always knows the host key (fleet, saved host or
+     * pairing link). Every failure, including the platform provider's, is an [E2eeException].
      */
     fun accept(
         hello: E2eeHello,
         pinnedHostId: String,
         pinnedHostPublicSpki: String,
-        ephemeral: KeyPair = P256.generateKeyPair(),
+        ephemeral: KeyPair? = null,
     ): E2eeHandshake {
         if (hello.version != VERSION) {
             throw E2eeException(E2eeFailure.UnsupportedHello, "unsupported E2EE hello version")
@@ -132,16 +137,20 @@ object E2eeClient {
             throw E2eeException(E2eeFailure.InvalidSignature, "relay host E2EE signature verification failed")
         }
         val peer = parseKey(hello.ephemeralSpki)
-        val shared = try {
-            P256.ecdh(ephemeral.private, peer)
-        } catch (_: GeneralSecurityException) {
-            throw E2eeException(E2eeFailure.InvalidKey, "P-256 ECDH key agreement failed")
+        val keys = ephemeral
+            ?: guard(E2eeFailure.CryptoUnavailable, "P-256 key generation failed") { P256.generateKeyPair() }
+        val shared = guard(E2eeFailure.InvalidKey, "P-256 ECDH key agreement failed") { P256.ecdh(keys.private, peer) }
+        val clientSpki = guard(E2eeFailure.InvalidKey, "client ephemeral key is not P-256") {
+            P256.encodeSpki(keys.public as ECPublicKey)
+        }
+        val session = guard(E2eeFailure.CryptoUnavailable, "E2EE key derivation failed") {
+            E2eeSession.derive(shared, hello.channelId, E2eeSession.Role.Client)
         }
         val clientFrame = buildJsonObject {
             put("type", CLIENT_FRAME_TYPE)
-            put("ephemeralSpki", P256.encodeSpki(ephemeral.public as ECPublicKey))
+            put("ephemeralSpki", clientSpki)
         }.toString()
-        return E2eeHandshake(E2eeSession.derive(shared, hello.channelId, E2eeSession.Role.Client), clientFrame)
+        return E2eeHandshake(session, clientFrame)
     }
 
     private fun parseKey(spki: String): ECPublicKey = try {
@@ -154,8 +163,9 @@ object E2eeClient {
 /**
  * Directional AES-256-GCM over the relay. The nonce is `[direction, 0, 0, 0, seq as u64 BE]`
  * with direction 1 client to host and 2 host to client; AAD is empty; each direction's `seq`
- * starts at 0 and must arrive strictly in order. A refused frame leaves the receive counter
- * where it was, as Rust does; the caller closes the socket on any [E2eeException].
+ * starts at 0 and must arrive strictly in order. A frame that fails authentication does not
+ * advance the receive counter; one that authenticates but is not UTF-8 does, as in Rust
+ * (`e2ee.rs` `open`). The caller closes the socket on any [E2eeException].
  */
 class E2eeSession private constructor(
     private val sendKey: SecretKeySpec,
@@ -172,7 +182,9 @@ class E2eeSession private constructor(
         val seq = sendSeq
         if (seq == Long.MAX_VALUE) throw E2eeException(E2eeFailure.SequenceExhausted, "E2EE sequence exhausted")
         sendSeq = seq + 1
-        val ciphertext = gcm(Cipher.ENCRYPT_MODE, sendKey, nonce(sendDirection, seq)).doFinal(plaintext.encodeToByteArray())
+        val ciphertext = guard(E2eeFailure.CryptoUnavailable, "E2EE encryption failed") {
+            gcm(Cipher.ENCRYPT_MODE, sendKey, nonce(sendDirection, seq)).doFinal(plaintext.encodeToByteArray())
+        }
         return buildJsonObject {
             put("type", MESSAGE_TYPE)
             put("seq", seq)
@@ -187,6 +199,8 @@ class E2eeSession private constructor(
         if (frame.stringField("type") != MESSAGE_TYPE) {
             throw E2eeException(E2eeFailure.InvalidFrame, "unexpected E2EE frame type")
         }
+        // Rust accepts the full u64; a signed Long stops at 2^63 - 1. Reaching that takes 2^63
+        // frames, so refusing larger values as malformed changes nothing in practice.
         val seq = frame.numberField("seq")?.longOrNull?.takeIf { it >= 0 }
             ?: throw E2eeException(E2eeFailure.InvalidFrame, "invalid E2EE frame seq")
         val ct = frame.requireString("ct")
@@ -214,6 +228,7 @@ class E2eeSession private constructor(
 
     override fun toString(): String = "E2eeSession(<redacted>)"
 
+    /** Which side sends with which key. Android is always [Client]; only tests play [Host]. */
     internal enum class Role { Client, Host }
 
     companion object {
@@ -246,6 +261,18 @@ class E2eeSession private constructor(
         private fun gcm(mode: Int, key: SecretKeySpec, nonce: ByteArray): Cipher =
             Cipher.getInstance("AES/GCM/NoPadding").apply { init(mode, key, GCMParameterSpec(TAG_BITS, nonce)) }
     }
+}
+
+/**
+ * Runs one platform crypto step, turning any provider failure into [failure]. The steps it wraps
+ * never throw [E2eeException] themselves.
+ */
+private inline fun <T> guard(failure: E2eeFailure, message: String, step: () -> T): T = try {
+    step()
+} catch (_: GeneralSecurityException) {
+    throw E2eeException(failure, message)
+} catch (_: RuntimeException) {
+    throw E2eeException(failure, message)
 }
 
 private fun parseFrame(json: String): JsonObject {
