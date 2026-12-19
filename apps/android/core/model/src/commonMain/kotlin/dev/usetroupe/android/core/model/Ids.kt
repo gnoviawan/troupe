@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.model
 
 import kotlinx.serialization.Serializable
+import kotlin.jvm.JvmInline
 
 /** A chat (ACP session) id, e.g. `sess-b9ac9edb`. Encodes as a bare JSON string. */
 @JvmInline
