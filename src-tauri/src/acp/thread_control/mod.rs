@@ -17,7 +17,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use crate::acp::chat_turn::{is_busy, live_owner, start_text_turn};
+use crate::acp::chat_turn::{is_busy, live_owner, owner_for_send, start_text_turn};
 use crate::acp::claude_agent::LaunchChat;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::host_mcp::chat_reader::{self, ReadChatError};
@@ -150,6 +150,7 @@ pub enum ThreadControlError {
     UnknownThread(String),
     Busy(String),
     Stopped(String),
+    ReopenFailed(String, String),
     UnknownApproval(String),
     ApprovalOption(String),
     AnswerInTroupe(String),
@@ -171,6 +172,7 @@ impl ThreadControlError {
             Self::UnknownThread(_) => "unknown_thread",
             Self::Busy(_) => "busy",
             Self::Stopped(_) => "stopped",
+            Self::ReopenFailed(..) => "reopen_failed",
             Self::UnknownApproval(_) => "unknown_approval",
             Self::ApprovalOption(_) => "invalid_option",
             Self::AnswerInTroupe(_) => "answer_in_troupe",
@@ -222,6 +224,7 @@ impl ThreadControlError {
             Self::AnswerInTroupe(id) => format!(
                 "Request {id} is answered only in Troupe itself. Ask the user to answer it there."
             ),
+            Self::ReopenFailed(id, reason) => format!("Chat {id} could not reopen: {reason}"),
             Self::Failed(reason) => reason.clone(),
         }
     }
@@ -428,9 +431,9 @@ impl ThreadControl {
             }
             let acp = this.acp()?;
             let chat = this.known_thread(&acp, &thread_id)?;
-            let agent = live_owner(&acp, &chat)
+            let agent = owner_for_send(&acp, &chat)
                 .await
-                .ok_or_else(|| ThreadControlError::Stopped(thread_id.clone()))?;
+                .map_err(|reason| ThreadControlError::ReopenFailed(thread_id.clone(), reason))?;
             // A follow-up to a chat started here starts a turn too, so it
             // takes a place under the same cap as a new chat.
             // A chat still answering says so first, rather than the cap.
