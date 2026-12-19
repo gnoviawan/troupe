@@ -33,7 +33,7 @@ class HostPickerInteractionTest {
     private fun show(state: HostPickerUiState, overlay: Boolean = false) {
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
-                HostPickerScreen(state, { events += it }, overlay = overlay)
+                HostPickerScreen(state, overlay = overlay) { events += it }
             }
         }
         composeRule.waitForIdle()

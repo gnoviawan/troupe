@@ -54,7 +54,7 @@ import dev.usetroupe.android.core.design.troupeShadow
  *   fills in.
  */
 @Composable
-fun HostPickerScreen(state: HostPickerUiState, onEvent: (HostPickerEvent) -> Unit, overlay: Boolean = false) {
+fun HostPickerScreen(state: HostPickerUiState, overlay: Boolean = false, onEvent: (HostPickerEvent) -> Unit) {
     val colors = TroupeTheme.colors
     val backdrop = if (overlay) Modifier.fillMaxSize() else Modifier.fillMaxSize().background(colors.background)
     Box(backdrop) {

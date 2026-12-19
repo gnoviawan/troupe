@@ -244,7 +244,7 @@ private fun Workspace(vms: AppViewModels, route: Route, activeProjectId: String?
         // stays in view, and the sheet from the bottom (the PWA's mobile host sheet).
         if (shell.sheet == ShellSheet.Hosts) {
             val picker by vms.hosts.picker.collectAsStateWithLifecycle()
-            HostPickerScreen(picker, { if (vms.hosts.onPicker(it)) vms.shell.closeHostPicker() }, overlay = true)
+            HostPickerScreen(picker, overlay = true) { if (vms.hosts.onPicker(it)) vms.shell.closeHostPicker() }
         }
     }
 }
