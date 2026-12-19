@@ -145,19 +145,23 @@ class HostConnection(
 
     /** Closes the socket and stays [ConnectionState.Offline]; open commands fail `NotConnected`. */
     fun stop() {
-        scope.launch {
-            stopped = true
-            runJob?.cancelAndJoin()
-            runJob = null
-            _state.value = ConnectionState.Offline
-            journal.failAll(RequestFailure.NotConnected)
-        }
+        scope.launch { halt() }
     }
 
     /** [stop], then releases the connection for good. */
     fun close() {
-        stop()
-        scope.launch { scope.cancel() }
+        scope.launch {
+            halt()
+            scope.cancel()
+        }
+    }
+
+    private suspend fun halt() {
+        stopped = true
+        runJob?.cancelAndJoin()
+        runJob = null
+        _state.value = ConnectionState.Offline
+        journal.failAll(RequestFailure.NotConnected)
     }
 
     /** Use [route] from the next socket on; an open socket is replaced at once. */

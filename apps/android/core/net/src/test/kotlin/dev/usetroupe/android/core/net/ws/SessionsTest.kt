@@ -127,7 +127,7 @@ class SessionsTest {
 
         val host2 = FakeHost().apply { seed(s1, 3) }
         val h2 = Harness(this, host2).start()
-        val c2 = collect(h2, s1, SessionCursor("old-epoch", lastSeq = 2))
+        val c2 = open(h2, s1, SessionCursor("old-epoch", lastSeq = 2))
         assertEquals(1, host2.requests("recover_session_snapshot").size)
         assertEquals(SessionCursor(host2.logEpoch, 3, 3), c2.subscription.cursor.value)
         h2.finish()
