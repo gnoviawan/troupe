@@ -1,0 +1,58 @@
+package dev.usetroupe.android.core.data.domain
+
+import dev.usetroupe.android.core.model.SessionId
+import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * Every domain repository for one host, wired together. Create one per [HostLink] (i.e. per
+ * saved host with a live connection) and hand its pieces to the UI:
+ *
+ * - [projects] and [chats] fill the drawer; [chats] serves every project, so switching the
+ *   active project never touches the connection.
+ * - [picker] fills the new-chat launcher and each chat's composer controls.
+ * - [transcript] opens a chat (cache, tail, live stream) and publishes [TranscriptRepository.liveEvents]
+ *   and [TranscriptRepository.turnEnds].
+ * - [actions] mutates: new chat, send and queue, stop, permission, reopen.
+ *
+ * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
+ * events (they are not in `SessionControls`' own stream), and the prompt queue is released by the
+ * transcript's turn ends. Doing that here keeps both classes independently testable.
+ */
+class HostDomain(
+    link: HostLink,
+    scope: CoroutineScope,
+    hostId: String,
+    cache: TranscriptCache? = null,
+    pageSize: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
+    clock: () -> Long = System::currentTimeMillis,
+    idFactory: () -> String = { UUID.randomUUID().toString() },
+) {
+    val projects: ProjectsRepository = ProjectsRepository(link, scope)
+
+    val chats: ChatsRepository = ChatsRepository(link, scope)
+
+    val agents: AgentsRepository = AgentsRepository(link, scope)
+
+    val picker: PickerRepository = PickerRepository(link, scope)
+
+    val transcript: TranscriptRepository =
+        TranscriptRepository(link, hostId, scope, cache, clock, pageSize)
+
+    val actions: ChatActions =
+        ChatActions(link, agents, picker, scope, clock, idFactory, transcript.turnEnds)
+
+    init {
+        scope.launch {
+            transcript.liveEvents.collect { event -> picker.apply(event.event) }
+        }
+    }
+
+    /** Releases every open chat stream; the caller closes the connection itself. */
+    fun close() {
+        for (chatId in transcript.openChats()) {
+            transcript.close(SessionId(chatId))
+        }
+    }
+}
