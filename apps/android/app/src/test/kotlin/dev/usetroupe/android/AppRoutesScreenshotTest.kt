@@ -112,6 +112,13 @@ class AppRoutesScreenshotTest {
     }
 
     @Test
+    fun hostPickerRetrying() {
+        val (hosts, sessions) = connected(LinkState.Reconnecting(3, detail = "Relay refused (503 computer offline)"))
+        val app = App(hosts, sessions)
+        show(app, "06b_host_picker_retrying_dark") { app.vms.shell.onEvent(ShellEvent.OpenHostSwitcher) }
+    }
+
+    @Test
     fun chat() {
         val (hosts, sessions) = connected()
         show(App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1")), "07_chat_restored_dark")

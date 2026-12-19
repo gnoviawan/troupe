@@ -14,6 +14,7 @@ import dev.usetroupe.android.core.data.session.StoredConnectSession
 import dev.usetroupe.android.core.net.connect.ConnectError
 import dev.usetroupe.android.core.net.connect.ConnectResult
 import dev.usetroupe.android.core.net.connect.ConnectRoute
+import dev.usetroupe.android.core.net.log.ConnectionLog
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -110,6 +111,7 @@ class HostsController(
                 _fleet.value = FleetSnapshot(online = result.value.hosts.associate { it.hostId to it.online })
             }
             is ConnectResult.Failure -> {
+                ConnectionLog.record(null, "fleet failed: ${describe(result.error)}")
                 if (result.error is ConnectError.Unauthorized) sessions.clear()
                 _fleet.value = _fleet.value.copy(loading = false, error = FLEET_ERROR)
             }
@@ -118,7 +120,13 @@ class HostsController(
 
     override suspend fun open(hostId: String): OpenHostResult {
         val saved = repository.findHost(hostId) ?: return OpenHostResult.Failed("This computer is no longer saved.")
-        if (!credentials.isEnrolled(hostId) && !enrollments.has(hostId)) {
+        val enrolled = credentials.isEnrolled(hostId)
+        ConnectionLog.record(
+            hostId,
+            "open: credential=${if (enrolled) "stored" else "none"} grant=${if (enrollments.has(hostId)) "held" else "none"} " +
+                "routes=${saved.routes.joinToString { "${it.kind.wire} ${it.url}" }.ifEmpty { "none" }}",
+        )
+        if (!enrolled && !enrollments.has(hostId)) {
             when (val grant = grantFor(saved)) {
                 is OpenHostResult.Started -> Unit
                 else -> {
@@ -207,10 +215,11 @@ class HostsController(
         val signer = withContext(Dispatchers.IO) { hostKeys.signer(saved.hostId) }
         return when (val result = gateway.createGrant(session.sessionToken, saved.hostId, signer)) {
             is ConnectResult.Success -> {
+                ConnectionLog.record(saved.hostId, "Connect grant issued, expires in ${(result.value.expiresAtMs - clock()) / 1000}s")
                 enrollments.offerConnectGrant(saved.hostId, result.value.connectGrant, result.value.expiresAtMs)
                 OpenHostResult.Started
             }
-            is ConnectResult.Failure -> when (result.error) {
+            is ConnectResult.Failure -> when (result.error.also { ConnectionLog.record(saved.hostId, "Connect grant failed: ${describe(it)}") }) {
                 is ConnectError.NotFound, is ConnectError.Forbidden -> OpenHostResult.NeedsPairing(ERROR_NEEDS_PAIRING)
                 is ConnectError.Unauthorized -> {
                     sessions.clear()
@@ -219,6 +228,18 @@ class HostsController(
                 else -> OpenHostResult.Failed(FLEET_ERROR)
             }
         }
+    }
+
+    /** A Connect failure for the log: its kind and message, which never carry a token or grant. */
+    private fun describe(error: ConnectError): String = when (error) {
+        is ConnectError.Unauthorized -> "401 ${error.code}"
+        is ConnectError.Forbidden -> "403 ${error.code}"
+        is ConnectError.NotFound -> "404 ${error.code}"
+        is ConnectError.RateLimited -> "429 retry after ${error.retryAfterSeconds ?: "?"}s"
+        is ConnectError.Refused -> "${error.status} ${error.code}"
+        is ConnectError.ServerError -> "${error.status}"
+        is ConnectError.Network -> "network: ${error.cause?.javaClass?.simpleName ?: "error"} ${error.cause?.message.orEmpty()}"
+        is ConnectError.Protocol -> "protocol: ${error.message}"
     }
 
     /** A host that was refused for want of a secret is stopped and started again with the new one. */

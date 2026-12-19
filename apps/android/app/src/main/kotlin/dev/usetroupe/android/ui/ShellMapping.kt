@@ -130,7 +130,15 @@ object ShellMapping {
             archived = host.archived,
             isActive = host.hostId == activeHostId,
             needsPairing = link is LinkState.NeedsPairing,
+            statusDetail = statusDetail(link),
         )
+    }
+
+    /** Why the host is not up, after the status word: the last failed attempt, or the refusal. */
+    fun statusDetail(link: LinkState?): String? = when (link) {
+        is LinkState.Reconnecting -> link.detail
+        is LinkState.Refused -> link.message
+        else -> null
     }
 
     fun hostEntry(row: HostRowUi): HostEntry = HostEntry(

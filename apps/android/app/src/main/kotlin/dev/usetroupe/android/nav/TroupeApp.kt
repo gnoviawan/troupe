@@ -140,6 +140,7 @@ fun TroupeApp(
                 }
             }
         }
+        launch { vms.hosts.clipboard.collect { copy(context, it) } }
         launch {
             vms.shell.nav.collect { nav ->
                 when (nav) {
@@ -239,10 +240,11 @@ private fun Workspace(vms: AppViewModels, route: Route, activeProjectId: String?
                 vms.hosts.onOffline(event)
             }
         }
-        // The shell's host sheet is the hosts feature's picker, drawn over everything.
+        // The shell's host sheet is the hosts feature's picker: a scrim over the shell, which
+        // stays in view, and the sheet from the bottom (the PWA's mobile host sheet).
         if (shell.sheet == ShellSheet.Hosts) {
             val picker by vms.hosts.picker.collectAsStateWithLifecycle()
-            HostPickerScreen(picker) { if (vms.hosts.onPicker(it)) vms.shell.closeHostPicker() }
+            HostPickerScreen(picker, { if (vms.hosts.onPicker(it)) vms.shell.closeHostPicker() }, overlay = true)
         }
     }
 }
