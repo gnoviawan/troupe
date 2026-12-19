@@ -285,3 +285,7 @@ fn grouped(n: usize) -> String {
 #[cfg(test)]
 #[path = "stats_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "stats_props_tests.rs"]
+mod props_tests;

@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 19, tested 14, todo 828.
+Progress on rows that aren't skipped: no property 2, partial 20, tested 14, todo 827.
 
 ## Rows
 
@@ -102,7 +102,7 @@ Progress on rows that aren't skipped: no property 2, partial 19, tested 14, todo
 | `6b416bdb9` | 2026-12-13 | #2854 | rune | needs Rune check | todo |  |  | fix(rune): show the Rune fallback toast on desktop (#2854) |
 | `b84985dd1` | 2026-12-13 | #2837 | rune | in scope | todo |  |  | fix(rune): create the macOS tray after NSApplication launches (#2837) |
 | `2a6d16306` | 2026-12-13 | #2842 | connect | in scope | partial | Connect fleet sync saves every computer except this one (tested). Host-side Allow full control: P1.5 | `fleet_sync_saves_every_computer_but_this_one` in `apps/rune/crates/model/src/connect_props_tests.rs` | fix(connect): allow full control from the Connect page in both clients, list this PC once, explain pairing under relay-only (#2842) |
-| `8166fb1f1` | 2026-12-13 | #2807 | rune | in scope | todo |  |  | fix(rune): editor held-save edges, explorer folders and document view parity (#2807) |
+| `8166fb1f1` | 2026-12-13 | #2807 | rune | in scope | partial | the document word count keeps a leading prose block, drops map front matter and fenced code, and reads at 200 wpm (tested). Held-save edges and explorer folders: P1.2 | `a_leading_block_of_prose_is_counted`, `map_front_matter_is_not_counted`, `fenced_code_is_not_counted`, `read_time_follows_the_word_count` in `apps/rune/crates/model/src/editor/stats_props_tests.rs` | fix(rune): editor held-save edges, explorer folders and document view parity (#2807) |
 | `2448b4cea` | 2026-12-12 | #2808 | rune | in scope | todo |  |  | fix(rune): settings rail arrows, phone drawer swipe, pairing Copied indicator, nightly retries (#2808) |
 | `f8cd8edeb` | 2026-12-12 | #2802 | rune | in scope | todo |  |  | fix(rune): git panel discard timing, toast pause, date locale and worktree symlinks (#2802) |
 | `5b65c4749` | 2026-12-12 | #2817 | rune | in scope | todo |  |  | fix(rune): rename the editor tab in every pane holding the file (#2776) (#2817) |
