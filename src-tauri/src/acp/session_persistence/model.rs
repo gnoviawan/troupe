@@ -63,6 +63,39 @@ pub(super) fn apply_snapshot(
 }
 
 impl SessionPersistence {
+    /// Put back the model the session had before a host reopen whose model
+    /// restore failed, so the next reopen restores the user's model, not the
+    /// one the agent reported on resume. No-op for an unknown session or an
+    /// unchanged value.
+    pub(crate) async fn restore_session_model(
+        &self,
+        session_id: &str,
+        model_id: Option<String>,
+        model_name: Option<String>,
+    ) {
+        let Some(entry) = self.inner.catalog.lock().get(session_id).cloned() else {
+            return;
+        };
+        {
+            let mut metadata = entry.lock();
+            if metadata.model_id == model_id && metadata.model_name == model_name {
+                return;
+            }
+            metadata.model_id = model_id;
+            metadata.model_name = model_name;
+        }
+        log::info!(
+            "[acp-history] saved model restored after a failed reopen session={}",
+            crate::logging::redact_session_id(session_id)
+        );
+        if let Err(error) = self.flush_session(session_id).await {
+            log::warn!(
+                "[acp-history] restored model flush failed session={}: {error}",
+                crate::logging::redact_session_id(session_id)
+            );
+        }
+    }
+
     /// Record the model a reopened (`session/load` / `session/resume`) session
     /// reports. No-op when the outcome advertises no models, the session is
     /// unknown, or the value is unchanged. The catalog is updated in memory

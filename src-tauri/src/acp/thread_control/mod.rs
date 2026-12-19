@@ -17,7 +17,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use crate::acp::chat_turn::{is_busy, live_owner, start_text_turn};
+use crate::acp::chat_turn::{is_busy, live_owner, owner_for_send, start_text_turn};
 use crate::acp::claude_agent::LaunchChat;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::host_mcp::chat_reader::{self, ReadChatError};
@@ -150,6 +150,7 @@ pub enum ThreadControlError {
     UnknownThread(String),
     Busy(String),
     Stopped(String),
+    ReopenFailed(String, String),
     UnknownApproval(String),
     ApprovalOption(String),
     AnswerInTroupe(String),
@@ -171,6 +172,7 @@ impl ThreadControlError {
             Self::UnknownThread(_) => "unknown_thread",
             Self::Busy(_) => "busy",
             Self::Stopped(_) => "stopped",
+            Self::ReopenFailed(..) => "reopen_failed",
             Self::UnknownApproval(_) => "unknown_approval",
             Self::ApprovalOption(_) => "invalid_option",
             Self::AnswerInTroupe(_) => "answer_in_troupe",
@@ -222,6 +224,7 @@ impl ThreadControlError {
             Self::AnswerInTroupe(id) => format!(
                 "Request {id} is answered only in Troupe itself. Ask the user to answer it there."
             ),
+            Self::ReopenFailed(id, reason) => format!("Chat {id} could not reopen: {reason}"),
             Self::Failed(reason) => reason.clone(),
         }
     }
@@ -232,8 +235,11 @@ pub struct ThreadControl {
     acp: Weak<AcpManager>,
     relay: Arc<WsRelaySink>,
     runtime: tokio::runtime::Handle,
-    /// Chats started here, for the running cap.
+    /// Chats started here, for the running cap. A chat that stopped leaves.
     started: Mutex<HashSet<SessionId>>,
+    /// Every chat started here, kept when it stops: a follow-up to it takes
+    /// a place under the running cap even while it is live.
+    origin: Mutex<HashSet<SessionId>>,
     /// Starts past the cap check that have not recorded their chat yet, so
     /// concurrent starts cannot all pass the cap.
     starting: Arc<AtomicUsize>,
@@ -278,6 +284,7 @@ impl ThreadControl {
             relay: Arc::clone(relay),
             runtime: runtime.clone(),
             started: Mutex::new(HashSet::new()),
+            origin: Mutex::new(HashSet::new()),
             starting: Arc::new(AtomicUsize::new(0)),
             registry: OnceLock::new(),
             agent_configs: OnceLock::new(),
@@ -428,25 +435,34 @@ impl ThreadControl {
             }
             let acp = this.acp()?;
             let chat = this.known_thread(&acp, &thread_id)?;
-            let agent = live_owner(&acp, &chat)
-                .await
-                .ok_or_else(|| ThreadControlError::Stopped(thread_id.clone()))?;
-            // A follow-up to a chat started here starts a turn too, so it
-            // takes a place under the same cap as a new chat.
             // A chat still answering says so first, rather than the cap.
-            if acp
-                .is_turn_active(&agent, chat.clone())
-                .await
-                .unwrap_or(false)
-            {
-                return Err(ThreadControlError::Busy(thread_id.clone()));
+            let live = live_owner(&acp, &chat).await;
+            if let Some(agent) = &live {
+                if acp
+                    .is_turn_active(agent, chat.clone())
+                    .await
+                    .unwrap_or(false)
+                {
+                    return Err(ThreadControlError::Busy(thread_id.clone()));
+                }
             }
-            let started_here = this.started.lock().contains(&chat);
-            let _slot = if started_here {
+            // A follow-up starts a turn, so a chat started here takes a place
+            // under the same cap as a new chat. Every stopped chat this
+            // service reopens takes one too: it starts an agent, and which
+            // chats were started here is not known after a host restart.
+            let counted = this.origin.lock().contains(&chat) || live.is_none();
+            let _slot = if counted {
                 Some(this.reserve_running(&acp).await?)
             } else {
                 None
             };
+            let agent = owner_for_send(&acp, &chat)
+                .await
+                .map_err(|reason| ThreadControlError::ReopenFailed(thread_id.clone(), reason))?;
+            if counted {
+                // It counts while it runs; a stopped chat left the count.
+                this.started.lock().insert(chat.clone());
+            }
             this.prompt(&acp, &agent, &chat, text).await?;
             log::info!(
                 "[thread-control] sent a message to chat {}",
@@ -742,6 +758,7 @@ impl ThreadControl {
             return Err(ThreadControlError::ProjectBusy(project_id));
         }
         self.started.lock().insert(chat.clone());
+        self.origin.lock().insert(chat.clone());
         if let Some(title) = request.title.filter(|title| !title.trim().is_empty()) {
             if let Err(error) = crate::acp::manager::record_local_title(
                 &persistence,

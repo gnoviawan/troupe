@@ -15,6 +15,9 @@ use crate::web::prompt_turn::{
 };
 use crate::web::WsRelaySink;
 
+mod reopen;
+pub(crate) use reopen::owner_for_send;
+
 /// The live agent that holds `chat`, if any.
 pub(crate) async fn live_owner(acp: &AcpManager, chat: &SessionId) -> Option<AgentId> {
     for agent in acp.list_agents() {

@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 30, tested 19, todo 812.
+Progress on rows that aren't skipped: no property 2, partial 31, tested 19, todo 811.
 
 ## Rows
 
@@ -365,7 +365,7 @@ Progress on rows that aren't skipped: no property 2, partial 30, tested 19, todo
 | `b2a99ea9e` | 2026-11-05 | #1707 | chat-list | in scope | todo |  |  | fix(chat-list): show every chat's Working, Needs you and New activity from the host (#1707) |
 | `881051ebc` | 2026-11-04 | #1703 | chat | needs Rune check | todo |  |  | fix(chat): changed files pill lists only files this session edited (#1703) |
 | `ec161a42e` | 2026-11-04 | #1701 | chat | needs Rune check | todo |  |  | fix(chat): keep the agent icon on the composer while a launch creates its worktree (#1701) |
-| `9fb48ef9b` | 2026-11-04 | #1688 | chat | in scope | todo |  |  | fix(chat): keep subagents in the chat history and restore their calls, text and result (#1688) |
+| `9fb48ef9b` | 2026-11-04 | #1688 | chat | in scope | partial | the durable record keeps a sub-agent's own call as a trimmed, 512-char, masked title and one masked path (or masks the paths a file-change summary claimed), and its result as the non-blank text blocks in order, cut to 8,000 chars (tested). Restoring them into the chat on reload: P1.4 | `a_child_call_keeps_a_bounded_masked_title`, `a_child_call_keeps_one_masked_path`, `a_subagent_result_keeps_its_bounded_text` in `src-tauri/src/acp/session_persistence/normalize_subagent_props_tests.rs` | fix(chat): keep subagents in the chat history and restore their calls, text and result (#1688) |
 | `bd4ac9444` | 2026-11-04 | #1692 | acp | in scope | todo |  |  | fix(acp): answer a reopen of a session the agent already holds without the agent (#1692) |
 | `1727c4e9d` | 2026-11-04 | #1687 | automation | in scope | todo |  |  | fix(automation): smooth suggestion and change-event rough edges (#1687) |
 | `58066b02e` | 2026-11-04 | #1689 | acp | in scope | todo |  |  | fix(acp): keep the live agent session when a chat reopens on its own agent (#1689) |
