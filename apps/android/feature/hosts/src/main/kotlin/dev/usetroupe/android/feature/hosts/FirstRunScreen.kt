@@ -393,7 +393,7 @@ private fun AgentOptionRow(
                     text = if (agent.busy) HostsCopy.AGENT_INSTALLING else agent.actionLabel,
                     onClick = onAction,
                     variant = TroupeButtonVariant.Secondary,
-                    size = TroupeButtonSize.Sm,
+                    size = TroupeButtonSize.Touch,
                     enabled = !agent.busy,
                 )
             }

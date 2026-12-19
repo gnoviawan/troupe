@@ -164,7 +164,7 @@ fun DeviceChangesBanner(
                         text = HostsCopy.MAKE_CHANGES,
                         onClick = { onEvent(DeviceChangesEvent.Ask) },
                         variant = TroupeButtonVariant.Secondary,
-                        size = TroupeButtonSize.Sm,
+                        size = TroupeButtonSize.Touch,
                     )
                 }
             }
