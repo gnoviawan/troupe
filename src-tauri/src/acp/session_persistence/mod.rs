@@ -60,6 +60,7 @@ const WRITER_CAPACITY: usize = 1024;
 const TAIL_DEEPEN_MAX_LINES: usize = 16_384;
 const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
+mod before_page;
 mod controls;
 mod cursor_replay;
 mod cwd;
@@ -71,11 +72,11 @@ mod normalize;
 mod open_work;
 mod session_cache;
 mod sweep;
-mod before_page;
 mod tail_scan;
 mod types;
 mod worktree_branch;
 mod writer;
+mod writer_claim;
 
 use jsonl::*;
 use tail_scan::BoundedTail;
@@ -86,6 +87,7 @@ pub(crate) use worktree_branch::AutoRenameRefusal;
 
 pub use normalize::*;
 pub use types::*;
+pub use writer_claim::WriterClaim;
 
 #[derive(Clone)]
 struct SessionRuntime {
@@ -112,6 +114,12 @@ struct SessionRuntime {
     /// observing an empty queue under that lock, so a push under the same
     /// lock can never strand a command behind an exited forwarder.
     overflow_active: Arc<AtomicBool>,
+    /// The agent that last claimed this writer on reopen. Only that agent's
+    /// teardown may finalize it; `None` lets any teardown finalize it.
+    owner: Arc<Mutex<Option<String>>>,
+    /// A teardown left this writer because another agent had claimed it: the
+    /// agent that held it before that claim is gone.
+    teardown_skipped: Arc<AtomicBool>,
 }
 
 impl SessionRuntime {
@@ -144,6 +152,9 @@ struct Inner {
     root: PathBuf,
     /// Active writer tasks only. Finalized sessions are removed from this map.
     sessions: Mutex<HashMap<String, SessionRuntime>>,
+    /// Unhealthy writers that were finalized. Host sends stay refused until a
+    /// reopened writer passes a durability probe or the session is deleted.
+    finalized_unhealthy: Mutex<HashMap<String, String>>,
     /// Canonical in-memory metadata for both active and finalized sessions.
     catalog: Mutex<HashMap<String, Arc<Mutex<SessionMetadata>>>>,
     /// Secondary index over the catalog: creating `commandId` -> session id,
@@ -359,6 +370,7 @@ impl SessionPersistence {
             inner: Arc::new(Inner {
                 root,
                 sessions: Mutex::new(HashMap::new()),
+                finalized_unhealthy: Mutex::new(HashMap::new()),
                 catalog: Mutex::new(HashMap::new()),
                 command_index: Mutex::new(HashMap::new()),
                 registration_lock: tokio::sync::Mutex::new(()),
@@ -454,9 +466,8 @@ impl SessionPersistence {
         let cwd = strip_verbatim_prefix(&canonical.to_string_lossy()).into_owned();
         let (kind, quick_chat_id) = match quick_chat_id {
             Some(id) => {
-                let expected = crate::acp::quick_chat::cwd_for_quick_session(&id).map_err(
-                    |message| SessionPersistenceError::Io(io::Error::other(message)),
-                )?;
+                let expected = crate::acp::quick_chat::cwd_for_quick_session(&id)
+                    .map_err(|message| SessionPersistenceError::Io(io::Error::other(message)))?;
                 if cwd != expected {
                     return Err(SessionPersistenceError::Io(io::Error::other(
                         "quick chat cwd does not match the host folder",
@@ -755,22 +766,7 @@ impl SessionPersistence {
     /// because the agent subprocess cannot survive a restart. Persisting `Active`
     /// to disk here would lie about liveness after a crash.
     pub async fn reopen_writer(&self, session_id: &str) -> Result<()> {
-        let _guard = self.inner.registration_lock.lock().await;
-        // (a) Idempotent: a writer is already installed for this session.
-        if self.inner.sessions.lock().contains_key(session_id) {
-            return Ok(());
-        }
-        // (b) Fetch the catalog metadata. A finalized session keeps its catalog
-        // entry, so this succeeds; a deleted session surfaces SessionNotFound.
-        let mut metadata = self.metadata(session_id)?;
-        // (c) Flip status back to Active — the session is being reopened so a
-        // live writer must accept new durable events. `install_runtime` inserts
-        // the reactivated metadata into both the catalog and the writer map.
-        metadata.status = PersistedSessionStatus::Active;
-        metadata.last_activity_at = now_millis();
-        self.install_runtime(metadata)?;
-        // (d) Refresh the index so the listing reflects the reactivated status.
-        self.persist_index().await
+        self.reopen_writer_for(session_id, None).await.map(|_| ())
     }
 
     pub fn enqueue_event(&self, mut record: PersistedEventRecord) -> Result<()> {
@@ -811,11 +807,26 @@ impl SessionPersistence {
     /// unhealthy ([`SessionPersistenceError::PersistenceUnhealthy`]): a record
     /// that cannot persist must not be numbered or delivered.
     pub(crate) fn ensure_writer_healthy(&self, session_id: &str) -> Result<()> {
-        let runtime = self.runtime(session_id)?;
-        if let Some(message) = runtime.unhealthy.lock().clone() {
-            return Err(SessionPersistenceError::PersistenceUnhealthy(message));
+        // An installed writer answers for itself: an earlier finalization
+        // never refuses a live writer that passed its reopen probe.
+        match self.runtime(session_id) {
+            Ok(runtime) => match runtime.unhealthy.lock().clone() {
+                Some(message) => Err(SessionPersistenceError::PersistenceUnhealthy(message)),
+                None => Ok(()),
+            },
+            Err(error) => match self.inner.finalized_unhealthy.lock().get(session_id) {
+                Some(message) => Err(SessionPersistenceError::PersistenceUnhealthy(
+                    message.clone(),
+                )),
+                None => Err(error),
+            },
         }
-        Ok(())
+    }
+
+    /// Test seam: where the index (the reopen durability probe) is written.
+    #[cfg(test)]
+    pub(crate) fn index_path_for_test(&self) -> PathBuf {
+        self.inner.root.join(INDEX_FILE)
     }
 
     /// Test seam: flag the session writer unhealthy, as a failed durable
@@ -1039,21 +1050,7 @@ impl SessionPersistence {
         session_id: &str,
         status: PersistedSessionStatus,
     ) -> Result<()> {
-        let runtime = self.runtime(session_id)?;
-        let (tx, rx) = oneshot::channel();
-        let result =
-            match self.send_command(&runtime, session_id, WriterCommand::Finalize(status, tx)) {
-                Ok(()) => rx
-                    .await
-                    .map_err(|_| SessionPersistenceError::WriterStopped)?,
-                Err(error) => Err(error),
-            };
-        // Finalize is terminal even when the durability boundary fails: never
-        // retain a stopped writer. Catalog metadata remains available for
-        // read-only listing/replay and `unhealthy` preserves observability.
-        self.inner.sessions.lock().remove(session_id);
-        result?;
-        self.persist_index().await
+        self.finalize_session_for(session_id, status, None).await
     }
 
     /// Mark this process as exiting (standalone SIGTERM or desktop exit).
@@ -1064,9 +1061,7 @@ impl SessionPersistence {
     /// `kill`, crash, or disconnect does not call this, so its finalize
     /// stays the plain one and replay does not show a server-restart note.
     pub fn begin_process_shutdown(&self) {
-        self.inner
-            .process_shutdown
-            .store(true, Ordering::Release);
+        self.inner.process_shutdown.store(true, Ordering::Release);
     }
 
     #[must_use]
@@ -1240,9 +1235,7 @@ impl SessionPersistence {
                             // the inline write (the writer also marks itself
                             // unsaved and retries on its next command, so both
                             // paths converge on the same catalog snapshot).
-                            Ok(Err(_)) | Err(_) => {
-                                self.persist_mark_inline(session_id, &entry)
-                            }
+                            Ok(Err(_)) | Err(_) => self.persist_mark_inline(session_id, &entry),
                         }
                     }
                 }
@@ -1313,14 +1306,12 @@ impl SessionPersistence {
             let failed = match self.runtime(session_id) {
                 // A writer that refuses the command has stopped, so it can no
                 // longer write this session's metadata: write it inline.
-                Ok(runtime) => match self.send_command(
-                    &runtime,
-                    session_id,
-                    WriterCommand::PersistMetadata,
-                ) {
-                    Ok(()) => None,
-                    Err(_) => self.persist_mark_inline(session_id, &entry),
-                },
+                Ok(runtime) => {
+                    match self.send_command(&runtime, session_id, WriterCommand::PersistMetadata) {
+                        Ok(()) => None,
+                        Err(_) => self.persist_mark_inline(session_id, &entry),
+                    }
+                }
                 Err(_) => self.persist_mark_inline(session_id, &entry),
             };
             if let Some(error) = failed {
@@ -1504,6 +1495,7 @@ impl SessionPersistence {
             }
         }
         self.inner.sessions.lock().remove(session_id);
+        self.inner.finalized_unhealthy.lock().remove(session_id);
         let dir = self.session_dir(&metadata.storage_key)?;
         // Drop the catalog entry BEFORE touching the dir: a read-path
         // salvage serializes its rewrite on the catalog lock, so once the
@@ -1582,7 +1574,11 @@ impl SessionPersistence {
         })
     }
 
-    fn replay_after_inner(&self, session_id: &str, cursor: u64) -> Result<Vec<PersistedEventRecord>> {
+    fn replay_after_inner(
+        &self,
+        session_id: &str,
+        cursor: u64,
+    ) -> Result<Vec<PersistedEventRecord>> {
         let metadata = self.metadata(session_id)?;
         if cursor > metadata.last_seq {
             return Err(SessionPersistenceError::StaleCursor {
@@ -1749,7 +1745,8 @@ impl SessionPersistence {
             // no seq (a corrupt edge) are always retained — the renderer
             // tolerates them.
             let mut records = universe.clone();
-            records.retain(|r| !is_tool_log_record(&r.type_, &r.payload) || r.seq >= oldest_tail_seq);
+            records
+                .retain(|r| !is_tool_log_record(&r.type_, &r.payload) || r.seq >= oldest_tail_seq);
             // Find the first fold-relevant record the fold will process.
             // Only a `message_chunk` can open mid-run; any other type starts
             // deterministically regardless of preceding state.
@@ -2064,7 +2061,9 @@ impl SessionPersistence {
                     crate::logging::redact_session_id(session_id),
                     limit
                 );
-                return self.session_payload_tail_legacy_async(session_id, limit).await;
+                return self
+                    .session_payload_tail_legacy_async(session_id, limit)
+                    .await;
             }
             BoundedTail::Full(payload) => (payload, "full"),
             BoundedTail::Window(mut payload) => {
@@ -2523,7 +2522,9 @@ impl SessionPersistence {
         let mut continued_from_stamped = 0usize;
         if migrate_continued_from {
             for (target, source) in &continued_from_edges {
-                let source_project = recovered.get(source).map(|source| source.project_id.clone());
+                let source_project = recovered
+                    .get(source)
+                    .map(|source| source.project_id.clone());
                 if let Some(metadata) = recovered.get_mut(target) {
                     if metadata.continued_from.is_none()
                         && continuation_in_scope(metadata, source, source_project.as_ref())
@@ -2660,6 +2661,8 @@ impl SessionPersistence {
                 backpressured: Arc::new(AtomicBool::new(false)),
                 overflow: Arc::new(Mutex::new(VecDeque::new())),
                 overflow_active: Arc::new(AtomicBool::new(false)),
+                owner: Arc::new(Mutex::new(None)),
+                teardown_skipped: Arc::new(AtomicBool::new(false)),
             },
         );
         Ok(())
@@ -2688,6 +2691,7 @@ impl SessionPersistence {
     /// The single catalog remove: drops the session's `commandId` index entry
     /// and, under the catalog lock, its log-derived cache values.
     fn remove_catalog_entry(&self, session_id: &str) {
+        self.inner.finalized_unhealthy.lock().remove(session_id);
         self.inner
             .unsalvageable_log_stamps
             .lock()
@@ -2859,38 +2863,40 @@ mod continued_from_tests;
 #[cfg(test)]
 pub(crate) use cursor_replay::replay_reads;
 #[cfg(test)]
+mod before_page_tests;
+#[cfg(test)]
 mod cursor_replay_tests;
 #[cfg(test)]
 mod cwd_tests;
 #[cfg(test)]
 mod diff_stat_tests;
 #[cfg(test)]
-mod model_tests;
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod unassigned_tests;
-#[cfg(test)]
-mod worktree_branch_tests;
-#[cfg(test)]
-mod sweep_tests;
-#[cfg(test)]
-mod open_work_tests;
-#[cfg(test)]
 mod jsonl_tests;
-#[cfg(test)]
-mod torn_tail_props_tests;
-#[cfg(test)]
-mod open_turn_props_tests;
 #[cfg(test)]
 mod last_line_props_tests;
 #[cfg(test)]
 mod log_scan_tests;
 #[cfg(test)]
+mod model_tests;
+#[cfg(test)]
+mod open_turn_props_tests;
+#[cfg(test)]
+mod open_work_tests;
+#[cfg(test)]
+mod rename_tests;
+#[cfg(test)]
 mod store_hygiene_tests;
 #[cfg(test)]
-mod before_page_tests;
+mod sweep_tests;
 #[cfg(test)]
 mod tail_scan_tests;
 #[cfg(test)]
-mod rename_tests;
+mod tests;
+#[cfg(test)]
+mod torn_tail_props_tests;
+#[cfg(test)]
+mod unassigned_tests;
+#[cfg(test)]
+mod worktree_branch_tests;
+#[cfg(test)]
+mod writer_owner_tests;

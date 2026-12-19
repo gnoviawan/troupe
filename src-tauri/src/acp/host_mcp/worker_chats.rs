@@ -23,7 +23,14 @@ it again.";
 
 pub const SEND_TO_CHAT_DESCRIPTION: &str = "Send another message to a chat this chat started \
 with start_chat. Refused while that chat is still answering its last message: check it with \
-read_chat first.";
+read_chat first. A stopped chat is reopened first when its saved session can be restored; when \
+it cannot, the reply is `reopen_failed` and names why (for example authentication required, \
+agent failed to start, or agent not installed).";
+
+/// What the agent reads when `send_to_chat` outlives its wait.
+pub const SEND_TO_CHAT_LATE: &str = "The Troupe host did not answer in time. The message may \
+still be delivered, for example after a stopped chat reopens: read the chat with read_chat \
+before you send it again.";
 
 /// Input of `start_chat`.
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
