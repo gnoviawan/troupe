@@ -10,6 +10,8 @@
 pub(crate) mod ids;
 #[cfg(test)]
 mod ids_tests;
+#[cfg(test)]
+mod ids_props_tests;
 mod pane;
 mod sync;
 mod tabs;

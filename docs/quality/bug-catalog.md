@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 18, tested 12, todo 831.
+Progress on rows that aren't skipped: no property 2, partial 19, tested 13, todo 829.
 
 ## Rows
 
@@ -185,7 +185,7 @@ Progress on rows that aren't skipped: no property 2, partial 18, tested 12, todo
 | `87c6e6035` | 2026-12-09 | #2637 | rune | in scope | todo |  |  | fix(rune): show streamed chat words on the arrival frame (#2637) |
 | `d51c61330` | 2026-12-09 | #2607 | rune | in scope | todo |  |  | fix(rune): retry Create automation and replay consent tickets (#2607) |
 | `3eedec470` | 2026-12-09 | #2635 | parity | needs review | todo |  |  | fix(parity): expose Rune labels the way React's accessibility tree does (#2635) |
-| `59c4e82ce` | 2026-12-09 | #2584 | rune | in scope | todo |  |  | fix(rune): keep project env vars on a project-prefs write (#2584) |
+| `59c4e82ce` | 2026-12-09 | #2584 | rune | in scope | partial | a project-prefs write keeps every plain env var, never stores a secret raw, and sends only newly typed secrets to the keychain (tested). The keychain write order on the app side: P1.3 | `a_prefs_write_keeps_plain_vars_and_never_stores_a_secret` in `apps/rune/crates/model/src/prefs_props_tests.rs` | fix(rune): keep project env vars on a project-prefs write (#2584) |
 | `42b8fc949` | 2026-12-09 | #2617 | rune | in scope | todo |  |  | fix(rune): keep a symlinked client file during parallel tests (#2617) |
 | `48f144e93` | 2026-12-09 | #2615 | rune | in scope | todo |  |  | fix(rune): restore pending questions and elicitations (#2615) |
 | `ee4d59dd5` | 2026-12-09 | #2616 | rune | in scope | todo |  |  | fix(rune): pass the resolved shell into a new terminal (#2616) |
@@ -279,7 +279,7 @@ Progress on rows that aren't skipped: no property 2, partial 18, tested 12, todo
 | `2a268b544` | 2026-11-27 | #2165 | chat | needs Rune check | todo |  |  | fix(chat): let scroll anchoring follow the stream instead of forcing scroll (#2165) |
 | `8c8a8d82c` | 2026-11-26 | #2145 | browser | in scope | todo |  |  | fix(browser): fix dropdown black screen, annotation save, ruler UX, hide toggle, and clipboard screenshots (#2145) |
 | `277f23dcb` | 2026-11-26 | #2146 | project-registry | in scope | partial | project roots are stored in their plain spelling when one names the same folder (tested). Lenient registry load of old roots: P1.4 | `a_verbatim_path_with_a_plain_twin_is_rewritten` in `src-tauri/src/path_validation/props_tests.rs` | fix(project-registry): store project roots without the \\\\?\\ prefix so Antigravity can list models (#2146) |
-| `5db51c17e` | 2026-11-26 | #2133 | renderer | in scope | todo |  |  | fix(renderer): keep relative paths relative in normalizePath (#2133) |
+| `5db51c17e` | 2026-11-26 | #2133 | renderer | in scope | tested | Rune normalize_path keeps a relative path relative and an absolute one absolute, and is idempotent. Counterexample found: a relative path resolving to its own folder becomes / in both clients (#3051) | `normalizing_keeps_a_path_relative_or_absolute`, `normalizing_is_idempotent` in `apps/rune/crates/model/src/workspace/ids_props_tests.rs` | fix(renderer): keep relative paths relative in normalizePath (#2133) |
 | `ac041b50a` | 2026-11-26 | #2121 | mcp | in scope | todo |  |  | fix(mcp): fix desktop, web, and chat-install MCP OAuth flows (#2121) |
 | `4bb1b6c9d` | 2026-11-26 | #2131 | web | in scope | todo |  |  | fix(web): fuse the /fs/raw body stream so a poll after the last chunk cannot panic (#2131) |
 | `8f3e5325c` | 2026-11-25 | #2117 | landing | skipped | landing (out of scope) |  |  | fix(landing): keep the tab icon visible and serve favicon.ico (#2117) |
