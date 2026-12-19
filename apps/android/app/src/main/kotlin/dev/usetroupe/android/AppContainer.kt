@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.data.crypto.AesGcmSecretCipher
 import dev.usetroupe.android.core.data.crypto.AndroidKeystoreSecretKeys
 import dev.usetroupe.android.core.data.crypto.KeystoreHostKeys
 import dev.usetroupe.android.core.data.db.TroupeDb
+import dev.usetroupe.android.core.data.domain.CachedOfflineChats
 import dev.usetroupe.android.core.data.domain.ChatCacheTranscriptCache
 import dev.usetroupe.android.core.data.host.HostRepository
 import dev.usetroupe.android.core.data.identity.InstallIdStore
@@ -60,6 +61,7 @@ class AppContainer(context: Context) : AppGraph {
     val hostRepository = HostRepository(db, AesGcmSecretCipher(AndroidKeystoreSecretKeys()), hostKeys)
     val connectSessions = ConnectSessionStore.create(app)
     private val chatCache = ChatCache(db)
+    override val offlineChats = CachedOfflineChats(chatCache)
     override val appState = AppStateStore.create(app)
 
     /** One small DataStore read at start: the socket needs the install id before any connect. */

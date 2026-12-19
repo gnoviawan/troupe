@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             TroupeTheme {
-                val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState) }
+                val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats) }
                 val vms = AppViewModels(
                     hosts = hostsVm,
                     shell = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState) },

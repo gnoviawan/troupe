@@ -6,6 +6,9 @@ import dev.usetroupe.android.fakes.FakeSignIn
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.fakes.WorkFixtures
+import dev.usetroupe.android.core.data.domain.OfflineChat
+import dev.usetroupe.android.core.data.domain.OfflineChats
+import dev.usetroupe.android.core.data.domain.OfflineMessage
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.model.ToolCallStatus
@@ -15,7 +18,12 @@ import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
+import dev.usetroupe.android.feature.hosts.CachedChatUi
+import dev.usetroupe.android.feature.hosts.CachedMessageUi
+import dev.usetroupe.android.feature.hosts.CachedRole
 import dev.usetroupe.android.feature.hosts.ConnectSignInEvent
+import dev.usetroupe.android.feature.hosts.OfflineHostChatsEvent
+import dev.usetroupe.android.feature.hosts.OfflineHostEvent
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
@@ -24,6 +32,7 @@ import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.model.ProjectId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -142,6 +151,58 @@ class ViewModelsTest {
         backgroundScope.launch { vm.cover.collect {} }
         runCurrent()
         assertTrue(vm.cover.value is HostCover.Pending)
+        sessions.setLink(LinkState.Connected(write = true))
+        runCurrent()
+        assertEquals(HostCover.None, vm.cover.value)
+    }
+
+    @Test
+    fun anUnreachableHostListsItsCachedChatsAndOpensOneReadOnly() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val sessions = FakeSessions(ws)
+        val cached = object : OfflineChats {
+            override fun chats(hostId: String) = flowOf(
+                if (hostId == Fixtures.HOST_A) listOf(OfflineChat("chat-1", "Fix the login", "All green.", Fixtures.NOW - 5 * 60_000)) else emptyList(),
+            )
+
+            override suspend fun messages(hostId: String, chatId: String) =
+                listOf(OfflineMessage(fromUser = true, text = "fix it"), OfflineMessage(fromUser = false, text = "All green."))
+        }
+        val vm = HostsViewModel(
+            FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))),
+            sessions,
+            FakeSignIn(),
+            InMemoryLastPlaceStore(),
+            clock = { Fixtures.NOW },
+            offlineChats = cached,
+        )
+        backgroundScope.launch { vm.cover.collect {} }
+
+        sessions.setLink(LinkState.Reconnecting(attempt = 1))
+        advanceTimeBy(9_000)
+        runCurrent()
+        assertEquals("a short drop keeps the shell", HostCover.None, vm.cover.value)
+
+        advanceTimeBy(1_001)
+        runCurrent()
+        val offline = (vm.cover.value as HostCover.Offline).state.chats
+        assertTrue(offline.reconnecting)
+        assertFalse(offline.loading)
+        assertEquals(listOf(CachedChatUi("chat-1", "Fix the login", "All green.", "5m")), offline.chats)
+
+        vm.onOffline(OfflineHostEvent.Chats(OfflineHostChatsEvent.OpenChat("chat-1")))
+        runCurrent()
+        val reader = (vm.cover.value as HostCover.Offline).state.chats.reader
+        assertEquals("Fix the login", reader?.title)
+        assertEquals(
+            listOf(CachedMessageUi(CachedRole.User, "fix it"), CachedMessageUi(CachedRole.Agent, "All green.")),
+            reader?.messages,
+        )
+
+        vm.onOffline(OfflineHostEvent.Chats(OfflineHostChatsEvent.BackToChats))
+        runCurrent()
+        assertNull((vm.cover.value as HostCover.Offline).state.chats.reader)
+
         sessions.setLink(LinkState.Connected(write = true))
         runCurrent()
         assertEquals(HostCover.None, vm.cover.value)

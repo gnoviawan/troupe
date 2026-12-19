@@ -1,6 +1,7 @@
 package dev.usetroupe.android
 
 import dev.usetroupe.android.connect.SignInPort
+import dev.usetroupe.android.core.data.domain.OfflineChats
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.SessionPort
@@ -19,4 +20,7 @@ interface AppGraph {
     /** Connect sign-in pages to open in a Custom Tab. */
     val signInUrls: Flow<String>
     val appState: LastPlaceStore
+
+    /** Chats cached on this device, for the offline host screen. */
+    val offlineChats: OfflineChats get() = OfflineChats.None
 }

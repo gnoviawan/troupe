@@ -4,10 +4,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.connect.SignInState
+import dev.usetroupe.android.core.data.domain.OfflineChat
+import dev.usetroupe.android.core.data.domain.OfflineChats
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.net.log.ConnectionLog
 import dev.usetroupe.android.feature.hosts.AddHostEvent
 import dev.usetroupe.android.feature.hosts.AddHostUiState
+import dev.usetroupe.android.feature.hosts.CachedChatReaderUi
+import dev.usetroupe.android.feature.hosts.CachedChatUi
+import dev.usetroupe.android.feature.hosts.CachedMessageUi
+import dev.usetroupe.android.feature.hosts.CachedRole
 import dev.usetroupe.android.feature.hosts.CameraPermission
 import dev.usetroupe.android.feature.hosts.ConnectGateMode
 import dev.usetroupe.android.feature.hosts.ConnectGateStage
@@ -40,7 +46,10 @@ import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -49,10 +58,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -100,6 +114,8 @@ class HostsViewModel(
     private val lastPlace: LastPlaceStore,
     private val clock: () -> Long = System::currentTimeMillis,
     private val connectionLog: (hostId: String?) -> List<String> = { ConnectionLog.lines(it, LOG_LINES) },
+    private val offlineChats: OfflineChats = OfflineChats.None,
+    private val offlineAfterMs: Long = OFFLINE_AFTER_MS,
 ) : ViewModel() {
     private val _nav = MutableSharedFlow<HostsNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<HostsNav> = _nav.asSharedFlow()
@@ -149,15 +165,65 @@ class HostsViewModel(
 
     private val coverLocal = MutableStateFlow(CoverLocal())
 
+    /** The cached-chat reader and the archive error of the offline screen. */
+    private val offlineLocal = MutableStateFlow(OfflineLocal())
+
+    /**
+     * The shown host has been retrying for [offlineAfterMs] without a break: the web client's
+     * unreachable budget (`INITIAL_UNREACHABLE_BUDGET_MS`, `ws-transport.ts:369`), after which
+     * it shows the offline screen until the host answers again.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val unreachable: Flow<Boolean> = combine(sessions.links, sessions.activeHostId) { links, id ->
+        links[id] is LinkState.Reconnecting
+    }.distinctUntilChanged().transformLatest { reconnecting ->
+        emit(false)
+        if (reconnecting) {
+            delay(offlineAfterMs)
+            emit(true)
+        }
+    }.distinctUntilChanged()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     val cover: StateFlow<HostCover> = combine(
         sessions.links,
         sessions.activeHostId,
         hosts.hosts,
         coverLocal,
-    ) { links, activeId, saved, local ->
+        unreachable,
+    ) { links, activeId, saved, local, away ->
         val host = saved?.firstOrNull { it.hostId == activeId }
-        cover(links[activeId], host, local)
+        host to cover(links[activeId], host, local, away)
+    }.distinctUntilChanged().flatMapLatest { (host, base) ->
+        if (host != null && base is HostCover.Offline) withCachedChats(host, base) else flowOf(base)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HostCover.None)
+
+    /** Fills the offline screen with the host's cached chats; read only while it shows. */
+    private fun withCachedChats(host: SavedHost, cover: HostCover.Offline): Flow<HostCover> = combine(
+        offlineChats.chats(host.hostId).map<List<OfflineChat>, List<OfflineChat>?> { it }.onStart { emit(null) },
+        offlineLocal,
+    ) { cached, local ->
+        val now = clock()
+        val chats = cover.state.chats
+        HostCover.Offline(
+            cover.state.copy(
+                chats = chats.copy(
+                    loading = cached == null,
+                    archived = host.archived,
+                    chats = cached.orEmpty().map { chat ->
+                        CachedChatUi(
+                            id = chat.id,
+                            title = chat.title,
+                            preview = chat.preview,
+                            ageLabel = HostsLogic.relativeAge(chat.updatedAt, now),
+                        )
+                    },
+                    reader = local.reader?.takeIf { it.hostId == host.hostId }?.reader,
+                    archiveError = local.archiveError,
+                ),
+            ),
+        )
+    }
 
     private val _addHost = MutableStateFlow(AddHostUiState())
     val addHost: StateFlow<AddHostUiState> = _addHost.asStateFlow()
@@ -332,7 +398,7 @@ class HostsViewModel(
                 _nav.tryEmit(HostsNav.BackToShell)
                 openHost(event.id)
             }
-            is OfflineHostEvent.Chats -> when (event.event) {
+            is OfflineHostEvent.Chats -> when (val chats = event.event) {
                 OfflineHostChatsEvent.Reconnect -> {
                     val link = sessions.activeHostId.value?.let { sessions.links.value[it] }
                     if (link is LinkState.NeedsPairing || link is LinkState.Refused || coverLocal.value.error != null) {
@@ -341,8 +407,31 @@ class HostsViewModel(
                         sessions.activeHostId.value?.let(::openHost)
                     }
                 }
-                else -> Unit
+                is OfflineHostChatsEvent.OpenChat -> openCachedChat(chats.id)
+                OfflineHostChatsEvent.BackToChats -> offlineLocal.update { it.copy(reader = null) }
+                OfflineHostChatsEvent.ToggleArchive -> toggleOfflineArchive()
             }
+        }
+    }
+
+    /** Opens one cached chat in the offline screen's read-only reader (`OfflineHostChats.tsx:128-167`). */
+    private fun openCachedChat(chatId: String) {
+        val hostId = sessions.activeHostId.value ?: return
+        val title = (cover.value as? HostCover.Offline)?.state?.chats?.chats?.firstOrNull { it.id == chatId }?.title ?: chatId
+        viewModelScope.launch {
+            val messages = offlineChats.messages(hostId, chatId).map { message ->
+                CachedMessageUi(if (message.fromUser) CachedRole.User else CachedRole.Agent, message.text)
+            }
+            offlineLocal.update { it.copy(reader = OpenReader(hostId, CachedChatReaderUi(chatId, title, messages))) }
+        }
+    }
+
+    private fun toggleOfflineArchive() {
+        val hostId = sessions.activeHostId.value ?: return
+        val host = hosts.hosts.value?.firstOrNull { it.hostId == hostId } ?: return
+        offlineLocal.update { it.copy(archiveError = null) }
+        viewModelScope.launch {
+            if (!hosts.setArchived(hostId, !host.archived)) offlineLocal.update { it.copy(archiveError = HostsCopy.ERROR_ARCHIVE_STATE) }
         }
     }
 
@@ -505,19 +594,27 @@ class HostsViewModel(
 
     private data class CoverLocal(val error: String? = null)
 
+    /** A reader belongs to the host it was opened on. */
+    private data class OpenReader(val hostId: String, val reader: CachedChatReaderUi)
+
+    private data class OfflineLocal(val reader: OpenReader? = null, val archiveError: String? = null)
+
     private companion object {
         /** How many log lines "Copy connection log" takes. */
         const val LOG_LINES = 200
+
+        /** `INITIAL_UNREACHABLE_BUDGET_MS` (`lib/acp-transport/ws-transport.ts:369`). */
+        const val OFFLINE_AFTER_MS = 10_000L
     }
 
-    private fun cover(link: LinkState?, host: SavedHost?, local: CoverLocal): HostCover {
+    private fun cover(link: LinkState?, host: SavedHost?, local: CoverLocal, unreachable: Boolean): HostCover {
         host ?: return HostCover.None
         val name = host.name
-        fun offline(needsPairing: Boolean, message: String?) = HostCover.Offline(
+        fun offline(needsPairing: Boolean, message: String?, reconnecting: Boolean = false) = HostCover.Offline(
             OfflineHostUiState(
                 hostName = name,
                 activeHostLabel = name,
-                chats = OfflineHostChatsUi(hostName = name, needsPairing = needsPairing, loading = false),
+                chats = OfflineHostChatsUi(hostName = name, needsPairing = needsPairing, reconnecting = reconnecting),
                 error = message,
             ),
         )
@@ -530,6 +627,13 @@ class HostsViewModel(
             }
             LinkState.PolicyOff -> HostCover.PolicyOff(RemotePolicyOffUiState())
             is LinkState.Refused -> offline(needsPairing = false, message = link.message)
+            // The link keeps retrying on its own (no Reconnect button for a drop), so the banner
+            // reads "Reconnecting…" until the host answers and the cover goes away.
+            is LinkState.Reconnecting -> when {
+                local.error != null -> offline(needsPairing = true, message = local.error)
+                unreachable -> offline(needsPairing = false, message = null, reconnecting = true)
+                else -> HostCover.None
+            }
             else -> if (local.error != null && link !is LinkState.Connected) offline(needsPairing = true, message = local.error) else HostCover.None
         }
     }
