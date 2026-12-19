@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 21, tested 16, todo 824.
+Progress on rows that aren't skipped: no property 2, partial 22, tested 16, todo 823.
 
 ## Rows
 
@@ -249,7 +249,7 @@ Progress on rows that aren't skipped: no property 2, partial 21, tested 16, todo
 | `bf5a374c1` | 2026-12-02 | #2302 | rune | in scope | todo |  |  | fix(rune): open the MCP server menu from the composer's Connectors button (#2302) |
 | `56bc8fe71` | 2026-12-02 | #2303 | rune | in scope | todo |  |  | fix(rune): send InstallAcpAgent and browser consent as ledgered commands (#2303) |
 | `93f932763` | 2026-12-02 | #2307 | rune | in scope | todo |  |  | fix(rune): scroll the workspace tab strip with a vertical wheel (#2307) |
-| `5d3c2bc59` | 2026-12-02 | #2291 | rune | in scope | todo |  |  | fix(rune): follow-ups D (R15) — terminal names, worktree commits, phone Git sheet folder, working-copy terminals (#2291) |
+| `5d3c2bc59` | 2026-12-02 | #2291 | rune | in scope | partial | merging Rune's terminal changes into the shared layout keeps every entry React wrote in order (and its scrollback), drops only terminals Rune closed, writes only fields Rune changed, and never duplicates an id (tested). Worktree commits, the phone Git sheet and launch feedback: P1.2 | `entries_react_wrote_survive_in_order`, `only_the_fields_rune_changed_are_written` in `apps/rune/crates/model/src/persistence/terminal_layout_props_tests.rs` | fix(rune): follow-ups D (R15) — terminal names, worktree commits, phone Git sheet folder, working-copy terminals (#2291) |
 | `fd01450c4` | 2026-12-02 | #2297 | rune | in scope | todo |  |  | fix(rune): pin the chat status rail at the top right and open its panels to the left (#2297) |
 | `32fe809f5` | 2026-12-02 | #2294 | mobile | needs Rune check | todo |  |  | fix(mobile): pin subagent sheet with inset-0 to prevent top cutoff and improve touch ergonomics (#2294) |
 | `e985e0f46` | 2026-12-01 | #2279 | rune | in scope | todo |  |  | fix(rune): follow-ups C (R15) — lifecycle, paging, notification and new-project review nits (#2279) |
