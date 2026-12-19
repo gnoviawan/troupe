@@ -93,6 +93,20 @@ impl State {
     }
 }
 
+/// Cmd/Ctrl+Shift+1 opens Code and Cmd/Ctrl+Shift+2 opens Crew. Ctrl/Cmd+1–9 without Shift
+/// still pick projects. True when the key was one of the two workspace chords.
+pub(crate) fn workspace_digit(s: &mut State, key: &KeyEvent) -> bool {
+    let Some(chord) = crate::keys::chord(key, s.shortcuts.platform) else { return false };
+    let digit = chord.key.parse::<usize>().ok().filter(|d| (*d == 1 || *d == 2) && chord.key.len() == 1);
+    let Some(digit) = digit.filter(|_| (chord.ctrl_key || chord.meta_key) && chord.shift_key && !chord.alt_key) else {
+        return false;
+    };
+    let mode = if digit == 1 { model::crew::WorkspaceMode::Code } else { model::crew::WorkspaceMode::Crew };
+    log::info!("[keys] workspace {digit} from the keyboard");
+    s.switch_workspace(mode);
+    true
+}
+
 /// Cmd/Ctrl+1–9 (no Shift or Alt) selects the project at that place in the list; true when
 /// the key was one, whether or not a project is there.
 pub(crate) fn project_digit(s: &mut State, key: &KeyEvent) -> bool {

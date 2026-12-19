@@ -193,7 +193,7 @@ pub fn body(
     col()
         .w_full()
         .h_full()
-        .child(shell::rail_header(t, collapsed, toggle, lights))
+        .child(crate::crew::code_rail_header(s, t, collapsed, toggle, lights, layer))
         .child(body.scroll(rune::ScrollSpec {
             stick_bottom: false,
         }).on_layout_tx(crate::rail_project_drag::watch_rail))

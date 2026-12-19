@@ -55,6 +55,17 @@ fn mod_digit_switches_to_that_project() {
 }
 
 #[test]
+fn ctrl_shift_1_and_2_switch_code_and_crew() {
+    let mut s = loaded();
+    assert!(!s.in_crew());
+    assert!(press(&mut s, &mod_key(Key::Text("2".into()), true, false)), "Ctrl+Shift+2 is the app's");
+    assert!(s.in_crew(), "Crew opens");
+    assert_eq!(s.active_project().map(|p| p.name.as_str()), Some("alpha"), "project stays");
+    assert!(press(&mut s, &mod_key(Key::Text("1".into()), true, false)), "Ctrl+Shift+1 is the app's");
+    assert!(!s.in_crew(), "Code returns");
+}
+
+#[test]
 fn save_file_saves_the_active_editor_with_focus_outside_its_buffer() {
     let mut s = editing();
     assert!(press(&mut s, &mod_key(Key::Command('s'), false, false)));
