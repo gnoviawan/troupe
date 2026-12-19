@@ -29,6 +29,10 @@ pub const MAX_LIST_ENTRIES: usize = 32;
 pub const MAX_MEMBERS: usize = 100;
 /// Groups in the crew.
 pub const MAX_GROUPS: usize = 50;
+/// Maximum unresolved let-go moves.
+pub const MAX_PENDING_MOVES: usize = 100;
+/// 48-byte id plus separators and two u64 decimal fields.
+pub const MAX_PARKED_NAME_BYTES: usize = MAX_ID_CHARS + 1 + 20 + 1 + 20;
 /// The bounds of a group's hand-off hop cap.
 pub const HOP_CAP_BOUNDS: (u8, u8) = (1, 10);
 pub const DEFAULT_HOP_CAP: u8 = 3;

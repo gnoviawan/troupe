@@ -1,0 +1,182 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Regression coverage for durable journals, failed probes, landed roles,
+//! bounded recovery and committed snapshots.
+use super::store_tests::member;
+use super::*;
+use crate::acp::atomic_file::sync_fault;
+use crate::crew::home::ROLE_FILE;
+
+#[test]
+fn visible_journal_failure_keeps_removal_and_skips_move_until_durable_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_member(member("ana"), None).unwrap();
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = Arc::clone(&count);
+    store.on_change(move |_| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    sync_fault::during(dir.path(), || {
+        assert_eq!(store.let_go("ana").unwrap_err().code(), "CREW_WRITE_FAILED");
+        assert!(store.state().member("ana").is_none());
+        assert_eq!(store.view().state.pending_moves.len(), 1);
+        assert!(store.homes().root().join("ana").exists());
+        let disk: CrewState =
+            serde_json::from_slice(&std::fs::read(dir.path().join(FILE_NAME)).unwrap()).unwrap();
+        assert_eq!(
+            disk,
+            store.state(),
+            "visible replacement is never rolled back"
+        );
+        assert!(store.set_paused_until(Some(1)).is_err());
+        assert!(store.homes().root().join("ana").exists());
+    });
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    store.set_paused_until(Some(1)).unwrap();
+    assert!(store.state().pending_moves.is_empty());
+    assert!(!store.homes().root().join("ana").exists());
+}
+
+#[test]
+fn reconciliation_retains_landed_move_until_both_directory_syncs_succeed() {
+    for fail_destination in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let homes = CrewHomes::new(dir.path().join(HOMES_DIR));
+        let id = MemberId::parse("ana").unwrap();
+        homes.ensure(&id, Some("role")).unwrap();
+        let mut moves = vec![PendingMove {
+            id: "ana".into(),
+            from: "ana".into(),
+            to: ".let-go/ana-1".into(),
+        }];
+        let failing = if fail_destination {
+            homes.root().join(LET_GO_DIR)
+        } else {
+            homes.root().to_path_buf()
+        };
+        sync_fault::during(&failing, || {
+            assert!(!settle_moves(&mut moves, &homes));
+            assert!(homes.parked_dir("ana-1").exists(), "rename landed");
+            assert_eq!(moves.len(), 1);
+            assert!(
+                !settle_moves(&mut moves, &homes),
+                "already-parked retry still needs both syncs"
+            );
+            assert_eq!(moves.len(), 1);
+        });
+        assert!(settle_moves(&mut moves, &homes));
+        assert!(moves.is_empty());
+    }
+}
+
+#[test]
+fn probe_errors_refuse_initial_removal_and_retain_pending_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_member(member("ana"), None).unwrap();
+    // ENOTDIR is an inspection error, never confirmed absence.
+    std::fs::write(store.homes().root().join(LET_GO_DIR), "blocked").unwrap();
+    assert_eq!(store.let_go("ana").unwrap_err().code(), "CREW_WRITE_FAILED");
+    assert!(store.state().member("ana").is_some());
+    assert!(store.homes().root().join("ana").exists());
+    let mut moves = vec![PendingMove {
+        id: "ana".into(),
+        from: "ana".into(),
+        to: ".let-go/ana-1".into(),
+    }];
+    assert!(!settle_moves(&mut moves, store.homes()));
+    assert_eq!(moves.len(), 1);
+}
+
+#[test]
+fn landed_role_sync_failure_is_announced_even_for_role_only_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store
+        .upsert_member(member("ana"), Some("old".into()))
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    store.on_change(move |view| {
+        sink.lock().push(view.clone());
+    });
+    sync_fault::during(&store.homes().root().join("ana"), || {
+        assert_eq!(
+            store
+                .upsert_member(member("ana"), Some("new".into()))
+                .unwrap_err()
+                .code(),
+            "CREW_WRITE_FAILED"
+        );
+    });
+    assert_eq!(seen.lock().len(), 1);
+    assert_eq!(seen.lock()[0].roles["ana"], "new");
+    assert_eq!(store.view().roles["ana"], "new");
+    assert_eq!(
+        std::fs::read_to_string(store.homes().root().join("ana").join(ROLE_FILE)).unwrap(),
+        "new"
+    );
+}
+
+#[test]
+fn full_pending_journal_refuses_removal_before_changing_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_member(member("ana"), None).unwrap();
+    std::fs::write(store.homes().root().join(LET_GO_DIR), "blocked").unwrap();
+    let mut state = store.state();
+    state.pending_moves = (0..MAX_PENDING_MOVES)
+        .map(|n| PendingMove {
+            id: format!("m{n}"),
+            from: format!("m{n}"),
+            to: format!(".let-go/m{n}-1"),
+        })
+        .collect();
+    *store.state.lock() = state.clone();
+    persist(&store.path, &state).unwrap();
+    let error = store.let_go("ana").unwrap_err();
+    assert!(matches!(
+        error,
+        CrewError::TooLarge {
+            limit: MAX_PENDING_MOVES,
+            ..
+        }
+    ));
+    assert_eq!(error.code(), "VALIDATION_ERROR");
+    assert!(store.state().member("ana").is_some());
+    assert_eq!(store.state().pending_moves.len(), MAX_PENDING_MOVES);
+}
+
+#[test]
+fn snapshots_remain_committed_while_a_writer_is_between_record_and_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(CrewStore::open(dir.path()));
+    store
+        .upsert_member(member("ana"), Some("old role".into()))
+        .unwrap();
+    let before = store.view();
+    let writer = store.writer.lock();
+    let mut next = store.state();
+    next.members[0].name = "New name".into();
+    store.save(next).unwrap();
+    std::fs::write(store.homes().root().join("ana").join(ROLE_FILE), "new role").unwrap();
+    let reader = Arc::clone(&store);
+    assert_eq!(
+        std::thread::spawn(move || reader.view()).join().unwrap(),
+        before
+    );
+    // A listener can take a watch snapshot under the hub lock without
+    // reacquiring writer or doing file I/O.
+    let reader = Arc::clone(&store);
+    store.on_change(move |view| {
+        assert_eq!(reader.view(), *view);
+    });
+    let after = store.announce();
+    drop(writer);
+    assert_eq!(after.state.members[0].name, "New name");
+    assert_eq!(after.roles["ana"], "new role");
+    std::fs::remove_file(store.homes().root().join("ana").join(ROLE_FILE)).unwrap();
+    assert_eq!(store.view(), after, "view does no filesystem reads");
+}
+
+use std::sync::Arc;

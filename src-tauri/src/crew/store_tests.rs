@@ -13,7 +13,7 @@ use crate::crew::model::{
     MAX_ROLE_BYTES,
 };
 
-fn member(id: &str) -> CrewMember {
+pub(super) fn member(id: &str) -> CrewMember {
     CrewMember {
         id: id.to_string(),
         name: format!("Member {id}"),
@@ -397,22 +397,23 @@ fn a_failed_move_keeps_the_intent_for_the_next_boot() {
     let homes = dir.path().join(HOMES_DIR);
     // A file where `.let-go/` should be makes the move fail.
     std::fs::write(homes.join(LET_GO_DIR), "in the way").unwrap();
-    let view = store.let_go("ana").unwrap();
-    assert!(
-        view.state.member("ana").is_none(),
-        "the record is not rolled back"
-    );
-    assert_eq!(view.state.pending_moves.len(), 1);
-    let error = store.upsert_member(member("ana"), None).unwrap_err();
-    assert_eq!(
-        error.code(),
-        "CREW_WRITE_FAILED",
-        "a re-hire waits for the move"
-    );
-    assert!(homes.join("ana").exists());
+    // A failed destination probe refuses the removal rather than treating
+    // an inaccessible path as missing.
+    assert_eq!(store.let_go("ana").unwrap_err().code(), "CREW_WRITE_FAILED");
+    assert!(store.state().member("ana").is_some());
+    std::fs::remove_file(homes.join(LET_GO_DIR)).unwrap();
+    crate::acp::atomic_file::sync_fault::during(&homes, || {
+        let view = store.let_go("ana").unwrap();
+        assert!(view.state.member("ana").is_none());
+        assert_eq!(view.state.pending_moves.len(), 1);
+        assert_eq!(
+            store.upsert_member(member("ana"), None).unwrap_err().code(),
+            "CREW_WRITE_FAILED"
+        );
+    });
+    assert!(!homes.join("ana").exists());
     drop(store);
 
-    std::fs::remove_file(homes.join(LET_GO_DIR)).unwrap();
     let reopened = CrewStore::open(dir.path());
     assert!(reopened.state().pending_moves.is_empty());
     assert!(!homes.join("ana").exists());
@@ -544,7 +545,7 @@ fn a_huge_role_md_is_read_up_to_the_cap_and_flagged() {
     text.push('é');
     text.push_str(&"r".repeat(1000));
     std::fs::write(role_path, text).unwrap();
-    let view = store.view();
+    let view = CrewStore::open(dir.path()).view();
     assert_eq!(view.truncated_roles, vec!["ana"]);
     assert_eq!(view.roles["ana"].len(), MAX_ROLE_BYTES - 1);
     let json = crate::crew::view_value(&view);

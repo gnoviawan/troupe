@@ -21,7 +21,7 @@ use serde_json::Value;
 use super::home::{is_parked_name, CrewHomes, LET_GO_DIR};
 use super::model::{
     newer_schema_reason, validate_group, validate_member, validate_member_fields, CrewState,
-    MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
+    MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS, MAX_PENDING_MOVES,
 };
 
 /// The record as boot found it.
@@ -241,7 +241,11 @@ pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
             Ok(()) => next.groups.push(group),
         }
     }
-    for pending in state.pending_moves {
+    for (index, pending) in state.pending_moves.into_iter().enumerate() {
+        if index >= MAX_PENDING_MOVES {
+            dropped.push(format!("pending move: over {MAX_PENDING_MOVES} entries"));
+            continue;
+        }
         match check_move(&pending, &next) {
             Ok(()) => next.pending_moves.push(pending),
             Err(why) => dropped.push(format!("pending move {pending:?}: {why}")),
@@ -286,16 +290,15 @@ pub(super) fn settle_moves(moves: &mut Vec<PendingMove>, homes: &CrewHomes) -> b
         else {
             return false;
         };
-        let at_home = homes.home_dir(&id).exists();
-        let parked = homes.parked_dir(name).exists();
+        let probes = (homes.home_dir(&id).try_exists(), homes.parked_dir(name).try_exists());
+        let (Ok(at_home), Ok(parked)) = probes else {
+            log::warn!("[crew] cannot inspect pending home of {id}; retaining recovery entry");
+            return true;
+        };
         match (at_home, parked) {
             (true, false) => match homes.park(&id, name) {
                 Ok(()) => {
                     log::info!("[crew] finished letting go of {id}: home moved to {name}");
-                    false
-                }
-                Err(error) if homes.parked_dir(name).exists() => {
-                    log::warn!("[crew] moved the home of {id} but could not sync it: {error}");
                     false
                 }
                 Err(error) => {
@@ -303,12 +306,18 @@ pub(super) fn settle_moves(moves: &mut Vec<PendingMove>, homes: &CrewHomes) -> b
                     true
                 }
             },
-            (false, true) => false,
+            (false, true) => match homes.sync_parked() {
+                Ok(()) => false,
+                Err(error) => {
+                    log::warn!("[crew] cannot sync parked home of {id}: {error}");
+                    true
+                }
+            },
             (true, true) => {
                 log::warn!(
-                    "[crew] both the home of {id} and {name} exist; both are kept as they are"
+                    "[crew] both the home of {id} and {name} exist; both are kept and recovery remains pending"
                 );
-                false
+                true
             }
             (false, false) => {
                 log::warn!("[crew] the home of {id} is gone from both places; nothing to move");

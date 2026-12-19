@@ -169,3 +169,55 @@ fn parked_names_match_only_what_let_go_makes() {
         assert!(!is_parked_name(&ana, bad), "{bad}");
     }
 }
+
+#[test]
+fn oversized_loaded_journal_is_backed_up_and_keeps_first_hundred() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let moves: Vec<_> = (0..=MAX_PENDING_MOVES)
+        .map(|n| {
+            json!({
+                "id": format!("m{n}"), "from": format!("m{n}"), "to": format!(".let-go/m{n}-1")
+            })
+        })
+        .collect();
+    let bytes = serde_json::to_vec(&json!({"version":1,"pendingMoves":moves})).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let loaded = load(&path);
+    assert!(loaded.read_only.is_none());
+    assert_eq!(loaded.state.pending_moves.len(), MAX_PENDING_MOVES);
+    assert_eq!(loaded.state.pending_moves[99].id, "m99");
+    assert_eq!(
+        std::fs::read(&copies(dir.path(), "invalid")[0]).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn destination_length_bound_includes_the_numeric_suffix_on_load_and_create() {
+    use crate::crew::model::MAX_PARKED_NAME_BYTES;
+    let dir = tempfile::tempdir().unwrap();
+    let id = MemberId::parse(&"a".repeat(48)).unwrap();
+    let homes = CrewHomes::new(dir.path().join(HOMES_DIR));
+    homes.ensure(&id, None).unwrap();
+    let occupied = format!("{id}-{}", u64::MAX);
+    std::fs::create_dir_all(homes.parked_dir(&occupied)).unwrap();
+    let name = homes.plan_let_go(&id, u64::MAX).unwrap().unwrap();
+    assert_eq!(name, format!("{occupied}-1"));
+    assert!(name.len() <= MAX_PARKED_NAME_BYTES);
+    let longest = format!("{id}-{}-{}", u64::MAX, u64::MAX);
+    assert_eq!(longest.len(), MAX_PARKED_NAME_BYTES);
+    assert!(is_parked_name(&id, &longest));
+    assert!(!is_parked_name(&id, &format!("{longest}1")));
+    let bytes = serde_json::to_vec(&json!({"version":1,"pendingMoves":[{
+        "id":id.as_str(),"from":id.as_str(),"to":format!(".let-go/{longest}1")
+    }]}))
+    .unwrap();
+    std::fs::write(dir.path().join(FILE_NAME), &bytes).unwrap();
+    let loaded = load(&dir.path().join(FILE_NAME));
+    assert!(loaded.state.pending_moves.is_empty());
+    assert_eq!(
+        std::fs::read(&copies(dir.path(), "invalid")[0]).unwrap(),
+        bytes
+    );
+}

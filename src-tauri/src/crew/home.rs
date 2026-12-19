@@ -9,7 +9,7 @@
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use super::model::{MemberId, MAX_ROLE_BYTES};
+use super::model::{MemberId, MAX_PARKED_NAME_BYTES, MAX_ROLE_BYTES};
 use crate::acp::atomic_file;
 
 pub const ROLE_FILE: &str = "ROLE.md";
@@ -57,9 +57,14 @@ impl CrewHomes {
 
     /// Create the folder and its files when missing, then write `role` to
     /// ROLE.md when given. ROLE.md is replaced through a temp file and a
-    /// rename, so a failed write keeps the old role. An existing MEMORY.md
+    /// rename. A pre-rename failure keeps the old role; a sync failure can
+    /// leave the new role visible. An existing MEMORY.md
     /// is never touched.
-    pub fn ensure(&self, id: &MemberId, role: Option<&str>) -> io::Result<()> {
+    pub fn ensure(
+        &self,
+        id: &MemberId,
+        role: Option<&str>,
+    ) -> Result<(), atomic_file::ReplaceError> {
         let home = self.home_dir(id);
         std::fs::create_dir_all(&home)?;
         let memory_path = home.join(MEMORY_FILE);
@@ -68,8 +73,8 @@ impl CrewHomes {
         }
         let role_path = home.join(ROLE_FILE);
         match role {
-            Some(role) => atomic_file::replace(&role_path, role.as_bytes())?,
-            None if !role_path.exists() => atomic_file::replace(&role_path, b"")?,
+            Some(role) => atomic_file::replace_tracked(&role_path, role.as_bytes())?,
+            None if !role_path.try_exists()? => atomic_file::replace_tracked(&role_path, b"")?,
             None => {}
         }
         Ok(())
@@ -92,18 +97,22 @@ impl CrewHomes {
 
     /// A free name below `.let-go/` for the member's folder, or `None`
     /// when the member has no folder to move.
-    #[must_use]
-    pub fn plan_let_go(&self, id: &MemberId, at: u64) -> Option<String> {
-        if !self.home_dir(id).exists() {
-            return None;
+    pub fn plan_let_go(&self, id: &MemberId, at: u64) -> io::Result<Option<String>> {
+        if !self.home_dir(id).try_exists()? {
+            return Ok(None);
         }
         let mut name = format!("{id}-{at}");
-        let mut attempt = 1;
-        while self.parked_dir(&name).exists() {
+        let mut attempt = 1_u64;
+        while self.parked_dir(&name).try_exists()? {
             name = format!("{id}-{at}-{attempt}");
-            attempt += 1;
+            attempt = attempt
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("no free parked name"))?;
         }
-        Some(name)
+        if !is_parked_name(id, &name) {
+            return Err(io::Error::other("parked name exceeds the limit"));
+        }
+        Ok(Some(name))
     }
 
     /// Move the member's folder to `.let-go/<name>` and make the move
@@ -112,8 +121,12 @@ impl CrewHomes {
         let parked_root = self.root.join(LET_GO_DIR);
         std::fs::create_dir_all(&parked_root)?;
         std::fs::rename(self.home_dir(id), self.parked_dir(name))?;
-        sync_dir(&self.root)?;
-        sync_dir(&parked_root)
+        self.sync_parked()
+    }
+    /// Retry both durability barriers even when the rename already landed.
+    pub fn sync_parked(&self) -> io::Result<()> {
+        atomic_file::sync_directory(&self.root)?;
+        atomic_file::sync_directory(&self.root.join(LET_GO_DIR))
     }
 }
 
@@ -121,16 +134,18 @@ impl CrewHomes {
 /// `<id>-<digits>` with an optional `-<digits>` suffix.
 #[must_use]
 pub fn is_parked_name(id: &MemberId, name: &str) -> bool {
-    name.strip_prefix(id.as_str())
-        .and_then(|rest| rest.strip_prefix('-'))
-        .is_some_and(|stamp| {
-            let mut parts = stamp.split('-');
-            let numeric =
-                |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-            parts.next().is_some_and(numeric)
-                && parts.next().is_none_or(numeric)
-                && parts.next().is_none()
-        })
+    name.len() <= MAX_PARKED_NAME_BYTES
+        && name
+            .strip_prefix(id.as_str())
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|stamp| {
+                let mut parts = stamp.split('-');
+                let numeric =
+                    |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+                parts.next().is_some_and(numeric)
+                    && parts.next().is_none_or(numeric)
+                    && parts.next().is_none()
+            })
 }
 
 fn read_capped(path: &Path) -> io::Result<RoleText> {
@@ -151,16 +166,4 @@ fn read_capped(path: &Path) -> io::Result<RoleText> {
     let text = String::from_utf8(bytes)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     Ok(RoleText { text, truncated })
-}
-
-/// Make a rename inside `dir` durable. Windows has no portable folder
-/// sync, so this is a no-op there.
-fn sync_dir(dir: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        std::fs::File::open(dir)?.sync_all()?;
-    }
-    #[cfg(not(unix))]
-    let _ = dir;
-    Ok(())
 }

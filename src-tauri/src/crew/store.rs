@@ -15,7 +15,7 @@ use super::home::{CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroup, CrewMember, CrewState,
-    MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
+    MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS, MAX_PENDING_MOVES,
 };
 use crate::acp::atomic_file;
 
@@ -53,6 +53,7 @@ pub struct CrewStore {
     read_only: Option<String>,
     writer: Mutex<()>,
     state: Mutex<CrewState>,
+    committed_view: Mutex<CrewView>,
     listeners: Mutex<Vec<Listener>>,
 }
 
@@ -81,7 +82,11 @@ impl CrewStore {
             mut state,
             read_only,
         } = load(&path);
-        if read_only.is_none() && settle_moves(&mut state.pending_moves, &homes) {
+        if read_only.is_none()
+            && !state.pending_moves.is_empty()
+            && matches!(persist(&path, &state), Ok(Durability::Durable))
+            && settle_moves(&mut state.pending_moves, &homes)
+        {
             // The folders already moved; a failed save only leaves entries
             // the next write or boot clears.
             if let Err(error) = persist(&path, &state) {
@@ -98,7 +103,9 @@ impl CrewStore {
                 ""
             }
         );
+        let committed_view = Mutex::new(build_view(&state, &homes, &read_only));
         Self {
+            committed_view,
             path,
             homes,
             read_only,
@@ -121,28 +128,12 @@ impl CrewStore {
     /// The record plus every member's role text.
     #[must_use]
     pub fn view(&self) -> CrewView {
-        let state = self.state();
-        let mut roles = BTreeMap::new();
-        let mut truncated_roles = Vec::new();
-        for member in &state.members {
-            // Loaded and upserted members are checked; this only guards
-            // the path boundary.
-            let Ok(id) = MemberId::parse(&member.id) else {
-                continue;
-            };
-            let role = self.homes.read_role(&id);
-            if role.truncated {
-                truncated_roles.push(member.id.clone());
-            }
-            roles.insert(member.id.clone(), role.text);
-        }
-        CrewView {
-            state,
-            roles,
-            truncated_roles,
-            read_only: self.read_only.is_some(),
-            read_only_reason: self.read_only.clone(),
-        }
+        self.committed_view.lock().clone()
+    }
+
+    /// Refresh only under the writer lock, after record and home mutations.
+    fn refresh_view(&self) {
+        *self.committed_view.lock() = build_view(&self.state(), &self.homes, &self.read_only);
     }
 
     /// Call `listener` with the new view after every change.
@@ -160,7 +151,13 @@ impl CrewStore {
             });
         }
         let mut next = self.state();
-        settle_moves(&mut next.pending_moves, &self.homes);
+        if !next.pending_moves.is_empty() {
+            // Re-establish journal durability before retrying any folder move.
+            if let Durability::VisibleNotDurable(error) = persist(&self.path, &next)? {
+                return Err(error);
+            }
+            settle_moves(&mut next.pending_moves, &self.homes);
+        }
         Ok(next)
     }
 
@@ -169,8 +166,14 @@ impl CrewStore {
     fn save(&self, next: CrewState) -> Result<bool, CrewError> {
         let changed = next != *self.state.lock();
         if changed {
-            persist(&self.path, &next)?;
+            let durability = persist(&self.path, &next)?;
             *self.state.lock() = next;
+            if let Durability::VisibleNotDurable(error) = durability {
+                // The replacement landed: publish it, never roll it back, but
+                // prevent callers (especially let_go) from proceeding to a move.
+                self.announce();
+                return Err(error);
+            }
         }
         Ok(changed)
     }
@@ -178,6 +181,7 @@ impl CrewStore {
     /// Send the current view to every listener and answer it. Call with
     /// the writer lock held, so listeners see the writes in order.
     fn announce(&self) -> CrewView {
+        self.refresh_view();
         let view = self.view();
         for listener in self.listeners.lock().iter() {
             listener(&view);
@@ -231,21 +235,19 @@ impl CrewStore {
             Some(stored) => *stored = member,
             None => next.members.push(member),
         }
-        // The record first, then the home. ROLE.md is not in the record, so
-        // a failed ROLE.md write after the record saved needs no rollback:
-        // the file is replaced by rename, the old role stays, the caller
-        // gets the error and watchers still hear the record change that
-        // landed. Writing ROLE.md first would leave a new role beside an
-        // old record, unseen by watchers, whenever the record save failed.
+        // Save JSON before replacing ROLE.md. Pre-rename errors preserve the
+        // old role; post-rename sync errors leave a visible replacement. Both
+        // landed JSON and landed role changes must reach watchers on errors.
         let changed = self.save(next)?;
         let home = self.homes.ensure(&id, new_role);
-        let role_written = new_role.is_some() && home.is_ok();
+        let role_written =
+            home.is_ok() && new_role.is_some() || home.as_ref().is_err_and(|error| error.landed);
         let view = if changed || role_written {
             self.announce()
         } else {
             self.view()
         };
-        home.map_err(|error| io_error(&format!("writing the home of {id}"), &error))?;
+        home.map_err(|error| io_error(&format!("writing the home of {id}"), &error.source))?;
         Ok(view)
     }
 
@@ -263,10 +265,22 @@ impl CrewStore {
         let Ok(member_id) = MemberId::parse(id) else {
             return Err(CrewError::UnknownMember(id.to_string()));
         };
+        if next.member(id).is_none() {
+            return Err(CrewError::UnknownMember(id.to_string()));
+        }
+        if next.pending_moves.len() >= MAX_PENDING_MOVES {
+            return Err(CrewError::TooLarge {
+                what: "pending let-go moves".into(),
+                limit: MAX_PENDING_MOVES,
+            });
+        }
+        let parked = self
+            .homes
+            .plan_let_go(&member_id, now_ms())
+            .map_err(|error| io_error("planning let-go", &error))?;
         if !next.remove_member(id) {
             return Err(CrewError::UnknownMember(id.to_string()));
         }
-        let parked = self.homes.plan_let_go(&member_id, now_ms());
         if let Some(name) = &parked {
             next.pending_moves.push(PendingMove {
                 id: id.to_string(),
@@ -342,24 +356,54 @@ impl CrewStore {
     }
 }
 
-/// Write the record atomically. A failure after the rename (the folder
-/// sync) still left the new record on disk: that counts as saved, so the
-/// caller never rolls back a change that landed.
-fn persist(path: &Path, state: &CrewState) -> Result<(), CrewError> {
+/// A visible replacement must update memory, but only Durable authorizes
+/// moving a home after its recovery journal has been saved.
+enum Durability {
+    Durable,
+    VisibleNotDurable(CrewError),
+}
+
+fn persist(path: &Path, state: &CrewState) -> Result<Durability, CrewError> {
     let mut state = state.clone();
     state.version = CREW_SCHEMA_VERSION;
     let bytes = serde_json::to_vec_pretty(&state)
         .map_err(|error| CrewError::Io(format!("encoding the crew failed: {error}")))?;
-    match atomic_file::replace(path, &bytes) {
-        Ok(()) => Ok(()),
-        Err(error) if std::fs::read(path).is_ok_and(|on_disk| on_disk == bytes) => {
-            log::warn!("[crew] saved the crew, but syncing its folder failed: {error}");
-            Ok(())
+    match atomic_file::replace_tracked(path, &bytes) {
+        Ok(()) => Ok(Durability::Durable),
+        Err(error) if error.landed => Ok(Durability::VisibleNotDurable(io_error(
+            "syncing the visible crew replacement",
+            &error.source,
+        ))),
+        Err(error) => Err(io_error("saving the crew", &error.source)),
+    }
+}
+
+fn build_view(state: &CrewState, homes: &CrewHomes, read_only: &Option<String>) -> CrewView {
+    let mut roles = BTreeMap::new();
+    let mut truncated_roles = Vec::new();
+    for member in &state.members {
+        let Ok(id) = MemberId::parse(&member.id) else {
+            continue;
+        };
+        let role = homes.read_role(&id);
+        if role.truncated {
+            truncated_roles.push(member.id.clone());
         }
-        Err(error) => Err(io_error("saving the crew", &error)),
+        roles.insert(member.id.clone(), role.text);
+    }
+    CrewView {
+        state: state.clone(),
+        roles,
+        truncated_roles,
+        read_only: read_only.is_some(),
+        read_only_reason: read_only.clone(),
     }
 }
 
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod store_tests;
+
+#[cfg(test)]
+#[path = "fix3_tests.rs"]
+mod fix3_tests;
