@@ -3,7 +3,7 @@ package dev.usetroupe.android.feature.chat.composer
 /** Realistic states for previews and screenshot tests, modelled on the PWA captures. */
 object ComposerFakes {
     private val manyAgents: List<AgentChoice> = buildList {
-        add(AgentChoice("fake-longrun", "Fake Longrun", modelCount = 0))
+        add(AgentChoice("fake-longrun", "Fake Longrun"))
         add(AgentChoice("claude", "Claude Agent", modelCount = 4, badge = "Pro"))
         add(AgentChoice("codex", "Codex", modelCount = 6))
         add(AgentChoice("gemini", "Gemini CLI", group = AgentGroup.Setup))

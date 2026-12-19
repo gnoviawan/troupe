@@ -331,4 +331,5 @@ private fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) ->
             }
         }
     }
+    ModelSheet(state.picker, onEvent = { onEvent(LauncherEvent.Picker(it)) })
 }
