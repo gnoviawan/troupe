@@ -9,7 +9,7 @@ The module list in `settings.gradle.kts` is fixed. Add code inside an existing m
 | Module | Holds | Convention plugin |
 | --- | --- | --- |
 | `:app` | Application, `MainActivity`, navigation host | `troupe.android.application` |
-| `:core:model` | Protocol types (pure Kotlin/JVM, kotlinx.serialization) | `troupe.jvm.library` |
+| `:core:model` | Protocol types (Kotlin Multiplatform: JVM + iOS simulator, kotlinx.serialization) | `troupe.kmp.library` |
 | `:core:net` | WebSocket and HTTP client, auth (OkHttp) | `troupe.android.library` |
 | `:core:data` | Repositories, local cache, Keystore-backed secrets | `troupe.android.library` |
 | `:core:design` | `TroupeTheme`, tokens, fonts, shared composables | `troupe.android.library` + `troupe.android.compose` |
