@@ -133,8 +133,9 @@ private fun HostRow(host: HostEntry, onEvent: (ShellEvent) -> Unit) {
                         TroupeIcons.Lock,
                         contentDescription = "End-to-end encrypted only",
                         tint = colors.mutedForeground,
-                        // The spec's 10dp lock is illegible at xxhdpi; 12dp keeps it a lock.
-                        modifier = Modifier.size(12.dp),
+                        // The spec's 10dp lock collapses into a dot at xxhdpi; 14dp keeps the
+                        // shackle readable while staying quieter than the name.
+                        modifier = Modifier.size(14.dp),
                     )
                 }
             }
