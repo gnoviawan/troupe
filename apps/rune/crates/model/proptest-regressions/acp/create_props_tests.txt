@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b72232324235fd2b2cf2ffeb18aeb97fe16b45d5a2b88a2f12f75da7c3d5d24b # shrinks to entries = [Entry { enabled: None, transport: Some("http") }], caps = Some((None, None))
+cc afc185c2776d61af1eaf25428d0f8f2c7476576dc085c3c5585cca051c74c826 # shrinks to entries = [Entry { enabled: None, transport: Some("http") }], caps = None
+cc b359ea895469a604ec59ff54ae48e6b7cab81b78578fb9d2b62090ca6d332c79 # shrinks to entries = [Entry { enabled: Some(false), transport: None }], caps = None

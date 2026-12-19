@@ -283,6 +283,24 @@ describe('readMediaBytes on web', () => {
     })
   })
 
+  it('fails instead of joining windows from two computers', async () => {
+    setActiveHostId('host-a')
+    fetchMock.mockImplementationOnce(async () => {
+      setActiveHostId('host-b')
+      return partial(new Uint8Array(MEDIA_WINDOW_BYTES).fill(65))
+    })
+
+    const result = await readMediaBytes('/proj/clip.mp4')
+
+    __resetHostAuthenticationForTesting()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({
+      success: false,
+      error: 'Switched to another computer during the read; open the file again',
+      code: 'NETWORK_ERROR'
+    })
+  })
+
   it('maps a thrown fetch to NETWORK_ERROR', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
 

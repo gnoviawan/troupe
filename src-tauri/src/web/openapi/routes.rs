@@ -263,7 +263,7 @@ pub static ROUTES: &[ApiRoute] = &[
         .ipc::<FileContentDto>(),
     ApiRoute::get("/fs/raw", Tag::Fs, "Read a media file's raw bytes")
         .query::<RawQuery>()
-        .reply(Reply::Bytes(MEDIA)),
+        .reply(Reply::ByteWindows(MEDIA)),
     ApiRoute::get("/fs/info", Tag::Fs, "File metadata")
         .query::<PathQuery>()
         .ipc::<FileInfoDto>(),

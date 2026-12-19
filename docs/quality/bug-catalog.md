@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 20, tested 15, todo 826.
+Progress on rows that aren't skipped: no property 2, partial 24, tested 17, todo 820.
 
 ## Rows
 
@@ -72,7 +72,7 @@ Progress on rows that aren't skipped: no property 2, partial 20, tested 15, todo
 | `070a6f012` | 2026-12-16 | #2956 | acp | in scope | todo |  |  | fix(acp): drive Windows agent stdio through tokio so an idle acp-agent thread stays parked (#2956) |
 | `f08ebaf40` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): read the sidebar layout from its watch's first frame (#2957) |
 | `3c8ee5000` | 2026-12-16 | #2843 | rune | in scope | todo |  |  | fix(rune): toast only after the installed agent config is saved (#2843) |
-| `abcb6382a` | 2026-12-16 | #2819 | rune | in scope | todo |  |  | fix(rune): preserve distribution env in catalog-derived agent configs (#2819) |
+| `abcb6382a` | 2026-12-16 | #2819 | rune | in scope | tested | a catalog-derived agent config keeps its distribution's env: the installed env, else the host platform binary's unless managed by npm; npx and uvx env; string values only | `a_derived_config_keeps_its_distributions_env` in `apps/rune/crates/model/src/selector/entries_props_tests.rs` | fix(rune): preserve distribution env in catalog-derived agent configs (#2819) |
 | `3c188dc73` | 2026-12-15 | #2938 | ws | in scope | todo |  |  | fix(ws): cache the cursor-replay order verdict on Windows too (#2938) |
 | `a7a3f7c3b` | 2026-12-15 | #2913 | rune | in scope | todo |  |  | fix(rune): copy a browser's earlier device keys to the host's device id (#2913) |
 | `887bed08f` | 2026-12-15 | #2249 | subagents | in scope | todo |  |  | fix(subagents): end sub-agent rows and tool calls a dead host or agent left running (#2249) |
@@ -115,13 +115,13 @@ Progress on rows that aren't skipped: no property 2, partial 20, tested 15, todo
 | `2dcb3c591` | 2026-12-12 | #2792 | rune | in scope | todo |  |  | fix(rune): profile picker options, note card meta, tool strip badges and agent form paste icon (#2792) |
 | `f580a3f69` | 2026-12-12 | #2809 | connect | needs review | todo |  |  | fix(connect): call the platform fetch unbound in the Cloudflare tunnel provider (#2809) |
 | `73a6610e5` | 2026-12-12 | #2790 | rune | in scope | todo |  |  | fix(rune): install agents from the composer picker (#2790) |
-| `99187c2e1` | 2026-12-12 | #2791 | rune | in scope | todo |  |  | fix(rune): chat pane focus, Mermaid light export and per-repo Changes discard hold (#2791) |
+| `99187c2e1` | 2026-12-12 | #2791 | rune | in scope | partial | the Mermaid view: a press without movement stops it following a new fit, a zoom step is exact (unrounded), and zoom and pan stay finite and bounded (tested). Chat pane focus and the light export: P1.2 | `a_grab_stops_the_view_following_a_new_fit`, `one_step_in_moves_exactly_one_step`, `zoom_stays_in_bounds_and_the_view_stays_finite` in `apps/rune/crates/model/src/diagram_view_props_tests.rs` | fix(rune): chat pane focus, Mermaid light export and per-repo Changes discard hold (#2791) |
 | `eb0911903` | 2026-12-12 | #2789 | rune | in scope | todo |  |  | fix(rune): type AltGr characters in the web code editor and terminal (#2789) |
 | `88c002154` | 2026-12-12 | #2733 | rune-handoff | in scope | todo |  |  | fix(rune-handoff): let a slow Rune download finish and show its progress (#2733) |
 | `996185d19` | 2026-12-12 | #2783 | rune | in scope | todo |  |  | fix(rune): settings, dialogs, markdown and copy polish from #2525 (#2783) |
 | `4d0bba43d` | 2026-12-12 | #2784 | rune | in scope | todo |  |  | fix(rune): rail focus reveals, menu label width and phone composer text (#2525) (#2784) |
 | `983f776b4` | 2026-12-12 | #2748 | rune | in scope | todo |  |  | fix(rune): close ME4 follow-ups for downloads and chips (#2748) |
-| `f8321d4dd` | 2026-12-12 | #2780 | rune | in scope | todo |  |  | fix(rune): canvas disk reload, Alt+comma settings and media tab restore (#2780) |
+| `f8321d4dd` | 2026-12-12 | #2780 | rune | in scope | partial | reopening a project opens exactly its saved folders under the root, in the root's spelling, each listed once, closing others; prefix siblings, the root and folders elsewhere stay closed; saved folders reopen the same set (tested). Canvas disk reload, Alt+comma and media tab restore: P1.2 | `exactly_the_saved_folders_under_the_root_open`, `saved_open_folders_reopen_the_same_folders` in `apps/rune/crates/model/src/explorer/restore_props_tests.rs` | fix(rune): canvas disk reload, Alt+comma settings and media tab restore (#2780) |
 | `3b8609859` | 2026-12-12 | #2781 | rune | in scope | todo |  |  | fix(rune): markdown document view mermaid controls, stats and heading sizes (#2781) |
 | `eab693c11` | 2026-12-12 | #2772 | rune | in scope | todo |  |  | fix(rune): notification titles, thread notes, sub-agent models and custom agent dialog (#2699) (#2772) |
 | `6e81d5424` | 2026-12-12 | #2768 | rune | in scope | todo |  |  | fix(rune): editor save follow-ups and held-save edge cases (#2768) |
@@ -136,14 +136,14 @@ Progress on rows that aren't skipped: no property 2, partial 20, tested 15, todo
 | `688173d9c` | 2026-12-11 | #2745 | rune | in scope | todo |  |  | fix(rune): reload selector refusals on agent change and never overwrite them after a failed read (#2745) |
 | `40f3feb74` | 2026-12-11 | #2759 | connect | needs Rune check | todo |  |  | fix(connect): recover failed cross-project launches in place, stop retry loops, and bound sign-out (#2759) |
 | `283f52f4d` | 2026-12-11 | #2746 | rune | in scope | todo |  |  | fix(rune): disable Chat Changes' Discard all while a git write runs (#2746) |
-| `75b9b6dc9` | 2026-12-11 | #2744 | rune | in scope | todo |  |  | fix(rune): warn when a launched chat skips MCP servers (#2744) |
+| `75b9b6dc9` | 2026-12-11 | #2744 | rune | in scope | tested | every enabled registry MCP server is either sent to the agent or named as skipped, never both, in order; disabled ones go nowhere; stdio always goes; HTTP and SSE go while capabilities are pending or when advertised | `every_enabled_server_is_sent_or_named_as_skipped` in `apps/rune/crates/model/src/acp/create_props_tests.rs` | fix(rune): warn when a launched chat skips MCP servers (#2744) |
 | `d4ef3b491` | 2026-12-11 | #2726 | rune | in scope | todo |  |  | fix(rune): editor saves survive renames and queued saves keep their toasts (#2726) |
 | `03f6c5f58` | 2026-12-11 | #2737 | rune | in scope | todo |  |  | fix(rune): wrap long field title in question-batch stepper (#2737) |
 | `a2d5b224d` | 2026-12-11 | #2725 | rune | in scope | todo |  |  | fix(rune): selected agent follows React on removal, folderless projects and moved chats (#2725) |
 | `072556c24` | 2026-12-11 | #2724 | rune | in scope | todo |  |  | fix(rune): phone Recents targets the open tab and live title; menus close with their chat (#2724) |
 | `4862955d0` | 2026-12-11 | #2331 | rune | in scope | tested | the launcher's own model and mode picks win; without one, the saved model and mode apply exactly when the session lists them | `a_launched_chat_starts_on_the_pick_the_launcher_shows` in `apps/rune/crates/model/src/acp/launcher_options_props_tests.rs` | fix(rune): a launched chat keeps the model the launcher shows (#2331) |
 | `7aa6932ee` | 2026-12-11 | #2721 | rune | in scope | todo |  |  | fix(rune): composer selector hides refused values, animates Edit controls, names flyout groups (#2721) |
-| `cf031f4af` | 2026-12-11 | #2332 | rune | in scope | todo |  |  | fix(rune): start new chats with the enabled MCP registry servers (#2332) |
+| `cf031f4af` | 2026-12-11 | #2332 | rune | in scope | partial | a new chat starts with the enabled registry servers its agent can take (tested by P1.2i). Recording the launch's servers on the session: P1.2 | `every_enabled_server_is_sent_or_named_as_skipped` in `apps/rune/crates/model/src/acp/create_props_tests.rs` | fix(rune): start new chats with the enabled MCP registry servers (#2332) |
 | `ac2db4f64` | 2026-12-11 | #2723 | rune | in scope | todo |  |  | fix(rune): no git reads during writes, fresh worktree branch after checkout (#2723) |
 | `e9295ef72` | 2026-12-11 | #2647 | rune | in scope | todo |  |  | fix(rune): wrap a long field title in the agent request card (#2647) |
 | `b7d921ac2` | 2026-12-11 | #2716 | remote | in scope | todo |  |  | fix(remote): follow-ups from the v1a review (#2716) |
@@ -249,7 +249,7 @@ Progress on rows that aren't skipped: no property 2, partial 20, tested 15, todo
 | `bf5a374c1` | 2026-12-02 | #2302 | rune | in scope | todo |  |  | fix(rune): open the MCP server menu from the composer's Connectors button (#2302) |
 | `56bc8fe71` | 2026-12-02 | #2303 | rune | in scope | todo |  |  | fix(rune): send InstallAcpAgent and browser consent as ledgered commands (#2303) |
 | `93f932763` | 2026-12-02 | #2307 | rune | in scope | todo |  |  | fix(rune): scroll the workspace tab strip with a vertical wheel (#2307) |
-| `5d3c2bc59` | 2026-12-02 | #2291 | rune | in scope | todo |  |  | fix(rune): follow-ups D (R15) — terminal names, worktree commits, phone Git sheet folder, working-copy terminals (#2291) |
+| `5d3c2bc59` | 2026-12-02 | #2291 | rune | in scope | partial | merging Rune's terminal changes into the shared layout keeps every entry React wrote in order (and its scrollback), drops only terminals Rune closed, writes only fields Rune changed, and never duplicates an id (tested). Worktree commits, the phone Git sheet and launch feedback: P1.2 | `entries_react_wrote_survive_in_order`, `only_the_fields_rune_changed_are_written` in `apps/rune/crates/model/src/persistence/terminal_layout_props_tests.rs` | fix(rune): follow-ups D (R15) — terminal names, worktree commits, phone Git sheet folder, working-copy terminals (#2291) |
 | `fd01450c4` | 2026-12-02 | #2297 | rune | in scope | todo |  |  | fix(rune): pin the chat status rail at the top right and open its panels to the left (#2297) |
 | `32fe809f5` | 2026-12-02 | #2294 | mobile | needs Rune check | todo |  |  | fix(mobile): pin subagent sheet with inset-0 to prevent top cutoff and improve touch ergonomics (#2294) |
 | `e985e0f46` | 2026-12-01 | #2279 | rune | in scope | todo |  |  | fix(rune): follow-ups C (R15) — lifecycle, paging, notification and new-project review nits (#2279) |
