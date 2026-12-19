@@ -57,7 +57,7 @@ private fun Project.configureKotlinAndroid() {
 
 /** `troupe.jvm.library`: pure Kotlin/JVM with kotlinx.serialization (`:core:model`). */
 class TroupeJvmLibraryPlugin : Plugin<Project> {
-    override fun apply(target: Project) = with(target) {
+    override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("org.jetbrains.kotlin.jvm")
         pluginManager.apply("org.jetbrains.kotlin.plugin.serialization")
         extensions.configure<KotlinJvmProjectExtension> {
@@ -75,7 +75,7 @@ class TroupeJvmLibraryPlugin : Plugin<Project> {
 
 /** `troupe.android.library`: an Android library without Compose (`:core:net`, `:core:data`). */
 class TroupeAndroidLibraryPlugin : Plugin<Project> {
-    override fun apply(target: Project) = with(target) {
+    override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("com.android.library")
         pluginManager.apply("org.jetbrains.kotlin.plugin.serialization")
         extensions.configure<LibraryExtension> {
@@ -93,7 +93,7 @@ class TroupeAndroidLibraryPlugin : Plugin<Project> {
 
 /** `troupe.android.compose`: Compose on top of an Android library or application module. */
 class TroupeAndroidComposePlugin : Plugin<Project> {
-    override fun apply(target: Project) = with(target) {
+    override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("org.jetbrains.kotlin.plugin.compose")
         android { buildFeatures.compose = true }
         dependencies {
@@ -109,7 +109,7 @@ class TroupeAndroidComposePlugin : Plugin<Project> {
 
 /** `troupe.android.feature`: a Compose library that sees the core modules. */
 class TroupeAndroidFeaturePlugin : Plugin<Project> {
-    override fun apply(target: Project) = with(target) {
+    override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("troupe.android.library")
         pluginManager.apply("troupe.android.compose")
         dependencies {
@@ -123,7 +123,7 @@ class TroupeAndroidFeaturePlugin : Plugin<Project> {
 
 /** `troupe.android.application`: the `:app` module. */
 class TroupeAndroidApplicationPlugin : Plugin<Project> {
-    override fun apply(target: Project) = with(target) {
+    override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("com.android.application")
         extensions.configure<ApplicationExtension> {
             configureAndroidCommon()
@@ -145,7 +145,7 @@ class TroupeAndroidApplicationPlugin : Plugin<Project> {
  * `build/outputs/roborazzi`.
  */
 class TroupeAndroidScreenshotsPlugin : Plugin<Project> {
-    override fun apply(target: Project) = with(target) {
+    override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("io.github.takahirom.roborazzi")
         android { testOptions.unitTests.isIncludeAndroidResources = true }
         dependencies {
