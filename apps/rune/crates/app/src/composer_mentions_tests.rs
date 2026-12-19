@@ -492,3 +492,25 @@ fn a_conversation_row_names_its_agent_and_age_once_per_conversation() {
         "the composer's own chat is left out and the switched chat-0 folds into chat-2"
     );
 }
+
+#[test]
+fn landing_file_hits_move_the_highlight_back_to_the_top() {
+    let (mut s, host) = chat();
+    let root = s.root_of(&host).expect("chat-1 is in alpha");
+    s.draft_mut(&host).edit.insert("@review");
+    s.composer_changed(&host);
+    let generation = s.draft(&host).expect("draft").mention_search.generation;
+    s.draft_mut(&host).mention_search.pending = true;
+    s.draft_mut(&host).highlight = 2;
+
+    s.mention_searched(&host, generation - 1, &root, Ok(json!({ "files": [], "truncated": false })));
+    assert_eq!(s.draft(&host).expect("draft").highlight, 2, "a stale answer leaves the highlight alone");
+
+    s.mention_searched(
+        &host,
+        generation,
+        &root,
+        Ok(json!({ "files": [{ "path": "review", "kind": "file", "ignored": false }], "truncated": false })),
+    );
+    assert_eq!(s.draft(&host).expect("draft").highlight, 0, "the ranked rows can reorder sections, so the highlight restarts at the best row");
+}

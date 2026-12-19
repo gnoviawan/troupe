@@ -346,9 +346,12 @@ impl State {
             }
         };
         let count = matches.len();
-        let search = &mut self.draft_mut(host).mention_search;
-        search.pending = false;
-        search.matches = matches;
+        let draft = self.draft_mut(host);
+        // The ranked file rows can move whole sections, so a highlight set
+        // before they landed would point at a different row.
+        draft.highlight = 0;
+        draft.mention_search.pending = false;
+        draft.mention_search.matches = matches;
         log::info!("[composer] mention file search returned {count} matches");
     }
 }

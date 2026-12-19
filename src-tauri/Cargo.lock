@@ -9521,6 +9521,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "troupe-comu-engine",
+ "troupe-fuzzy",
  "troupe-protocol",
  "troupe-update",
  "url",
@@ -10076,6 +10077,10 @@ dependencies = [
  "tokio",
  "tracing",
 ]
+
+[[package]]
+name = "troupe-fuzzy"
+version = "0.1.0"
 
 [[package]]
 name = "troupe-protocol"

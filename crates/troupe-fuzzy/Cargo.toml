@@ -1,0 +1,10 @@
+[package]
+name = "troupe-fuzzy"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.97"
+description = "cmdk's command-score fuzzy matcher, shared by the host's file search and the Rune client"
+license = "MIT"
+publish = false
+
+[dependencies]
