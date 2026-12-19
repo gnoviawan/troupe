@@ -133,9 +133,9 @@ private fun HostRow(host: HostEntry, onEvent: (ShellEvent) -> Unit) {
                         TroupeIcons.Lock,
                         contentDescription = "End-to-end encrypted only",
                         tint = colors.mutedForeground,
-                        // The spec's 10dp lock collapses into a dot at xxhdpi; 14dp keeps the
-                        // shackle readable while staying quieter than the name.
-                        modifier = Modifier.size(14.dp),
+                        // 10dp, as the spec has it (`HostSwitcherRow.tsx:195`). The web glyph is
+                        // Hugeicons' circular keyhole, not a padlock, so both clients read alike.
+                        modifier = Modifier.size(10.dp),
                     )
                 }
             }
