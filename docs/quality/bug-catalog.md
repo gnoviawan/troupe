@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 27, tested 17, todo 817.
+Progress on rows that aren't skipped: no property 2, partial 28, tested 17, todo 816.
 
 ## Rows
 
@@ -147,7 +147,7 @@ Progress on rows that aren't skipped: no property 2, partial 27, tested 17, todo
 | `ac2db4f64` | 2026-12-11 | #2723 | rune | in scope | todo |  |  | fix(rune): no git reads during writes, fresh worktree branch after checkout (#2723) |
 | `e9295ef72` | 2026-12-11 | #2647 | rune | in scope | todo |  |  | fix(rune): wrap a long field title in the agent request card (#2647) |
 | `b7d921ac2` | 2026-12-11 | #2716 | remote | in scope | todo |  |  | fix(remote): follow-ups from the v1a review (#2716) |
-| `d81e8d86c` | 2026-12-11 | #2704 | rune | in scope | todo |  |  | fix(rune): one rail row after an agent switch and full chat references (#2704) |
+| `d81e8d86c` | 2026-12-11 | #2704 | rune | in scope | partial | a switched conversation folds into rail rows that hold every session exactly once, each row a real continuedFrom chain in listed order; a plain chain is one row; a self-link or a link to no listed session is no link (tested). Folded rows' titles and scroll on send: P1.2 | `every_session_is_in_exactly_one_row`, `a_plain_chain_is_one_row`, `a_link_to_itself_or_to_no_listed_session_is_no_link` in `apps/rune/crates/model/src/acp/chain_props_tests.rs` | fix(rune): one rail row after an agent switch and full chat references (#2704) |
 | `c4f2590f7` | 2026-12-11 | #2713 | rune | in scope | partial | the offline reader reads every block and skips handoff markers (tested). Durable rename and archive, push cache: P1.3 | `offline_transcripts_read_every_block_and_skip_handoff_markers` in `apps/rune/crates/model/src/remote_cache_props_tests.rs` | fix(rune): remote access follow-ups for offline chats, host removal and push cache (#2713) |
 | `ffd61bcc2` | 2026-12-11 | #2702 | rune | in scope | todo |  |  | fix(rune): git unstage-all race, stash actions, and worktree-aware changes panel (#2702) |
 | `5983995f3` | 2026-12-11 | #2705 | rune | in scope | todo |  |  | fix(rune): terminal Ctrl+V, phone key bar paste and focus, and the terminal limit message (#2705) |
