@@ -82,10 +82,7 @@ use jsonl::*;
 use tail_scan::BoundedTail;
 use writer::*;
 
-pub use mcp_list::{
-    checked_ids as checked_mcp_server_ids, McpListError, MAX_CHAT_MCP_SERVER_IDS,
-    MAX_CHAT_MCP_SERVER_ID_CHARS,
-};
+pub use mcp_list::{checked_ids as checked_mcp_server_ids, MAX_CHAT_MCP_SERVER_IDS};
 pub(crate) use model::snapshot_from_model_state;
 pub(crate) use worktree_branch::AutoRenameRefusal;
 

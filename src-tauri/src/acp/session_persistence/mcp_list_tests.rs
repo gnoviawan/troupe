@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::mcp_list::{checked_ids, usable_ids, McpListError};
+use super::mcp_list::{checked_ids, usable_ids, McpListError, MAX_CHAT_MCP_SERVER_ID_CHARS};
 use super::*;
 
 const SESSION: &str = "session-mcp-1";
