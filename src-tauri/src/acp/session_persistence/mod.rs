@@ -144,6 +144,8 @@ struct Inner {
     root: PathBuf,
     /// Active writer tasks only. Finalized sessions are removed from this map.
     sessions: Mutex<HashMap<String, SessionRuntime>>,
+    /// Writer failures survive finalization so host sends cannot revive them.
+    finalized_unhealthy: Mutex<HashMap<String, String>>,
     /// Canonical in-memory metadata for both active and finalized sessions.
     catalog: Mutex<HashMap<String, Arc<Mutex<SessionMetadata>>>>,
     /// Secondary index over the catalog: creating `commandId` -> session id,
@@ -359,6 +361,7 @@ impl SessionPersistence {
             inner: Arc::new(Inner {
                 root,
                 sessions: Mutex::new(HashMap::new()),
+                finalized_unhealthy: Mutex::new(HashMap::new()),
                 catalog: Mutex::new(HashMap::new()),
                 command_index: Mutex::new(HashMap::new()),
                 registration_lock: tokio::sync::Mutex::new(()),
@@ -811,6 +814,15 @@ impl SessionPersistence {
     /// unhealthy ([`SessionPersistenceError::PersistenceUnhealthy`]): a record
     /// that cannot persist must not be numbered or delivered.
     pub(crate) fn ensure_writer_healthy(&self, session_id: &str) -> Result<()> {
+        if let Some(message) = self
+            .inner
+            .finalized_unhealthy
+            .lock()
+            .get(session_id)
+            .cloned()
+        {
+            return Err(SessionPersistenceError::PersistenceUnhealthy(message));
+        }
         let runtime = self.runtime(session_id)?;
         if let Some(message) = runtime.unhealthy.lock().clone() {
             return Err(SessionPersistenceError::PersistenceUnhealthy(message));
@@ -1051,6 +1063,14 @@ impl SessionPersistence {
         // Finalize is terminal even when the durability boundary fails: never
         // retain a stopped writer. Catalog metadata remains available for
         // read-only listing/replay and `unhealthy` preserves observability.
+        let failure = runtime.unhealthy.lock().clone()
+            .or_else(|| result.as_ref().err().map(ToString::to_string));
+        if let Some(message) = failure {
+            self.inner
+                .finalized_unhealthy
+                .lock()
+                .insert(session_id.to_string(), message);
+        }
         self.inner.sessions.lock().remove(session_id);
         result?;
         self.persist_index().await

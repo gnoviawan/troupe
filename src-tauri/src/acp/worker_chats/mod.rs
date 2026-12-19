@@ -13,6 +13,7 @@ use agent_client_protocol::schema::v1::SessionModeState;
 use parking_lot::Mutex;
 use serde::Serialize;
 
+use crate::acp::chat_turn::{is_busy, owner_for_send, start_text_turn};
 use crate::acp::claude_agent::LaunchChat;
 use crate::acp::claude_limit::decide::Candidate;
 use crate::acp::claude_limit::AccountRef;
@@ -22,9 +23,8 @@ use crate::acp::manager::{LaunchRecipe, SessionCreationContext};
 use crate::acp::session_persistence::{SessionKind, UNASSIGNED_PROJECT_ID};
 use crate::acp::{AcpManager, SpawnScope};
 use crate::logging::redact_session_id;
-use crate::acp::chat_turn::{is_busy, live_owner, start_text_turn};
-use crate::web::prompt_turn::PromptTurnError;
 use crate::web::project_registry::ProjectRegistry;
+use crate::web::prompt_turn::PromptTurnError;
 use crate::web::WsRelaySink;
 
 mod provider;
@@ -89,6 +89,8 @@ pub enum WorkerChatError {
     Busy(String),
     /// No live agent holds the chat.
     Stopped(String),
+    /// A stopped chat could not be restored; includes the recovery reason.
+    ReopenFailed(String, String),
     Failed(String),
 }
 
@@ -107,6 +109,7 @@ impl WorkerChatError {
             Self::NotYourChat(_) => "not_your_chat",
             Self::Busy(_) => "busy",
             Self::Stopped(_) => "stopped",
+            Self::ReopenFailed(..) => "reopen_failed",
             Self::Failed(_) => "failed",
         }
     }
@@ -151,6 +154,7 @@ impl WorkerChatError {
                 "Chat {id} is not running anymore: its agent stopped. Start a new chat with \
                  start_chat and pass what it needs, or ask the user to reopen chat {id}."
             ),
+            Self::ReopenFailed(id, reason) => format!("Chat {id} could not reopen: {reason}"),
             Self::Failed(reason) => reason.clone(),
         }
     }
@@ -553,9 +557,9 @@ impl WorkerChats {
             );
             return Err(WorkerChatError::NotYourChat(child.0.clone()));
         }
-        let agent_id = live_owner(&acp, child)
+        let agent_id = owner_for_send(&acp, child)
             .await
-            .ok_or_else(|| WorkerChatError::Stopped(child.0.clone()))?;
+            .map_err(|reason| WorkerChatError::ReopenFailed(child.0.clone(), reason))?;
         self.prompt(&acp, &agent_id, child, prompt).await?;
         log::info!(
             "[worker-chats] chat {} sent a message to worker chat {}",
