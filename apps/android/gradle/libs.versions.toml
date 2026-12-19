@@ -30,6 +30,7 @@ kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-c
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
@@ -88,6 +89,6 @@ troupe-android-library = { id = "troupe.android.library" }
 troupe-android-compose = { id = "troupe.android.compose" }
 troupe-android-feature = { id = "troupe.android.feature" }
 troupe-android-screenshots = { id = "troupe.android.screenshots" }
-troupe-jvm-library = { id = "troupe.jvm.library" }
+troupe-kmp-library = { id = "troupe.kmp.library" }
 troupe-android-benchmark = { id = "troupe.android.benchmark" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }

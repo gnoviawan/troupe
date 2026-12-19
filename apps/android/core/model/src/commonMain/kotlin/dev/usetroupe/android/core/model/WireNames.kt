@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.model
 
 import kotlinx.serialization.Serializable
+import kotlin.jvm.JvmInline
 
 // Open wire enums. The host and ACP add values without a protocol bump (every ACP enum is
 // `#[non_exhaustive]`), so each one is a string value class that keeps an unknown value
