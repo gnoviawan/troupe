@@ -9,7 +9,7 @@ import dev.usetroupe.android.benchmark.Bench
 import dev.usetroupe.android.benchmark.flingTranscript
 import dev.usetroupe.android.benchmark.loadAllOlderPages
 import dev.usetroupe.android.benchmark.openChat
-import dev.usetroupe.android.benchmark.waitForShell
+import dev.usetroupe.android.benchmark.startFresh
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,12 +43,12 @@ class ChatBenchmark {
     @Test
     fun loadOlderPagesPartial() = loadOlderPages(Modes.partial)
 
-    private fun openLongChat(mode: CompilationMode) = frames(mode, setup = { freshShell() }) {
+    private fun openLongChat(mode: CompilationMode) = frames(mode, setup = { startFresh() }) {
         openChat(Bench.LONG_CHAT, Bench.LONG_CHAT_READY)
     }
 
     private fun scrollLongChat(mode: CompilationMode) = frames(mode, setup = {
-        freshShell()
+        startFresh()
         openChat(Bench.LONG_CHAT, Bench.LONG_CHAT_READY)
     }) {
         flingTranscript(times = 10, towardOlder = true)
@@ -56,7 +56,7 @@ class ChatBenchmark {
     }
 
     private fun loadOlderPages(mode: CompilationMode) = frames(mode, setup = {
-        freshShell()
+        startFresh()
         openChat(Bench.PAGED_CHAT, Bench.PAGED_CHAT_READY)
     }) {
         check(loadAllOlderPages()) { "The ${Bench.OLDER_PAGES} older pages never ran out." }
@@ -74,10 +74,4 @@ class ChatBenchmark {
         setupBlock = setup,
         measureBlock = measure,
     )
-
-    private fun MacrobenchmarkScope.freshShell() {
-        killProcess()
-        startActivityAndWait()
-        waitForShell()
-    }
 }

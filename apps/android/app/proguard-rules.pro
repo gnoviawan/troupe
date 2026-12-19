@@ -56,3 +56,9 @@
 -dontwarn javax.annotation.**
 -dontwarn org.jetbrains.annotations.**
 -dontwarn java.lang.invoke.StringConcatFactory
+
+# ---- ML Kit (QR scan) ------------------------------------------------------------------------
+# ML Kit discovers its component registrars by name from the manifest and calls their no-arg
+# constructors; without these R8 strips the constructors and scanning never initialises.
+-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
+-keep class com.google.mlkit.**.*Registrar { <init>(); }

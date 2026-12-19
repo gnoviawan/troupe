@@ -2,8 +2,10 @@ package dev.usetroupe.android.benchmark
 
 import android.os.SystemClock
 import androidx.benchmark.macro.MacrobenchmarkScope
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
+import java.io.File
 import java.util.regex.Pattern
 
 /**
@@ -36,18 +38,41 @@ object Bench {
 /** The shell's menu button; its label gains a count when other chats need attention. */
 private val MENU = Pattern.compile("Open menu.*")
 
+/** A fresh process on the shell: home first, so the launch is a new task like a tap on the icon. */
+fun MacrobenchmarkScope.startFresh() {
+    killProcess()
+    pressHome()
+    startActivityAndWait()
+    waitForShell()
+}
+
 /** Cold or warm start has drawn the shell (the menu button is there). */
 fun MacrobenchmarkScope.waitForShell() {
-    check(device.wait(Until.hasObject(By.desc(MENU)), 20_000L)) { "The shell never drew." }
+    ensure(device.wait(Until.hasObject(By.desc(MENU)), 20_000L)) { "The shell never drew." }
 }
 
 /** Opens [title] from the drawer and waits until [readyText] shows in the transcript. */
 fun MacrobenchmarkScope.openChat(title: String, readyText: String) {
     waitForShell()
     device.findObject(By.desc(MENU)).click()
-    check(device.wait(Until.hasObject(By.text(title)), 10_000L)) { "\"$title\" is not in the drawer." }
+    ensure(device.wait(Until.hasObject(By.text(title)), 10_000L)) { "\"$title\" is not in the drawer." }
     device.findObject(By.text(title)).click()
-    check(device.wait(Until.hasObject(By.textContains(readyText)), 20_000L)) { "\"$title\" never drew its transcript." }
+    ensure(device.wait(Until.hasObject(By.textContains(readyText)), 20_000L)) { "\"$title\" never drew its transcript." }
+}
+
+/**
+ * Fails the journey with the screen it was on: the window hierarchy and a screenshot land in the
+ * test's additional output (pulled into `build/outputs/androidTest-results`).
+ */
+private fun MacrobenchmarkScope.ensure(ok: Boolean, what: () -> String) {
+    if (ok) return
+    val dir = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File)
+    if (dir != null) {
+        val name = "journey-failure-${System.currentTimeMillis()}"
+        runCatching { device.dumpWindowHierarchy(File(dir, "$name.xml")) }
+        runCatching { device.takeScreenshot(File(dir, "$name.png")) }
+    }
+    error(what())
 }
 
 /**
