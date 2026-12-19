@@ -891,3 +891,7 @@ mod tests;
 #[cfg(test)]
 #[path = "normalize_paths_props_tests.rs"]
 mod paths_props_tests;
+
+#[cfg(test)]
+#[path = "normalize_plan_props_tests.rs"]
+mod plan_props_tests;
