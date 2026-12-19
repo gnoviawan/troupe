@@ -320,6 +320,7 @@ class Fixture {
       const hostId = fields.get('host')
       const key = fields.get('key')
       if (!code || !hostId || !key) throw new Error(`pairing.create gave no code: ${reply.url}`)
+      this.hostId = hostId
       const link = `${PUBLIC_BASE}/#pair=${code}&host=${hostId}&key=${key}`
       note(`pairing link minted for ${hostId}`)
       return { link, code, hostId, key }
