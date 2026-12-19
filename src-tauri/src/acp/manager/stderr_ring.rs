@@ -237,3 +237,5 @@ pub(super) fn with_stderr_tail(message: String, ring: &StderrRing) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod props_tests;

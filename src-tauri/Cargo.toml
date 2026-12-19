@@ -94,6 +94,8 @@ serde_json = { version = "1", features = ["raw_value"] }
 # The /ws and /terminal/ws wire types, shared with the Rune client.
 troupe-protocol = { path = "../crates/troupe-protocol" }
 troupe-update = { path = "../crates/troupe-update" }
+# cmdk's command-score, so file name search ranks as the client menus do.
+troupe-fuzzy = { path = "../crates/troupe-fuzzy" }
 # Derives JSON Schemas from the serde types for the OpenAPI spec (web::openapi);
 # already in the tree via rmcp.
 schemars = "1"

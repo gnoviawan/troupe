@@ -371,14 +371,14 @@ fn build_file_name_search_args_escapes_glob_metacharacters() {
     // A query containing `*`, `?`, `[`, `]`, `{`, `}`, `\` must not be
     // interpreted as a glob wildcard or alternation. Each metacharacter
     // should be prefixed with a backslash so rg treats it as a literal
-    // substring match.
-    let args = build_file_name_search_args("foo*bar?baz[qux]{a,b}\\z", "/tmp", false);
+    // character of the subsequence.
+    let args = build_file_name_search_args("fo*b?[q]{a,b}\\z", "/tmp", false);
     let iglob_idx = args
         .iter()
         .position(|a| a == "--iglob")
         .expect("--iglob present");
     let pattern = &args[iglob_idx + 1];
-    assert_eq!(pattern, r"**/*foo\*bar\?baz\[qux\]\{a,b\}\\z*");
+    assert_eq!(pattern, r"**/*f*o*\**b*\?*\[*q*\]*\{*a*,*b*\}*\\*z*");
     // The query should still be matched at any directory depth.
     assert!(pattern.starts_with("**/*"));
 }

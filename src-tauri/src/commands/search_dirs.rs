@@ -2,10 +2,11 @@
 //!
 //! `rg --files` only emits files, so a folder named `components` is never a
 //! hit of the file pass. This module runs a second `rg --files` walk with the
-//! glob `**/*{query}*/**` (every file under a directory whose name contains
-//! the query) plus the same ignore rules as the file pass, then derives the
-//! unique root-relative ancestor directories whose own name contains the
-//! query. No new dependency: the walk is ripgrep, the derivation is pure.
+//! glob `**/*c*o*m*p*/**` (every file under a directory whose name holds the
+//! query as a subsequence) plus the same ignore rules as the file pass, then
+//! derives the unique root-relative ancestor directories and ranks those whose
+//! own name fuzzy-matches the query (`search_rank`). The walk is ripgrep, the
+//! derivation is pure.
 //!
 //! Shared by both transports: the desktop `search_file_names_stream` command
 //! and the web `GET /search/file-names` handler. Dir hits are tagged
@@ -18,9 +19,10 @@
 //! transport); this module reports failures through [`DirSearchOutcome`].
 
 use super::search::{
-    build_file_name_search_args, configure_background_command, path_is_ignored, rank_search_hits,
+    build_file_name_search_args, configure_background_command, path_is_ignored,
     reap_rg_child_after_stdout, SearchFileHit,
 };
+use super::search_rank::{ScoredHits, CANDIDATE_POOL};
 use crate::path_validation;
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
@@ -32,10 +34,6 @@ use std::thread::JoinHandle;
 pub(crate) const DIR_KIND: &str = "dir";
 /// Maximum folder hits per search (so folders never crowd out files).
 pub(crate) const MAX_DIR_HITS: usize = 20;
-/// Distinct non-ignored candidate dirs collected before the walk is stopped.
-/// rg's parallel walk order is arbitrary, so the final `MAX_DIR_HITS` are
-/// chosen shallow-first from this larger pool rather than first-come.
-pub(crate) const DIR_CANDIDATE_POOL: usize = 200;
 /// Maximum ignored folder hits kept under `include_ignored` (same cap as files).
 const IGNORED_DIR_CAP: usize = 20;
 
@@ -47,7 +45,7 @@ pub(crate) fn dir_search_registry_key(search_id: &str) -> String {
 
 /// Build the ripgrep argv for the directory-name pass: identical to the file
 /// pass (`build_file_name_search_args`, including the bare-basename `-g !name`
-/// ignore form) except the glob is `**/*{escaped_query}*/**`.
+/// ignore form) except the glob is the folder form `**/*q*u*e*r*y*/**`.
 pub(crate) fn build_dir_name_search_args(
     query: &str,
     root_path: &str,
@@ -90,101 +88,46 @@ pub(crate) fn dir_search_applies(query: &str) -> bool {
     !query.is_empty() && !query.contains(['/', '\\'])
 }
 
-/// Accumulates unique ancestor directories whose own name contains the query,
-/// bucketed non-ignored / ignored and capped. Pure (no I/O) so it can be
-/// unit-tested directly.
+/// Scores each unique ancestor directory once by its own name, bucketed
+/// non-ignored / ignored. Pure (no I/O) so it can be unit-tested directly.
 pub(crate) struct DirCollector {
-    query_lower: String,
     include_ignored: bool,
     seen: HashSet<String>,
-    non_ignored: Vec<SearchFileHit>,
-    ignored: Vec<SearchFileHit>,
-    ignored_dropped: usize,
-    broke_at_cap: bool,
+    scored: ScoredHits,
 }
 
 impl DirCollector {
     pub(crate) fn new(query: &str, include_ignored: bool) -> Self {
         Self {
-            query_lower: query.to_lowercase(),
             include_ignored,
             seen: HashSet::new(),
-            non_ignored: Vec::new(),
-            ignored: Vec::new(),
-            ignored_dropped: 0,
-            broke_at_cap: false,
+            scored: ScoredHits::new(query),
         }
     }
 
     /// Feed one root-relative, slash-normalized FILE path. Every ancestor
-    /// directory (the file's own name is excluded) whose last segment contains
-    /// the query is recorded once. Returns `false` once the non-ignored
-    /// candidate pool ([`DIR_CANDIDATE_POOL`]) is full and a further distinct
-    /// dir arrived, i.e. the walk can stop (later ignored dirs could no longer
-    /// survive ranking).
-    pub(crate) fn push_path(&mut self, rel_path: &str) -> bool {
-        let mut seg_start = 0;
+    /// directory (the file's own name is excluded) is scored once.
+    pub(crate) fn push_path(&mut self, rel_path: &str) {
         for (idx, _) in rel_path.match_indices('/') {
-            let segment = &rel_path[seg_start..idx];
-            seg_start = idx + 1;
-            if segment.is_empty() || !segment.to_lowercase().contains(&self.query_lower) {
-                continue;
-            }
             let dir = &rel_path[..idx];
-            if self.seen.contains(dir) {
+            if dir.is_empty() || dir.ends_with('/') || self.seen.contains(dir) {
                 continue;
             }
             self.seen.insert(dir.to_string());
-
             // Without `include_ignored` rg already excluded ignored dirs and
             // every hit is `ignored: false` (same as the file pass).
-            let ignored = self.include_ignored && path_is_ignored(dir);
-            if ignored {
-                if self.ignored.len() < IGNORED_DIR_CAP {
-                    self.ignored.push(SearchFileHit {
-                        path: dir.to_string(),
-                        ignored: true,
-                        kind: Some(DIR_KIND),
-                    });
-                } else {
-                    self.ignored_dropped += 1;
-                }
-            } else {
-                if self.non_ignored.len() >= DIR_CANDIDATE_POOL {
-                    self.broke_at_cap = true;
-                    return false;
-                }
-                self.non_ignored.push(SearchFileHit {
-                    path: dir.to_string(),
-                    ignored: false,
-                    kind: Some(DIR_KIND),
-                });
-            }
+            self.scored.push(SearchFileHit {
+                path: dir.to_string(),
+                ignored: self.include_ignored && path_is_ignored(dir),
+                kind: Some(DIR_KIND),
+            });
         }
-        true
     }
 
-    /// Ranked dir hits (non-ignored first, shallower paths first inside each
-    /// bucket so the order does not depend on the parallel walk) cut to
-    /// `MAX_DIR_HITS`, and whether more candidates existed than were kept.
+    /// The best `MAX_DIR_HITS` folders (non-ignored first) and whether any
+    /// match was left out.
     pub(crate) fn finish(self) -> (Vec<SearchFileHit>, bool) {
-        let Self {
-            mut non_ignored,
-            mut ignored,
-            ignored_dropped,
-            broke_at_cap,
-            ..
-        } = self;
-        let sort_key = |h: &SearchFileHit| (h.path.matches('/').count(), h.path.clone());
-        non_ignored.sort_by_key(sort_key);
-        ignored.sort_by_key(sort_key);
-        let truncated =
-            broke_at_cap || ignored_dropped > 0 || non_ignored.len() + ignored.len() > MAX_DIR_HITS;
-        non_ignored.truncate(MAX_DIR_HITS);
-        (
-            rank_search_hits(non_ignored, ignored, MAX_DIR_HITS),
-            truncated,
-        )
+        self.scored.rank(MAX_DIR_HITS, IGNORED_DIR_CAP)
     }
 }
 
@@ -210,17 +153,22 @@ pub(crate) fn collect_dir_hits<R: BufRead>(
     let mut collector = DirCollector::new(query, include_ignored);
     let mut outcome = DirSearchOutcome::default();
     let mut stopped_early = false;
+    let mut pool_full = false;
+    let mut read: usize = 0;
     for line in reader.lines() {
         match line {
-            Ok(line) => match relativize_rg_line(&line, root_prefix) {
-                Some(rel) => {
-                    if !collector.push_path(&rel) {
-                        stopped_early = true;
-                        break;
-                    }
+            Ok(line) => {
+                if read == CANDIDATE_POOL {
+                    pool_full = true;
+                    stopped_early = true;
+                    break;
                 }
-                None => outcome.skipped_lines += 1,
-            },
+                read += 1;
+                match relativize_rg_line(&line, root_prefix) {
+                    Some(rel) => collector.push_path(&rel),
+                    None => outcome.skipped_lines += 1,
+                }
+            }
             Err(e) => {
                 outcome.error = Some(format!("dir search stdout read error: {e}"));
                 // Stdout is no longer drained: kill rg before reaping so it
@@ -230,9 +178,9 @@ pub(crate) fn collect_dir_hits<R: BufRead>(
             }
         }
     }
-    let (hits, truncated) = collector.finish();
+    let (hits, left_out) = collector.finish();
     outcome.hits = hits;
-    outcome.truncated = truncated;
+    outcome.truncated = left_out || pool_full;
     (outcome, stopped_early)
 }
 
@@ -333,56 +281,4 @@ pub(crate) fn start_dir_search(
         })?;
 
     Ok(Some(DirSearch { child, join }))
-}
-
-/// Inputs for [`assemble_final_batch`]: the file walk's result plus the
-/// bookkeeping the emit decision needs.
-pub(crate) struct FileWalkResult {
-    pub include_ignored: bool,
-    /// Default-path files in walk order (unused when `include_ignored`).
-    pub files: Vec<SearchFileHit>,
-    /// `include_ignored` buckets, ranked here (unused otherwise).
-    pub non_ignored: Vec<SearchFileHit>,
-    pub ignored: Vec<SearchFileHit>,
-    pub max_files: usize,
-    /// File-walk truncation (default: cap hit; `include_ignored`: cap hit or
-    /// ignored hits dropped).
-    pub truncated: bool,
-    /// Size of the last mid-stream batch already emitted (default path).
-    pub last_batch_count: usize,
-}
-
-/// The authoritative final batch of a filename search.
-#[derive(Debug)]
-pub(crate) struct FinalBatch {
-    /// Cumulative snapshot: files first, then folder hits.
-    pub files: Vec<SearchFileHit>,
-    pub truncated: bool,
-    /// Whether the caller must emit `files` as a final batch event.
-    pub emit: bool,
-}
-
-/// Merge the folder pass into the file walk's final batch. Pure so the
-/// emit/ordering/truncation rules are unit-testable. `include_ignored` always
-/// emits one ranked batch; the default path emits only when the count changed
-/// since the last mid-stream batch or folder hits were appended.
-pub(crate) fn assemble_final_batch(
-    walk: FileWalkResult,
-    dir_hits: Vec<SearchFileHit>,
-    dir_truncated: bool,
-) -> FinalBatch {
-    let truncated = walk.truncated || dir_truncated;
-    let has_dirs = !dir_hits.is_empty();
-    let mut files = if walk.include_ignored {
-        rank_search_hits(walk.non_ignored, walk.ignored, walk.max_files)
-    } else {
-        walk.files
-    };
-    files.extend(dir_hits);
-    let emit = walk.include_ignored || files.len() != walk.last_batch_count || has_dirs;
-    FinalBatch {
-        files,
-        truncated,
-        emit,
-    }
 }
