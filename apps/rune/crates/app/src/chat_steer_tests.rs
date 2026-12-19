@@ -42,3 +42,41 @@ fn steer_hint_says_whether_the_turn_keeps_running() {
         "Stop the turn and send this now"
     );
 }
+
+/// A steer whose reply the replaced link took with it is settled as a lost reply (held as
+/// outcome-uncertain), not left out forever with the queue's flush suppressed.
+#[test]
+fn a_replaced_link_settles_the_steer_it_took_with_it() {
+    let mut s = crate::tests::connected();
+    s.session.host = Some(crate::host::Host::quiet());
+    let session: model::acp::types::Session = serde_json::from_value(json!({
+        "id": "c1", "agentId": "agent-1", "cwd": "/w", "status": "active", "activeTurn": true, "openTurnId": "turn:t1"
+    }))
+    .expect("a session");
+    let acp = &mut s.session.chat.acp;
+    acp.sessions.insert("c1".into(), session);
+    let item = json!({ "id": "q1", "blocks": [{ "type": "text", "text": "use staging" }], "createdAt": 1 });
+    acp.book.steers.insert("c1".into(), vec![item.clone()]);
+    acp.suppress_queue_flush.insert("c1".into(), json!(true));
+    s.steer_prompt("agent-1".into(), "c1".into(), vec![json!({ "type": "text", "text": "use staging" })], "q1".into());
+    assert!(s.session.sync.pending.values().any(|p| matches!(p, crate::sync::Pending::Steer(..))));
+
+    s.connect(crate::host::Host::quiet());
+
+    let acp = &s.session.chat.acp;
+    assert!(acp.book.steers.is_empty(), "nothing waits on the old link");
+    assert_eq!(acp.book.parked_steers.get("c1"), Some(&vec![item]), "held until its turn ends");
+    assert!(!acp.suppress_queue_flush.contains_key("c1"), "the queue runs again");
+    assert!(!s.session.sync.pending.values().any(|p| matches!(p, crate::sync::Pending::Steer(..))));
+}
+
+/// Reads the replaced link took are asked again by the new link's boot, not failed.
+#[test]
+fn a_replaced_link_leaves_its_reads_to_the_new_boot() {
+    let mut s = crate::tests::connected();
+    s.session.host = Some(crate::host::Host::quiet());
+    let before = s.session.sync.pending.len();
+    assert!(before > 0, "the boot reads are out");
+    s.connect(crate::host::Host::quiet());
+    assert!(s.session.sync.pending.len() >= before, "no read was settled as failed");
+}

@@ -245,6 +245,8 @@ enum Read<T> {
 #[derive(Default)]
 pub struct Sync {
     pub(crate) pending: HashMap<CallId, Pending>,
+    /// The pending calls sent ledgered (mutating commands): a replaced link settles them.
+    ledgered: std::collections::HashSet<CallId>,
     /// Device-key requests sent since `begin` and before the socket authenticated, kept so
     /// they can go again under the id a signed authenticate gives (`adopt_host_device_id`).
     pre_auth_device: Option<Vec<(CallId, WsRequestType, Value, bool)>>,
@@ -374,16 +376,47 @@ impl State {
         host.set_relay_auth(self.relay_connect_auth());
         self.publish_relay_bearer();
         self.session.chat.previews.borrow_mut().requeue_inflight();
-        if self.session.host.is_some() {
+        // The old link's client holds its ledger: replacing it drops the commands still
+        // waiting on it, and their replies never come. (Reads are asked again by `begin`.)
+        let orphaned: Vec<CallId> = if self.session.host.is_some() {
             self.new_project_link_replaced();
             self.skill_index_host_replaced();
-        }
+            std::mem::take(&mut self.session.sync.ledgered).into_iter().collect()
+        } else {
+            Vec::new()
+        };
         self.session.host = Some(host);
         self.acp_catalog_link_replaced();
         self.reset_host_probe();
         self.whats_new_start();
         self.begin();
+        self.settle_orphaned_calls(orphaned);
         self.link_previews_tick();
+    }
+
+    /// Settle the commands the replaced link took with it as `closed`, the code a lost reply
+    /// carries: each owner runs its lost-reply path (a prompt or steer that may have landed is
+    /// held as outcome-uncertain) instead of waiting forever. Runs after `begin`, so any retry
+    /// goes to the new link.
+    fn settle_orphaned_calls(&mut self, orphaned: Vec<CallId>) {
+        let mut orphaned: Vec<CallId> =
+            orphaned.into_iter().filter(|call| self.session.sync.pending.contains_key(call)).collect();
+        // In the order they were made.
+        orphaned.sort_unstable();
+        if orphaned.is_empty() {
+            return;
+        }
+        log::warn!("[app] the link was replaced with {} command(s) unanswered; settling them as closed", orphaned.len());
+        for call in orphaned {
+            self.reply(
+                call,
+                Err(WsError {
+                    code: CLOSED.into(),
+                    message: "The connection was replaced before the host answered".into(),
+                    details: None,
+                }),
+            );
+        }
     }
 
     /// The requests a fresh link sends: the projects and chat watches, then the device and
@@ -637,6 +670,9 @@ impl State {
 
     fn request(&mut self, kind: WsRequestType, payload: Value, pending: Pending, ledgered: bool) {
         let call = self.next_ws_call_id(pending);
+        if ledgered {
+            self.session.sync.ledgered.insert(call);
+        }
         if let Some(early) = &mut self.session.sync.pre_auth_device
             && payload["key"].as_str().is_some_and(|k| k.starts_with("device/"))
         {
@@ -948,6 +984,7 @@ impl State {
     }
 
     fn reply(&mut self, call: CallId, result: Result<Option<Value>, WsError>) {
+        self.session.sync.ledgered.remove(&call);
         let Some(pending) = self.session.sync.pending.remove(&call) else {
             return;
         };
