@@ -111,11 +111,11 @@ fn persistence_refusal(chat: &SessionId, error: &SessionPersistenceError) -> Str
         redact_session_id(&chat.0),
         crate::acp::limit_runtime::scrub(&error.to_string(), chat)
     );
-    match error {
+    let reason = match error {
         SessionPersistenceError::SessionNotFound => "the chat's saved session is gone",
         _ => "the chat's history cannot be saved",
-    }
-    .to_string()
+    };
+    reason.to_string()
 }
 
 /// A writer that failed (still installed, or finalized while failing) is
