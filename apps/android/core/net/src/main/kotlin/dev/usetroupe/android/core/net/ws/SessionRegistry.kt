@@ -113,17 +113,17 @@ internal class SessionRegistry(private val host: LinkHost) {
         priority = order
     }
 
-    fun subscribe(sessionId: SessionId, cursor: SessionCursor?, close: (SessionId, Any) -> Unit): SessionSubscription {
+    fun subscribe(sessionId: SessionId, cursor: SessionCursor?, onClose: (SessionId, Any) -> Unit): SessionSubscription {
         entries.remove(sessionId)?.out?.close()
         val entry = Entry(sessionId, cursor)
         entries[sessionId] = entry
-        host.authedLink()?.let { link -> link.scope.launch { sync(link, entry) } }
+        host.authedLink()?.let { link -> link.scope.launch { if (entry.sync == Sync.Idle) sync(link, entry) } }
         return SessionSubscription(
             sessionId,
             entry.out.receiveAsFlow(),
             entry.pending.asStateFlow(),
             entry.cursorState.asStateFlow(),
-        ) { close(sessionId, entry) }
+        ) { onClose(sessionId, entry) }
     }
 
     /** Ends the subscription [token] created, unless a newer one replaced it. */
