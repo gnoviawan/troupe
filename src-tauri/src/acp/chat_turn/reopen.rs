@@ -40,7 +40,7 @@ pub(crate) fn caller_safe_reason(detail: &str, step: ReopenStep) -> &'static str
             "log in",
         ]
         .iter()
-        .any(|needle| lower.contains(needle))
+        .any(|needle| lower.contains(*needle))
     {
         return "authentication required";
     }
@@ -217,7 +217,7 @@ async fn writer_ready(
         redact_session_id(&chat.0)
     );
     persistence
-        .reopen_writer_for(&chat.0, Some(&agent.0))
+        .reopen_writer_for(&chat.0, Some(agent.0.as_str()))
         .await
         .and_then(|()| persistence.ensure_writer_healthy(&chat.0))
         .map_err(|error| format!("the chat's history could not be reopened: {error}"))

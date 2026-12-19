@@ -295,7 +295,11 @@ async fn a_send_during_the_stopped_agents_teardown_keeps_the_recovered_writer() 
     assert_ne!(recovered, old);
     // The old agent's teardown finalizes late.
     host.persistence
-        .finalize_session_for(&child.0, PersistedSessionStatus::Closed, Some(&old.0))
+        .finalize_session_for(
+            &child.0,
+            PersistedSessionStatus::Closed,
+            Some(old.0.as_str()),
+        )
         .await
         .unwrap();
     host.persistence.ensure_writer_healthy(&child.0).unwrap();

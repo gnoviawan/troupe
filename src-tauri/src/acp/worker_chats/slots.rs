@@ -123,19 +123,21 @@ impl Reservation<'_> {
             Slot::Starting(id) | Slot::Reopening(id, _) => *id == self.id,
             Slot::Started(_) => false,
         });
+        // A send that shared another send's reopen place may finish first:
+        // the reopened chat is counted once either way.
+        let counted = child
+            .as_ref()
+            .is_some_and(|child| slots.contains(&Slot::Started(child.clone())));
         match (index, child) {
+            (Some(index), Some(_)) if counted => {
+                slots.remove(index);
+            }
             (Some(index), Some(child)) => slots[index] = Slot::Started(child),
             (Some(index), None) => {
                 slots.remove(index);
             }
-            // A send that shared another send's reopen place: make sure the
-            // reopened chat is counted once.
-            (None, Some(child)) => {
-                if !slots.contains(&Slot::Started(child.clone())) {
-                    slots.push(Slot::Started(child));
-                }
-            }
-            (None, None) => {}
+            (None, Some(child)) if !counted => slots.push(Slot::Started(child)),
+            (None, _) => {}
         }
     }
 }

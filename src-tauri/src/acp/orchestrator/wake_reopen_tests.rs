@@ -16,6 +16,21 @@ async fn a_wake_reopens_a_stopped_parent_and_delivers_the_update() {
         return;
     };
     let parent = host.open_chat_with(&[]).await;
+    crate::acp::chat_turn::start_text_turn(
+        &host.acp,
+        &host.relay,
+        &parent.agent_id,
+        &parent.session_id,
+        "Troupe hello".to_string(),
+        "test",
+        "wake-test",
+    )
+    .await
+    .unwrap();
+    host.log_until(&parent.session_id, |records| {
+        records.iter().any(|(kind, _)| kind == "prompt_complete")
+    })
+    .await;
     host.acp.reap_agent(&parent.agent_id).await.unwrap();
     assert!(host.acp.list_agents().is_empty());
 

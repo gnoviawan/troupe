@@ -466,7 +466,7 @@ pub(super) async fn run_command_loop(
                     if child_origin.is_none() {
                         if let Some(persistence) = &req_persistence {
                             if let Err(error) = persistence
-                                .reopen_writer_for(&session_id.0, Some(&req_agent_id.0))
+                                .reopen_writer_for(&session_id.0, Some(req_agent_id.0.as_str()))
                                 .await
                             {
                                 log::warn!(
@@ -635,7 +635,7 @@ pub(super) async fn run_command_loop(
                     // window below (story 3), never persisted.
                     if let Some(persistence) = &req_persistence {
                         if let Err(error) = persistence
-                            .reopen_writer_for(&session_id.0, Some(&req_owner))
+                            .reopen_writer_for(&session_id.0, Some(req_owner.as_str()))
                             .await
                         {
                             log::warn!(
