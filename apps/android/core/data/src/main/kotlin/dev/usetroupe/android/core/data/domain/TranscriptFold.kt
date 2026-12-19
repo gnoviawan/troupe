@@ -301,7 +301,7 @@ object TranscriptFold {
         seq: Long,
         event: SessionEvent.MessageChunk,
     ): TranscriptModel {
-        val text = event.content.blockText()
+        val text = listOf(event.content).blockText()
         val parent = event.parentToolCallId?.takeIf { it.isNotBlank() }
         if (parent != null) {
             val index = items.indexOfFirst { it is TranscriptItem.ToolCall && it.toolCallId == parent }
