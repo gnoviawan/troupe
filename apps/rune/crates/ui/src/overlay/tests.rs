@@ -572,3 +572,51 @@ fn dialog_and_modal_close_buttons_are_focusable_and_big_enough_to_hit() {
         assert_eq!(rt.state.closed, 1, "modal {modal}: a press closes");
     }
 }
+
+const TALL_ROWS: usize = 40;
+
+/// The composer's repo and Connectors menus: a trigger near the window's foot opening a list
+/// longer than the window.
+fn tall_menu_view(_: &(), _cx: &mut Cx<()>) -> El {
+    let t = theme::tokens("termul", true);
+    let mut layer = Vec::new();
+    let opener = Button::new("Repository").build(t).key("opener");
+    let mut menu = Menu::new("tall").width(280.0).placement(Placement::TopStart).label("MCP servers · 3 on");
+    for i in 0..TALL_ROWS {
+        menu = menu.item(MenuItem::new(format!("gnoviawan/repo-{i} · Download on start")));
+    }
+    menu = menu.separator().item(MenuItem::new("Manage MCP servers")).open(true);
+    root(col().pt(340.0).pl(20.0).child(menu.build(t, &mut layer, opener)), layer)
+}
+
+/// A menu longer than the room above its trigger stays inside the window and scrolls, as
+/// React's `max-h-[--radix-dropdown-menu-content-available-height] overflow-y-auto` does,
+/// instead of running its rows over the composer and off the window's edge.
+#[test]
+fn a_menu_longer_than_the_window_stays_inside_it_and_scrolls() {
+    let (win_h, margin) = (400.0, 8.0);
+    let mut rt = Runtime::new((), tall_menu_view, (800.0, win_h), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
+    let rect = |rt: &Runtime<()>, key: &str| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect
+    };
+    let menu = rt.elements().into_iter().find(|e| e.role == "menu" && !e.exiting).expect("the open menu").rect;
+    assert!(menu[1] >= margin - 0.5 && menu[1] + menu[3] <= win_h - margin + 0.5, "the menu stays inside the window: {menu:?}");
+    let first = rect(&rt, "tall-item1");
+    assert!(first[1] >= menu[1], "the list opens at its first row: {first:?} in {menu:?}");
+    assert_eq!(first[3], 32.0, "rows keep their height");
+
+    let last_key = format!("tall-item{}", TALL_ROWS + 2);
+    let last = rect(&rt, &last_key);
+    assert!(last[1] >= menu[1] + menu[3], "the last row starts below the fold: {last:?} in {menu:?}");
+    for _ in 0..40 {
+        rt.wheel(menu[0] + 40.0, menu[1] + 40.0, -400.0);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.settle_all();
+    rt.frame(0.0);
+    let last = rect(&rt, &last_key);
+    assert!(last[1] + last[3] <= menu[1] + menu[3] + 0.5, "a wheel brings the last row into the menu: {last:?} in {menu:?}");
+}
