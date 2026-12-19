@@ -6,4 +6,5 @@ dependencies {
     api(project(":core:model"))
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    testImplementation(libs.mockwebserver3)
 }
