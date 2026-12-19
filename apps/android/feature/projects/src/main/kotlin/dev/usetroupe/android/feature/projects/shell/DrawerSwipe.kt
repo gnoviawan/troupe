@@ -30,7 +30,7 @@ object DrawerSwipe {
     fun passedSlop(dxDp: Float, dyDp: Float): Boolean = hypot(dxDp, dyDp) >= SLOP_DP
 
     /** The axis locks to horizontal only when horizontal movement dominates (vertical scroll stays native). */
-    fun isHorizontalLock(dxDp: Float, dyDp: Float): Boolean = abs(dx) > abs(dy)
+    fun isHorizontalLock(dxDp: Float, dyDp: Float): Boolean = abs(dxDp) > abs(dyDp)
 
     /** A drawer at rest only starts a drag leftward; a rightward pull at rest is not a drag. */
     fun canStartAtRest(dxDp: Float): Boolean = dxDp < 0f
