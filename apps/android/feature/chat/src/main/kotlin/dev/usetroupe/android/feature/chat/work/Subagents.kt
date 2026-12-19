@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +79,8 @@ internal fun SubagentAvatar(
     modifier: Modifier = Modifier,
     size: Dp = 32.dp,
     ring: Color = TroupeTheme.colors.card,
+    icon: ImageVector = TroupeIcons.Bot,
+    iconTint: Color = TroupeTheme.colors.foreground,
 ) {
     val colors = TroupeTheme.colors
     Box(modifier.size(size)) {
@@ -88,7 +91,7 @@ internal fun SubagentAvatar(
                 .background(colors.muted, TroupeRadii.Full),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(TroupeIcons.Bot, contentDescription = null, tint = colors.foreground, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
         }
         val dot = when {
             waiting -> colors.warning
