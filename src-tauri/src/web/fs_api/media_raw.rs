@@ -10,13 +10,13 @@ use axum::{
     Json,
 };
 use futures::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::{resolve_request_path, PathQuery};
+use super::resolve_request_path;
 use crate::media_bytes::{
-    check_requested_type, log_name, read_media, MediaBytes, MediaErrorCode, MediaReadError,
-    MediaSizeLimit,
+    check_requested_type, log_name, read_media, read_media_window, MediaErrorCode, MediaReadError,
+    MediaSizeLimit, MediaWindow,
 };
 
 /// Each response holds a whole file (up to 100 MiB) in memory, so at most this
@@ -38,7 +38,36 @@ fn raw_permits() -> Arc<Semaphore> {
 /// script against the server origin.
 const RAW_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
-pub async fn raw(query: Result<Query<PathQuery>, QueryRejection>) -> Response {
+/// `GET /fs/raw` query. `offset` and `length` together ask for one byte window,
+/// so a client behind a size-capped carrier (the Connect relay, `http.invoke`)
+/// can read a large file in pieces.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RawQuery {
+    pub path: String,
+    pub offset: Option<u64>,
+    pub length: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ByteWindow {
+    offset: u64,
+    length: u64,
+}
+
+impl RawQuery {
+    fn window(&self) -> Result<Option<ByteWindow>, MediaReadError> {
+        match (self.offset, self.length) {
+            (None, None) => Ok(None),
+            (Some(offset), Some(length)) if length > 0 => Ok(Some(ByteWindow { offset, length })),
+            _ => Err(MediaReadError::new(
+                MediaErrorCode::InvalidPath,
+                "`offset` and `length` go together, and `length` must be positive",
+            )),
+        }
+    }
+}
+
+pub async fn raw(query: Result<Query<RawQuery>, QueryRejection>) -> Response {
     let Some(q) = query.ok().map(|Query(q)| q).filter(|q| !q.path.is_empty()) else {
         return refuse(
             "",
@@ -49,6 +78,10 @@ pub async fn raw(query: Result<Query<PathQuery>, QueryRejection>) -> Response {
         );
     };
     let name = log_name(Path::new(&q.path));
+    let window = match q.window() {
+        Ok(window) => window,
+        Err(err) => return refuse(&name, err),
+    };
     let Ok(permit) = raw_permits().acquire_owned().await else {
         return refuse(
             &name,
@@ -57,7 +90,7 @@ pub async fn raw(query: Result<Query<PathQuery>, QueryRejection>) -> Response {
     };
     let result = match resolve_request_path(Path::new(&q.path)) {
         Ok(path) => match check_requested_type(Path::new(&q.path), &path) {
-            Ok(()) => read_blocking(path).await,
+            Ok(()) => read_blocking(path, window).await,
             Err(err) => Err(err),
         },
         Err((message, code)) => Err(MediaReadError::new(
@@ -74,29 +107,61 @@ pub async fn raw(query: Result<Query<PathQuery>, QueryRejection>) -> Response {
             tracing::debug!(
                 target: "termul::web::fs_api",
                 file = %name,
-                size = media.bytes.len(),
+                offset = media.offset,
+                len = media.bytes.len(),
+                size = media.size,
                 "fs/raw served"
             );
-            (
-                [
-                    (header::CONTENT_TYPE, HeaderValue::from_static(media.mime)),
-                    (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-                    (
-                        header::X_CONTENT_TYPE_OPTIONS,
-                        HeaderValue::from_static("nosniff"),
-                    ),
-                    (
-                        header::CONTENT_SECURITY_POLICY,
-                        HeaderValue::from_static(RAW_CSP),
-                    ),
-                    (header::CONTENT_LENGTH, HeaderValue::from(media.bytes.len())),
-                ],
-                body_holding(hold_slot(permit, SLOT_DEADLINE), media.bytes),
-            )
-                .into_response()
+            served(media, permit)
         }
         Err(err) => refuse(&name, err),
     }
+}
+
+/// The whole file answers 200, a window inside it 206 with its `Content-Range`,
+/// and a window past the end 416 with `Content-Range: bytes */<size>`.
+fn served(media: MediaWindow, permit: OwnedSemaphorePermit) -> Response {
+    let len = media.bytes.len() as u64;
+    let content_range = if media.offset == 0 && len == media.size {
+        None
+    } else if len == 0 {
+        return (
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            [(header::CONTENT_RANGE, format!("bytes */{}", media.size))],
+        )
+            .into_response();
+    } else {
+        Some(format!(
+            "bytes {}-{}/{}",
+            media.offset,
+            media.offset + len - 1,
+            media.size
+        ))
+    };
+    let mut resp = (
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(media.mime)),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(RAW_CSP),
+            ),
+            (header::CONTENT_LENGTH, HeaderValue::from(len)),
+        ],
+        body_holding(hold_slot(permit, SLOT_DEADLINE), media.bytes),
+    )
+        .into_response();
+    if let Some(range) = content_range {
+        *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
+        if let Ok(value) = HeaderValue::from_str(&range) {
+            resp.headers_mut().insert(header::CONTENT_RANGE, value);
+        }
+    }
+    resp
 }
 
 fn refuse(name: &str, err: MediaReadError) -> Response {
@@ -174,15 +239,26 @@ impl From<MediaReadError> for RawFailure {
     }
 }
 
-async fn read_blocking(path: PathBuf) -> Result<MediaBytes, MediaReadError> {
-    tokio::task::spawn_blocking(move || read_media(&path))
-        .await
-        .unwrap_or_else(|e| {
-            Err(MediaReadError::new(
-                MediaErrorCode::ReadError,
-                format!("read task failed: {e}"),
-            ))
-        })
+async fn read_blocking(
+    path: PathBuf,
+    window: Option<ByteWindow>,
+) -> Result<MediaWindow, MediaReadError> {
+    tokio::task::spawn_blocking(move || match window {
+        None => read_media(&path).map(|media| MediaWindow {
+            size: media.bytes.len() as u64,
+            bytes: media.bytes,
+            mime: media.mime,
+            offset: 0,
+        }),
+        Some(ByteWindow { offset, length }) => read_media_window(&path, offset, length),
+    })
+    .await
+    .unwrap_or_else(|e| {
+        Err(MediaReadError::new(
+            MediaErrorCode::ReadError,
+            format!("read task failed: {e}"),
+        ))
+    })
 }
 
 fn status_for(code: MediaErrorCode) -> StatusCode {

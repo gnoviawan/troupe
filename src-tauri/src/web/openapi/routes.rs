@@ -54,7 +54,7 @@ use crate::web::troupe_mcp::api::ForgetBody;
 use crate::web::troupe_mcp::control::{McpStatus, SettingsChange};
 use crate::web::fs_api::{
     CopyRequest, DeleteRequest, DirectoryEntryDto, FileContentDto, FileInfoDto, GitInitRequest,
-    MkdirRequest, PathQuery, RenameRequest, WriteRequest,
+    MkdirRequest, PathQuery, RawQuery, RenameRequest, WriteRequest,
 };
 use crate::web::git_api::{
     GitBranchNameRequest, GitCheckoutBranchRequest, GitCommitRequest, GitCreateBranchRequest,
@@ -262,8 +262,8 @@ pub static ROUTES: &[ApiRoute] = &[
         .query::<PathQuery>()
         .ipc::<FileContentDto>(),
     ApiRoute::get("/fs/raw", Tag::Fs, "Read a media file's raw bytes")
-        .query::<PathQuery>()
-        .reply(Reply::Bytes(MEDIA)),
+        .query::<RawQuery>()
+        .reply(Reply::ByteWindows(MEDIA)),
     ApiRoute::get("/fs/info", Tag::Fs, "File metadata")
         .query::<PathQuery>()
         .ipc::<FileInfoDto>(),
