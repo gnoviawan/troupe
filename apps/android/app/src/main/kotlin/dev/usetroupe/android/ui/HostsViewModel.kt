@@ -84,7 +84,7 @@ sealed interface HostCover {
 }
 
 /** Navigation the hosts flows ask for. */
-enum class HostsNav { AddHost, ScanQr, PairingCode, ManualUrl, Back, BackToShell }
+enum class HostsNav { AddHost, ScanQr, PairingCode, ManualUrl, Settings, Back, BackToShell }
 
 /**
  * Hosts, Connect sign-in, pairing and the per-host gates. Maps W1's link states, the saved hosts
@@ -214,7 +214,10 @@ class HostsViewModel(
                 _nav.tryEmit(HostsNav.AddHost)
                 return true
             }
-            HostPickerEvent.OpenRemoteAccessSettings -> Unit
+            HostPickerEvent.OpenRemoteAccessSettings -> {
+                _nav.tryEmit(HostsNav.Settings)
+                return true
+            }
             HostPickerEvent.CopyConnectionLog -> {
                 _clipboard.tryEmit(connectionReport())
                 pickerLocal.update { it.copy(logCopied = true) }

@@ -41,6 +41,8 @@ sealed interface ShellNav {
 
     data object AddHost : ShellNav
 
+    data object OpenSettings : ShellNav
+
     data class Copy(val text: String) : ShellNav
 }
 
@@ -146,6 +148,7 @@ class ShellViewModel(
             ShellEvent.CloseChat -> _nav.tryEmit(ShellNav.CloseChat)
             ShellEvent.ReloadChat -> _nav.tryEmit(ShellNav.ReloadChat)
             ShellEvent.AddHost -> _nav.tryEmit(ShellNav.AddHost)
+            ShellEvent.OpenSettings -> _nav.tryEmit(ShellNav.OpenSettings)
             else -> Unit
         }
     }

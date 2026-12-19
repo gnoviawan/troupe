@@ -32,6 +32,8 @@ sealed interface Route {
 
     data object ManualUrl : Route
 
+    data object Settings : Route
+
     val inWorkspace: Boolean get() = this == Shell || this is Chat || this is Launcher
 
     companion object {
@@ -53,6 +55,7 @@ sealed interface Route {
             ScanQr -> "scan-qr"
             PairingCode -> "pairing-code"
             ManualUrl -> "manual-url"
+            Settings -> "settings"
         }
 
         fun decode(value: String): Route? = when {
@@ -66,6 +69,7 @@ sealed interface Route {
             value == "scan-qr" -> ScanQr
             value == "pairing-code" -> PairingCode
             value == "manual-url" -> ManualUrl
+            value == "settings" -> Settings
             else -> null
         }
 
