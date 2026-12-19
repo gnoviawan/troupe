@@ -38,6 +38,19 @@ impl OrchestratorEngine {
         req: SendRequest,
         abandoned: CancellationToken,
     ) -> Result<SendOutcome, SendError> {
+        self.send_with(caller, req, abandoned, None).await
+    }
+
+    /// The send path. `host_sender` is set by the host's own resume of an
+    /// interrupted run (`durable.rs`): it names the message's sender and is
+    /// the only caller that may resume an interrupted run.
+    pub(super) async fn send_with(
+        self: &Arc<Self>,
+        caller: CallerRef,
+        req: SendRequest,
+        abandoned: CancellationToken,
+        host_sender: Option<&str>,
+    ) -> Result<SendOutcome, SendError> {
         let subagent_id = req.subagent_id.trim();
         if subagent_id.is_empty() || subagent_id.len() > crate::acp::subagents::MAX_ID_CHARS {
             return Err(SendError::InvalidInput("subagentId"));
@@ -48,7 +61,10 @@ impl OrchestratorEngine {
         }
 
         let run = RunId(subagent_id.to_string());
-        let sender = self.caller_sender_name(&caller);
+        let sender = match host_sender {
+            Some(sender) => sender.to_string(),
+            None => self.caller_sender_name(&caller),
+        };
 
         enum Decision {
             Queued {
@@ -127,7 +143,16 @@ impl OrchestratorEngine {
                         ));
                     }
                     RunBody::Settled {
-                        end: RunEnd::Completed | RunEnd::Cancelled,
+                        end: RunEnd::Interrupted,
+                        ..
+                    } if host_sender.is_none() => {
+                        return Err(SendError::Busy(
+                            "the subagent is resuming after a host restart; \
+                             send again once it is running",
+                        ));
+                    }
+                    RunBody::Settled {
+                        end: RunEnd::Completed | RunEnd::Cancelled | RunEnd::Interrupted,
                         ..
                     } => {
                         let Some(session_id) = entry.session_id.clone() else {
@@ -335,7 +360,7 @@ impl OrchestratorEngine {
         }
         match &entry.body {
             RunBody::Settled {
-                end: RunEnd::Completed | RunEnd::Cancelled,
+                end: RunEnd::Completed | RunEnd::Cancelled | RunEnd::Interrupted,
                 ..
             } => {}
             RunBody::Settled {
@@ -477,6 +502,10 @@ impl OrchestratorEngine {
             entry.result = None;
             entry.stop_origin = None;
             entry.capture.clear_text();
+            self.durable.upsert(
+                crate::acp::orchestrator::ledger::LedgerEntry::from_run(entry),
+                crate::acp::orchestrator::lifecycle::now_millis(),
+            );
             (snapshot, entry.record())
         };
         self.wake.reopen_run(&meta.root, run);
@@ -553,6 +582,10 @@ impl OrchestratorEngine {
                 entry.result = previous.result;
                 entry.identity = previous.identity;
                 entry.model = previous.model;
+                self.durable.upsert(
+                    crate::acp::orchestrator::ledger::LedgerEntry::from_run(entry),
+                    crate::acp::orchestrator::lifecycle::now_millis(),
+                );
             }
         }
     }
@@ -595,4 +628,4 @@ struct ResumeProgress {
 
 #[cfg(test)]
 #[path = "send_tests.rs"]
-mod send_tests;
+pub(super) mod send_tests;

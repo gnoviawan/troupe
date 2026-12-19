@@ -1,0 +1,256 @@
+//! Durable runs across a host restart: a restarted engine reads finished
+//! runs, resumes an interrupted one exactly once with the continue prompt,
+//! and fails one it cannot reopen and wakes its parent chat.
+
+use std::sync::Arc;
+
+use tokio::runtime::Handle;
+
+use super::CONTINUE_PROMPT;
+use crate::acp::config::{AgentId, SessionId};
+use crate::acp::orchestrator::engine::OrchestratorEngine;
+use crate::acp::orchestrator::ledger::{LedgerEntry, LedgerState, RunLedgerStore, FILE_NAME};
+use crate::acp::orchestrator::run::{CallerRef, RunId, RunState, WaitOutcome};
+use crate::acp::orchestrator::send::send_tests::{
+    harness, start_req, wait_settled, SendHarness, CHAT,
+};
+use crate::acp::subagents::{SubagentAgent, SubagentWorkspace, SubagentWorkspaceMode};
+
+/// A second engine on the first one's data dir and manager: the host after
+/// a restart.
+fn restarted(test: &SendHarness) -> Arc<OrchestratorEngine> {
+    Arc::new(OrchestratorEngine::new(
+        test.engine.manager.clone(),
+        test._data.path().to_path_buf(),
+        None,
+        Handle::current(),
+    ))
+}
+
+/// Rewrite the ledger as if the host died while `run` was working.
+fn mark_running(data: &std::path::Path, run: &RunId) {
+    let path = data.join(FILE_NAME);
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("ledger written")).unwrap();
+    let runs = file["runs"].as_array_mut().unwrap();
+    let entry = runs
+        .iter_mut()
+        .find(|entry| entry["runId"] == run.0.as_str())
+        .expect("the run is in the ledger");
+    entry["state"] = "running".into();
+    let object = entry.as_object_mut().unwrap();
+    object.remove("endedAt");
+    object.remove("result");
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+}
+
+fn stored(data: &std::path::Path, run: &RunId) -> LedgerEntry {
+    RunLedgerStore::open(data).get(run.as_str()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_running_entry_resumes_once_with_one_continue_prompt() {
+    let Some(test) = harness(true, false) else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let run = test
+        .engine
+        .start(test.caller.clone(), start_req("finish"))
+        .await
+        .expect("run starts")
+        .run;
+    let first = wait_settled(&test.engine, &test.caller, &run).await;
+    assert_eq!(first.state, RunState::Completed);
+    assert_eq!(
+        stored(test._data.path(), &run).state,
+        LedgerState::Completed,
+        "the settle is on disk"
+    );
+    mark_running(test._data.path(), &run);
+
+    let engine = restarted(&test);
+    assert_eq!(engine.restore_runs(), vec![run.clone()]);
+    let status = engine
+        .status(test.caller.clone(), Some(vec![run.clone()]))
+        .expect("status reads the restored run");
+    assert_eq!(status[0].state, RunState::Interrupted);
+    assert_eq!(
+        stored(test._data.path(), &run).state,
+        LedgerState::Interrupted
+    );
+
+    let owner = test.caller.agent.clone();
+    let (a, b) = tokio::join!(
+        engine.resume_interrupted(&run, owner.clone()),
+        engine.resume_interrupted(&run, owner.clone()),
+    );
+    assert!(a ^ b, "exactly one resume sends the continue prompt");
+    assert!(
+        !engine.resume_interrupted(&run, owner).await,
+        "a resumed run is not resumed again"
+    );
+
+    let second = wait_settled(&engine, &test.caller, &run).await;
+    assert_eq!(second.state, RunState::Completed);
+    // `turns=2`: the original task, then exactly one continue prompt, on
+    // the reloaded child session.
+    let expected = format!("reply:{CONTINUE_PROMPT} loaded=true turns=2");
+    assert_eq!(second.result.as_deref(), Some(expected.as_str()));
+    let on_disk = stored(test._data.path(), &run);
+    assert_eq!(on_disk.state, LedgerState::Completed);
+    assert_eq!(on_disk.resumes, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_reopen_marks_the_run_failed_and_wakes_the_parent() {
+    let Some(test) = harness(true, true) else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let run = test
+        .engine
+        .start(test.caller.clone(), start_req("finish"))
+        .await
+        .expect("run starts")
+        .run;
+    wait_settled(&test.engine, &test.caller, &run).await;
+    mark_running(test._data.path(), &run);
+
+    let engine = restarted(&test);
+    assert_eq!(engine.restore_runs(), vec![run.clone()]);
+    assert_eq!(engine.wake.pending_count(CHAT), 0);
+    assert!(
+        !engine
+            .resume_interrupted(&run, test.caller.agent.clone())
+            .await
+    );
+    // Before `status` reads (and so acknowledges) the outcome.
+    assert_eq!(
+        engine.wake.pending_count(CHAT),
+        1,
+        "the parent is woken with the failure"
+    );
+
+    let status = engine
+        .status(test.caller.clone(), Some(vec![run.clone()]))
+        .unwrap();
+    assert_eq!(status[0].state, RunState::Failed);
+    let error = status[0].error.clone().unwrap_or_default();
+    assert!(
+        error.contains("could not resume after the host restart"),
+        "{error}"
+    );
+    let on_disk = stored(test._data.path(), &run);
+    assert_eq!(on_disk.state, LedgerState::Failed);
+    assert!(on_disk.ended_at.is_some());
+}
+
+fn completed_entry(run: &str) -> LedgerEntry {
+    LedgerEntry {
+        run_id: run.to_string(),
+        root_chat_id: "chat-restored".to_string(),
+        parent_session_id: "chat-restored".to_string(),
+        parent_run_id: None,
+        depth: 1,
+        child_session_id: Some("child-1".to_string()),
+        child_cwd: "/tmp".to_string(),
+        agent: SubagentAgent {
+            name: "Mock Sub".to_string(),
+            config_id: Some("mock-sub".to_string()),
+            agent_id: "agent-gone".to_string(),
+        },
+        profile_id: "mock-sub".to_string(),
+        model: None,
+        title: "Overnight run".to_string(),
+        task: "summarize the logs".to_string(),
+        workspace: SubagentWorkspace {
+            mode: SubagentWorkspaceMode::Shared,
+            path: None,
+            branch: None,
+            base: None,
+            diff_stat: None,
+        },
+        base_commit: None,
+        state: LedgerState::Completed,
+        started_at: crate::acp::session_persistence::now_millis() - 1_000,
+        ended_at: Some(crate::acp::session_persistence::now_millis()),
+        result: Some("all quiet".to_string()),
+        error: None,
+        continued_boot: None,
+        resumes: 0,
+    }
+}
+
+#[tokio::test]
+async fn status_reads_a_run_that_finished_before_the_restart() {
+    let data = tempfile::tempdir().unwrap();
+    RunLedgerStore::open(data.path()).upsert(
+        completed_entry("sub-000000000001"),
+        crate::acp::session_persistence::now_millis(),
+    );
+    let engine = Arc::new(OrchestratorEngine::new(
+        Arc::new(crate::acp::manager::AcpManager::new(Vec::new())),
+        data.path().to_path_buf(),
+        None,
+        Handle::current(),
+    ));
+    assert!(engine.restore_runs().is_empty(), "nothing to resume");
+
+    let caller = CallerRef {
+        agent: AgentId("agent-after-restart".to_string()),
+        session: SessionId("chat-restored".to_string()),
+    };
+    let runs = engine.status(caller.clone(), None).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].run, RunId("sub-000000000001".to_string()));
+    assert_eq!(runs[0].state, RunState::Completed);
+    assert_eq!(runs[0].title, "Overnight run");
+    assert_eq!(runs[0].result.as_deref(), Some("all quiet"));
+
+    let waited = engine
+        .wait(
+            caller,
+            RunId("sub-000000000001".to_string()),
+            std::time::Duration::from_millis(10),
+        )
+        .await
+        .unwrap();
+    let WaitOutcome::Settled(summary) = waited else {
+        panic!("a finished run answers at once");
+    };
+    assert_eq!(summary.result.as_deref(), Some("all quiet"));
+
+    // Another chat cannot read it.
+    let stranger = CallerRef {
+        agent: AgentId("agent-other".to_string()),
+        session: SessionId("chat-other".to_string()),
+    };
+    assert!(engine
+        .status(stranger, Some(vec![RunId("sub-000000000001".to_string())]))
+        .is_err());
+}
+
+#[tokio::test]
+async fn restoring_twice_in_one_boot_adds_nothing() {
+    let data = tempfile::tempdir().unwrap();
+    let mut interrupted = completed_entry("sub-000000000002");
+    interrupted.state = LedgerState::Running;
+    interrupted.ended_at = None;
+    interrupted.result = None;
+    RunLedgerStore::open(data.path()).upsert(interrupted, 0);
+    let engine = Arc::new(OrchestratorEngine::new(
+        Arc::new(crate::acp::manager::AcpManager::new(Vec::new())),
+        data.path().to_path_buf(),
+        None,
+        Handle::current(),
+    ));
+    let first = engine.restore_runs();
+    assert_eq!(first, vec![RunId("sub-000000000002".to_string())]);
+    assert_eq!(engine.restore_runs(), first);
+    assert_eq!(engine.ledger.lock().runs.len(), 1);
+}

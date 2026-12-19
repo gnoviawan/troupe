@@ -14,14 +14,20 @@
 //!   results to idle root chats.
 //! - [`worktree`] snapshots the parent's state and manages the per-run
 //!   worktree.
+//! - [`ledger`] is the durable run ledger (`subagent-runs.json`), and
+//!   [`durable`] restores it at boot and resumes the runs a restart
+//!   interrupted.
 //!
 //! The engine is reached through the process-wide [`installed`] handle
 //! (the automation-service pattern), installed at startup by BOTH binaries
 //! where the `AcpManager` is built.
 
 mod agents;
+mod durable;
 mod engine;
+mod ledger;
 mod lifecycle;
+mod outcomes;
 mod profiles;
 mod run;
 mod send;
@@ -73,7 +79,8 @@ pub fn wake_sink() -> Arc<WakeSink> {
 /// Build and install the host's engine, and return it. The first call
 /// wins.
 ///
-/// `data_dir` holds the settings file and the known-agents registry.
+/// `data_dir` holds the settings file, the known-agents registry and the
+/// durable run ledger; runs the last host left running are resumed.
 /// `installed_agents` feeds the launch listing and resolution for agents
 /// the host installed from the catalog. `handle` spawns the engine's tasks
 /// from contexts that hold no runtime (driver threads, `Drop`).
@@ -99,6 +106,8 @@ pub fn install(
     wake_sink.attach(&engine);
     host_plan_server.set_orchestrator(Arc::clone(&engine));
     worktree::sweep(&engine.handle, project_roots);
+    let interrupted = engine.restore_runs();
+    engine.resume_after_boot(interrupted);
     if INSTALLED.set(engine.clone()).is_err() {
         log::warn!("[orchestrator] an engine was already installed");
     }

@@ -12,6 +12,7 @@ use tokio::runtime::Handle;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::install::AcpInstallService;
 use crate::acp::manager::{AcpManager, ChildOrigin, SessionCreationContext};
+use crate::acp::orchestrator::ledger::LedgerEntry;
 use crate::acp::orchestrator::lifecycle::{now_millis, ChildLease, Reservation, StartProgress};
 use crate::acp::orchestrator::profiles::{self, SubagentApprovals, SubagentProfile};
 use crate::acp::orchestrator::run::{
@@ -41,6 +42,10 @@ pub struct OrchestratorEngine {
     pub(super) installed: Option<Arc<AcpInstallService>>,
     pub(super) settings: SettingsStore,
     pub(super) ledger: Mutex<RunLedger>,
+    /// The durable run ledger; written under `ledger`'s lock.
+    pub(super) durable: crate::acp::orchestrator::ledger::RunLedgerStore,
+    /// This process's boot id; keys the one continue prompt per restart.
+    pub(super) boot_id: String,
     pub(super) task_graphs: Mutex<std::collections::HashMap<String, TaskGraph>>,
     pub(super) wake: WakeRegistry,
     pub(super) handle: Handle,
@@ -59,6 +64,8 @@ impl OrchestratorEngine {
             installed,
             settings: SettingsStore::open(&data_dir),
             ledger: Mutex::new(RunLedger::new()),
+            durable: crate::acp::orchestrator::ledger::RunLedgerStore::open(&data_dir),
+            boot_id: uuid::Uuid::new_v4().simple().to_string(),
             task_graphs: Mutex::new(std::collections::HashMap::new()),
             wake: WakeRegistry::new(),
             relay: None,
@@ -538,6 +545,8 @@ impl OrchestratorEngine {
                     session: session.clone(),
                     awaiting_permission: false,
                 };
+                self.durable
+                    .upsert(LedgerEntry::from_run(entry), now_millis());
             }
         }
         // A refused model switch keeps the agent's own model, and the record
@@ -632,7 +641,8 @@ impl OrchestratorEngine {
             if entry.parent_session_id != caller.session.0 {
                 return Err(RunLookupError);
             }
-            if !entry.is_live() {
+            // An interrupted run resumes on its own: wait for its real end.
+            if !entry.is_live() && !entry.is_interrupted() {
                 None
             } else {
                 // A waiter whose caller timed out or hung up is dropped here,
