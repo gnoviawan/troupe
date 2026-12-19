@@ -147,6 +147,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.fire(&id, tx);
         return true;
     }
+    if crate::keys_route::workspace_digit(s, key) {
+        return true;
+    }
     if crate::keys_route::project_digit(s, key) {
         return true;
     }

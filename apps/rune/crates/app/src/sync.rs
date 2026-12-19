@@ -76,6 +76,8 @@ pub(crate) enum Pending {
     ReadSnoozes,
     /// This device's seen record of chats' changed files (`changes-seen`).
     ReadChangesSeen,
+    /// This device's Code / Crew place (`crew/workspace`).
+    ReadCrew,
     /// Mention recents for one `(project, cwd)` partition; `legacy` reads the unscoped key.
     ReadMentionRecents { partition: String, legacy: bool },
     /// A composer's saved draft (`chat-draft/…`, `last-launch-draft/…`) and its read sequence.
@@ -485,6 +487,7 @@ impl State {
         self.palette_link_reset();
         // Last, so the boot reads keep their call numbers.
         self.sidebar_begin();
+        self.read_crew_place();
     }
 
     /// A watched store key changed (`StoreWatchState`: `exists` and the stored `value`). While
@@ -989,6 +992,7 @@ impl State {
             return;
         };
         match pending {
+            Pending::ReadCrew => self.crew_place_read(result),
             Pending::ReadSidebarLayout => self.sidebar_read(result),
             Pending::WriteSidebarLayout(write) => {
                 let (next, write) = *write;

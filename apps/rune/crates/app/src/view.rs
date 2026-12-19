@@ -212,7 +212,16 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         // The root fill would hide the desktop behind the sidebar. The shell row paints it.
         root = row().key(ROOT).w_full().h_full();
     }
-    let root = if phone {
+    let root = if s.in_crew() {
+        if phone {
+            root.child(banded(crate::crew::phone_frame(s, t, window, layer), caption))
+        } else {
+            if !s.layout.record.rail_expanded {
+                hide_traffic_lights(cx);
+            }
+            root.children(crate::crew::desktop_frame(s, t, caption.lights, layer))
+        }
+    } else if phone {
         let main = if s.route == Route::Snapshots { crate::snapshots_view::page(s, t, true, 0.0) } else { workspace_main(s, t, layer) };
         root.child(banded(crate::phone::frame(s, t, main, window.0), caption))
     } else {

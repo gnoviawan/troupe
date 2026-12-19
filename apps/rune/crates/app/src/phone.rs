@@ -759,6 +759,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         Section::Editors => crate::phone_editors::list(s, t),
         Section::Chats => list,
     };
+    let crew_switch = crate::crew::phone_code_switch_row(s, t);
     let footer = row()
         .key("drawer-footer")
         .w_full()
@@ -824,6 +825,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                     stick_bottom: false,
                 }),
         ))
+        .child(swipe_region(crew_switch))
         .child(swipe_region(footer))
         // The drawer is modal, so the toasts (and THIS device's "View only
         // for now" banner under them) draw inside it while it is open.
