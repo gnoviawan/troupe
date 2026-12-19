@@ -156,6 +156,15 @@ class HostsController(
         }
     }
 
+    override suspend fun pairWithCode(address: String, code: String): OpenHostResult {
+        val base = address.trim().trimEnd('/')
+        val hostId = healthHostId(base) ?: return OpenHostResult.Failed(ERROR_ADDRESS_UNREACHABLE)
+        val existing = repository.findHost(hostId)
+            ?: return OpenHostResult.Failed(PairingPlan.ERROR_DIRECT_UNKNOWN)
+        val fingerprint = existing.fingerprint.ifEmpty { return OpenHostResult.Failed(PairingPlan.ERROR_DIRECT_UNKNOWN) }
+        return pair(AddHostInput.PairingLink(url = base, pairingCode = code.trim(), hostId = hostId, keyFingerprint = fingerprint))
+    }
+
     override suspend fun openAddress(url: String): OpenHostResult {
         val hostId = healthHostId(url) ?: return OpenHostResult.Failed(ERROR_ADDRESS_UNREACHABLE)
         repository.findHost(hostId) ?: return OpenHostResult.NeedsPairing(ERROR_ADDRESS_NEEDS_QR)

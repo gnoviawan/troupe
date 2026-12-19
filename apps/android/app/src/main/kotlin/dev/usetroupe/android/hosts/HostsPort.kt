@@ -46,6 +46,9 @@ interface HostsPort {
     /** Saves the host a pairing link names and enrolls over its route. */
     suspend fun pair(link: AddHostInput.PairingLink): OpenHostResult
 
+    /** A pairing code typed with the host's address; the host must already be pinned (fleet). */
+    suspend fun pairWithCode(address: String, code: String): OpenHostResult
+
     /** A bare address: `/health` names the host; a Connect grant enrolls it when possible. */
     suspend fun openAddress(url: String): OpenHostResult
 

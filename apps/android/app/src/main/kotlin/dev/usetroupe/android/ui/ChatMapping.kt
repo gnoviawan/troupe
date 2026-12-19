@@ -1,0 +1,219 @@
+package dev.usetroupe.android.ui
+
+import dev.usetroupe.android.core.data.domain.AgentStatus
+import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.PermissionCard
+import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.RunState
+import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.TranscriptItem
+import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.model.PermissionOptionKind
+import dev.usetroupe.android.feature.chat.composer.AgentChoice
+import dev.usetroupe.android.feature.chat.composer.AgentGroup
+import dev.usetroupe.android.feature.chat.composer.AgentOption
+import dev.usetroupe.android.feature.chat.composer.ComposerNotice
+import dev.usetroupe.android.feature.chat.composer.LauncherBanner
+import dev.usetroupe.android.feature.chat.composer.ModelChoice
+import dev.usetroupe.android.feature.chat.composer.ModelListState
+import dev.usetroupe.android.feature.chat.composer.ModelPickerState
+import dev.usetroupe.android.feature.chat.composer.OptionChoice
+import dev.usetroupe.android.feature.chat.composer.PermissionChoice
+import dev.usetroupe.android.feature.chat.composer.PermissionKind
+import dev.usetroupe.android.feature.chat.composer.PermissionRequest
+import dev.usetroupe.android.feature.chat.transcript.ChatPhase
+import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
+import dev.usetroupe.android.feature.chat.transcript.EmptyHero
+import dev.usetroupe.android.feature.chat.transcript.OlderHistory
+import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
+import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.composer.QueuedPrompt as UiQueuedPrompt
+
+/**
+ * Pure projections of W2's transcript, prompt and picker state onto the F3a transcript and F4
+ * composer/launcher contracts.
+ */
+object ChatMapping {
+    /** The id the composer's Mode row uses; the host's mode list is not a config option. */
+    const val MODE_OPTION_ID = "mode"
+
+    /** Where opening a chat stands before the model exists. */
+    sealed interface Opening {
+        data object Loading : Opening
+
+        data class Failed(val message: String) : Opening
+
+        data object Open : Opening
+    }
+
+    fun transcript(
+        model: TranscriptModel?,
+        opening: Opening,
+        olderPhase: OlderHistoryPhase,
+        projectName: String?,
+        quick: Boolean,
+    ): ChatTranscriptUiState {
+        val hero = EmptyHero(projectName = projectName, quick = quick)
+        val phase = when {
+            opening is Opening.Failed -> ChatPhase.RestoreFailed(opening.message)
+            model == null || opening == Opening.Loading -> ChatPhase.Restoring
+            model.gone -> ChatPhase.SessionGone
+            else -> ChatPhase.Ready
+        }
+        if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero)
+        return ChatTranscriptUiState(
+            phase = phase,
+            rows = rows(model),
+            runningIndicator = model.busy,
+            olderHistory = OlderHistory(phase = olderPhase, atHead = !model.hasOlder),
+            hero = hero,
+            notesEnabled = false,
+            filePathLinks = false,
+        )
+    }
+
+    /**
+     * One row per item, in log order. User messages and reply text are F3a rows; tool calls,
+     * thoughts, plans and agent errors are agent-work rows. A permission card is answered in the
+     * composer, so it draws no transcript row.
+     */
+    fun rows(model: TranscriptModel): List<TranscriptRow> {
+        val rows = ArrayList<TranscriptRow>()
+        val lastReplyKey = model.items.lastOrNull { it is TranscriptItem.AssistantText }?.key
+        for (turn in model.turns) {
+            val replies = turn.items.filterIsInstance<TranscriptItem.AssistantText>()
+            val tailKey = replies.lastOrNull()?.key
+            val turnText = replies.joinToString("\n\n") { it.text }
+            for (item in turn.items) {
+                when (item) {
+                    is TranscriptItem.UserMessage -> rows += TranscriptRow.User(
+                        key = item.key,
+                        messageId = item.turnId?.value ?: item.key,
+                        text = item.text,
+                    )
+                    is TranscriptItem.AssistantText -> rows += TranscriptRow.Assistant(
+                        key = item.key,
+                        messageId = item.messageId ?: item.key,
+                        markdown = item.text,
+                        streaming = item.streaming && item.key == lastReplyKey,
+                        turnTail = item.key == tailKey,
+                        lastReply = item.key == lastReplyKey,
+                        retryOffered = false,
+                        turnText = turnText,
+                    )
+                    is TranscriptItem.Permission -> Unit
+                    else -> rows += TranscriptRow.AgentWork(item.key, WorkItems.of(item))
+                }
+            }
+        }
+        return rows
+    }
+
+    fun permissionKind(kind: PermissionOptionKind): PermissionKind = when (kind.value) {
+        "allow_once" -> PermissionKind.AllowOnce
+        "allow_always" -> PermissionKind.AllowAlways
+        "reject_once" -> PermissionKind.RejectOnce
+        "reject_always" -> PermissionKind.RejectAlways
+        else -> PermissionKind.Other
+    }
+
+    fun permission(card: PermissionCard): PermissionRequest = PermissionRequest(
+        requestId = card.requestId,
+        toolTitle = card.title.ifBlank { card.toolCallId ?: "this action" },
+        options = card.options.map { PermissionChoice(it.optionId, it.name, permissionKind(it.kind)) },
+    )
+
+    /** The failed-turn band: the turn's own error, else a refused send. */
+    fun notice(model: TranscriptModel?, prompt: PromptState): ComposerNotice? {
+        val turnError = model?.lastError?.takeIf { model.runState == RunState.Failed }
+        if (turnError != null) {
+            return ComposerNotice.TurnError(message = turnError.message, code = turnError.code?.toString(), data = turnError.providerCode)
+        }
+        val sendError = prompt.lastError ?: return null
+        return ComposerNotice.TurnError(message = sendError.message, code = sendError.code)
+    }
+
+    fun queue(prompt: PromptState): List<UiQueuedPrompt> =
+        prompt.queued.map { UiQueuedPrompt(id = it.id, summary = it.preview) }
+
+    /** `selector-model.ts` `AGENT_GROUPS`: ready, needs setup, install. */
+    fun group(entry: ComposerAgentEntry): AgentGroup = when (entry.status) {
+        AgentStatus.Ready -> if (entry.ready) AgentGroup.Ready else AgentGroup.Setup
+        AgentStatus.InstallRequired -> AgentGroup.Install
+        AgentStatus.NeedsRuntime, AgentStatus.ManualInstall, AgentStatus.Unavailable -> AgentGroup.Setup
+    }
+
+    fun agents(entries: List<ComposerAgentEntry>): List<AgentChoice> =
+        entries.map { AgentChoice(id = it.configId, name = it.name, group = group(it)) }
+
+    /**
+     * The chat's picker: the live controls (models, mode, effort) of [controls] on the agent the
+     * chat runs. Navigation fields stay at their defaults; the ViewModel keeps its own.
+     */
+    fun picker(
+        agentKey: String,
+        agentName: String,
+        controls: SessionControls,
+        entries: List<ComposerAgentEntry>,
+        enabled: Boolean,
+        emptyChat: Boolean,
+    ): ModelPickerState {
+        val choices = controls.modelChoices
+        val current = controls.currentModelId
+        val models = if (choices.isEmpty()) {
+            ModelListState.NoChoice
+        } else {
+            ModelListState.Loaded(choices.map { (id, name) -> ModelChoice(id, name) }, current)
+        }
+        val label = choices.firstOrNull { it.first == current }?.second ?: agentName
+        val options = buildList {
+            controls.modes?.let { modes ->
+                add(
+                    AgentOption.Choice(
+                        id = MODE_OPTION_ID,
+                        label = "Mode",
+                        value = modes.currentModeId,
+                        choices = modes.availableModes.map { OptionChoice(it.id, it.name, it.description) },
+                        isMode = true,
+                    ),
+                )
+            }
+            controls.thoughtLevelOption?.let { option ->
+                add(
+                    AgentOption.Choice(
+                        id = option.id,
+                        label = option.name,
+                        value = (option.currentValue as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty(),
+                        choices = option.flatOptions.map { OptionChoice(it.value, it.name, it.description) },
+                    ),
+                )
+            }
+        }
+        val effort = controls.thoughtLevelOption?.let { option ->
+            val value = (option.currentValue as? kotlinx.serialization.json.JsonPrimitive)?.content
+            option.flatOptions.firstOrNull { it.value == value }?.name
+        }
+        return ModelPickerState(
+            agentId = agentKey,
+            agentName = agentName,
+            label = label,
+            effortLabel = effort,
+            modeId = controls.currentModeId,
+            enabled = enabled,
+            agents = agents(entries),
+            models = models,
+            options = options,
+            emptyChat = emptyChat,
+        )
+    }
+
+    /** The launcher banner for an agent that cannot start yet (`launcher/banners.tsx`). */
+    fun banner(entry: ComposerAgentEntry?): LauncherBanner? = when {
+        entry == null -> null
+        entry.ready -> null
+        entry.status == AgentStatus.InstallRequired -> LauncherBanner.installRequired(entry.name)
+        entry.status == AgentStatus.NeedsRuntime ->
+            LauncherBanner.runtimeRequired(entry.unavailableReason ?: "${entry.name} needs a runtime.", uv = entry.runtimeLauncher == "uvx")
+        else -> LauncherBanner.unavailable(entry.unavailableReason)
+    }
+}

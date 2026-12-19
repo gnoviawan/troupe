@@ -31,6 +31,21 @@ sealed interface SignInState {
     data class Failed(val message: String) : SignInState
 }
 
+/** Sign-in as the hosts ViewModel drives it. */
+interface SignInPort {
+    val state: StateFlow<SignInState>
+
+    fun start()
+
+    fun reopenBrowser()
+
+    fun pollNow()
+
+    fun cancel()
+
+    fun reset()
+}
+
 /** Where a signed-in session goes; the app stores it sealed (`ConnectSessionStore`). */
 fun interface SignInSink {
     suspend fun signedIn(outcome: PollOutcome.Authenticated, connectUrl: String)
@@ -51,9 +66,9 @@ class SignInCoordinator(
     private val clock: () -> Long = System::currentTimeMillis,
     private val intervalMs: Long = POLL_INTERVAL_MS,
     private val deadlineMs: Long = DEADLINE_MS,
-) {
+) : SignInPort {
     private val _state = MutableStateFlow<SignInState>(SignInState.Idle)
-    val state: StateFlow<SignInState> = _state.asStateFlow()
+    override val state: StateFlow<SignInState> = _state.asStateFlow()
 
     private val _openUrl = MutableSharedFlow<String>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -63,29 +78,29 @@ class SignInCoordinator(
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var job: Job? = null
 
-    fun start() {
+    override fun start() {
         if (job?.isActive == true) return
         job = scope.launch { run() }
     }
 
     /** Re-open the sign-in page while waiting. */
-    fun reopenBrowser() {
+    override fun reopenBrowser() {
         (_state.value as? SignInState.Waiting)?.let { _openUrl.tryEmit(it.startUrl) }
     }
 
     /** Poll at once (the app came back to the foreground). */
-    fun pollNow() {
+    override fun pollNow() {
         wake.trySend(Unit)
     }
 
-    fun cancel() {
+    override fun cancel() {
         job?.cancel()
         job = null
         _state.value = SignInState.Idle
     }
 
     /** Clears a failure so the gate shows its idle state. */
-    fun reset() {
+    override fun reset() {
         if (job?.isActive != true) _state.value = SignInState.Idle
     }
 
