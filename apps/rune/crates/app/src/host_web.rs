@@ -246,6 +246,9 @@ impl Host {
         self.fetched.borrow_mut().extend(replies.fetched);
         self.media.borrow_mut().extend(replies.media);
         self.streamed.borrow_mut().extend(replies.streamed);
+        for (call, payload) in replies.calls {
+            crate::host_plaintext::GatedHost::send_socket_call(self, call, payload);
+        }
         outputs
     }
 
@@ -332,7 +335,11 @@ impl crate::host_plaintext::GatedHost for Host {
         let extra = self.extra_headers();
         let refused = self.refused.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let result = client::web::http_get_bytes_with(&config, &raw_path(&path), &extra).await;
+            let (on, headers) = (&config, extra.as_slice());
+            let (path, result) = crate::media_read::read_windows(path, move |window| async move {
+                client::web::http_get_window_with(on, &window, headers).await
+            })
+            .await;
             let held_path = path.clone();
             crate::host_session_backstop::route(
                 &config,

@@ -198,3 +198,54 @@ fn route_status_and_socket_failures_read_like_http() {
     assert!(matches!(results[2], Err(HttpError::Network(_))), "a lost link is retried, not refused");
     assert!(matches!(results[3], Err(HttpError::Refused { status: 413, .. })));
 }
+
+#[test]
+fn a_large_media_read_asks_for_one_window_per_call() {
+    let mut host = e2ee_only_host();
+    admit(&mut host, Held::Media("/p/clip.mp4".into()));
+    let (first, payload) = host.calls.pop().expect("the first window's call");
+    assert_eq!(payload["path"], "/fs/raw?path=%2Fp%2Fclip.mp4&offset=0&length=2097152");
+    let window = vec![1u8; 2 * 1024 * 1024];
+    let (_, replies) =
+        host.socket.intercept(vec![Output::Reply { call: first, result: reply(206, "video/mp4", &window) }]);
+    assert!(replies.media.is_empty(), "a full window does not end the read");
+    let [(second, payload)] = replies.calls.as_slice() else {
+        panic!("one call for the next window, got {:?}", replies.calls.len());
+    };
+    assert_eq!(payload["method"], "GET");
+    assert_eq!(payload["path"], "/fs/raw?path=%2Fp%2Fclip.mp4&offset=2097152&length=2097152");
+    let (_, replies) =
+        host.socket.intercept(vec![Output::Reply { call: *second, result: reply(206, "video/mp4", b"end") }]);
+    assert!(replies.calls.is_empty());
+    assert_eq!(replies.media, vec![("/p/clip.mp4".to_owned(), Ok([window, b"end".to_vec()].concat()))]);
+}
+
+#[test]
+fn a_socket_media_read_ends_on_416_and_fails_with_a_failed_window() {
+    let mut host = e2ee_only_host();
+    admit(&mut host, Held::Media("/p/a.mp4".into()));
+    admit(&mut host, Held::Media("/p/b.mp4".into()));
+    let first: Vec<CallId> = host.calls.iter().map(|(call, _)| *call).collect();
+    let window = vec![1u8; 2 * 1024 * 1024];
+    let (_, replies) = host.socket.intercept(vec![
+        Output::Reply { call: first[0], result: reply(206, "video/mp4", &window) },
+        Output::Reply { call: first[1], result: reply(206, "video/mp4", &window) },
+    ]);
+    let next: Vec<CallId> = replies.calls.iter().map(|(call, _)| *call).collect();
+    let (_, replies) = host.socket.intercept(vec![
+        Output::Reply { call: next[0], result: reply(416, "text/plain", b"") },
+        Output::Reply { call: next[1], result: ws_error("HTTP_INVOKE_TOO_LARGE") },
+    ]);
+    assert_eq!(replies.media[0], ("/p/a.mp4".to_owned(), Ok(window)));
+    assert_eq!(
+        replies.media[1],
+        (
+            "/p/b.mp4".to_owned(),
+            Err(HttpError::Refused {
+                status: 413,
+                code: "HTTP_INVOKE_TOO_LARGE".into(),
+                message: "HTTP_INVOKE_TOO_LARGE message".into(),
+            })
+        )
+    );
+}

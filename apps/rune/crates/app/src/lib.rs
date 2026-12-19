@@ -339,6 +339,7 @@ mod sidebar_sync;
 mod mcp_icons;
 mod mcp_install;
 mod mcp_install_view;
+mod media_read;
 mod model_sheet;
 #[cfg(test)]
 mod model_sheet_tests;
