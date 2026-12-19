@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.chat.work
 
+import dev.usetroupe.android.feature.chat.ContentMemo
+
 /*
  * Line diff for edit cards, ported from `components/chat/tool-call-format.ts:205-528`: trim shared
  * edges, LCS when the middle fits the work bound, else a patience-style anchor chain, else a
@@ -188,7 +190,22 @@ private fun foldContext(ops: List<EditOp>, contextLines: Int): List<DiffLine> {
  * The changed lines of an edit with 3 lines of context, from full file contents. No old text is a
  * new file (all added); empty new text is a deletion (all removed) (`diffLines`, `:486-502`).
  */
-fun diffLines(oldText: String?, newText: String): List<DiffLine> {
+fun diffLines(oldText: String?, newText: String): List<DiffLine> =
+    DiffMemo.lines.getOrPut(DiffKey(oldText, newText)) { computeDiffLines(oldText, newText) }
+
+/** The texts of one edit. Equal texts are usually the same instances, so a hit costs no string compare. */
+private data class DiffKey(val oldText: String?, val newText: String)
+
+/**
+ * Diffs by content. An edit card's stat is read by every work update (changed files, the card's
+ * summary) and its rows by every composition of the card; both are full-file diffs.
+ */
+internal object DiffMemo {
+    val lines = ContentMemo<Any, List<DiffLine>>(64)
+    val counts = ContentMemo<Any, LineStat>(512)
+}
+
+private fun computeDiffLines(oldText: String?, newText: String): List<DiffLine> {
     val oldLines = splitLines(oldText ?: "")
     val newLines = splitLines(newText)
     if (oldText.isNullOrEmpty()) {
@@ -201,7 +218,10 @@ fun diffLines(oldText: String?, newText: String): List<DiffLine> {
 }
 
 /** Real added / removed line counts from the same bounded diff (`diffLineCounts`, `:509-534`). */
-fun diffLineCounts(oldText: String?, newText: String): LineStat {
+fun diffLineCounts(oldText: String?, newText: String): LineStat =
+    DiffMemo.counts.getOrPut(DiffKey(oldText, newText)) { computeDiffLineCounts(oldText, newText) }
+
+private fun computeDiffLineCounts(oldText: String?, newText: String): LineStat {
     val oldLines = splitLines(oldText ?: "")
     val newLines = splitLines(newText)
     if (oldText.isNullOrEmpty()) return LineStat(newLines.size, 0)

@@ -177,6 +177,8 @@ internal fun ProseText(
         }
     }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    // One map per theme, not per recomposition: a new map makes BasicText update its node.
+    val inlineContent = remember(colors) { proseInlineContent(colors) }
     val codeFill = colors.muted.copy(alpha = 0.55f)
     val fading = words.isNotEmpty()
     BasicText(
@@ -184,7 +186,7 @@ internal fun ProseText(
         style = style.copy(color = color),
         softWrap = softWrap,
         overflow = TextOverflow.Clip,
-        inlineContent = proseInlineContent(colors),
+        inlineContent = inlineContent,
         onTextLayout = { layout = it },
         modifier = modifier
             .then(if (fading) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) else Modifier)

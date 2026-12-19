@@ -37,6 +37,26 @@ internal object TranscriptFollow {
     fun jumpLabel(unread: Int): String = if (unread > 0) "Scroll to latest ($unread new)" else "Scroll to latest"
 
     /**
+     * Where the reader's first visible row went when [new] keys replaced [old] keys, for the one
+     * case LazyColumn cannot follow by itself: the first visible key is gone. Older history does
+     * that: the leading turn's work row is keyed by its first item until the page above brings its
+     * user message, then by that message. The row after it in [old] that survived marks the place,
+     * stepped back by the rows between. Null when the first visible key survived (the list keeps
+     * its place by key) or nothing after it did.
+     */
+    fun anchorAfterRekey(old: List<String>, new: List<String>, firstVisible: Int): Int? {
+        if (firstVisible !in old.indices) return null
+        val index = HashMap<String, Int>(new.size * 2)
+        new.forEachIndexed { i, key -> index[key] = i }
+        if (old[firstVisible] in index) return null
+        for (j in firstVisible + 1 until old.size) {
+            val at = index[old[j]] ?: continue
+            return (at - (j - firstVisible)).coerceAtLeast(0)
+        }
+        return null
+    }
+
+    /**
      * Fetch older history when the first row is on screen, the list scrolls, the reader is not
      * pinned, the head is not loaded and no page is in flight (`ChatMessageList.tsx:308-327`).
      */
