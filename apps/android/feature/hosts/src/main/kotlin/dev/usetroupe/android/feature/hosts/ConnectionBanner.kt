@@ -31,17 +31,28 @@ import dev.usetroupe.android.core.design.troupeShadow
 
 /**
  * The chat panel's connection strip (`components/chat/AgentChatPanel.tsx:960-1003`): the
- * "Resuming chat…" row under the header, and the pill at the top-right of the transcript.
+ * "Resuming chat…" row under the header, and the pill over the top-right of [content].
  *
  * The pill is shown by the wiring only after the PWA's 1s grace while reconnecting, and at once for
- * `host-offline`; this composable draws what the state says.
+ * `host-offline`; this composable draws what the state says. [content] is the transcript (or any
+ * surface) the pill overlays, so it never pushes the transcript down the way a stacked row would.
  */
 @Composable
-fun ConnectionBanner(state: ConnectionBannerUiState, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth()) {
+fun ConnectionBanner(
+    state: ConnectionBannerUiState,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit = {},
+) {
+    Column(modifier.fillMaxSize()) {
         if (state.resuming) ResumingChatRow()
-        Box(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp), contentAlignment = Alignment.TopEnd) {
-            if (state.transport != null) TransportPill(state.transport)
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            content()
+            if (state.transport != null) {
+                TransportPill(
+                    state.transport,
+                    Modifier.align(Alignment.TopEnd).padding(start = 8.dp, end = 8.dp, top = 8.dp),
+                )
+            }
         }
     }
 }

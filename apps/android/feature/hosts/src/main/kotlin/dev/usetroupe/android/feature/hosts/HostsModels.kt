@@ -15,7 +15,7 @@ import androidx.compose.runtime.Immutable
 enum class HostStatusWord { Online, Connecting, Offline, NeedsYou, NotSetUp, LinkLost, Off }
 
 /** `shared/remote-access/status.ts:65-69`: the lamp beside the word. */
-enum class HostLamp { Connection, Spinner, Muted, Warning, None }
+enum class HostLamp { Connection, Spinner, Muted, Warning, Success, None }
 
 /** `HostSwitcherRow.tsx`: the one tag a row can carry. */
 enum class HostTag { ThisComputer, ThisWindow }

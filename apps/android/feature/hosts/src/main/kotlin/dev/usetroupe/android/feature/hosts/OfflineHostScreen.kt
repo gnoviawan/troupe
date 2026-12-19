@@ -228,10 +228,15 @@ private fun OfflineBanner(state: OfflineHostChatsUi, onEvent: (OfflineHostChatsE
             .border(TroupeHairline.Regular, colors.warning.copy(alpha = 0.3f), TroupeRadii.LgShape)
             .background(colors.warning.copy(alpha = 0.1f))
             .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = colors.warning, modifier = Modifier.size(14.dp))
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = colors.warning,
+            modifier = Modifier.padding(top = 2.dp).size(14.dp),
+        )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = HostsCopy.OFFLINE_SAVED_CHATS,
@@ -254,6 +259,7 @@ private fun OfflineBanner(state: OfflineHostChatsUi, onEvent: (OfflineHostChatsE
             variant = TroupeButtonVariant.Secondary,
             size = TroupeButtonSize.Touch,
             enabled = !state.reconnecting,
+            modifier = Modifier.align(Alignment.CenterVertically),
         ) {
             val tint = LocalContentColor.current
             when {

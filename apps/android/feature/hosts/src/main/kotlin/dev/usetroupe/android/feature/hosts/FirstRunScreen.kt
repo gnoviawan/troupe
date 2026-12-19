@@ -213,8 +213,8 @@ private fun AppearanceTrack(dark: Boolean, onChange: (Boolean) -> Unit) {
             .padding(2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        AppearanceSegment(HostsCopy.APPEARANCE_DARK, !dark, { onChange(true) })
-        AppearanceSegment(HostsCopy.APPEARANCE_LIGHT, dark, { onChange(false) })
+        AppearanceSegment(HostsCopy.APPEARANCE_DARK, dark, { onChange(true) })
+        AppearanceSegment(HostsCopy.APPEARANCE_LIGHT, !dark, { onChange(false) })
     }
 }
 
@@ -299,33 +299,34 @@ private fun AgentsStep(state: FirstRunUiState, onEvent: (FirstRunEvent) -> Unit)
 
         OnboardingFooter(
             back = { onEvent(FirstRunEvent.Back) },
-            start = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TroupeButton(
-                        text = HostsCopy.AGENTS_SET_UP_LATER,
-                        onClick = { onEvent(FirstRunEvent.SetUpLater) },
-                        variant = TroupeButtonVariant.Ghost,
-                        size = TroupeButtonSize.Sm,
-                    )
-                    val chosen = state.agents.firstOrNull { it.id == state.chosenAgentId }
-                    TroupeButton(
-                        text = if (chosen != null) {
-                            HostsCopy.fill(HostsCopy.AGENTS_CONTINUE_WITH, mapOf("agent" to chosen.name))
-                        } else {
-                            HostsCopy.AGENTS_CONTINUE
-                        },
-                        onClick = { onEvent(FirstRunEvent.Continue) },
-                        variant = TroupeButtonVariant.Primary,
-                        size = TroupeButtonSize.Sm,
-                        enabled = chosen != null && !state.busy,
-                    )
-                }
+            actions = {
+                val chosen = state.agents.firstOrNull { it.id == state.chosenAgentId }
+                TroupeButton(
+                    text = if (chosen != null) {
+                        HostsCopy.fill(HostsCopy.AGENTS_CONTINUE_WITH, mapOf("agent" to chosen.name))
+                    } else {
+                        HostsCopy.AGENTS_CONTINUE
+                    },
+                    onClick = { onEvent(FirstRunEvent.Continue) },
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = TroupeButtonVariant.Primary,
+                    size = TroupeButtonSize.Touch,
+                    enabled = chosen != null && !state.busy,
+                )
+            },
+            secondaryAction = {
+                TroupeButton(
+                    text = HostsCopy.AGENTS_SET_UP_LATER,
+                    onClick = { onEvent(FirstRunEvent.SetUpLater) },
+                    variant = TroupeButtonVariant.Ghost,
+                    size = TroupeButtonSize.Sm,
+                )
             },
         )
     }
 }
 
-/** `AgentSetupRow.tsx:241-274`: a ready row is tappable; the action sits at the right. */
+/** `AgentSetupRow.tsx:241-274`: a ready row is tappable; status and action sit under the name. */
 @Composable
 private fun AgentOptionRow(
     agent: FirstRunAgentUi,
@@ -347,10 +348,12 @@ private fun AgentOptionRow(
                 TroupeRadii.LgShape,
             )
             .then(if (ready) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .alpha(if (ready || chosen) 1f else 0.75f),
+            .alpha(if (ready || chosen) 1f else 0.75f)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -373,9 +376,17 @@ private fun AgentOptionRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Spacer(Modifier.weight(1f))
             StatusWord(
                 text = HostsLogic.agentStatusWord(agent.status),
-                lamp = if (agent.status == AgentStatus.Checking) HostLamp.Spinner else HostLamp.Muted,
+                lamp = agentLamp(agent.status),
+                warning = agentNeedsAttention(agent.status),
             )
             if (agent.actionLabel != null) {
                 TroupeButton(
@@ -393,6 +404,19 @@ private fun AgentOptionRow(
             }
         }
     }
+}
+
+/** `StatusWord` tones for the agent list: green when ready, warning when the row needs the user. */
+private fun agentLamp(status: AgentStatus): HostLamp = when (status) {
+    AgentStatus.Ready -> HostLamp.Success
+    AgentStatus.Checking -> HostLamp.Spinner
+    AgentStatus.NeedsSignIn, AgentStatus.NeedsUv, AgentStatus.NeedsNode -> HostLamp.Warning
+    AgentStatus.NotInstalled, AgentStatus.NotAvailable -> HostLamp.Muted
+}
+
+private fun agentNeedsAttention(status: AgentStatus): Boolean = when (status) {
+    AgentStatus.NeedsSignIn, AgentStatus.NeedsUv, AgentStatus.NeedsNode -> true
+    else -> false
 }
 
 /** `ProjectStep.tsx:113-144`: choose a folder, or create one, then Continue. */
@@ -424,7 +448,7 @@ private fun ProjectStep(state: FirstRunUiState, onEvent: (FirstRunEvent) -> Unit
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
                                 text = state.project.path,
-                                style = type.code.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                                style = type.code.copy(lineHeight = 18.sp),
                                 color = colors.mutedForeground,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -465,22 +489,22 @@ private fun ProjectStep(state: FirstRunUiState, onEvent: (FirstRunEvent) -> Unit
 
         OnboardingFooter(
             back = { onEvent(FirstRunEvent.Back) },
-            start = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TroupeButton(
-                        text = HostsCopy.PROJECT_SKIP,
-                        onClick = { onEvent(FirstRunEvent.SkipProject) },
-                        variant = TroupeButtonVariant.Ghost,
-                        size = TroupeButtonSize.Sm,
-                    )
-                    TroupeButton(
-                        text = HostsCopy.CONTINUE,
-                        onClick = { onEvent(FirstRunEvent.Continue) },
-                        variant = TroupeButtonVariant.Primary,
-                        size = TroupeButtonSize.Sm,
-                        enabled = state.project != null && !state.busy,
-                    )
-                }
+            actions = {
+                TroupeButton(
+                    text = HostsCopy.CONTINUE,
+                    onClick = { onEvent(FirstRunEvent.Continue) },
+                    variant = TroupeButtonVariant.Primary,
+                    size = TroupeButtonSize.Sm,
+                    enabled = state.project != null && !state.busy,
+                )
+            },
+            secondaryAction = {
+                TroupeButton(
+                    text = HostsCopy.PROJECT_SKIP,
+                    onClick = { onEvent(FirstRunEvent.SkipProject) },
+                    variant = TroupeButtonVariant.Ghost,
+                    size = TroupeButtonSize.Sm,
+                )
             },
         )
     }
@@ -517,25 +541,30 @@ private fun ProjectChoice(
     }
 }
 
-/** `OnboardingFrame.tsx:108`: Back on the left, the step's own actions on the right. */
+/**
+ * `OnboardingFrame.tsx:108`: Back on the left with the quiet action, then the step's primary action
+ * under it at full width. The PWA lets the footer wrap; on a 364dp phone at the 15px floor the
+ * `Continue with {agent}` label no longer fits beside Back, so the primary action gets its own row.
+ */
 @Composable
 private fun OnboardingFooter(
     back: () -> Unit,
-    start: @Composable () -> Unit,
+    actions: @Composable () -> Unit,
+    secondaryAction: (@Composable () -> Unit)? = null,
 ) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        TroupeButton(
-            text = HostsCopy.BACK_LABEL,
-            onClick = back,
-            variant = TroupeButtonVariant.Ghost,
-            size = TroupeButtonSize.Sm,
-            leadingIcon = TroupeIcons.ArrowLeft,
-        )
-        start()
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TroupeButton(
+                text = HostsCopy.BACK_LABEL,
+                onClick = back,
+                variant = TroupeButtonVariant.Ghost,
+                size = TroupeButtonSize.Sm,
+                leadingIcon = TroupeIcons.ArrowLeft,
+            )
+            Spacer(Modifier.weight(1f))
+            secondaryAction?.invoke()
+        }
+        actions()
     }
 }
 

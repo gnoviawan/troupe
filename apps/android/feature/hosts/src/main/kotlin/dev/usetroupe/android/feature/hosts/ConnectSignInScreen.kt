@@ -58,18 +58,17 @@ fun ConnectSignInScreen(state: ConnectSignInUiState, onEvent: (ConnectSignInEven
                     busy = busy,
                 )
                 if (state.stage == ConnectGateStage.WaitingInBrowser) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = HostsCopy.FINISH_SIGNING_IN,
                             style = type.caption,
                             color = colors.mutedForeground,
-                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             TroupeButton(
                                 text = HostsCopy.CONTINUE_TO_GITHUB,
                                 onClick = { onEvent(ConnectSignInEvent.ContinueToGithub) },

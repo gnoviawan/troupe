@@ -42,7 +42,7 @@ class HostsScreensScreenshotTest {
     private fun capture(name: String, dark: Boolean = true, content: @Composable () -> Unit) {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
-                Box(Modifier.fillMaxSize()) { content() }
+                Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) { content() }
             }
         }
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
@@ -55,17 +55,17 @@ class HostsScreensScreenshotTest {
     // --- 14a / 14b transport banners ------------------------------------------
     @Test
     fun serverUnreachable15s() = capture("14a_server_unreachable_15s_dark") {
-        ChatBackdrop { ConnectionBanner(HostsFakes.resumingBanner) }
+        ChatBackdrop(HostsFakes.resumingBanner) { Transcript() }
     }
 
     @Test
     fun serverUnreachable30s() = capture("14b_server_unreachable_30s_dark") {
-        ChatBackdrop { ConnectionBanner(HostsFakes.reconnectingBanner) }
+        ChatBackdrop(HostsFakes.reconnectingBanner) { Transcript() }
     }
 
     @Test
     fun hostOfflinePill() = capture("14c_host_offline_dark") {
-        ChatBackdrop { ConnectionBanner(HostsFakes.hostOfflineBanner) }
+        ChatBackdrop(HostsFakes.hostOfflineBanner) { Transcript() }
     }
 
     // --- host picker -----------------------------------------------------------
@@ -272,7 +272,7 @@ class HostsScreensScreenshotTest {
  * here.
  */
 @Composable
-private fun ChatBackdrop(banner: @Composable () -> Unit) {
+private fun ChatBackdrop(banner: ConnectionBannerUiState, transcript: @Composable () -> Unit) {
     val colors = TroupeTheme.colors
     Column(Modifier.fillMaxSize().background(colors.background)) {
         Row(
@@ -284,7 +284,7 @@ private fun ChatBackdrop(banner: @Composable () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(
                     "[SUBAGENTS:60] Review t…",
-                    style = TroupeTheme.typography.sheetRowTitle,
+                    style = TroupeTheme.typography.sheetRowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
                     color = colors.foreground,
                 )
                 Text("webapp-16bf · main", style = TroupeTheme.typography.caption, color = colors.mutedForeground)
@@ -292,7 +292,14 @@ private fun ChatBackdrop(banner: @Composable () -> Unit) {
             dev.usetroupe.android.core.design.TroupeIconButton(TroupeIcons.ChatEdit, "New chat", onClick = {}, iconSize = 20.dp)
             dev.usetroupe.android.core.design.TroupeIconButton(TroupeIcons.MoreHorizontal, "More", onClick = {}, iconSize = 20.dp)
         }
-        banner()
+        ConnectionBanner(banner) { transcript() }
+    }
+}
+
+@Composable
+private fun Transcript() {
+    val colors = TroupeTheme.colors
+    Column(Modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), contentAlignment = Alignment.CenterEnd) {
             Text(
                 "[SUBAGENTS:60] Review the auth flow with two reviewers",

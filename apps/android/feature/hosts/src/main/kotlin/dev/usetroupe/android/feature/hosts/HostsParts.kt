@@ -80,6 +80,7 @@ fun Lamp(lamp: HostLamp, modifier: Modifier = Modifier, size: Dp = 6.dp) {
     when (lamp) {
         HostLamp.Connection -> Dot(colors.connection, modifier, size)
         HostLamp.Warning -> Dot(colors.warning, modifier, size)
+        HostLamp.Success -> Dot(colors.success, modifier, size)
         HostLamp.Muted -> Dot(colors.mutedForeground.copy(alpha = 0.5f), modifier, size)
         HostLamp.Spinner -> TroupeSpinner(modifier = modifier, size = size + 3.dp)
         HostLamp.None -> Spacer(modifier.size(size))
