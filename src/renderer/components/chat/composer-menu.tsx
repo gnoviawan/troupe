@@ -123,9 +123,13 @@ export const ComposerMenu = forwardRef<ComposerMenuHandle, ComposerMenuProps>(
     const clampedHighlight = flat.length === 0 ? 0 : Math.min(highlight, flat.length - 1)
     const activeOptionId = flat.length > 0 ? `${listboxId}-opt-${clampedHighlight}` : null
 
+    // A new row list (the filter changed, a listing loaded) starts at the top,
+    // where the slash menu ranks its best match.
+    const rowsKey = flat.map((row) => row.item.key).join('\n')
+    // biome-ignore lint/correctness/useExhaustiveDependencies: rowsKey is the trigger, not a value read inside.
     useEffect(() => {
-      setHighlight((h) => (flat.length === 0 ? 0 : Math.min(h, flat.length - 1)))
-    }, [flat.length])
+      setHighlight(0)
+    }, [rowsKey])
 
     useEffect(() => {
       const el = listRef.current?.querySelector<HTMLElement>(`[data-idx="${highlight}"]`)
