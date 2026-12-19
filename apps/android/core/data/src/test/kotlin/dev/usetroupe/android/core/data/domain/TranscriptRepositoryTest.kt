@@ -7,6 +7,8 @@ import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.SessionUpdate
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -39,7 +41,7 @@ class TranscriptRepositoryTest {
                 CachedEvent(10, WsCodec.encodeServerFrame(Fixtures.wire(Fixtures.MESSAGE_CHUNK)).toString()),
             )
             link.failWith(WsRequestType.GetSessionPayloadTail, RequestFailure.NotConnected)
-            val repo = TranscriptRepository(link, "host-fixture", backgroundScope, cache)
+            val repo = TranscriptRepository(link, "host-fixture", backgroundScope, cache, compute = UnconfinedTestDispatcher(testScheduler))
 
             val model = repo.open(chat).value
             runCurrent()
@@ -59,7 +61,7 @@ class TranscriptRepositoryTest {
         runTest(UnconfinedTestDispatcher()) {
             val link = FakeHostLink()
             link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
-            val repo = TranscriptRepository(link, "host-fixture", backgroundScope)
+            val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
             val ends = mutableListOf<TurnEnded>()
             val endsJob = backgroundScope.launch { repo.turnEnds.toList(ends) }
 
@@ -93,7 +95,7 @@ class TranscriptRepositoryTest {
     fun `a snapshot reset replaces the transcript and moves the cursor`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
-        val repo = TranscriptRepository(link, "host-fixture", backgroundScope)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
         repo.open(chat)
         runCurrent()
 
@@ -113,7 +115,7 @@ class TranscriptRepositoryTest {
     fun `gone marks the chat gone and keeps the last transcript`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
-        val repo = TranscriptRepository(link, "host-fixture", backgroundScope)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
         repo.open(chat)
         runCurrent()
 
@@ -131,7 +133,7 @@ class TranscriptRepositoryTest {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
         link.respond(WsRequestType.GetSessionPayloadBefore, Fixtures.history(Fixtures.HISTORY_BEFORE_LAST))
-        val repo = TranscriptRepository(link, "host-fixture", backgroundScope)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
         repo.open(chat)
         runCurrent()
 
@@ -157,7 +159,7 @@ class TranscriptRepositoryTest {
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
         val cache = FakeTranscriptCache()
         cache.chats[chat.value] = cache.cachedChat(chat.value, lastSeq = 62, epoch = "e07754a6-7529-42cf-9d37-1f82a4298cc2")
-        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, cache)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, cache, compute = UnconfinedTestDispatcher(testScheduler))
         repo.open(chat)
         runCurrent()
 
@@ -181,7 +183,7 @@ class TranscriptRepositoryTest {
     fun `opening the same chat twice does not subscribe twice`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
-        val repo = TranscriptRepository(link, "host-fixture", backgroundScope)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
 
         val first = repo.open(chat)
         val second = repo.open(chat)
@@ -196,7 +198,7 @@ class TranscriptRepositoryTest {
     fun `closing a chat closes its stream`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
-        val repo = TranscriptRepository(link, "host-fixture", backgroundScope)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
         repo.open(chat)
         runCurrent()
 
@@ -205,5 +207,64 @@ class TranscriptRepositoryTest {
 
         assertTrue(link.stream(chat.value).closed)
         assertNull(repo.observe(chat))
+    }
+
+    private fun chunkAt(seq: Long, text: String) = Fixtures.at(
+        """{"sid":"sess-b9ac9edb","seq":$seq,"type":"message_chunk","payload":{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}","role":"agent","content":{"type":"text","text":"$text"},"messageId":"m9"}}""",
+    )
+
+    @Test
+    fun `live events that land while an older page loads are kept`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+        link.respond(WsRequestType.GetSessionPayloadBefore, Fixtures.history(Fixtures.HISTORY_BEFORE_LAST))
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        repo.open(chat)
+        runCurrent()
+
+        val gate = link.hold(WsRequestType.GetSessionPayloadBefore)
+        val older = async { repo.older(chat) }
+        runCurrent()
+        link.stream(chat.value).event(chunkAt(63, "after the tail"))
+        runCurrent()
+        gate.complete(Unit)
+
+        assertEquals(OlderResult.Loaded(1), older.await())
+        val model = repo.observe(chat)!!.value
+        assertEquals("user:seq-3", model.items.first().key)
+        assertEquals("after the tail", (model.items.last() as TranscriptItem.AssistantText).text)
+        assertEquals(63L, model.lastSeq)
+    }
+
+    @Test
+    fun `live events never wait for the cache and a burst is written in one batch`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+        val cache = FakeTranscriptCache()
+        cache.chats[chat.value] = cache.cachedChat(chat.value, lastSeq = 62, epoch = "e07754a6-7529-42cf-9d37-1f82a4298cc2")
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, cache, compute = UnconfinedTestDispatcher(testScheduler))
+        repo.open(chat)
+        runCurrent()
+
+        val gate = CompletableDeferred<Unit>()
+        cache.appendGate = gate
+        val stream = link.stream(chat.value)
+        stream.event(chunkAt(63, "one"))
+        stream.event(chunkAt(64, " two"))
+        stream.event(chunkAt(65, " three"))
+        runCurrent()
+
+        // Every event is on screen while the first write is still held.
+        val model = repo.observe(chat)!!.value
+        assertEquals(65L, model.lastSeq)
+        assertEquals("one two three", (model.items.last() as TranscriptItem.AssistantText).text)
+        assertEquals(1, cache.appendCalls)
+
+        gate.complete(Unit)
+        runCurrent()
+
+        // The two frames that queued behind the held write go in one write.
+        assertEquals(2, cache.appendCalls)
+        assertEquals(listOf(63L, 64L, 65L), cache.events[chat.value].orEmpty().map { it.seq })
     }
 }

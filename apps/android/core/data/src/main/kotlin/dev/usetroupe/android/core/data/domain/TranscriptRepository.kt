@@ -19,6 +19,7 @@ import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.SessionUpdate
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +28,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The slice of the offline cache the transcript needs: the rendered events of a chat, so it
@@ -89,6 +92,10 @@ sealed interface OlderResult {
  *   cold start subscribes from where this device stopped (protocol.md §4.6).
  *
  * One instance serves every open chat; [open] is idempotent and [close] releases one.
+ *
+ * The state is confined to [scope]'s thread. The heavy pure steps (decoding and folding the cached
+ * render, folding a history page, encoding frames for the cache) run on [compute], and a live
+ * event never waits for the cache: frames are written behind the stream in batches.
  */
 class TranscriptRepository(
     private val link: HostLink,
@@ -97,6 +104,7 @@ class TranscriptRepository(
     private val cache: TranscriptCache? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val pageSize: Int = DEFAULT_PAGE_SIZE,
+    private val compute: CoroutineContext = Dispatchers.Default,
 ) {
     private class OpenChat(
         val state: MutableStateFlow<TranscriptModel>,
@@ -108,6 +116,15 @@ class TranscriptRepository(
 
         var lastCachedSeq: Long = 0
         var cachedCount: Int = 0
+
+        /** Live frames applied but not yet cached, oldest first. */
+        val unsaved = ArrayList<WsEvent>()
+
+        /** The model whose cursor is persisted once the frames before it are cached. */
+        var cursorDue: TranscriptModel? = null
+
+        /** The one job writing [unsaved]. */
+        var flushing: Job? = null
     }
 
     private val opened = LinkedHashMap<String, OpenChat>()
@@ -133,7 +150,7 @@ class TranscriptRepository(
 
         val cached = cache?.recentEvents(chatId.value, CACHE_WINDOW).orEmpty()
         val cachedChat = cache?.findChat(chatId.value)
-        var model = TranscriptModel(
+        val empty = TranscriptModel(
             chatId = chatId,
             agentId = agentId,
             title = cachedChat?.title?.takeUnless { it.isBlank() || it == TranscriptFold.UNTITLED },
@@ -141,7 +158,10 @@ class TranscriptRepository(
             logEpoch = cachedChat?.epoch,
             fromCache = cached.isNotEmpty(),
         )
-        model = TranscriptFold.applyAll(model, cached.mapNotNull(::decodeCached))
+        // Up to CACHE_WINDOW JSON frames: decoding and folding them is the heaviest step of an open.
+        val model = if (cached.isEmpty()) empty else withContext(compute) { TranscriptFold.applyAll(empty, cached.mapNotNull(::decodeCached)) }
+        // Another open of this chat may have finished while this one read the cache.
+        opened[chatId.value]?.let { return it.view }
         val entry = OpenChat(MutableStateFlow(model))
         entry.lastCachedSeq = model.lastSeq
         entry.cachedCount = cached.size
@@ -158,7 +178,6 @@ class TranscriptRepository(
      */
     suspend fun refresh(chatId: SessionId, agentId: AgentId? = null): TranscriptModel {
         val entry = opened[chatId.value] ?: return TranscriptModel(chatId, agentId = agentId)
-        val current = entry.state.value
         val reply = link.request(
             WsMethods.GetSessionPayloadTail,
             SessionPayloadTailRequest(chatId, pageSize),
@@ -166,9 +185,11 @@ class TranscriptRepository(
         val page = reply.okOrNull()
         if (page == null) {
             DataLog.warn("get_session_payload_tail ${chatId.value} failed: ${reply.failureLabel()}")
-            return current
+            return entry.state.value
         }
-        val history = TranscriptFold.fromHistory(chatId, page, agentId ?: current.agentId)
+        val history = withContext(compute) { TranscriptFold.fromHistory(chatId, page, agentId ?: entry.state.value.agentId) }
+        // Read after the round trip: live events that landed meanwhile are part of the model.
+        val current = entry.state.value
         val merged = if (current.lastSeq > history.lastSeq) {
             current.copy(
                 title = history.title ?: current.title,
@@ -199,11 +220,14 @@ class TranscriptRepository(
         )
         val payload = reply.okOrNull()
             ?: return OlderResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
-        val page = TranscriptFold.fromHistory(chatId, payload, current.agentId)
-        val known = current.items.mapTo(HashSet()) { it.key }
+        val page = withContext(compute) { TranscriptFold.fromHistory(chatId, payload, current.agentId) }
+        // Prepend to the model as it is now, not as it was before the round trip: live events that
+        // arrived while the page loaded stay.
+        val latest = entry.state.value
+        val known = latest.items.mapTo(HashSet()) { it.key }
         val added = page.items.filter { it.key !in known }
-        entry.state.value = current.copy(
-            items = added + current.items,
+        entry.state.value = latest.copy(
+            items = added + latest.items,
             hasOlder = payload.exhausted != true,
         )
         return OlderResult.Loaded(added.size)
@@ -275,17 +299,44 @@ class TranscriptRepository(
         if (event is SessionEvent.PromptCompleted) {
             _turnEnds.emit(TurnEnded(chatId, event.turnId))
         }
-        if (seq > 0) {
-            cache(chatId, listOf(SessionEvents.envelope(chatId, seq, event)))
+        if (seq > 0 && cache != null) {
+            entry.unsaved += SessionEvents.envelope(chatId, seq, event)
             val due = event is SessionEvent.PromptCompleted || seq - entry.lastCachedSeq >= PERSIST_EVERY
-            if (due) persistRow(chatId, next)
+            if (due) entry.cursorDue = next
+            // A running flush picks the frame up before it ends (the state is confined, so it cannot
+            // finish between this check and its last look at `unsaved`).
+            if (entry.flushing?.isActive != true) entry.flushing = scope.launch { flush(chatId, entry) }
+        }
+    }
+
+    /**
+     * Writes [OpenChat.unsaved] in batches behind the stream, then the due cursor. A burst (the
+     * replay after a subscribe, a fast stream) becomes a few cache writes instead of one per event,
+     * and the next event never waits for the database.
+     */
+    private suspend fun flush(chatId: SessionId, entry: OpenChat) {
+        try {
+            while (entry.unsaved.isNotEmpty() || entry.cursorDue != null) {
+                val batch = entry.unsaved.toList()
+                entry.unsaved.clear()
+                val due = entry.cursorDue
+                entry.cursorDue = null
+                cache(chatId, batch)
+                if (due != null) persistRow(chatId, due)
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            entry.unsaved.clear()
+            entry.cursorDue = null
+            DataLog.warn("caching ${chatId.value} failed: ${failure.javaClass.simpleName}")
         }
     }
 
     private suspend fun cache(chatId: SessionId, events: List<WsEvent>) {
         val store = cache ?: return
         if (events.isEmpty()) return
-        val rendered = events.map { CachedEvent(it.seq, WsCodec.encodeServerFrame(it).toString()) }
+        val rendered = withContext(compute) { events.map { CachedEvent(it.seq, WsCodec.encodeServerFrame(it).toString()) } }
         store.appendEvents(chatId.value, rendered, CACHE_WINDOW)
         val entry = opened[chatId.value] ?: return
         entry.cachedCount = (entry.cachedCount + rendered.size).coerceAtMost(CACHE_WINDOW)
