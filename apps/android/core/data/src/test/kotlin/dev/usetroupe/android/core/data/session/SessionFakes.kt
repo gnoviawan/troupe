@@ -329,13 +329,15 @@ internal class SessionWorld(val test: TestScope) {
         if (target == null) net.reachable.remove(socket) else net.reachable[socket] = target
     }
 
-    fun manager(): HostSessionManager = HostSessionManager(
+    /** Plain `http://` LAN is opt-in in production; these tests opt in unless they say otherwise. */
+    fun manager(config: SessionManagerConfig = SessionManagerConfig(allowCleartextDirect = true)): HostSessionManager = HostSessionManager(
         directory = directory,
         credentials = credentials,
         store = store,
         connections = factory,
         foreground = foreground,
         networks = network,
+        config = config,
         dispatcher = dispatcher,
         clock = { test.testScheduler.currentTime },
         wallClock = { WALL_START + test.testScheduler.currentTime },

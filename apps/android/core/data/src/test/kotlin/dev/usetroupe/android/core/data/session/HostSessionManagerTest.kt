@@ -81,6 +81,21 @@ class HostSessionManagerTest {
     }
 
     @Test
+    fun plainHttpLanIsSkippedByDefaultAndTheTunnelWins() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        val manager = world.manager(SessionManagerConfig())
+
+        manager.start(hostId)
+        world.settle(1_000)
+
+        world.connected(manager)
+        assertEquals(TUNNEL.url, world.state(manager).route?.url)
+        assertFalse("no socket opened to the cleartext route", world.net.opened.contains(SessionWorld.socketUrl(LAN)))
+        manager.close()
+        world.settle()
+    }
+
+    @Test
     fun aTransientDropReportsReconnectingThenConnectedWithoutUserAction() = runTest {
         val world = SessionWorld(this).apply { standardHost() }
         val manager = world.manager()
