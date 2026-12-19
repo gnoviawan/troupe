@@ -72,6 +72,7 @@ data class TranscriptModel(
         get() = notices.lastOrNull { it.kind != NoticeKind.Error }?.text
 
     internal companion object {
+        @Suppress("UNUSED_PARAMETER")
         fun turnsOf(items: List<TranscriptItem>, completed: Set<TurnId>, runState: RunState): List<Turn> {
             val turns = ArrayList<Turn>()
             var id: TurnId? = null
@@ -80,9 +81,9 @@ data class TranscriptModel(
             fun flush(isLast: Boolean) {
                 if (buffer.isEmpty() && id == null) return
                 val state = when {
-                    id != null && id in completed -> TurnState.Complete
-                    isLast && runState == RunState.Running -> TurnState.Running
+                    // A failure outranks "completed": the error row belongs to the turn that failed.
                     isLast && runState == RunState.Failed -> TurnState.Failed
+                    isLast && runState == RunState.Running -> TurnState.Running
                     else -> TurnState.Complete
                 }
                 turns.add(Turn(id, buffer.toList(), state))

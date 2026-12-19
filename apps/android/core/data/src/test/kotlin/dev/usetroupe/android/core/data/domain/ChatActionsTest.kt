@@ -421,9 +421,10 @@ class ChatActionsTest {
         actions.submit(chat, agent, "keep me")
 
         actions.cancelQueued(chat, queued.id)
-        gate.release()
 
+        // The first turn still holds the gate, so nothing has been flushed yet.
         assertEquals(listOf("keep me"), actions.prompt(chat).value.queued.map { it.text })
+        gate.release()
     }
 
     private fun TestScope.actions(
