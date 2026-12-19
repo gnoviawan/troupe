@@ -71,6 +71,10 @@ class OkHttpSocketTest {
         override fun onMessage(webSocket: WebSocket, text: String) {
             conn?.onText(text)
         }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(code, null)
+        }
     }
 
     /**
@@ -115,6 +119,10 @@ class OkHttpSocketTest {
             } else {
                 conn?.onText(current.open(text))
             }
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(code, null)
         }
 
         /** Seals two frames and sends only the second: the client sees a seq gap. */
