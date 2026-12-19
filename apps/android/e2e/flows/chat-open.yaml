@@ -1,0 +1,10 @@
+# Lane 3: open the chat the fixture seeded before the app paired.
+# Pass: its transcript renders (chat-open.png).
+appId: ${APP_ID}
+---
+- runFlow: common/paired.yaml
+- runFlow: common/open-seeded-chat.yaml
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*Seeded chat from the fixture.*"
+    timeout: 30000
+- takeScreenshot: chat-open

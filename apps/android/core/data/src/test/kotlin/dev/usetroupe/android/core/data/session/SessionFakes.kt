@@ -24,6 +24,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -342,8 +343,9 @@ internal class SessionWorld(val test: TestScope) {
 
     /** Plain `http://` LAN is opt-in in production; these tests opt in unless they say otherwise. */
     fun manager(
-        config: SessionManagerConfig = SessionManagerConfig(allowCleartextDirect = true),
+        config: SessionManagerConfig = SessionManagerConfig(),
         enrollment: EnrollmentSource = EnrollmentSource.None,
+        allowCleartext: StateFlow<Boolean> = MutableStateFlow(true),
     ): HostSessionManager = HostSessionManager(
         directory = directory,
         credentials = credentials,
@@ -352,6 +354,7 @@ internal class SessionWorld(val test: TestScope) {
         foreground = foreground,
         networks = network,
         enrollment = enrollment,
+        allowCleartextDirect = allowCleartext,
         config = config,
         dispatcher = dispatcher,
         clock = { test.testScheduler.currentTime },

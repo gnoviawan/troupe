@@ -1,0 +1,28 @@
+# Lane 8: background the app for 60 s and return. Pass: the chat resumes live, with no
+# Reconnect button (resume.png), and answers a new prompt.
+appId: ${APP_ID}
+---
+- runFlow: common/paired.yaml
+- runFlow: common/open-seeded-chat.yaml
+- pressKey: Home
+- runScript:
+    file: scripts/wait.js
+    env:
+      SECONDS: "60"
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: false
+- extendedWaitUntil:
+    visible: "Message"
+    timeout: 15000
+- assertNotVisible: "Reconnect"
+- takeScreenshot: resume
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[REPLY:40] lane eight after the background"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*lane eight after the background.*"
+    timeout: 60000
+- assertNotVisible: "Reconnect"
+- takeScreenshot: resume-answered

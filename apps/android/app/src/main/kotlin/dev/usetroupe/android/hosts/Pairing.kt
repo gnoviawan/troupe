@@ -59,12 +59,12 @@ sealed interface PairingPlan {
     companion object {
         /**
          * connect-relay §5.2: a relay link (spki + relay) must carry `key == fingerprint(spki)`.
-         * A direct link has no host key; it can only be used for a host this device already pins
-         * with a matching fingerprint, because the socket layer always pins a key before it signs
-         * (`HostConnection` refuses an empty pin). A direct link for an unknown host is refused
-         * with a pointer to the relay QR or GitHub sign-in.
+         * A direct link has no host key, and the socket layer always pins a key before it signs
+         * (`HostConnection` refuses an empty pin). It pins the key this device already holds for
+         * the host, or for a host it has never seen, [probedSpki]: the key the host showed at the
+         * link's address ([HostKeyProbe]). Either must hash to the link's fingerprint.
          */
-        fun of(link: AddHostInput.PairingLink, existing: SavedHost?): PairingPlan {
+        fun of(link: AddHostInput.PairingLink, existing: SavedHost?, probedSpki: String? = null): PairingPlan {
             val spki = link.hostPublicSpki
             val relay = link.relayUrl
             if (spki != null && relay != null) {
@@ -76,11 +76,12 @@ sealed interface PairingPlan {
                 }
                 return Enroll(link.hostId, link.pairingCode, spki, relay, ConnectRouteKind.RELAY, existing?.name)
             }
-            if (existing == null || !fingerprintMatches(existing.pinnedPublicSpki, link.keyFingerprint)) {
+            val pinned = existing?.pinnedPublicSpki ?: probedSpki
+            if (pinned == null || !fingerprintMatches(pinned, link.keyFingerprint)) {
                 return Refused(link.hostId, ERROR_DIRECT_UNKNOWN)
             }
             val kind = if (link.url.startsWith("https://", ignoreCase = true)) ConnectRouteKind.CUSTOM else ConnectRouteKind.LAN
-            return Enroll(link.hostId, link.pairingCode, existing.pinnedPublicSpki, link.url, kind, existing.name)
+            return Enroll(link.hostId, link.pairingCode, pinned, link.url, kind, existing?.name)
         }
 
         private fun fingerprintMatches(spki: String, fingerprint: String): Boolean =

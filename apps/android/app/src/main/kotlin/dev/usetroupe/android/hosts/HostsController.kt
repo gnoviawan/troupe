@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.net.connect.ConnectError
 import dev.usetroupe.android.core.net.connect.ConnectResult
 import dev.usetroupe.android.core.net.connect.ConnectRoute
 import dev.usetroupe.android.core.net.log.ConnectionLog
+import dev.usetroupe.android.core.net.ws.RefusalReason
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +42,9 @@ import dev.usetroupe.android.session.PendingEnrollments
  * - **Fleet host, signed in:** `POST /v1/grants` with the host's own device key as DPoP, then
  *   race its routes with the grant as the one-time secret.
  * - **Pairing link:** save the host pinned to the link's key, offer the code, open only the
- *   link's route (the manager never races a one-time secret).
+ *   link's route (the manager never races a one-time secret). A direct link to a host this
+ *   device has never pinned reads the key from the host's `authChallenge` and checks it against
+ *   the link's fingerprint first ([HostKeyProbe]).
  * - **Address:** `GET {url}/health` names the host; a fleet host then takes the grant path.
  *
  * Each secret lives in [PendingEnrollments] until the host answers.
@@ -57,6 +60,7 @@ class HostsController(
     private val http: OkHttpClient,
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val keyProbe: HostKeyProbe = HostKeyProbe(http),
 ) : HostsPort, SignInSink {
     override val hosts: StateFlow<List<SavedHost>?> =
         repository.observeHosts().stateIn(scope, SharingStarted.Eagerly, null)
@@ -78,8 +82,9 @@ class HostsController(
                             enrollments.clear(hostId)
                             adoptHostName(hostId, status.session.host.displayName)
                         }
-                        is HostStatus.PendingApproval, is HostStatus.NeedsPairing, is HostStatus.Refused ->
-                            enrollments.clear(hostId)
+                        is HostStatus.PendingApproval, is HostStatus.NeedsPairing -> enrollments.clear(hostId)
+                        // A skipped plain http route sent nothing: the code stays for when the user allows it.
+                        is HostStatus.Refused -> if (status.reason != RefusalReason.InsecureRoute) enrollments.clear(hostId)
                         else -> Unit
                     }
                 }
@@ -143,7 +148,14 @@ class HostsController(
 
     override suspend fun pair(link: AddHostInput.PairingLink): OpenHostResult {
         val existing = repository.findHost(link.hostId)
-        return when (val plan = PairingPlan.of(link, existing)) {
+        val probedSpki = if (existing == null && !link.isRelay) {
+            val challenge = keyProbe.challenge(link.url) ?: return OpenHostResult.Failed(ERROR_ADDRESS_UNREACHABLE)
+            ConnectionLog.record(link.hostId, "pairing link: host key read from ${link.url} (host ${if (challenge.hostId == link.hostId) "matches" else "differs"})")
+            challenge.publicSpki.takeIf { challenge.hostId == link.hostId }
+        } else {
+            null
+        }
+        return when (val plan = PairingPlan.of(link, existing, probedSpki)) {
             is PairingPlan.Refused -> OpenHostResult.Failed(plan.message)
             is PairingPlan.Enroll -> {
                 val route = ConnectRoute(url = plan.routeUrl, kind = plan.routeKind, source = "pairing")

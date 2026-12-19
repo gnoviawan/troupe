@@ -1,0 +1,10 @@
+# A fresh install: no saved host, not signed in, so the app opens on sign-in.
+appId: ${APP_ID}
+---
+- launchApp:
+    appId: ${APP_ID}
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible: "Pair a computer with a code instead"
+    timeout: 30000
