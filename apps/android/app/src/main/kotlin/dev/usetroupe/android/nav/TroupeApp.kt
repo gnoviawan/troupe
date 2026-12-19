@@ -38,6 +38,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.hosts.AddHostScreen
+import dev.usetroupe.android.feature.hosts.BootLoadingScreen
 import dev.usetroupe.android.feature.hosts.ConnectSignInScreen
 import dev.usetroupe.android.feature.hosts.ConnectionBanner
 import dev.usetroupe.android.feature.hosts.DevicePendingScreen
@@ -184,7 +185,7 @@ fun TroupeApp(
         entryProvider = { route ->
             NavEntry(route) {
                 when (route) {
-                    Route.Loading -> Blank()
+                    Route.Loading -> BootLoadingScreen()
                     Route.SignIn -> SignInRoute(vms.hosts) { set(BackStack.push(stack, Route.AddHost)) }
                     Route.NoHosts -> {
                         val picker by vms.hosts.picker.collectAsStateWithLifecycle()
