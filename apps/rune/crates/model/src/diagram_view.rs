@@ -148,3 +148,7 @@ fn sane_fit(fit: f32) -> f32 {
 #[cfg(test)]
 #[path = "diagram_view_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "diagram_view_props_tests.rs"]
+mod props_tests;
