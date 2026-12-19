@@ -28,6 +28,6 @@ class BaselineProfileGenerator {
         flingTranscript(times = 8, towardOlder = true)
         flingTranscript(times = 8, towardOlder = false)
         openChat(Bench.PAGED_CHAT, Bench.PAGED_CHAT_READY)
-        loadAllOlderPages()
+        loadAllOlderPages(required = false)
     }
 }

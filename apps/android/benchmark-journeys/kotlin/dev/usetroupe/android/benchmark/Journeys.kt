@@ -80,25 +80,29 @@ private fun MacrobenchmarkScope.ensure(ok: Boolean, what: () -> String) {
  * edge. Each fling gets time to settle so its frames land in the trace.
  */
 fun MacrobenchmarkScope.flingTranscript(times: Int, towardOlder: Boolean) {
-    val x = device.displayWidth / 2
-    val upper = device.displayHeight * 3 / 10
-    val lower = device.displayHeight * 7 / 10
-    repeat(times) {
-        if (towardOlder) device.swipe(x, upper, x, lower, FLING_STEPS) else device.swipe(x, lower, x, upper, FLING_STEPS)
-        SystemClock.sleep(SETTLE_MS)
-    }
+    repeat(times) { fling(towardOlder, from = 0.3, to = 0.7, steps = FLING_STEPS) }
 }
 
 /**
  * Flings toward older rows until the host's start-of-chat banner shows: every older page the
- * chat has loads on the way. Returns false when [maxFlings] ran out first.
+ * chat has loads on the way. The flings are long (most of the screen) because the list keeps
+ * the reading position when a page lands, so each page is scrolled through, not skipped.
+ * With [required], running out of flings fails the journey with a screenshot.
  */
-fun MacrobenchmarkScope.loadAllOlderPages(maxFlings: Int = 120): Boolean {
+fun MacrobenchmarkScope.loadAllOlderPages(required: Boolean, maxFlings: Int = 300) {
     repeat(maxFlings) {
-        if (device.hasObject(By.text(Bench.START_OF_CHAT))) return true
-        flingTranscript(1, towardOlder = true)
+        if (device.hasObject(By.text(Bench.START_OF_CHAT))) return
+        fling(towardOlder = true, from = 0.15, to = 0.85, steps = 3)
     }
-    return device.hasObject(By.text(Bench.START_OF_CHAT))
+    if (required) ensure(device.hasObject(By.text(Bench.START_OF_CHAT))) { "The ${Bench.OLDER_PAGES} older pages never ran out." }
+}
+
+private fun MacrobenchmarkScope.fling(towardOlder: Boolean, from: Double, to: Double, steps: Int) {
+    val x = device.displayWidth / 2
+    val upper = (device.displayHeight * from).toInt()
+    val lower = (device.displayHeight * to).toInt()
+    if (towardOlder) device.swipe(x, upper, x, lower, steps) else device.swipe(x, lower, x, upper, steps)
+    SystemClock.sleep(SETTLE_MS)
 }
 
 /** Five 5 ms steps: a fast flick, not a drag. */

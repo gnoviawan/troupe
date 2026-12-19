@@ -55,22 +55,24 @@ class ChatBenchmark {
         flingTranscript(times = 10, towardOlder = false)
     }
 
-    private fun loadOlderPages(mode: CompilationMode) = frames(mode, setup = {
+    // Three iterations: each scrolls about four pages of history.
+    private fun loadOlderPages(mode: CompilationMode) = frames(mode, iterations = 3, setup = {
         startFresh()
         openChat(Bench.PAGED_CHAT, Bench.PAGED_CHAT_READY)
     }) {
-        check(loadAllOlderPages()) { "The ${Bench.OLDER_PAGES} older pages never ran out." }
+        loadAllOlderPages(required = true)
     }
 
     private fun frames(
         mode: CompilationMode,
         setup: MacrobenchmarkScope.() -> Unit,
+        iterations: Int = 5,
         measure: MacrobenchmarkScope.() -> Unit,
     ) = rule.measureRepeated(
         packageName = Bench.PACKAGE,
         metrics = listOf(FrameTimingMetric()),
         compilationMode = mode,
-        iterations = 5,
+        iterations = iterations,
         setupBlock = setup,
         measureBlock = measure,
     )
