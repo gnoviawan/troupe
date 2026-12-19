@@ -135,6 +135,8 @@ class ChatActions(
     private val clock: () -> Long = System::currentTimeMillis,
     private val idFactory: () -> String = { UUID.randomUUID().toString() },
     turnEnds: Flow<TurnEnded>? = null,
+    /** The host's busy flag for a chat (`chat_activity.busy`); a busy chat queues instead of sending. */
+    private val hostBusy: (SessionId) -> Boolean = { false },
 ) {
     private val prompts = ConcurrentHashMap<String, MutableStateFlow<PromptState>>()
 
@@ -160,7 +162,7 @@ class ChatActions(
         if (body.isEmpty()) return SubmitResult.Rejected("empty_prompt", "Type a message first.")
         val flow = promptFlow(chatId)
         val current = flow.value
-        if (current.running) {
+        if (current.running || hostBusy(chatId)) {
             val queued = QueuedPrompt(idFactory(), body, clock())
             flow.value = current.copy(queued = current.queued + queued)
             return SubmitResult.Queued(queued.id, current.queued.size)

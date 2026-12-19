@@ -34,7 +34,7 @@ class ProjectsChatsTest {
     @Test
     fun `the projects watch fills the list and falls back to the host default`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
-        val repo = ProjectsRepository(link, this)
+        val repo = ProjectsRepository(link, backgroundScope)
         runCurrent()
 
         link.watchFlow(WsWatchName.Projects).emit(WatchUpdate.Projects(Fixtures.projects(Fixtures.PROJECTS_STATE)))
@@ -59,7 +59,7 @@ class ProjectsChatsTest {
     @Test
     fun `a project delta replaces the whole list and keeps a valid pick`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
-        val repo = ProjectsRepository(link, this)
+        val repo = ProjectsRepository(link, backgroundScope)
         runCurrent()
         val watch = link.watchFlow(WsWatchName.Projects)
         watch.emit(WatchUpdate.Projects(Fixtures.projects(Fixtures.PROJECTS_STATE)))
@@ -82,7 +82,7 @@ class ProjectsChatsTest {
     @Test
     fun `chats join the index with activity and switch project by filtering only`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
-        val repo = ChatsRepository(link, this)
+        val repo = ChatsRepository(link, backgroundScope)
         runCurrent()
 
         link.watchFlow(WsWatchName.ChatHistory).emit(WatchUpdate.ChatHistoryState(Fixtures.sessions(Fixtures.LIST_SESSIONS)))
@@ -96,7 +96,8 @@ class ProjectsChatsTest {
         assertTrue(busy.busy)
         assertFalse(busy.needsYou)
         assertTrue(busy.unread)
-        assertEquals(ChatActivity.Unread, busy.activity)
+        // Busy outranks unread in the drawer's chip (needs input, then running, then unread).
+        assertEquals(ChatActivity.Running, busy.activity)
         assertEquals(ChatTurnEnd(26, "e07754a6"), busy.turnEnd)
         assertEquals("/fixture/work/proj-a", busy.cwd)
         assertEquals("fake-longrun", busy.agentConfigId)
@@ -109,7 +110,7 @@ class ProjectsChatsTest {
         // Per project: a filter over one shared state, no new watch and no request.
         val before = link.calls.size
         val ofA = mutableListOf<ChatSummary>()
-        val job = launch(UnconfinedTestDispatcher(testScheduler)) { repo.chatsOf(projA).collect { ofA.addAll(it) } }
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repo.chatsOf(projA).collect { ofA.addAll(it) } }
         runCurrent()
         assertEquals(listOf("sess-b9ac9edb"), ofA.map { it.id.value })
         job.cancel()
@@ -120,7 +121,7 @@ class ProjectsChatsTest {
     fun `a chat history delta refetches the index`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.ListPersistedSessions, Fixtures.sessions(Fixtures.LIST_SESSIONS))
-        ChatsRepository(link, this)
+        ChatsRepository(link, backgroundScope)
         runCurrent()
         assertEquals(1, link.callsOf(WsRequestType.ListPersistedSessions).size)
 
@@ -136,7 +137,7 @@ class ProjectsChatsTest {
     @Test
     fun `a quick chat is grouped apart from its project`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
-        val repo = ChatsRepository(link, this)
+        val repo = ChatsRepository(link, backgroundScope)
         runCurrent()
         link.watchFlow(WsWatchName.ChatHistory).emit(WatchUpdate.ChatHistoryState(Fixtures.sessions(Fixtures.QUICK_CHAT)))
         runCurrent()
@@ -145,7 +146,7 @@ class ProjectsChatsTest {
         assertFalse(repo.chats.value.single().legacy)
 
         val ofA = mutableListOf<List<ChatSummary>>()
-        val job = launch(UnconfinedTestDispatcher(testScheduler)) { repo.chatsOf(projA).collect { ofA.add(it) } }
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repo.chatsOf(projA).collect { ofA.add(it) } }
         runCurrent()
         assertTrue(ofA.last().isEmpty())
         job.cancel()
@@ -154,7 +155,7 @@ class ProjectsChatsTest {
     @Test
     fun `an activity delta updates one chat`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
-        val repo = ChatsRepository(link, this)
+        val repo = ChatsRepository(link, backgroundScope)
         runCurrent()
         link.watchFlow(WsWatchName.ChatHistory).emit(WatchUpdate.ChatHistoryState(Fixtures.sessions(Fixtures.LIST_SESSIONS)))
         link.watchFlow(WsWatchName.ChatActivity).emit(WatchUpdate.ChatActivity(Fixtures.activity(Fixtures.ACTIVITY_STATE)))
@@ -183,7 +184,7 @@ class ProjectsChatsTest {
     @Test
     fun `mark read sends the host turn end and clears unread`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
-        val repo = ChatsRepository(link, this)
+        val repo = ChatsRepository(link, backgroundScope)
         runCurrent()
         link.watchFlow(WsWatchName.ChatHistory).emit(WatchUpdate.ChatHistoryState(Fixtures.sessions(Fixtures.LIST_SESSIONS)))
         link.watchFlow(WsWatchName.ChatActivity).emit(WatchUpdate.ChatActivity(Fixtures.activity(Fixtures.ACTIVITY_STATE)))
@@ -207,7 +208,7 @@ class ProjectsChatsTest {
     @Test
     fun `mark read without a turn end sends nothing`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
-        val repo = ChatsRepository(link, this)
+        val repo = ChatsRepository(link, backgroundScope)
         runCurrent()
         link.watchFlow(WsWatchName.ChatHistory).emit(WatchUpdate.ChatHistoryState(Fixtures.sessions(Fixtures.LIST_SESSIONS)))
         runCurrent()
@@ -220,7 +221,7 @@ class ProjectsChatsTest {
     @Test
     fun `a refused mark read reports its code`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
-        val repo = ChatsRepository(link, this)
+        val repo = ChatsRepository(link, backgroundScope)
         runCurrent()
         link.watchFlow(WsWatchName.ChatHistory).emit(WatchUpdate.ChatHistoryState(Fixtures.sessions(Fixtures.LIST_SESSIONS)))
         link.watchFlow(WsWatchName.ChatActivity).emit(WatchUpdate.ChatActivity(Fixtures.activity(Fixtures.ACTIVITY_STATE)))

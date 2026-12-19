@@ -39,7 +39,7 @@ class TranscriptRepositoryTest {
                 CachedEvent(10, WsCodec.encodeServerFrame(Fixtures.wire(Fixtures.MESSAGE_CHUNK)).toString()),
             )
             link.failWith(WsRequestType.GetSessionPayloadTail, RequestFailure.NotConnected)
-            val repo = TranscriptRepository(link, "host-fixture", this, cache)
+            val repo = TranscriptRepository(link, "host-fixture", backgroundScope, cache)
 
             val model = repo.open(chat).value
             runCurrent()
@@ -59,9 +59,9 @@ class TranscriptRepositoryTest {
         runTest(UnconfinedTestDispatcher()) {
             val link = FakeHostLink()
             link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
-            val repo = TranscriptRepository(link, "host-fixture", this)
+            val repo = TranscriptRepository(link, "host-fixture", backgroundScope)
             val ends = mutableListOf<TurnEnded>()
-            val endsJob = launch { repo.turnEnds.toList(ends) }
+            val endsJob = backgroundScope.launch { repo.turnEnds.toList(ends) }
 
             val model = repo.open(chat).value
             runCurrent()
@@ -93,7 +93,7 @@ class TranscriptRepositoryTest {
     fun `a snapshot reset replaces the transcript and moves the cursor`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
-        val repo = TranscriptRepository(link, "host-fixture", this)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope)
         repo.open(chat)
         runCurrent()
 
@@ -113,7 +113,7 @@ class TranscriptRepositoryTest {
     fun `gone marks the chat gone and keeps the last transcript`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
-        val repo = TranscriptRepository(link, "host-fixture", this)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope)
         repo.open(chat)
         runCurrent()
 
@@ -131,7 +131,7 @@ class TranscriptRepositoryTest {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
         link.respond(WsRequestType.GetSessionPayloadBefore, Fixtures.history(Fixtures.HISTORY_BEFORE_LAST))
-        val repo = TranscriptRepository(link, "host-fixture", this)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope)
         repo.open(chat)
         runCurrent()
 
@@ -157,7 +157,7 @@ class TranscriptRepositoryTest {
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
         val cache = FakeTranscriptCache()
         cache.chats[chat.value] = cache.cachedChat(chat.value, lastSeq = 62, epoch = "e07754a6-7529-42cf-9d37-1f82a4298cc2")
-        val repo = TranscriptRepository(link, "host-fixture", this, cache)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, cache)
         repo.open(chat)
         runCurrent()
 
@@ -181,7 +181,7 @@ class TranscriptRepositoryTest {
     fun `opening the same chat twice does not subscribe twice`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
-        val repo = TranscriptRepository(link, "host-fixture", this)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope)
 
         val first = repo.open(chat)
         val second = repo.open(chat)
@@ -196,7 +196,7 @@ class TranscriptRepositoryTest {
     fun `closing a chat closes its stream`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
-        val repo = TranscriptRepository(link, "host-fixture", this)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope)
         repo.open(chat)
         runCurrent()
 

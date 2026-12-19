@@ -40,8 +40,16 @@ class HostDomain(
     val transcript: TranscriptRepository =
         TranscriptRepository(link, hostId, scope, cache, clock, pageSize)
 
-    val actions: ChatActions =
-        ChatActions(link, agents, picker, scope, clock, idFactory, transcript.turnEnds)
+    val actions: ChatActions = ChatActions(
+        link = link,
+        agents = agents,
+        picker = picker,
+        scope = scope,
+        clock = clock,
+        idFactory = idFactory,
+        turnEnds = transcript.turnEnds,
+        hostBusy = { chatId -> chats.chats.value.any { it.id == chatId && it.busy } },
+    )
 
     init {
         scope.launch {

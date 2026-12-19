@@ -87,6 +87,19 @@ class ChatActionsTest {
     }
 
     @Test
+    fun `a chat the host reports busy queues instead of sending`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val actions = actions(link, hostBusy = { it.value == Fixtures.CHAT })
+        runCurrent()
+
+        val result = actions.submit(chat, agent, "wait your turn")
+
+        assertTrue(result is SubmitResult.Queued)
+        assertTrue(link.sentPrompts.isEmpty())
+        assertEquals(listOf("wait your turn"), actions.prompt(chat).value.queued.map { it.text })
+    }
+
+    @Test
     fun `a blank prompt is rejected without a frame`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         val actions = actions(link)
@@ -198,6 +211,7 @@ class ChatActionsTest {
         runCurrent()
 
         assertEquals(StopResult.Stopped, actions.stop(chat))
+        gate.release()
         val call = link.callsOf(WsRequestType.CancelPrompt).single()
         val payload = call.payload as dev.usetroupe.android.core.model.AgentSessionPayload
         assertEquals(chat, payload.sessionId)
@@ -407,6 +421,7 @@ class ChatActionsTest {
         actions.submit(chat, agent, "keep me")
 
         actions.cancelQueued(chat, queued.id)
+        gate.release()
 
         assertEquals(listOf("keep me"), actions.prompt(chat).value.queued.map { it.text })
     }
@@ -414,13 +429,15 @@ class ChatActionsTest {
     private fun TestScope.actions(
         link: FakeHostLink,
         turnEnds: kotlinx.coroutines.flow.Flow<TurnEnded>? = null,
+        hostBusy: (SessionId) -> Boolean = { false },
     ): ChatActions = ChatActions(
         link = link,
-        agents = AgentsRepository(link, this),
-        picker = PickerRepository(link, this),
-        scope = this,
+        agents = AgentsRepository(link, backgroundScope),
+        picker = PickerRepository(link, backgroundScope),
+        scope = backgroundScope,
         idFactory = { idCounter++.toString() },
         turnEnds = turnEnds,
+        hostBusy = hostBusy,
     )
 
     private var idCounter = 0

@@ -110,7 +110,7 @@ class TranscriptRepository(
         var cachedCount: Int = 0
     }
 
-    private val open = LinkedHashMap<String, OpenChat>()
+    private val opened = LinkedHashMap<String, OpenChat>()
 
     private val _liveEvents = MutableSharedFlow<ChatEvent>(extraBufferCapacity = 512)
     val liveEvents: SharedFlow<ChatEvent> = _liveEvents.asSharedFlow()
@@ -119,17 +119,17 @@ class TranscriptRepository(
     val turnEnds: SharedFlow<TurnEnded> = _turnEnds.asSharedFlow()
 
     /** The open model of [chatId], or null when it is not open. */
-    fun observe(chatId: SessionId): StateFlow<TranscriptModel>? = open[chatId.value]?.view
+    fun observe(chatId: SessionId): StateFlow<TranscriptModel>? = opened[chatId.value]?.view
 
     /** Every open chat, newest open first; for a UI that re-attaches after a recomposition. */
-    fun openChats(): Set<String> = open.keys.toSet()
+    fun openChats(): Set<String> = opened.keys.toSet()
 
     /**
      * Opens [chatId]: cache, tail, then the live stream. Reopening an open chat returns its
      * existing model without a second subscribe (the socket allows one per session).
      */
     suspend fun open(chatId: SessionId, agentId: AgentId? = null): StateFlow<TranscriptModel> {
-        open[chatId.value]?.let { return it.view }
+        opened[chatId.value]?.let { return it.view }
 
         val cached = cache?.recentEvents(chatId.value, CACHE_WINDOW).orEmpty()
         val cachedChat = cache?.findChat(chatId.value)
@@ -145,7 +145,7 @@ class TranscriptRepository(
         val entry = OpenChat(MutableStateFlow(model))
         entry.lastCachedSeq = model.lastSeq
         entry.cachedCount = cached.size
-        open[chatId.value] = entry
+        opened[chatId.value] = entry
 
         refresh(chatId, agentId)
         subscribe(chatId, entry)
@@ -157,7 +157,7 @@ class TranscriptRepository(
      * refresh during a turn) keeps its items and only takes the metadata it lacks.
      */
     suspend fun refresh(chatId: SessionId, agentId: AgentId? = null): TranscriptModel {
-        val entry = open[chatId.value] ?: return TranscriptModel(chatId, agentId = agentId)
+        val entry = opened[chatId.value] ?: return TranscriptModel(chatId, agentId = agentId)
         val current = entry.state.value
         val reply = link.request(
             WsMethods.GetSessionPayloadTail,
@@ -189,7 +189,7 @@ class TranscriptRepository(
      * included). Returns [OlderResult.NoMore] once the host reports `exhausted`.
      */
     suspend fun older(chatId: SessionId, limit: Int = pageSize): OlderResult {
-        val entry = open[chatId.value] ?: return OlderResult.Failed(null, "The chat is not open.")
+        val entry = opened[chatId.value] ?: return OlderResult.Failed(null, "The chat is not open.")
         val current = entry.state.value
         if (!current.hasOlder) return OlderResult.NoMore
         val oldest = current.items.firstOrNull()?.seq ?: return OlderResult.NoMore
@@ -211,7 +211,7 @@ class TranscriptRepository(
 
     /** Closes the stream of [chatId] and persists its cursor; the model stays readable. */
     fun close(chatId: SessionId) {
-        val entry = open.remove(chatId.value) ?: return
+        val entry = opened.remove(chatId.value) ?: return
         entry.job?.cancel()
         entry.stream?.close()
         scope.launch { persistRow(chatId, entry.state.value) }
@@ -287,7 +287,7 @@ class TranscriptRepository(
         if (events.isEmpty()) return
         val rendered = events.map { CachedEvent(it.seq, WsCodec.encodeServerFrame(it).toString()) }
         store.appendEvents(chatId.value, rendered, CACHE_WINDOW)
-        val entry = open[chatId.value] ?: return
+        val entry = opened[chatId.value] ?: return
         entry.cachedCount = (entry.cachedCount + rendered.size).coerceAtMost(CACHE_WINDOW)
     }
 
@@ -297,7 +297,7 @@ class TranscriptRepository(
         val row = store.findChat(chatId.value) ?: return
         if (row.lastSeq == model.lastSeq && row.epoch == model.logEpoch) return
         store.saveChat(row.copy(lastSeq = model.lastSeq, epoch = model.logEpoch, updatedAt = clock()))
-        open[chatId.value]?.lastCachedSeq = model.lastSeq
+        opened[chatId.value]?.lastCachedSeq = model.lastSeq
     }
 
     private fun decodeCached(event: CachedEvent): Pair<Long, SessionEvent>? {

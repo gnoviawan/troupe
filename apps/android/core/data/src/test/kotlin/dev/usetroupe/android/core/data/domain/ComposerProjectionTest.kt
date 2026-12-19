@@ -142,7 +142,7 @@ class ComposerProjectionTest {
             dev.usetroupe.android.core.model.WsRequestType.ListAcpCatalog,
             TroupeJson.decodeFromJsonElement(AcpCatalog.serializer(), Fixtures.json(Fixtures.CATALOG)),
         )
-        val picker = PickerRepository(link, this)
+        val picker = PickerRepository(link, backgroundScope)
         runCurrent()
 
         val entries = picker.entries.value

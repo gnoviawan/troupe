@@ -44,7 +44,8 @@ class TranscriptFoldTest {
 
         assertEquals(Fixtures.AGENT, model.agentId?.value)
         assertEquals(26L, model.lastSeq)
-        assertEquals(RunState.Idle, model.runState)
+        // The turn ended but its permission card still waits: the chip is "needs input", not idle.
+        assertEquals(RunState.NeedsInput, model.runState)
         assertNull(model.openTurn)
 
         val turn = model.turns.single()
@@ -144,7 +145,8 @@ class TranscriptFoldTest {
         assertEquals(6L, tool.seq)
         assertEquals(ToolCallStatus.Failed, tool.status)
         assertEquals("Edit src/auth.ts (failed)", tool.title)
-        assertEquals(1L, tool.added)
+        // The update replaces the content: "a\nb\nc" adds three lines, "a\nb" removes two.
+        assertEquals(3L, tool.added)
         assertEquals(2L, tool.removed)
     }
 
