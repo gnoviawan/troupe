@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 25, tested 17, todo 819.
+Progress on rows that aren't skipped: no property 2, partial 27, tested 17, todo 817.
 
 ## Rows
 
@@ -124,7 +124,7 @@ Progress on rows that aren't skipped: no property 2, partial 25, tested 17, todo
 | `f8321d4dd` | 2026-12-12 | #2780 | rune | in scope | partial | reopening a project opens exactly its saved folders under the root, in the root's spelling, each listed once, closing others; prefix siblings, the root and folders elsewhere stay closed; saved folders reopen the same set (tested). Canvas disk reload, Alt+comma and media tab restore: P1.2 | `exactly_the_saved_folders_under_the_root_open`, `saved_open_folders_reopen_the_same_folders` in `apps/rune/crates/model/src/explorer/restore_props_tests.rs` | fix(rune): canvas disk reload, Alt+comma settings and media tab restore (#2780) |
 | `3b8609859` | 2026-12-12 | #2781 | rune | in scope | todo |  |  | fix(rune): markdown document view mermaid controls, stats and heading sizes (#2781) |
 | `eab693c11` | 2026-12-12 | #2772 | rune | in scope | todo |  |  | fix(rune): notification titles, thread notes, sub-agent models and custom agent dialog (#2699) (#2772) |
-| `6e81d5424` | 2026-12-12 | #2768 | rune | in scope | todo |  |  | fix(rune): editor save follow-ups and held-save edge cases (#2768) |
+| `6e81d5424` | 2026-12-12 | #2768 | rune | in scope | partial | an Overwrite drops the precondition for the next write, and Saved.wrote says whether a write landed (tested). Held saves across projects, discarded and deleted files, toasts in the app crate: P1.2 | `saves_reach_the_disk_one_write_at_a_time` in `apps/rune/crates/model/src/editor/save_props_tests.rs` | fix(rune): editor save follow-ups and held-save edge cases (#2768) |
 | `78d5813bb` | 2026-12-12 | #2774 | rune | in scope | todo |  |  | fix(rune): composer focus, narrow composer and phone sheet gaps (#2699) (#2774) |
 | `82c3c280d` | 2026-12-12 | #2769 | rune | in scope | todo |  |  | fix(rune): open the Connect fleet from the token screen and save web device keys only after IndexedDB commits (#2769) |
 | `226b8e55e` | 2026-12-12 | #2761 | connect | in scope | todo |  |  | fix(connect): recover relay admission after E2EE-only or sign-in changes, and drop revoked device trust on remote HTTP (#2761) |
@@ -137,7 +137,7 @@ Progress on rows that aren't skipped: no property 2, partial 25, tested 17, todo
 | `40f3feb74` | 2026-12-11 | #2759 | connect | needs Rune check | todo |  |  | fix(connect): recover failed cross-project launches in place, stop retry loops, and bound sign-out (#2759) |
 | `283f52f4d` | 2026-12-11 | #2746 | rune | in scope | todo |  |  | fix(rune): disable Chat Changes' Discard all while a git write runs (#2746) |
 | `75b9b6dc9` | 2026-12-11 | #2744 | rune | in scope | tested | every enabled registry MCP server is either sent to the agent or named as skipped, never both, in order; disabled ones go nowhere; stdio always goes; HTTP and SSE go while capabilities are pending or when advertised | `every_enabled_server_is_sent_or_named_as_skipped` in `apps/rune/crates/model/src/acp/create_props_tests.rs` | fix(rune): warn when a launched chat skips MCP servers (#2744) |
-| `d4ef3b491` | 2026-12-11 | #2726 | rune | in scope | todo |  |  | fix(rune): editor saves survive renames and queued saves keep their toasts (#2726) |
+| `d4ef3b491` | 2026-12-11 | #2726 | rune | in scope | partial | the model's save machine: one write in flight, a save asked for during a write is never lost, preconditions match the disk (tested). The rename hold and project-switch flush in the app crate: P1.2 | `saves_reach_the_disk_one_write_at_a_time` in `apps/rune/crates/model/src/editor/save_props_tests.rs` | fix(rune): editor saves survive renames and queued saves keep their toasts (#2726) |
 | `03f6c5f58` | 2026-12-11 | #2737 | rune | in scope | todo |  |  | fix(rune): wrap long field title in question-batch stepper (#2737) |
 | `a2d5b224d` | 2026-12-11 | #2725 | rune | in scope | todo |  |  | fix(rune): selected agent follows React on removal, folderless projects and moved chats (#2725) |
 | `072556c24` | 2026-12-11 | #2724 | rune | in scope | todo |  |  | fix(rune): phone Recents targets the open tab and live title; menus close with their chat (#2724) |
