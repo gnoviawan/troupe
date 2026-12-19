@@ -146,4 +146,30 @@ fn overflow_scrolls_horizontally_instead_of_shrinking_tabs() {
         "the strip is a horizontal-only scroll viewport"
     );
     assert!(strip.clips, "overflow is clipped inside the strip");
+    let strip_rect = strip.rect;
+    let before = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("many/0"))
+        .expect("the first tab")
+        .rect[0];
+    rt.wheel_xy(
+        strip_rect[0] + strip_rect[2] / 2.0,
+        strip_rect[1] + strip_rect[3] / 2.0,
+        0.0,
+        -120.0,
+    );
+    for _ in 0..3 {
+        rt.frame(1.0 / 60.0);
+    }
+    let after = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("many/0"))
+        .expect("the first tab")
+        .rect[0];
+    assert!(
+        after < before,
+        "a wheel over the overflow scrolls tabs sideways: {before} -> {after}"
+    );
 }
