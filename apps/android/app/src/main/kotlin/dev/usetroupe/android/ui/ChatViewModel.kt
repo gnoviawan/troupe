@@ -346,7 +346,8 @@ class ChatViewModel(
         val agentKey = entry?.configId ?: chat?.agentConfigId ?: ""
         val agentName = entry?.name ?: "Agent"
         val viewOnly = link is LinkState.Connected && !link.write
-        val busy = i.prompt.running || i.model?.busy == true || chat?.busy == true
+        // A view-only device cannot stop a turn: the button stays a disabled Send, not Stop.
+        val busy = !viewOnly && (i.prompt.running || i.model?.busy == true || chat?.busy == true)
         val notice = l.localError?.let { ComposerNotice.TurnError(message = it, title = SEND_FAILED) }
             ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
         val emptyChat = i.model?.items?.none { it is TranscriptItem.UserMessage } ?: true

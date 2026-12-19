@@ -226,6 +226,8 @@ class ViewModelsTest {
         vm.show("c1")
         runCurrent()
         assertFalse(vm.composer.value.enabled)
+        // c1 is busy, but a viewer cannot stop it.
+        assertFalse(vm.composer.value.busy)
     }
 
     // ---- launcher --------------------------------------------------------------------------

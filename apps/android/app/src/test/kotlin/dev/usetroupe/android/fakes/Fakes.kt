@@ -86,6 +86,7 @@ object Fixtures {
             busy = busy,
             unread = unread,
             quick = project == null,
+            stableAgentNamespace = "config:acp-registry:claude-acp",
         )
 
     val chats = listOf(
