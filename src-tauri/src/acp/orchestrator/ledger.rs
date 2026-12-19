@@ -330,6 +330,7 @@ impl RunLedgerStore {
     }
 
     /// Write `entry` now; see [`Self::stage_upsert`].
+    #[cfg(test)]
     pub(crate) fn upsert(&self, entry: LedgerEntry, now_ms: u64) {
         let write = self.stage_upsert(entry, now_ms);
         self.commit_logged(write);
