@@ -1,6 +1,14 @@
-// Runs every small CI check at once and reports every failure, not just the first.
+// Runs every small CI check and reports every failure, not just the first.
 //   bun scripts/ci/checks.ts            run all checks
 //   bun scripts/ci/checks.ts biome tsc  run the named checks
+//   bun scripts/ci/checks.ts --jobs 4   run at most four checks at a time
+//
+// The checks are memory-heavy (three typechecks, Biome, two Vite builds), so
+// they run a few at a time instead of all at once: a 12 GB laptop otherwise
+// swaps or gets OOM-killed on the local run. `--jobs` raises the limit when
+// the machine has the memory for it.
+import { type CheckResult, runChecksWithLimit } from './checks-scheduler'
+
 const CHECKS: Record<string, string> = {
   rebrand: 'bun run rebrand --check',
   biome: 'bun run ci',
@@ -12,9 +20,41 @@ const CHECKS: Record<string, string> = {
   'build:tauri': 'bun run build:frontend:tauri'
 }
 
-type Result = { name: string; ok: boolean; ms: number; output: string }
+/** How many checks may run at once unless `--jobs` says otherwise. */
+const DEFAULT_JOBS = 2
 
-async function run(name: string, command: string): Promise<Result> {
+type Args = { names: string[]; jobs: number }
+
+function parseArgs(argv: string[]): Args {
+  const names: string[] = []
+  let jobs = DEFAULT_JOBS
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]
+    if (arg === '--jobs' || arg === '-j') {
+      const value = Number(argv[index + 1])
+      if (!Number.isFinite(value) || value < 1) {
+        console.error(`invalid --jobs value: ${argv[index + 1]}`)
+        process.exit(2)
+      }
+      jobs = Math.floor(value)
+      index += 1
+      continue
+    }
+    if (arg.startsWith('--jobs=')) {
+      const value = Number(arg.slice('--jobs='.length))
+      if (!Number.isFinite(value) || value < 1) {
+        console.error(`invalid --jobs value: ${arg.slice('--jobs='.length)}`)
+        process.exit(2)
+      }
+      jobs = Math.floor(value)
+      continue
+    }
+    names.push(arg)
+  }
+  return { names, jobs }
+}
+
+async function run(name: string, command: string): Promise<CheckResult> {
   const start = performance.now()
   const proc = Bun.spawn(['bash', '-o', 'pipefail', '-c', command], {
     stdout: 'pipe',
@@ -29,16 +69,16 @@ async function run(name: string, command: string): Promise<Result> {
   return { name, ok: code === 0, ms: performance.now() - start, output: stdout + stderr }
 }
 
-const requested = process.argv.slice(2)
-const unknown = requested.filter((name) => !(name in CHECKS))
+const { names, jobs } = parseArgs(process.argv.slice(2))
+const unknown = names.filter((name) => !(name in CHECKS))
 if (unknown.length > 0) {
   console.error(`unknown check: ${unknown.join(', ')}. Known: ${Object.keys(CHECKS).join(', ')}`)
   process.exit(2)
 }
-const names = requested.length > 0 ? requested : Object.keys(CHECKS)
+const selected = names.length > 0 ? names : Object.keys(CHECKS)
 const ci = process.env.GITHUB_ACTIONS === 'true'
 
-const results = await Promise.all(names.map((name) => run(name, CHECKS[name])))
+const results = await runChecksWithLimit(CHECKS, selected, jobs, run)
 
 for (const result of results) {
   console.log(ci ? `::group::${result.name}` : `\n── ${result.name}`)
