@@ -13,6 +13,7 @@ import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.core.model.ToolCallUpdate
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -269,6 +270,7 @@ object TranscriptFold {
                     added = summary.diffStat?.added ?: 0,
                     removed = summary.diffStat?.removed ?: 0,
                     restored = summary.restoredSummary,
+                    meta = summary.meta,
                 ),
             )
         }
@@ -411,6 +413,10 @@ object TranscriptFold {
             diffs = diffs,
             added = diffs.sumOf { it.addedLines },
             removed = diffs.sumOf { it.removedLines },
+            content = tool.content.orEmpty(),
+            rawInput = tool.rawInput,
+            rawOutput = tool.rawOutput,
+            meta = tool.meta,
         )
     }
 
@@ -427,6 +433,10 @@ object TranscriptFold {
             diffs = diffs,
             added = diffs.sumOf { it.addedLines },
             removed = diffs.sumOf { it.removedLines },
+            content = update.content.orEmpty(),
+            rawInput = update.rawInput,
+            rawOutput = update.rawOutput,
+            meta = update.meta,
         )
     }
 
@@ -441,7 +451,18 @@ object TranscriptFold {
             diffs = diffs ?: card.diffs,
             added = diffs?.sumOf { it.addedLines } ?: card.added,
             removed = diffs?.sumOf { it.removedLines } ?: card.removed,
+            content = content ?: card.content,
+            rawInput = update.rawInput ?: card.rawInput,
+            rawOutput = update.rawOutput ?: card.rawOutput,
+            meta = mergeMeta(card.meta, update.meta),
         )
+    }
+
+    /** An update's `_meta` keys win; keys it leaves out (Claude's tool name, its parent) stay. */
+    private fun mergeMeta(current: JsonElement?, update: JsonElement?): JsonElement? = when {
+        update == null -> current
+        current is JsonObject && update is JsonObject -> JsonObject(current + update)
+        else -> update
     }
 
     private fun upsertTool(items: MutableList<TranscriptItem>, tool: TranscriptItem.ToolCall) {

@@ -186,6 +186,7 @@ object V1 {
         "get_session_payload_before" to WsMethods.GetSessionPayloadBefore,
         "send_prompt" to WsMethods.SendPrompt,
         "cancel_prompt" to WsMethods.CancelPrompt,
+        "stop_subagent" to WsMethods.StopSubagent,
         "respond_permission" to WsMethods.RespondPermission,
         "store_read" to WsMethods.StoreRead,
         "list_acp_catalog" to WsMethods.ListAcpCatalog,

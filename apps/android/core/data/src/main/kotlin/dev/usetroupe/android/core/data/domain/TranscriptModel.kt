@@ -5,10 +5,12 @@ import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.PlanEntry
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallLocation
 import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
+import kotlinx.serialization.json.JsonElement
 
 /**
  * One chat's renderable transcript: the shape the chat screen maps onto Compose.
@@ -167,6 +169,12 @@ sealed interface TranscriptItem {
         val restored: Boolean = false,
         /** Text a subagent wrote into this dispatch card (`_meta["termul/subagent"]`). */
         val subagentText: String? = null,
+        /** The card's ACP `content` as last sent, diffs included; empty on a restored card. */
+        val content: List<ToolCallContent> = emptyList(),
+        val rawInput: JsonElement? = null,
+        val rawOutput: JsonElement? = null,
+        /** ACP `_meta`: the host's subagent record (`termul/subagent`), Claude's tool name and parent. */
+        val meta: JsonElement? = null,
     ) : TranscriptItem
 
     /** The agent's plan; newest wins, an empty plan removes the card (`plan_update`). */
