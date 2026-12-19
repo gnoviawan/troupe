@@ -153,7 +153,8 @@ fn recent_row(t: &Tokens, commit: &Commit, head: bool, above: bool, below: bool,
         .child(dot(t, head, above, below, 26.0))
         .child(
             text(subject)
-                .font(sans(MICRO, if head { 500.0 } else { 400.0 }, 16.0))
+                // HEAD reads by its ink and the filled dot, at the same weight as the rest.
+                .font(sans(MICRO, 400.0, 16.0))
                 .color(if head { c.foreground } else { c.secondary_foreground })
                 .single_line()
                 .truncate()

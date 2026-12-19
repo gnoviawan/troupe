@@ -51,6 +51,7 @@ fn lenses() -> Lenses<S> {
         keeps_notes: |_, _| false,
         has_selection: |_, _| false,
         save_selection: |_: &mut S, _| false,
+        chat_scope: |_, _| None,
         exit_select: |_: &mut S| {},
     }
 }

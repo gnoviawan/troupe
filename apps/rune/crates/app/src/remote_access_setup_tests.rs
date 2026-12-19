@@ -267,6 +267,7 @@ fn signed_out_it_opens_on_sign_in_with_the_name_to_edit() {
             "remote-access-setup-sign-in-action",
             "remote-access-setup-not-now",
             "remote-access-setup-own-server-toggle",
+            "close",
         ]
     );
 
@@ -481,7 +482,7 @@ fn a_linked_computer_opens_on_step_two_the_qr_the_three_steps_and_it_waits() {
         assert!(shows(&rt, words), "{words}");
     }
     assert!(!shows(&rt, "What can your devices do?"), "the access question left setup");
-    assert_eq!(tab_order(&mut rt), ["remote-access-setup-copy-link", "remote-access-setup-later"]);
+    assert_eq!(tab_order(&mut rt), ["remote-access-setup-copy-link", "remote-access-setup-later", "close"]);
     assert!(!calls_of(&rt, WsRequestType::DevicesList).is_empty(), "step 2 reads the device list");
     tap(&mut rt, "remote-access-setup-later");
     assert!(!rt.state.remote_access_setup.open);
@@ -628,7 +629,7 @@ fn a_device_that_asks_turns_the_dialog_into_its_approval() {
     assert_eq!(focused(&mut rt).as_deref(), Some("remote-access-setup-full"));
     assert_eq!(
         tab_order(&mut rt),
-        ["remote-access-setup-full", "remote-access-setup-view-only", "remote-access-setup-allow", "remote-access-setup-deny"]
+        ["remote-access-setup-full", "remote-access-setup-view-only", "remote-access-setup-allow", "remote-access-setup-deny", "close"]
     );
 }
 
@@ -656,7 +657,7 @@ fn allow_with_view_only_leaves_the_device_view_only() {
         assert!(shows(&rt, words), "{words}");
     }
     assert_eq!(focused(&mut rt).as_deref(), Some("remote-access-setup-done"));
-    assert_eq!(tab_order(&mut rt), ["remote-access-setup-done", "remote-access-setup-another"]);
+    assert_eq!(tab_order(&mut rt), ["remote-access-setup-done", "remote-access-setup-another", "close"]);
     // Round the dialog and back on Done: Return presses it.
     assert_eq!(focused(&mut rt).as_deref(), Some("remote-access-setup-done"));
     press(&mut rt, Key::Enter);

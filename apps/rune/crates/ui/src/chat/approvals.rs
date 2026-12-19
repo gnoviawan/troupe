@@ -551,7 +551,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
             .child(body)
             .child(row().h(20.0).items_center().child(mark))
             .on_press(move |s: &mut S| (lenses.reader_mut)(s).picks.toggle(&qid, &value, multi));
-        r = if on { r.fill(c.primary.alpha(0.07)).border(1.0, c.primary.alpha(0.3)) } else { r.hover(c.foreground.alpha(0.03)) };
+        r = if on { r.fill(c.primary.alpha(0.07)).border(1.0, c.primary.alpha(0.3)) } else { r.hover(c.foreground.alpha(crate::base::button::GHOST_HOVER)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS)) };
         r
     });
     let free = q.allow_free_text == Some(true);
@@ -680,7 +680,11 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         }
         card = card.child(footer.child(el().grow(1.0)).child(right.child(submit)));
     }
-    frame(card)
+    // Its first option takes focus as the card appears; with none, Minimize does (the field
+    // would raise a phone's keyboard unasked). Escape works from either.
+    let first = if options.is_empty() { minimize_key(&qid) } else { option_key(0) };
+    let session = q.session_id.clone();
+    frame(super::elicitation_questions::focus_on_appear(card, format!("question-{qid}"), move |_: &S| Some(session.clone()), first, lenses))
 }
 
 /// The key of option row `n` of the question card.

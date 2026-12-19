@@ -415,7 +415,9 @@ fn section_tabs(t: &Tokens, at: &ItemRef, tabs: &[(Section, &str, Option<String>
             .gap(6.0)
             .items_center()
             .border_sides([0.0, 0.0, 2.0, 0.0], if selected { c.foreground } else { rune::Color::TRANSPARENT })
-            .child(text(label.to_string()).font(sans(14.0, if selected { 500.0 } else { 400.0 }, 20.0)).color(if selected { c.foreground } else { c.muted_foreground }));
+            // One weight for every tab: the selected one reads by ink and underline, so picking a
+            // section never reflows the labels.
+            .child(text(label.to_string()).font(sans(14.0, 500.0, 20.0)).color(if selected { c.foreground } else { c.muted_foreground }));
         if let Some(count) = count {
             let (fill, ink) = if *alert { (c.destructive.alpha(0.2), c.destructive) } else { (c.muted, c.muted_foreground) };
             tab = tab.child(el().px(6.0).radius(8.0).fill(fill).child(text(count.clone()).font(sans(12.0, 400.0, 16.0)).color(ink)));

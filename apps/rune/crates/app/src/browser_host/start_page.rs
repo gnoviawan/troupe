@@ -189,7 +189,8 @@ impl State {
             },
         ))
         .font(sans(11.0, 400.0, 15.0))
-        .color(c.muted_foreground);
+        .color(c.muted_foreground)
+        .wrap();
 
         col()
             .key(format!("browser-start-page-{tab_id}"))
@@ -203,11 +204,13 @@ impl State {
                     .max_w(if phone { 560.0 } else { 640.0 })
                     .padding(if phone { 20.0 } else { 28.0 })
                     .gap(if phone { 18.0 } else { 16.0 })
-                    .child(text("Open a local server or URL").font(sans(if phone { 19.0 } else { 22.0 }, 600.0, 28.0)).color(c.foreground))
+                    // The page's prose wraps to the pane: a side panel opening narrows it.
+                    .child(text("Open a local server or URL").font(sans(if phone { 19.0 } else { 22.0 }, 600.0, 28.0)).color(c.foreground).wrap())
                     .child(
                         text("Type a full address, a bare host, or a localhost port. Troupe detects common development servers on this machine.")
                             .font(sans(13.0, 400.0, 19.0))
-                            .color(c.muted_foreground),
+                            .color(c.muted_foreground)
+                            .wrap(),
                     )
                     .child(input)
                     .child(sections)

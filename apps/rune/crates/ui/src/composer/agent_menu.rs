@@ -71,7 +71,8 @@ fn chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, hooks: &Hooks<
         .radius(8.0)
         .role("button")
         .label(label.to_owned())
-        .hover(c.foreground.alpha(0.06));
+        .hover(c.foreground.alpha(0.06))
+        .press(c.foreground.alpha(crate::base::button::GHOST_PRESS));
     // A phone composer's chip is `MobileModelPill` whatever it opens (a chat's sheet, or the
     // launcher's agent menu): a 36 px chip with a 44 px hit area and `text-sm`, which React's
     // phone text floor makes 15/24 regular. The desktop chip keeps 12/16.

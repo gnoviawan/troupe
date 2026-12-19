@@ -123,6 +123,16 @@ pub(crate) fn scrim(key: String, color: Color) -> El {
     el().key(key).absolute(0.0, 0.0).w_full().h_full().fill(color).a11y_hidden()
 }
 
+/// The ✕ every surface closes with, keyed `close`: the ghost icon [`crate::Button`] (hover wash,
+/// pressed wash, pointer, the theme's focus ring, in the Tab order), `side` points square with a
+/// 16 px glyph. 28 is the smallest a surface uses; a dialog's corner takes the 32 px icon size.
+pub(crate) fn close_button(t: &Tokens, label: &str, side: f32) -> El {
+    let x = theme::icons::named("X").expect("bundled icon");
+    let size = if side >= 32.0 { crate::ButtonSize::IconSm } else { crate::ButtonSize::IconXs };
+    let button = crate::Button::icon_only(x, label, size).variant(crate::ButtonVariant::Ghost).build(t).key("close");
+    button.size(side, side).radius(if side >= 32.0 { 8.0 } else { 6.0 })
+}
+
 /// The popover surface (`bg-popover border shadow-md`) at `radius`.
 pub(crate) fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
     shadows(e.radius(radius).fill(t.colors.popover).border(1.0, t.colors.border), &t.shadows.elevation_md)

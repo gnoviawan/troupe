@@ -1,12 +1,13 @@
-//! Toasts (`components/ui/sonner.tsx`): a bottom-right stack, 20 px from the window edges, at
-//! most four on screen, newest at the bottom, each 356 px wide on `bg-card` with a close
-//! button, dismissed after four seconds. The phone shell keeps the stack expanded, as here;
+//! Toasts (`components/ui/sonner.tsx`): a bottom-right stack, [`INSET`] in from the window edges
+//! (the app insets it further past the tool strip and a docked composer), at most four on
+//! screen, newest at the bottom, each 356 px wide on `bg-card` with a close button, dismissed
+//! after four seconds, or six for an error or a toast with an action. The phone shell keeps the stack expanded, as here;
 //! the desktop collapses a stack of toasts into sonner's pile (the newest toast whole, the
 //! older ones peeking out above it) and spreads it while the pointer rests on it
 //! ([`Toasts::build_stacked`]). Like sonner, a toast's clock stops while the pointer rests on
 //! the stack and while the page or window is hidden.
 
-use rune::{El, col, el, icon, row, text};
+use rune::{Curve, Easing, El, Transition, col, el, icon, row, text};
 use theme::Tokens;
 
 use crate::paint::shadows;
@@ -15,6 +16,15 @@ use crate::{Button, ButtonSize, ButtonVariant, Spinner};
 
 /// How long a toast stays, in seconds (`duration={4000}`).
 pub const DURATION: f64 = 4.0;
+/// How long an error toast, or a toast with an action, stays: long enough to read a long error
+/// or reach its button.
+pub const LONG_DURATION: f64 = 6.0;
+/// The region's inset from the right and bottom edges of what holds it (`right-4 bottom-4`).
+pub const INSET: f32 = 16.0;
+/// A toast's entrance: a fade and an 8 px rise on `--ease-out`, inside the 300 ms budget; it
+/// leaves on a faster fade.
+const ENTER_SECS: f32 = 0.25;
+const EXIT_SECS: f32 = 0.15;
 /// Toasts on screen at once (`visibleToasts={4}`); the rest wait their turn.
 pub const VISIBLE: usize = 4;
 
@@ -47,8 +57,34 @@ pub struct Toast {
     pub until: Option<f64>,
     /// No timer (`duration: Infinity`): it stays until closed or its action runs.
     pub sticky: bool,
-    /// Seconds it stays once shown (`duration`), [`DURATION`] unless set.
+    /// Seconds it stays once shown (`duration`): [`DURATION`], or [`LONG_DURATION`] for an error
+    /// or a toast with an action, unless set.
     pub duration: f64,
+}
+
+/// How far above the window's bottom a composer's bottom edge can sit and still count as docked
+/// under the stack.
+const DOCK_REACH: f32 = 200.0;
+/// The room between a docked composer's top edge and the stack above it.
+const COMPOSER_GAP: f32 = 8.0;
+
+/// The stack's `[right, bottom]` inset in a `window` (`[w, h]`), `right` in from its right edge
+/// (past the tool strip), clear of the `blockers` (window rects `[x, y, w, h]`, the composers
+/// drawn): one docked under the stack's column lifts the stack to [`COMPOSER_GAP`] above its top,
+/// so the toasts never cover its Send, agent selector or connectors. A blocker that fills the
+/// window lifts it no higher than the middle.
+pub fn inset_clear_of(window: [f32; 2], right: f32, blockers: &[[f32; 4]]) -> [f32; 2] {
+    let [w, h] = window;
+    let (left_edge, right_edge) = (w - right - WIDTH, w - right);
+    let mut bottom = INSET;
+    for &[x, y, bw, bh] in blockers {
+        let under = x < right_edge && x + bw > left_edge;
+        let docked = y + bh > h - DOCK_REACH;
+        if under && docked {
+            bottom = bottom.max(h - y + COMPOSER_GAP);
+        }
+    }
+    [right, bottom.min((h / 2.0).max(INSET))]
 }
 
 /// Older toasts that peek out above a collapsed pile (`visibleToasts` 4: the newest and three).
@@ -57,7 +93,8 @@ pub const PEEKS: usize = 3;
 /// `--gap`), and the part of it that shows once its scale is counted.
 const GAP: f32 = 14.0;
 const PEEK_SHOWN: f32 = 10.0;
-const WIDTH: f32 = 356.0;
+/// A toast's width (`--width: 356px`).
+pub const WIDTH: f32 = 356.0;
 
 /// The `k`th older toast of a collapsed pile: a card behind the newest, scaled down 5 % for each
 /// place and lifted so a sliver of it shows above. It carries none of the toast, as sonner hides
@@ -102,6 +139,7 @@ impl Toasts {
     /// Raises a toast at clock time `now`; returns its id.
     pub fn push(&mut self, now: f64, kind: ToastKind, title: impl Into<String>, description: Option<&str>) -> u64 {
         self.next += 1;
+        let duration = if kind == ToastKind::Error { LONG_DURATION } else { DURATION };
         self.list.push(Toast {
             id: self.next,
             kind,
@@ -111,7 +149,7 @@ impl Toasts {
             cancel: None,
             until: None,
             sticky: false,
-            duration: DURATION,
+            duration,
         });
         self.settle(now);
         self.next
@@ -188,10 +226,17 @@ impl Toasts {
         }
     }
 
-    /// Gives toast `id` an action button.
+    /// Gives toast `id` an action button. A toast on the default time stays [`LONG_DURATION`]
+    /// instead, so the button can be reached; a time set with [`Toasts::lasts`] stands.
     pub fn action(&mut self, id: u64, label: impl Into<String>) {
         if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {
             t.action = Some(label.into());
+            if t.duration == DURATION {
+                t.duration = LONG_DURATION;
+                if let Some(until) = &mut t.until {
+                    *until += LONG_DURATION - DURATION;
+                }
+            }
         }
     }
 
@@ -290,6 +335,21 @@ impl Toasts {
         action: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
         cancel: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
     ) -> El {
+        self.build_stacked_at(t, collapse, [INSET, INSET], close, action, cancel)
+    }
+
+    /// [`Toasts::build_stacked`], the region pinned `inset` (`[right, bottom]`) points in from the
+    /// bottom-right of what holds it. This is the one place the stack is positioned: the region
+    /// itself is the pinned element, with no wrapper adding its own offset.
+    pub fn build_stacked_at<S: 'static>(
+        &self,
+        t: &Tokens,
+        collapse: bool,
+        inset: [f32; 2],
+        close: impl Fn(u64) -> Box<dyn Fn(&mut S)>,
+        action: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
+        cancel: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
+    ) -> El {
         let c = &t.colors;
         // The app's poll holds the clocks while `toaster` is hovered (sonner's mouseenter and
         // mouseleave). A pointer that leaves onto plain background draws no frame by itself,
@@ -298,7 +358,8 @@ impl Toasts {
             .key("toaster")
             .role("region")
             .label("Notifications")
-            .w(356.0)
+            .pin(None, None, Some(inset[0]), Some(inset[1]))
+            .w(WIDTH)
             .gap(14.0)
             .on_hover_change_any(|_, tx| tx.request_poll());
         let visible = self.visible();
@@ -332,7 +393,9 @@ impl Toasts {
                 .items_center()
                 .radius(8.0)
                 .fill(c.card)
-                .border(1.0, c.border);
+                .border(1.0, c.border)
+                .transition(Transition::offset(0.0, 8.0).combined(Transition::opacity()))
+                .transition_motion(Curve::tween(ENTER_SECS, Easing::cubic(0.23, 1.0, 0.32, 1.0)), Curve::tween(EXIT_SECS, Easing::cubic(0.23, 1.0, 0.32, 1.0)));
             if let Some((name, ink)) = glyph {
                 card = card.child(icon(theme::icons::named(name).expect("bundled icon"), 16.0).color(ink).a11y_hidden());
             } else if toast.kind == ToastKind::Loading {
@@ -353,22 +416,15 @@ impl Toasts {
                 }
                 card = card.child(button);
             }
-            let x = theme::icons::named("X").expect("bundled icon");
-            let close_button = row()
-                .key("close")
-                .role("button")
-                .label("Close toast")
-                .size(20.0, 20.0)
-                .radius(crate::paint::PILL)
-                .fill(c.card)
-                .border(1.0, c.border)
-                .center()
-                .child(icon(x, 12.0).color(c.foreground))
-                .focusable(true)
-                .on_press(close(toast.id));
-            card = card.child(row().key("corner").absolute(-7.0, -7.0).child(close_button));
+            // The ✕ sits in the card's row, after its buttons: a 28 px ghost button with hover and
+            // pressed washes and the focus ring, not a 20 px chip hanging off the corner.
+            card = card.child(super::close_button(t, "Close toast", 28.0).on_press(close(toast.id)));
             region = region.child(shadows(card, &t.shadows.elevation_lg));
         }
-        col().key("toaster-layer").absolute(0.0, 0.0).w_full().h_full().justify_end().items_end().padding(20.0).child(region)
+        region
     }
 }
+
+#[cfg(test)]
+#[path = "toast_tests.rs"]
+mod tests;

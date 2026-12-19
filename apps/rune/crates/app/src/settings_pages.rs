@@ -149,10 +149,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
         .size(ButtonSize::Xs)
         .build(t)
         .key("change-theme")
-        .on_press(|s: &mut State| {
-            s.close_settings();
-            s.open_theme_picker();
-        });
+        .on_press(|s: &mut State| s.change_theme_from_settings());
     let zoom = number(s, "uiZoomLevel").unwrap_or(1.0);
     let zoom_stepper = stepper(
         t,
@@ -474,9 +471,19 @@ pub(crate) fn disclosure(
     summary: &str,
     rows: Vec<El>,
 ) -> El {
+    disclosure_in(s, t, id, (title, description, summary), rows, ui::settings::split())
+}
+
+/// [`disclosure`] as a card only, its title in its header row, for a group's right column
+/// that is already split (About → Server). Nesting the split there would put a second
+/// heading column inside the first and shrink the card.
+pub(crate) fn disclosure_card(s: &State, t: &Tokens, id: &'static str, title: &str, summary: &str, rows: Vec<El>) -> El {
+    disclosure_in(s, t, id, (title, "", summary), rows, false)
+}
+
+fn disclosure_in(s: &State, t: &Tokens, id: &'static str, (title, description, summary): (&str, &str, &str), rows: Vec<El>, split: bool) -> El {
     let c = &t.colors;
     let open = s.settings_ui.open.contains(&id);
-    let split = ui::settings::split();
     let chevron =
         theme::icons::named(if open { "ChevronUp" } else { "ChevronDown" }).expect("bundled icon");
     let mut words = col().grow(1.0).min_w(0.0).gap(2.0);

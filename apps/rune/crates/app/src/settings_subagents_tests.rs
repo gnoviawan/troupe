@@ -512,3 +512,26 @@ fn a_cache_with_only_a_thinking_option_keeps_the_saved_model_list() {
     let chip = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("subagent-profile-claude-agent")).expect("the composer's pill");
     assert_eq!(chip.label.as_deref(), Some("Opus. Medium. Agent and model. Currently Claude Agent"), "the saved list's models and the cached Thinking level both show");
 }
+
+/// Audit S6/S7: Add profile is a secondary action like every other settings "Add", and the
+/// new profile's editor, at the end of the list, scrolls into view with the caret in Name.
+#[test]
+fn add_profile_brings_the_new_editor_into_view() {
+    let mut rt = runtime_at((1280.0, 520.0));
+    edit(&mut rt, |s| s.open_settings(Some(PAGE)));
+    let (call, _) = calls(&rt, WsRequestType::SubagentSettingsGet).pop().expect("the page reads the settings");
+    reply(&mut rt, call, Ok(view()));
+    tap(&mut rt, "add-profile");
+    for _ in 0..20 {
+        rt.frame(0.1);
+    }
+    let name = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("name-input") && !e.exiting)
+        .expect("the new profile's editor shows");
+    assert!(name.rect[1] >= 0.0 && name.rect[1] + name.rect[3] <= 520.0, "its Name field is on screen: {:?}", name.rect);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some("name-input"), "the caret is in the new profile's Name");
+}

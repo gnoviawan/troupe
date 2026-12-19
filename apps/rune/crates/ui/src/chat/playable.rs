@@ -128,11 +128,6 @@ fn prompt<S: 'static>(
         .center()
         .role("button")
         .label(label)
-        .cursor(if busy {
-            rune::Cursor::Default
-        } else {
-            rune::Cursor::Pointer
-        })
         .child(
             icon(&i::VIDEO_ICON, 20.0)
                 .color(t.colors.muted_foreground)
@@ -168,7 +163,6 @@ fn stage<S: 'static>(
         .center()
         .role("button")
         .label(name.to_owned())
-        .cursor(rune::Cursor::Pointer)
         .on_press(move |s: &mut S| play(s, &source))
         .child(
             icon(&i::VIDEO_ICON, 20.0)
@@ -204,7 +198,6 @@ fn video_ready<S: 'static>(
         .child(
             el().role("button")
                 .label(format!("{action} {name}"))
-                .cursor(rune::Cursor::Pointer)
                 .on_press(move |s: &mut S| play(s, &source))
                 .child(
                     text(action.to_owned())
@@ -287,7 +280,6 @@ fn audio_ready<S: 'static>(
         .child(
             el().role("button")
                 .label(format!("{action} {name}"))
-                .cursor(rune::Cursor::Pointer)
                 .on_press(move |s: &mut S| play(s, &source))
                 .child(
                     text(action.to_owned())
