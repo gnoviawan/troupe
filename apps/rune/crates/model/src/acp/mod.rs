@@ -26,6 +26,8 @@ mod auth_retry_tests;
 mod chain;
 #[cfg(test)]
 mod chain_tests;
+#[cfg(test)]
+mod chain_props_tests;
 mod clamp;
 mod close;
 pub mod codex_auth;
