@@ -119,8 +119,8 @@ impl State {
     }
 
     /// Calls `f` with each open chat tab's session in tree order: the tree on screen, every
-    /// parked project's tree when `parked`, then the quick chat view's chat and the thread
-    /// window's.
+    /// parked project's tree when `parked`, then the quick chat view's chat, the thread
+    /// window's, and the chat the Crew shell is drawing.
     fn each_open_chat(&self, parked: bool, f: &mut impl FnMut(&str)) {
         each_chat_tab(self.session.workspace.root(), f);
         if parked {
@@ -132,6 +132,9 @@ impl State {
             f(session);
         }
         if let Some(session) = self.thread_window_session() {
+            f(&session);
+        }
+        if let Some(session) = self.crew_chat_session() {
             f(&session);
         }
     }

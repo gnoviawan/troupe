@@ -1,0 +1,151 @@
+//! Crew shell: mode switch, place memory, Today rows, and a chat drawn outside the Code tabs.
+
+use client::ws::Output;
+use serde_json::{Value, json};
+use troupe_protocol::ws::WsWatchName;
+
+use crate::State;
+use crate::tests::{connected, present, projects_frame, read_reply, runtime_with, showing_alpha};
+
+fn seeded(activity: Value) -> State {
+    let mut s = connected();
+    for call in 1..=5 {
+        s.apply(read_reply(call, Value::Null));
+    }
+    s.apply(projects_frame());
+    s.apply(Output::Reply {
+        call: 6,
+        result: Ok(Some(json!([
+            { "sessionId": "chat-needs", "projectId": "p-a", "title": "Invoice reply", "createdAt": 2.0, "lastActivityAt": 2.0 },
+            { "sessionId": "chat-work", "projectId": "p-a", "title": "Stock update", "createdAt": 1.0, "lastActivityAt": 1.0 }
+        ]))),
+    });
+    s.apply(Output::WatchState {
+        watch: WsWatchName::ChatActivity,
+        scope: String::new(),
+        state: json!({ "sessions": activity }),
+    });
+    s
+}
+
+fn last_code_tab(s: &State) -> Option<String> {
+    let pane = &s.session.workspace.tree().active_pane_id;
+    let leaf = model::workspace::leaves(s.session.workspace.root())
+        .into_iter()
+        .find(|l| &l.id == pane)?;
+    leaf.active_tab_id.clone()
+}
+
+#[test]
+fn switching_workspace_keeps_each_place() {
+    let mut s = seeded(json!({}));
+    s.open_file("/w/alpha/src/main.rs");
+    let code_tab = last_code_tab(&s);
+    assert!(code_tab.is_some(), "Code has a tab to remember");
+    s.switch_workspace(model::crew::WorkspaceMode::Crew);
+    assert!(s.in_crew());
+    s.open_crew_chat("chat-needs");
+    assert_eq!(s.crew.open_chat(), Some("chat-needs"));
+    s.switch_workspace(model::crew::WorkspaceMode::Code);
+    assert!(!s.in_crew());
+    assert_eq!(last_code_tab(&s), code_tab);
+    s.switch_workspace(model::crew::WorkspaceMode::Crew);
+    assert_eq!(s.crew.open_chat(), Some("chat-needs"));
+}
+
+#[test]
+fn today_rows_follow_activity_flags() {
+    let s = seeded(json!({
+        "chat-needs": { "busy": true, "needsYou": true, "unread": false, "turnEnd": null, "projectId": "p-a" },
+        "chat-work": { "busy": true, "needsYou": false, "unread": false, "turnEnd": null, "projectId": "p-a" }
+    }));
+    let board = model::crew::today_board(&s.rail.live.activity, |id| id.to_owned());
+    assert_eq!(
+        board
+            .needs_you
+            .iter()
+            .map(|r| r.session_id.as_str())
+            .collect::<Vec<_>>(),
+        ["chat-needs"]
+    );
+    assert_eq!(
+        board
+            .working
+            .iter()
+            .map(|r| r.session_id.as_str())
+            .collect::<Vec<_>>(),
+        ["chat-work"]
+    );
+}
+
+#[test]
+fn a_crew_chat_is_an_open_chat_without_a_code_tab() {
+    let mut s = seeded(json!({}));
+    let before = s.open_chat_tabs();
+    s.switch_workspace(model::crew::WorkspaceMode::Crew);
+    s.open_crew_chat("chat-needs");
+    let open = s.open_chat_tabs();
+    assert!(open.iter().any(|id| id == "chat-needs"), "{open:?}");
+    assert_eq!(before.iter().filter(|id| *id == "chat-needs").count(), 0);
+    let code_tabs: Vec<_> = model::workspace::leaves(s.session.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .filter_map(|tab| match tab {
+            model::workspace::Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !code_tabs.iter().any(|id| id == "chat-needs"),
+        "Crew must not add a Code tab: {code_tabs:?}"
+    );
+}
+
+#[test]
+fn crew_today_draws_the_zero_member_call_to_action() {
+    let mut s = seeded(json!({}));
+    s.switch_workspace(model::crew::WorkspaceMode::Crew);
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(rt.state.in_crew());
+    assert!(present(&rt, "crew-today"), "Today is the Crew main pane");
+    assert!(
+        present(&rt, "crew-hire-first"),
+        "the inert hire call to action is on screen"
+    );
+}
+
+#[test]
+fn the_crew_place_read_leaves_the_workspace_call_numbers() {
+    let s = connected();
+    assert!(
+        matches!(
+            s.session.sync.pending.get(&crate::crew::PLACE_CALL),
+            Some(crate::sync::Pending::ReadCrew)
+        ),
+        "the Crew place is read under its reserved call"
+    );
+    assert!(
+        !s.session.sync.pending.contains_key(&8),
+        "call 8 stays free for the first project's workspace record"
+    );
+    let s = showing_alpha();
+    assert!(
+        matches!(
+            s.session.sync.pending.get(&8),
+            Some(crate::sync::Pending::ReadWorkspace(_))
+        ),
+        "alpha's workspace record is still call 8"
+    );
+}
+
+#[test]
+fn crew_phone_today_uses_the_crew_shell() {
+    let mut s = seeded(json!({}));
+    s.switch_workspace(model::crew::WorkspaceMode::Crew);
+    let rt = runtime_with(s, (390.0, 844.0));
+    assert!(rt.state.in_crew());
+    assert!(
+        present(&rt, "crew-phone"),
+        "phone width uses the Crew phone shell"
+    );
+}

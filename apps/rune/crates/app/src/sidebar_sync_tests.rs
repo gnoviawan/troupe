@@ -510,7 +510,8 @@ fn saved_prefs(order: &[&str]) -> Value {
 }
 
 fn last_call_id(s: &State) -> u64 {
-    s.session.sync.sent.iter().filter_map(|c| match c { Command::Call { call, .. } => Some(*call), _ => None }).max().unwrap_or(0)
+    // Sequential ids only: the Crew place read uses a reserved id above this range.
+    s.session.sync.last_call()
 }
 
 #[test]

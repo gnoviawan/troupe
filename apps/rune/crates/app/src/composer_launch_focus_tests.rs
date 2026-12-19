@@ -81,7 +81,12 @@ fn focus_the_user_moved_meanwhile_stays_where_it_is() {
         .into_iter()
         .filter(|e| e.focusable && !e.exiting)
         .filter_map(|e| e.key)
-        .find(|k| Some(k) != now.as_ref() && k != FIELD && !k.starts_with("composer-"))
+        .find(|k| {
+            Some(k) != now.as_ref()
+                && k != FIELD
+                && !k.starts_with("composer-")
+                && !k.starts_with("workspace-switch")
+        })
         .expect("another focusable element");
     crate::tests::tap(&mut rt, &other);
     frame(&mut rt, 0.17);

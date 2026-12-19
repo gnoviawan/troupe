@@ -1,0 +1,326 @@
+//! Crew rail: Today, members, groups, Settings. Empty sections show their zero state.
+//! The Troupe mark opens the Code / Crew menu on both workspaces.
+
+use model::crew::{CrewPage, WorkspaceMode};
+use model::shortcuts::format_key_for_display;
+use rune::{El, col, el, icon, row, text};
+use theme::Tokens;
+use theme::icons as i;
+use ui::overlay::{Menu, MenuItem};
+use ui::shell::{self, COLLAPSED_RAIL, TOP_ROW};
+use ui::type_::sans;
+
+use super::SWITCH_MENU;
+use super::today::initials;
+use crate::State;
+
+fn glyph(name: &str) -> &'static rune::Icon {
+    theme::icons::named(name).unwrap_or(&i::X)
+}
+
+/// Code's rail header, with the mark opening the workspace menu.
+pub fn code_rail_header(
+    s: &State,
+    t: &'static Tokens,
+    collapsed: bool,
+    toggle: Option<El>,
+    lights: f32,
+    layer: &mut Vec<El>,
+) -> El {
+    if collapsed && lights <= 0.0 {
+        return shell::rail_header(t, collapsed, toggle, lights);
+    }
+    header_with_mark(s, t, collapsed, toggle, lights, layer, "Code")
+}
+
+/// Crew's rail body.
+pub fn body(
+    s: &State,
+    t: &'static Tokens,
+    collapsed: bool,
+    lights: f32,
+    toggle: Option<El>,
+    layer: &mut Vec<El>,
+    phone: bool,
+) -> El {
+    let header = if phone {
+        phone_header(s, t, layer)
+    } else {
+        header_with_mark(s, t, collapsed, toggle, lights, layer, "Crew")
+    };
+    let mut nav = col()
+        .w_full()
+        .pt(8.0)
+        .px(if collapsed && !phone { 0.0 } else { 8.0 })
+        .gap(1.0);
+    nav = nav.child(nav_item(
+        s,
+        t,
+        glyph("Calendar"),
+        "Today",
+        matches!(s.crew.crew_page, CrewPage::Today),
+        collapsed && !phone,
+        CrewPage::Today,
+    ));
+    nav = nav.child(shell::section_header(t, "Members", None));
+    if s.crew.members.is_empty() {
+        nav = nav.child(zero_row(t, "Hire someone", collapsed && !phone));
+    } else {
+        for member in &s.crew.members {
+            let id = member.id.clone();
+            let selected =
+                matches!(&s.crew.crew_page, CrewPage::Member { id: open } if open == &member.id);
+            nav = nav.child(member_row(
+                t,
+                member,
+                selected,
+                collapsed && !phone,
+                move |s: &mut State| {
+                    s.open_crew_page(CrewPage::Member { id: id.clone() });
+                },
+            ));
+        }
+    }
+    nav = nav.child(shell::section_header(t, "Groups", None));
+    if s.crew.groups.is_empty() {
+        nav = nav.child(zero_row(t, "No groups yet", collapsed && !phone));
+    } else {
+        for group in &s.crew.groups {
+            let id = group.id.clone();
+            let selected =
+                matches!(&s.crew.crew_page, CrewPage::Group { id: open } if open == &group.id);
+            nav = nav.child(nav_item(
+                s,
+                t,
+                glyph("User"),
+                &group.name,
+                selected,
+                collapsed && !phone,
+                CrewPage::Group { id },
+            ));
+        }
+    }
+    let settings_on = matches!(s.crew.crew_page, CrewPage::Settings);
+    let footer = nav_item(
+        s,
+        t,
+        &i::SLIDERS,
+        "Settings",
+        settings_on,
+        collapsed && !phone,
+        CrewPage::Settings,
+    );
+    col()
+        .w_full()
+        .h_full()
+        .child(header)
+        .child(nav.grow(1.0).min_h(0.0).scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        }))
+        .child(
+            col()
+                .w_full()
+                .px(if collapsed && !phone { 0.0 } else { 8.0 })
+                .pb(10.0)
+                .child(footer),
+        )
+}
+
+fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
+    let mark = mark_button(s, t, layer);
+    row()
+        .key("crew-phone-rail-head")
+        .w_full()
+        .h(56.0)
+        .px(12.0)
+        .gap(8.0)
+        .items_center()
+        .child(mark)
+        .child(
+            text("Crew")
+                .font(sans(16.0, 500.0, 24.0))
+                .color(t.colors.foreground)
+                .grow(1.0),
+        )
+        .child(
+            ui::mobile::icon_button(t, glyph("X"), "Close navigation")
+                .key("crew-drawer-close")
+                .on_press(|s: &mut State| s.close(crate::DRAWER)),
+        )
+}
+
+fn header_with_mark(
+    s: &State,
+    t: &'static Tokens,
+    collapsed: bool,
+    toggle: Option<El>,
+    lights: f32,
+    layer: &mut Vec<El>,
+    workspace: &str,
+) -> El {
+    let clear = !collapsed && lights > 0.0;
+    let mark = mark_button(s, t, layer);
+    let mut header = row().key("rail-header").w_full().h(TOP_ROW).items_center();
+    if clear {
+        header = header.child(
+            el().key("rail-traffic-lights")
+                .w(lights + 4.0)
+                .h_full()
+                .window_drag(),
+        );
+    }
+    header = header.child(
+        row()
+            .key("rail-header-mark")
+            .w(if clear { 28.0 } else { COLLAPSED_RAIL })
+            .h_full()
+            .center()
+            .child(mark),
+    );
+    if !collapsed {
+        header = header.child(
+            text(workspace.to_owned())
+                .font(sans(12.0, 500.0, 16.0))
+                .color(t.colors.muted_foreground),
+        );
+    }
+    match (collapsed, toggle) {
+        (false, Some(toggle)) => header
+            .child(el().grow(1.0).h_full().window_drag())
+            .child(row().mr(16.0).child(toggle)),
+        _ => header.child(el().grow(1.0).h_full().window_drag()),
+    }
+}
+
+fn mark_button(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
+    let open = s.overlays.is_open(SWITCH_MENU);
+    let trigger = row()
+        .key("workspace-switch-mark")
+        .role("button")
+        .label("Switch workspace")
+        .size(28.0, 28.0)
+        .center()
+        .radius(6.0)
+        .hover(t.colors.row_hover)
+        .focusable(true)
+        .child(
+            icon(&ui::shell::TROUPE_MARK, 18.0)
+                .color(t.colors.foreground)
+                .a11y_hidden(),
+        )
+        .on_press(|s: &mut State| {
+            if s.overlays.is_open(SWITCH_MENU) {
+                s.close(SWITCH_MENU);
+            } else {
+                s.overlays.open(SWITCH_MENU);
+            }
+        });
+    switch_menu(s, t, layer, trigger, open)
+}
+
+/// The Code / Crew menu. `trigger` is the mark (or another control) the menu hangs from.
+fn switch_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>, trigger: El, open: bool) -> El {
+    let platform = s.shortcuts.platform;
+    let code_key = format_key_for_display("ctrl+shift+1", platform);
+    let crew_key = format_key_for_display("ctrl+shift+2", platform);
+    let menu = Menu::new(SWITCH_MENU)
+        .name("Switch workspace")
+        .width(260.0)
+        .open(open)
+        .item(
+            MenuItem::new("Code")
+                .description("Projects, agents and terminals")
+                .shortcut(code_key)
+                .checked(s.crew.mode == WorkspaceMode::Code)
+                .on_select(|s: &mut State| s.switch_workspace(WorkspaceMode::Code)),
+        )
+        .item(
+            MenuItem::new("Crew")
+                .description("Your helpers, in plain words")
+                .shortcut(crew_key)
+                .checked(s.crew.mode == WorkspaceMode::Crew)
+                .on_select(|s: &mut State| s.switch_workspace(WorkspaceMode::Crew)),
+        )
+        .on_close(|s: &mut State| s.close(SWITCH_MENU));
+    menu.build(t, layer, trigger)
+}
+
+fn nav_item(
+    _s: &State,
+    t: &'static Tokens,
+    glyph: &'static rune::Icon,
+    label: &str,
+    selected: bool,
+    collapsed: bool,
+    page: CrewPage,
+) -> El {
+    let mut row =
+        shell::nav_row(t, glyph, label, collapsed, false).key(format!("crew-nav-{label}"));
+    if selected {
+        row = row.fill(t.colors.foreground.alpha(0.10));
+    }
+    row.on_press(move |s: &mut State| s.open_crew_page(page.clone()))
+}
+
+fn member_row(
+    t: &'static Tokens,
+    member: &model::crew::CrewMemberView,
+    selected: bool,
+    collapsed: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    let mut e = row()
+        .key(format!("crew-member-{}", member.id))
+        .role("button")
+        .label(member.name.clone())
+        .h(if collapsed { 30.0 } else { 36.0 })
+        .px(if collapsed { 0.0 } else { 8.0 })
+        .gap(8.0)
+        .items_center()
+        .radius(8.0)
+        .hover(t.colors.row_hover)
+        .focusable(true)
+        .child(initials(t, &member.name, 24.0));
+    if !collapsed {
+        e = e.child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(
+                    text(member.name.clone())
+                        .font(sans(12.0, 500.0, 16.0))
+                        .color(t.colors.foreground)
+                        .single_line()
+                        .truncate(),
+                )
+                .child(
+                    text(member.job.clone())
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(t.colors.muted_foreground)
+                        .single_line()
+                        .truncate(),
+                ),
+        );
+    }
+    if selected {
+        e = e.fill(t.colors.foreground.alpha(0.10));
+    }
+    e.on_press(on_press)
+}
+
+fn zero_row(t: &Tokens, label: &str, collapsed: bool) -> El {
+    if collapsed {
+        return el().h(8.0);
+    }
+    row()
+        .key(format!("crew-zero-{label}"))
+        .w_full()
+        .h(32.0)
+        .px(12.0)
+        .items_center()
+        .child(
+            text(label.to_owned())
+                .font(sans(12.0, 400.0, 16.0))
+                .color(t.colors.muted_foreground),
+        )
+}
