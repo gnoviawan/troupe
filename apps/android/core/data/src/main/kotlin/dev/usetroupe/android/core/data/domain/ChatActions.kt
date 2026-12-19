@@ -63,7 +63,7 @@ sealed interface SubmitResult {
     /** The chat is busy, so the prompt waits for the current turn to end. */
     data class Queued(val id: String, val position: Int) : SubmitResult
 
-    data class Rejected(val code: String?, val message: String) : SubmitResult
+    data class Rejected(val code: String?, val message: String?) : SubmitResult
 }
 
 /** The result of [ChatActions.newChat]. */
@@ -75,7 +75,7 @@ sealed interface NewChatResult {
         val prompt: SubmitResult?,
     ) : NewChatResult
 
-    data class Failed(val code: String?, val message: String) : NewChatResult
+    data class Failed(val code: String?, val message: String?) : NewChatResult
 }
 
 /** The result of [ChatActions.openChat]. */
@@ -89,7 +89,7 @@ sealed interface ReopenResult {
     /** The agent cannot replay history: the cached transcript is all there is, and the chat is read-only. */
     data class ReadOnly(val agentId: AgentId) : ReopenResult
 
-    data class Failed(val code: String?, val message: String) : ReopenResult
+    data class Failed(val code: String?, val message: String?) : ReopenResult
 }
 
 /** The result of [ChatActions.stop]. */
@@ -99,7 +99,7 @@ sealed interface StopResult {
     /** Nothing is running. */
     data object Idle : StopResult
 
-    data class Failed(val code: String?, val message: String) : StopResult
+    data class Failed(val code: String?, val message: String?) : StopResult
 }
 
 /** The result of [ChatActions.answerPermission]. */
@@ -109,7 +109,7 @@ sealed interface PermissionResult {
     /** Another device answered first; the card is already gone for everyone. */
     data object AlreadyResolved : PermissionResult
 
-    data class Failed(val code: String?, val message: String) : PermissionResult
+    data class Failed(val code: String?, val message: String?) : PermissionResult
 }
 
 /**

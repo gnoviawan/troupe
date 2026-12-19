@@ -79,11 +79,11 @@ data class StoredAgentList(val version: Int, val configs: List<StoredAgentConfig
             val value = element ?: return StoredAgentList(0, emptyList())
             val obj = value as? JsonObject
             val rawData = obj?.get("data")
-            val data: JsonArray? = when {
+            val data: JsonArray = when {
                 value is JsonArray -> value
                 rawData is JsonArray -> rawData
-                else -> null
-            } ?: return StoredAgentList(obj?.int("_version") ?: 0, emptyList())
+                else -> return StoredAgentList(obj?.int("_version") ?: 0, emptyList())
+            }
             return StoredAgentList(
                 version = obj?.int("_version") ?: 1,
                 configs = data.mapNotNull(StoredAgentConfig::fromJson),
