@@ -7,14 +7,15 @@ appId: ${APP_ID}
 - assertVisible: "Appearance"
 - assertVisible: "Theme"
 - assertVisible: "Change theme"
+- assertVisible: "Connections"
+- assertVisible: "Allow plain LAN connections"
 - assertVisible: "Account"
 - assertVisible: "Sign out"
-- assertVisible: "This phone"
-- assertVisible: "Name"
 - takeScreenshot: settings
 - scrollUntilVisible:
-    element: "Allow plain LAN connections"
+    element: "Name"
     direction: DOWN
+- assertVisible: "This phone"
 - scrollUntilVisible:
     element: "(?s)Troupe for Android .*"
     direction: DOWN

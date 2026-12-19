@@ -134,7 +134,8 @@ object AppSettingsCopy {
 /**
  * The app's Preferences on a phone: the web Preferences window's groups that this app has, in the
  * web order (Appearance, then Remote access's Account and This computer, then About), as one
- * scrolling page under a back bar. [connections] is the connection switches' slot.
+ * scrolling page under a back bar. [connections] is the connection switches' slot; it has no web
+ * counterpart and sits right after Appearance, so it is on screen without scrolling from sign-in.
  */
 @Composable
 fun AppSettingsScreen(
@@ -173,6 +174,9 @@ fun AppSettingsScreen(
                         )
                     }
                 }
+                if (connections != null) {
+                    SettingsGroup(AppSettingsCopy.CONNECTIONS) { this.connections() }
+                }
                 SettingsGroup(AppSettingsCopy.ACCOUNT, AppSettingsCopy.ACCOUNT_DETAIL) {
                     val login = state.connectLogin
                     SettingsRow(
@@ -202,9 +206,6 @@ fun AppSettingsScreen(
                             modifier = Modifier.widthIn(max = 160.dp),
                         )
                     }
-                }
-                if (connections != null) {
-                    SettingsGroup(AppSettingsCopy.CONNECTIONS) { this.connections() }
                 }
                 SettingsGroup(AppSettingsCopy.VERSION, AppSettingsCopy.VERSION_DETAIL) {
                     SettingsRow(AppSettingsCopy.fill(AppSettingsCopy.VERSION_ROW, "version", state.version))
