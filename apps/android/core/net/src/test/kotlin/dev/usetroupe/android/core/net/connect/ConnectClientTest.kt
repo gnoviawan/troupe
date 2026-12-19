@@ -229,7 +229,7 @@ class ConnectClientTest : ConnectMockServerTest() {
         assertEquals("/v1/grants", request.target)
         assertEquals("Bearer tcs_secret", request.headers["Authorization"])
         assertEquals("application/json; charset=utf-8", request.headers["Content-Type"])
-        assertEquals("""{"hostId":"host-lan"}""", request.body.utf8())
+        assertEquals("""{"hostId":"host-lan"}""", request.bodyText())
 
         val dpop = request.headers["X-Troupe-Dpop"].orEmpty().split(".")
         assertEquals(2, dpop.size)
@@ -304,7 +304,7 @@ class ConnectClientTest : ConnectMockServerTest() {
         assertEquals("POST", request.method)
         assertEquals("/v1/auth/logout", request.target)
         assertEquals("Bearer tcs_secret", request.headers["Authorization"])
-        assertEquals("{}", request.body.utf8())
+        assertEquals("{}", request.bodyText())
     }
 
     @Test

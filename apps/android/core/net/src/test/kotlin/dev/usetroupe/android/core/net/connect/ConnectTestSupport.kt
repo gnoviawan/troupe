@@ -38,7 +38,7 @@ internal class RecordingSigner(
 }
 
 /** MockWebServer lifecycle plus the request/response helpers every Connect test needs. */
-internal abstract class ConnectMockServerTest {
+abstract class ConnectMockServerTest {
     protected lateinit var server: MockWebServer
 
     @Before
@@ -71,3 +71,6 @@ internal abstract class ConnectMockServerTest {
 
     protected fun takeRequest(): RecordedRequest = server.takeRequest()
 }
+
+/** The request body as UTF-8; fails the test rather than the cast when there is none. */
+internal fun RecordedRequest.bodyText(): String = checkNotNull(body) { "request has no body" }.utf8()

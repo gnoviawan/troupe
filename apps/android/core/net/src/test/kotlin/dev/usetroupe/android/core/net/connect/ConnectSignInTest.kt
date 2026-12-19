@@ -49,7 +49,7 @@ class ConnectSignInTest : ConnectMockServerTest() {
         val request = takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/v1/auth/poll", request.target)
-        assertEquals("{}", request.body.utf8())
+        assertEquals("{}", request.bodyText())
         assertEquals("application/json; charset=utf-8", request.headers["Content-Type"])
         assertNull(request.headers["Authorization"])
     }
