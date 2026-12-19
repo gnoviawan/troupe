@@ -36,6 +36,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
+import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
@@ -86,7 +87,8 @@ class AppViewModels(
     val shell: ShellViewModel,
     val chat: ChatViewModel,
     val launcher: LauncherViewModel,
-    val settings: SettingsViewModel,
+    /** Defaults to an in-memory store so screen tests that never open Settings need not build one. */
+    val settings: SettingsViewModel = SettingsViewModel(InMemoryConnectionSettings()),
 )
 
 /** Copy the app adds around the feature screens. */
