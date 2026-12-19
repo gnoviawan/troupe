@@ -1,0 +1,171 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Boot reading of `crew.json`: backups before replacement, read-only when
+//! a backup fails, and whole-record validation of what was loaded.
+
+use std::io;
+
+use serde_json::json;
+
+use super::*;
+use crate::crew::store::{CrewStore, FILE_NAME, HOMES_DIR};
+
+fn failing_backup(_: &Path, _: &[u8], _: &str) -> io::Result<PathBuf> {
+    Err(io::Error::other("disk full"))
+}
+
+fn member(id: &str) -> Value {
+    json!({ "id": id, "name": "Someone", "brain": { "agentId": "claude-acp" } })
+}
+
+fn copies(dir: &Path, tag: &str) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(&format!("crew.json.{tag}-"))
+        })
+        .collect()
+}
+
+/// Review item 3: a corrupt file whose backup fails is never replaced.
+#[test]
+fn a_corrupt_record_whose_backup_fails_is_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    std::fs::write(&path, "{ not json").unwrap();
+    let loaded = load_with(&path, &failing_backup);
+    assert!(loaded.read_only.unwrap().contains("could not be backed up"));
+    assert_eq!(loaded.state, CrewState::default());
+
+    // Shape errors of this schema count as corrupt too.
+    std::fs::write(&path, r#"{"version":1,"members":"nope"}"#).unwrap();
+    assert!(load_with(&path, &failing_backup).read_only.is_some());
+    std::fs::write(&path, r#"{"members":[]}"#).unwrap();
+    assert!(load_with(&path, &failing_backup).read_only.is_some());
+}
+
+/// Review item 5: entries that break the upsert rules are dropped, the file
+/// as found is copied aside, and no path is built from a bad id.
+#[test]
+fn invalid_loaded_entries_are_dropped_and_the_file_is_kept_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let mut self_asker = member("cat");
+    self_asker["canAsk"] = json!(["cat"]);
+    let mut dangling = member("dan");
+    dangling["canAsk"] = json!(["ghost"]);
+    let mut asks_dropped = member("eve");
+    asks_dropped["canAsk"] = json!(["dan"]);
+    let mut good_asker = member("ben");
+    good_asker["canAsk"] = json!(["ana"]);
+    let raw = json!({
+        "version": 1,
+        "members": [
+            member("ana"), member("../notes"), member("/etc"), member("ana"),
+            self_asker, dangling, asks_dropped, good_asker,
+        ],
+        "groups": [
+            { "id": "desk", "name": "Desk", "members": ["ana", "ben"], "lead": "ana" },
+            { "id": "bad-lead", "name": "Bad", "members": ["ana"], "lead": "ben" },
+            { "id": "ghosts", "name": "Ghosts", "members": ["ghost"] },
+            { "id": "desk", "name": "Desk again" },
+        ],
+        "pendingMoves": [
+            { "id": "../x", "from": "../x", "to": ".let-go/x-1" },
+            { "id": "zed", "from": "zed", "to": "../../outside" },
+        ],
+    });
+    let bytes = serde_json::to_vec(&raw).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let notes = dir.path().join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    std::fs::write(notes.join("ROLE.md"), "not a crew role").unwrap();
+
+    let store = CrewStore::open(dir.path());
+    let state = store.state();
+    let ids: Vec<_> = state.members.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["ana", "ben"]);
+    let groups: Vec<_> = state.groups.iter().map(|g| g.id.as_str()).collect();
+    assert_eq!(groups, ["desk"]);
+    assert!(state.pending_moves.is_empty());
+    let view = store.view();
+    assert!(!view.read_only);
+    assert!(view.roles.values().all(|role| role != "not a crew role"));
+
+    let kept = copies(dir.path(), "invalid");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), bytes);
+
+    let error = store.let_go("../notes").unwrap_err();
+    assert_eq!(error.code(), "not_found");
+    assert!(
+        notes.join("ROLE.md").exists(),
+        "the folder outside is untouched"
+    );
+    assert!(!dir.path().join(HOMES_DIR).join(".let-go").exists());
+}
+
+/// Review item 5: when the invalid entries cannot be copied aside, the file
+/// is not rewritten.
+#[test]
+fn invalid_entries_whose_copy_fails_make_the_store_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let raw = json!({ "version": 1, "members": [member("ana"), member("Bad Id")] });
+    std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+    let loaded = load_with(&path, &failing_backup);
+    assert!(loaded.read_only.is_some());
+    assert_eq!(loaded.state.members.len(), 1);
+}
+
+/// A clean record loads writable with no copies made.
+#[test]
+fn a_valid_record_makes_no_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let raw = json!({ "version": 1, "members": [member("ana")], "groups": [] });
+    std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+    let loaded = load(&path);
+    assert!(loaded.read_only.is_none());
+    assert_eq!(loaded.state.members.len(), 1);
+    assert!(copies(dir.path(), "invalid").is_empty());
+    assert!(copies(dir.path(), "corrupt").is_empty());
+}
+
+/// A pending move whose folder is already parked is just cleared.
+#[test]
+fn a_finished_move_is_cleared_at_boot() {
+    let dir = tempfile::tempdir().unwrap();
+    let homes = CrewHomes::new(dir.path().join(HOMES_DIR));
+    std::fs::create_dir_all(homes.parked_dir("ana-5")).unwrap();
+    let mut moves = vec![PendingMove {
+        id: "ana".into(),
+        from: "ana".into(),
+        to: ".let-go/ana-5".into(),
+    }];
+    assert!(settle_moves(&mut moves, &homes));
+    assert!(moves.is_empty());
+    assert!(homes.parked_dir("ana-5").exists());
+}
+
+#[test]
+fn parked_names_match_only_what_let_go_makes() {
+    let ana = MemberId::parse("ana").unwrap();
+    assert!(is_parked_name(&ana, "ana-17"));
+    assert!(is_parked_name(&ana, "ana-17-2"));
+    for bad in [
+        "ana",
+        "ana-",
+        "ana-x",
+        "anabel-1",
+        "ana-1-2-3",
+        "../ana-1",
+        "ana-1/x",
+    ] {
+        assert!(!is_parked_name(&ana, bad), "{bad}");
+    }
+}

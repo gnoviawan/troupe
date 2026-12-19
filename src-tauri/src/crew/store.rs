@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use super::home::CrewHomes;
+use super::home::{CrewHomes, LET_GO_DIR};
+use super::load::{load, settle_moves, Loaded};
 use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroup, CrewMember, CrewState,
-    CREW_SCHEMA_VERSION,
+    MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
 };
 use crate::acp::atomic_file;
 
@@ -31,8 +32,15 @@ pub struct CrewView {
     #[serde(flatten)]
     pub state: CrewState,
     pub roles: BTreeMap<String, String>,
-    /// The record was saved by a newer Troupe; changes are refused.
+    /// Members whose ROLE.md is longer than the read cap; their `roles`
+    /// entry is the start of the file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub truncated_roles: Vec<String>,
+    /// The record is kept as found: every change is refused.
     pub read_only: bool,
+    /// Why the record is read-only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only_reason: Option<String>,
 }
 
 type Listener = Box<dyn Fn(&CrewView) + Send + Sync>;
@@ -40,15 +48,15 @@ type Listener = Box<dyn Fn(&CrewView) + Send + Sync>;
 pub struct CrewStore {
     path: PathBuf,
     homes: CrewHomes,
-    /// The version of a record written by a newer host. It still loads for
-    /// reading, but every write is refused so the file survives.
-    newer_schema: Option<u32>,
+    /// Why the record must never be written (a newer schema, an unreadable
+    /// file, a backup that failed). It still loads for reading.
+    read_only: Option<String>,
     writer: Mutex<()>,
     state: Mutex<CrewState>,
     listeners: Mutex<Vec<Listener>>,
 }
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| {
@@ -62,20 +70,30 @@ fn io_error(what: &str, error: &std::io::Error) -> CrewError {
 }
 
 impl CrewStore {
-    /// Load `<data_dir>/crew.json`. A missing file is an empty crew; a
-    /// corrupt one is copied aside and an empty crew loads, so a bad file
-    /// never blocks the host.
+    /// Load `<data_dir>/crew.json` (see [`super::load`] for what a bad file
+    /// does) and finish any let-go folder move a crash interrupted, before
+    /// the store answers anything.
     #[must_use]
     pub fn open(data_dir: &Path) -> Self {
         let path = data_dir.join(FILE_NAME);
         let homes = CrewHomes::new(data_dir.join(HOMES_DIR));
-        let (state, newer_schema) = load(&path);
+        let Loaded {
+            mut state,
+            read_only,
+        } = load(&path);
+        if read_only.is_none() && settle_moves(&mut state.pending_moves, &homes) {
+            // The folders already moved; a failed save only leaves entries
+            // the next write or boot clears.
+            if let Err(error) = persist(&path, &state) {
+                log::warn!("[crew] could not clear finished let-go moves: {error}");
+            }
+        }
         log::info!(
             "[crew] loaded {} members and {} groups{}",
             state.members.len(),
             state.groups.len(),
-            if newer_schema.is_some() {
-                " (read-only: newer version)"
+            if read_only.is_some() {
+                " (read-only)"
             } else {
                 ""
             }
@@ -83,7 +101,7 @@ impl CrewStore {
         Self {
             path,
             homes,
-            newer_schema,
+            read_only,
             writer: Mutex::new(()),
             state: Mutex::new(state),
             listeners: Mutex::new(Vec::new()),
@@ -104,15 +122,26 @@ impl CrewStore {
     #[must_use]
     pub fn view(&self) -> CrewView {
         let state = self.state();
-        let roles = state
-            .members
-            .iter()
-            .map(|member| (member.id.clone(), self.homes.read_role(&member.id)))
-            .collect();
+        let mut roles = BTreeMap::new();
+        let mut truncated_roles = Vec::new();
+        for member in &state.members {
+            // Loaded and upserted members are checked; this only guards
+            // the path boundary.
+            let Ok(id) = MemberId::parse(&member.id) else {
+                continue;
+            };
+            let role = self.homes.read_role(&id);
+            if role.truncated {
+                truncated_roles.push(member.id.clone());
+            }
+            roles.insert(member.id.clone(), role.text);
+        }
         CrewView {
             state,
             roles,
-            read_only: self.newer_schema.is_some(),
+            truncated_roles,
+            read_only: self.read_only.is_some(),
+            read_only_reason: self.read_only.clone(),
         }
     }
 
@@ -121,29 +150,39 @@ impl CrewStore {
         self.listeners.lock().push(Box::new(listener));
     }
 
-    fn writable(&self) -> Result<(), CrewError> {
-        match self.newer_schema {
-            Some(version) => Err(CrewError::NewerSchema(version)),
-            None => Ok(()),
+    /// The record to edit, with finished let-go moves cleared. Refused
+    /// when the store is read-only. Call with the writer lock held.
+    fn prepare(&self) -> Result<CrewState, CrewError> {
+        if let Some(reason) = &self.read_only {
+            log::warn!("[crew] a change was refused: the crew is read-only ({reason})");
+            return Err(CrewError::ReadOnly {
+                reason: reason.clone(),
+            });
         }
+        let mut next = self.state();
+        settle_moves(&mut next.pending_moves, &self.homes);
+        Ok(next)
     }
 
-    /// Save `next` when it differs from the stored record, then announce
-    /// the view when anything changed (`also_changed`: a home file did).
-    /// Call with the writer lock held.
-    fn commit(&self, next: CrewState, also_changed: bool) -> Result<CrewView, CrewError> {
+    /// Save `next` when it differs from the stored record and store it.
+    /// Answers whether it changed. Call with the writer lock held.
+    fn save(&self, next: CrewState) -> Result<bool, CrewError> {
         let changed = next != *self.state.lock();
         if changed {
             persist(&self.path, &next)?;
             *self.state.lock() = next;
         }
+        Ok(changed)
+    }
+
+    /// Send the current view to every listener and answer it. Call with
+    /// the writer lock held, so listeners see the writes in order.
+    fn announce(&self) -> CrewView {
         let view = self.view();
-        if changed || also_changed {
-            for listener in self.listeners.lock().iter() {
-                listener(&view);
-            }
+        for listener in self.listeners.lock().iter() {
+            listener(&view);
         }
-        Ok(view)
+        view
     }
 
     /// Add or replace the member with `member.id`. `role`, when given,
@@ -155,23 +194,35 @@ impl CrewStore {
         role: Option<String>,
     ) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
-        self.writable()?;
-        let mut next = self.state();
-        validate_member(&mut member, &next)?;
+        let mut next = self.prepare()?;
+        let id = validate_member(&mut member, &next)?;
         if let Some(role) = &role {
             validate_role(role)?;
         }
+        if next
+            .pending_moves
+            .iter()
+            .any(|moving| moving.id == member.id)
+        {
+            return Err(CrewError::Io(format!(
+                "the old home of {id} is still being moved to {LET_GO_DIR}; try again"
+            )));
+        }
         let existing = next.member(&member.id).cloned();
+        if existing.is_none() && next.members.len() >= MAX_MEMBERS {
+            return Err(CrewError::TooLarge {
+                what: "the crew (members)".into(),
+                limit: MAX_MEMBERS,
+            });
+        }
         member.created_at = existing
             .as_ref()
             .map_or_else(now_ms, |stored| stored.created_at);
         member.chat_id = existing.and_then(|stored| stored.chat_id);
-        let role_changed = role
-            .as_deref()
-            .is_some_and(|role| role != self.homes.read_role(&member.id));
-        self.homes
-            .ensure(&member.id, role.as_deref())
-            .map_err(|error| io_error(&format!("creating the home of {}", member.id), &error))?;
+        let new_role = role.as_deref().filter(|role| {
+            let current = self.homes.read_role(&id);
+            current.truncated || *role != current.text
+        });
         match next
             .members
             .iter_mut()
@@ -180,112 +231,132 @@ impl CrewStore {
             Some(stored) => *stored = member,
             None => next.members.push(member),
         }
-        self.commit(next, role_changed)
+        // The record first, then the home. ROLE.md is not in the record, so
+        // a failed ROLE.md write after the record saved needs no rollback:
+        // the file is replaced by rename, the old role stays, the caller
+        // gets the error and watchers still hear the record change that
+        // landed. Writing ROLE.md first would leave a new role beside an
+        // old record, unseen by watchers, whenever the record save failed.
+        let changed = self.save(next)?;
+        let home = self.homes.ensure(&id, new_role);
+        let role_written = new_role.is_some() && home.is_ok();
+        let view = if changed || role_written {
+            self.announce()
+        } else {
+            self.view()
+        };
+        home.map_err(|error| io_error(&format!("writing the home of {id}"), &error))?;
+        Ok(view)
     }
 
     /// Remove the member from the record, its groups and every `canAsk`,
     /// and park its home folder under `.let-go/`. The member's chat stays.
+    ///
+    /// Crash-safe in three steps: one save removes the member and records
+    /// the move as pending; the folder moves; a second save clears the
+    /// entry. A crash or a failed move leaves the entry, and the next boot
+    /// or write finishes the move. A failure after the first save never
+    /// rolls the record back.
     pub fn let_go(&self, id: &str) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
-        self.writable()?;
-        let mut next = self.state();
+        let mut next = self.prepare()?;
+        let Ok(member_id) = MemberId::parse(id) else {
+            return Err(CrewError::UnknownMember(id.to_string()));
+        };
         if !next.remove_member(id) {
             return Err(CrewError::UnknownMember(id.to_string()));
         }
-        let parked = self
-            .homes
-            .let_go(id, now_ms())
-            .map_err(|error| io_error(&format!("moving the home of {id}"), &error))?;
-        match self.commit(next, false) {
-            Ok(view) => {
-                log::info!(
-                    "[crew] let go of {id}; home moved to {}",
-                    parked
-                        .as_deref()
-                        .map_or_else(|| "nowhere (none)".into(), |p| p.display().to_string())
-                );
-                Ok(view)
-            }
-            Err(error) => {
-                if let Some(parked) = parked {
-                    if let Err(undo) = self.homes.restore(id, &parked) {
-                        log::warn!("[crew] could not move the home of {id} back: {undo}");
-                    }
-                }
-                Err(error)
-            }
+        let parked = self.homes.plan_let_go(&member_id, now_ms());
+        if let Some(name) = &parked {
+            next.pending_moves.push(PendingMove {
+                id: id.to_string(),
+                from: id.to_string(),
+                to: format!("{LET_GO_DIR}/{name}"),
+            });
         }
+        self.save(next)?;
+        match parked {
+            Some(name) => match self.homes.park(&member_id, &name) {
+                Ok(()) => {
+                    let mut cleared = self.state();
+                    cleared.pending_moves.retain(|moving| moving.id != id);
+                    if let Err(error) = self.save(cleared) {
+                        log::warn!("[crew] the let-go of {id} stays pending: {error}");
+                    }
+                    log::info!("[crew] let go of {id}; home moved to {LET_GO_DIR}/{name}");
+                }
+                Err(error) => {
+                    log::warn!(
+                        "[crew] let go of {id}, but its home could not be moved yet ({error}); \
+                         the next write or boot retries"
+                    );
+                }
+            },
+            None => log::info!("[crew] let go of {id}; it had no home folder"),
+        }
+        Ok(self.announce())
     }
 
     /// Add or replace the group with `group.id`.
     pub fn upsert_group(&self, mut group: CrewGroup) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
-        self.writable()?;
-        let mut next = self.state();
+        let mut next = self.prepare()?;
         validate_group(&mut group, &next)?;
         match next.groups.iter_mut().find(|stored| stored.id == group.id) {
             Some(stored) => *stored = group,
+            None if next.groups.len() >= MAX_GROUPS => {
+                return Err(CrewError::TooLarge {
+                    what: "the crew (groups)".into(),
+                    limit: MAX_GROUPS,
+                });
+            }
             None => next.groups.push(group),
         }
-        self.commit(next, false)
+        self.finish(next)
     }
 
     /// Delete a group; deleting one that is gone changes nothing.
     pub fn delete_group(&self, id: &str) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
-        self.writable()?;
-        let mut next = self.state();
+        let mut next = self.prepare()?;
         next.groups.retain(|group| group.id != id);
-        self.commit(next, false)
+        self.finish(next)
     }
 
     /// Pause the whole crew until `until` (epoch ms), or resume it (`None`).
     pub fn set_paused_until(&self, until: Option<u64>) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
-        self.writable()?;
-        let mut next = self.state();
+        let mut next = self.prepare()?;
         next.paused_until = until;
-        self.commit(next, false)
+        self.finish(next)
     }
-}
 
-fn load(path: &Path) -> (CrewState, Option<u32>) {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return (CrewState::default(), None)
-        }
-        Err(error) => {
-            log::warn!("[crew] record unreadable ({error}); an empty crew loaded");
-            return (CrewState::default(), None);
-        }
-    };
-    match serde_json::from_slice::<CrewState>(&bytes) {
-        Ok(state) if state.version > CREW_SCHEMA_VERSION => {
-            let version = state.version;
-            log::warn!(
-                "[crew] record version {version} is newer than {CREW_SCHEMA_VERSION}; saving is off"
-            );
-            (state, Some(version))
-        }
-        Ok(state) => (state, None),
-        Err(error) => {
-            let backup = atomic_file::backup_corrupt(path, &bytes);
-            log::warn!(
-                "[crew] record is corrupt ({error}); an empty crew loaded (backup: {})",
-                backup.is_ok()
-            );
-            (CrewState::default(), None)
+    /// Save `next` and announce it when it changed.
+    fn finish(&self, next: CrewState) -> Result<CrewView, CrewError> {
+        if self.save(next)? {
+            Ok(self.announce())
+        } else {
+            Ok(self.view())
         }
     }
 }
 
+/// Write the record atomically. A failure after the rename (the folder
+/// sync) still left the new record on disk: that counts as saved, so the
+/// caller never rolls back a change that landed.
 fn persist(path: &Path, state: &CrewState) -> Result<(), CrewError> {
     let mut state = state.clone();
     state.version = CREW_SCHEMA_VERSION;
     let bytes = serde_json::to_vec_pretty(&state)
         .map_err(|error| CrewError::Io(format!("encoding the crew failed: {error}")))?;
-    atomic_file::replace(path, &bytes).map_err(|error| io_error("saving the crew", &error))
+    match atomic_file::replace(path, &bytes) {
+        Ok(()) => Ok(()),
+        Err(error) if std::fs::read(path).is_ok_and(|on_disk| on_disk == bytes) => {
+            log::warn!("[crew] saved the crew, but syncing its folder failed: {error}");
+            Ok(())
+        }
+        Err(error) => Err(io_error("saving the crew", &error)),
+    }
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@
 //! roles and enforces no MCP server list.
 
 pub mod home;
+mod load;
 pub mod model;
 pub mod store;
 
@@ -21,6 +22,7 @@ use serde_json::Value;
 
 pub use model::{
     CrewError, CrewGroup, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
+    PendingMove,
 };
 pub use store::{CrewStore, CrewView};
 

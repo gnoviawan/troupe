@@ -14,16 +14,60 @@ pub const CREW_SCHEMA_VERSION: u32 = 1;
 pub const MAX_ID_CHARS: usize = 48;
 /// A member's or group's display name, and a member's job title.
 pub const MAX_NAME_CHARS: usize = 80;
-/// A group's brief.
-pub const MAX_BRIEF_CHARS: usize = 4000;
-/// ROLE.md as one upsert may write it.
+/// A group's brief, in bytes.
+pub const MAX_BRIEF_BYTES: usize = 8 * 1024;
+/// ROLE.md as one upsert may write it, and as much of it as a view reads.
 pub const MAX_ROLE_BYTES: usize = 64 * 1024;
+/// An avatar asset key, an agent id, a model, a mode, a config key, a
+/// profile id and each entry of `worksIn` / `mcpServers`.
+pub const MAX_KEY_CHARS: usize = 200;
+/// One `brain.configOptions` value, in bytes.
+pub const MAX_CONFIG_VALUE_BYTES: usize = 1024;
+/// Entries in any one list or map of a member or group.
+pub const MAX_LIST_ENTRIES: usize = 32;
+/// Members in the crew.
+pub const MAX_MEMBERS: usize = 100;
+/// Groups in the crew.
+pub const MAX_GROUPS: usize = 50;
 /// The bounds of a group's hand-off hop cap.
 pub const HOP_CAP_BOUNDS: (u8, u8) = (1, 10);
 pub const DEFAULT_HOP_CAP: u8 = 3;
 
-/// A member's id: a slug that also names the member's home folder.
-pub type MemberId = String;
+/// A member id that passed [`validate_slug`]. Only this type names a home
+/// folder, so no filesystem path is ever built from an unchecked id.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MemberId(String);
+
+impl MemberId {
+    /// Check `id` and wrap it.
+    pub fn parse(id: &str) -> Result<Self, CrewError> {
+        validate_slug("member", id)?;
+        Ok(Self(id.to_string()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for MemberId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A let-go whose folder move may not have finished: written in the same
+/// save that removes the member, cleared once the folder is parked. Paths
+/// are relative to the crew root: `from` is the member id, `to` is
+/// `.let-go/<id>-<epoch ms>[-n]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingMove {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+}
 
 /// Which of a member's events reach the user.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,7 +107,7 @@ pub struct MemberBrain {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CrewMember {
-    pub id: MemberId,
+    pub id: String,
     pub name: String,
     /// An asset key, not a path or URL.
     #[serde(default)]
@@ -85,7 +129,7 @@ pub struct CrewMember {
     pub mcp_servers: Vec<String>,
     /// Members this one may hand work to.
     #[serde(default)]
-    pub can_ask: Vec<MemberId>,
+    pub can_ask: Vec<String>,
     #[serde(default)]
     pub notify: Notify,
     #[serde(default)]
@@ -108,9 +152,9 @@ pub struct CrewGroup {
     pub id: String,
     pub name: String,
     #[serde(default)]
-    pub members: Vec<MemberId>,
+    pub members: Vec<String>,
     #[serde(default)]
-    pub lead: Option<MemberId>,
+    pub lead: Option<String>,
     #[serde(default)]
     pub brief: String,
     /// How many hand-offs a request may take inside the group.
@@ -134,6 +178,9 @@ pub struct CrewState {
     /// Epoch ms until which the whole crew is paused.
     #[serde(default)]
     pub paused_until: Option<u64>,
+    /// Let-go folder moves to finish at the next boot or write.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_moves: Vec<PendingMove>,
 }
 
 impl Default for CrewState {
@@ -143,6 +190,7 @@ impl Default for CrewState {
             members: Vec::new(),
             groups: Vec::new(),
             paused_until: None,
+            pending_moves: Vec::new(),
         }
     }
 }
@@ -180,10 +228,18 @@ impl CrewState {
 pub enum CrewError {
     /// A field broke a boundary rule.
     Invalid(String),
+    /// A field, list or the crew is over one of the size limits.
+    TooLarge {
+        what: String,
+        limit: usize,
+    },
     UnknownMember(String),
     UnknownGroup(String),
-    /// The record was saved by a newer Troupe; this build never writes it.
-    NewerSchema(u32),
+    /// The record is kept as found and never written: it was saved by a
+    /// newer Troupe, or it could not be read or backed up.
+    ReadOnly {
+        reason: String,
+    },
     /// The record or a home folder could not be written.
     Io(String),
 }
@@ -192,13 +248,10 @@ impl std::fmt::Display for CrewError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Invalid(message) | Self::Io(message) => f.write_str(message),
+            Self::TooLarge { what, limit } => write!(f, "{what} is over the limit of {limit}"),
             Self::UnknownMember(id) => write!(f, "no crew member is named {id}"),
             Self::UnknownGroup(id) => write!(f, "no crew group is named {id}"),
-            Self::NewerSchema(version) => write!(
-                f,
-                "the crew was saved by a newer Troupe (version {version}, this build \
-                 understands {CREW_SCHEMA_VERSION}); upgrade Troupe to change it"
-            ),
+            Self::ReadOnly { reason } => write!(f, "the crew is read-only: {reason}"),
         }
     }
 }
@@ -210,11 +263,35 @@ impl CrewError {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::Invalid(_) => "VALIDATION_ERROR",
+            Self::Invalid(_) | Self::TooLarge { .. } => "VALIDATION_ERROR",
             Self::UnknownMember(_) | Self::UnknownGroup(_) => "not_found",
-            Self::NewerSchema(_) => "CREW_READ_ONLY",
+            Self::ReadOnly { .. } => "CREW_READ_ONLY",
             Self::Io(_) => "CREW_WRITE_FAILED",
         }
+    }
+
+    /// The refusal for a record written by a newer Troupe.
+    #[must_use]
+    pub fn newer_schema(version: u64) -> Self {
+        Self::ReadOnly {
+            reason: newer_schema_reason(version),
+        }
+    }
+}
+
+/// Why a record from a newer Troupe is read-only.
+#[must_use]
+pub fn newer_schema_reason(version: u64) -> String {
+    format!(
+        "it was saved by a newer Troupe (version {version}, this build understands \
+         {CREW_SCHEMA_VERSION}); upgrade Troupe to change it"
+    )
+}
+
+fn too_large(what: impl Into<String>, limit: usize) -> CrewError {
+    CrewError::TooLarge {
+        what: what.into(),
+        limit,
     }
 }
 
@@ -262,19 +339,78 @@ fn dedupe(values: &mut Vec<String>) {
     values.retain(|value| !value.trim().is_empty() && seen.insert(value.clone()));
 }
 
-/// Normalize and check one member against the record it joins. Ids in
-/// `can_ask` must name other members of `state`.
-pub fn validate_member(member: &mut CrewMember, state: &CrewState) -> Result<(), CrewError> {
-    validate_slug("member", &member.id)?;
-    member.name = trimmed_name("member", "name", &member.name, true)?;
-    member.title = trimmed_name("member", "title", &member.title, false)?;
-    member.brain.agent_id = member.brain.agent_id.trim().to_string();
-    if member.brain.agent_id.is_empty() {
+fn bounded_key(what: &str, value: &str) -> Result<(), CrewError> {
+    if value.chars().count() > MAX_KEY_CHARS {
+        return Err(too_large(format!("{what} (characters)"), MAX_KEY_CHARS));
+    }
+    Ok(())
+}
+
+fn bounded_list(what: &str, values: &[String], key_bound: bool) -> Result<(), CrewError> {
+    if values.len() > MAX_LIST_ENTRIES {
+        return Err(too_large(format!("{what} (entries)"), MAX_LIST_ENTRIES));
+    }
+    if key_bound {
+        for value in values {
+            bounded_key(&format!("an entry of {what}"), value)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_brain(brain: &mut MemberBrain) -> Result<(), CrewError> {
+    brain.agent_id = brain.agent_id.trim().to_string();
+    if brain.agent_id.is_empty() {
         return Err(invalid("a member needs an agent (brain.agentId)"));
     }
+    bounded_key("brain.agentId", &brain.agent_id)?;
+    if let Some(model) = &brain.model {
+        bounded_key("brain.model", model)?;
+    }
+    if let Some(mode) = &brain.mode {
+        bounded_key("brain.mode", mode)?;
+    }
+    if brain.config_options.len() > MAX_LIST_ENTRIES {
+        return Err(too_large("brain.configOptions (entries)", MAX_LIST_ENTRIES));
+    }
+    for (key, value) in &brain.config_options {
+        bounded_key("a brain.configOptions key", key)?;
+        if value.len() > MAX_CONFIG_VALUE_BYTES {
+            return Err(too_large(
+                format!("brain.configOptions.{key} (bytes)"),
+                MAX_CONFIG_VALUE_BYTES,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Normalize and check the member's own fields, without looking at the
+/// rest of the crew. Answers the checked id.
+pub fn validate_member_fields(member: &mut CrewMember) -> Result<MemberId, CrewError> {
+    let id = MemberId::parse(&member.id)?;
+    member.name = trimmed_name("member", "name", &member.name, true)?;
+    member.title = trimmed_name("member", "title", &member.title, false)?;
+    if let Some(avatar) = &member.avatar {
+        bounded_key("avatar", avatar)?;
+    }
+    if let Some(profile) = &member.from_profile {
+        bounded_key("fromProfile", profile)?;
+    }
+    validate_brain(&mut member.brain)?;
     dedupe(&mut member.can_ask);
     dedupe(&mut member.works_in);
     dedupe(&mut member.mcp_servers);
+    bounded_list("canAsk", &member.can_ask, false)?;
+    bounded_list("worksIn", &member.works_in, true)?;
+    bounded_list("mcpServers", &member.mcp_servers, true)?;
+    Ok(id)
+}
+
+/// Normalize and check one member against the record it joins. Ids in
+/// `can_ask` must name other members of `state`.
+pub fn validate_member(member: &mut CrewMember, state: &CrewState) -> Result<MemberId, CrewError> {
+    let id = validate_member_fields(member)?;
     for other in &member.can_ask {
         if *other == member.id {
             return Err(invalid(format!(
@@ -288,7 +424,7 @@ pub fn validate_member(member: &mut CrewMember, state: &CrewState) -> Result<(),
             )));
         }
     }
-    Ok(())
+    Ok(id)
 }
 
 /// Normalize and check one group against the record it joins.
@@ -296,10 +432,8 @@ pub fn validate_group(group: &mut CrewGroup, state: &CrewState) -> Result<(), Cr
     validate_slug("group", &group.id)?;
     group.name = trimmed_name("group", "name", &group.name, true)?;
     group.brief = group.brief.trim().to_string();
-    if group.brief.chars().count() > MAX_BRIEF_CHARS {
-        return Err(invalid(format!(
-            "a group brief is at most {MAX_BRIEF_CHARS} characters"
-        )));
+    if group.brief.len() > MAX_BRIEF_BYTES {
+        return Err(too_large("a group brief (bytes)", MAX_BRIEF_BYTES));
     }
     if !(HOP_CAP_BOUNDS.0..=HOP_CAP_BOUNDS.1).contains(&group.hop_cap) {
         return Err(invalid(format!(
@@ -308,6 +442,7 @@ pub fn validate_group(group: &mut CrewGroup, state: &CrewState) -> Result<(), Cr
         )));
     }
     dedupe(&mut group.members);
+    bounded_list("group members", &group.members, false)?;
     for member in &group.members {
         if state.member(member).is_none() {
             return Err(invalid(format!(
@@ -328,10 +463,7 @@ pub fn validate_group(group: &mut CrewGroup, state: &CrewState) -> Result<(), Cr
 /// Check that a role text fits ROLE.md.
 pub fn validate_role(role: &str) -> Result<(), CrewError> {
     if role.len() > MAX_ROLE_BYTES {
-        return Err(invalid(format!(
-            "a role is at most {} KiB",
-            MAX_ROLE_BYTES / 1024
-        )));
+        return Err(too_large("a role (bytes)", MAX_ROLE_BYTES));
     }
     Ok(())
 }

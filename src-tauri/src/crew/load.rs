@@ -1,0 +1,324 @@
+//! Reading `crew.json` at boot, and finishing let-go folder moves a crash
+//! interrupted.
+//!
+//! Only a missing file starts an empty, writable crew. Every other way a
+//! file can be wrong keeps its bytes:
+//! - unreadable, or a backup that could not be made: the store is
+//!   read-only, so the only copy is never replaced;
+//! - a `version` newer than this build (read from raw JSON, before typed
+//!   decoding, so a changed shape still counts as newer): read-only;
+//! - not JSON or not this schema: copied to `crew.json.corrupt-<ms>` first,
+//!   then an empty crew loads;
+//! - entries that break the upsert rules: dropped from memory, the whole
+//!   file copied to `crew.json.invalid-<ms>` first.
+
+use std::collections::BTreeSet;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use super::home::{is_parked_name, CrewHomes, LET_GO_DIR};
+use super::model::{
+    newer_schema_reason, validate_group, validate_member, validate_member_fields, CrewState,
+    MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
+};
+
+/// The record as boot found it.
+#[derive(Debug)]
+pub(super) struct Loaded {
+    pub state: CrewState,
+    /// Why the record must never be written, when it must not.
+    pub read_only: Option<String>,
+}
+
+impl Loaded {
+    fn writable(state: CrewState) -> Self {
+        Self {
+            state,
+            read_only: None,
+        }
+    }
+
+    fn read_only(state: CrewState, reason: String) -> Self {
+        log::warn!("[crew] the crew is read-only: {reason}");
+        Self {
+            state,
+            read_only: Some(reason),
+        }
+    }
+}
+
+type Backup<'a> = &'a dyn Fn(&Path, &[u8], &str) -> io::Result<PathBuf>;
+
+pub(super) fn load(path: &Path) -> Loaded {
+    load_with(path, &copy_aside)
+}
+
+/// [`load`] with the backup step injectable, so tests can make it fail.
+pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Loaded::writable(CrewState::default());
+        }
+        Err(error) => {
+            return Loaded::read_only(
+                CrewState::default(),
+                format!(
+                    "{} could not be read ({error}); fix it and restart Troupe",
+                    path.display()
+                ),
+            );
+        }
+    };
+    let value: Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(error) => return corrupt(path, &bytes, &error.to_string(), backup),
+    };
+    let Some(version) = value
+        .as_object()
+        .and_then(|object| object.get("version"))
+        .and_then(Value::as_u64)
+    else {
+        return corrupt(path, &bytes, "it has no numeric version", backup);
+    };
+    if version > u64::from(CREW_SCHEMA_VERSION) {
+        // Shown as far as it decodes; nothing from it is ever written.
+        let state = serde_json::from_value::<CrewState>(value)
+            .map(|state| sanitize(state).0)
+            .unwrap_or_default();
+        return Loaded::read_only(state, newer_schema_reason(version));
+    }
+    let state = match serde_json::from_value::<CrewState>(value) {
+        Ok(state) => state,
+        Err(error) => return corrupt(path, &bytes, &error.to_string(), backup),
+    };
+    let (state, dropped) = sanitize(state);
+    if dropped.is_empty() {
+        return Loaded::writable(state);
+    }
+    for why in &dropped {
+        log::warn!("[crew] dropped an invalid entry: {why}");
+    }
+    match backup(path, &bytes, "invalid") {
+        Ok(copy) => {
+            log::warn!(
+                "[crew] {} invalid entries dropped; the file as found is kept at {}",
+                dropped.len(),
+                copy.display()
+            );
+            Loaded::writable(state)
+        }
+        Err(error) => Loaded::read_only(
+            state,
+            format!(
+                "{} invalid entries were found and the file could not be copied aside \
+                 ({error}); it is kept untouched",
+                dropped.len()
+            ),
+        ),
+    }
+}
+
+fn corrupt(path: &Path, bytes: &[u8], why: &str, backup: Backup<'_>) -> Loaded {
+    match backup(path, bytes, "corrupt") {
+        Ok(copy) => {
+            log::warn!(
+                "[crew] the record is corrupt ({why}); it is kept at {} and an empty crew loaded",
+                copy.display()
+            );
+            Loaded::writable(CrewState::default())
+        }
+        Err(error) => Loaded::read_only(
+            CrewState::default(),
+            format!(
+                "{} is corrupt ({why}) and could not be backed up ({error}); it is kept untouched",
+                path.display()
+            ),
+        ),
+    }
+}
+
+/// Copy `bytes` to a new `<file>.<tag>-<epoch ms>[-n]` beside `path`,
+/// never replacing a file, synced before it counts.
+pub(super) fn copy_aside(path: &Path, bytes: &[u8], tag: &str) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("crew.json");
+    let stamp = super::store::now_ms();
+    for attempt in 0..1000u32 {
+        let suffix = if attempt == 0 {
+            String::new()
+        } else {
+            format!("-{attempt}")
+        };
+        let copy = path.with_file_name(format!("{name}.{tag}-{stamp}{suffix}"));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = match options.open(&copy) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        if let Some(parent) = copy.parent() {
+            std::fs::File::open(parent)?.sync_all()?;
+        }
+        return Ok(copy);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free name for the copy",
+    ))
+}
+
+/// Check every member and group with the upsert rules and every pending
+/// move against the paths this build makes. Answers the kept record and
+/// one line per dropped entry.
+pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
+    let mut dropped = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut members = Vec::new();
+    for mut member in state.members {
+        if members.len() >= MAX_MEMBERS {
+            dropped.push(format!(
+                "member {:?}: over {MAX_MEMBERS} members",
+                member.id
+            ));
+            continue;
+        }
+        match validate_member_fields(&mut member) {
+            Err(error) => dropped.push(format!("member {:?}: {error}", member.id)),
+            Ok(_) if !seen.insert(member.id.clone()) => {
+                dropped.push(format!("member {:?}: a duplicate id", member.id));
+            }
+            Ok(_) => members.push(member),
+        }
+    }
+    // Dropping a member can leave another's canAsk dangling: repeat until
+    // every kept member passes against the kept set.
+    loop {
+        let before = members.len();
+        let kept = CrewState {
+            members: members.clone(),
+            ..CrewState::default()
+        };
+        members.retain_mut(|member| match validate_member(member, &kept) {
+            Ok(_) => true,
+            Err(error) => {
+                dropped.push(format!("member {:?}: {error}", member.id));
+                false
+            }
+        });
+        if members.len() == before {
+            break;
+        }
+    }
+    let mut next = CrewState {
+        version: state.version,
+        members,
+        groups: Vec::new(),
+        paused_until: state.paused_until,
+        pending_moves: Vec::new(),
+    };
+    let mut group_ids = BTreeSet::new();
+    for mut group in state.groups {
+        if next.groups.len() >= MAX_GROUPS {
+            dropped.push(format!("group {:?}: over {MAX_GROUPS} groups", group.id));
+            continue;
+        }
+        match validate_group(&mut group, &next) {
+            Err(error) => dropped.push(format!("group {:?}: {error}", group.id)),
+            Ok(()) if !group_ids.insert(group.id.clone()) => {
+                dropped.push(format!("group {:?}: a duplicate id", group.id));
+            }
+            Ok(()) => next.groups.push(group),
+        }
+    }
+    for pending in state.pending_moves {
+        match check_move(&pending, &next) {
+            Ok(()) => next.pending_moves.push(pending),
+            Err(why) => dropped.push(format!("pending move {pending:?}: {why}")),
+        }
+    }
+    (next, dropped)
+}
+
+fn check_move(pending: &PendingMove, state: &CrewState) -> Result<(), String> {
+    let id = MemberId::parse(&pending.id).map_err(|error| error.to_string())?;
+    if pending.from != pending.id {
+        return Err("from is not the member id".into());
+    }
+    let parked = pending
+        .to
+        .strip_prefix(LET_GO_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .filter(|name| is_parked_name(&id, name));
+    if parked.is_none() {
+        return Err(format!("to is not a {LET_GO_DIR} folder for the member"));
+    }
+    if state.member(&pending.id).is_some() {
+        return Err("the member is still on the crew".into());
+    }
+    Ok(())
+}
+
+/// Finish each pending let-go move: park a folder still at home, clear an
+/// entry whose folder is already parked. An entry whose move fails stays
+/// for the next try. Answers whether the list changed.
+pub(super) fn settle_moves(moves: &mut Vec<PendingMove>, homes: &CrewHomes) -> bool {
+    let before = moves.len();
+    moves.retain(|pending| {
+        let Ok(id) = MemberId::parse(&pending.id) else {
+            return false;
+        };
+        let Some(name) = pending
+            .to
+            .strip_prefix(LET_GO_DIR)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .filter(|name| is_parked_name(&id, name))
+        else {
+            return false;
+        };
+        let at_home = homes.home_dir(&id).exists();
+        let parked = homes.parked_dir(name).exists();
+        match (at_home, parked) {
+            (true, false) => match homes.park(&id, name) {
+                Ok(()) => {
+                    log::info!("[crew] finished letting go of {id}: home moved to {name}");
+                    false
+                }
+                Err(error) if homes.parked_dir(name).exists() => {
+                    log::warn!("[crew] moved the home of {id} but could not sync it: {error}");
+                    false
+                }
+                Err(error) => {
+                    log::warn!("[crew] could not move the home of {id} yet: {error}");
+                    true
+                }
+            },
+            (false, true) => false,
+            (true, true) => {
+                log::warn!(
+                    "[crew] both the home of {id} and {name} exist; both are kept as they are"
+                );
+                false
+            }
+            (false, false) => {
+                log::warn!("[crew] the home of {id} is gone from both places; nothing to move");
+                false
+            }
+        }
+    });
+    moves.len() != before
+}
+
+#[cfg(test)]
+#[path = "load_tests.rs"]
+mod load_tests;
