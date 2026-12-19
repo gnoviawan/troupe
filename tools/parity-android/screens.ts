@@ -51,9 +51,8 @@ export const TAGS: Record<string, TagSpec> = {
   'rail-subagents': 'button[aria-label^="Subagents:"]',
   'rail-changes': 'button[aria-label^="Changes:"]',
   'computer-row': 'ul[aria-label="Saved hosts"] > li',
-  'picker-sheet': '[data-testid="agent-model-selector-panel"]',
   'picker-provider': { css: '[data-testid="agent-model-selector-panel"] button', text: 'Provider' },
-  'picker-search': 'input[placeholder^="Search models"]'
+  'picker-search': ':has(> input[placeholder^="Search models"])'
 }
 
 /** The known parity nits seeded into every report until M6 fixes them. */

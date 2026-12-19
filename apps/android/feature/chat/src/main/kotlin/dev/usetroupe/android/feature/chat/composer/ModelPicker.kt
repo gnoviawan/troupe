@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -174,7 +175,7 @@ internal fun ModelSheet(picker: ModelPickerState, onEvent: (ModelPickerEvent) ->
 @Composable
 private fun ModelSheetRoot(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit) {
     val multiAgent = picker.agents.size > 1
-    SheetGroup {
+    SheetGroup(modifier = Modifier.testTag("picker-provider")) {
         SheetRow(
             title = picker.viewingName,
             overline = "Provider",
@@ -196,6 +197,7 @@ private fun ModelSheetRoot(picker: ModelPickerState, onEvent: (ModelPickerEvent)
             onValueChange = { onEvent(ModelPickerEvent.QueryChanged(it)) },
             placeholder = "Search models…",
             label = "Search models and agents",
+            modifier = Modifier.testTag("picker-search"),
         )
     }
     when (val list = picker.models) {

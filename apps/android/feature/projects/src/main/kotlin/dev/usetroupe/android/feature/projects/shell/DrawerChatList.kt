@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -176,6 +177,7 @@ private fun ChatRow(
     Box(Modifier.fillMaxWidth()) {
         Row(
             Modifier
+                .testTag("chat-row")
                 .fillMaxWidth()
                 .heightIn(min = 44.dp)
                 .background(
