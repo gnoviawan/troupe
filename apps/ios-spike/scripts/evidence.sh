@@ -27,7 +27,10 @@ python3 "$HERE/launch_times.py" "$UDID" "$OUT/launch-times.json" | tee "$OUT/lau
 shot() {
   local bundle=$1 file=$2
   shift 2
-  xcrun simctl terminate "$UDID" "$bundle" >/dev/null 2>&1 || true
+  # Terminate both apps so the status bar shows no "back to the other app" breadcrumb.
+  xcrun simctl terminate "$UDID" "$A" >/dev/null 2>&1 || true
+  xcrun simctl terminate "$UDID" "$B" >/dev/null 2>&1 || true
+  sleep 1
   xcrun simctl launch "$UDID" "$bundle" "$@" >/dev/null || { fail "launch $bundle for $file"; return; }
   sleep 5
   xcrun simctl io "$UDID" screenshot "$OUT/$file" || fail "screenshot $file"
@@ -89,23 +92,35 @@ echo "== sizes"
 swift "$HERE/render_text.swift" "$OUT/size.txt" "$OUT/size.png" || fail "render size.png"
 
 echo "== swift api"
+# Xcode strips Headers from embedded frameworks, so read the framework Gradle linked.
+FRAMEWORK_DIR="$SPIKE/shared/build/bin/iosSimulatorArm64/releaseFramework"
+HEADER="$FRAMEWORK_DIR/TroupeCore.framework/Headers/TroupeCore.h"
 SKIE_SWIFT=$(find "$SPIKE/shared/build" -path '*skie*' -name '*.swift' 2>/dev/null || true)
+SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+xcrun swift-synthesize-interface -module-name TroupeCore -F "$FRAMEWORK_DIR" \
+  -target arm64-apple-ios17.0-simulator -sdk "$SDK" >"$OUT/TroupeCore.swiftinterface.txt" 2>"$OUT/swift-synthesize.log" \
+  || echo "swift-synthesize-interface unavailable or failed, see swift-synthesize.log"
 {
-  echo "// iosApp/SpikeA/ProjectListView.swift: the Swift side of a shared StateFlow, as written"
+  echo "// iosApp/SpikeA/ProjectListView.swift: consuming SpikeStore.projects (a Kotlin StateFlow), as written"
   sed -n '/swift-api:begin/,/swift-api:end/p' "$SPIKE/iosApp/SpikeA/ProjectListView.swift" | grep -v swift-api
   echo
-  echo "// What SKIE generated for SpikeStore (no hand-written bridge exists in this repo)"
-  if [ -n "$SKIE_SWIFT" ]; then
-    grep -h -E "SkieSwift(State)?Flow<|func onEnum\(of sealed: (any )?Md(Block|Inline)" $SKIE_SWIFT | sed 's/^ *//' | sort -u | head -20
+  echo "// How Swift sees SpikeStore after SKIE (swift-synthesize-interface on TroupeCore.framework)"
+  if [ -s "$OUT/TroupeCore.swiftinterface.txt" ]; then
+    awk '/class SpikeStore/,/^}/' "$OUT/TroupeCore.swiftinterface.txt" | grep -v '^ *$' | head -14
   else
-    echo "(no SKIE Swift sources found under shared/build)"
+    echo "(interface not synthesized; Objective-C header instead)"
+    awk '/@interface [A-Za-z]*SpikeStore[ :]/,/@end/' "$HEADER" | head -14
   fi
   echo
-  echo "// The Objective-C header without SKIE would expose: (TroupeCore.h)"
-  grep -h -E "id<Kotlinx_coroutines_coreStateFlow>|StateFlow" "$PRODUCTS/SpikeA.app/Frameworks/TroupeCore.framework/Headers/TroupeCore.h" | sed 's/^ *//' | head -6 || true
+  echo "// Sealed MdBlock becomes an exhaustive Swift enum (SKIE onEnum)"
+  MDBLOCK=$(printf '%s\n' $SKIE_SWIFT | grep 'MdBlock.swift$' | head -1)
+  if [ -n "$MDBLOCK" ]; then
+    grep -m1 -E "public func onEnum" "$MDBLOCK" | sed 's/^ *//'
+    grep -E "^ *case md[A-Z]" "$MDBLOCK" | sed 's/^ */  /' | head -8
+  fi
 } | tee "$OUT/swift-api.txt"
 swift "$HERE/render_text.swift" "$OUT/swift-api.txt" "$OUT/swift-api.png" || fail "render swift-api.png"
-cp "$PRODUCTS/SpikeA.app/Frameworks/TroupeCore.framework/Headers/TroupeCore.h" "$OUT/TroupeCore.h"
+cp "$HEADER" "$OUT/TroupeCore.h" || fail "copy TroupeCore.h"
 if [ -n "$SKIE_SWIFT" ]; then
   mkdir -p "$OUT/skie-swift"
   for f in $SKIE_SWIFT; do cp "$f" "$OUT/skie-swift/"; done

@@ -8,6 +8,10 @@ struct SpikeAApp: App {
     /// `simctl launch ... -openProject <id>` opens that project's chat (a launch argument lands in UserDefaults).
     @State private var path: [String] = UserDefaults.standard.string(forKey: "openProject").map { [$0] } ?? []
 
+    init() {
+        ProcessStart.record()
+    }
+
     var body: some Scene {
         WindowGroup {
             NavigationStack(path: $path) {

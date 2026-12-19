@@ -3,3 +3,4 @@ build/
 .kotlin/
 iosApp/*.xcodeproj/
 iosApp/*/Info.plist
+__pycache__/

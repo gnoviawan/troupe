@@ -18,7 +18,7 @@ targets:
   SpikeA:
     type: application
     platform: iOS
-    sources: [SpikeA]
+    sources: [SpikeA, Shared]
     info:
       path: SpikeA/Info.plist
       properties:
@@ -34,7 +34,7 @@ targets:
   SpikeB:
     type: application
     platform: iOS
-    sources: [SpikeB]
+    sources: [SpikeB, Shared]
     info:
       path: SpikeB/Info.plist
       properties:
