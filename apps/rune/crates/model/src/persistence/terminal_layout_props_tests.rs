@@ -53,8 +53,10 @@ fn tabs() -> impl Strategy<Value = Vec<Shown>> {
 
 /// A stored list: entries for a subset of the ids, in a random order, each with what React
 /// writes, including scrollback only React keeps. Sometimes an entry without an id.
-fn list() -> impl Strategy<Value = Vec<Value>> {
-    (tabs(), any::<bool>()).prop_map(|(tabs, odd)| {
+/// `of` names the list in each entry's scrollback, so the key's newer output and the
+/// output Rune last read never look alike.
+fn list(of: &'static str) -> impl Strategy<Value = Vec<Value>> {
+    (tabs(), any::<bool>()).prop_map(move |(tabs, odd)| {
         let mut list: Vec<Value> = tabs
             .iter()
             .map(|t| {
@@ -63,7 +65,7 @@ fn list() -> impl Strategy<Value = Vec<Value>> {
                     "name": t.name.clone().unwrap_or_else(|| "Terminal".into()),
                     "shell": t.shell.clone().unwrap_or_default(),
                     "cwd": t.cwd,
-                    "scrollback": format!("output of {}", t.id),
+                    "scrollback": format!("{of} output of {}", t.id),
                 })
             })
             .collect();
@@ -90,8 +92,8 @@ proptest! {
     /// unique, and every entry has the `name` and `shell` `PersistedTerminal` requires.
     #[test]
     fn entries_react_wrote_survive_in_order(
-        fresh in list(),
-        known in list(),
+        fresh in list("fresh"),
+        known in list("known"),
         prior in tabs(),
         shown in tabs(),
         removed in removed(),
@@ -150,8 +152,8 @@ proptest! {
     /// did change takes Rune's value.
     #[test]
     fn only_the_fields_rune_changed_are_written(
-        fresh in list(),
-        known in list(),
+        fresh in list("fresh"),
+        known in list("known"),
         prior in tabs(),
         shown in tabs(),
     ) {
