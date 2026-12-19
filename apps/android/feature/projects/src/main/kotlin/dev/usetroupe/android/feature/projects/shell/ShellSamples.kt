@@ -164,9 +164,6 @@ object ShellSamples {
 
     fun drawerSearchNoMatch(): ShellUiState = drawerOpen().copy(search = "zzz")
 
-    /** `03-project-host-switcher.png`: the drawer with the host picker in front. */
-    fun hostSwitcher(): ShellUiState = drawerOpen().copy(sheet = ShellSheet.Hosts)
-
     fun projectSwitcher(): ShellUiState = drawerOpen().copy(sheet = ShellSheet.Projects)
 
     fun moreSheet(): ShellUiState = base.copy(sheet = ShellSheet.More)

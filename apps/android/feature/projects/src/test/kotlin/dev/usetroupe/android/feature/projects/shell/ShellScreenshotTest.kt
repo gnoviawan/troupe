@@ -67,13 +67,6 @@ class ShellScreenshotTest {
     @Test
     fun drawerSearchNoMatchDark() = capture("drawer_search_no_match_dark", ShellSamples.drawerSearchNoMatch())
 
-    /** `03-project-host-switcher.png`: the host picker in front of the drawer. */
-    @Test
-    fun hostSwitcherDark() = capture("03_project_host_switcher_dark", ShellSamples.hostSwitcher())
-
-    @Test
-    fun hostSwitcherLight() = capture("03_project_host_switcher_light", ShellSamples.hostSwitcher(), dark = false)
-
     @Test
     fun projectSwitcherDark() = capture("03_project_switcher_dark", ShellSamples.projectSwitcher())
 

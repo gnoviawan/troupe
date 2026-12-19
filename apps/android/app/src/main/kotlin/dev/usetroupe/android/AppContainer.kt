@@ -1,0 +1,125 @@
+package dev.usetroupe.android
+
+import android.content.Context
+import android.os.Build
+import dev.usetroupe.android.connect.ClientConnectGateway
+import dev.usetroupe.android.connect.SignInCoordinator
+import dev.usetroupe.android.core.data.cache.ChatCache
+import dev.usetroupe.android.core.data.crypto.AesGcmSecretCipher
+import dev.usetroupe.android.core.data.crypto.AndroidKeystoreSecretKeys
+import dev.usetroupe.android.core.data.crypto.KeystoreHostKeys
+import dev.usetroupe.android.core.data.db.TroupeDb
+import dev.usetroupe.android.core.data.domain.ChatCacheTranscriptCache
+import dev.usetroupe.android.core.data.host.HostRepository
+import dev.usetroupe.android.core.data.identity.InstallIdStore
+import dev.usetroupe.android.core.data.session.ConnectSessionStore
+import dev.usetroupe.android.core.data.session.ConnectivityNetworkMonitor
+import dev.usetroupe.android.core.data.session.HostConnectionFactory
+import dev.usetroupe.android.core.data.session.HostSessionManager
+import dev.usetroupe.android.core.data.session.ProcessForegroundSignal
+import dev.usetroupe.android.core.data.session.RepositoryHostCredentialStore
+import dev.usetroupe.android.core.data.session.RoomSessionStore
+import dev.usetroupe.android.core.data.session.asHostDirectory
+import dev.usetroupe.android.core.model.DeviceId
+import dev.usetroupe.android.core.net.connect.ConnectClient
+import dev.usetroupe.android.core.net.crypto.RelayBearer
+import dev.usetroupe.android.core.net.ws.DeviceIdentity
+import dev.usetroupe.android.core.net.ws.HostConnection
+import dev.usetroupe.android.core.net.ws.OkHttpSocketFactory
+import dev.usetroupe.android.hosts.HostsController
+import dev.usetroupe.android.nav.AppStateStore
+import dev.usetroupe.android.session.AppSessions
+import dev.usetroupe.android.session.PendingEnrollments
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+
+/**
+ * The app graph, built once in [TroupeApplication.onCreate] on the main thread. Hand-written:
+ * one [HostSessionManager], one Connect client, one database, one OkHttp client; the network
+ * callback and the process lifecycle observer are registered here and nowhere else.
+ */
+class AppContainer(context: Context) {
+    private val app = context.applicationContext
+
+    /** Main-thread scope for the domain repositories (they are dispatcher-confined) and controllers. */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    private val db = TroupeDb.open(app)
+    private val hostKeys = KeystoreHostKeys()
+    val hostRepository = HostRepository(db, AesGcmSecretCipher(AndroidKeystoreSecretKeys()), hostKeys)
+    val connectSessions = ConnectSessionStore.create(app)
+    private val chatCache = ChatCache(db)
+    val appState = AppStateStore.create(app)
+
+    /** One small DataStore read at start: the socket needs the install id before any connect. */
+    private val installId = DeviceId(runBlocking(Dispatchers.IO) { InstallIdStore.create(app).installId() })
+    private val clientInstanceId = UUID.randomUUID().toString()
+    private val deviceName = (Build.MODEL ?: "Android").take(80)
+
+    private val credentials = RepositoryHostCredentialStore(hostRepository, db, hostKeys, installId)
+    val enrollments = PendingEnrollments()
+
+    private val foreground = ProcessForegroundSignal()
+    private val networks = ConnectivityNetworkMonitor(app).also { it.start() }
+    private val sockets = OkHttpSocketFactory(http)
+
+    val manager = HostSessionManager(
+        directory = hostRepository.asHostDirectory(),
+        credentials = credentials,
+        store = RoomSessionStore(db),
+        connections = HostConnectionFactory { pin, route, store, enrollment ->
+            HostConnection(
+                pin = pin,
+                route = route,
+                identity = DeviceIdentity(
+                    signer = hostKeys.signer(pin.hostId),
+                    installId = installId,
+                    clientInstanceId = clientInstanceId,
+                    name = deviceName,
+                ),
+                credentials = store,
+                enrollment = enrollment,
+                sockets = sockets,
+            )
+        },
+        foreground = foreground,
+        networks = networks,
+        enrollment = enrollments,
+        relayBearer = {
+            connectSessions.load()
+                ?.takeUnless { it.isExpiredAt(System.currentTimeMillis()) }
+                ?.let { RelayBearer(it.sessionToken, it.connectUrl) }
+        },
+    )
+
+    private val gateway = ClientConnectGateway(ConnectClient(httpClient = http))
+
+    val sessions = AppSessions(
+        manager = manager,
+        cacheFor = { hostId -> ChatCacheTranscriptCache(chatCache, hostId) },
+        scope = appScope,
+    )
+
+    val hosts = HostsController(
+        repository = hostRepository,
+        credentials = credentials,
+        sessions = connectSessions,
+        gateway = gateway,
+        enrollments = enrollments,
+        manager = manager,
+        hostKeys = hostKeys,
+        http = http,
+        scope = appScope,
+    )
+
+    val signIn = SignInCoordinator(gateway = gateway, sink = hosts, scope = appScope)
+}

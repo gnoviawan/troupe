@@ -1,0 +1,270 @@
+package dev.usetroupe.android.ui
+
+import dev.usetroupe.android.fakes.FakeHostsPort
+import dev.usetroupe.android.fakes.FakeSessions
+import dev.usetroupe.android.fakes.FakeSignIn
+import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.chat.composer.ComposerDraft
+import dev.usetroupe.android.feature.chat.composer.ComposerEvent
+import dev.usetroupe.android.feature.chat.composer.LauncherEvent
+import dev.usetroupe.android.feature.chat.transcript.ChatPhase
+import dev.usetroupe.android.feature.hosts.ConnectSignInEvent
+import dev.usetroupe.android.feature.hosts.HostPickerEvent
+import dev.usetroupe.android.feature.projects.shell.ShellEvent
+import dev.usetroupe.android.nav.InMemoryLastPlaceStore
+import dev.usetroupe.android.nav.LastPlace
+import dev.usetroupe.android.session.LinkState
+import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.model.ProjectId
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ViewModelsTest {
+    @get:Rule
+    val main = MainDispatcherRule()
+
+    // ---- hosts -----------------------------------------------------------------------------
+
+    @Test
+    fun theGateFollowsSavedHostsAndTheAccount() = runTest(main.dispatcher) {
+        val hosts = FakeHostsPort(saved = null)
+        val vm = HostsViewModel(hosts, FakeSessions(), FakeSignIn(), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
+        assertEquals(Gate.Loading, vm.gate.value)
+        hosts.hosts.value = emptyList()
+        assertEquals(Gate.SignIn, vm.gate.value)
+        hosts.account.value = hosts.account.value.copy(signedIn = true)
+        assertEquals(Gate.NoHosts, vm.gate.value)
+        hosts.hosts.value = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))
+        assertEquals(Gate.Shell, vm.gate.value)
+    }
+
+    @Test
+    fun opensTheLastHostAtStart() = runTest(main.dispatcher) {
+        val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"), Fixtures.host(Fixtures.HOST_B, "Laptop")))
+        HostsViewModel(hosts, FakeSessions(), FakeSignIn(), InMemoryLastPlaceStore(LastPlace(hostId = Fixtures.HOST_B)))
+        runCurrent()
+        assertEquals(listOf(Fixtures.HOST_B), hosts.opened)
+    }
+
+    @Test
+    fun signInStartsTheBrowserPollAndResumePollsAtOnce() = runTest(main.dispatcher) {
+        val signIn = FakeSignIn()
+        val vm = HostsViewModel(FakeHostsPort(), FakeSessions(), signIn, InMemoryLastPlaceStore())
+        backgroundScope.launch { vm.signInState.collect {} }
+        vm.onSignIn(ConnectSignInEvent.SignIn)
+        assertEquals(1, signIn.starts)
+        vm.onResume()
+        assertEquals(1, signIn.polls)
+    }
+
+    @Test
+    fun aDeepLinkPairsTheHost() = runTest(main.dispatcher) {
+        val hosts = FakeHostsPort()
+        val vm = HostsViewModel(hosts, FakeSessions(), FakeSignIn(), InMemoryLastPlaceStore())
+        assertFalse(vm.onDeepLink("https://example.com/other"))
+        assertTrue(vm.onDeepLink("troupe://pair#pair=ABCD&host=host-a&key=abc"))
+        runCurrent()
+        assertEquals(listOf("host-a"), hosts.paired.map { it.hostId })
+    }
+
+    @Test
+    fun pickingAnotherHostOpensItAndClosesThePicker() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"), Fixtures.host(Fixtures.HOST_B, "Laptop")))
+        val vm = HostsViewModel(hosts, FakeSessions(ws), FakeSignIn(), InMemoryLastPlaceStore())
+        val navs = mutableListOf<HostsNav>()
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        assertTrue(vm.onPicker(HostPickerEvent.SelectHost(Fixtures.HOST_B)))
+        runCurrent()
+        assertTrue(Fixtures.HOST_B in hosts.opened)
+        assertEquals(listOf(HostsNav.BackToShell), navs)
+    }
+
+    @Test
+    fun aPendingLinkCoversTheShell() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val sessions = FakeSessions(ws, LinkState.Pending("K7Q2"))
+        val vm = HostsViewModel(FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), sessions, FakeSignIn(), InMemoryLastPlaceStore())
+        backgroundScope.launch { vm.cover.collect {} }
+        runCurrent()
+        assertTrue(vm.cover.value is HostCover.Pending)
+        sessions.setLink(LinkState.Connected(write = true))
+        runCurrent()
+        assertEquals(HostCover.None, vm.cover.value)
+    }
+
+    // ---- shell -----------------------------------------------------------------------------
+
+    @Test
+    fun theShellListsTheActiveProjectsChats() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = ShellViewModel(FakeSessions(ws), FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        runCurrent()
+        val state = vm.state.value
+        assertEquals("troupe-web", state.project?.name)
+        assertEquals(listOf("c1", "c2", "c4"), state.chats.map { it.id }.sorted())
+        assertEquals("Studio", state.host?.name)
+    }
+
+    @Test
+    fun switchingProjectChangesTheChatsButNotTheConnection() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")))
+        val places = InMemoryLastPlaceStore()
+        val vm = ShellViewModel(FakeSessions(ws), hosts, places, clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        runCurrent()
+        vm.onEvent(ShellEvent.SelectProject("p-api"))
+        runCurrent()
+        assertEquals(listOf(ProjectId("p-api")), ws.selected)
+        assertEquals(listOf("c3", "c4"), vm.state.value.chats.map { it.id }.sorted())
+        assertTrue(hosts.opened.isEmpty())
+        assertEquals("p-api", places.load().projectId)
+    }
+
+    @Test
+    fun tappingAChatAsksToOpenIt() = runTest(main.dispatcher) {
+        val vm = ShellViewModel(FakeSessions(FakeWorkspace()), FakeHostsPort(), InMemoryLastPlaceStore())
+        val navs = mutableListOf<ShellNav>()
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        vm.onEvent(ShellEvent.SelectChat("c2"))
+        vm.onEvent(ShellEvent.NewQuickChat)
+        runCurrent()
+        assertEquals(listOf(ShellNav.OpenChat("c2"), ShellNav.NewChat(null)), navs)
+    }
+
+    // ---- chat ------------------------------------------------------------------------------
+
+    @Test
+    fun aChatShowsItsTranscriptAndSendsToItsAgent() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val sessions = FakeSessions(ws)
+        val places = InMemoryLastPlaceStore()
+        val vm = ChatViewModel(sessions, places)
+        backgroundScope.launch { vm.transcript.collect {} }
+        backgroundScope.launch { vm.composer.collect {} }
+        vm.show("c1")
+        runCurrent()
+        assertEquals(ChatPhase.Ready, vm.transcript.value.phase)
+        assertTrue(vm.transcript.value.rows.isNotEmpty())
+        assertEquals("c1", places.load().chatId)
+        assertEquals(listOf(Fixtures.HOST_A to listOf(dev.usetroupe.android.core.model.SessionId("c1"))), sessions.visible)
+
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Run it again")))
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+        assertEquals(listOf(Triple("c1", dev.usetroupe.android.core.model.AgentId("agent-1"), "Run it again")), ws.submitted)
+        assertEquals("", vm.composer.value.draft.text)
+
+        vm.onComposer(ComposerEvent.Stop)
+        runCurrent()
+        assertEquals(listOf("c1"), ws.stops)
+    }
+
+    @Test
+    fun sendingToAStoppedChatReopensItFirst() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore())
+        backgroundScope.launch { vm.composer.collect {} }
+        vm.show("c2")
+        runCurrent()
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Keep going")))
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+        assertEquals("agent-reopened", ws.submitted.single().second.value)
+    }
+
+    @Test
+    fun aPermissionAnswerGoesToTheHost() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore())
+        backgroundScope.launch { vm.composer.collect {} }
+        vm.show("c1")
+        runCurrent()
+        vm.onComposer(ComposerEvent.RespondPermission("req-1", "allow-once"))
+        runCurrent()
+        assertEquals(listOf("req-1" to "allow-once"), ws.answers)
+    }
+
+    @Test
+    fun reconnectingShowsThePillOnlyAfterAGrace() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val sessions = FakeSessions(ws)
+        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), reconnectGraceMs = 1_000)
+        backgroundScope.launch { vm.banner.collect {} }
+        runCurrent()
+        assertNull(vm.banner.value.transport)
+        sessions.setLink(LinkState.Reconnecting(1))
+        runCurrent()
+        assertTrue(vm.banner.value.resuming)
+        assertNull(vm.banner.value.transport)
+        advanceTimeBy(1_001)
+        assertTrue(vm.banner.value.transport != null)
+        sessions.setLink(LinkState.Connected(write = true))
+        runCurrent()
+        assertNull(vm.banner.value.transport)
+        assertFalse(vm.banner.value.resuming)
+    }
+
+    @Test
+    fun aViewOnlyConnectionLocksTheComposer() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val vm = ChatViewModel(FakeSessions(ws, LinkState.Connected(write = false)), InMemoryLastPlaceStore())
+        backgroundScope.launch { vm.composer.collect {} }
+        vm.show("c1")
+        runCurrent()
+        assertFalse(vm.composer.value.enabled)
+        // c1 is busy, but a viewer cannot stop it.
+        assertFalse(vm.composer.value.busy)
+    }
+
+    // ---- launcher --------------------------------------------------------------------------
+
+    @Test
+    fun theLauncherCreatesNothingUntilSend() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = LauncherViewModel(FakeSessions(ws))
+        val navs = mutableListOf<LauncherNav>()
+        backgroundScope.launch { vm.state.collect {} }
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        vm.open("p-web")
+        runCurrent()
+        assertEquals("troupe-web", vm.state.value.projectName)
+        assertEquals("Claude Code", vm.state.value.picker.agentName)
+        vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Write the release notes")))
+        runCurrent()
+        assertTrue(ws.newChats.isEmpty())
+
+        vm.onEvent(LauncherEvent.Launch)
+        runCurrent()
+        assertEquals("p-web", ws.newChats.single().first?.id?.value)
+        assertEquals("Write the release notes", ws.newChats.single().second)
+        assertEquals(listOf(LauncherNav.Started("c-new")), navs)
+    }
+
+    @Test
+    fun aFailedStartShowsTheSetupBannerAndKeepsTheDraft() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { newChatResult = NewChatResult.Failed("spawn_failed", "npx not found") }
+        val vm = LauncherViewModel(FakeSessions(ws))
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open(null)
+        vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("hello")))
+        vm.onEvent(LauncherEvent.Launch)
+        runCurrent()
+        assertEquals("npx not found", vm.state.value.banner?.body)
+        assertEquals("hello", vm.state.value.draft.text)
+        assertNull(vm.state.value.projectName)
+    }
+}

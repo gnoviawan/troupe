@@ -80,3 +80,17 @@ fun MobileShellScreen(
         }
     }
 }
+
+/**
+ * Draws whichever sheet [ShellUiState.sheet] names, in front of the drawer. [ShellSheet.Hosts] is
+ * drawn by the app (the hosts feature's picker), so it has no sheet here.
+ */
+@Composable
+fun ShellSheetHost(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
+    when (val sheet = state.sheet) {
+        null, ShellSheet.Hosts -> Unit
+        ShellSheet.More -> HeaderMoreSheet(state, onEvent)
+        ShellSheet.Projects -> ProjectSwitcherSheet(state, onEvent)
+        is ShellSheet.ChatActions -> ChatActionsSheet(sheet, onEvent)
+    }
+}

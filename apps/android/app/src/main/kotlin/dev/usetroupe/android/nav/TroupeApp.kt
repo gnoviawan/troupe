@@ -1,0 +1,320 @@
+package dev.usetroupe.android.nav
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.ui.NavDisplay
+import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.composer.ChatComposer
+import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
+import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
+import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
+import dev.usetroupe.android.feature.hosts.AddHostScreen
+import dev.usetroupe.android.feature.hosts.BootLoadingScreen
+import dev.usetroupe.android.feature.hosts.ConnectSignInScreen
+import dev.usetroupe.android.feature.hosts.ConnectionBanner
+import dev.usetroupe.android.feature.hosts.DevicePendingScreen
+import dev.usetroupe.android.feature.hosts.HostPickerScreen
+import dev.usetroupe.android.feature.hosts.ManualUrlScreen
+import dev.usetroupe.android.feature.hosts.OfflineHostEvent
+import dev.usetroupe.android.feature.hosts.OfflineHostScreen
+import dev.usetroupe.android.feature.hosts.PairingCodeScreen
+import dev.usetroupe.android.feature.hosts.RemotePolicyOffScreen
+import dev.usetroupe.android.feature.hosts.ScanQrEvent
+import dev.usetroupe.android.feature.hosts.ScanQrScreen
+import dev.usetroupe.android.feature.hosts.openAppSettings
+import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
+import dev.usetroupe.android.feature.projects.shell.MobileShellScreen
+import dev.usetroupe.android.feature.projects.shell.ShellEvent
+import dev.usetroupe.android.feature.projects.shell.ShellSheet
+import dev.usetroupe.android.ui.BasicWorkRow
+import dev.usetroupe.android.ui.ChatNav
+import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.Gate
+import dev.usetroupe.android.ui.HostCover
+import dev.usetroupe.android.ui.HostsNav
+import dev.usetroupe.android.ui.HostsViewModel
+import dev.usetroupe.android.ui.LauncherNav
+import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.ui.ShellNav
+import dev.usetroupe.android.ui.ShellViewModel
+import kotlinx.coroutines.launch
+
+/** The four screen models the app shows; one of each per activity. */
+class AppViewModels(
+    val hosts: HostsViewModel,
+    val shell: ShellViewModel,
+    val chat: ChatViewModel,
+    val launcher: LauncherViewModel,
+)
+
+/** Copy the app adds around the feature screens. */
+object AppCopy {
+    /** Under the sign-in screen: pairing needs no Connect account. */
+    const val PAIR_INSTEAD = "Pair a computer with a code instead"
+}
+
+/**
+ * The single-activity navigation: the gate picks the root (sign in, no hosts, or the workspace),
+ * the workspace shows the launcher or one chat inside the shell, and the add-host flow pushes on
+ * top. System and predictive back pop the stack; overlays (drawer, sheets, picker) take back first
+ * because they register their handlers later in composition. One overlay is open at a time: the
+ * shell's reducer keeps a single sheet, and the host picker is that sheet.
+ *
+ * [lastChat] restores the chat that was on screen after process death, when the saved stack is gone.
+ */
+@Composable
+fun TroupeApp(
+    vms: AppViewModels,
+    lastChat: suspend () -> String?,
+    onOpenUrl: (String) -> Unit,
+    onExit: () -> Unit,
+    scanPreview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val stack: SnapshotStateList<Route> = rememberSaveable(saver = Route.StackSaver) { mutableStateListOf<Route>() }
+    var restored by rememberSaveable { mutableStateOf(false) }
+    val gate by vms.hosts.gate.collectAsStateWithLifecycle()
+    val shellState by vms.shell.state.collectAsStateWithLifecycle()
+
+    fun set(next: List<Route>) {
+        if (next == stack.toList()) return
+        stack.clear()
+        stack.addAll(next)
+    }
+
+    LaunchedEffect(gate) {
+        set(BackStack.forGate(stack, gate))
+        // Cold start only: a saved stack (rotation, process death) already holds the chat.
+        if (!restored && gate == Gate.Shell) {
+            restored = true
+            if (stack.lastOrNull() == Route.Shell) lastChat()?.let { set(BackStack.openChat(stack, it)) }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        launch {
+            vms.hosts.nav.collect { nav ->
+                when (nav) {
+                    HostsNav.AddHost -> set(BackStack.push(stack, Route.AddHost))
+                    HostsNav.ScanQr -> set(BackStack.push(stack, Route.ScanQr))
+                    HostsNav.PairingCode -> set(BackStack.push(stack, Route.PairingCode))
+                    HostsNav.ManualUrl -> set(BackStack.push(stack, Route.ManualUrl))
+                    HostsNav.Back -> set(BackStack.pop(stack))
+                    HostsNav.BackToShell -> set(BackStack.toRoot(stack))
+                }
+            }
+        }
+        launch {
+            vms.shell.nav.collect { nav ->
+                when (nav) {
+                    is ShellNav.OpenChat -> set(BackStack.openChat(stack, nav.chatId))
+                    is ShellNav.NewChat -> set(BackStack.push(stack, Route.Launcher(nav.projectId)))
+                    ShellNav.CloseChat -> set(BackStack.toRoot(stack))
+                    ShellNav.ReloadChat -> vms.chat.reload()
+                    ShellNav.AddHost -> set(BackStack.push(stack, Route.AddHost))
+                    is ShellNav.Copy -> copy(context, nav.text)
+                }
+            }
+        }
+        launch {
+            vms.chat.nav.collect { nav ->
+                when (nav) {
+                    is ChatNav.Copy -> copy(context, nav.text)
+                    is ChatNav.OpenUrl -> onOpenUrl(nav.url)
+                    ChatNav.NewChat -> set(BackStack.push(stack, Route.Launcher(vms.shell.state.value.project?.id)))
+                    ChatNav.CloseChat -> set(BackStack.toRoot(stack))
+                }
+            }
+        }
+        launch {
+            vms.launcher.nav.collect { nav ->
+                when (nav) {
+                    LauncherNav.Close -> if (stack.lastOrNull() is Route.Launcher) set(BackStack.pop(stack)) else onExit()
+                    is LauncherNav.Started -> set(BackStack.openChat(stack, nav.chatId))
+                }
+            }
+        }
+    }
+
+    // The chat on screen follows the top of the stack.
+    val top = stack.lastOrNull()
+    LaunchedEffect(top) {
+        val chatId = (top as? Route.Chat)?.chatId
+        if (top?.inWorkspace == true) {
+            vms.chat.show(chatId)
+            vms.shell.setChatOnScreen(chatId)
+        }
+    }
+
+    if (stack.isEmpty()) {
+        Blank()
+        return
+    }
+    NavDisplay(
+        backStack = stack,
+        onBack = { if (stack.size > 1) stack.removeAt(stack.lastIndex) else onExit() },
+        entryProvider = { route ->
+            NavEntry(route) {
+                when (route) {
+                    Route.Loading -> BootLoadingScreen()
+                    Route.SignIn -> SignInRoute(vms.hosts) { set(BackStack.push(stack, Route.AddHost)) }
+                    Route.NoHosts -> {
+                        val picker by vms.hosts.picker.collectAsStateWithLifecycle()
+                        HostPickerScreen(picker) { vms.hosts.onPicker(it) }
+                    }
+                    Route.Shell, is Route.Chat, is Route.Launcher -> Workspace(vms, route, shellState.project?.id)
+                    Route.AddHost -> {
+                        val state by vms.hosts.addHost.collectAsStateWithLifecycle()
+                        AddHostScreen(state, vms.hosts::onAddHost)
+                    }
+                    Route.ManualUrl -> {
+                        val state by vms.hosts.manual.collectAsStateWithLifecycle()
+                        ManualUrlScreen(state, vms.hosts::onManualUrl)
+                    }
+                    Route.PairingCode -> {
+                        val state by vms.hosts.code.collectAsStateWithLifecycle()
+                        PairingCodeScreen(state, vms.hosts::onPairingCode)
+                    }
+                    Route.ScanQr -> ScanRoute(vms.hosts, scanPreview)
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun Workspace(vms: AppViewModels, route: Route, activeProjectId: String?) {
+    val shell by vms.shell.state.collectAsStateWithLifecycle()
+    val cover by vms.hosts.cover.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize()) {
+        MobileShellScreen(shell, vms.shell::onEvent) {
+            when (route) {
+                is Route.Chat -> ChatPane(vms.chat)
+                is Route.Launcher -> LauncherPane(vms.launcher, route.projectId)
+                else -> LauncherPane(vms.launcher, activeProjectId)
+            }
+        }
+        when (val c = cover) {
+            HostCover.None -> Unit
+            is HostCover.Pending -> DevicePendingScreen(c.state, vms.hosts::onPending)
+            is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, vms.hosts::onPolicyOff)
+            is HostCover.Offline -> OfflineHostScreen(c.state) { event ->
+                if (event == OfflineHostEvent.OpenHostPicker) vms.shell.onEvent(ShellEvent.OpenHostSwitcher)
+                vms.hosts.onOffline(event)
+            }
+        }
+        // The shell's host sheet is the hosts feature's picker, drawn over everything.
+        if (shell.sheet == ShellSheet.Hosts) {
+            val picker by vms.hosts.picker.collectAsStateWithLifecycle()
+            HostPickerScreen(picker) { if (vms.hosts.onPicker(it)) vms.shell.closeHostPicker() }
+        }
+    }
+}
+
+@Composable
+private fun ChatPane(chat: ChatViewModel) {
+    val banner by chat.banner.collectAsStateWithLifecycle()
+    val transcript by chat.transcript.collectAsStateWithLifecycle()
+    val composer by chat.composer.collectAsStateWithLifecycle()
+    ConnectionBanner(banner) {
+        // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
+        // transcript must not pad for it again.
+        ChatTranscriptScreen(
+            state = transcript,
+            onEvent = chat::onTranscript,
+            modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
+            agentWork = { row -> BasicWorkRow(row) },
+            composer = { ChatComposer(composer, chat::onComposer) },
+        )
+    }
+    ComposerOverlays(composer, chat::onComposer)
+}
+
+@Composable
+private fun LauncherPane(launcher: LauncherViewModel, projectId: String?) {
+    LaunchedEffect(projectId) { launcher.open(projectId) }
+    val state by launcher.state.collectAsStateWithLifecycle()
+    NewChatLauncherScreen(state, launcher::onEvent, autoFocus = false)
+}
+
+@Composable
+private fun SignInRoute(hosts: HostsViewModel, onPair: () -> Unit) {
+    val state by hosts.signInState.collectAsStateWithLifecycle()
+    val colors = TroupeTheme.colors
+    Box(Modifier.fillMaxSize()) {
+        ConnectSignInScreen(state, hosts::onSignIn)
+        Text(
+            text = AppCopy.PAIR_INSTEAD,
+            color = colors.mutedForeground,
+            style = TroupeTheme.typography.body,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
+                .clickable(role = Role.Button, onClick = onPair)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+    }
+}
+
+@Composable
+private fun ScanRoute(hosts: HostsViewModel, preview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)?) {
+    val context = LocalContext.current
+    val state by hosts.scan.collectAsStateWithLifecycle()
+    val prompt = rememberCameraPermissionPrompt { granted ->
+        hosts.onScan(if (granted) ScanQrEvent.PermissionGranted else ScanQrEvent.PermissionDenied)
+    }
+    LaunchedEffect(Unit) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            hosts.onScan(ScanQrEvent.PermissionGranted)
+        }
+    }
+    val onEvent: (ScanQrEvent) -> Unit = { event ->
+        hosts.onScan(event)
+        when (event) {
+            ScanQrEvent.RequestPermission -> prompt()
+            ScanQrEvent.OpenSettings -> openAppSettings(context)
+            else -> Unit
+        }
+    }
+    if (preview != null) ScanQrScreen(state, onEvent, preview = preview) else ScanQrScreen(state, onEvent)
+}
+
+@Composable
+private fun Blank() {
+    Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background))
+}
+
+private fun copy(context: Context, text: String) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("Troupe", text))
+}

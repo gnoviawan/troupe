@@ -1,0 +1,385 @@
+package dev.usetroupe.android.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.usetroupe.android.core.data.domain.ChatSummary
+import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.OlderResult
+import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.ReopenResult
+import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.SubmitResult
+import dev.usetroupe.android.core.data.domain.TranscriptItem
+import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.feature.chat.composer.ComposerDraft
+import dev.usetroupe.android.feature.chat.composer.ComposerEvent
+import dev.usetroupe.android.feature.chat.composer.ComposerNotice
+import dev.usetroupe.android.feature.chat.composer.ComposerSheet
+import dev.usetroupe.android.feature.chat.composer.ComposerUiState
+import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
+import dev.usetroupe.android.feature.chat.composer.ModelPickerState
+import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
+import dev.usetroupe.android.feature.chat.composer.reduce
+import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
+import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
+import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
+import dev.usetroupe.android.feature.hosts.ConnectionBannerUiState
+import dev.usetroupe.android.feature.hosts.TransportState
+import dev.usetroupe.android.nav.LastPlaceStore
+import dev.usetroupe.android.session.HostWorkspace
+import dev.usetroupe.android.session.LinkState
+import dev.usetroupe.android.session.SessionPort
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+
+/** Navigation and side effects the chat asks for. */
+sealed interface ChatNav {
+    data class Copy(val text: String) : ChatNav
+
+    data class OpenUrl(val url: String) : ChatNav
+
+    data object NewChat : ChatNav
+
+    data object CloseChat : ChatNav
+}
+
+/** The composer state this device owns: the draft and the sheet/picker navigation. */
+private data class ComposerLocal(
+    val draft: ComposerDraft = ComposerDraft(),
+    val queueExpanded: Boolean = false,
+    val sheet: ComposerSheet? = null,
+    val pickerOpen: Boolean = false,
+    val pickerPath: List<ModelSheetRoute> = emptyList(),
+    val pickerQuery: String = "",
+    val providerQuery: String = "",
+    val viewingAgentId: String? = null,
+    val sending: Boolean = false,
+    val dismissedError: String? = null,
+    val localError: String? = null,
+)
+
+/** Everything one chat's screen is built from, per update. */
+private data class ChatInputs(
+    val workspace: HostWorkspace?,
+    val chat: ChatSummary?,
+    val projects: ProjectsState,
+    val model: TranscriptModel?,
+    val prompt: PromptState,
+    val controls: SessionControls,
+    val entries: List<ComposerAgentEntry>,
+)
+
+/**
+ * One chat on screen: F3a's transcript, F4's composer and picker, and the quiet connection strip.
+ * The chat is chosen with [show]; it tells the session manager which chat is visible so it is
+ * resubscribed first after a reconnect, and remembers it for process death.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChatViewModel(
+    private val sessions: SessionPort,
+    private val lastPlace: LastPlaceStore,
+    private val reconnectGraceMs: Long = RECONNECT_GRACE_MS,
+) : ViewModel() {
+    private val chatId = MutableStateFlow<String?>(null)
+    private val opening = MutableStateFlow<ChatMapping.Opening>(ChatMapping.Opening.Loading)
+    private val modelSource = MutableStateFlow<StateFlow<TranscriptModel>?>(null)
+    private val older = MutableStateFlow(OlderHistoryPhase.Idle)
+    private val local = MutableStateFlow(ComposerLocal())
+    private var openJob: Job? = null
+
+    private val _nav = MutableSharedFlow<ChatNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val nav: SharedFlow<ChatNav> = _nav.asSharedFlow()
+
+    private val inputs: Flow<ChatInputs> = combine(sessions.workspace, chatId) { ws, id -> ws to id }
+        .flatMapLatest { (ws, id) ->
+            if (ws == null || id == null) {
+                flowOf(ChatInputs(ws, null, ProjectsState(), null, PromptState(), SessionControls(), emptyList()))
+            } else {
+                val sid = SessionId(id)
+                val model = modelSource.flatMapLatest { it ?: flowOf(null) }
+                val chat = ws.chats.map { list -> list.firstOrNull { it.id.value == id } }
+                combine(chat, ws.projects, model, ws.prompt(sid), ws.controls(sid)) { c, p, m, pr, ctl ->
+                    ChatInputs(ws, c, p, m, pr, ctl, emptyList())
+                }.combine(ws.agentEntries) { i, entries -> i.copy(entries = entries) }
+            }
+        }
+
+    private val link: Flow<LinkState?> = combine(sessions.links, sessions.activeHostId) { links, id -> id?.let { links[it] } }
+
+    val transcript: StateFlow<ChatTranscriptUiState> = combine(inputs, opening, older) { i, open, olderPhase ->
+        val projectName = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid }?.name }
+        ChatMapping.transcript(i.model, open, olderPhase, projectName, quick = i.chat?.quick == true)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = dev.usetroupe.android.feature.chat.transcript.ChatPhase.Restoring))
+
+    val composer: StateFlow<ComposerUiState> = combine(inputs, local, link) { i, l, link -> composerOf(i, l, link) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ComposerUiState(picker = emptyPicker()))
+
+    /** `AgentChatPanel.tsx:293-302`: the pill shows after 1 s of reconnecting; never a button. */
+    val banner: StateFlow<ConnectionBannerUiState> = link
+        .map { it is LinkState.Reconnecting }
+        .distinctUntilChanged()
+        .transformLatest { reconnecting ->
+            if (!reconnecting) {
+                emit(ConnectionBannerUiState())
+            } else {
+                emit(ConnectionBannerUiState(resuming = true))
+                delay(reconnectGraceMs)
+                emit(ConnectionBannerUiState(transport = TransportState.Reconnecting, resuming = true))
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ConnectionBannerUiState())
+
+    init {
+        // A chat that turns unread while it is on screen is read.
+        viewModelScope.launch {
+            inputs.map { it.workspace to it.chat?.takeIf { chat -> chat.unread } }
+                .distinctUntilChanged()
+                .collect { (ws, chat) -> if (ws != null && chat != null) ws.markRead(chat.id) }
+        }
+    }
+
+    /** Shows [id] (null: no chat). Idempotent for the same chat. */
+    fun show(id: String?) {
+        if (chatId.value == id && opening.value !is ChatMapping.Opening.Failed) return
+        val previous = chatId.value
+        if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
+        chatId.value = id
+        local.value = ComposerLocal()
+        older.value = OlderHistoryPhase.Idle
+        modelSource.value = null
+        openJob?.cancel()
+        if (id == null) return
+        opening.value = ChatMapping.Opening.Loading
+        openJob = viewModelScope.launch {
+            val place = lastPlace.load()
+            val ws = sessions.workspace.filterNotNull().first()
+            lastPlace.save(place.copy(hostId = ws.hostId, chatId = id))
+            sessions.setVisibleChats(ws.hostId, listOf(SessionId(id)))
+            try {
+                modelSource.value = ws.openTranscript(SessionId(id))
+                opening.value = ChatMapping.Opening.Open
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                opening.value = ChatMapping.Opening.Failed(e.message ?: "This chat could not be opened.")
+            }
+        }
+    }
+
+    /** Reload: close and reopen the transcript (cache, tail, live stream). */
+    fun reload() {
+        val id = chatId.value ?: return
+        sessions.workspace.value?.closeTranscript(SessionId(id))
+        chatId.value = null
+        show(id)
+    }
+
+    fun onTranscript(event: TranscriptEvent) {
+        when (event) {
+            is TranscriptEvent.Copy -> _nav.tryEmit(ChatNav.Copy(event.text))
+            is TranscriptEvent.Edit -> local.update { it.copy(draft = ComposerDraft(event.text)) }
+            is TranscriptEvent.Retry -> retryLastTurn()
+            TranscriptEvent.LoadOlder -> loadOlder()
+            is TranscriptEvent.OpenExternalLink -> _nav.tryEmit(ChatNav.OpenUrl(event.url))
+            TranscriptEvent.RetryRestore -> reload()
+            TranscriptEvent.CloseChat -> _nav.tryEmit(ChatNav.CloseChat)
+            TranscriptEvent.ReachedLiveEdge, is TranscriptEvent.SaveToNotes, is TranscriptEvent.OpenFilePath,
+            is TranscriptEvent.OpenImage, is TranscriptEvent.Download,
+            -> Unit
+        }
+    }
+
+    fun onComposer(event: ComposerEvent) {
+        val current = composer.value
+        val next = current.reduce(event)
+        local.update { l ->
+            l.copy(
+                draft = next.draft,
+                queueExpanded = next.queueExpanded,
+                sheet = next.sheet,
+                pickerOpen = next.picker.sheetOpen,
+                pickerPath = next.picker.path,
+                pickerQuery = next.picker.query,
+                providerQuery = next.picker.providerQuery,
+                viewingAgentId = next.picker.viewingAgentId,
+                dismissedError = if (event == ComposerEvent.DismissError) (current.notice as? ComposerNotice.TurnError)?.message else l.dismissedError,
+                localError = if (event == ComposerEvent.DismissError) null else l.localError,
+            )
+        }
+        val ws = sessions.workspace.value ?: return
+        val id = chatId.value?.let(::SessionId) ?: return
+        when (event) {
+            ComposerEvent.Send -> send(ws, id, current.draft.sendableText)
+            ComposerEvent.Stop -> viewModelScope.launch { ws.stop(id) }
+            is ComposerEvent.SendQueuedNow -> {
+                val queued = ws.prompt(id).value.queued.firstOrNull { it.id == event.id } ?: return
+                if (!current.busy) {
+                    ws.cancelQueued(id, queued.id)
+                    send(ws, id, queued.text)
+                }
+            }
+            is ComposerEvent.EditQueued -> ws.cancelQueued(id, event.id)
+            is ComposerEvent.RemoveQueued -> ws.cancelQueued(id, event.id)
+            ComposerEvent.ClearQueue -> ws.prompt(id).value.queued.forEach { ws.cancelQueued(id, it.id) }
+            is ComposerEvent.RespondPermission -> viewModelScope.launch {
+                val card = transcriptModel()?.pendingPermissions?.firstOrNull { it.requestId == event.requestId }
+                ws.answerPermission(event.requestId, card?.agentId ?: ws.agentFor(id), event.optionId)
+            }
+            ComposerEvent.RetryTurn -> retryLastTurn()
+            ComposerEvent.ResumeChat -> viewModelScope.launch { ensureAgent(ws, id) }
+            ComposerEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat)
+            is ComposerEvent.Picker -> onPicker(ws, id, event.event)
+            else -> Unit
+        }
+    }
+
+    private fun onPicker(ws: HostWorkspace, id: SessionId, event: ModelPickerEvent) {
+        val agent = ws.agentFor(id) ?: return
+        when (event) {
+            is ModelPickerEvent.SelectModel -> viewModelScope.launch { ws.setModel(id, agent, event.modelId) }
+            is ModelPickerEvent.SetOption -> viewModelScope.launch {
+                if (event.optionId == ChatMapping.MODE_OPTION_ID) {
+                    ws.setMode(id, agent, event.value)
+                } else {
+                    ws.setOption(id, agent, event.optionId, JsonPrimitive(event.value))
+                }
+            }
+            is ModelPickerEvent.ToggleOption -> viewModelScope.launch {
+                ws.setOption(id, agent, event.optionId, JsonPrimitive(event.checked))
+            }
+            else -> Unit
+        }
+    }
+
+    private fun send(ws: HostWorkspace, id: SessionId, text: String) {
+        if (text.isBlank()) return
+        local.update { it.copy(draft = ComposerDraft(), sending = true, localError = null, dismissedError = null) }
+        viewModelScope.launch {
+            val agent = ensureAgent(ws, id)
+            if (agent == null) {
+                local.update { it.copy(draft = ComposerDraft(text), sending = false) }
+                return@launch
+            }
+            when (val result = ws.submit(id, agent, text)) {
+                is SubmitResult.Rejected -> local.update {
+                    it.copy(draft = ComposerDraft(text), sending = false, localError = result.message ?: "The message was not sent.")
+                }
+                else -> local.update { it.copy(sending = false) }
+            }
+        }
+    }
+
+    /** The chat's live agent, reopening the chat first when no agent owns it (W2 `openChat`). */
+    private suspend fun ensureAgent(ws: HostWorkspace, id: SessionId): AgentId? {
+        ws.agentFor(id)?.let { return it }
+        val chat = ws.chats.value.firstOrNull { it.id == id }
+        if (chat == null) {
+            local.update { it.copy(localError = "This chat is not on the host any more.") }
+            return null
+        }
+        return when (val result = ws.reopen(chat)) {
+            is ReopenResult.AlreadyLive -> result.agentId
+            is ReopenResult.Reopened -> result.agentId
+            is ReopenResult.ReadOnly -> {
+                local.update { it.copy(localError = READ_ONLY) }
+                null
+            }
+            is ReopenResult.Failed -> {
+                local.update { it.copy(localError = result.message ?: "This chat could not be resumed.") }
+                null
+            }
+        }
+    }
+
+    private fun retryLastTurn() {
+        val ws = sessions.workspace.value ?: return
+        val id = chatId.value?.let(::SessionId) ?: return
+        val text = transcriptModel()?.items?.lastOrNull { it is TranscriptItem.UserMessage }
+            ?.let { (it as TranscriptItem.UserMessage).text } ?: return
+        send(ws, id, text)
+    }
+
+    private fun loadOlder() {
+        val ws = sessions.workspace.value ?: return
+        val id = chatId.value?.let(::SessionId) ?: return
+        if (older.value == OlderHistoryPhase.Loading) return
+        older.value = OlderHistoryPhase.Loading
+        viewModelScope.launch {
+            older.value = when (ws.loadOlder(id)) {
+                is OlderResult.Failed -> OlderHistoryPhase.Error
+                else -> OlderHistoryPhase.Idle
+            }
+        }
+    }
+
+    private fun transcriptModel(): TranscriptModel? = modelSource.value?.value
+
+    private fun composerOf(i: ChatInputs, l: ComposerLocal, link: LinkState?): ComposerUiState {
+        val chat = i.chat
+        val entry = chat?.agentConfigId?.let { key -> i.entries.firstOrNull { it.configId == key || it.id == key } }
+        val agentKey = entry?.configId ?: chat?.agentConfigId ?: ""
+        val agentName = entry?.name ?: "Agent"
+        val viewOnly = link is LinkState.Connected && !link.write
+        // A view-only device cannot stop a turn: the button stays a disabled Send, not Stop.
+        val busy = !viewOnly && (i.prompt.running || i.model?.busy == true || chat?.busy == true)
+        val notice = l.localError?.let { ComposerNotice.TurnError(message = it, title = SEND_FAILED) }
+            ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
+        val emptyChat = i.model?.items?.none { it is TranscriptItem.UserMessage } ?: true
+        val picker = ChatMapping.picker(agentKey, agentName, i.controls, i.entries, enabled = !viewOnly, emptyChat = emptyChat)
+            .copy(
+                sheetOpen = l.pickerOpen,
+                path = l.pickerPath,
+                query = l.pickerQuery,
+                providerQuery = l.providerQuery,
+                viewingAgentId = l.viewingAgentId ?: agentKey,
+            )
+        return ComposerUiState(
+            draft = l.draft,
+            picker = picker,
+            enabled = !viewOnly,
+            disabledPlaceholder = if (viewOnly) VIEW_ONLY else "Composer unavailable",
+            busy = busy,
+            sending = l.sending,
+            queue = ChatMapping.queue(i.prompt),
+            queueExpanded = l.queueExpanded,
+            permission = i.model?.pendingPermissions?.firstOrNull()?.let(ChatMapping::permission),
+            notice = notice,
+            sheet = l.sheet,
+        )
+    }
+
+    companion object {
+        const val RECONNECT_GRACE_MS = 1_000L
+        const val VIEW_ONLY = "View only on this computer"
+        const val READ_ONLY = "This agent cannot resume chats, so this chat is read only."
+        const val SEND_FAILED = "The message was not sent."
+
+        fun emptyPicker() = ModelPickerState(agentId = "", agentName = "Agent", label = "Agent")
+    }
+}

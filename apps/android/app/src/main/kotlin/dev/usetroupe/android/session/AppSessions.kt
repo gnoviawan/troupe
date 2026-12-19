@@ -1,0 +1,94 @@
+package dev.usetroupe.android.session
+
+import dev.usetroupe.android.core.data.domain.HostDomain
+import dev.usetroupe.android.core.data.domain.TranscriptCache
+import dev.usetroupe.android.core.data.session.HostSessionManager
+import dev.usetroupe.android.core.model.SessionId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/** The session manager as the ViewModels see it: link states, the shown host, its workspace. */
+interface SessionPort {
+    /** One [LinkState] per started host. */
+    val links: StateFlow<Map<String, LinkState>>
+    val activeHostId: StateFlow<String?>
+
+    /** The shown host's repositories, once its connection object exists. */
+    val workspace: StateFlow<HostWorkspace?>
+
+    /** The chats on screen, first first: resubscribed before the rest after a reconnect. */
+    fun setVisibleChats(hostId: String, chatIds: List<SessionId>)
+}
+
+/**
+ * [SessionPort] over the app's [HostSessionManager]. One [HostDomain] per started host, built
+ * the first time the host is shown and kept while the host stays saved, so switching back to a
+ * host keeps its open transcripts and queued prompts. Each connect (first or after a drop)
+ * re-reads what has no watch: chats, agents and the catalog.
+ *
+ * [scope] must be single-threaded (the main dispatcher): `TranscriptRepository` is confined
+ * to the dispatcher that drives it (W2 deviation 10).
+ */
+class AppSessions(
+    private val manager: HostSessionManager,
+    private val cacheFor: (String) -> TranscriptCache?,
+    private val scope: CoroutineScope,
+) : SessionPort {
+    private val workspaces = LinkedHashMap<String, Pair<DomainWorkspace, CoroutineScope>>()
+
+    override val links: StateFlow<Map<String, LinkState>> = manager.states
+        .map { states -> states.mapValues { LinkState.of(it.value) } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    override val activeHostId: StateFlow<String?> get() = manager.activeHostId
+
+    override val workspace: StateFlow<HostWorkspace?> =
+        combine(manager.activeHostId, manager.states) { hostId, states ->
+            hostId?.takeIf { states.containsKey(it) && manager.connection(it) != null }
+        }
+            .distinctUntilChanged()
+            .map { hostId -> hostId?.let(::workspaceFor) }
+            .stateIn(scope, SharingStarted.Eagerly, null)
+
+    init {
+        scope.launch {
+            links
+                .map { states -> states.filterValues { it is LinkState.Connected }.keys }
+                .distinctUntilChanged()
+                .collect { connected ->
+                    for (hostId in connected) workspaces[hostId]?.first?.let { scope.launch { it.refresh() } }
+                }
+        }
+        scope.launch {
+            manager.states.map { it.keys }.distinctUntilChanged().collect { started ->
+                (workspaces.keys - started).forEach(::drop)
+            }
+        }
+    }
+
+    override fun setVisibleChats(hostId: String, chatIds: List<SessionId>) = manager.setVisibleChats(hostId, chatIds)
+
+    private fun workspaceFor(hostId: String): HostWorkspace {
+        workspaces[hostId]?.let { return it.first }
+        val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[kotlinx.coroutines.Job]))
+        val domain = HostDomain(ManagerHostLink(manager, hostId), child, hostId, cacheFor(hostId))
+        val workspace = DomainWorkspace(hostId, domain)
+        workspaces[hostId] = workspace to child
+        if (links.value[hostId] is LinkState.Connected) child.launch { workspace.refresh() }
+        return workspace
+    }
+
+    private fun drop(hostId: String) {
+        val (workspace, child) = workspaces.remove(hostId) ?: return
+        workspace.close()
+        child.cancel()
+    }
+}
