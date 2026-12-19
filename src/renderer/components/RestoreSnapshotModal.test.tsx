@@ -147,6 +147,7 @@ describe('RestoreSnapshotModal Enter', () => {
       <RestoreSnapshotModal
         isOpen
         snapshot={snapshot}
+        hasRunningProcesses={false}
         isRestoring={false}
         onRestore={confirm}
         onClose={vi.fn()}

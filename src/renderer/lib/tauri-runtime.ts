@@ -39,7 +39,7 @@ export { isTauriContext } from './tauri-context'
  * `off` decision. */
 export type ServerRemotePolicy = RemotePolicy | 'unresolved'
 
-type ServerCapabilityState = {
+export type ServerCapabilityState = {
   admitted: boolean
   caseInsensitivePaths: boolean
   standaloneServer: boolean

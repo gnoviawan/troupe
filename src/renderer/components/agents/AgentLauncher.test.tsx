@@ -853,7 +853,6 @@ beforeEach(() => {
   // derivation).
   mockResolvedAgentsOverride.current = null
   acpStateRef.current = {
-    sessionIndex: [],
     agentConfigs: [],
     preparedSessions: {},
     preparingChatKeys: {},
