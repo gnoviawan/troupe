@@ -3,7 +3,10 @@
 # launch times, screenshots (default and largest Dynamic Type), scroll videos, framework sizes
 # and the Swift API excerpt. Run from apps/ios-spike after Gradle and xcodebuild build-for-testing.
 # Env: UDID (booted simulator), OUT (evidence dir), DERIVED (xcodebuild -derivedDataPath).
-set -euo pipefail
+# Every section runs even when an earlier one fails; the exit status reports any failure.
+set -uo pipefail
+status=0
+fail() { echo "FAILED: $*"; status=1; }
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SPIKE="$(cd "$HERE/.." && pwd)"
@@ -12,22 +15,22 @@ A=dev.usetroupe.spike.a
 B=dev.usetroupe.spike.b
 mkdir -p "$OUT"
 
-xcrun simctl install "$UDID" "$PRODUCTS/SpikeA.app"
-xcrun simctl install "$UDID" "$PRODUCTS/SpikeB.app"
+xcrun simctl install "$UDID" "$PRODUCTS/SpikeA.app" || fail "install SpikeA"
+xcrun simctl install "$UDID" "$PRODUCTS/SpikeB.app" || fail "install SpikeB"
 xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
 xcrun simctl ui "$UDID" appearance light
 xcrun simctl ui "$UDID" content_size large
 
 echo "== launch times"
-python3 "$HERE/launch_times.py" "$UDID" "$OUT/launch-times.json" | tee "$OUT/launch-times.txt"
+python3 "$HERE/launch_times.py" "$UDID" "$OUT/launch-times.json" | tee "$OUT/launch-times.txt" || fail "launch times"
 
 shot() {
   local bundle=$1 file=$2
   shift 2
   xcrun simctl terminate "$UDID" "$bundle" >/dev/null 2>&1 || true
-  xcrun simctl launch "$UDID" "$bundle" "$@" >/dev/null
+  xcrun simctl launch "$UDID" "$bundle" "$@" >/dev/null || { fail "launch $bundle for $file"; return; }
   sleep 5
-  xcrun simctl io "$UDID" screenshot "$OUT/$file"
+  xcrun simctl io "$UDID" screenshot "$OUT/$file" || fail "screenshot $file"
 }
 
 echo "== screenshots"
@@ -50,18 +53,17 @@ record() {
   xcrun simctl io "$UDID" recordVideo --codec=h264 --force "$OUT/$file" &
   local recorder=$!
   sleep 2
-  local status=0
+  local result=0
   xcodebuild test-without-building -project "$SPIKE/iosApp/TroupeSpike.xcodeproj" -scheme "$scheme" \
     -configuration Release -destination "id=$UDID" -derivedDataPath "$DERIVED" \
-    -resultBundlePath "$RUNNER_TEMP/$scheme-uitest.xcresult" >"$OUT/$scheme-uitest.log" 2>&1 || status=$?
+    -resultBundlePath "$RUNNER_TEMP/$scheme-uitest.xcresult" >"$OUT/$scheme-uitest.log" 2>&1 || result=1
   kill -INT "$recorder"
   wait "$recorder" || true
   grep -E "K0 |Test Case|TEST (SUCCEEDED|FAILED)|error:" "$OUT/$scheme-uitest.log" || true
-  return $status
+  [ $result -eq 0 ] || fail "UI test $scheme"
 }
-ui_status=0
-record SpikeA a-scroll.mp4 || ui_status=1
-record SpikeB b-scroll.mp4 || ui_status=1
+record SpikeA a-scroll.mp4
+record SpikeB b-scroll.mp4
 
 echo "== sizes"
 {
@@ -69,6 +71,7 @@ echo "== sizes"
   for spec in A:SpikeA:TroupeCore B:SpikeB:TroupeCompose; do
     IFS=: read -r variant app framework <<<"$spec"
     binary="$PRODUCTS/$app.app/Frameworks/$framework.framework/$framework"
+    [ -f "$binary" ] || { echo "$variant: $binary missing"; continue; }
     bytes=$(stat -f%z "$binary")
     cp "$binary" "$RUNNER_TEMP/$framework.stripped"
     xcrun strip -x "$RUNNER_TEMP/$framework.stripped" 2>/dev/null || true
@@ -83,7 +86,7 @@ echo "== sizes"
   echo "Release frameworks for iosSimulatorArm64, dynamic, embedded in Release .app builds."
   echo "binary bytes: the framework Mach-O as embedded; stripped: after strip -x; app zip: the whole .app zipped."
 } | tee "$OUT/size.txt"
-swift "$HERE/render_text.swift" "$OUT/size.txt" "$OUT/size.png"
+swift "$HERE/render_text.swift" "$OUT/size.txt" "$OUT/size.png" || fail "render size.png"
 
 echo "== swift api"
 SKIE_SWIFT=$(find "$SPIKE/shared/build" -path '*skie*' -name '*.swift' 2>/dev/null || true)
@@ -101,11 +104,11 @@ SKIE_SWIFT=$(find "$SPIKE/shared/build" -path '*skie*' -name '*.swift' 2>/dev/nu
   echo "// The Objective-C header without SKIE would expose: (TroupeCore.h)"
   grep -h -E "id<Kotlinx_coroutines_coreStateFlow>|StateFlow" "$PRODUCTS/SpikeA.app/Frameworks/TroupeCore.framework/Headers/TroupeCore.h" | sed 's/^ *//' | head -6 || true
 } | tee "$OUT/swift-api.txt"
-swift "$HERE/render_text.swift" "$OUT/swift-api.txt" "$OUT/swift-api.png"
+swift "$HERE/render_text.swift" "$OUT/swift-api.txt" "$OUT/swift-api.png" || fail "render swift-api.png"
 cp "$PRODUCTS/SpikeA.app/Frameworks/TroupeCore.framework/Headers/TroupeCore.h" "$OUT/TroupeCore.h"
 if [ -n "$SKIE_SWIFT" ]; then
   mkdir -p "$OUT/skie-swift"
   for f in $SKIE_SWIFT; do cp "$f" "$OUT/skie-swift/"; done
 fi
 
-exit $ui_status
+exit $status

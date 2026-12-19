@@ -68,19 +68,26 @@ jobs:
       - name: ':core:model golden tests on the JVM and the iOS simulator'
         run: ../android/gradlew :core:model:jvmTest :core:model:iosSimulatorArm64Test --device "$UDID"
 
+      # Later steps run even when an earlier one fails, so one macOS run reports every failure.
       - name: Link the release frameworks
-        run: ../android/gradlew :shared:linkReleaseFrameworkIosSimulatorArm64 :compose:linkReleaseFrameworkIosSimulatorArm64
+        if: ${{ !cancelled() }}
+        run: ../android/gradlew --continue :shared:linkReleaseFrameworkIosSimulatorArm64 :compose:linkReleaseFrameworkIosSimulatorArm64
 
       - name: Build both apps
+        if: ${{ !cancelled() }}
         run: |
           cd iosApp
           xcodegen generate
+          status=0
           for scheme in SpikeA SpikeB; do
             xcodebuild build-for-testing -project TroupeSpike.xcodeproj -scheme "$scheme" -configuration Release \
-              -destination "id=$UDID" -derivedDataPath "$DERIVED" | tail -5
+              -destination "id=$UDID" -derivedDataPath "$DERIVED" >"$RUNNER_TEMP/$scheme-build.log" 2>&1 || status=1
+            grep -E "error:|BUILD (SUCCEEDED|FAILED)|TEST BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP/$scheme-build.log" | head -40
           done
+          exit $status
 
       - name: Drive both apps
+        if: ${{ !cancelled() }}
         run: scripts/evidence.sh
 
       - name: Collect test results
