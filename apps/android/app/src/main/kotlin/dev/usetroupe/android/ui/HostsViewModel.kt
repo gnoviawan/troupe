@@ -193,6 +193,8 @@ class HostsViewModel(
         when (event) {
             HostPickerEvent.Close -> return true
             is HostPickerEvent.SelectHost -> {
+                // A chat belongs to one host: switching hosts goes back to the workspace root.
+                if (event.id != sessions.activeHostId.value) _nav.tryEmit(HostsNav.BackToShell)
                 openHost(event.id)
                 return true
             }
@@ -280,8 +282,12 @@ class HostsViewModel(
 
     fun onOffline(event: OfflineHostEvent) {
         when (event) {
+            // The picker is the shell's sheet: the nav host opens it.
             OfflineHostEvent.OpenHostPicker -> Unit
-            is OfflineHostEvent.SwitchHost -> openHost(event.id)
+            is OfflineHostEvent.SwitchHost -> {
+                _nav.tryEmit(HostsNav.BackToShell)
+                openHost(event.id)
+            }
             is OfflineHostEvent.Chats -> when (event.event) {
                 OfflineHostChatsEvent.Reconnect -> {
                     val link = sessions.activeHostId.value?.let { sessions.links.value[it] }

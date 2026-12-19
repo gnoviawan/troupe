@@ -1,19 +1,98 @@
 package dev.usetroupe.android
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.nav.AppViewModels
+import dev.usetroupe.android.nav.TroupeApp
+import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.HostsViewModel
+import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.ui.ShellViewModel
+import kotlinx.coroutines.launch
 
+/**
+ * The only activity. It builds the screen models from the [AppContainer], opens Connect sign-in in
+ * a Custom Tab, polls the sign-in when the user comes back, and hands pairing links (App Link or
+ * `troupe://pair`) to the hosts model.
+ */
 class MainActivity : ComponentActivity() {
+    private val container: AppContainer get() = (application as TroupeApplication).container
+    private var hosts: HostsViewModel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val c = container
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                c.signIn.openUrl.collect(::openCustomTab)
+            }
+        }
         setContent {
             TroupeTheme {
-                TroupeNavHost()
+                val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState) }
+                val vms = AppViewModels(
+                    hosts = hostsVm,
+                    shell = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState) },
+                    chat = viewModel { ChatViewModel(c.sessions, c.appState) },
+                    launcher = viewModel { LauncherViewModel(c.sessions) },
+                )
+                LaunchedEffect(hostsVm) {
+                    hosts = hostsVm
+                    // A cold start from a pairing link; a recreated activity already handled it.
+                    if (savedInstanceState == null) intent?.let(::handleLink)
+                }
+                TroupeApp(
+                    vms = vms,
+                    lastChat = { c.appState.load().chatId },
+                    onOpenUrl = ::openExternal,
+                    onExit = { moveTaskToBack(true) },
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleLink(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hosts?.onResume()
+    }
+
+    private fun handleLink(intent: Intent) {
+        if (intent.action != Intent.ACTION_VIEW) return
+        val uri = intent.dataString ?: return
+        hosts?.onDeepLink(uri)
+    }
+
+    private fun openCustomTab(url: String) {
+        try {
+            CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(this, url.toUri())
+        } catch (_: ActivityNotFoundException) {
+            openExternal(url)
+        }
+    }
+
+    private fun openExternal(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        } catch (_: ActivityNotFoundException) {
+            // No browser: nothing to open it with.
         }
     }
 }

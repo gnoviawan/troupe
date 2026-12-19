@@ -74,10 +74,14 @@ class LauncherViewModel(private val sessions: SessionPort) : ViewModel() {
         stateOf(projects, entries, l, connected = ws != null)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LauncherUiState(projectName = null, picker = ChatViewModel.emptyPicker()))
 
-    /** Opens the launcher on [projectId], or a quick chat when null. */
+    /** Opens the launcher on [projectId], or a quick chat when null. The same target keeps its draft. */
     fun open(projectId: String?) {
-        local.value = LauncherLocal(projectId = projectId, agentKey = local.value.agentKey)
+        if (opened && local.value.projectId == projectId) return
+        opened = true
+        local.update { LauncherLocal(projectId = projectId, agentKey = it.agentKey) }
     }
+
+    private var opened = false
 
     fun onEvent(event: LauncherEvent) {
         val current = state.value
