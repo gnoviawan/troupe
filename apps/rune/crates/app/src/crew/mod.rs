@@ -19,6 +19,10 @@ pub use shell::{desktop_frame, phone_code_switch_row, phone_frame};
 /// Overlay key of the Code / Crew menu on the Troupe mark.
 pub const SWITCH_MENU: &str = "workspace-switch";
 
+/// Reserved `/ws` call for the Crew place read. Sequential ids 1–9 stay the boot reads and
+/// the first project's workspace and terminals.
+pub(crate) const PLACE_CALL: client::CallId = 1 << 60;
+
 impl State {
     /// True while the Crew shell is the workspace on screen.
     #[must_use]
@@ -102,7 +106,8 @@ impl State {
 
     /// Read this device's Crew place after the boot reads, so those keep their call numbers.
     pub(crate) fn read_crew_place(&mut self) {
-        self.call(
+        self.call_fixed(
+            PLACE_CALL,
             WsRequestType::StoreRead,
             serde_json::json!({ "key": self.device_key(crew::KEY) }),
             Pending::ReadCrew,

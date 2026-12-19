@@ -647,6 +647,19 @@ impl State {
         self.request(kind, payload, pending, false);
     }
 
+    /// A read whose id must not move `next_call`. Calls 1 to 7 are the boot reads, 8 is the
+    /// first project's workspace record and 9 its terminals; tests pin those numbers.
+    pub(crate) fn call_fixed(
+        &mut self,
+        call: CallId,
+        kind: WsRequestType,
+        payload: Value,
+        pending: Pending,
+    ) {
+        self.session.sync.pending.insert(call, pending);
+        self.dispatch(call, kind, payload, false);
+    }
+
     /// Sends a raw `/ws` request type outside `WsRequestType` (e.g. `browser_tab_*`).
     pub(crate) fn raw_call(&mut self, kind: impl Into<String>, payload: Value, pending: Pending) {
         self.session.sync.next_call += 1;
@@ -673,6 +686,16 @@ impl State {
 
     fn request(&mut self, kind: WsRequestType, payload: Value, pending: Pending, ledgered: bool) {
         let call = self.next_ws_call_id(pending);
+        self.dispatch(call, kind, payload, ledgered);
+    }
+
+    fn dispatch(
+        &mut self,
+        call: CallId,
+        kind: WsRequestType,
+        payload: Value,
+        ledgered: bool,
+    ) {
         if ledgered {
             self.session.sync.ledgered.insert(call);
         }

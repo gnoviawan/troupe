@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::WsWatchName;
 
 use crate::State;
-use crate::tests::{connected, present, projects_frame, read_reply, runtime_with};
+use crate::tests::{connected, present, projects_frame, read_reply, runtime_with, showing_alpha};
 
 fn seeded(activity: Value) -> State {
     let mut s = connected();
@@ -111,6 +111,30 @@ fn crew_today_draws_the_zero_member_call_to_action() {
     assert!(
         present(&rt, "crew-hire-first"),
         "the inert hire call to action is on screen"
+    );
+}
+
+#[test]
+fn the_crew_place_read_leaves_the_workspace_call_numbers() {
+    let s = connected();
+    assert!(
+        matches!(
+            s.session.sync.pending.get(&crate::crew::PLACE_CALL),
+            Some(crate::sync::Pending::ReadCrew)
+        ),
+        "the Crew place is read under its reserved call"
+    );
+    assert!(
+        !s.session.sync.pending.contains_key(&8),
+        "call 8 stays free for the first project's workspace record"
+    );
+    let s = showing_alpha();
+    assert!(
+        matches!(
+            s.session.sync.pending.get(&8),
+            Some(crate::sync::Pending::ReadWorkspace(_))
+        ),
+        "alpha's workspace record is still call 8"
     );
 }
 
