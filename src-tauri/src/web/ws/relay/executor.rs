@@ -103,6 +103,11 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
     ) {
         return Some("subagent_settings".to_string());
     }
+    // Crew changes build on the view the one before answered; run out of
+    // order, an older edit would undo a newer one.
+    if request.type_.starts_with("crew_") {
+        return Some("crew".to_string());
+    }
     // `add_project` carries the new project's id as `id`.
     if request.type_ == "add_project" {
         if let Some(id) = text("id") {

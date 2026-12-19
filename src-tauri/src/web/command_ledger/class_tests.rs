@@ -174,6 +174,7 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "sftp_create_file",
             "listeners_rotate_token",
             "projects.ensure_repo",
+            "crew_member_let_go",
         ])
     );
     assert!(
