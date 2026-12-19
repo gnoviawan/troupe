@@ -15,6 +15,7 @@ export interface Screen {
 
 export const SCREENS: readonly Screen[] = [
   { name: 'composer', theme: 'dark', title: 'New chat launcher: hero, composer input and agent picker' },
+  { name: 'picker', theme: 'dark', title: 'Agent and model picker sheet from the launcher' },
   { name: 'shell', theme: 'dark', title: 'Drawer: project row, search field, chat rows and footer' },
   { name: 'chat', theme: 'dark', title: 'Chat transcript: a user message and a reply' },
   { name: 'work', theme: 'dark', title: 'Finished turn with work rows, plan bar and rail' },
@@ -25,42 +26,54 @@ export const SCREENS: readonly Screen[] = [
 /**
  * Element tags compared by bounds. Android sets them with `Modifier.testTag`.
  * The PWA side finds each with a selector: its `data-testid` where the PWA has
- * one, else the narrowest stable selector (role, label or placeholder).
+ * one, else the narrowest stable selector (role, label or placeholder). Only
+ * elements on top at their centre count, so a drawer hides the screen under it.
  */
-export const TAGS: Record<string, string> = {
+/** A CSS selector, optionally narrowed to elements whose text starts with `text`. */
+export type TagSpec = string | { css: string; text: string }
+
+export const TAGS: Record<string, TagSpec> = {
   'shell-header': 'header',
+  'menu-button': 'header button[aria-label="Open menu"]',
+  'new-chat-button': 'header button[aria-label="New chat"]',
+  'host-row': 'button[aria-label^="Switch host:"]',
+  'drawer-sections': 'nav[aria-label="Sections"]',
   'drawer-search': 'input[placeholder^="Search chats"]',
-  'chat-row': '[data-testid^="chat-"]',
-  'drawer-footer': '[data-testid="drawer-footer"], nav[aria-label="Drawer actions"]',
+  'chat-row': 'button[aria-label*=", created "]',
   'drawer-settings': 'button[aria-label="Settings"]',
-  'composer': '[data-testid="composer"]',
-  'composer-input': 'textarea',
+  'drawer-new-chat': { css: 'button', text: 'New chat' },
+  'composer-input': '[aria-label="Agent prompt"], [contenteditable="true"][role="textbox"]',
+  'composer-add': 'button[aria-label="Add to chat"]',
+  'composer-send': 'button[aria-label="Send message"], button[aria-label="Start agent chat"]',
   'agent-picker': '[data-testid="agent-model-selector-trigger"]',
-  'user-message': '[data-testid^="message-turn:"]',
-  'assistant-message': '[data-testid="agent-prose"]',
-  'plan-bar': '[data-testid="plan-bar"], button[aria-label^="Plan"]',
-  'tool-strip': '[data-testid="tool-strip"]',
-  'computer-row': '[data-testid^="computer-row-"]'
+  'plan-bar': 'button[aria-label^="Plan,"]',
+  'rail': '[aria-label="Session status"]',
+  'rail-subagents': 'button[aria-label^="Subagents:"]',
+  'rail-changes': 'button[aria-label^="Changes:"]',
+  'computer-row': 'ul[aria-label="Saved hosts"] > li',
+  'picker-sheet': '[data-testid="agent-model-selector-panel"]',
+  'picker-provider': { css: '[data-testid="agent-model-selector-panel"] button', text: 'Provider' },
+  'picker-search': 'input[placeholder^="Search models"]'
 }
 
 /** The known parity nits seeded into every report until M6 fixes them. */
 export const KNOWN_NITS = [
   {
     id: 'search-fill',
-    screen: 'shell',
-    tag: 'drawer-search',
-    note: 'The drawer search field fill differs: the PWA field is a quiet well, the Android field paints a lighter fill.'
+    screen: 'picker',
+    tag: 'picker-search',
+    note: 'The Android search field fill is darker than the PWA field (D1 review, sheet against 05b).'
   },
   {
     id: 'card-ring',
-    screen: 'shell',
-    tag: 'chat-row',
-    note: 'The chat row card ring differs: the PWA draws a hairline ring on the active row, Android does not.'
+    screen: 'picker',
+    tag: 'picker-provider',
+    note: 'The Android provider card ring is stronger than the PWA ring (D1 review, sheet against 05b).'
   },
   {
     id: 'settings-icon',
     screen: 'shell',
     tag: 'drawer-settings',
-    note: 'The footer settings icon sits at the left edge on the PWA and inside the row on Android.'
+    note: 'The Android footer settings icon sits mid-left instead of at the left edge (F1 review, drawer against 02).'
   }
 ] as const

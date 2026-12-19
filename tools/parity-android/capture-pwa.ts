@@ -69,6 +69,9 @@ async function reach(page: Page, screen: Screen): Promise<void> {
   switch (screen.name) {
     case 'composer':
       return
+    case 'picker':
+      await page.locator('[data-testid="agent-model-selector-trigger"]').click()
+      return
     case 'shell':
       await page.getByRole('button', { name: /navigation|menu/i }).first().click()
       return
@@ -94,14 +97,21 @@ async function reach(page: Page, screen: Screen): Promise<void> {
 
 async function bounds(page: Page): Promise<Box[]> {
   return page.evaluate((tags) => {
-    const boxes: { tag: string; index: number; x: number; y: number; width: number; height: number }[] = []
-    for (const [tag, selector] of Object.entries(tags)) {
+    const boxes: Box[] = []
+    const onTop = (el: Element, rect: DOMRect) => {
+      const x = Math.min(Math.max(rect.x + rect.width / 2, 0), window.innerWidth - 1)
+      const y = Math.min(Math.max(rect.y + rect.height / 2, 0), window.innerHeight - 1)
+      const hit = document.elementFromPoint(x, y)
+      return hit !== null && (el === hit || el.contains(hit) || hit.contains(el))
+    }
+    for (const [tag, spec] of Object.entries(tags)) {
+      const css = typeof spec === 'string' ? spec : spec.css
+      const text = typeof spec === 'string' ? null : spec.text
       let index = 0
-      for (const el of Array.from(document.querySelectorAll(selector))) {
+      for (const el of Array.from(document.querySelectorAll(css))) {
+        if (text !== null && !el.textContent?.trim().startsWith(text)) continue
         const rect = el.getBoundingClientRect()
-        if (rect.width === 0 || rect.height === 0) continue
-        const style = getComputedStyle(el)
-        if (style.visibility === 'hidden' || style.display === 'none') continue
+        if (rect.width === 0 || rect.height === 0 || !onTop(el, rect)) continue
         boxes.push({ tag, index: index++, x: rect.x, y: rect.y, width: rect.width, height: rect.height })
       }
     }
@@ -197,10 +207,10 @@ export async function captureScreen(
       )
       console.error(`[capture] saved hosts ${JSON.stringify(saved)}`)
       const dom = await page.evaluate(() =>
-        Array.from(document.querySelectorAll('[data-testid], [aria-label], input, textarea, header, nav, footer'))
+        Array.from(document.querySelectorAll('[data-testid], [aria-label], input, textarea, header, nav, footer, [contenteditable], [role=textbox]'))
           .map((el) => {
             const r = el.getBoundingClientRect()
-            return `${el.tagName.toLowerCase()} testid=${el.getAttribute('data-testid')} label=${el.getAttribute('aria-label')} ph=${el.getAttribute('placeholder')} [${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}]`
+            return `${el.tagName.toLowerCase()} testid=${el.getAttribute('data-testid')} label=${el.getAttribute('aria-label')} ph=${el.getAttribute("placeholder")} ce=${el.getAttribute("contenteditable")} role=${el.getAttribute("role")} cls=${String(el.className).slice(0,60)} [${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}]`
           })
           .join('\n')
       )
