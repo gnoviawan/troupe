@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::connectors::{Brand, brand_of};
-use super::menu::{Row, option_sections};
+use super::menu::{Row, Section, Skill, option_sections, rank_slash_sections, slash_sections};
 
 fn effort() -> Value {
     json!({ "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "low",
@@ -58,6 +58,55 @@ fn modes_show_only_without_config_options() {
     assert!(matches!(&sections[0].items[1].row, Row::Mode { mode_id, selected: true } if mode_id == "plan"));
     assert_eq!(headings(&option_sections(&[effort()], &BTreeMap::new(), Some(&modes), "")), ["Thinking Level"]);
     assert!(option_sections(&[], &BTreeMap::new(), None, "").is_empty());
+}
+
+fn skill(name: &str, description: &str) -> Skill {
+    Skill { name: name.into(), description: description.into(), scope: "project".into(), path: format!("/work/.agents/skills/{name}/SKILL.md") }
+}
+
+fn labels(sections: &[Section]) -> Vec<Vec<String>> {
+    sections.iter().map(|s| s.items.iter().map(|i| i.label.clone()).collect()).collect()
+}
+
+#[test]
+fn a_skill_name_typed_without_its_separators_still_matches() {
+    let sections = slash_sections(&[], &[skill("poteto-mode", "Agent style"), skill("review", "Review code")], "potetomode");
+    assert_eq!(labels(&sections), [["/poteto-mode"]]);
+}
+
+#[test]
+fn a_description_substring_matches_below_every_name_hit() {
+    let sections = slash_sections(&[], &[skill("notes", "Write a review summary"), skill("review", "Review code")], "review");
+    assert_eq!(labels(&sections), [["/review", "/notes"]]);
+}
+
+#[test]
+fn an_exact_name_ranks_above_a_longer_name_it_prefixes() {
+    let sections = slash_sections(&[], &[skill("review-helper", "Helps"), skill("review", "Review code")], "review");
+    assert_eq!(labels(&sections), [["/review", "/review-helper"]]);
+}
+
+#[test]
+fn the_section_holding_the_strongest_match_comes_first() {
+    let commands = [json!({ "name": "clear", "description": "Clear the conversation" })];
+    let mut sections = slash_sections(&commands, &[skill("thermo-nuclear-review", "Deep audit")], "clear");
+    rank_slash_sections(&mut sections);
+    assert_eq!(headings(&sections), ["Commands", "Skills"]);
+
+    let mut sections = slash_sections(&[], &[skill("highlight", "Mark text")], "high");
+    sections.extend(option_sections(&[effort()], &BTreeMap::new(), None, "high"));
+    rank_slash_sections(&mut sections);
+    assert_eq!(headings(&sections), ["Thinking Level", "Skills"], "option sections rank with the skills and commands");
+}
+
+#[test]
+fn an_empty_filter_keeps_the_listed_order() {
+    let commands = [json!({ "name": "zeta" }), json!({ "name": "alpha" })];
+    let mut sections = slash_sections(&commands, &[skill("review", "Review code"), skill("investigate", "Run an investigation")], "");
+    sections.extend(option_sections(&[effort()], &BTreeMap::new(), None, ""));
+    rank_slash_sections(&mut sections);
+    assert_eq!(headings(&sections), ["Skills", "Commands", "Thinking Level"]);
+    assert_eq!(labels(&sections), [vec!["/review", "/investigate"], vec!["/zeta", "/alpha"], vec!["Low", "High"]]);
 }
 
 #[test]

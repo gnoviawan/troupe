@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::persistence::terminal_layout::{STORE_VALUE_MAX_BYTES, stored_value_bytes};
 use model::selector as sel;
+use model::settings::palette::command_score;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -303,17 +304,19 @@ pub struct Item {
     pub row: Row,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Section {
     pub heading: Option<String>,
     /// A line under the heading: loading, empty, or a failed read.
     pub notice: Option<String>,
     pub items: Vec<Item>,
+    /// The best item's slash score, for [`rank_slash_sections`]; 0 in the mention menu.
+    pub rank: f64,
 }
 
 impl Section {
     fn of(heading: Option<String>, items: Vec<Item>) -> Section {
-        Section { heading, notice: None, items }
+        Section { heading, notice: None, items, rank: 0.0 }
     }
 }
 
@@ -330,14 +333,42 @@ pub enum Panel {
     Canvas,
 }
 
-fn matches(filter: &str, fields: &[&str]) -> bool {
-    let f = super::js_trim(filter).to_lowercase();
-    f.is_empty() || fields.iter().any(|x| x.to_lowercase().contains(&f))
+/// `scoreFields`: how a slash row ranks against the trimmed filter. `None` drops the row. A
+/// fuzzy hit on a name scores above 0 (cmdk's command-score, as in the palette); a description
+/// substring scores 0, below every name hit. An empty filter keeps every row at 0, in list order.
+fn slash_score(filter: &str, names: &[&str], details: &[&str]) -> Option<f64> {
+    if filter.is_empty() {
+        return Some(0.0);
+    }
+    let name = names.iter().map(|n| command_score(n, filter, &[])).fold(0.0, f64::max);
+    if name > 0.0 {
+        return Some(name);
+    }
+    let lower = filter.to_lowercase();
+    details.iter().any(|d| d.to_lowercase().contains(&lower)).then_some(0.0)
+}
+
+/// A slash section of scored rows, best first and otherwise in list order; `None` when no row
+/// matched.
+fn ranked_section(heading: &str, mut scored: Vec<(f64, Item)>) -> Option<Section> {
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let rank = scored.first()?.0;
+    let items = scored.into_iter().map(|(_, item)| item).collect();
+    Some(Section { heading: Some(heading.to_owned()), notice: None, items, rank })
+}
+
+/// Orders the slash menu's sections by their best row, keeping list order on ties (cmdk's group
+/// sort). Without it the Skills section, always first, would put a weak fuzzy skill hit above
+/// an exact command and take the highlight.
+pub fn rank_slash_sections(sections: &mut [Section]) {
+    sections.sort_by(|a, b| b.rank.total_cmp(&a.rank));
 }
 
 /// `buildSlashSections`' skills and commands: skills, then the agent's commands that do not
-/// name an installed skill. [`option_sections`] adds the config and mode rows after them.
+/// name an installed skill. [`option_sections`] adds the config and mode rows after them, and
+/// [`rank_slash_sections`] orders the lot once a filter scores them.
 pub fn slash_sections(commands: &[Value], skills: &[Skill], filter: &str) -> Vec<Section> {
+    let filter = super::js_trim(filter);
     let installed: Vec<String> = skills
         .iter()
         .map(|s| super::js_trim(&s.name).to_lowercase())
@@ -348,44 +379,52 @@ pub fn slash_sections(commands: &[Value], skills: &[Skill], filter: &str) -> Vec
         let promoted = bare.strip_prefix("skill:").map(|s| super::js_trim(s).to_owned());
         installed.contains(&bare) || promoted.is_some_and(|p| !p.is_empty() && installed.contains(&p))
     };
-    let mut sections = Vec::new();
-    let skill_items: Vec<Item> = skills
+    let skill_items: Vec<(f64, Item)> = skills
         .iter()
-        .filter(|s| matches(filter, &[&s.name, &s.description]))
-        .map(|s| Item {
-            label: format!("/{}", s.name),
-            description: (!s.description.is_empty()).then(|| s.description.clone()),
-            row: Row::Skill(s.clone()),
+        .filter_map(|s| {
+            let score = slash_score(filter, &[&s.name], &[&s.description])?;
+            Some((
+                score,
+                Item {
+                    label: format!("/{}", s.name),
+                    description: (!s.description.is_empty()).then(|| s.description.clone()),
+                    row: Row::Skill(s.clone()),
+                },
+            ))
         })
         .collect();
-    if !skill_items.is_empty() {
-        sections.push(Section::of(Some("Skills".into()), skill_items));
-    }
-    let command_items: Vec<Item> = commands
+    let command_items: Vec<(f64, Item)> = commands
         .iter()
         .filter_map(|c| {
             let name = c.get("name")?.as_str()?.to_owned();
+            if names_skill(&name) {
+                return None;
+            }
             let description = c.get("description").and_then(Value::as_str).map(str::to_owned);
             let hint = c
                 .pointer("/input/hint")
                 .and_then(Value::as_str)
                 .map(|h| super::js_trim(h).to_owned())
                 .filter(|h| !h.is_empty());
-            (!names_skill(&name) && matches(filter, &[&name, description.as_deref().unwrap_or("")])).then(|| Item {
-                label: format!("/{name}"),
-                description: description.clone(),
-                row: Row::Command {
-                    name,
-                    description,
-                    hint,
+            let score = slash_score(filter, &[&name], &[description.as_deref().unwrap_or("")])?;
+            Some((
+                score,
+                Item {
+                    label: format!("/{name}"),
+                    description: description.clone(),
+                    row: Row::Command {
+                        name,
+                        description,
+                        hint,
+                    },
                 },
-            })
+            ))
         })
         .collect();
-    if !command_items.is_empty() {
-        sections.push(Section::of(Some("Commands".into()), command_items));
-    }
-    sections
+    [ranked_section("Skills", skill_items), ranked_section("Commands", command_items)]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// `KNOWN_CATEGORY_HEADINGS`, else the option's own name.
@@ -403,6 +442,7 @@ fn heading_for(option: &Value) -> String {
 /// Mode section. `live` holds each option's current value (a pending pick over the advertised
 /// one), which marks the selected row.
 pub fn option_sections(options: &[Value], live: &BTreeMap<String, String>, modes: Option<&Value>, filter: &str) -> Vec<Section> {
+    let filter = super::js_trim(filter);
     let options = sel::drop_duplicate_singleton_config_options(options);
     let mut sections = Vec::new();
     if !options.is_empty() {
@@ -410,28 +450,31 @@ pub fn option_sections(options: &[Value], live: &BTreeMap<String, String>, modes
             let Some(id) = option.get("id").and_then(Value::as_str) else { continue };
             let name = option.get("name").and_then(Value::as_str).unwrap_or_default();
             let current = live.get(id).cloned().or_else(|| sel::stored_config_value(option));
-            let items: Vec<Item> = sel::flatten_config_option_values(option)
+            let items: Vec<(f64, Item)> = sel::flatten_config_option_values(option)
                 .into_iter()
-                .filter(|v| matches(filter, &[&v.name, v.description.as_deref().unwrap_or(""), name]))
-                .map(|v| Item {
-                    label: v.name,
-                    description: v.description,
-                    row: Row::Config {
-                        config_id: id.to_owned(),
-                        selected: current.as_deref() == Some(v.value.as_str()),
-                        value_id: v.value,
-                    },
+                .filter_map(|v| {
+                    let score = slash_score(filter, &[&v.name, name], &[v.description.as_deref().unwrap_or("")])?;
+                    Some((
+                        score,
+                        Item {
+                            label: v.name,
+                            description: v.description,
+                            row: Row::Config {
+                                config_id: id.to_owned(),
+                                selected: current.as_deref() == Some(v.value.as_str()),
+                                value_id: v.value,
+                            },
+                        },
+                    ))
                 })
                 .collect();
-            if !items.is_empty() {
-                sections.push(Section::of(Some(heading_for(option)), items));
-            }
+            sections.extend(ranked_section(&heading_for(option), items));
         }
         return sections;
     }
     let Some(modes) = modes else { return sections };
     let current = modes.get("currentModeId").and_then(Value::as_str);
-    let items: Vec<Item> = modes
+    let items: Vec<(f64, Item)> = modes
         .get("availableModes")
         .and_then(Value::as_array)
         .into_iter()
@@ -440,16 +483,18 @@ pub fn option_sections(options: &[Value], live: &BTreeMap<String, String>, modes
             let mode_id = m.get("id").and_then(Value::as_str)?.to_owned();
             let label = m.get("name").and_then(Value::as_str).unwrap_or(&mode_id).to_owned();
             let description = m.get("description").and_then(Value::as_str).map(str::to_owned);
-            matches(filter, &[&label, description.as_deref().unwrap_or("")]).then(|| Item {
-                label,
-                description,
-                row: Row::Mode { selected: current == Some(mode_id.as_str()), mode_id },
-            })
+            let score = slash_score(filter, &[&label], &[description.as_deref().unwrap_or("")])?;
+            Some((
+                score,
+                Item {
+                    label,
+                    description,
+                    row: Row::Mode { selected: current == Some(mode_id.as_str()), mode_id },
+                },
+            ))
         })
         .collect();
-    if !items.is_empty() {
-        sections.push(Section::of(Some("Mode".into()), items));
-    }
+    sections.extend(ranked_section("Mode", items));
     sections
 }
 
@@ -533,7 +578,7 @@ pub fn mention_sections(
     let root = root.unwrap_or_default();
     match panel {
         // The canvas closed while its panel is open: no read can finish, so say it failed.
-        Panel::Canvas if canvas.is_none() => vec![Section { heading: None, notice: Some(CANVAS_ERROR.to_owned()), items: Vec::new() }],
+        Panel::Canvas if canvas.is_none() => vec![Section { heading: None, notice: Some(CANVAS_ERROR.to_owned()), items: Vec::new(), rank: 0.0 }],
         Panel::Canvas => canvas_sections(canvas.flatten(), filter),
         Panel::Conversations => {
             let items: Vec<Item> = filter_chats(chats, filter).map(chat_item).collect();
@@ -615,7 +660,7 @@ pub fn mention_sections(
 
 /// `canvasSections`: the Selection row, then the page's layers under the page's name.
 fn canvas_sections(listing: Option<&CanvasListing>, filter: &str) -> Vec<Section> {
-    let notice = |text: &str| vec![Section { heading: None, notice: Some(text.to_owned()), items: Vec::new() }];
+    let notice = |text: &str| vec![Section { heading: None, notice: Some(text.to_owned()), items: Vec::new(), rank: 0.0 }];
     let page = match listing {
         None | Some(CanvasListing::Loading) => return notice(LISTING_LOADING),
         Some(CanvasListing::Error) => return notice(CANVAS_ERROR),
@@ -681,12 +726,13 @@ fn explorer_sections(dir: &str, root: &str, recents: &[Entry], listing: Option<&
         ));
         None
     };
-    sections.push(Section { heading, notice, items });
+    sections.push(Section { heading, notice, items, rank: 0.0 });
     if hidden > 0 {
         sections.push(Section {
             heading: None,
             notice: Some(format!("{hidden} more not shown. Type a name to search.")),
             items: Vec::new(),
+            rank: 0.0,
         });
     }
     sections
