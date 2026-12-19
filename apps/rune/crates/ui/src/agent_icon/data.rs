@@ -24,6 +24,7 @@ pub const BUNDLED: &[(&str, &str, &str)] = &[
     ("fast-agent", "fast-agent", include_str!("../../../../../../src/renderer/assets/agent-icons/acp/fast-agent.svg")),
     ("gemini", "Gemini CLI", include_str!("../../../../../../src/renderer/assets/agent-icons/acp/gemini.svg")),
     ("github-copilot-cli", "GitHub Copilot", include_str!("../../../../../../src/renderer/assets/agent-icons/acp/github-copilot-cli.svg")),
+    ("gitlab-duo", "GitLab Duo", include_str!("../../../../../../src/renderer/assets/agent-icons/acp/gitlab-duo.svg")),
     ("glm-acp-agent", "GLM Agent", include_str!("../../../../../../src/renderer/assets/agent-icons/acp/glm-acp-agent.svg")),
     ("goose", "goose", include_str!("../../../../../../src/renderer/assets/agent-icons/acp/goose.svg")),
     ("grok-build", "Grok Build", include_str!("../../../../../../src/renderer/assets/agent-icons/acp/grok-build.svg")),

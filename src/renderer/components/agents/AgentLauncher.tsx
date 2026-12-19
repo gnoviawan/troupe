@@ -989,6 +989,11 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     const defaultAgent = isTauriContext()
       ? pickDefaultSupportedAgent(supportedAgents)
       : pickDefaultConfiguredAgent(supportedAgents, new Set(acpConfigs.map((config) => config.id)))
+    // Without a configured default, fall back to a launchable entry: the first
+    // catalog entry can be binary-only (install-required), which disables
+    // the composer.
+    const fallbackAgent =
+      supportedAgents.find((entry) => entry.status === 'ready') ?? supportedAgents[0]
     void (async () => {
       try {
         const savedId = await readLastSelectedAgentId()
@@ -1024,13 +1029,13 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
           holdLastSelectedAgentId(savedId)
           return
         }
-        const next = (restoredOk ? restored : null) ?? defaultAgent ?? supportedAgents[0]
+        const next = (restoredOk ? restored : null) ?? defaultAgent ?? fallbackAgent
         if (next) {
           setSelectedConfigId(next.configId)
           rememberLastSelectedAgent(next.configId)
         }
       } catch {
-        const next = defaultAgent ?? supportedAgents[0]
+        const next = defaultAgent ?? fallbackAgent
         if (next) setSelectedConfigId(next.configId)
       }
     })()
