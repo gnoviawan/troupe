@@ -97,7 +97,6 @@ object AppSettingsCopy {
     const val CHANGE_THEME = "Change theme"
     const val THEME_PICKER_TITLE = "Color themes"
     const val THEME_PICKER_HINT = "Tap a theme to apply it"
-    const val THEME_FAMILY = "Troupe"
     const val CURRENTLY_APPLIED = "Currently applied"
 
     const val ACCOUNT = "Account"
@@ -340,8 +339,8 @@ fun SettingsRow(
 
 /**
  * The theme picker (`components/ThemePicker.tsx`) as a phone sheet: the hint, then the Troupe
- * family, each row with its four swatches. Tapping a row applies it and keeps the sheet open, as on
- * the web.
+ * family's two rows, each with its four swatches. With one family there is no family heading.
+ * Tapping a row applies it and keeps the sheet open, as on the web.
  */
 @Composable
 private fun ThemePicker(
@@ -357,7 +356,7 @@ private fun ThemePicker(
             color = TroupeTheme.colors.mutedForeground,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
-        SheetGroup(label = AppSettingsCopy.THEME_FAMILY) {
+        SheetGroup {
             ThemeChoice.entries.forEach { choice ->
                 SheetRow(
                     title = choice.label,

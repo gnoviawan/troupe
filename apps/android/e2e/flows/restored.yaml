@@ -1,0 +1,32 @@
+# M5 lane 8: kill the process after a timed turn and reopen the chat. Pass: the turn's
+# duration comes back from the history timestamps (restored.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DURATION:9] [TOOL_AT_END] lane eight restore"
+- extendedWaitUntil:
+    visible: "Cancel turn"
+    timeout: 30000
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 60000
+- extendedWaitUntil:
+    visible: "(?s).*Worked for (8|9|1[01])s.*"
+    timeout: 10000
+- takeScreenshot: restored-live
+- stopApp
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+- extendedWaitUntil:
+    visible: "(?s).*switch project.*"
+    timeout: 30000
+- runFlow: common/open-seeded-chat.yaml
+- extendedWaitUntil:
+    visible: "(?s).*Worked for (8|9|1[01])s.*"
+    timeout: 30000
+- takeScreenshot: restored

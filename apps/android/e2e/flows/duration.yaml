@@ -1,0 +1,21 @@
+# M5 lane 1: a 20 s fake turn reads "Worked for" 19 to 22 s once it ends (duration.png).
+# [TOOL_AT_END] ends the streamed turn with a tool call and a fresh reply, so the turn's last
+# item starts at its end; the web client measures from the prompt to that item.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DURATION:20] [TOOL_AT_END] lane one duration"
+- extendedWaitUntil:
+    visible: "Cancel turn"
+    timeout: 30000
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 60000
+- extendedWaitUntil:
+    visible: "(?s).*Worked for (19|2[0-2])s.*"
+    timeout: 10000
+- takeScreenshot: duration

@@ -1,0 +1,7 @@
+# M5 lane 6: stop the server. Pass: the offline screen lists the cached chats (offline.png).
+appId: ${APP_ID}
+---
+- runFlow: common/offline-with-cache.yaml
+- assertVisible: "(?s).*Seeded chat from the fixture.*"
+- takeScreenshot: offline
+- runFlow: common/server-start.yaml

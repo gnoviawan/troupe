@@ -1,0 +1,13 @@
+# M5 lane 7: open a cached chat while the server is down. Pass: it renders read-only in the
+# offline screen's reader, with no composer (offline-chat.png).
+appId: ${APP_ID}
+---
+- runFlow: common/offline-with-cache.yaml
+- tapOn: "(?s).*Seeded chat from the fixture.*"
+- extendedWaitUntil:
+    visible: "(?s).*cached before the server stops.*"
+    timeout: 10000
+- assertVisible: "You"
+- takeScreenshot: offline-chat
+- tapOn: "Back"
+- runFlow: common/server-start.yaml
