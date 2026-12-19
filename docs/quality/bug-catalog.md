@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 19, tested 13, todo 829.
+Progress on rows that aren't skipped: no property 2, partial 19, tested 14, todo 828.
 
 ## Rows
 
@@ -141,7 +141,7 @@ Progress on rows that aren't skipped: no property 2, partial 19, tested 13, todo
 | `03f6c5f58` | 2026-12-11 | #2737 | rune | in scope | todo |  |  | fix(rune): wrap long field title in question-batch stepper (#2737) |
 | `a2d5b224d` | 2026-12-11 | #2725 | rune | in scope | todo |  |  | fix(rune): selected agent follows React on removal, folderless projects and moved chats (#2725) |
 | `072556c24` | 2026-12-11 | #2724 | rune | in scope | todo |  |  | fix(rune): phone Recents targets the open tab and live title; menus close with their chat (#2724) |
-| `4862955d0` | 2026-12-11 | #2331 | rune | in scope | todo |  |  | fix(rune): a launched chat keeps the model the launcher shows (#2331) |
+| `4862955d0` | 2026-12-11 | #2331 | rune | in scope | tested | the launcher's own model and mode picks win; without one, the saved model and mode apply exactly when the session lists them | `a_launched_chat_starts_on_the_pick_the_launcher_shows` in `apps/rune/crates/model/src/acp/launcher_options_props_tests.rs` | fix(rune): a launched chat keeps the model the launcher shows (#2331) |
 | `7aa6932ee` | 2026-12-11 | #2721 | rune | in scope | todo |  |  | fix(rune): composer selector hides refused values, animates Edit controls, names flyout groups (#2721) |
 | `cf031f4af` | 2026-12-11 | #2332 | rune | in scope | todo |  |  | fix(rune): start new chats with the enabled MCP registry servers (#2332) |
 | `ac2db4f64` | 2026-12-11 | #2723 | rune | in scope | todo |  |  | fix(rune): no git reads during writes, fresh worktree branch after checkout (#2723) |
