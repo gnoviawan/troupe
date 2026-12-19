@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.HostDomain
+import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
@@ -18,6 +19,9 @@ import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.StopSubagentPayload
+import dev.usetroupe.android.core.model.WsMethods
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -70,10 +74,27 @@ interface HostWorkspace {
     suspend fun setMode(chatId: SessionId, agentId: AgentId, modeId: String): ControlResult
 
     suspend fun setOption(chatId: SessionId, agentId: AgentId, optionId: String, value: JsonPrimitive): ControlResult
+
+    /** Stops one subagent of [chatId] by its record id (`stop_subagent`). */
+    suspend fun stopSubagent(chatId: SessionId, agentId: AgentId, subagentId: String): SubagentStopResult
+}
+
+/** What `stop_subagent` answered. */
+sealed interface SubagentStopResult {
+    /** The agent was asked; it confirms by ending the record as cancelled. */
+    data object Sent : SubagentStopResult
+
+    data object AlreadyEnded : SubagentStopResult
+
+    data class Failed(val message: String?) : SubagentStopResult
 }
 
 /** [HostWorkspace] over one W2 [HostDomain]. */
-class DomainWorkspace(override val hostId: String, private val domain: HostDomain) : HostWorkspace {
+class DomainWorkspace(
+    override val hostId: String,
+    private val domain: HostDomain,
+    private val link: HostLink,
+) : HostWorkspace {
     override val projects: StateFlow<ProjectsState> get() = domain.projects.state
     override val chats: StateFlow<List<ChatSummary>> get() = domain.chats.chats
     override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
@@ -134,6 +155,13 @@ class DomainWorkspace(override val hostId: String, private val domain: HostDomai
         optionId: String,
         value: JsonPrimitive,
     ): ControlResult = domain.picker.setConfigOption(chatId, agentId, optionId, value)
+
+    override suspend fun stopSubagent(chatId: SessionId, agentId: AgentId, subagentId: String): SubagentStopResult =
+        when (val reply = link.request(WsMethods.StopSubagent, StopSubagentPayload(agentId, chatId, subagentId))) {
+            is WsResult.Ok -> if (reply.value.outcome == "already_ended") SubagentStopResult.AlreadyEnded else SubagentStopResult.Sent
+            is WsResult.Err -> SubagentStopResult.Failed(reply.error.message)
+            is WsResult.Failed -> SubagentStopResult.Failed(null)
+        }
 
     fun close() = domain.close()
 }

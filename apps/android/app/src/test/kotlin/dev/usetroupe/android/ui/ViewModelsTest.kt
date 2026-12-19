@@ -5,6 +5,11 @@ import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeSignIn
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.WorkFixtures
+import dev.usetroupe.android.core.data.domain.TranscriptItem
+import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.feature.chat.work.SubagentStatus
+import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
@@ -228,6 +233,60 @@ class ViewModelsTest {
         assertFalse(vm.composer.value.enabled)
         // c1 is busy, but a viewer cannot stop it.
         assertFalse(vm.composer.value.busy)
+    }
+
+    private fun runningSubagentChat(): FakeWorkspace {
+        val settled = WorkFixtures.transcript()
+        val running = settled.copy(
+            items = settled.items.map { item ->
+                if (item is TranscriptItem.ToolCall && item.toolCallId == WorkFixtures.DISPATCH) {
+                    item.copy(status = ToolCallStatus.InProgress, meta = WorkFixtures.subagentMeta(activity = "running", reason = null, endedAt = null))
+                } else {
+                    item
+                }
+            },
+        )
+        return FakeWorkspace().apply {
+            live(WorkFixtures.CHAT)
+            transcript(WorkFixtures.CHAT, running)
+        }
+    }
+
+    @Test
+    fun theWorkChromeStopsASubagentOnTheHostAndMarksChangesSeen() = runTest(main.dispatcher) {
+        val ws = runningSubagentChat()
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.work.collect {} }
+        vm.show(WorkFixtures.CHAT)
+        runCurrent()
+        val work = vm.work.value
+        assertEquals(4, work.plan.entries.size)
+        val row = work.rail.subagents.single()
+        assertEquals(SubagentStatus.Running, row.status)
+        assertTrue(row.canStop)
+
+        vm.onWork(WorkEvent.StopSubagent(WorkFixtures.DISPATCH))
+        runCurrent()
+        assertEquals(listOf(Triple(WorkFixtures.CHAT, "agent-1", WorkFixtures.SUBAGENT_ID)), ws.subagentStops)
+        assertTrue(vm.work.value.rail.subagents.single().stopping)
+        // The agent never confirmed: the button frees itself again.
+        advanceTimeBy(ChatViewModel.STOP_CONFIRM_TIMEOUT_MS + 1)
+        assertFalse(vm.work.value.rail.subagents.single().stopping)
+
+        assertTrue(vm.work.value.rail.changes.hasNew)
+        vm.onWork(WorkEvent.ChangesSeen)
+        runCurrent()
+        assertFalse(vm.work.value.rail.changes.hasNew)
+    }
+
+    @Test
+    fun aViewerCannotStopASubagent() = runTest(main.dispatcher) {
+        val ws = runningSubagentChat()
+        val vm = ChatViewModel(FakeSessions(ws, LinkState.Connected(write = false)), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.work.collect {} }
+        vm.show(WorkFixtures.CHAT)
+        runCurrent()
+        assertFalse(vm.work.value.rail.subagents.single().canStop)
     }
 
     // ---- launcher --------------------------------------------------------------------------

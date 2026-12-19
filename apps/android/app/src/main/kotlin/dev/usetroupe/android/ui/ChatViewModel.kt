@@ -26,12 +26,16 @@ import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
+import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
+import dev.usetroupe.android.feature.chat.work.ToolReveal
+import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.hosts.ConnectionBannerUiState
 import dev.usetroupe.android.feature.hosts.TransportState
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
+import dev.usetroupe.android.session.SubagentStopResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -82,6 +86,16 @@ private data class ComposerLocal(
     val sending: Boolean = false,
     val dismissedError: String? = null,
     val localError: String? = null,
+    val localErrorTitle: String = ChatViewModel.SEND_FAILED,
+)
+
+/** The work chrome state this device owns: what the Changes sheet last showed, stops in flight, a reveal. */
+private data class WorkLocal(
+    /** Chat id to the changed-files fingerprint the user last looked at (`useChangesSeen`). */
+    val seen: Map<String, String> = emptyMap(),
+    /** Dispatch tool call ids whose stop was sent and not yet confirmed. */
+    val stopping: Set<String> = emptySet(),
+    val reveal: ToolReveal? = null,
 )
 
 /** Everything one chat's screen is built from, per update. */
@@ -105,12 +119,14 @@ class ChatViewModel(
     private val sessions: SessionPort,
     private val lastPlace: LastPlaceStore,
     private val reconnectGraceMs: Long = RECONNECT_GRACE_MS,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     private val chatId = MutableStateFlow<String?>(null)
     private val opening = MutableStateFlow<ChatMapping.Opening>(ChatMapping.Opening.Loading)
     private val modelSource = MutableStateFlow<StateFlow<TranscriptModel>?>(null)
     private val older = MutableStateFlow(OlderHistoryPhase.Idle)
     private val local = MutableStateFlow(ComposerLocal())
+    private val workLocal = MutableStateFlow(WorkLocal())
     private var openJob: Job? = null
 
     private val _nav = MutableSharedFlow<ChatNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -139,6 +155,35 @@ class ChatViewModel(
 
     val composer: StateFlow<ComposerUiState> = combine(inputs, local, link) { i, l, link -> composerOf(i, l, link) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ComposerUiState(picker = emptyPicker()))
+
+    /** The clock the work rows read: ticks every second while the turn or a subagent runs. */
+    private val ticks: Flow<Long> = inputs
+        .map { it.model?.let(WorkMapping::needsClock) == true }
+        .distinctUntilChanged()
+        .transformLatest { live ->
+            emit(clock())
+            while (live) {
+                delay(TICK_MS)
+                emit(clock())
+            }
+        }
+
+    /** The plan bar, status rail and its sheets around the open chat (F3b `ChatWorkScreen`). */
+    val work: StateFlow<ChatWorkUiState> = combine(inputs, link, workLocal, ticks) { i, link, w, now ->
+        val id = i.chat?.id ?: chatId.value?.let(::SessionId)
+        val agentLive = id != null && i.workspace?.agentFor(id) != null
+        val canControl = agentLive && (link as? LinkState.Connected)?.write == true
+        WorkMapping.work(
+            model = i.model,
+            chat = i.chat,
+            agentLive = agentLive,
+            canControl = canControl,
+            nowMs = now,
+            seenFingerprint = id?.let { w.seen[it.value] },
+            stopping = w.stopping,
+            reveal = w.reveal,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatWorkUiState(canOpenFiles = false))
 
     /** `AgentChatPanel.tsx:293-302`: the pill shows after 1 s of reconnecting; never a button. */
     val banner: StateFlow<ConnectionBannerUiState> = link
@@ -171,6 +216,7 @@ class ChatViewModel(
         if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
         chatId.value = id
         local.value = ComposerLocal()
+        workLocal.update { it.copy(stopping = emptySet(), reveal = null) }
         older.value = OlderHistoryPhase.Idle
         modelSource.value = null
         openJob?.cancel()
@@ -212,6 +258,50 @@ class ChatViewModel(
             TranscriptEvent.ReachedLiveEdge, is TranscriptEvent.SaveToNotes, is TranscriptEvent.OpenFilePath,
             is TranscriptEvent.OpenImage, is TranscriptEvent.Download,
             -> Unit
+        }
+    }
+
+    fun onWork(event: WorkEvent) {
+        when (event) {
+            WorkEvent.ChangesSeen -> {
+                val id = chatId.value ?: return
+                val print = WorkMapping.changesFingerprint(work.value.rail.changes.files)
+                workLocal.update { it.copy(seen = it.seen + (id to print)) }
+            }
+            is WorkEvent.RevealToolCall -> workLocal.update {
+                it.copy(reveal = ToolReveal(event.toolCallId, (it.reveal?.nonce ?: 0L) + 1))
+            }
+            is WorkEvent.StopSubagent -> stopSubagent(event.toolCallId)
+            // This client has no editor, no Git sheet and no subagent panel, and the domain has no
+            // Git status or discard request: those controls are hidden (`canOpenFiles`,
+            // `gitAvailable`, `canDiscard` are false), and a tap that still arrives does nothing.
+            is WorkEvent.OpenFile, is WorkEvent.OpenChangedFile, WorkEvent.OpenGit, is WorkEvent.DiscardAll,
+            WorkEvent.RetryGitStatus, is WorkEvent.OpenSubagent,
+            -> Unit
+        }
+    }
+
+    /**
+     * `useStopSubagent`: ask the host to stop one subagent by its record id. The agent confirms by
+     * ending the record, which moves the row off running; an unconfirmed stop frees the button
+     * after [STOP_CONFIRM_TIMEOUT_MS].
+     */
+    private fun stopSubagent(toolCallId: String) {
+        val ws = sessions.workspace.value ?: return
+        val id = chatId.value?.let(::SessionId) ?: return
+        val card = transcriptModel()?.items
+            ?.firstOrNull { it is TranscriptItem.ToolCall && it.toolCallId == toolCallId } as? TranscriptItem.ToolCall ?: return
+        val subagentId = WorkMapping.subagentId(card.meta) ?: return
+        val agent = ws.agentFor(id) ?: return
+        if (toolCallId in workLocal.value.stopping) return
+        workLocal.update { it.copy(stopping = it.stopping + toolCallId) }
+        viewModelScope.launch {
+            val result = ws.stopSubagent(id, agent, subagentId)
+            if (result is SubagentStopResult.Sent) delay(STOP_CONFIRM_TIMEOUT_MS)
+            if (result is SubagentStopResult.Failed) {
+                local.update { it.copy(localError = result.message ?: STOP_FAILED, localErrorTitle = STOP_FAILED) }
+            }
+            workLocal.update { it.copy(stopping = it.stopping - toolCallId) }
         }
     }
 
@@ -279,7 +369,7 @@ class ChatViewModel(
 
     private fun send(ws: HostWorkspace, id: SessionId, text: String) {
         if (text.isBlank()) return
-        local.update { it.copy(draft = ComposerDraft(), sending = true, localError = null, dismissedError = null) }
+        local.update { it.copy(draft = ComposerDraft(), sending = true, localError = null, dismissedError = null, localErrorTitle = SEND_FAILED) }
         viewModelScope.launch {
             val agent = ensureAgent(ws, id)
             if (agent == null) {
@@ -288,7 +378,7 @@ class ChatViewModel(
             }
             when (val result = ws.submit(id, agent, text)) {
                 is SubmitResult.Rejected -> local.update {
-                    it.copy(draft = ComposerDraft(text), sending = false, localError = result.message ?: "The message was not sent.")
+                    it.copy(draft = ComposerDraft(text), sending = false, localError = result.message ?: "The message was not sent.", localErrorTitle = SEND_FAILED)
                 }
                 else -> local.update { it.copy(sending = false) }
             }
@@ -300,18 +390,18 @@ class ChatViewModel(
         ws.agentFor(id)?.let { return it }
         val chat = ws.chats.value.firstOrNull { it.id == id }
         if (chat == null) {
-            local.update { it.copy(localError = "This chat is not on the host any more.") }
+            local.update { it.copy(localError = "This chat is not on the host any more.", localErrorTitle = SEND_FAILED) }
             return null
         }
         return when (val result = ws.reopen(chat)) {
             is ReopenResult.AlreadyLive -> result.agentId
             is ReopenResult.Reopened -> result.agentId
             is ReopenResult.ReadOnly -> {
-                local.update { it.copy(localError = READ_ONLY) }
+                local.update { it.copy(localError = READ_ONLY, localErrorTitle = SEND_FAILED) }
                 null
             }
             is ReopenResult.Failed -> {
-                local.update { it.copy(localError = result.message ?: "This chat could not be resumed.") }
+                local.update { it.copy(localError = result.message ?: "This chat could not be resumed.", localErrorTitle = SEND_FAILED) }
                 null
             }
         }
@@ -348,7 +438,7 @@ class ChatViewModel(
         val viewOnly = link is LinkState.Connected && !link.write
         // A view-only device cannot stop a turn: the button stays a disabled Send, not Stop.
         val busy = !viewOnly && (i.prompt.running || i.model?.busy == true || chat?.busy == true)
-        val notice = l.localError?.let { ComposerNotice.TurnError(message = it, title = SEND_FAILED) }
+        val notice = l.localError?.let { ComposerNotice.TurnError(message = it, title = l.localErrorTitle) }
             ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
         val emptyChat = i.model?.items?.none { it is TranscriptItem.UserMessage } ?: true
         val picker = ChatMapping.picker(agentKey, agentName, i.controls, i.entries, enabled = !viewOnly, emptyChat = emptyChat)
@@ -379,6 +469,9 @@ class ChatViewModel(
         const val VIEW_ONLY = "View only on this computer"
         const val READ_ONLY = "This agent cannot resume chats, so this chat is read only."
         const val SEND_FAILED = "The message was not sent."
+        const val STOP_FAILED = "Couldn't stop the subagent"
+        const val TICK_MS = 1_000L
+        const val STOP_CONFIRM_TIMEOUT_MS = 15_000L
 
         fun emptyPicker() = ModelPickerState(agentId = "", agentName = "Agent", label = "Agent")
     }

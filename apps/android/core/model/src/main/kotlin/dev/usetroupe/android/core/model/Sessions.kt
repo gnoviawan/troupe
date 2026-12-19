@@ -277,6 +277,17 @@ internal object SendPromptReplySerializer :
 data class AgentSessionPayload(val agentId: AgentId, val sessionId: SessionId)
 
 /**
+ * `stop_subagent` request (`src-tauri/src/web/ws/subagents.rs` `StopSubagentPayload`): stop one
+ * subagent of [rootSessionId], named by its record id (`_meta["termul/subagent"].id`).
+ */
+@Serializable
+data class StopSubagentPayload(val agentId: AgentId, val rootSessionId: SessionId, val subagentId: String)
+
+/** `stop_subagent` reply: [outcome] is `sent` or `already_ended`. */
+@Serializable
+data class StopSubagentReply(val outcome: String)
+
+/**
  * `respond_permission` request (`src-tauri/src/web/ws/subscribe.rs` `RespondPermissionPayload`).
  * Omit [optionId] to cancel/deny. Keyed by ticket: the socket need not be subscribed.
  */

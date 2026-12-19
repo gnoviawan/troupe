@@ -6,7 +6,6 @@ import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
-import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.feature.chat.composer.AgentChoice
@@ -26,7 +25,6 @@ import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.EmptyHero
 import dev.usetroupe.android.feature.chat.transcript.OlderHistory
 import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
-import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import dev.usetroupe.android.feature.chat.composer.QueuedPrompt as UiQueuedPrompt
 
 /**
@@ -63,50 +61,13 @@ object ChatMapping {
         if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero)
         return ChatTranscriptUiState(
             phase = phase,
-            rows = rows(model),
+            rows = WorkMapping.rows(model),
             runningIndicator = model.busy,
             olderHistory = OlderHistory(phase = olderPhase, atHead = !model.hasOlder),
             hero = hero,
             notesEnabled = false,
             filePathLinks = false,
         )
-    }
-
-    /**
-     * One row per item, in log order. User messages and reply text are F3a rows; tool calls,
-     * thoughts, plans and agent errors are agent-work rows. A permission card is answered in the
-     * composer, so it draws no transcript row.
-     */
-    fun rows(model: TranscriptModel): List<TranscriptRow> {
-        val rows = ArrayList<TranscriptRow>()
-        val lastReplyKey = model.items.lastOrNull { it is TranscriptItem.AssistantText }?.key
-        for (turn in model.turns) {
-            val replies = turn.items.filterIsInstance<TranscriptItem.AssistantText>()
-            val tailKey = replies.lastOrNull()?.key
-            val turnText = replies.joinToString("\n\n") { it.text }
-            for (item in turn.items) {
-                when (item) {
-                    is TranscriptItem.UserMessage -> rows += TranscriptRow.User(
-                        key = item.key,
-                        messageId = item.turnId?.value ?: item.key,
-                        text = item.text,
-                    )
-                    is TranscriptItem.AssistantText -> rows += TranscriptRow.Assistant(
-                        key = item.key,
-                        messageId = item.messageId ?: item.key,
-                        markdown = item.text,
-                        streaming = item.streaming && item.key == lastReplyKey,
-                        turnTail = item.key == tailKey,
-                        lastReply = item.key == lastReplyKey,
-                        retryOffered = false,
-                        turnText = turnText,
-                    )
-                    is TranscriptItem.Permission -> Unit
-                    else -> rows += TranscriptRow.AgentWork(item.key, WorkItems.of(item))
-                }
-            }
-        }
-        return rows
     }
 
     fun permissionKind(kind: PermissionOptionKind): PermissionKind = when (kind.value) {

@@ -30,6 +30,7 @@ value class WsRequestType(val value: String) {
         val GetSessionPayloadBefore = WsRequestType("get_session_payload_before")
         val SendPrompt = WsRequestType("send_prompt")
         val CancelPrompt = WsRequestType("cancel_prompt")
+        val StopSubagent = WsRequestType("stop_subagent")
         val RespondPermission = WsRequestType("respond_permission")
         val StoreRead = WsRequestType("store_read")
         val ListAcpCatalog = WsRequestType("list_acp_catalog")

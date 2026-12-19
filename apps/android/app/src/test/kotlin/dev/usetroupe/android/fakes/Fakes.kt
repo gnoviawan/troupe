@@ -19,6 +19,13 @@ import dev.usetroupe.android.core.data.domain.StoredAgentConfig
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.model.PlanEntry
+import dev.usetroupe.android.core.model.PlanEntryPriority
+import dev.usetroupe.android.core.model.PlanEntryStatus
+import dev.usetroupe.android.core.model.ToolCallContent
+import dev.usetroupe.android.core.model.ToolCallLocation
+import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.model.AgentId
@@ -36,9 +43,15 @@ import dev.usetroupe.android.hosts.OpenHostResult
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
+import dev.usetroupe.android.session.SubagentStopResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 /** Fixed data the ViewModel and screenshot tests share. */
 object Fixtures {
@@ -132,6 +145,155 @@ object Fixtures {
                 streaming = false,
             ),
         ),
+    )
+}
+
+/** A finished turn with real work: a thought, a read, a search, a subagent, two edits, a test run and a plan. */
+object WorkFixtures {
+    const val CHAT = "c2"
+    const val CWD = "/src/troupe-web"
+    const val DISPATCH = "termul-subagent:sess-c2-sub-a"
+    const val SUBAGENT_ID = "sess-c2-sub-a"
+    const val SETTINGS = "$CWD/src/settings/settings-page.tsx"
+    const val THEME_CHOICE = "$CWD/src/settings/use-theme-choice.ts"
+
+    fun input(vararg pairs: Pair<String, String>): JsonObject = buildJsonObject { pairs.forEach { (k, v) -> put(k, v) } }
+
+    /** `_meta["termul/subagent"]` as the host writes it (`ws-event.json` `tool_call_update`). */
+    fun subagentMeta(
+        activity: String = "idle",
+        reason: String? = "completed",
+        startedAt: Long = Fixtures.NOW - 120_000,
+        endedAt: Long? = Fixtures.NOW - 72_000,
+        title: String = "Check theme contrast",
+        id: String = SUBAGENT_ID,
+        dispatch: String = DISPATCH,
+    ): JsonElement = buildJsonObject {
+        putJsonObject("termul/subagent") {
+            put("id", id)
+            put("rootSessionId", "sess-$CHAT")
+            put("dispatchToolCallId", dispatch)
+            put("source", "acp-rfd")
+            put("title", title)
+            put("description", "general-purpose")
+            put("background", false)
+            put("activity", activity)
+            if (reason != null) putJsonObject("end") { put("reason", reason) }
+            put("startedAt", startedAt)
+            if (endedAt != null) put("endedAt", endedAt)
+            putJsonObject("caps") {
+                put("stop", "session-cancel")
+                put("transcript", "live")
+                put("liveProgress", true)
+                put("usage", true)
+            }
+        }
+    }
+
+    private const val OLD_SETTINGS = "export function SettingsPage() {\n  return <Section title=\"Appearance\" />\n}\n"
+    private const val NEW_SETTINGS =
+        "export function SettingsPage() {\n  const [dark, setDark] = useThemeChoice()\n  return (\n    <Section title=\"Appearance\">\n      <Switch label=\"Dark mode\" checked={dark} onChange={setDark} />\n    </Section>\n  )\n}\n"
+    private const val THEME_HOOK =
+        "const KEY = 'troupe.theme'\n\nexport function useThemeChoice() {\n  const [dark, setDark] = useState(() => localStorage.getItem(KEY) === 'dark')\n  useEffect(() => localStorage.setItem(KEY, dark ? 'dark' : 'light'), [dark])\n  return [dark, setDark] as const\n}\n"
+
+    val items: List<TranscriptItem> = listOf(
+        TranscriptItem.UserMessage(
+            key = "turn:t2",
+            seq = 1,
+            turnId = TurnId("t2"),
+            blocks = listOf(ContentBlock.Text("Add a dark mode switch to the settings page, and keep the choice after a reload.")),
+            text = "Add a dark mode switch to the settings page, and keep the choice after a reload.",
+        ),
+        TranscriptItem.Thought(
+            key = "msg:thought:th1",
+            seq = 2,
+            messageId = "th1",
+            text = "The settings page reads its theme from **useTheme**. The choice has to live in local storage so a reload keeps it.",
+            streaming = false,
+        ),
+        TranscriptItem.ToolCall(
+            key = "tool:read-1",
+            seq = 3,
+            toolCallId = "read-1",
+            title = "Read settings-page.tsx",
+            kind = ToolKind.Read,
+            status = ToolCallStatus.Completed,
+            locations = listOf(ToolCallLocation(SETTINGS)),
+            rawInput = input("file_path" to SETTINGS),
+        ),
+        TranscriptItem.ToolCall(
+            key = "tool:search-1",
+            seq = 4,
+            toolCallId = "search-1",
+            title = "grep useTheme",
+            kind = ToolKind.Search,
+            status = ToolCallStatus.Completed,
+            rawInput = input("pattern" to "useTheme"),
+        ),
+        TranscriptItem.ToolCall(
+            key = "tool:$DISPATCH",
+            seq = 5,
+            toolCallId = DISPATCH,
+            title = "Check theme contrast",
+            kind = ToolKind.Other,
+            status = ToolCallStatus.Completed,
+            subagentText = "Checked 14 colour tokens against the dark palette.\nAll text passes AA contrast.",
+            meta = subagentMeta(),
+        ),
+        TranscriptItem.ToolCall(
+            key = "tool:edit-1",
+            seq = 6,
+            toolCallId = "edit-1",
+            title = "Edit settings-page.tsx",
+            kind = ToolKind.Edit,
+            status = ToolCallStatus.Completed,
+            locations = listOf(ToolCallLocation(SETTINGS)),
+            content = listOf(ToolCallContent.Diff(SETTINGS, OLD_SETTINGS, NEW_SETTINGS)),
+        ),
+        TranscriptItem.ToolCall(
+            key = "tool:edit-2",
+            seq = 7,
+            toolCallId = "edit-2",
+            title = "Write use-theme-choice.ts",
+            kind = ToolKind.Edit,
+            status = ToolCallStatus.Completed,
+            content = listOf(ToolCallContent.Diff(THEME_CHOICE, null, THEME_HOOK)),
+        ),
+        TranscriptItem.ToolCall(
+            key = "tool:run-1",
+            seq = 8,
+            toolCallId = "run-1",
+            title = "bun test src/settings",
+            kind = ToolKind.Execute,
+            status = ToolCallStatus.Completed,
+            rawInput = input("command" to "bun test src/settings"),
+            content = listOf(ToolCallContent.Content(ContentBlock.Text("bun test v1.3.4\n\n 6 pass\n 0 fail\nRan 6 tests across 2 files."))),
+        ),
+        TranscriptItem.AssistantText(
+            key = "msg:agent:m2",
+            seq = 9,
+            messageId = "m2",
+            text = "Settings now has a **Dark mode** switch. The choice is saved in local storage, so a reload keeps it, and the six settings tests pass.",
+            streaming = false,
+        ),
+        TranscriptItem.Plan(
+            seq = 10,
+            entries = listOf(
+                PlanEntry("Add the dark mode switch", PlanEntryPriority.High, PlanEntryStatus.Completed),
+                PlanEntry("Save the choice in local storage", PlanEntryPriority.Medium, PlanEntryStatus.Completed),
+                PlanEntry("Check contrast in the dark palette", PlanEntryPriority.Low, PlanEntryStatus.Completed),
+                PlanEntry("Add a test for the reload", PlanEntryPriority.Medium, PlanEntryStatus.Pending),
+            ),
+        ),
+    )
+
+    fun transcript(chatId: String = CHAT) = TranscriptModel(
+        chatId = SessionId(chatId),
+        agentId = AgentId("agent-1"),
+        title = "Add dark mode to settings",
+        items = items,
+        completedTurns = setOf(TurnId("t2")),
+        hasOlder = false,
     )
 }
 
@@ -244,11 +406,17 @@ class FakeWorkspace(
     val stops = mutableListOf<String>()
     val answers = mutableListOf<Pair<String, String?>>()
     val read = mutableListOf<String>()
+    val subagentStops = mutableListOf<Triple<String, String, String>>()
+    var subagentStopResult: SubagentStopResult = SubagentStopResult.Sent
     var refreshes = 0
     var newChatResult: NewChatResult = NewChatResult.Started(SessionId("c-new"), AgentId("agent-new"), cwd = null, prompt = null)
 
     fun live(chatId: String, agent: String = "agent-1") {
         agents[chatId] = AgentId(agent)
+    }
+
+    fun transcript(chatId: String, model: TranscriptModel) {
+        transcripts[chatId] = MutableStateFlow(model)
     }
 
     fun transcriptOf(chatId: String) = transcripts.getOrPut(chatId) { MutableStateFlow(Fixtures.transcript(chatId)) }
@@ -311,4 +479,9 @@ class FakeWorkspace(
     override suspend fun setMode(chatId: SessionId, agentId: AgentId, modeId: String): ControlResult = ControlResult.Ok
 
     override suspend fun setOption(chatId: SessionId, agentId: AgentId, optionId: String, value: JsonPrimitive): ControlResult = ControlResult.Ok
+
+    override suspend fun stopSubagent(chatId: SessionId, agentId: AgentId, subagentId: String): SubagentStopResult {
+        subagentStops += Triple(chatId.value, agentId.value, subagentId)
+        return subagentStopResult
+    }
 }

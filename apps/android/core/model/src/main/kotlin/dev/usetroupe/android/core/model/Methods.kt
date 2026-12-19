@@ -112,6 +112,8 @@ object WsMethods {
 
     val CancelPrompt = WsMethod(WsRequestType.CancelPrompt, AgentSessionPayload.serializer(), Empty.serializer())
 
+    val StopSubagent = WsMethod(WsRequestType.StopSubagent, StopSubagentPayload.serializer(), StopSubagentReply.serializer())
+
     val RespondPermission = WsMethod(
         WsRequestType.RespondPermission,
         RespondPermissionPayload.serializer(),
