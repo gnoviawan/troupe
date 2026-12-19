@@ -50,6 +50,10 @@ echo "::endgroup::"
 
 echo "::group::Install the app"
 adb wait-for-device
+# A slow emulator can raise "isn't responding" dialogs for system apps (the launcher) that
+# cover the app under test. Hide them (Settings.Global.HIDE_ERROR_DIALOGS) and unlock.
+adb shell settings put global hide_error_dialogs 1 || true
+adb shell input keyevent 82 || true
 adb install -r -g "$APK"
 echo "::endgroup::"
 
