@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 15, tested 10, todo 836.
+Progress on rows that aren't skipped: no property 2, partial 16, tested 10, todo 835.
 
 ## Rows
 
@@ -474,7 +474,7 @@ Progress on rows that aren't skipped: no property 2, partial 15, tested 10, todo
 | `da499a4ce` | 2026-10-17 | #1307 | acp | needs Rune check | todo |  |  | fix(acp): force Retry onto a fresh agent when closeSession is unsupported (#1307) |
 | `d25e25cf1` | 2026-10-17 | #1314 | chat | needs Rune check | todo |  |  | fix(chat): treat a boolean Fast mode option as the Fast toggle and cap the picker height (#1314) |
 | `fd8694bf7` | 2026-10-17 | #1309 | terminal | needs Rune check | todo |  |  | fix(terminal): skip the exit notification for a terminal the user closed (#1309) |
-| `ef2963c4c` | 2026-10-17 | #1313 | acp | in scope | todo |  |  | fix(acp): stop the interrupted marker reusing a tool call's seq (#1313) |
+| `ef2963c4c` | 2026-10-17 | #1313 | acp | in scope | partial | the last-line probe finds the last record's seq however long its line is, newline or not, and nothing for a torn or foreign line (tested). Flooring the marker at both logs: P1.4 | `the_probe_finds_the_last_records_seq_at_any_length` in `src-tauri/src/acp/session_persistence/last_line_props_tests.rs` | fix(acp): stop the interrupted marker reusing a tool call's seq (#1313) |
 | `a2adce7f1` | 2026-10-17 | #1308 | explorer | needs Rune check | todo |  |  | fix(explorer): keep an open file's tab and unsaved edits on rename (#1308) |
 | `28227a548` | 2026-10-17 | #1229 | acp | needs Rune check | todo |  |  | fix(acp): stop desktop scroll-up from skipping messages after a stale cached copy (#1229) |
 | `9e60ff873` | 2026-10-17 | #1305 | worktree | in scope | todo |  |  | fix(worktree): preview merges with git merge-tree (#1305) |
