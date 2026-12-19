@@ -4,7 +4,6 @@
  * sections and honors the "config options supersede modes" precedence
  * (ADR-003.4).
  */
-import { defaultFilter } from 'cmdk'
 import type {
   AvailableCommand,
   SessionConfigOption,
@@ -17,6 +16,7 @@ import {
   dropDuplicateSingletonConfigOptions,
   flattenConfigOptionValues
 } from './chat-input-bar-config'
+import { bestFirst, type MatchFields, rankByFields, type Scored } from './menu-match'
 
 export interface SlashCommandItem {
   kind: 'command'
@@ -71,56 +71,26 @@ export interface SlashMenuInput {
   filter: string
 }
 
-interface MatchFields {
-  names: (string | null | undefined)[]
-  details: (string | null | undefined)[]
-}
-
-/**
- * Rank one menu row against the filter. `null` drops the row. A fuzzy hit on a
- * name scores above 0 (cmdk's command-score, as in the command palette). A
- * plain substring hit on a description scores 0, below every name hit. An
- * empty filter keeps every row at 0, so the original order stands.
- */
-function scoreFields(filter: string, { names, details }: MatchFields): number | null {
-  if (!filter) return 0
-  const nameScore = Math.max(0, ...names.map((name) => (name ? defaultFilter(name, filter) : 0)))
-  if (nameScore > 0) return nameScore
-  const lower = filter.toLowerCase()
-  return details.some((detail) => (detail ?? '').toLowerCase().includes(lower)) ? 0 : null
-}
-
-interface ScoredItem {
-  item: SlashItem
-  score: number
-}
-
-interface ScoredSection {
-  section: SlashSection
-  best: number
-}
-
 function scoreEntries<T>(
   entries: readonly T[],
   filter: string,
   fields: (entry: T) => MatchFields,
   toItem: (entry: T) => SlashItem
-): ScoredItem[] {
-  return entries.flatMap((entry) => {
-    const score = scoreFields(filter, fields(entry))
-    return score === null ? [] : [{ item: toItem(entry), score }]
-  })
+): Scored<SlashItem>[] {
+  return rankByFields(entries, filter, fields).map(({ value, score }) => ({
+    value: toItem(value),
+    score
+  }))
 }
 
 function pushSection(
-  out: ScoredSection[],
+  out: Scored<SlashSection>[],
   id: string,
   heading: string,
-  scored: ScoredItem[]
+  scored: Scored<SlashItem>[]
 ): void {
   if (scored.length === 0) return
-  scored.sort((a, b) => b.score - a.score)
-  out.push({ section: { id, heading, items: scored.map((s) => s.item) }, best: scored[0].score })
+  out.push({ value: { id, heading, items: scored.map((s) => s.value) }, score: scored[0].score })
 }
 
 export const KNOWN_CATEGORY_HEADINGS: Record<string, string> = {
@@ -176,7 +146,7 @@ function commandNamesInstalledSkill(commandName: string, skillNames: Set<string>
 export function buildSlashSections(input: SlashMenuInput): SlashSection[] {
   const { commands, configOptions, modes, skills = [] } = input
   const filter = input.filter.trim()
-  const sections: ScoredSection[] = []
+  const sections: Scored<SlashSection>[] = []
 
   // First-wins dedupe for promoted singleton categories (#444): a duplicate
   // `thought_level`/`model` option must not emit a second "Thinking Level"/
@@ -268,8 +238,7 @@ export function buildSlashSections(input: SlashMenuInput): SlashSection[] {
     )
   }
 
-  sections.sort((a, b) => b.best - a.best)
-  return sections.map((s) => s.section)
+  return bestFirst(sections)
 }
 
 /** True when the input value is a lone leading slash-token (opens the menu). */
