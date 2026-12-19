@@ -497,3 +497,5 @@ fn save(doc: &mut Doc, overwrite: bool) -> Vec<Effect> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod save_props_tests;
