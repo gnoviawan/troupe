@@ -54,8 +54,8 @@ data class SessionManagerConfig(
     val reraceIntervalMs: Long = 30_000,
     /** Foreground or a network change re-races a host that is not connected at most this often. */
     val wakeReraceIntervalMs: Long = 2_000,
-    /** Plain `http://` LAN and tailnet routes (connect-relay §4.6 "Open caveats"; Rune allows them). */
-    val allowCleartextDirect: Boolean = true,
+    /** Plain `http://` LAN and tailnet routes have no host authentication (connect-relay §4.6); off unless the user opts in. */
+    val allowCleartextDirect: Boolean = false,
     /** A streaming chat's cursor is written at most this often. */
     val cursorWriteIntervalMs: Long = 1_000,
     /** Journaled commands older than this are dropped on restore (`command-journal.ts:31-35`). */
