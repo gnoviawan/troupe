@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 23, tested 16, todo 822.
+Progress on rows that aren't skipped: no property 2, partial 24, tested 17, todo 820.
 
 ## Rows
 
@@ -72,7 +72,7 @@ Progress on rows that aren't skipped: no property 2, partial 23, tested 16, todo
 | `070a6f012` | 2026-12-16 | #2956 | acp | in scope | todo |  |  | fix(acp): drive Windows agent stdio through tokio so an idle acp-agent thread stays parked (#2956) |
 | `f08ebaf40` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): read the sidebar layout from its watch's first frame (#2957) |
 | `3c8ee5000` | 2026-12-16 | #2843 | rune | in scope | todo |  |  | fix(rune): toast only after the installed agent config is saved (#2843) |
-| `abcb6382a` | 2026-12-16 | #2819 | rune | in scope | todo |  |  | fix(rune): preserve distribution env in catalog-derived agent configs (#2819) |
+| `abcb6382a` | 2026-12-16 | #2819 | rune | in scope | tested | a catalog-derived agent config keeps its distribution's env: the installed env, else the host platform binary's unless managed by npm; npx and uvx env; string values only | `a_derived_config_keeps_its_distributions_env` in `apps/rune/crates/model/src/selector/entries_props_tests.rs` | fix(rune): preserve distribution env in catalog-derived agent configs (#2819) |
 | `3c188dc73` | 2026-12-15 | #2938 | ws | in scope | todo |  |  | fix(ws): cache the cursor-replay order verdict on Windows too (#2938) |
 | `a7a3f7c3b` | 2026-12-15 | #2913 | rune | in scope | todo |  |  | fix(rune): copy a browser's earlier device keys to the host's device id (#2913) |
 | `887bed08f` | 2026-12-15 | #2249 | subagents | in scope | todo |  |  | fix(subagents): end sub-agent rows and tool calls a dead host or agent left running (#2249) |
@@ -143,7 +143,7 @@ Progress on rows that aren't skipped: no property 2, partial 23, tested 16, todo
 | `072556c24` | 2026-12-11 | #2724 | rune | in scope | todo |  |  | fix(rune): phone Recents targets the open tab and live title; menus close with their chat (#2724) |
 | `4862955d0` | 2026-12-11 | #2331 | rune | in scope | tested | the launcher's own model and mode picks win; without one, the saved model and mode apply exactly when the session lists them | `a_launched_chat_starts_on_the_pick_the_launcher_shows` in `apps/rune/crates/model/src/acp/launcher_options_props_tests.rs` | fix(rune): a launched chat keeps the model the launcher shows (#2331) |
 | `7aa6932ee` | 2026-12-11 | #2721 | rune | in scope | todo |  |  | fix(rune): composer selector hides refused values, animates Edit controls, names flyout groups (#2721) |
-| `cf031f4af` | 2026-12-11 | #2332 | rune | in scope | todo |  |  | fix(rune): start new chats with the enabled MCP registry servers (#2332) |
+| `cf031f4af` | 2026-12-11 | #2332 | rune | in scope | partial | a new chat starts with the enabled registry servers its agent can take (tested by P1.2i). Recording the launch's servers on the session: P1.2 | `every_enabled_server_is_sent_or_named_as_skipped` in `apps/rune/crates/model/src/acp/create_props_tests.rs` | fix(rune): start new chats with the enabled MCP registry servers (#2332) |
 | `ac2db4f64` | 2026-12-11 | #2723 | rune | in scope | todo |  |  | fix(rune): no git reads during writes, fresh worktree branch after checkout (#2723) |
 | `e9295ef72` | 2026-12-11 | #2647 | rune | in scope | todo |  |  | fix(rune): wrap a long field title in the agent request card (#2647) |
 | `b7d921ac2` | 2026-12-11 | #2716 | remote | in scope | todo |  |  | fix(remote): follow-ups from the v1a review (#2716) |
