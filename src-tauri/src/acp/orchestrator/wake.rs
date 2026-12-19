@@ -717,12 +717,14 @@ impl OrchestratorEngine {
                 return;
             }
             let session_id = SessionId(root.clone());
-            let owner =
-                crate::acp::limit_runtime::live_owner(&self.manager, &session_id, None).await;
-            // A running turn ends with `acp:prompt_complete`, which flushes;
-            // a chat with no live owner has no such trigger, so it retries.
+            // A stopped root chat is reopened from its saved session, as any
+            // host send does; a deleted chat or a writer that cannot persist
+            // stays refused. A running turn ends with `acp:prompt_complete`,
+            // which flushes; a chat that could not reopen has no such
+            // trigger, so it retries.
+            let owner = crate::acp::chat_turn::owner_for_send(&self.manager, &session_id).await;
             let (ready_agent, retry) = match owner {
-                Some(agent_id) => {
+                Ok(agent_id) => {
                     let active = self
                         .manager
                         .is_turn_active(&agent_id, session_id.clone())
@@ -730,7 +732,13 @@ impl OrchestratorEngine {
                         .unwrap_or(true);
                     ((!active).then_some(agent_id), false)
                 }
-                None => (None, true),
+                Err(reason) => {
+                    log::info!(
+                        "[orchestrator] chat {} cannot take its wake yet: {reason}",
+                        crate::logging::redact_session_id(&root)
+                    );
+                    (None, true)
+                }
             };
             let Some(agent_id) = ready_agent else {
                 if self.wake.abort_starting(&root) {
@@ -1044,3 +1052,7 @@ pub(crate) fn format_wake_prompt(notices: &[WakeNotice]) -> String {
 #[cfg(test)]
 #[path = "wake_tests.rs"]
 mod wake_tests;
+
+#[cfg(test)]
+#[path = "wake_reopen_tests.rs"]
+mod wake_reopen_tests;

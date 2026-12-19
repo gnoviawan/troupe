@@ -5,7 +5,6 @@
 //! provider's signed-in Account with the most room, written as the chat's own
 //! Account, so the provider's limit supervisor moves it like any chat.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
@@ -28,7 +27,10 @@ use crate::web::prompt_turn::PromptTurnError;
 use crate::web::WsRelaySink;
 
 mod provider;
+mod slots;
+
 pub use provider::Provider;
+use slots::Children;
 
 /// Worker chats one caller may have running at once.
 pub const MAX_LIVE_CHILDREN: usize = 6;
@@ -160,19 +162,6 @@ impl WorkerChatError {
             Self::Failed(reason) => reason.clone(),
         }
     }
-}
-
-/// One worker chat of a caller: reserved while it starts, then its id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Slot {
-    Starting(u64),
-    Started(SessionId),
-}
-
-#[derive(Default)]
-struct Children {
-    next: u64,
-    by_parent: HashMap<SessionId, Vec<Slot>>,
 }
 
 /// Why a worker chat follows its Project's Account.
@@ -584,9 +573,18 @@ impl WorkerChats {
             );
             return Err(WorkerChatError::NotYourChat(child.0.clone()));
         }
+        // Reopening a stopped worker starts an agent again, so it takes one
+        // of the caller's places first, released if the reopen fails.
+        let reopening = match live_owner(&acp, child).await {
+            Some(_) => None,
+            None => Some(self.reserve_reopen(&acp, caller, child)?),
+        };
         let agent_id = owner_for_send(&acp, child)
             .await
             .map_err(|reason| WorkerChatError::ReopenFailed(child.0.clone(), reason))?;
+        if let Some(reservation) = reopening {
+            reservation.started(child.clone());
+        }
         self.prompt(&acp, &agent_id, child, prompt).await?;
         log::info!(
             "[worker-chats] chat {} sent a message to worker chat {}",
@@ -625,83 +623,6 @@ impl WorkerChats {
             }
         })
     }
-
-    /// Hold a place for one more worker chat of `parent`, or refuse at the cap.
-    fn reserve(
-        &self,
-        acp: &AcpManager,
-        parent: &SessionId,
-    ) -> Result<Reservation<'_>, WorkerChatError> {
-        let mut children = self.children.lock();
-        children.next += 1;
-        let id = children.next;
-        let slots = children.by_parent.entry(parent.clone()).or_default();
-        slots.retain(|slot| match slot {
-            Slot::Starting(_) => true,
-            Slot::Started(child) => is_live(acp, child),
-        });
-        if slots.len() >= MAX_LIVE_CHILDREN {
-            log::info!(
-                "[worker-chats] chat {} is at its {MAX_LIVE_CHILDREN} worker chats",
-                redact_session_id(&parent.0)
-            );
-            return Err(WorkerChatError::CapReached);
-        }
-        slots.push(Slot::Starting(id));
-        Ok(Reservation {
-            chats: self,
-            parent: parent.clone(),
-            id,
-            started: false,
-        })
-    }
-}
-
-/// A held place for one worker chat; dropped unstarted, it frees the place.
-struct Reservation<'a> {
-    chats: &'a WorkerChats,
-    parent: SessionId,
-    id: u64,
-    started: bool,
-}
-
-impl Reservation<'_> {
-    fn started(mut self, child: SessionId) {
-        self.set(Some(child));
-        self.started = true;
-    }
-
-    fn set(&self, child: Option<SessionId>) {
-        let mut children = self.chats.children.lock();
-        let Some(slots) = children.by_parent.get_mut(&self.parent) else {
-            return;
-        };
-        if let Some(index) = slots
-            .iter()
-            .position(|slot| *slot == Slot::Starting(self.id))
-        {
-            match child {
-                Some(child) => slots[index] = Slot::Started(child),
-                None => {
-                    slots.remove(index);
-                }
-            }
-        }
-    }
-}
-
-impl Drop for Reservation<'_> {
-    fn drop(&mut self) {
-        if !self.started {
-            self.set(None);
-        }
-    }
-}
-
-/// A live agent the host launched holds the chat.
-fn is_live(acp: &AcpManager, chat: &SessionId) -> bool {
-    acp.launch_recipe(chat)
-        .is_some_and(|recipe| acp.agent_launch(&recipe.agent_id).is_some())
 }
 
 /// Read what [`pick_account`] needs from the caller's provider and name the
@@ -784,6 +705,10 @@ async fn inherit_mode(
 #[cfg(test)]
 #[path = "real_loop_tests.rs"]
 mod real_loop_tests;
+
+#[cfg(test)]
+#[path = "reopen_loop_tests.rs"]
+mod reopen_loop_tests;
 
 #[cfg(test)]
 #[path = "tests.rs"]

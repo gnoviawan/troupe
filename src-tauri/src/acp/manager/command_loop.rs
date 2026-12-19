@@ -86,8 +86,11 @@ pub(super) async fn run_command_loop(
             return Err(agent_client_protocol::Error::internal_error().data(error));
         }
     };
-    let init_outcome =
-        tokio::time::timeout(profile.init_timeout, cx.send_request(init_message).block_task()).await;
+    let init_outcome = tokio::time::timeout(
+        profile.init_timeout,
+        cx.send_request(init_message).block_task(),
+    )
+    .await;
     let (supports_session_close, supports_session_list, api_key_shapes) = match init_outcome {
         Ok(Ok(value)) => {
             let mut response: InitializeResponse = match serde_json::from_value(value) {
@@ -151,7 +154,11 @@ pub(super) async fn run_command_loop(
                 capabilities: response.agent_capabilities,
                 auth_methods,
             }));
-            (supports_session_close, supports_session_list, api_key_shapes)
+            (
+                supports_session_close,
+                supports_session_list,
+                api_key_shapes,
+            )
         }
         Ok(Err(e)) => {
             let _ = init_tx.send(Err(e.to_string()));
@@ -458,7 +465,10 @@ pub(super) async fn run_command_loop(
                     // ephemeral and skip durable writer reinstall.
                     if child_origin.is_none() {
                         if let Some(persistence) = &req_persistence {
-                            if let Err(error) = persistence.reopen_writer(&session_id.0).await {
+                            if let Err(error) = persistence
+                                .reopen_writer_for(&session_id.0, Some(&req_agent_id.0))
+                                .await
+                            {
                                 log::warn!(
                                     "[acp] session {} reopen_writer failed: {error} (continuing load)",
                                     crate::logging::redact_session_id(&session_id.0)
@@ -593,6 +603,7 @@ pub(super) async fn run_command_loop(
                 let req_cx = cx.clone();
                 let req_state = driver_state.clone();
                 let req_persistence = persistence.clone();
+                let req_owner = agent_id.0.clone();
                 // Story 3 replay contract: same admission split as
                 // session/load above — reserve the session synchronously in
                 // the command loop, BEFORE the request task is spawned, so a
@@ -623,7 +634,10 @@ pub(super) async fn run_command_loop(
                     // during resume is dropped before fan-out by the replay
                     // window below (story 3), never persisted.
                     if let Some(persistence) = &req_persistence {
-                        if let Err(error) = persistence.reopen_writer(&session_id.0).await {
+                        if let Err(error) = persistence
+                            .reopen_writer_for(&session_id.0, Some(&req_owner))
+                            .await
+                        {
                             log::warn!(
                                 "[acp] session {} reopen_writer failed: {error} (continuing resume)",
                                 crate::logging::redact_session_id(&session_id.0)

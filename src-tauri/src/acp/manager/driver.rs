@@ -185,8 +185,11 @@ pub(super) fn run_agent(
                 } else {
                     PersistedSessionStatus::Closed
                 };
-                if let Err(error) = runtime.block_on(persistence.finalize_session(session, status))
-                {
+                if let Err(error) = runtime.block_on(persistence.finalize_session_for(
+                    session,
+                    status,
+                    Some(&agent_id.0),
+                )) {
                     // Story 8 (web honesty): the teardown finalize's job is
                     // already done when the writer is stopped (its own Shutdown
                     // arm drained + persisted the metadata) or the session's

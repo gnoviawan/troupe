@@ -235,8 +235,11 @@ pub struct ThreadControl {
     acp: Weak<AcpManager>,
     relay: Arc<WsRelaySink>,
     runtime: tokio::runtime::Handle,
-    /// Chats started here, for the running cap.
+    /// Chats started here, for the running cap. A chat that stopped leaves.
     started: Mutex<HashSet<SessionId>>,
+    /// Every chat started here, kept when it stops, so a follow-up that
+    /// reopens it still takes a place under the running cap.
+    origin: Mutex<HashSet<SessionId>>,
     /// Starts past the cap check that have not recorded their chat yet, so
     /// concurrent starts cannot all pass the cap.
     starting: Arc<AtomicUsize>,
@@ -281,6 +284,7 @@ impl ThreadControl {
             relay: Arc::clone(relay),
             runtime: runtime.clone(),
             started: Mutex::new(HashSet::new()),
+            origin: Mutex::new(HashSet::new()),
             starting: Arc::new(AtomicUsize::new(0)),
             registry: OnceLock::new(),
             agent_configs: OnceLock::new(),
@@ -431,25 +435,32 @@ impl ThreadControl {
             }
             let acp = this.acp()?;
             let chat = this.known_thread(&acp, &thread_id)?;
-            let agent = owner_for_send(&acp, &chat)
-                .await
-                .map_err(|reason| ThreadControlError::ReopenFailed(thread_id.clone(), reason))?;
-            // A follow-up to a chat started here starts a turn too, so it
-            // takes a place under the same cap as a new chat.
             // A chat still answering says so first, rather than the cap.
-            if acp
-                .is_turn_active(&agent, chat.clone())
-                .await
-                .unwrap_or(false)
-            {
-                return Err(ThreadControlError::Busy(thread_id.clone()));
+            if let Some(agent) = live_owner(&acp, &chat).await {
+                if acp
+                    .is_turn_active(&agent, chat.clone())
+                    .await
+                    .unwrap_or(false)
+                {
+                    return Err(ThreadControlError::Busy(thread_id.clone()));
+                }
             }
-            let started_here = this.started.lock().contains(&chat);
+            // A follow-up to a chat started here starts a turn too, so it
+            // takes a place under the same cap as a new chat, before a
+            // stopped one is reopened.
+            let started_here = this.origin.lock().contains(&chat);
             let _slot = if started_here {
                 Some(this.reserve_running(&acp).await?)
             } else {
                 None
             };
+            let agent = owner_for_send(&acp, &chat)
+                .await
+                .map_err(|reason| ThreadControlError::ReopenFailed(thread_id.clone(), reason))?;
+            if started_here {
+                // A reopened chat left the count when it stopped.
+                this.started.lock().insert(chat.clone());
+            }
             this.prompt(&acp, &agent, &chat, text).await?;
             log::info!(
                 "[thread-control] sent a message to chat {}",
@@ -745,6 +756,7 @@ impl ThreadControl {
             return Err(ThreadControlError::ProjectBusy(project_id));
         }
         self.started.lock().insert(chat.clone());
+        self.origin.lock().insert(chat.clone());
         if let Some(title) = request.title.filter(|title| !title.trim().is_empty()) {
             if let Err(error) = crate::acp::manager::record_local_title(
                 &persistence,

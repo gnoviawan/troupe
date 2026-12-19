@@ -1,17 +1,79 @@
 //! Recover a stopped chat for host-authored messages through the same
 //! manager resume/load path used by clients and account recovery.
+//!
+//! Every refusal returned from here is caller-safe: agent stderr (where login
+//! URLs and runtime diagnostics appear) goes only to the host log, masked.
 
 use crate::acp::config::{AgentId, SessionId};
-use crate::acp::manager::LaunchRecipe;
-use crate::acp::session_persistence::SessionPersistenceError;
+use crate::acp::manager::stderr_ring::redact_line;
+use crate::acp::manager::{
+    classify_spawn_error, is_launch_refusal, HostMove, LaunchRecipe, SpawnFailure,
+    ACP_AUTH_REQUIRED_PREFIX,
+};
+use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceError};
 use crate::acp::{AcpManager, LaunchChat, SpawnScope};
 use crate::automation::agents::{AgentRegistry, FILE_NAME};
 use crate::logging::redact_session_id;
 
-/// Serialize recovery with every client reopen and account move. Recheck
-/// ownership after taking the gate: another sender may have reopened it.
-/// No credentials or launch recipes are persisted by this path.
+/// The step of a reopen that failed, for the caller-safe reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReopenStep {
+    /// Starting the agent process.
+    Spawn,
+    /// `session/resume` and `session/load`.
+    Restore,
+    /// Putting back the saved model or mode.
+    Settings,
+}
+
+/// What a tool caller may read about a failed reopen. `detail` is the raw
+/// error and stays in the host log.
+#[must_use]
+pub(crate) fn caller_safe_reason(detail: &str, step: ReopenStep) -> &'static str {
+    let lower = detail.to_ascii_lowercase();
+    if detail.starts_with(ACP_AUTH_REQUIRED_PREFIX)
+        || [
+            "authentication",
+            "unauthorized",
+            "not logged in",
+            "sign in",
+            "log in",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
+    {
+        return "authentication required";
+    }
+    match classify_spawn_error(detail) {
+        Some((SpawnFailure::AgentUnavailable, _)) => return "agent not installed",
+        Some((SpawnFailure::InvalidAgentConfig, _)) => {
+            return "the saved agent configuration is invalid"
+        }
+        None => {}
+    }
+    if is_launch_refusal(detail) {
+        return "agent not installed";
+    }
+    match step {
+        ReopenStep::Spawn => "agent failed to start",
+        ReopenStep::Restore => "the agent could not restore the saved session",
+        ReopenStep::Settings => "the saved model or mode could not be restored",
+    }
+}
+
+/// The live agent that holds `chat`, reopening it from its saved session when
+/// it stopped. A live owner with a healthy writer is returned without taking
+/// the chat's host-move gate, so client agent listings are not held up.
 pub(crate) async fn owner_for_send(acp: &AcpManager, chat: &SessionId) -> Result<AgentId, String> {
+    if let Some(owner) = super::live_owner(acp, chat).await {
+        // A host without persistence has no writer to check.
+        let healthy = acp
+            .persistence()
+            .is_none_or(|persistence| persistence.ensure_writer_healthy(&chat.0).is_ok());
+        if healthy {
+            return Ok(owner);
+        }
+    }
     let moving = acp.begin_host_move(chat).await;
     let result = recover(acp, chat, &moving).await;
     if let Err(reason) = &result {
@@ -24,22 +86,35 @@ pub(crate) async fn owner_for_send(acp: &AcpManager, chat: &SessionId) -> Result
     result
 }
 
-async fn recover(
-    acp: &AcpManager,
-    chat: &SessionId,
-    moving: &crate::acp::manager::HostMove,
-) -> Result<AgentId, String> {
-    let persistence = acp.persistence().ok_or("chat persistence is unavailable")?;
-    let metadata = persistence.metadata(&chat.0).map_err(|e| e.to_string())?;
-    // A finalized healthy chat has no writer. A failed writer must keep
-    // refusing: reopening it would otherwise clear its unhealthy latch.
-    match persistence.ensure_writer_healthy(&chat.0) {
-        Ok(()) | Err(SessionPersistenceError::SessionNotFound) => {}
-        Err(error) => return Err(error.to_string()),
+/// Log the raw failure (masked) and return the caller-safe reason.
+fn refuse(chat: &SessionId, step: ReopenStep, detail: &str) -> String {
+    let reason = caller_safe_reason(detail, step);
+    log::warn!(
+        "[chat-send] chat {} reopen failed at {step:?}: {}",
+        redact_session_id(&chat.0),
+        redact_line(&crate::acp::limit_runtime::scrub(detail, chat))
+    );
+    reason.to_string()
+}
+
+async fn recover(acp: &AcpManager, chat: &SessionId, moving: &HostMove) -> Result<AgentId, String> {
+    let persistence = acp.persistence();
+    // A finalized healthy chat has no writer. A writer that failed (live, or
+    // finalized while unhealthy and not reopened since) keeps refusing.
+    if let Some(persistence) = &persistence {
+        match persistence.ensure_writer_healthy(&chat.0) {
+            Ok(()) | Err(SessionPersistenceError::SessionNotFound) => {}
+            Err(error) => return Err(error.to_string()),
+        }
     }
     if let Some(owner) = super::live_owner(acp, chat).await {
         return Ok(owner);
     }
+    let persistence = persistence.ok_or("chat persistence is unavailable")?;
+    let metadata = persistence.metadata(&chat.0).map_err(|e| e.to_string())?;
+    // The saved controls, read before the reopen: resume/load records the
+    // model the agent reports, which a failed restore must not leave behind.
+    let saved_model = (metadata.model_id.clone(), metadata.model_name.clone());
     let saved_mode = persistence.current_mode_id(&chat.0).await;
     let previous = acp.launch_recipe(chat);
     let config = match &previous {
@@ -72,7 +147,8 @@ async fn recover(
                 chat: LaunchChat::Existing(chat.clone()),
             },
         )
-        .await?;
+        .await
+        .map_err(|detail| refuse(chat, ReopenStep::Spawn, &detail))?;
     let agent = spawned.agent_id;
     let reopened = async {
         let recipe = match previous {
@@ -81,7 +157,7 @@ async fn recover(
                 agent_id: agent.clone(),
                 launch: acp
                     .agent_launch(&agent)
-                    .ok_or("the reopened agent stopped")?,
+                    .ok_or_else(|| refuse(chat, ReopenStep::Spawn, "the reopened agent stopped"))?,
                 cwd: metadata
                     .worktree_path
                     .clone()
@@ -90,14 +166,25 @@ async fn recover(
                 mcp_servers: Some(Vec::new()),
             },
         };
-        crate::acp::limit_runtime::reopen(acp, moving, &agent, chat, &recipe, "chat-send").await?;
-        if let Some(model) = metadata.model_id {
-            acp.set_model(&agent, chat.clone(), model).await?;
+        crate::acp::limit_runtime::reopen(acp, moving, &agent, chat, &recipe, "chat-send")
+            .await
+            .map_err(|detail| refuse(chat, ReopenStep::Restore, &detail))?;
+        let settings = async {
+            if let Some(model) = saved_model.0.clone() {
+                acp.set_model(&agent, chat.clone(), model).await?;
+            }
+            if let Some(mode) = saved_mode.clone() {
+                acp.set_mode(&agent, chat.clone(), mode).await?;
+            }
+            Ok::<(), String>(())
+        };
+        if let Err(detail) = settings.await {
+            persistence
+                .restore_session_model(&chat.0, saved_model.0.clone(), saved_model.1.clone())
+                .await;
+            return Err(refuse(chat, ReopenStep::Settings, &detail));
         }
-        if let Some(mode) = saved_mode {
-            acp.set_mode(&agent, chat.clone(), mode).await?;
-        }
-        Ok::<(), String>(())
+        writer_ready(&persistence, chat, &agent).await
     }
     .await;
     if let Err(reason) = reopened {
@@ -110,3 +197,32 @@ async fn recover(
     );
     Ok(agent)
 }
+
+/// The recovered agent must own a healthy durable writer before it takes a
+/// turn. Resume/load claim the writer for `agent`, so a late teardown of the
+/// stopped agent leaves it in place; if the writer is still missing (its
+/// reinstall failed and the resume continued), reinstall it once more.
+async fn writer_ready(
+    persistence: &SessionPersistence,
+    chat: &SessionId,
+    agent: &AgentId,
+) -> Result<(), String> {
+    match persistence.ensure_writer_healthy(&chat.0) {
+        Ok(()) => return Ok(()),
+        Err(SessionPersistenceError::SessionNotFound) => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    log::info!(
+        "[chat-send] chat {} has no writer after reopen; reinstalling it",
+        redact_session_id(&chat.0)
+    );
+    persistence
+        .reopen_writer_for(&chat.0, Some(&agent.0))
+        .await
+        .and_then(|()| persistence.ensure_writer_healthy(&chat.0))
+        .map_err(|error| format!("the chat's history could not be reopened: {error}"))
+}
+
+#[cfg(test)]
+#[path = "reopen_tests.rs"]
+mod tests;

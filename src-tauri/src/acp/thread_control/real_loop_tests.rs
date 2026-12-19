@@ -212,3 +212,57 @@ async fn a_start_names_what_was_wrong_before_any_agent_starts() {
     );
     kill_all(&host).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reopening_a_stopped_chat_started_here_takes_a_running_place_first() {
+    let Some((host, control)) = start_host().await else {
+        return;
+    };
+    let started = control
+        .start(start("Troupe worker: first"))
+        .await
+        .expect("the chat starts");
+    let chat = SessionId(started.thread_id.clone());
+    turns_ended(&host, &chat, 1).await;
+    let agent = host.acp.launch_recipe(&chat).unwrap().agent_id;
+    host.acp.kill(&agent).await.unwrap();
+    assert!(host.acp.list_agents().is_empty());
+
+    // Every running place is taken: the stopped chat is not reopened.
+    let mut held = Vec::new();
+    for _ in 0..super::MAX_RUNNING_THREADS {
+        held.push(control.reserve_running(&host.acp).await.unwrap());
+    }
+    assert_eq!(
+        control
+            .send(
+                started.thread_id.clone(),
+                "Troupe worker: again".to_string()
+            )
+            .await,
+        Err(ThreadControlError::TooManyRunning)
+    );
+    assert!(
+        host.acp.list_agents().is_empty(),
+        "no agent starts past the cap"
+    );
+
+    held.clear();
+    control
+        .send(
+            started.thread_id.clone(),
+            "Troupe worker: again".to_string(),
+        )
+        .await
+        .expect("a free place reopens the chat");
+    assert!(
+        control.started.lock().contains(&chat),
+        "the reopened chat counts while it runs"
+    );
+    let records = turns_ended(&host, &chat, 2).await;
+    assert_eq!(
+        texts(&records, "user_prompt"),
+        vec!["Troupe worker: first", "Troupe worker: again"]
+    );
+    kill_all(&host).await;
+}
