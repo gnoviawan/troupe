@@ -14,7 +14,8 @@ import kotlinx.coroutines.launch
  * - [picker] fills the new-chat launcher and each chat's composer controls.
  * - [transcript] opens a chat (cache, tail, live stream) and publishes [TranscriptRepository.liveEvents]
  *   and [TranscriptRepository.turnEnds].
- * - [actions] mutates: new chat, send and queue, stop, permission, reopen.
+ * - [actions] mutates: new chat, send and queue, stop, permission, reopen, and a chat's rename,
+ *   delete and close, which show in [chats] at once.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
  * events (they are not in `SessionControls`' own stream), and the prompt queue is released by the
@@ -49,6 +50,7 @@ class HostDomain(
         idFactory = idFactory,
         turnEnds = transcript.turnEnds,
         hostBusy = { chatId -> chats.chats.value.any { it.id == chatId && it.busy } },
+        chats = chats,
     )
 
     init {

@@ -4,7 +4,9 @@ import dev.usetroupe.android.core.data.DataLog
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.ProjectList
 import dev.usetroupe.android.core.model.ProjectSummary
+import dev.usetroupe.android.core.model.SetDefaultProjectPayload
 import dev.usetroupe.android.core.model.WatchUpdate
+import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsWatchName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +27,15 @@ data class Project(
     val isDefault: Boolean = false,
 ) {
     val canStartChats: Boolean get() = path != null && !archived
+}
+
+/** The result of [ProjectsRepository.setDefault]. */
+sealed interface SetDefaultResult {
+    /** The host changed its default; the `projects` watch brings the new flag to every device. */
+    data object Set : SetDefaultResult
+
+    /** `not_found` for an unknown, archived or pathless project, or no answer. */
+    data class Failed(val code: String?, val message: String?) : SetDefaultResult
 }
 
 /** The project list plus this device's pick. */
@@ -48,7 +59,8 @@ data class ProjectsState(
 /**
  * The project list, from the `projects` watch and nothing else (protocol.md §3.2: every delta is
  * the full list). Selecting a project is device-local: it never sends a frame and never restarts
- * a watch, so switching projects cannot disturb a running turn on another project.
+ * a watch, so switching projects cannot disturb a running turn on another project. Only
+ * [setDefault] changes the host, for every device.
  */
 class ProjectsRepository(
     private val link: HostLink,
@@ -84,6 +96,18 @@ class ProjectsRepository(
         val current = _state.value
         val next = projectId?.takeIf { id -> current.projects.any { it.id == id && !it.archived } }
         _state.value = current.copy(activeProjectId = next ?: fallbackActive(current))
+    }
+
+    /**
+     * `set_default_project`: the project a device with no pick of its own starts in
+     * (`src-tauri/src/web/ws/projects.rs` `handle_set_default_project`). Nothing changes here
+     * until the `projects` watch delivers the new list, as in `ProjectSwitcherDrawer.tsx`.
+     */
+    suspend fun setDefault(projectId: ProjectId): SetDefaultResult {
+        val reply = link.request(WsMethods.SetDefaultProject, SetDefaultProjectPayload(projectId))
+        if (reply.okOrNull() != null) return SetDefaultResult.Set
+        DataLog.warn("set_default_project failed: ${reply.failureLabel()}")
+        return SetDefaultResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
     }
 
     private fun onList(list: ProjectList) {

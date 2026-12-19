@@ -73,6 +73,9 @@ sealed interface ShellEvent {
     data object OpenSettings : ShellEvent
 
     data object ReportBug : ShellEvent
+
+    /** The toast's close button, or its timer. */
+    data object DismissToast : ShellEvent
 }
 
 /**
@@ -157,6 +160,7 @@ object ShellReducer {
             ShellEvent.OpenRemoteAccessSettings, ShellEvent.OpenSettings, ShellEvent.ReportBug,
             -> state.copy(drawerOpen = false, sheet = null)
             is ShellEvent.SetProjectDefault -> state
+            ShellEvent.DismissToast -> state.copy(toast = null)
         }
     }
 }

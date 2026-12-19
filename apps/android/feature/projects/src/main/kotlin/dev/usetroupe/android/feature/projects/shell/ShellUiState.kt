@@ -247,6 +247,8 @@ data class ShellUiState(
     val nowMs: Long = 0L,
     /** A TalkBack live-region announcement, e.g. the chat that just opened. */
     val announcement: String? = null,
+    /** The toast over the shell, e.g. a rename the host refused. */
+    val toast: ShellToast? = null,
 ) {
     val subtitleLabel: String get() = chatSubtitleLabel(subtitle)
     val chatList: ChatListModel get() = ChatList.build(chats, search, nowMs)

@@ -53,9 +53,16 @@ object ShellMapping {
 
     /**
      * The drawer list for the active project: its chats, every quick chat and every chat with no
-     * project ("Older chats"). Rename and delete have no v1 wire request, so their rows are hidden.
+     * project ("Older chats"). Project and quick chats take a rename; an older chat is read-only
+     * and can only be deleted (`MobileRecentsList.tsx` `renamableIds`). A view-only device
+     * ([canWrite] false) gets neither row, since the host refuses both.
      */
-    fun chats(all: List<ChatSummary>, activeProjectId: String?, onScreenChatId: String?): List<ChatEntry> =
+    fun chats(
+        all: List<ChatSummary>,
+        activeProjectId: String?,
+        onScreenChatId: String?,
+        canWrite: Boolean,
+    ): List<ChatEntry> =
         all.filter { chat -> chat.quick || chat.legacy || chat.projectId?.value == activeProjectId }
             .map { chat ->
                 val onScreen = chat.id.value == onScreenChatId
@@ -68,10 +75,16 @@ object ShellMapping {
                     quick = chat.quick,
                     legacy = chat.legacy,
                     active = onScreen,
-                    canRename = false,
-                    canDelete = false,
+                    canRename = canWrite && !chat.legacy,
+                    canDelete = canWrite,
                 )
             }
+
+    /**
+     * Whether the shown host takes this device's writes: false only once a connection said
+     * view-only (`capabilities.write`). Offline the rows stay, so a rename can fail visibly.
+     */
+    fun canWrite(link: LinkState?): Boolean = (link as? LinkState.Connected)?.write != false
 
     /** Chats of the project that need the user, other than the one on screen (the ☰ dot). */
     fun attention(all: List<ChatSummary>, activeProjectId: String?, onScreenChatId: String?): Int =
