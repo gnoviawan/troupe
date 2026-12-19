@@ -1,8 +1,17 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.ChunkRole
+import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.core.model.MaterializedChatMessage
+import dev.usetroupe.android.core.model.MaterializedSessionPayload
+import dev.usetroupe.android.core.model.MaterializedToolCallSummary
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.SessionPayloadMetadata
+import dev.usetroupe.android.core.model.ToolCall
 import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.model.ToolCallUpdate
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsEventType
@@ -364,4 +373,102 @@ class TranscriptFoldTest {
         )
     }
 
+    // ---- arrival stamps ------------------------------------------------------------------------
+
+    private val agent = AgentId(Fixtures.AGENT)
+
+    private fun prompt(turn: String) =
+        SessionEvent.UserPrompt(agent, chat, TurnId(turn), listOf(ContentBlock.Text("go")))
+
+    private fun reply(text: String) = SessionEvent.MessageChunk(agent, chat, ChunkRole.Agent, ContentBlock.Text(text))
+
+    private fun tool(id: String, status: ToolCallStatus) =
+        SessionEvent.ToolCallStarted(agent, chat, ToolCall(id, "Run the tests", ToolKind.Execute, status))
+
+    private fun toolUpdate(id: String, status: ToolCallStatus) =
+        SessionEvent.ToolCallUpdated(agent, chat, ToolCallUpdate(toolCallId = id, status = status))
+
+    @Test
+    fun `a live event stamps a new item with its arrival and an appended chunk keeps the first stamp`() {
+        var model = TranscriptFold.apply(empty(), 1, prompt("t1"), atMs = 1_000)
+        model = TranscriptFold.apply(model, 2, reply("Reading "), atMs = 2_000)
+        model = TranscriptFold.apply(model, 3, reply("the file."), atMs = 9_000)
+
+        assertEquals(1_000L, model.items.filterIsInstance<TranscriptItem.UserMessage>().single().atMs)
+        val text = model.items.filterIsInstance<TranscriptItem.AssistantText>().single()
+        assertEquals("Reading the file.", text.text)
+        assertEquals(2_000L, text.atMs)
+    }
+
+    @Test
+    fun `a tool card keeps its first stamp and records when it was seen to settle`() {
+        var model = TranscriptFold.apply(empty(), 1, tool("call-1", ToolCallStatus.InProgress), atMs = 5_000)
+        model = TranscriptFold.apply(model, 2, toolUpdate("call-1", ToolCallStatus.InProgress), atMs = 6_000)
+        model = TranscriptFold.apply(model, 3, toolUpdate("call-1", ToolCallStatus.Completed), atMs = 9_200)
+        model = TranscriptFold.apply(model, 4, toolUpdate("call-1", ToolCallStatus.Completed), atMs = 12_000)
+
+        val card = model.items.filterIsInstance<TranscriptItem.ToolCall>().single()
+        assertEquals(5_000L, card.atMs)
+        assertEquals(9_200L, card.endedAtMs)
+    }
+
+    @Test
+    fun `a card that arrives settled, or settles in a replay, has no settle stamp`() {
+        val settled = TranscriptFold.apply(empty(), 1, tool("call-1", ToolCallStatus.Completed), atMs = 5_000)
+        assertNull(settled.items.filterIsInstance<TranscriptItem.ToolCall>().single().endedAtMs)
+
+        var replayed = TranscriptFold.apply(empty(), 1, tool("call-2", ToolCallStatus.InProgress))
+        replayed = TranscriptFold.apply(replayed, 2, toolUpdate("call-2", ToolCallStatus.Completed))
+        val card = replayed.items.filterIsInstance<TranscriptItem.ToolCall>().single()
+        assertEquals(0L, card.atMs)
+        assertNull(card.endedAtMs)
+    }
+
+    @Test
+    fun `a restored page takes the host's timestamps`() {
+        val page = MaterializedSessionPayload(
+            metadata = SessionPayloadMetadata(id = chat, messageCount = 2, lastSeq = 30),
+            messages = listOf(
+                MaterializedChatMessage("turn:t1", ChunkRole.User, listOf(ContentBlock.Text("go")), false, timestamp = 1_000, seq = 2),
+                MaterializedChatMessage("snapshot:agent:20", ChunkRole.Agent, listOf(ContentBlock.Text("done")), false, timestamp = 66_000, seq = 20),
+            ),
+            toolCalls = listOf(
+                MaterializedToolCallSummary("edit-1", ToolKind.Edit, seq = 10, timestamp = 30_000, restoredSummary = true),
+            ),
+        )
+
+        val model = TranscriptFold.fromHistory(chat, page)
+
+        assertEquals(listOf(1_000L, 30_000L, 66_000L), model.items.map { it.stamp() })
+        assertNull(model.items.filterIsInstance<TranscriptItem.ToolCall>().single().endedAtMs)
+    }
+
+    @Test
+    fun `a snapshot replay keeps the stamps the live stream gave`() {
+        var live = TranscriptFold.apply(empty(), 1, prompt("t1"), atMs = 1_000)
+        live = TranscriptFold.apply(live, 2, tool("call-1", ToolCallStatus.InProgress), atMs = 3_000)
+        live = TranscriptFold.apply(live, 3, toolUpdate("call-1", ToolCallStatus.Completed), atMs = 4_500)
+
+        val replay = listOf(
+            1L to prompt("t1"),
+            2L to tool("call-1", ToolCallStatus.InProgress),
+            3L to toolUpdate("call-1", ToolCallStatus.Completed),
+            4L to reply("after"),
+        )
+        val model = TranscriptFold.fromSnapshot(live, "epoch-2", 4, replay)
+
+        assertEquals(1_000L, model.items.filterIsInstance<TranscriptItem.UserMessage>().single().atMs)
+        val card = model.items.filterIsInstance<TranscriptItem.ToolCall>().single()
+        assertEquals(3_000L, card.atMs)
+        assertEquals(4_500L, card.endedAtMs)
+        assertEquals(0L, model.items.filterIsInstance<TranscriptItem.AssistantText>().single().atMs)
+    }
+
+    private fun TranscriptItem.stamp(): Long = when (this) {
+        is TranscriptItem.UserMessage -> atMs
+        is TranscriptItem.AssistantText -> atMs
+        is TranscriptItem.Thought -> atMs
+        is TranscriptItem.ToolCall -> atMs
+        else -> 0
+    }
 }

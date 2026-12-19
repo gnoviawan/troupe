@@ -292,7 +292,7 @@ class TranscriptRepository(
     }
 
     private suspend fun applyEvent(chatId: SessionId, entry: OpenChat, seq: Long, event: SessionEvent) {
-        val next = TranscriptFold.apply(entry.state.value, seq, event)
+        val next = TranscriptFold.apply(entry.state.value, seq, event, atMs = clock())
         if (next === entry.state.value) return
         entry.state.value = next
         _liveEvents.emit(ChatEvent(chatId, seq, event))
