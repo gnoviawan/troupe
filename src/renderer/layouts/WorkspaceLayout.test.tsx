@@ -6,6 +6,7 @@ import { __resetHostAuthenticationForTesting, setActiveHostId } from '@/lib/host
 import { mockTerminal } from '@/lib/test-utils/terminal'
 import { useCanvasStore } from '@/stores/canvas-store'
 import { useShownConnectionStore } from '@/stores/connection-status-store'
+import { useFileExplorerStore } from '@/stores/file-explorer-store'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
 import { resetShellLayoutStoreForTests, useShellLayoutStore } from '@/stores/shell-layout-store'
 import { useThemePickerStore } from '@/stores/theme-picker-store'

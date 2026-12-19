@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  openFiles: new Map<string, { draftConflict?: unknown }>(),
+  openFiles: new Map<string, { kind?: string; draftConflict?: unknown }>(),
   toastWarning: vi.fn(),
   setActivePane: vi.fn(),
   setActiveTab: vi.fn(),

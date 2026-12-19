@@ -119,7 +119,7 @@ const {
   mockListen: vi.fn(async () => vi.fn()),
   mockCloseAgentChat: vi.fn((_sessionId: string, closeTab: () => void) => closeTab()),
   mockLogFrontendError: vi.fn(async () => undefined),
-  mockTerminalKill: vi.fn(async () => ({ success: true })),
+  mockTerminalKill: vi.fn(async (_ptyId: string) => ({ success: true })),
   confirmTerminalCloseRef: { current: true },
   paneRendererPropsRef: {
     current: null as null | {

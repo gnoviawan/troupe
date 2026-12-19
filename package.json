@@ -68,6 +68,7 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
     "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
+    "typecheck:renderer-tests": "tsc --noEmit -p tsconfig.renderer-tests.json",
     "typecheck": "bun run typecheck:node && bun run typecheck:web && bun run typecheck:test",
     "dev:tauri": "tauri dev --config src-tauri/tauri.conf.dev.json",
     "build:tauri": "tauri build --config src-tauri/tauri.conf.prod.json",

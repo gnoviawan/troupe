@@ -149,6 +149,12 @@ jobs:
       - name: Run checks
         run: bun scripts/ci/checks.ts
 
+      # The renderer test files are excluded from the web and test projects,
+      # so they get their own typecheck: a store or component rename that
+      # invalidates a test's mocks fails here instead of silently rotting.
+      - name: Typecheck renderer tests
+        run: bun run typecheck:renderer-tests
+
   test:
     name: Test (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest

@@ -91,7 +91,7 @@ const {
   mockWaitForPendingSessionIndexWrite: vi.fn(async () => undefined),
   mockFlushSessionHistory: vi.fn(async () => undefined),
   mockToastError: vi.fn(),
-  mockListen: vi.fn(async () => vi.fn())
+  mockListen: vi.fn(async (_event: string, _handler: () => void) => vi.fn())
 }))
 
 // Story 10: spy on the connection-health wiring WorkspaceLayout must invoke

@@ -56,6 +56,7 @@ function mountKeyboard(
       getActiveKey,
       handleNewBrowserTab: vi.fn(),
       handleOpenThemePicker: vi.fn(),
+      handleOpenAppPreferences: vi.fn(),
       setIsCommandPaletteOpen: vi.fn(),
       setIsCommandHistoryOpen: vi.fn(),
       setIsNewProjectModalOpen: vi.fn()
@@ -63,7 +64,7 @@ function mountKeyboard(
   )
 }
 
-function press(key: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) {
+function press(key: string, init: KeyboardEventInit = {}, target: Element | Document | Window = document.body) {
   act(() => {
     fireEvent.keyDown(target, { key, ...init })
   })

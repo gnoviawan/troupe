@@ -187,7 +187,7 @@ describe('worktree:open-terminal', () => {
   })
 
   it('applies the project default shell and env vars', async () => {
-    const project = { ...seed(), defaultShell: 'zsh', envVars: { FOO: 'bar' } } as Project
+    const project = { ...seed(), defaultShell: 'zsh', envVars: { FOO: 'bar' } } as unknown as Project
     useProjectStore.setState({ projects: [project] })
     mount(project)
     await fire()

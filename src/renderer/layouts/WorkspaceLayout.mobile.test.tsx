@@ -35,6 +35,8 @@ const { tauriRef, mobileRef, projectRef } = vi.hoisted(() => ({
       path?: string
       name?: string
       id?: string
+      color?: string
+      gitBranch?: string
       worktrees?: Array<{ id: string; name: string; path: string }>
     }
   }

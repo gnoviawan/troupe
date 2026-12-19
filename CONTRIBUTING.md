@@ -165,6 +165,7 @@ docs/rune/          # Rune decisions and design notes
 - Write tests for new functionality
 - Ensure existing tests pass before submitting
 - Place test files next to the code they test (e.g., `component.tsx` and `component.test.tsx`)
+- Type-check the renderer test slice: `bun run typecheck:renderer-tests` (the renderer test files are excluded from the other typecheck projects, so their mocks can drift from the code they exercise)
 
 ### Documentation
 

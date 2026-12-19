@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.web.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true
+  },
+  "include": [
+    "vitest.setup.ts",
+    "src/renderer/vite-env.d.ts",
+    "src/renderer/vitest.d.ts",
+    "src/renderer/layouts/**/*.test.ts",
+    "src/renderer/layouts/**/*.test.tsx"
+  ],
+  "exclude": []
+}
