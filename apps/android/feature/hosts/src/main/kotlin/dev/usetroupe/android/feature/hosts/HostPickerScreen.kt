@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -264,6 +265,7 @@ private fun PickerRow(
     // The whole row opens the host (`HostSwitcherRow.tsx` row button); the pencil stays its own target.
     Row(
         divider
+            .testTag("computer-row")
             .fillMaxWidth()
             .background(if (row.isActive) colors.foreground.copy(alpha = 0.10f) else colors.foreground.copy(alpha = 0f))
             .clickable(

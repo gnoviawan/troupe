@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -53,6 +54,7 @@ fun MobileShellHeader(
     val hasAttention = state.attentionCount > 0
     Row(
         modifier
+            .testTag("shell-header")
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .padding(horizontal = 8.dp)
@@ -68,6 +70,7 @@ fun MobileShellHeader(
                 "Open menu"
             },
             onClick = { onEvent(ShellEvent.OpenDrawer) },
+            modifier = Modifier.testTag("menu-button"),
             iconSize = 16.dp,
         )
 
@@ -123,6 +126,7 @@ fun MobileShellHeader(
             icon = TroupeIcons.MessageSquarePlus,
             contentDescription = "New chat",
             onClick = { onEvent(ShellEvent.NewChat) },
+            modifier = Modifier.testTag("new-chat-button"),
             iconSize = 16.dp,
             enabled = state.canNewChat,
         )

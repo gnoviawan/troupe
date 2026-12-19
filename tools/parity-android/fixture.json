@@ -1,0 +1,427 @@
+{
+  "$comment": "One world for the PWA and Android parity captures. The PWA reads it through tools/parity-android/stub-host.ts; the Android Roborazzi ParityScreensTest reads it through its fakes. Events are /ws event payloads as crates/troupe-protocol/fixtures/ws-event.json writes them.",
+  "now": 1766000000000,
+  "viewport": {
+    "width": 412,
+    "height": 915
+  },
+  "account": {
+    "login": "octo"
+  },
+  "hosts": [
+    {
+      "id": "host-a",
+      "name": "Studio",
+      "online": true,
+      "route": "relay",
+      "lastSeenAgoMs": 120000
+    },
+    {
+      "id": "host-b",
+      "name": "Laptop",
+      "online": false,
+      "route": "custom",
+      "lastSeenAgoMs": 120000
+    }
+  ],
+  "activeHostId": "host-a",
+  "projects": [
+    {
+      "id": "p-web",
+      "name": "troupe-web",
+      "color": "blue",
+      "path": "/src/troupe-web"
+    },
+    {
+      "id": "p-api",
+      "name": "billing-api",
+      "color": "green",
+      "path": "/src/billing-api"
+    }
+  ],
+  "activeProjectId": "p-web",
+  "agents": [
+    {
+      "id": "claude-acp",
+      "configId": "acp-registry:claude-acp",
+      "name": "Claude Code",
+      "command": "npx",
+      "status": "ready"
+    },
+    {
+      "id": "codex-acp",
+      "configId": "acp-registry:codex-acp",
+      "name": "Codex",
+      "status": "install-required"
+    }
+  ],
+  "runtimeAgent": {
+    "id": "agent-1",
+    "configId": "acp-registry:claude-acp",
+    "name": "Claude Code"
+  },
+  "chats": [
+    {
+      "id": "c1",
+      "projectId": "p-web",
+      "title": "Fix the flaky login test",
+      "ageMs": 60000,
+      "busy": false,
+      "unread": false
+    },
+    {
+      "id": "c2",
+      "projectId": "p-web",
+      "title": "Add dark mode to settings",
+      "ageMs": 3600000,
+      "busy": false,
+      "unread": false
+    },
+    {
+      "id": "c3",
+      "projectId": "p-api",
+      "title": "Billing webhook retries",
+      "ageMs": 7200000,
+      "busy": false,
+      "unread": true
+    },
+    {
+      "id": "c4",
+      "projectId": null,
+      "title": "Quick question about regex",
+      "ageMs": 600000,
+      "busy": false,
+      "unread": false
+    }
+  ],
+  "transcripts": {
+    "c1": [
+      {
+        "seq": 1,
+        "type": "user_prompt",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c1",
+          "turnId": "t1",
+          "content": [
+            {
+              "type": "text",
+              "text": "The login test fails one run in five. Can you find out why?"
+            }
+          ]
+        }
+      },
+      {
+        "seq": 2,
+        "type": "message_chunk",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c1",
+          "role": "agent",
+          "messageId": "m1",
+          "content": {
+            "type": "text",
+            "text": "The test waits for the redirect with a fixed 500 ms sleep. On a slow run the session cookie lands later, so the assertion reads the old page. I will replace the sleep with a wait on the URL."
+          }
+        }
+      },
+      {
+        "seq": 3,
+        "type": "prompt_complete",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c1",
+          "stopReason": "end_turn",
+          "turnId": "t1"
+        }
+      }
+    ],
+    "c2": [
+      {
+        "seq": 1,
+        "type": "user_prompt",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "turnId": "t2",
+          "content": [
+            {
+              "type": "text",
+              "text": "Add a dark mode switch to the settings page, and keep the choice after a reload."
+            }
+          ]
+        }
+      },
+      {
+        "seq": 2,
+        "type": "message_chunk",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "role": "thought",
+          "messageId": "th1",
+          "content": {
+            "type": "text",
+            "text": "The settings page reads its theme from **useTheme**. The choice has to live in local storage so a reload keeps it."
+          }
+        }
+      },
+      {
+        "seq": 3,
+        "type": "tool_call",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "toolCall": {
+            "toolCallId": "read-1",
+            "title": "Read settings-page.tsx",
+            "kind": "read",
+            "status": "completed",
+            "locations": [
+              {
+                "path": "/src/troupe-web/src/settings/settings-page.tsx"
+              }
+            ],
+            "rawInput": {
+              "file_path": "/src/troupe-web/src/settings/settings-page.tsx"
+            }
+          }
+        }
+      },
+      {
+        "seq": 4,
+        "type": "tool_call",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "toolCall": {
+            "toolCallId": "search-1",
+            "title": "grep useTheme",
+            "kind": "search",
+            "status": "completed",
+            "rawInput": {
+              "pattern": "useTheme"
+            }
+          }
+        }
+      },
+      {
+        "seq": 5,
+        "type": "tool_call",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "toolCall": {
+            "toolCallId": "termul-subagent:sess-c2-sub-a",
+            "title": "Check theme contrast",
+            "kind": "other",
+            "status": "in_progress",
+            "_meta": {
+              "termul/subagent": {
+                "id": "sess-c2-sub-a",
+                "rootSessionId": "c2",
+                "dispatchToolCallId": "termul-subagent:sess-c2-sub-a",
+                "source": "acp-rfd",
+                "title": "Check theme contrast",
+                "description": "general-purpose",
+                "background": false,
+                "activity": "idle",
+                "end": {
+                  "reason": "completed"
+                },
+                "startedAt": 1765999880000,
+                "endedAt": 1765999928000,
+                "caps": {
+                  "stop": "session-cancel",
+                  "transcript": "live",
+                  "liveProgress": true,
+                  "usage": true
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "seq": 6,
+        "type": "message_chunk",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "role": "agent",
+          "messageId": "sub-m1",
+          "parentToolCallId": "termul-subagent:sess-c2-sub-a",
+          "content": {
+            "type": "text",
+            "text": "Checked 14 colour tokens against the dark palette.\nAll text passes AA contrast."
+          }
+        }
+      },
+      {
+        "seq": 7,
+        "type": "tool_call_update",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "update": {
+            "toolCallId": "termul-subagent:sess-c2-sub-a",
+            "status": "completed",
+            "_meta": {
+              "termul/subagent": {
+                "id": "sess-c2-sub-a",
+                "rootSessionId": "c2",
+                "dispatchToolCallId": "termul-subagent:sess-c2-sub-a",
+                "source": "acp-rfd",
+                "title": "Check theme contrast",
+                "description": "general-purpose",
+                "background": false,
+                "activity": "idle",
+                "end": {
+                  "reason": "completed"
+                },
+                "startedAt": 1765999880000,
+                "endedAt": 1765999928000,
+                "caps": {
+                  "stop": "session-cancel",
+                  "transcript": "live",
+                  "liveProgress": true,
+                  "usage": true
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "seq": 8,
+        "type": "tool_call",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "toolCall": {
+            "toolCallId": "edit-1",
+            "title": "Edit settings-page.tsx",
+            "kind": "edit",
+            "status": "completed",
+            "locations": [
+              {
+                "path": "/src/troupe-web/src/settings/settings-page.tsx"
+              }
+            ],
+            "content": [
+              {
+                "type": "diff",
+                "path": "/src/troupe-web/src/settings/settings-page.tsx",
+                "oldText": "export function SettingsPage() {\n  return <Section title=\"Appearance\" />\n}\n",
+                "newText": "export function SettingsPage() {\n  const [dark, setDark] = useThemeChoice()\n  return (\n    <Section title=\"Appearance\">\n      <Switch label=\"Dark mode\" checked={dark} onChange={setDark} />\n    </Section>\n  )\n}\n"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "seq": 9,
+        "type": "tool_call",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "toolCall": {
+            "toolCallId": "edit-2",
+            "title": "Write use-theme-choice.ts",
+            "kind": "edit",
+            "status": "completed",
+            "content": [
+              {
+                "type": "diff",
+                "path": "/src/troupe-web/src/settings/use-theme-choice.ts",
+                "newText": "const KEY = 'troupe.theme'\n\nexport function useThemeChoice() {\n  const [dark, setDark] = useState(() => localStorage.getItem(KEY) === 'dark')\n  useEffect(() => localStorage.setItem(KEY, dark ? 'dark' : 'light'), [dark])\n  return [dark, setDark] as const\n}\n"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "seq": 10,
+        "type": "tool_call",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "toolCall": {
+            "toolCallId": "run-1",
+            "title": "bun test src/settings",
+            "kind": "execute",
+            "status": "completed",
+            "rawInput": {
+              "command": "bun test src/settings"
+            },
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "bun test v1.3.4\n\n 6 pass\n 0 fail\nRan 6 tests across 2 files."
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "seq": 11,
+        "type": "message_chunk",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "role": "agent",
+          "messageId": "m2",
+          "content": {
+            "type": "text",
+            "text": "Settings now has a **Dark mode** switch. The choice is saved in local storage, so a reload keeps it, and the six settings tests pass."
+          }
+        }
+      },
+      {
+        "seq": 12,
+        "type": "plan_update",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "plan": {
+            "entries": [
+              {
+                "content": "Add the dark mode switch",
+                "priority": "high",
+                "status": "completed"
+              },
+              {
+                "content": "Save the choice in local storage",
+                "priority": "medium",
+                "status": "completed"
+              },
+              {
+                "content": "Check contrast in the dark palette",
+                "priority": "low",
+                "status": "completed"
+              },
+              {
+                "content": "Add a test for the reload",
+                "priority": "medium",
+                "status": "pending"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "seq": 13,
+        "type": "prompt_complete",
+        "payload": {
+          "agentId": "agent-1",
+          "sessionId": "c2",
+          "stopReason": "end_turn",
+          "turnId": "t2"
+        }
+      }
+    ]
+  }
+}
