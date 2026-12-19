@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -108,6 +109,7 @@ private fun PlanCard(entries: List<PlanItem>, collapsed: Boolean, onToggle: () -
     ) {
         Row(
             modifier = Modifier
+                .testTag("plan-bar")
                 .fillMaxWidth()
                 .heightIn(min = ChatRowMinHeight)
                 .clickable(

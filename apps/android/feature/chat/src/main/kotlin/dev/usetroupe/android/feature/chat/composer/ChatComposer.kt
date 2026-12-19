@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeEasing
@@ -179,7 +180,7 @@ internal fun ComposerInput(
                 contentDescription = contentDescription,
                 onSubmitShortcut = onSubmitShortcut,
             ),
-            Modifier.weight(1f),
+            Modifier.weight(1f).testTag("composer-input"),
         )
     }
 }
@@ -205,6 +206,7 @@ internal fun ComposerToolbar(
         ToolbarIconButton(
             icon = TroupeIcons.Plus,
             contentDescription = "Add to chat",
+            modifier = Modifier.testTag("composer-add"),
             enabled = addEnabled,
             onClick = {
                 // A tap first closes the keyboard (`ComposerAddSheet.tsx:166`).
@@ -218,7 +220,7 @@ internal fun ComposerToolbar(
             ModelPill(picker, onClick = {
                 focus.clearFocus()
                 onPicker(ModelPickerEvent.Open)
-            })
+            }, modifier = Modifier.testTag("agent-picker"))
         }
         trailing()
     }
@@ -239,7 +241,7 @@ internal fun SendButton(mode: SendMode, onClick: () -> Unit, label: String = mod
         shape = ControlShape,
         enabled = mode.enabled,
         contentDescription = label,
-        modifier = Modifier.size(36.dp),
+        modifier = Modifier.size(36.dp).testTag("composer-send"),
     ) {
         AnimatedContent(
             targetState = mode == SendMode.Stop,

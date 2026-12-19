@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -151,6 +152,7 @@ fun StatusRail(
     ) {
         Column(
             Modifier
+                .testTag("rail")
                 .width(60.dp)
                 .troupeShadow(TroupeTheme.shadows.rail, RailShape, fill = colors.railFill)
                 .padding(2.dp)
@@ -172,6 +174,14 @@ fun StatusRail(
         }
     }
 }
+
+/** The parity harness tag of a rail segment (`tools/parity-android/screens.ts`). */
+private val StatusKind.parityTag: String
+    get() = when (this) {
+        StatusKind.Subagents -> "rail-subagents"
+        StatusKind.Background -> "rail-background"
+        StatusKind.Changes -> "rail-changes"
+    }
 
 @Composable
 private fun RailSegmentButton(segment: RailSegment, open: Boolean, onClick: () -> Unit) {
@@ -200,6 +210,7 @@ private fun RailSegmentButton(segment: RailSegment, open: Boolean, onClick: () -
     ) {
         Row(
             Modifier
+                .testTag(segment.kind.parityTag)
                 .fillMaxWidth()
                 .height(28.dp)
                 .background(fill, SegmentShape)
