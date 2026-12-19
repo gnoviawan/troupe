@@ -11,7 +11,7 @@ class DrawerSwipeTest {
     fun slopIsEightDpInAnyDirection() {
         assertFalse(DrawerSwipe.passedSlop(-7.9f, 0f))
         assertTrue(DrawerSwipe.passedSlop(-8f, 0f))
-        assertTrue(DrawerSwipe.passedSlop(-5f, 6f))
+        assertTrue(DrawerSwipe.passedSlop(-6f, 6f))
         assertTrue(DrawerSwipe.passedSlop(0f, -9f))
     }
 
