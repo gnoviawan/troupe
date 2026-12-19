@@ -1,0 +1,155 @@
+package dev.usetroupe.android.feature.chat.transcript
+
+import androidx.compose.runtime.Immutable
+
+/**
+ * Everything the chat transcript draws. Plain immutable data: the wiring unit maps the session
+ * store onto it (`useAcpStore` messages, `agentSwitches`, history head, older-history phase).
+ *
+ * Ephemeral view state stays inside the screen: scroll position and follow, the open actions
+ * sheet, select-text mode, copied ticks and the fullscreen table.
+ */
+@Immutable
+data class ChatTranscriptUiState(
+    val phase: ChatPhase = ChatPhase.Ready,
+    /** Rows oldest first. Keys must be stable across updates. */
+    val rows: List<TranscriptRow> = emptyList(),
+    /** The turn is running but no row exists yet: shows the transcript instead of the hero. */
+    val runningIndicator: Boolean = false,
+    val olderHistory: OlderHistory = OlderHistory(),
+    val hero: EmptyHero = EmptyHero(projectName = null),
+    /** The chat keeps notes: "Save to Notes" shows in the sheet and the select hint. */
+    val notesEnabled: Boolean = false,
+    /** The chat has a working directory: local paths in replies become editor links. */
+    val filePathLinks: Boolean = true,
+)
+
+/** The full-screen states before a transcript exists (`AgentChatPanel.tsx:100-125,814-856`). */
+@Immutable
+sealed interface ChatPhase {
+    data object Ready : ChatPhase
+
+    data object Restoring : ChatPhase
+
+    data class RestoreFailed(val message: String) : ChatPhase
+
+    data object SessionGone : ChatPhase
+}
+
+/** Older-history paging (`OlderHistoryBanner.tsx`, `ChatMessageList.tsx:308-327`). */
+@Immutable
+data class OlderHistory(
+    val phase: OlderHistoryPhase = OlderHistoryPhase.Idle,
+    /** The first message of the chat is loaded: nothing older to fetch. */
+    val atHead: Boolean = true,
+)
+
+enum class OlderHistoryPhase { Idle, Loading, Error }
+
+/** The empty chat hero (`chat-start.tsx:71-110`). [quick] is a chat with no project. */
+@Immutable
+data class EmptyHero(val projectName: String?, val quick: Boolean = false)
+
+@Immutable
+sealed interface TranscriptRow {
+    /** Stable LazyColumn key. */
+    val key: String
+
+    /**
+     * A user message. [copyText] is the display-safe text (`ChatMessage.tsx:458-464`); [editText]
+     * seeds the composer on Edit and defaults to [text].
+     */
+    @Immutable
+    data class User(
+        override val key: String,
+        val messageId: String,
+        val text: String,
+        val copyText: String = text,
+        val editText: String = text,
+    ) : TranscriptRow
+
+    /**
+     * An assistant reply. [markdown] is the raw reply text; [streaming] is true only for the live
+     * tail (`message.streaming && isLast`). [turnTail] is the last reply of its turn: only a settled
+     * turn tail gets the action row and the long-press sheet. [turnText] is what Copy copies (every
+     * reply of the turn). [lastReply] is the last reply in the thread, whose action row stays visible.
+     */
+    @Immutable
+    data class Assistant(
+        override val key: String,
+        val messageId: String,
+        val markdown: String,
+        val streaming: Boolean = false,
+        val turnTail: Boolean = true,
+        val lastReply: Boolean = false,
+        val retryOffered: Boolean = false,
+        val turnText: String = markdown,
+    ) : TranscriptRow
+
+    /** Agent handoff divider (`AgentSwitchSeparator.tsx`). Null names use the web fallbacks. */
+    @Immutable
+    data class AgentSwitch(
+        override val key: String,
+        val fromName: String?,
+        val toName: String?,
+        val summary: String? = null,
+    ) : TranscriptRow
+
+    /** The "Agent reloaded" divider (`ChatMessageList.tsx:378-386`). */
+    @Immutable
+    data class AgentReloaded(override val key: String) : TranscriptRow
+
+    /**
+     * A row of the turn's work (tool calls, thinking, plans, sub-agents). Drawn by the agent-work
+     * unit through the screen's `agentWork` slot; this unit only places it in the list.
+     */
+    @Immutable
+    data class AgentWork(override val key: String, val work: AgentWorkItem) : TranscriptRow
+}
+
+/**
+ * The payload of a [TranscriptRow.AgentWork]. The agent-work unit defines the concrete kinds
+ * (`activity`, `tool`, `thought-group`, `worktree` in `ChatMessageList.tsx:340-393`).
+ */
+@Immutable
+interface AgentWorkItem {
+    /** Height estimate for the first layout, as the web virtualiser uses (44 for work rows). */
+    val estimatedHeightDp: Int get() = 44
+}
+
+/** What the transcript asks of the app. The screen never touches the network or the clipboard. */
+sealed interface TranscriptEvent {
+    /** Copy [text] to the clipboard. The screen shows its own "Copied" tick. */
+    data class Copy(val text: String) : TranscriptEvent
+
+    /** Seed the composer with [text] (user message Edit). */
+    data class Edit(val messageId: String, val text: String) : TranscriptEvent
+
+    /** Re-run the latest user turn. */
+    data class Retry(val messageId: String) : TranscriptEvent
+
+    /** Save a message (or the part of it in select mode) to the chat's notes. */
+    data class SaveToNotes(val messageId: String, val text: String) : TranscriptEvent
+
+    /** Fetch the next older page (`loadOlderMessages(sessionId, 50)`). Also the "Try again" tap. */
+    data object LoadOlder : TranscriptEvent
+
+    /** The reader came back to the live edge: the retained backfill can be trimmed. */
+    data object ReachedLiveEdge : TranscriptEvent
+
+    /** The reader confirmed "Open external link?". */
+    data class OpenExternalLink(val url: String) : TranscriptEvent
+
+    /** A file-path link was tapped: open it in the editor. */
+    data class OpenFilePath(val path: String, val line: Int?) : TranscriptEvent
+
+    /** An image in a reply was tapped: open the viewer at [index]. */
+    data class OpenImage(val urls: List<String>, val index: Int) : TranscriptEvent
+
+    /** Save [content] as [fileName] (code block and table Download). */
+    data class Download(val fileName: String, val content: String) : TranscriptEvent
+
+    data object RetryRestore : TranscriptEvent
+
+    data object CloseChat : TranscriptEvent
+}
