@@ -155,12 +155,17 @@ impl Select {
             .fill(c.card)
             .border(1.0, c.border.alpha(0.6))
             .focusable(!self.disabled)
+            .focus_ring(2.0, 0.0, c.focus_ring)
             .child(text(value).key("value").font(sans(font, 400.0, 20.0)).color(ink).truncate().shrink())
             .child(icon(chevron, 16.0).color(c.foreground).opacity(0.5).a11y_hidden());
         if self.disabled {
             trigger = trigger.disabled(true).opacity(0.5);
-        } else if let Some(toggle) = self.toggle {
-            trigger = toggle(trigger);
+        } else {
+            // The field's edge firms up and a wash comes in under the pointer; a press deepens it.
+            trigger = trigger.hover(c.foreground.alpha(0.04)).hover_border(c.border).press(c.foreground.alpha(0.04));
+            if let Some(toggle) = self.toggle {
+                trigger = toggle(trigger);
+            }
         }
         let (Some(close), true) = (self.close, self.open && !self.disabled) else { return trigger };
         let tick = theme::icons::named("Check").expect("bundled icon");

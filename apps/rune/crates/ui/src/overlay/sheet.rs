@@ -4,7 +4,7 @@
 //! bottom sheet rounds its top corners. The phone's drag-to-close sheet is
 //! `MobileSheet`; this is the shell it is built on.
 
-use rune::{El, col, icon, row, text};
+use rune::{El, col, row, text};
 use theme::Tokens;
 
 use super::{Close, scrim};
@@ -115,18 +115,7 @@ impl Sheet {
         if !self.footer.is_empty() {
             panel = panel.child(row().key("footer").w_full().justify_end().gap(8.0).children(self.footer));
         }
-        let x = theme::icons::named("X").expect("bundled icon");
-        let button = close.press(
-            row()
-                .key("close")
-                .role("button")
-                .label("Close")
-                .size(28.0, 28.0)
-                .radius(4.0)
-                .opacity(0.7)
-                .center()
-                .child(icon(x, 16.0).color(c.foreground)),
-        );
+        let button = close.press(super::close_button(t, "Close", 28.0));
         panel = panel.child(row().key("corner").absolute(0.0, 10.0).w_full().pr(10.0).justify_end().child(button));
         let panel = match self.side {
             SheetSide::Left | SheetSide::Right => panel.h_full().w_frac(0.75).max_w(384.0),

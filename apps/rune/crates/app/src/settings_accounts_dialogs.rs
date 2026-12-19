@@ -963,7 +963,7 @@ fn agent_sign_in_body(t: &'static Tokens, sign: &AgentSignIn) -> Vec<El> {
 
 fn agent_sign_in_footer(t: &'static Tokens, running: bool, add_flow: bool) -> El {
     Button::new("Cancel")
-        .variant(ButtonVariant::Ghost)
+        .variant(ButtonVariant::Outline)
         .size(ButtonSize::Sm)
         .disabled(running)
         .build(t)
@@ -1008,7 +1008,7 @@ fn add_dialog(s: &State, t: &'static Tokens, flow: &AddFlow, layer: &mut Vec<El>
     let mut footer: Vec<El> = Vec::new();
     let cancel = |label: &str| {
         Button::new(label)
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Outline)
             .size(ButtonSize::Sm)
             .build(t)
             .key("cancel")

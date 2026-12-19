@@ -2,7 +2,7 @@
 //! exactly one displayed hunk, the line its control hangs under in `rune-kit`'s diff view,
 //! and the small bordered button React draws on the hunk header.
 
-use rune::{Cursor, El, row, text};
+use rune::{El, row, text};
 use rune_kit::diff::{DiffMode, DiffState, FileDiff, Hunk, Line, LineKind, LineRef, Side};
 use theme::Tokens;
 
@@ -218,8 +218,8 @@ pub fn button(t: &Tokens, label: &str, shown: &str, disabled: bool) -> El {
     }
     b = b
         .hover(c.foreground.alpha(0.06))
-        .hover_group()
-        .cursor(Cursor::Pointer);
+        .press(c.foreground.alpha(0.06))
+        .hover_group();
     b.child(
         text(shown)
             .font(font)

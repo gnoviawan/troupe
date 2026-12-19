@@ -154,14 +154,14 @@ fn version_card(t: &'static Tokens) -> El {
 /// The web client's Version group: the server's build.
 fn server_version(s: &State, t: &'static Tokens) -> El {
     let server = match s.server_version() {
-        Some(v) => format!("termul-server {v}"),
-        None => "termul-server".to_owned(),
+        Some(v) => format!("Troupe server {v}"),
+        None => "Troupe server".to_owned(),
     };
     let version = setting(
         t,
         "server-version",
         &server,
-        "The web client is served by the termul-server and updates together with it. Reload the page after the server updates.",
+        "The web client is served by the Troupe server and updates together with it. Reload the page after the server updates.",
         None,
     );
     described(t, "version", "Version", "Current server build.", vec![], vec![card(t, "version-card", vec![version])])

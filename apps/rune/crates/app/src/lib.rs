@@ -380,6 +380,8 @@ mod phone_terminals;
 mod plan_motion_tests;
 #[cfg(test)]
 mod poll_idle_tests;
+#[cfg(test)]
+mod pointer_cursor_tests;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]

@@ -15,6 +15,10 @@ use super::floating::{Placement, anchor};
 use super::{Close, popover_surface};
 use crate::type_::sans;
 
+/// The row highlight the pointer and the arrow keys share, in `foreground`: 8 %, up from the
+/// web's 6 % (a 13/255 change on the popover, too faint to see), still under the 10 % picked fill.
+pub const MENU_HIGHLIGHT: f32 = 0.08;
+
 pub enum MenuEntry {
     Label(String),
     Item(Box<MenuItem>),
@@ -162,7 +166,8 @@ impl MenuItem {
             .pl(if lane { 32.0 } else { 8.0 })
             .items_center()
             .radius(8.0)
-            .focus_highlight(if self.destructive { c.destructive.alpha(0.1) } else { c.foreground.alpha(0.06) })
+            .focus_highlight(if self.destructive { c.destructive.alpha(0.1) } else { c.foreground.alpha(MENU_HIGHLIGHT) })
+            .press(if self.destructive { c.destructive.alpha(0.06) } else { c.foreground.alpha(0.04) })
             .focusable(!self.disabled)
             .disabled(self.disabled);
         if let Some(on) = self.checked {

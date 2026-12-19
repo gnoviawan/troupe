@@ -346,7 +346,7 @@ impl State {
                 self.toasts.dismiss(old);
             }
             let toast = self.toasts.push(self.now, ToastKind::Message, "Saved to Notes", None);
-            self.toasts.lasts(toast, 2.0, self.now);
+            self.toasts.lasts(toast, 4.0, self.now);
             self.session.chat.notes.saved_toast = Some(toast);
         } else {
             self.open_notes_panel(project);

@@ -515,6 +515,9 @@ pub struct Lenses<S> {
     pub save_selection: fn(&mut S, &mut rune::Tx) -> bool,
     /// Select mode's Done (and Escape, and back): leaves the mode.
     pub exit_select: fn(&mut S),
+    /// The key of the element that holds a session's chat: its pane, or the quick chat's main
+    /// area. A card that takes focus as it appears takes it only from inside there.
+    pub chat_scope: fn(&S, &str) -> Option<String>,
 }
 
 /// The message a phone actions sheet acts on (`MessageActionsContextMenu`'s props).

@@ -12,6 +12,9 @@ use crate::type_::sans;
 pub const HEADER: f32 = 56.0;
 /// The phone's touch floor (`size-11`).
 pub const TOUCH: f32 = 44.0;
+/// What a tap adds over the 6 % hover wash, in `foreground`: a touch has no hover, so this is
+/// the feedback a tap shows (`active:bg-foreground/10`).
+pub const PRESS: f32 = 0.10;
 
 /// A ghost icon button in the header or the drawer: 44 px square, a 16 px glyph.
 pub fn icon_button(t: &Tokens, glyph: &'static Icon, label: &str) -> El {
@@ -23,7 +26,10 @@ pub fn icon_button(t: &Tokens, glyph: &'static Icon, label: &str) -> El {
         .center()
         .radius(8.0)
         .hover(c.foreground.alpha(0.06))
-        .child(icon(glyph, 16.0).color(c.foreground))
+        .press(c.foreground.alpha(PRESS))
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(icon(glyph, 16.0).color(c.foreground).a11y_hidden())
 }
 
 /// The header's title block: "Troupe" over the project line with its chevron, which opens
@@ -110,6 +116,9 @@ pub fn sheet_row_icon(t: &Tokens, glyph: El, label: &str, destructive: bool) -> 
         .items_center()
         .radius(10.0)
         .hover(c.foreground.alpha(0.06))
+        .press(c.foreground.alpha(PRESS))
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
         .child(glyph)
         .child(
             text(label.to_owned())
@@ -128,3 +137,6 @@ pub fn sheet_subtitle(t: &Tokens, line: &str) -> El {
             .color(t.colors.muted_foreground),
     )
 }
+
+#[cfg(test)]
+mod tests;

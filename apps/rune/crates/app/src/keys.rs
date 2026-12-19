@@ -368,19 +368,17 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                 ),
         )
         .child(
+            // A real ✕ the pointer can hit, with the Esc key it stands for beside it.
             row()
-                .key("shortcut-esc")
-                .role("button")
-                .label("Esc")
-                .px(8.0)
-                .py(4.0)
-                .radius(4.0)
+                .gap(8.0)
+                .items_center()
+                .child(ui::kbd(t, "Esc").a11y_hidden())
                 .child(
-                    text("Esc")
-                        .font(sans(12.0, 500.0, 16.0))
-                        .color(c.muted_foreground),
-                )
-                .on_press(|s: &mut State| s.close(MENU)),
+                    ui::quiet_icon_button(t, &theme::icons::X, "Close shortcut menu", 28.0, 14.0)
+                        .key("shortcut-close")
+                        .help("Close (Esc)")
+                        .on_press(|s: &mut State| s.close(MENU)),
+                ),
         );
     let mut list = col().key("shortcut-list").w_full().px(8.0).py(8.0).gap(4.0);
     for id in QUICK

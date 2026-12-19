@@ -107,6 +107,20 @@ impl State {
         tx.focus(format!("{}-field", host.key()), false);
     }
 
+    /// The key of what holds `session_id`'s chat: the workspace pane with its tab, or the quick
+    /// chat's main area. A question card takes focus as it appears only from inside there, where
+    /// Rune put the focus its composer had (`ui::chat::Lenses::chat_scope`).
+    pub(crate) fn chat_scope(&self, session_id: &str) -> Option<String> {
+        if self.quick_chat_tab().is_some_and(|tab| matches!(&tab, model::workspace::Tab::AgentChat { session_id: id, .. } if id == session_id)) {
+            return Some("quick-chat-main".to_owned());
+        }
+        let root = self.session.workspace.root();
+        model::workspace::leaves(root)
+            .into_iter()
+            .find(|leaf| leaf.tabs.iter().any(|tab| matches!(tab, model::workspace::Tab::AgentChat { session_id: id, .. } if id == session_id)))
+            .map(|leaf| format!("pane-{}", leaf.id))
+    }
+
     /// Hand focus back to the field without opening a one-line composer: a menu closed.
     pub(crate) fn refocus_field_quietly(&mut self, host: &Host, tx: &mut Tx) {
         self.draft_mut(host).quiet_focus = true;

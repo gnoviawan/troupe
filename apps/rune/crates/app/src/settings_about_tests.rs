@@ -351,6 +351,11 @@ fn save_and_restart_posts_the_answers_and_hands_off_to_the_restart_screen() {
         s.first_run.wizard.port = rune::TextEdit::new("99999");
         true
     });
+    // The form grows in from the loading card's height; until it settles the next group
+    // still overlaps the Save row.
+    for i in 0..30 {
+        rt.frame(0.05 * f64::from(i + 2));
+    }
     tap(&mut rt, "server-save");
     assert_eq!(rt.state.first_run.wizard.errors.get("port").map(String::as_str), Some("Enter a whole number between 1 and 65535."));
     assert_eq!(last_sent(&rt).map(|(tag, ..)| tag), Some(AboutFetch::ServerConfig), "nothing posted");
@@ -379,4 +384,19 @@ fn save_and_restart_posts_the_answers_and_hands_off_to_the_restart_screen() {
     });
     reply(&mut rt, AboutFetch::Apply, Ok(json!({ "host": "127.0.0.1", "port": 8196 })));
     assert!(present(&rt, "setup-restarting"), "the restart screen takes over");
+}
+
+/// Audit S8: the Server group's Advanced card sits in the group's right column with the
+/// settings card above it, not in a second, nested heading column.
+#[test]
+fn the_server_advanced_card_lines_up_with_the_card_above() {
+    let mut rt = about((1280.0, 800.0), true);
+    reply(&mut rt, AboutFetch::ServerConfig, Ok(config("127.0.0.1")));
+    for i in 0..30 {
+        rt.frame(0.05 * f64::from(i + 2));
+    }
+    let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).map(|e| e.rect).unwrap_or_else(|| panic!("no {key}"));
+    let (card, advanced) = (rect("server-card"), rect("server-advanced"));
+    assert_eq!((advanced[0], advanced[2]), (card[0], card[2]), "same left edge and width");
+    assert!(shows(&rt, "Advanced"), "the card's header names it");
 }

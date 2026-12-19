@@ -199,6 +199,28 @@ fn allows_other(shape: &Shape, allow_other: bool, q: &Field) -> bool {
     allow_other || shape.custom_for.contains_key(&q.name)
 }
 
+/// A question card takes focus as it first appears, on its first row (`first`), so the key
+/// hints its footer shows (arrows, digits, Escape) work at once. Its composer just left, and
+/// Rune handed that focus to a neighbour in the chat's pane, so it takes focus when nothing has
+/// it or it is inside the chat ([`Lenses::chat_scope`] of `session`), never from the rail, a
+/// side panel or another pane (a terminal, a field the user types in). Once per mount, not
+/// per frame, and not when focus is already in the card (`card_key`): Resume remounts it and
+/// hands focus to Minimize itself.
+pub(super) fn focus_on_appear<S: 'static>(card: El, card_key: String, session: impl Fn(&S) -> Option<String> + 'static, first: String, lenses: Lenses<S>) -> El {
+    card.on_mount(move |s: &mut S, tx: &mut Tx| {
+        if tx.focus_within(&card_key) {
+            return;
+        }
+        let scope = session(s).and_then(|session| (lenses.chat_scope)(s, &session));
+        let inside = tx.focused().is_none() || scope.is_some_and(|scope| tx.focus_within(&scope));
+        if !inside {
+            log::debug!("[chat] question card leaves focus on {:?}", tx.focused());
+            return;
+        }
+        tx.focus(first.clone(), false);
+    })
+}
+
 pub(super) fn option_key(name: &str, n: usize) -> String {
     format!("elicitation-option-{name}-{n}")
 }
@@ -472,7 +494,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
                 .child(body)
                 .child(row().h(20.0).items_center().child(mark))
                 .on_press(move |s: &mut S| (h.form)(s, &rid).question_pick(&field, &value, total));
-            if on { r.fill(c.primary.alpha(0.07)).border(1.0, c.primary.alpha(0.3)) } else { r.hover(c.foreground.alpha(0.03)) }
+            if on { r.fill(c.primary.alpha(0.07)).border(1.0, c.primary.alpha(0.3)) } else { r.hover(c.foreground.alpha(crate::base::button::GHOST_HOVER)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS)) }
         })
         .collect();
     if other_ok {
@@ -580,6 +602,9 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     footer = footer.child(el().grow(1.0)).child(right);
 
     let keys = cx.clone();
+    // With no options (a text answer only) Skip takes focus: the field would raise a phone's
+    // keyboard unasked.
+    let first = if q.options.is_empty() { "elicitation-q-skip".to_owned() } else { option_key(&q.name, 0) };
     let card = col()
         .key(format!("elicitation-{id}"))
         .role("dialog")
@@ -589,5 +614,8 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
         .child(header)
         .child(body)
         .child(footer);
+    let (acp, request) = (cx.lenses.acp, id.to_owned());
+    let session = move |s: &S| acp(s).pending_elicitations.values().find(|e| e.request_id == request).map(|e| e.session_id.clone());
+    let card = focus_on_appear(card, format!("elicitation-{id}"), session, first, cx.lenses);
     shadows(card.radius(16.0).border(1.0, c.border.alpha(0.6)).fill(c.card), &t.shadows.prompt_panel_shadow)
 }
