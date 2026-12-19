@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
@@ -33,7 +32,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -64,7 +62,7 @@ internal fun changedFileName(path: String): String = baseName(path).ifEmpty { pa
  */
 @Composable
 fun ChangesPanel(
-    state: ChangesUiState,
+    changes: ChangesUiState,
     onEvent: (WorkEvent) -> Unit,
     modifier: Modifier = Modifier,
     initialConfirm: Boolean = false,
@@ -72,15 +70,15 @@ fun ChangesPanel(
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     var phase by rememberSaveable { mutableStateOf(if (initialConfirm) DiscardPhase.Confirm else DiscardPhase.Idle) }
-    val files = state.files
+    val files = changes.files
     val fileCount = files.size
-    val error = state.error
-    val firstRead = state.phase == ChangesPhase.Loading
+    val error = changes.error
+    val firstRead = changes.phase == ChangesPhase.Loading
     val showRows = fileCount > 0 && error == null
     val showEmpty = fileCount == 0 && error == null && !firstRead
-    val capped = state.gitAvailable && fileCount > CHANGES_MAX_ROWS
+    val capped = changes.gitAvailable && fileCount > CHANGES_MAX_ROWS
     val visible = if (capped) files.take(CHANGES_MAX_ROWS) else files
-    val running = state.discarding
+    val running = changes.discarding
 
     Column(modifier.fillMaxWidth()) {
         if (firstRead && fileCount == 0) SkeletonRows()
@@ -99,8 +97,7 @@ fun ChangesPanel(
                         .heightIn(min = ChatRowMinHeight)
                         .background(pressFill(interaction), TroupeRadii.MdShape)
                         .clickable(interactionSource = interaction, indication = null, role = Role.Button) { onEvent(WorkEvent.OpenGit) }
-                        .wrapCenterVertically()
-                        .padding(start = 32.dp, end = 10.dp),
+                        .padding(start = 32.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
                 )
             }
         }
@@ -134,8 +131,8 @@ fun ChangesPanel(
             }
         }
 
-        val canDiscard = state.canDiscard
-        if (showRows && phase == DiscardPhase.Idle && !running && (canDiscard || state.gitAvailable)) {
+        val canDiscard = changes.canDiscard
+        if (showRows && phase == DiscardPhase.Idle && !running && (canDiscard || changes.gitAvailable)) {
             PanelFooter {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (canDiscard) {
@@ -143,16 +140,16 @@ fun ChangesPanel(
                             onClick = { phase = DiscardPhase.Confirm },
                             variant = TroupeButtonVariant.Ghost,
                             size = TroupeButtonSize.Sm,
-                            enabled = !state.turnActive,
+                            enabled = !changes.turnActive,
                             modifier = Modifier.semantics {
-                                if (state.turnActive) contentDescription = "Discard all. Stop the turn to discard"
+                                if (changes.turnActive) contentDescription = "Discard all. Stop the turn to discard"
                             },
                         ) {
-                            Text("Discard all", style = type.button, color = colors.destructive.copy(alpha = if (state.turnActive) 0.5f else 1f))
+                            Text("Discard all", style = type.button, color = colors.destructive.copy(alpha = if (changes.turnActive) 0.5f else 1f))
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    if (state.gitAvailable) OpenGitButton(onEvent)
+                    if (changes.gitAvailable) OpenGitButton(onEvent)
                 }
             }
         }
@@ -182,7 +179,7 @@ fun ChangesPanel(
                             },
                             variant = TroupeButtonVariant.Destructive,
                             size = TroupeButtonSize.Sm,
-                            enabled = !running && !state.turnActive,
+                            enabled = !running && !changes.turnActive,
                         ) {
                             if (running) {
                                 TroupeSpinner(size = 12.dp, tint = colors.destructiveForeground)
@@ -196,15 +193,13 @@ fun ChangesPanel(
             }
         }
 
-        if (showEmpty && state.gitAvailable) {
+        if (showEmpty && changes.gitAvailable) {
             PanelFooter {
                 Row { Spacer(Modifier.weight(1f)); OpenGitButton(onEvent) }
             }
         }
     }
 }
-
-private fun Modifier.wrapCenterVertically(): Modifier = this.then(Modifier.padding(vertical = 12.dp))
 
 @Composable
 private fun OpenGitButton(onEvent: (WorkEvent) -> Unit) {
@@ -325,6 +320,3 @@ private fun SkeletonRows() {
 /** The Changes summary the web popover title shows (`ChangesPanel.tsx:286-291`). */
 fun changesSummary(fileCount: Int, git: Boolean): String =
     if (git) "This chat · ${plural(fileCount, "file")}, not committed" else "This chat · ${plural(fileCount, "file")} edited"
-
-@Suppress("unused")
-private val unusedWeight = FontWeight.Medium
