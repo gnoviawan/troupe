@@ -115,7 +115,11 @@ internal fun ModelPill(picker: ModelPickerState, onClick: () -> Unit, modifier: 
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AgentGlyph(size = 14.dp, tint = if (picker.enabled) colors.foreground.copy(alpha = 0.8f) else colors.disabledForeground)
+        AgentGlyph(
+            logo = picker.agents.firstOrNull { it.id == picker.agentId }?.logo,
+            size = 14.dp,
+            tint = if (picker.enabled) colors.foreground.copy(alpha = 0.8f) else colors.disabledForeground,
+        )
         Text(
             picker.label,
             style = TroupeTheme.typography.row,

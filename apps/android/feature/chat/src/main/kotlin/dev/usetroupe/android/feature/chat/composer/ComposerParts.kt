@@ -266,10 +266,19 @@ internal fun SmallIconAction(
     }
 }
 
-/** The pill's agent glyph: the `Bot` fallback in `foreground` at 80% (`AgentGlyph.tsx:24-67`). */
+/**
+ * The pill's agent glyph (`AgentGlyph.tsx:24-67`): the agent's [logo], else the `Bot` fallback, in
+ * `foreground` at 80% unless the logo carries its own colours.
+ */
 @Composable
-internal fun AgentGlyph(modifier: Modifier = Modifier, size: Dp = 14.dp, tint: Color = TroupeTheme.colors.foreground.copy(alpha = 0.8f)) {
-    Icon(TroupeIcons.Bot, contentDescription = null, tint = tint, modifier = modifier.size(size))
+internal fun AgentGlyph(
+    logo: AgentLogoSpec? = null,
+    modifier: Modifier = Modifier,
+    size: Dp = 14.dp,
+    tint: Color = TroupeTheme.colors.foreground.copy(alpha = 0.8f),
+) {
+    val bot = @Composable { Icon(TroupeIcons.Bot, contentDescription = null, tint = tint, modifier = modifier.size(size)) }
+    if (logo == null) bot() else AgentLogo(logo, size, modifier, tint, placeholder = bot)
 }
 
 /**
