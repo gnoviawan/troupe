@@ -46,6 +46,7 @@ fun interface QrScanner {
 }
 
 /** ML Kit barcode scanning (`com.google.mlkit:barcode-scanning`, bundled model, offline). */
+@androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
 class MlKitQrScanner : QrScanner {
     private val client = BarcodeScanning.getClient()
 
