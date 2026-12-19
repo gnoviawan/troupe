@@ -47,6 +47,7 @@ fn child_run(body: RunBody) -> ChildRun {
         waiters: Vec::new(),
         capture: Arc::new(RunCapture::default()),
         queued_prompts: std::collections::VecDeque::new(),
+        durability: Default::default(),
     }
 }
 

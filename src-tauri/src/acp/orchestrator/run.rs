@@ -172,6 +172,20 @@ impl RunCapture {
     }
 }
 
+/// What the durable ledger holds of a run's last transition.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct RunDurability {
+    /// A terminal transition is staged but its write is not acknowledged
+    /// yet: reads (`subagent_status`, `subagent_wait`) still show this
+    /// earlier state, so no caller learns an outcome a crash could undo.
+    pub(crate) pending_from: Option<RunState>,
+    /// The terminal transition could not be saved, even after retries.
+    pub(crate) save_error: Option<String>,
+    /// Bumped when an interrupted run is cancelled: a host recovery that
+    /// read an older value must not resume it.
+    pub(crate) recovery_epoch: u64,
+}
+
 /// One orchestrated child run. The record is derived ([`ChildRun::record`]),
 /// never synced: state comes from the body, identity, workspace and result
 /// are carried.
@@ -215,6 +229,7 @@ pub(crate) struct ChildRun {
     /// Follow-up prompts queued while the run is live, delivered FIFO when the
     /// current turn ends.
     pub(crate) queued_prompts: VecDeque<QueuedPrompt>,
+    pub(crate) durability: RunDurability,
 }
 
 impl ChildRun {
@@ -411,8 +426,24 @@ impl ChildRun {
         }
     }
 
-    /// The engine-facing summary of the run.
+    /// The engine-facing summary of the run, as callers may see it: a
+    /// terminal transition whose write is not acknowledged reads as the
+    /// state before it.
     pub(crate) fn summary(&self) -> RunSummary {
+        let mut summary = self.final_summary();
+        if let Some(before) = self.durability.pending_from {
+            summary.state = before;
+            summary.ended_at = None;
+            summary.result = None;
+            summary.error =
+                (before == RunState::Interrupted).then(|| INTERRUPTED_ERROR.to_string());
+        }
+        summary
+    }
+
+    /// The summary of the run's latest transition, saved or not: the wake
+    /// notice and the task graph are built from it before they go out.
+    pub(crate) fn final_summary(&self) -> RunSummary {
         RunSummary {
             run: self.run.clone(),
             state: self.state(),
@@ -435,7 +466,7 @@ impl ChildRun {
                     end: RunEnd::Interrupted,
                     ..
                 } => Some(INTERRUPTED_ERROR.to_string()),
-                _ => None,
+                _ => self.durability.save_error.clone(),
             },
             workspace: Some(self.workspace.clone()),
             usage: self.usage(),
@@ -648,6 +679,7 @@ impl RunLedger {
                         let run = self.runs.get(id).filter(|run| {
                             !run.is_live()
                                 && !run.is_interrupted()
+                                && run.durability.pending_from.is_none()
                                 && !self.starting.contains_key(id)
                         })?;
                         Some(((run.ended_at_ms(), order), id))

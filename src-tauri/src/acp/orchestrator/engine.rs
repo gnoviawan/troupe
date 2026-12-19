@@ -504,6 +504,7 @@ impl OrchestratorEngine {
             waiters: Vec::new(),
             capture,
             queued_prompts: std::collections::VecDeque::new(),
+            durability: Default::default(),
         };
         self.ledger.lock().insert(entry);
 
@@ -645,7 +646,11 @@ impl OrchestratorEngine {
                 return Err(RunLookupError);
             }
             // An interrupted run resumes on its own: wait for its real end.
-            if !entry.is_live() && !entry.is_interrupted() {
+            // An end not yet on disk is not an end yet either.
+            if !entry.is_live()
+                && !entry.is_interrupted()
+                && entry.durability.pending_from.is_none()
+            {
                 None
             } else {
                 // A waiter whose caller timed out or hung up is dropped here,
@@ -667,7 +672,7 @@ impl OrchestratorEngine {
                     .lock()
                     .runs
                     .get(&run)
-                    .map(|entry| entry.state())
+                    .map(|entry| entry.summary().state)
                     .ok_or(RunLookupError)?;
                 Ok(WaitOutcome::TimedOut { state })
             }

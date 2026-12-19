@@ -327,7 +327,7 @@ async fn a_stop_cancels_an_interrupted_run_for_good() {
 }
 
 #[tokio::test]
-async fn deleting_the_parent_chat_cancels_its_interrupted_runs() {
+async fn deleting_the_parent_chat_forgets_its_runs() {
     let data = tempfile::tempdir().unwrap();
     let mine = RunId("sub-000000000004".to_string());
     let other = RunId("sub-000000000005".to_string());
@@ -337,8 +337,14 @@ async fn deleting_the_parent_chat_cancels_its_interrupted_runs() {
     );
     let engine = restored_engine(data.path(), running_entry(mine.as_str(), "chat-restored"));
 
-    engine.chat_deleted("chat-restored");
-    assert_eq!(stored(data.path(), &mine).state, LedgerState::Cancelled);
+    engine.chat_deleted("chat-restored").await;
+    assert!(
+        RunLedgerStore::open(data.path())
+            .get(mine.as_str())
+            .is_none(),
+        "no task or result of a deleted chat stays in the ledger"
+    );
+    assert!(engine.ledger.lock().runs.get(&mine).is_none());
     assert_eq!(
         stored(data.path(), &other).state,
         LedgerState::Interrupted,
@@ -390,5 +396,152 @@ async fn the_sweep_spares_only_worktrees_of_resumable_runs() {
         vec![std::path::PathBuf::from(
             "/tmp/repo/.termul/worktrees/sub-live"
         )]
+    );
+}
+
+/// Replace the ledger file with a directory, so every write fails.
+fn break_ledger(data: &std::path::Path) {
+    let path = data.join(FILE_NAME);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir_all(path.join("blocker")).unwrap();
+}
+
+fn mark_completed_unsaved(engine: &OrchestratorEngine, run: &RunId) {
+    let mut ledger = engine.ledger.lock();
+    let entry = ledger.runs.get_mut(run).unwrap();
+    entry.durability.pending_from = Some(RunState::Running);
+    entry.body = crate::acp::orchestrator::run::RunBody::Settled {
+        end: crate::acp::orchestrator::run::RunEnd::Completed,
+        at_ms: crate::acp::session_persistence::now_millis(),
+    };
+    entry.result = Some("the answer".to_string());
+}
+
+#[tokio::test]
+async fn an_end_is_not_observable_until_its_write_is_acknowledged() {
+    let data = tempfile::tempdir().unwrap();
+    let run = RunId("sub-000000000009".to_string());
+    let engine = restored_engine(data.path(), running_entry(run.as_str(), "chat-restored"));
+    mark_completed_unsaved(&engine, &run);
+
+    let status = engine
+        .status(restored_caller(), Some(vec![run.clone()]))
+        .unwrap();
+    assert_eq!(status[0].state, RunState::Running, "not on disk yet");
+    assert_eq!(status[0].result, None);
+
+    let waiting = {
+        let engine = Arc::clone(&engine);
+        let run = run.clone();
+        tokio::spawn(async move {
+            engine
+                .wait(restored_caller(), run, std::time::Duration::from_secs(10))
+                .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(
+        !waiting.is_finished(),
+        "a fresh wait does not see the end yet"
+    );
+
+    engine.publish_settled(std::slice::from_ref(&run), &Ok(()));
+    let WaitOutcome::Settled(summary) = waiting.await.unwrap().unwrap() else {
+        panic!("the acknowledged end resolves the wait");
+    };
+    assert_eq!(summary.state, RunState::Completed);
+    assert_eq!(summary.result.as_deref(), Some("the answer"));
+    assert_eq!(summary.error, None);
+}
+
+#[tokio::test]
+async fn an_end_the_disk_refuses_reaches_waiters_marked_not_saved() {
+    let data = tempfile::tempdir().unwrap();
+    let run = RunId("sub-000000000010".to_string());
+    let engine = restored_engine(data.path(), running_entry(run.as_str(), "chat-restored"));
+    break_ledger(data.path());
+
+    // The stop's Cancelled write fails, is retried, and still fails: the
+    // stop answers, and the run says its outcome was not saved.
+    let stopped = engine.stop_from_ui("chat-restored", run.as_str()).await;
+    assert!(
+        matches!(
+            stopped,
+            Some(Ok(crate::acp::orchestrator::StopOutcome::Sent))
+        ),
+        "{stopped:?}"
+    );
+    let status = engine
+        .status(restored_caller(), Some(vec![run.clone()]))
+        .unwrap();
+    assert_eq!(status[0].state, RunState::Cancelled);
+    let error = status[0].error.clone().unwrap_or_default();
+    assert!(error.contains("could not be saved"), "{error}");
+
+    // The disk recovers: the next write carries the cancel.
+    std::fs::remove_dir_all(data.path().join(FILE_NAME)).unwrap();
+    engine
+        .durable
+        .commit(engine.durable.snapshot_now())
+        .expect("the retry lands");
+    assert_eq!(stored(data.path(), &run).state, LedgerState::Cancelled);
+}
+
+#[tokio::test]
+async fn a_claimed_recovery_cannot_resume_a_run_cancelled_after_the_claim() {
+    let data = tempfile::tempdir().unwrap();
+    let run = RunId("sub-000000000011".to_string());
+    let engine = restored_engine(data.path(), running_entry(run.as_str(), "chat-restored"));
+    let owner = AgentId("agent-after-restart".to_string());
+
+    // 1. The recovery claims its continue and reads its epoch.
+    assert_eq!(
+        engine.durable.claim_continue(run.as_str(), &engine.boot_id),
+        crate::acp::orchestrator::ledger::ContinueClaim::Send
+    );
+    let epoch = engine.ledger.lock().runs[&run].durability.recovery_epoch;
+    // 2. A stop cancels the run before the recovery sends.
+    engine.stop_from_ui("chat-restored", run.as_str()).await;
+    // 3. The recovery's send is refused: the run never restarts.
+    let sent = engine
+        .send_with(
+            restored_caller(),
+            crate::acp::orchestrator::run::SendRequest {
+                subagent_id: run.0.clone(),
+                message: continue_prompt("summarize the logs"),
+                interrupt: false,
+            },
+            tokio_util::sync::CancellationToken::new(),
+            Some(crate::acp::orchestrator::send::HostResume {
+                sender: "Troupe",
+                epoch,
+            }),
+        )
+        .await;
+    assert!(
+        matches!(
+            sent,
+            Err(crate::acp::orchestrator::run::SendError::NotResumable(_))
+        ),
+        "{sent:?}"
+    );
+    assert!(!engine.ledger.lock().runs[&run].is_live());
+    assert_eq!(stored(data.path(), &run).state, LedgerState::Cancelled);
+    assert!(!engine.resume_interrupted(&run, owner).await);
+}
+
+#[tokio::test]
+async fn closing_the_parent_chat_cancels_its_interrupted_runs() {
+    let data = tempfile::tempdir().unwrap();
+    let run = RunId("sub-000000000012".to_string());
+    let engine = restored_engine(data.path(), running_entry(run.as_str(), "chat-restored"));
+
+    engine.chat_closed("chat-restored").await;
+    assert_eq!(stored(data.path(), &run).state, LedgerState::Cancelled);
+    assert!(
+        !engine
+            .resume_interrupted(&run, AgentId("agent-after-restart".to_string()))
+            .await,
+        "a reopened chat does not resume it"
     );
 }

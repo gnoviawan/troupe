@@ -14,8 +14,8 @@ use crate::acp::orchestrator::engine::{OrchestratorEngine, MAX_TASK_CHARS, SPAWN
 use crate::acp::orchestrator::lifecycle::{ChildLease, Reservation};
 use crate::acp::orchestrator::profiles::{self, SubagentApprovals, SubagentProfile};
 use crate::acp::orchestrator::run::{
-    bounded, CallerRef, QueuedPrompt, RunBody, RunCapture, RunEnd, RunId, RunState, SendError,
-    SendOutcome, SendRequest, Starting, MAX_QUEUED_PROMPTS,
+    bounded, CallerRef, ChildRun, QueuedPrompt, RunBody, RunCapture, RunEnd, RunId, RunState,
+    SendError, SendOutcome, SendRequest, Starting, MAX_QUEUED_PROMPTS,
 };
 use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspaceMode};
@@ -41,15 +41,16 @@ impl OrchestratorEngine {
         self.send_with(caller, req, abandoned, None).await
     }
 
-    /// The send path. `host_sender` is set by the host's own resume of an
-    /// interrupted run (`durable.rs`): it names the message's sender and is
-    /// the only caller that may resume an interrupted run.
+    /// The send path. `host` is set by the host's own resume of an
+    /// interrupted run (`durable.rs`): it names the message's sender, is the
+    /// only caller that may resume an interrupted run, and may resume
+    /// nothing else (see [`HostResume`]).
     pub(super) async fn send_with(
         self: &Arc<Self>,
         caller: CallerRef,
         req: SendRequest,
         abandoned: CancellationToken,
-        host_sender: Option<&str>,
+        host: Option<HostResume>,
     ) -> Result<SendOutcome, SendError> {
         let subagent_id = req.subagent_id.trim();
         if subagent_id.is_empty() || subagent_id.len() > crate::acp::subagents::MAX_ID_CHARS {
@@ -57,6 +58,8 @@ impl OrchestratorEngine {
         }
         // The host's continue prompt repeats a task of up to the same bound,
         // so only a caller's own message is held to it.
+        let host_sender = host.map(|host| host.sender);
+        let recovery_epoch = host.map(|host| host.epoch);
         let message_chars = req.message.chars().count();
         if req.message.trim().is_empty()
             || (host_sender.is_none() && message_chars > MAX_TASK_CHARS)
@@ -93,6 +96,11 @@ impl OrchestratorEngine {
                 };
                 if entry.parent_session_id != caller.session.0 {
                     return Err(SendError::NotFound);
+                }
+                if !recovery_matches(entry, recovery_epoch) {
+                    return Err(SendError::NotResumable(
+                        "the subagent was stopped before it resumed",
+                    ));
                 }
                 if entry.session() == Some(&caller.session)
                     && entry.child_agent() == Some(&caller.agent)
@@ -176,6 +184,7 @@ impl OrchestratorEngine {
                             workspace_mode: entry.workspace.mode,
                             session_id,
                             capture: entry.capture.clone(),
+                            recovery_epoch,
                         }))
                     }
                 }
@@ -362,6 +371,11 @@ impl OrchestratorEngine {
         if entry.root != meta.root {
             return Err(SendError::NotFound);
         }
+        if !recovery_matches(entry, meta.recovery_epoch) {
+            return Err(SendError::NotResumable(
+                "the subagent was stopped before it resumed",
+            ));
+        }
         match &entry.body {
             RunBody::Settled {
                 end: RunEnd::Completed | RunEnd::Cancelled | RunEnd::Interrupted,
@@ -490,6 +504,13 @@ impl OrchestratorEngine {
             let Some(entry) = ledger.runs.get_mut(run) else {
                 return Err(SendError::NotFound);
             };
+            // Checked under the lock a cancel takes too: a stop that landed
+            // after the check above still keeps the run from going live.
+            if cancel.is_cancelled() || !recovery_matches(entry, meta.recovery_epoch) {
+                return Err(SendError::SpawnFailed(
+                    "the subagent was stopped while resuming".to_string(),
+                ));
+            }
             let snapshot = PreviousRunState {
                 body: entry.body.clone(),
                 result: entry.result.clone(),
@@ -613,6 +634,27 @@ struct ResumeMeta {
     workspace_mode: SubagentWorkspaceMode,
     session_id: SessionId,
     capture: Arc<RunCapture>,
+    /// Set for a host recovery: the recovery epoch it was authorized with.
+    recovery_epoch: Option<u64>,
+}
+
+/// The host's own resume of an interrupted run after a restart.
+#[derive(Clone, Copy)]
+pub(crate) struct HostResume {
+    /// The sender the parent chat's transcript shows.
+    pub(crate) sender: &'static str,
+    /// The run's recovery epoch when the continue was claimed. The resume
+    /// goes ahead only while the run is still interrupted with this epoch:
+    /// a stop or chat close/delete in between cancels it and bumps the
+    /// epoch, so an authorized recovery cannot resurrect a cancelled run.
+    pub(crate) epoch: u64,
+}
+
+/// Whether `entry` may be resumed by this send: always for a caller's own
+/// send; for a host recovery only while still interrupted at its epoch.
+fn recovery_matches(entry: &ChildRun, recovery_epoch: Option<u64>) -> bool {
+    recovery_epoch
+        .is_none_or(|epoch| entry.is_interrupted() && entry.durability.recovery_epoch == epoch)
 }
 
 struct ResumeChecks {

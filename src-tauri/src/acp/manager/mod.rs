@@ -2728,7 +2728,7 @@ impl AcpManager {
         persistence.delete_session(session_id).await?;
         // A deleted chat's interrupted subagent runs are never resumed.
         if let Some(engine) = crate::acp::orchestrator::installed() {
-            engine.chat_deleted(session_id);
+            engine.chat_deleted(session_id).await;
         }
         Ok(())
     }

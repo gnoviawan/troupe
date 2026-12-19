@@ -308,9 +308,10 @@ impl OrchestratorEngine {
     /// enqueue a wake notice for the root chat when applicable.
     pub(super) async fn finish(self: &Arc<Self>, run: &RunId, end: RunEnd) {
         let graph_end = end.clone();
-        // Waiters wake only once the settle is on disk.
-        let (write, waiters);
-        let (parent_agent, mut record, content, base_commit, root, wake_draft, graph_effects) = {
+        // Readers, waiters, the card and the wake see the settle only once
+        // it is on disk (`persist_settled`).
+        let write;
+        let (parent_agent, mut record, content, base_commit, root, mut wake_draft, graph_effects) = {
             let mut ledger = self.ledger.lock();
             let Some(entry) = ledger.runs.get_mut(run) else {
                 return;
@@ -322,10 +323,11 @@ impl OrchestratorEngine {
                 (RunEnd::Cancelled, Some(StopOrigin::Parent | StopOrigin::User)) => false,
             };
             let settled_at = now_millis();
+            let before = entry.summary().state;
             if !entry.settle(end, settled_at) {
                 return;
             }
-            waiters = std::mem::take(&mut entry.waiters);
+            entry.durability.pending_from = Some(before);
             if entry.result.is_none() {
                 let text = entry.capture.result_text();
                 entry.result = (!text.is_empty()).then_some(text);
@@ -336,7 +338,7 @@ impl OrchestratorEngine {
                 .clone()
                 .filter(|_| entry.workspace.mode == SubagentWorkspaceMode::Worktree);
             let root = entry.root.clone();
-            let summary = entry.summary();
+            let summary = entry.final_summary();
             let graph_outcome = match graph_end {
                 RunEnd::Completed => TaskRunOutcome::Completed {
                     result: summary.result.clone(),
@@ -384,9 +386,21 @@ impl OrchestratorEngine {
                 graph_effects,
             )
         };
-        self.durable.commit_logged(write);
-        for waiter in waiters {
-            let _ = waiter.send(());
+        if self
+            .persist_settled(std::slice::from_ref(run), write)
+            .await
+            .is_err()
+        {
+            if let Some((_, WakeNotice::Settled { error, .. })) = wake_draft.as_mut() {
+                if error.is_none() {
+                    *error = self
+                        .ledger
+                        .lock()
+                        .runs
+                        .get(run)
+                        .and_then(|entry| entry.durability.save_error.clone());
+                }
+            }
         }
         let graph_line = graph_effects.wake_line();
         {
@@ -482,6 +496,17 @@ impl OrchestratorEngine {
         root: &str,
         origin: StopOrigin,
     ) -> Option<Result<StopOutcome, StopError>> {
+        // Waiting to be resumed after a restart (a host recovery may hold a
+        // reservation): the stop cancels it for good.
+        let interrupted = self
+            .ledger
+            .lock()
+            .runs
+            .get(run)
+            .is_some_and(|entry| entry.root == root && entry.is_interrupted());
+        if interrupted {
+            return Some(Ok(self.stop_interrupted(run).await));
+        }
         let (cancel, starting) = {
             let mut ledger = self.ledger.lock();
             let starting = ledger.starting.get(run).map(|start| start.cancel.clone());
@@ -499,12 +524,6 @@ impl OrchestratorEngine {
             };
             if entry.root != root {
                 return None;
-            }
-            if entry.is_interrupted() && starting.is_none() {
-                // Waiting to be resumed after a restart: the stop cancels it
-                // for good, once the lock is released.
-                drop(ledger);
-                return Some(Ok(self.stop_interrupted(run)));
             }
             if !entry.is_live() && starting.is_none() {
                 return Some(Ok(StopOutcome::AlreadyEnded));
@@ -579,7 +598,8 @@ impl OrchestratorEngine {
             .await
     }
 
-    /// Stop every live run of a closed chat and dispose its wake mailbox.
+    /// Stop every live run of a closed chat, cancel its interrupted ones
+    /// (a reopen must not resume them), and dispose its wake mailbox.
     pub(crate) async fn chat_closed(self: &Arc<Self>, root: &str) {
         let (runs, starts) = {
             let mut ledger = self.ledger.lock();
@@ -595,6 +615,13 @@ impl OrchestratorEngine {
         };
         self.wake.dispose_root(root);
         self.drop_task_graph(root);
+        let interrupted = self.cancel_interrupted_of_root(root).await;
+        if interrupted > 0 {
+            log::info!(
+                "[orchestrator] chat {} closed: cancelled {interrupted} interrupted run(s)",
+                crate::logging::redact_session_id(root)
+            );
+        }
         if starts > 0 {
             log::info!(
                 "[orchestrator] chat {} closed: cancelled {starts} start(s)",
@@ -643,7 +670,7 @@ impl OrchestratorEngine {
         // One write for the whole teardown: the newest snapshot holds every
         // run settled here.
         let mut write = None;
-        let mut waiters = Vec::new();
+        let mut settled = Vec::new();
         let (cards, children) = {
             let mut ledger = self.ledger.lock();
             ledger.cancel_starts(|start| &start.parent_agent == agent);
@@ -656,10 +683,12 @@ impl OrchestratorEngine {
                     continue;
                 };
                 children.extend(entry.child_agent().cloned());
+                let before = entry.summary().state;
                 if !entry.settle(RunEnd::Cancelled, now_millis()) {
                     continue;
                 }
-                waiters.append(&mut entry.waiters);
+                entry.durability.pending_from = Some(before);
+                settled.push(run.clone());
                 let root = entry.root.clone();
                 write = Some(
                     self.durable
@@ -685,10 +714,7 @@ impl OrchestratorEngine {
             (cards, children)
         };
         if let Some(write) = write {
-            self.durable.commit_logged(write);
-        }
-        for waiter in waiters {
-            let _ = waiter.send(());
+            self.persist_teardown(write, settled);
         }
         if !cards.is_empty() {
             log::info!(

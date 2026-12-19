@@ -613,6 +613,7 @@ async fn ownership_failed_run_and_input_limits_are_enforced() {
         waiters: Vec::new(),
         capture: Arc::new(RunCapture::default()),
         queued_prompts: std::collections::VecDeque::new(),
+        durability: Default::default(),
     };
     {
         let mut ledger = engine.ledger.lock();

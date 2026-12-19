@@ -180,6 +180,7 @@ impl LedgerEntry {
             waiters: Vec::new(),
             capture: std::sync::Arc::new(RunCapture::default()),
             queued_prompts: std::collections::VecDeque::new(),
+            durability: Default::default(),
         }
     }
 }
@@ -350,6 +351,27 @@ impl RunLedgerStore {
         self.snapshot(&mut runs)
     }
 
+    /// Forget every run of a deleted chat except live ones (their settle
+    /// writes them again; the chat close stopped them).
+    pub(crate) fn stage_remove_root(&self, root: &str) -> Option<LedgerWrite> {
+        let mut runs = self.runs.lock();
+        let before = runs.entries.len();
+        runs.entries
+            .retain(|_, entry| entry.root_chat_id != root || entry.state == LedgerState::Running);
+        (runs.entries.len() != before).then(|| self.snapshot(&mut runs))
+    }
+
+    /// A snapshot of the store as it is, to retry a failed write with.
+    pub(crate) fn snapshot_now(&self) -> LedgerWrite {
+        let mut runs = self.runs.lock();
+        self.snapshot(&mut runs)
+    }
+
+    /// Whether every write is refused (see [`Self::open`]).
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.read_only.is_some()
+    }
+
     /// Forget a run that never became visible (an abandoned start).
     pub(crate) fn stage_remove(&self, run: &str) -> Option<LedgerWrite> {
         let mut runs = self.runs.lock();
@@ -436,7 +458,10 @@ impl RunLedgerStore {
         }
     }
 
-    /// Write a snapshot unless a newer one is already on disk.
+    /// Write a snapshot unless a newer one is already on disk. Success means
+    /// the replacement and its directory sync both completed: a file that
+    /// reads back right after a failed sync is not durable, so it is an
+    /// error (the claim path relies on this).
     pub(crate) fn commit(&self, write: LedgerWrite) -> Result<(), String> {
         let mut written = self.written.lock();
         if write.generation <= *written {
@@ -449,19 +474,19 @@ impl RunLedgerStore {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        if let Err(error) = atomic_file::replace_private(path, &bytes) {
-            if !std::fs::read(path).is_ok_and(|on_disk| on_disk == bytes) {
-                return Err(format!("the run ledger could not be saved: {error}"));
-            }
-        }
+        atomic_file::replace_private(path, &bytes)
+            .map_err(|error| format!("the run ledger could not be saved: {error}"))?;
         *written = write.generation;
         Ok(())
     }
 
-    /// [`Self::commit`], logging a failure.
+    /// [`Self::commit`] for a non-terminal transition, logging a failure.
+    /// Nothing is lost by not retrying here: the change stays in memory and
+    /// the next write (each one is the whole store) carries it. Terminal
+    /// transitions go through the engine's retrying `persist_settled`.
     pub(crate) fn commit_logged(&self, write: LedgerWrite) {
         if let Err(error) = self.commit(write) {
-            log::warn!("[orchestrator] {error}");
+            log::error!("[orchestrator] {error}; the next ledger write retries it");
         }
     }
 }
