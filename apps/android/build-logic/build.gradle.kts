@@ -1,0 +1,41 @@
+plugins {
+    `kotlin-dsl`
+}
+
+dependencies {
+    // implementation, not compileOnly: every module then builds with exactly these plugin versions.
+    implementation(libs.android.gradle.plugin)
+    implementation(libs.kotlin.gradle.plugin)
+    implementation(libs.compose.compiler.gradle.plugin)
+    implementation(libs.kotlin.serialization.gradle.plugin)
+    implementation(libs.roborazzi.gradle.plugin)
+}
+
+gradlePlugin {
+    plugins {
+        register("jvmLibrary") {
+            id = "troupe.jvm.library"
+            implementationClass = "TroupeJvmLibraryPlugin"
+        }
+        register("androidLibrary") {
+            id = "troupe.android.library"
+            implementationClass = "TroupeAndroidLibraryPlugin"
+        }
+        register("androidCompose") {
+            id = "troupe.android.compose"
+            implementationClass = "TroupeAndroidComposePlugin"
+        }
+        register("androidFeature") {
+            id = "troupe.android.feature"
+            implementationClass = "TroupeAndroidFeaturePlugin"
+        }
+        register("androidApplication") {
+            id = "troupe.android.application"
+            implementationClass = "TroupeAndroidApplicationPlugin"
+        }
+        register("androidScreenshots") {
+            id = "troupe.android.screenshots"
+            implementationClass = "TroupeAndroidScreenshotsPlugin"
+        }
+    }
+}

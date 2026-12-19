@@ -1,0 +1,85 @@
+name: Android
+
+# Builds the Android app in apps/android: debug APK, JVM unit and Roborazzi
+# screenshot tests, Android lint. Uploads the APK, screenshots and reports.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [feat/android, dev]
+    paths:
+      - '.github/workflows/android.yml'
+      - 'apps/android/**'
+  push:
+    branches: [feat/android]
+    paths:
+      - '.github/workflows/android.yml'
+      - 'apps/android/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Assemble, test and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/feat/android' }}
+
+      - name: Assemble debug APK
+        run: ./gradlew assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: app-debug-apk
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Unit and screenshot tests
+        # Records screenshots rather than verifying them until a baseline is committed.
+        run: ./gradlew testDebugUnitTest -Proborazzi.test.record=true
+
+      - name: Lint
+        run: ./gradlew lintDebug
+
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: screenshots
+          path: apps/android/**/build/outputs/roborazzi/
+          if-no-files-found: warn
+
+      - name: Upload test and lint reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: reports
+          path: |
+            apps/android/**/build/reports/
+            apps/android/**/build/test-results/
+          if-no-files-found: warn
