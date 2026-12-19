@@ -1,0 +1,354 @@
+package dev.usetroupe.android.core.model
+
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+
+/**
+ * A typed `/ws` event payload. The wire `type` is the host event name without `acp:`; the
+ * payload structs are in `src-tauri/src/acp/events.rs` unless noted. A type this model does
+ * not cover decodes to [Unknown], a known type whose payload does not fit to [Malformed].
+ */
+sealed interface SessionEvent {
+    val type: WsEventType
+
+    /** Connection-level: the socket must authenticate (`ws/relay/mod.rs`). Payload `{}`. */
+    data object AuthRequired : SessionEvent {
+        override val type: WsEventType get() = WsEventType.AuthRequired
+    }
+
+    /** Connection-level: the signed-auth challenge (`payloads.rs` `AuthChallenge`). */
+    data class AuthChallengeReceived(val challenge: AuthChallenge) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.AuthChallenge
+    }
+
+    /** `session_created`: seeds the pickers. */
+    @Serializable
+    data class SessionCreated(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val modes: SessionModeState? = null,
+        val models: SessionModelState? = null,
+        val configOptions: List<SessionConfigOption>? = null,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.SessionCreated
+    }
+
+    /**
+     * `user_prompt`: the host's echo of an accepted prompt, before any event of its turn
+     * (`src-tauri/src/web/prompt_turn.rs`). Bubble id `turn:<turnId>`.
+     */
+    @Serializable
+    data class UserPrompt(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val turnId: TurnId? = null,
+        val content: List<ContentBlock>,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.UserPrompt
+    }
+
+    /**
+     * `message_chunk` (lossy). [role] tells visible text (`agent`) from reasoning (`thought`).
+     * Same [messageId] = one bubble. A non-empty [parentToolCallId] is subagent text.
+     */
+    @Serializable
+    data class MessageChunk(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val role: ChunkRole,
+        val content: ContentBlock,
+        val messageId: String? = null,
+        val parentToolCallId: String? = null,
+        val sender: String? = null,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.MessageChunk
+    }
+
+    /** `tool_call`: a new card keyed by `toolCallId`. */
+    @Serializable
+    data class ToolCallStarted(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val toolCall: ToolCall,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.ToolCall
+    }
+
+    /** `tool_call_update` (lossy): merge into the card. */
+    @Serializable
+    data class ToolCallUpdated(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val update: ToolCallUpdate,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.ToolCallUpdate
+    }
+
+    /** `plan_update` (lossy): newest wins. */
+    @Serializable
+    data class PlanUpdated(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val plan: Plan,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.PlanUpdate
+    }
+
+    /** `prompt_complete` (idempotent, dedupe by [turnId]): ends "running". */
+    @Serializable
+    data class PromptCompleted(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val stopReason: StopReason,
+        val turnId: TurnId? = null,
+        val error: TurnErrorSummary? = null,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.PromptComplete
+    }
+
+    /** `session_info_update`. [title] is tri-state on the wire. */
+    @Serializable(with = SessionInfoUpdatedSerializer::class)
+    data class SessionInfoUpdated(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val title: TitleChange = TitleChange.Unchanged,
+        val compaction: CompactionNotice? = null,
+        /** Absent = no change, [JsonNull] = clear the retry line, else the retry notice. */
+        val retry: JsonElement? = null,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.SessionInfoUpdate
+    }
+
+    /** `local_title_generated` (no `agentId`): the durable title record (`src-tauri/src/acp/manager/history.rs`). */
+    @Serializable
+    data class LocalTitleGenerated(val sessionId: SessionId, val title: String) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.LocalTitleGenerated
+    }
+
+    /** `agent_working`: busy outside a turn. Live only. */
+    @Serializable
+    data class AgentWorking(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val working: Boolean,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.AgentWorking
+    }
+
+    /** `agent_error`: non-fatal. */
+    @Serializable
+    data class AgentError(
+        val agentId: AgentId,
+        val sessionId: SessionId? = null,
+        val message: String,
+        val code: Long? = null,
+        val data: JsonElement? = null,
+        val providerCode: String? = null,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.AgentError
+    }
+
+    /**
+     * `permission_request`, also restored from `pendingPermissions`. A host browser-consent
+     * ticket (`requestId` starting `host:`) has no [agentId] and a `null` tool call id.
+     */
+    @Serializable
+    data class PermissionRequested(
+        val agentId: AgentId? = null,
+        val sessionId: SessionId,
+        val requestId: String,
+        val toolCall: ToolCallUpdate,
+        val options: List<PermissionOption>,
+        val turnId: TurnId? = null,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.PermissionRequest
+
+        val isHostTicket: Boolean get() = requestId.startsWith("host:")
+    }
+
+    /** `permission_resolved`: remove the card everywhere (`src-tauri/src/web/sink/tickets.rs`). */
+    @Serializable
+    data class PermissionResolved(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val requestId: String,
+        val answeredBy: String? = null,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.PermissionResolved
+    }
+
+    /** `models_update`: replaces the model list. */
+    @Serializable
+    data class ModelsUpdated(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val models: SessionModelState,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.ModelsUpdate
+    }
+
+    /** `mode_update`. */
+    @Serializable
+    data class ModeUpdated(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val currentModeId: String,
+        val availableModes: List<SessionMode>? = null,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.ModeUpdate
+    }
+
+    /** `config_options_update`: model picker = `category: "model"`, thinking = `"thought_level"`. */
+    @Serializable
+    data class ConfigOptionsUpdated(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val configOptions: List<SessionConfigOption>,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.ConfigOptionsUpdate
+    }
+
+    /** An event type this model does not cover; the payload is kept verbatim. */
+    data class Unknown(override val type: WsEventType, val payload: JsonElement) : SessionEvent
+
+    /** A covered event type whose payload does not decode; kept so the stream never fails on it. */
+    data class Malformed(override val type: WsEventType, val payload: JsonElement, val reason: String) : SessionEvent
+}
+
+/** The failure behind an `error` or `timeout` terminator (`events.rs` `TurnErrorSummary`). */
+@Serializable
+data class TurnErrorSummary(val message: String, val code: Long? = null, val providerCode: String? = null)
+
+/** A compaction marker on `session_info_update` (`events.rs` `OpenCodeCompactionNotice`). */
+@Serializable
+data class CompactionNotice(
+    val status: String,
+    val messageId: String? = null,
+    val reason: String? = null,
+    val errorMessage: String? = null,
+)
+
+/** `session_info_update.title`: absent = [Unchanged], `null` = [Cleared], a string = [Set]. */
+sealed interface TitleChange {
+    data object Unchanged : TitleChange
+
+    data object Cleared : TitleChange
+
+    data class Set(val title: String) : TitleChange
+}
+
+internal object SessionInfoUpdatedSerializer :
+    JsonTreeSerializer<SessionEvent.SessionInfoUpdated>("dev.usetroupe.android.core.model.SessionInfoUpdated") {
+    @Serializable
+    private data class Fields(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val compaction: CompactionNotice? = null,
+    )
+
+    override fun fromJson(element: JsonElement, json: Json): SessionEvent.SessionInfoUpdated {
+        val obj = element.asObject("session_info_update")
+        val fields = json.decodeFromJsonElement(Fields.serializer(), obj)
+        val title = when (val raw = obj["title"]) {
+            null -> TitleChange.Unchanged
+            JsonNull -> TitleChange.Cleared
+            else -> TitleChange.Set(
+                obj.string("title") ?: throw SerializationException("title is not a string: $raw"),
+            )
+        }
+        return SessionEvent.SessionInfoUpdated(fields.agentId, fields.sessionId, title, fields.compaction, obj["retry"])
+    }
+
+    override fun toJson(value: SessionEvent.SessionInfoUpdated, json: Json): JsonElement = buildJsonObject {
+        val fields = json.encodeToJsonElement(
+            Fields.serializer(),
+            Fields(value.agentId, value.sessionId, value.compaction),
+        ) as JsonObject
+        fields.forEach { (key, field) -> put(key, field) }
+        when (val title = value.title) {
+            TitleChange.Unchanged -> Unit
+            TitleChange.Cleared -> put("title", JsonNull)
+            is TitleChange.Set -> put("title", JsonPrimitive(title.title))
+        }
+        value.retry?.let { put("retry", it) }
+    }
+}
+
+/** Types `/ws` event payloads. */
+object SessionEvents {
+    /** Types one payload. Never throws: see [SessionEvent.Unknown] and [SessionEvent.Malformed]. */
+    fun decode(type: WsEventType, payload: JsonElement): SessionEvent {
+        val serializer = serializerFor(type)
+        val decoded = when {
+            type == WsEventType.AuthRequired -> runCatching { SessionEvent.AuthRequired }
+            type == WsEventType.AuthChallenge -> runCatching {
+                SessionEvent.AuthChallengeReceived(TroupeJson.decodeFromJsonElement(AuthChallenge.serializer(), payload))
+            }
+            serializer != null -> runCatching { TroupeJson.decodeFromJsonElement(serializer, payload) }
+            else -> return SessionEvent.Unknown(type, payload)
+        }
+        return decoded.getOrElse { SessionEvent.Malformed(type, payload, it.message ?: it.toString()) }
+    }
+
+    /** The payload JSON of [event], as the host writes it. */
+    fun encode(event: SessionEvent): JsonElement = when (event) {
+        SessionEvent.AuthRequired -> JsonObject(emptyMap())
+        is SessionEvent.AuthChallengeReceived ->
+            TroupeJson.encodeToJsonElement(AuthChallenge.serializer(), event.challenge)
+        is SessionEvent.SessionCreated -> TroupeJson.encodeToJsonElement(SessionEvent.SessionCreated.serializer(), event)
+        is SessionEvent.UserPrompt -> TroupeJson.encodeToJsonElement(SessionEvent.UserPrompt.serializer(), event)
+        is SessionEvent.MessageChunk -> TroupeJson.encodeToJsonElement(SessionEvent.MessageChunk.serializer(), event)
+        is SessionEvent.ToolCallStarted ->
+            TroupeJson.encodeToJsonElement(SessionEvent.ToolCallStarted.serializer(), event)
+        is SessionEvent.ToolCallUpdated ->
+            TroupeJson.encodeToJsonElement(SessionEvent.ToolCallUpdated.serializer(), event)
+        is SessionEvent.PlanUpdated -> TroupeJson.encodeToJsonElement(SessionEvent.PlanUpdated.serializer(), event)
+        is SessionEvent.PromptCompleted ->
+            TroupeJson.encodeToJsonElement(SessionEvent.PromptCompleted.serializer(), event)
+        is SessionEvent.SessionInfoUpdated -> TroupeJson.encodeToJsonElement(SessionInfoUpdatedSerializer, event)
+        is SessionEvent.LocalTitleGenerated ->
+            TroupeJson.encodeToJsonElement(SessionEvent.LocalTitleGenerated.serializer(), event)
+        is SessionEvent.AgentWorking -> TroupeJson.encodeToJsonElement(SessionEvent.AgentWorking.serializer(), event)
+        is SessionEvent.AgentError -> TroupeJson.encodeToJsonElement(SessionEvent.AgentError.serializer(), event)
+        is SessionEvent.PermissionRequested ->
+            TroupeJson.encodeToJsonElement(SessionEvent.PermissionRequested.serializer(), event)
+        is SessionEvent.PermissionResolved ->
+            TroupeJson.encodeToJsonElement(SessionEvent.PermissionResolved.serializer(), event)
+        is SessionEvent.ModelsUpdated -> TroupeJson.encodeToJsonElement(SessionEvent.ModelsUpdated.serializer(), event)
+        is SessionEvent.ModeUpdated -> TroupeJson.encodeToJsonElement(SessionEvent.ModeUpdated.serializer(), event)
+        is SessionEvent.ConfigOptionsUpdated ->
+            TroupeJson.encodeToJsonElement(SessionEvent.ConfigOptionsUpdated.serializer(), event)
+        is SessionEvent.Unknown -> event.payload
+        is SessionEvent.Malformed -> event.payload
+    }
+
+    /** The event as a full envelope, for fakes and tests. */
+    fun envelope(sid: SessionId?, seq: Long, event: SessionEvent): WsEvent = WsEvent(sid, seq, event.type, encode(event))
+
+    private fun serializerFor(type: WsEventType): DeserializationStrategy<SessionEvent>? = when (type) {
+        WsEventType.SessionCreated -> SessionEvent.SessionCreated.serializer()
+        WsEventType.UserPrompt -> SessionEvent.UserPrompt.serializer()
+        WsEventType.MessageChunk -> SessionEvent.MessageChunk.serializer()
+        WsEventType.ToolCall -> SessionEvent.ToolCallStarted.serializer()
+        WsEventType.ToolCallUpdate -> SessionEvent.ToolCallUpdated.serializer()
+        WsEventType.PlanUpdate -> SessionEvent.PlanUpdated.serializer()
+        WsEventType.PromptComplete -> SessionEvent.PromptCompleted.serializer()
+        WsEventType.SessionInfoUpdate -> SessionInfoUpdatedSerializer
+        WsEventType.LocalTitleGenerated -> SessionEvent.LocalTitleGenerated.serializer()
+        WsEventType.AgentWorking -> SessionEvent.AgentWorking.serializer()
+        WsEventType.AgentError -> SessionEvent.AgentError.serializer()
+        WsEventType.PermissionRequest -> SessionEvent.PermissionRequested.serializer()
+        WsEventType.PermissionResolved -> SessionEvent.PermissionResolved.serializer()
+        WsEventType.ModelsUpdate -> SessionEvent.ModelsUpdated.serializer()
+        WsEventType.ModeUpdate -> SessionEvent.ModeUpdated.serializer()
+        WsEventType.ConfigOptionsUpdate -> SessionEvent.ConfigOptionsUpdated.serializer()
+        else -> null
+    }
+}
