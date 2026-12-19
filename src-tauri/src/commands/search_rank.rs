@@ -16,13 +16,21 @@ pub(crate) const CANDIDATE_POOL: usize = 20_000;
 /// The query as a glob subsequence (`usechat` becomes `u*s*e*c*h*a*t`), each character
 /// escaped so glob metacharacters match literally. Spaces and dashes are left out: the scorer
 /// reads either as a word break that matches the other, so the glob must not demand the
-/// literal character.
+/// literal character. A `/` may stand for several folders (`chat/use` finds
+/// `chat/foo/use.ts`, which the path scorer accepts), so it becomes `/**/`.
 pub(crate) fn subsequence_glob(query: &str) -> String {
     let mut glob = String::with_capacity(query.len() * 3);
+    let mut after_folder = false;
     for ch in query.chars().filter(|c| !c.is_whitespace() && *c != '-') {
-        if !glob.is_empty() {
+        if ch == '/' {
+            glob.push_str(if glob.is_empty() { "/**/*" } else { "*/**/*" });
+            after_folder = true;
+            continue;
+        }
+        if !glob.is_empty() && !after_folder {
             glob.push('*');
         }
+        after_folder = false;
         if matches!(ch, '*' | '?' | '[' | ']' | '{' | '}' | '\\') {
             glob.push('\\');
         }

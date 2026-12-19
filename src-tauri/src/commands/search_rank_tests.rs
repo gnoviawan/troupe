@@ -30,6 +30,8 @@ fn the_glob_is_the_query_as_an_escaped_subsequence() {
     // The scorer reads a space or dash as a word break that matches either.
     assert_eq!(subsequence_glob("use chat"), "u*s*e*c*h*a*t");
     assert_eq!(subsequence_glob("use-chat"), "u*s*e*c*h*a*t");
+    // A folder separator can span nested folders.
+    assert_eq!(subsequence_glob("chat/use"), "c*h*a*t*/**/*u*s*e");
 }
 
 #[test]
