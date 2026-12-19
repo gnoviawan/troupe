@@ -1730,6 +1730,7 @@ fn read_chat_metadata(
         kind: crate::acp::session_persistence::SessionKind::Project,
         quick_chat_id: None,
         started_by: None,
+        mcp_server_ids: None,
     }
 }
 

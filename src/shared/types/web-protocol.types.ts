@@ -346,6 +346,8 @@ export const WS_COMMAND_CLASSES: Readonly<
   set_default_project: ['idempotent', null],
   subagent_settings_get: ['read', null],
   subagent_settings_set: ['idempotent', null],
+  get_chat_mcp_servers: ['read', null],
+  set_chat_mcp_servers: ['idempotent', null],
   record_agent_switch: ['command', 'payload'],
   mark_chat_read: ['idempotent', null],
   watch: ['read', null],

@@ -200,6 +200,14 @@ wire_enum! {
         // its value) and answers the new view. One host engine serves every chat.
         SubagentSettingsGet = "subagent_settings_get",
         SubagentSettingsSet = "subagent_settings_set",
+        // A chat's saved MCP server list: ids of entries of the host's MCP
+        // server list, never configs. `get` `{ sessionId }` and `set`
+        // `{ sessionId, serverIds: [id] | null }` both answer `{ sessionId,
+        // serverIds, maxServers }`. A new list applies on the chat's next
+        // launch or reopen. `VALIDATION_ERROR` for more than 64 ids, an empty
+        // id or one past 200 characters; `not_found` for an unknown chat.
+        GetChatMcpServers = "get_chat_mcp_servers",
+        SetChatMcpServers = "set_chat_mcp_servers",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose
         // the Default `{ accountId }` → `{}` or a Project Account `{ projectId,
         // accountId | null, expectedAccountId? }` → `{ applied }`, where

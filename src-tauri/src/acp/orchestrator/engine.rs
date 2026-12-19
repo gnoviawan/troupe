@@ -508,12 +508,16 @@ impl OrchestratorEngine {
             depth,
             auto_approve: profile.approvals == SubagentApprovals::AllowAll,
         };
+        let inherited = self
+            .manager
+            .mcp_servers_for_child(&caller.session.0, &root, &child_agent)
+            .await;
         let created = self
             .manager
             .new_session_with_context(
                 &child_agent,
                 child_cwd,
-                Vec::new(),
+                inherited,
                 SessionCreationContext {
                     project_id,
                     ephemeral: true,

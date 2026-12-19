@@ -493,6 +493,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "list_antigravity_accounts"
         | "list_antigravity_usage"
         | "subagent_settings_get"
+        | "get_chat_mcp_servers"
         | "store_read"
         | "mark_chat_read" => Requirement::View,
         "store_write" | "store_delete" => Requirement::DeviceStore,
