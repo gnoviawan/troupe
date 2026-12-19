@@ -33,10 +33,6 @@ pub type Streamed = (Fetch, Value);
 /// A media file's path and its raw bytes (`GET /fs/raw`).
 pub type MediaFetched = (String, Result<Vec<u8>, HttpError>);
 
-pub(crate) fn raw_path(path: &str) -> String {
-    format!("/fs/raw?path={}", ui::composer::encode_query(path))
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
     use std::collections::VecDeque;
@@ -418,6 +414,9 @@ mod imp {
             for media in replies.media {
                 let _ = self.media.0.send(media);
             }
+            for (call, payload) in replies.calls {
+                crate::host_plaintext::GatedHost::send_socket_call(self, call, payload);
+            }
             outputs
         }
     }
@@ -540,7 +539,9 @@ mod imp {
             let spawned = thread::Builder::new()
                 .name("troupe-media".into())
                 .spawn(move || {
-                    let result = client::native::http_get_bytes_with(&config, &raw_path(&path), &extra);
+                    let (path, result) = client::session::block_on(crate::media_read::read_windows(path, |window| {
+                        std::future::ready(client::native::http_get_window_with(&config, &window, &extra))
+                    }));
                     let held_path = path.clone();
                     crate::host_session_backstop::route(
                         &config,
