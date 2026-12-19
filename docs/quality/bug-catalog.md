@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 29, tested 18, todo 814.
+Progress on rows that aren't skipped: no property 2, partial 30, tested 18, todo 813.
 
 ## Rows
 
@@ -450,7 +450,7 @@ Progress on rows that aren't skipped: no property 2, partial 29, tested 18, todo
 | `1331ee2d4` | 2026-10-17 | #1361 | e2e | needs review | todo |  |  | fix(e2e): stop the scoped Playwright job flaking on launch, project click and chat title (#1361) |
 | `adb76dfa7` | 2026-10-17 | #1357 | editor | needs Rune check | todo |  |  | fix(editor): stop a save racing a rename from recreating the old file (#1357) |
 | `30573c9af` | 2026-10-17 | #1359 | terminal | needs Rune check | todo |  |  | fix(terminal): fall back to the App Preferences default shell when opening a terminal at a cwd (#1359) |
-| `3abe378fe` | 2026-10-17 | #1351 | acp | in scope | todo |  |  | fix(acp): redact and cap the error data the live agent\_error sends to clients (#1351) |
+| `3abe378fe` | 2026-10-17 | #1351 | acp | in scope | partial | redact_line masks a secret in every shape it covers (named pairs, bearer and basic values, URL passwords, cookies, token shapes) whatever the surrounding text, leaves token counts and plain text unchanged, and a second pass reveals nothing (tested; strict idempotence is #3116). The 1,000 and 4,000-char caps of the client message and data in events.rs: P1.4 | `no_secret_survives_the_mask`, `a_token_count_is_not_masked`, `plain_text_is_unchanged_and_masking_again_reveals_nothing` in `src-tauri/src/acp/manager/stderr_ring/props_tests.rs` | fix(acp): redact and cap the error data the live agent\_error sends to clients (#1351) |
 | `e1d331785` | 2026-10-17 | #1355 | mcp | in scope | todo |  |  | fix(mcp): refresh an expired OAuth token on a new chat instead of deleting it (#1355) |
 | `e81733931` | 2026-10-17 | #1356 | terminal | in scope | todo |  |  | fix(terminal): re-issue only the target terminal's claim when recovering a lost rotation (#1356) |
 | `82ee05784` | 2026-10-17 | #1353 | acp | needs Rune check | todo |  |  | fix(acp): tag the slash-command seq with its log epoch instead of a recovery flag (#1332) (#1353) |
