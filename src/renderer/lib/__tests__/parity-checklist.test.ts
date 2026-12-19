@@ -1467,7 +1467,7 @@ describe('Parity Checklist Automation', () => {
       // second implementation).
       expect(content).toMatch(/build_file_name_search_args/)
       expect(content).toMatch(/collect_file_hits\(/)
-      expect(content).toMatch(/assemble_final_batch\(/)
+      expect(content).toMatch(/start_dir_search\(/)
       // IpcBody contract + spawn_blocking + tracing boundary logs.
       expect(content).toMatch(/IpcBody/)
       expect(content).toMatch(/spawn_blocking/)
