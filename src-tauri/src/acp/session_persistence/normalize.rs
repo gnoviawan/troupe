@@ -895,3 +895,7 @@ mod paths_props_tests;
 #[cfg(test)]
 #[path = "normalize_plan_props_tests.rs"]
 mod plan_props_tests;
+
+#[cfg(test)]
+#[path = "normalize_skill_title_props_tests.rs"]
+mod skill_title_props_tests;
