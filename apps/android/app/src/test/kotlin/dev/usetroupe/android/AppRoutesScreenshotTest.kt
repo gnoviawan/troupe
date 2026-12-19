@@ -1,7 +1,8 @@
 package dev.usetroupe.android
 
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -122,6 +123,11 @@ class AppRoutesScreenshotTest {
         show(App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1")), "07_chat_restored_light", dark = false)
     }
 
+    /** Taps a rail segment by its label; the rail's live region repeats the subagent label but takes no taps. */
+    private fun openRailSegment(label: String) {
+        composeRule.onNode(hasContentDescription(label, substring = true) and hasClickAction()).performClick()
+    }
+
     /** A restored chat whose finished turn did real work: a thought, reads, a subagent, two edits, a test run, a plan. */
     private fun workChat(): App {
         val ws = FakeWorkspace().apply {
@@ -145,12 +151,12 @@ class AppRoutesScreenshotTest {
 
     @Test
     fun chatWorkChangesSheet() = show(workChat(), "15_chat_work_changes_sheet_dark") {
-        composeRule.onNodeWithContentDescription("Changes: ", substring = true).performClick()
+        openRailSegment("Changes: ")
     }
 
     @Test
     fun chatWorkSubagentsSheet() = show(workChat(), "16_chat_work_subagents_sheet_dark") {
-        composeRule.onNodeWithContentDescription("Subagents: ", substring = true).performClick()
+        openRailSegment("Subagents: ")
     }
 
     @Test
