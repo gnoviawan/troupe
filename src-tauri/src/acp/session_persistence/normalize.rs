@@ -887,3 +887,7 @@ pub fn now_millis() -> u64 {
 #[cfg(test)]
 #[path = "normalize_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "normalize_paths_props_tests.rs"]
+mod paths_props_tests;
