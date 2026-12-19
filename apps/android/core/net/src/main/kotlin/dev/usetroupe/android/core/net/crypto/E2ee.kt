@@ -195,6 +195,10 @@ class E2eeSession private constructor(
         }
         val sealed = Base64Url.decodeOrNull(ct)
             ?: throw E2eeException(E2eeFailure.InvalidFrame, "invalid base64url ciphertext")
+        // The JDK throws an unchecked ProviderException for input shorter than the tag.
+        if (sealed.size < TAG_BITS / 8) {
+            throw E2eeException(E2eeFailure.TagMismatch, "E2EE ciphertext is shorter than its tag")
+        }
         val plaintext = try {
             gcm(Cipher.DECRYPT_MODE, receiveKey, nonce(receiveDirection, seq)).doFinal(sealed)
         } catch (_: GeneralSecurityException) {
