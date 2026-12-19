@@ -112,7 +112,7 @@ class ToleranceTest {
             Json.parseToJsonElement("""{"toolCallId":"t","title":"x","content":[{"type":"canvas","id":1},{"type":"terminal","terminalId":"term-1"}]}"""),
         )
         assertTrue(tool.content!![0] is ToolCallContent.Unknown)
-        assertEquals(ToolCallContent.Terminal("term-1"), tool.content!![1])
+        assertEquals(ToolCallContent.Terminal("term-1"), tool.content[1])
         assertEquals(ToolKind.Other, tool.effectiveKind)
         assertEquals(ToolCallStatus.Pending, tool.effectiveStatus)
     }
