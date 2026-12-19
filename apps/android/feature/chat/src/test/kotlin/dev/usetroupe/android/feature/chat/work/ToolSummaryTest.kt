@@ -1,0 +1,165 @@
+package dev.usetroupe.android.feature.chat.work
+
+import dev.usetroupe.android.core.model.ToolCallContent
+import dev.usetroupe.android.core.model.ToolCallLocation
+import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.model.ToolKind
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** `components/chat/tool-call-summary.ts` and `tool-call-names.ts`. */
+class ToolSummaryTest {
+    private fun call(
+        kind: ToolKind?,
+        title: String? = null,
+        status: ToolCallStatus = ToolCallStatus.Completed,
+        input: Map<String, Any> = emptyMap(),
+        content: List<ToolCallContent> = emptyList(),
+    ) = WorkToolCall(
+        toolCallId = "id",
+        title = title,
+        kind = kind,
+        status = status,
+        content = content,
+        rawInput = buildJsonObject {
+            input.forEach { (key, value) ->
+                when (value) {
+                    is String -> put(key, value)
+                    is Number -> put(key, value)
+                    else -> Unit
+                }
+            }
+        },
+    )
+
+    private fun ToolCallSummary.line() = listOfNotNull(verb.ifEmpty { null }, primary, detail).joinToString(" | ")
+
+    @Test
+    fun readNamesTheFileAndItsRange() {
+        val done = call(ToolKind.Read, input = mapOf("file_path" to "/repo/src/App.tsx", "offset" to 10, "limit" to 20))
+        assertEquals("Read | App.tsx | L10-30", describeToolCall(done).line())
+        val running = done.copy(status = ToolCallStatus.InProgress)
+        assertEquals("Reading | App.tsx | L10-30", describeToolCall(running).line())
+        val ranged = call(ToolKind.Read, input = mapOf("path" to "a.kt", "startLine" to 185, "endLine" to 219))
+        assertEquals("L185-219", describeToolCall(ranged).detail)
+        val located = call(ToolKind.Read, title = "Read file").copy(locations = listOf(ToolCallLocation("C:\\src\\Main.kt")))
+        assertEquals("Main.kt", describeToolCall(located).primary)
+        assertEquals("Read file", describeToolCall(call(ToolKind.Read, title = "Read file")).primary)
+    }
+
+    @Test
+    fun editCountsItsDiff() {
+        val edit = call(
+            ToolKind.Edit,
+            content = listOf(ToolCallContent.Diff(path = "/a/b.kt", oldText = "x\ny\n", newText = "x\nz\nw\n")),
+        )
+        val summary = describeToolCall(edit)
+        assertEquals("Edited | b.kt | +2 \u22121", summary.line())
+        assertEquals(LineStat(2, 1), summary.diffStat)
+        val restored = call(ToolKind.Edit, title = "Edit").copy(diffStat = LineStat(4, 0))
+        assertEquals("+4", describeToolCall(restored).detail)
+        assertNull(describeToolCall(call(ToolKind.Edit, title = "Edit")).detail)
+    }
+
+    @Test
+    fun commandsSearchesAndFetchesUseTheirInput() {
+        assertEquals("Ran | bun test", describeToolCall(call(ToolKind.Execute, input = mapOf("command" to "bun test"))).line())
+        assertEquals("Running | ls", describeToolCall(call(ToolKind.Execute, title = "ls", status = ToolCallStatus.Pending)).line())
+        assertEquals("Searched | TODO", describeToolCall(call(ToolKind.Search, input = mapOf("pattern" to "TODO"))).line())
+        assertEquals("Fetched | https://x.dev", describeToolCall(call(ToolKind.Fetch, input = mapOf("url" to "https://x.dev"))).line())
+        assertEquals("Thinking | Thinking", describeToolCall(call(ToolKind.Think)).line())
+        assertEquals("Switched mode | Plan", describeToolCall(call(ToolKind.SwitchMode, title = "Plan")).line())
+    }
+
+    @Test
+    fun subagentCallsReadAsTheirTask() {
+        val dispatch = call(ToolKind.Think, title = "Task").copy(subagent = SubagentInfo("Review the store"))
+        assertEquals("Review the store", describeToolCall(dispatch).line())
+        val control = call(ToolKind.Other).copy(subagentControl = true)
+        assertEquals("Agent command", describeToolCall(control).line())
+        assertEquals(ToolIconName.Agent, toolIconName(dispatch))
+    }
+
+    @Test
+    fun namedToolsReadAsWords() {
+        val issue = call(null, title = "mcp__github__create_issue")
+        assertEquals("Create issue | github", describeToolCall(issue).line())
+        assertEquals(ToolIconName.Mcp, toolIconName(issue))
+        val ask = call(ToolKind.Other, title = "mcp__troupe__ask_user", input = mapOf("question" to "Which branch?"))
+        assertEquals("Asked | Which branch?", describeToolCall(ask).line())
+        assertEquals(ToolIconName.Question, toolIconName(ask))
+        val asking = call(ToolKind.Other, title = "mcp__troupe__ask_user", status = ToolCallStatus.InProgress)
+        assertEquals("Asking", describeToolCall(asking).line())
+        val search = call(ToolKind.Other, title = "ToolSearch", input = mapOf("query" to "select:Read, Edit,"))
+        assertEquals("Loaded tools | Read, Edit", describeToolCall(search).line())
+        val troupeOther = call(ToolKind.Other, title = "troupe.open_file")
+        assertEquals("Open file", describeToolCall(troupeOther).line())
+        val gemini = call(ToolKind.Other, title = "list_repos (github MCP Server)")
+        assertEquals("List repos | github", describeToolCall(gemini).line())
+        // A one-word `server: word` may be prose.
+        assertEquals("Note: done", describeToolCall(call(ToolKind.Other, title = "Note: done")).line())
+        assertEquals("Tool call", describeToolCall(call(null)).line())
+        assertEquals("other", describeToolCall(call(ToolKind.Other)).line())
+        val meta = call(ToolKind.Other, title = "Run").copy(
+            meta = buildJsonObject { put("claudeCode", buildJsonObject { put("toolName", JsonPrimitive("Skill")) }) },
+            rawInput = buildJsonObject { put("skill", "pdf") },
+        )
+        assertEquals("Used skill | pdf", describeToolCall(meta).line())
+        assertEquals("start_chat", troupeToolName(call(null, title = "mcp__troupe__start_chat")))
+    }
+
+    @Test
+    fun runSummariesCapAtFourPhrases() {
+        val calls = listOf(
+            call(ToolKind.Execute),
+            call(ToolKind.Read),
+            call(ToolKind.Edit, content = listOf(ToolCallContent.Diff(path = "n.kt", oldText = null, newText = "a\nb"))),
+            call(ToolKind.Delete),
+            call(ToolKind.Search),
+            call(ToolKind.Fetch),
+        )
+        val summary = summarizeToolActivity(calls, thoughts = 1)!!
+        assertEquals("Thought, ran 1 command, read 1 file, created 1 file, and 3 more", summary.label)
+        assertEquals(2, summary.added)
+        assertEquals(0, summary.removed)
+        assertNull(summarizeToolActivity(emptyList()))
+        assertEquals("Thought 3 times", summarizeToolActivity(emptyList(), thoughts = 3)!!.label)
+    }
+
+    @Test
+    fun runSummariesKeepFirstOccurrenceOrder() {
+        val calls = listOf(
+            call(ToolKind.Edit, content = listOf(ToolCallContent.Diff(path = "a", oldText = "1\n", newText = "2\n"))),
+            call(ToolKind.Execute),
+            call(ToolKind.Edit, content = listOf(ToolCallContent.Diff(path = "b", oldText = "1\n", newText = "1\n2\n"))),
+            call(ToolKind.SwitchMode),
+            call(ToolKind.SwitchMode),
+            call(ToolKind.Other).copy(subagent = SubagentInfo("bg", background = true)),
+        )
+        val summary = summarizeToolActivity(calls)!!
+        assertEquals("Edited 2 files, ran 1 command, switched mode 2 times, ran 1 background agent", summary.label)
+        assertEquals(2, summary.added)
+        assertEquals(1, summary.removed)
+    }
+
+    @Test
+    fun pathsAndOutputs() {
+        assertEquals("App.tsx", baseName("/repo/src/App.tsx/"))
+        assertEquals("x", baseName("x"))
+        val move = call(ToolKind.Move, input = mapOf("path" to " /a/old.kt ")).copy(
+            locations = listOf(ToolCallLocation("/a/old.kt"), ToolCallLocation("/a/new.kt")),
+        )
+        assertEquals(listOf("/a/old.kt", "/a/new.kt"), toolCallChangedPaths(move))
+        assertEquals("done", readableOutput(buildJsonObject { put("stdout", " done ") }))
+        assertEquals(
+            "@@ patch",
+            readableOutput(buildJsonObject { put("metadata", buildJsonObject { put("fileDiff", buildJsonObject { put("patch", "@@ patch") }) }) }),
+        )
+        assertEquals("", readableOutput(buildJsonObject { put("id", 4) }))
+        assertEquals("plain", readableOutput(JsonPrimitive("plain")))
+    }
+}
