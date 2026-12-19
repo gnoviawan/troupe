@@ -1,0 +1,393 @@
+/**
+ * The troupe-server the Android E2E flows drive (`.github/workflows/android-e2e.yml`).
+ *
+ *   bun apps/android/e2e/server-fixture.ts
+ *
+ * It starts one isolated troupe-server on 127.0.0.1 (the emulator reaches it as
+ * http://10.0.2.2:<port>) with the repo's fake ACP agent (`tests/e2e/fake-longrun-agent.ts`),
+ * two projects, and one finished chat, then serves a small control API on 127.0.0.1 that the
+ * Maestro flows call from `runScript` (`flows/scripts/*.js`):
+ *
+ *   POST /pair             a fresh pairing link for the emulator: {link, code, hostId, key}
+ *   POST /server/stop      kill the server (SIGTERM, then SIGKILL)
+ *   POST /server/start     start it again on the same port and state
+ *   POST /server/restart?downMs=10000   stop now, start after downMs, answer at once
+ *   POST /mark?flow=&name= record a timestamp in marks.jsonl (the suite's timers)
+ *   GET  /state            {serverUp, port, hostId, projects, seededChat}
+ *
+ * Everything is throwaway (mkdtemp state and workspace). The server never sees the host's
+ * GitHub login: GH_CONFIG_DIR points at an empty directory.
+ *
+ * Env: TROUPE_SERVER_BIN (required), E2E_PORT (8188), E2E_CONTROL_PORT (8190),
+ * E2E_PUBLIC_BASE (http://10.0.2.2:<port>), E2E_OUT (logs, default ./android-e2e-out).
+ *
+ * Wire shapes, all on `/ws` with the legacy token principal:
+ * - `authenticate` {token, protocolVersion, deviceId, clientInstanceId[, hostLocalToken]}
+ *   (`tests/e2e/helpers.ts` wsRequest, `remote-access.spec.ts` operatorSocket).
+ * - `store_read` / `store_write` `shared/lww/acp/agents` with `baseRevision`
+ *   (`tests/e2e/helpers.ts` storeWrite; the app reads the same key, `PickerRepository.kt`).
+ * - `spawn_agent` {config, projectId}, `create_session` {agentId, cwd, mcpServers, ephemeral,
+ *   projectId}, `send_prompt` {agentId, sessionId, text, turnId} (`crates/troupe-protocol`
+ *   `src/ws/names.rs`; payloads as `apps/android/core/model/.../Agents.kt` and `Sessions.kt`).
+ * - `listeners_set_tunnel` + `pairing.create` {access} need the host-local credential
+ *   (`src-tauri/src/web/ws/pairing.rs` handle_pairing_create). The reply's link is built on the
+ *   external tunnel URL; the emulator's link keeps its `pair`, `host` and `key` fields on the
+ *   LAN base instead, which is the shape `pairing_url` gives a LAN route
+ *   (`src-tauri/src/web/auth/pairing.rs`).
+ */
+
+import { type ChildProcess, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { createWriteStream, existsSync, type WriteStream } from 'node:fs'
+import { appendFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { WS_PROTOCOL_VERSION } from '../../../src/shared/types/generated/protocol'
+import { seededServerArgs } from '../../../tests/e2e/seeded-server-args'
+
+const REPO_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..')
+const SERVER_BIN = resolve(REPO_ROOT, required('TROUPE_SERVER_BIN'))
+const PORT = Number(process.env.E2E_PORT ?? 8188)
+const CONTROL_PORT = Number(process.env.E2E_CONTROL_PORT ?? 8190)
+const PUBLIC_BASE = process.env.E2E_PUBLIC_BASE ?? `http://10.0.2.2:${PORT}`
+const OUT = resolve(process.env.E2E_OUT ?? 'android-e2e-out')
+const TOKEN = 'android-e2e-token'
+const FAKE_AGENT = join(REPO_ROOT, 'tests/e2e/fake-longrun-agent.ts')
+
+/** What the flows match on. Keep in sync with `flows/*.yaml`. */
+export const SEED = {
+  projects: [
+    { id: 'e2e-alpha', name: 'alpha-app', dir: 'alpha-app' },
+    { id: 'e2e-beta', name: 'beta-service', dir: 'beta-service' }
+  ],
+  chatPrompt: '[REPLY:120] Seeded chat from the fixture',
+  agent: {
+    configId: 'fake-longrun',
+    name: 'Fake Longrun',
+    command: 'bun',
+    args: [FAKE_AGENT],
+    env: {} as Record<string, string>,
+    allowTerminal: false
+  }
+} as const
+
+function required(name: string): string {
+  const value = process.env[name]?.trim()
+  if (!value) throw new Error(`${name} is required`)
+  return value
+}
+
+type Frame = {
+  id?: string
+  type?: string
+  ok?: boolean
+  payload?: Record<string, unknown>
+  err?: { code?: string; message?: string }
+}
+
+/** One authenticated `/ws` connection with id-correlated requests. */
+class Ws {
+  private next = 0
+  private readonly waiters = new Map<string, (frame: Frame) => void>()
+
+  private constructor(private readonly socket: WebSocket) {
+    socket.addEventListener('message', (event) => {
+      let frame: Frame
+      try {
+        frame = JSON.parse(String(event.data)) as Frame
+      } catch {
+        return
+      }
+      if (frame.id && frame.ok !== undefined) {
+        this.waiters.get(frame.id)?.(frame)
+        this.waiters.delete(frame.id)
+      }
+    })
+  }
+
+  static async open(auth: Record<string, unknown> = {}): Promise<Ws> {
+    const socket = new WebSocket(`ws://127.0.0.1:${PORT}/ws`)
+    await new Promise<void>((done, fail) => {
+      socket.addEventListener('open', () => done(), { once: true })
+      socket.addEventListener('error', () => fail(new Error('ws open failed')), { once: true })
+    })
+    const ws = new Ws(socket)
+    await ws.request('authenticate', {
+      token: TOKEN,
+      protocolVersion: WS_PROTOCOL_VERSION,
+      deviceId: 'android-e2e-fixture',
+      clientInstanceId: `fixture-${randomUUID()}`,
+      ...auth
+    })
+    return ws
+  }
+
+  request<T = Record<string, unknown>>(type: string, payload: unknown, timeoutMs = 30_000): Promise<T> {
+    const id = `fx-${++this.next}`
+    return new Promise<T>((done, fail) => {
+      const timer = setTimeout(() => {
+        this.waiters.delete(id)
+        fail(new Error(`${type} timed out after ${timeoutMs} ms`))
+      }, timeoutMs)
+      this.waiters.set(id, (frame) => {
+        clearTimeout(timer)
+        if (frame.ok) done((frame.payload ?? {}) as T)
+        else fail(new Error(`${type} refused: ${frame.err?.code} ${frame.err?.message}`))
+      })
+      this.socket.send(JSON.stringify({ id, type, payload }))
+    })
+  }
+
+  close(): void {
+    this.socket.close()
+  }
+}
+
+class Fixture {
+  private child: ChildProcess | null = null
+  private log: WriteStream | null = null
+  stateDir = ''
+  workspace = ''
+  hostId = ''
+  seededChat: { sessionId: string; title: string } | null = null
+  private tunnelSet = false
+
+  async setup(): Promise<void> {
+    await mkdir(OUT, { recursive: true })
+    this.log = createWriteStream(join(OUT, 'server.log'), { flags: 'a' })
+    this.stateDir = await mkdtemp(join(tmpdir(), 'android-e2e-state-'))
+    this.workspace = await mkdtemp(join(tmpdir(), 'android-e2e-work-'))
+    for (const project of SEED.projects) await mkdir(join(this.workspace, project.dir), { recursive: true })
+    // An existing host's registry that admits new devices without approval, as the
+    // remote-access suite seeds it; a fresh install would hold each pairing for approval.
+    const remote = join(this.stateDir, 'remote')
+    await mkdir(remote, { mode: 0o700 })
+    await writeFile(
+      join(remote, 'devices.json'),
+      JSON.stringify({ version: 1, requireApproval: false, hostId: '', identityGeneration: 0, devices: [] }),
+      { mode: 0o600 }
+    )
+    await writeFile(
+      join(this.stateDir, 'projects.json'),
+      JSON.stringify({
+        schemaVersion: 4,
+        projects: SEED.projects.map((p) => ({
+          id: p.id,
+          name: p.name,
+          path: join(this.workspace, p.dir),
+          color: 'blue',
+          isArchived: false
+        }))
+      })
+    )
+    await this.start()
+    await this.seed()
+  }
+
+  get up(): boolean {
+    return this.child !== null && this.child.exitCode === null && this.child.signalCode === null
+  }
+
+  async start(): Promise<void> {
+    if (this.up) return
+    const ghConfig = await mkdtemp(join(tmpdir(), 'android-e2e-gh-'))
+    const child = spawn(SERVER_BIN, seededServerArgs({ port: PORT, stateDir: this.stateDir }), {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        TERMUL_WEB_AUTH_TOKEN: TOKEN,
+        TROUPE_REMOTE_POLICY: 'allow',
+        GH_CONFIG_DIR: ghConfig,
+        GH_TOKEN: '',
+        GITHUB_TOKEN: '',
+        RUST_LOG: 'termul_manager_lib=info'
+      }
+    })
+    this.child = child
+    child.stdout?.pipe(this.log!, { end: false })
+    child.stderr?.pipe(this.log!, { end: false })
+    const listening = new Promise<void>((done, fail) => {
+      const onData = (chunk: unknown) => {
+        if (String(chunk).includes('ACP web server listening')) done()
+      }
+      child.stdout?.on('data', onData)
+      child.stderr?.on('data', onData)
+      child.once('exit', (code) => fail(new Error(`troupe-server exited during startup (${code})`)))
+    })
+    await Promise.race([
+      Promise.all([listening, waitForHealth()]),
+      sleep(60_000).then(() => {
+        throw new Error('troupe-server did not start within 60 s')
+      })
+    ])
+    this.hostId = ((await (await fetch(`http://127.0.0.1:${PORT}/health`)).json()) as { hostId?: string }).hostId ?? ''
+    this.tunnelSet = false
+    note(`server up (pid ${child.pid}, host ${this.hostId})`)
+  }
+
+  async stop(): Promise<void> {
+    const child = this.child
+    if (!child || !this.up) return
+    child.kill('SIGTERM')
+    const exited = await Promise.race([
+      new Promise<boolean>((done) => child.once('exit', () => done(true))),
+      sleep(3_000).then(() => false)
+    ])
+    if (!exited && this.up) {
+      child.kill('SIGKILL')
+      await new Promise<void>((done) => child.once('exit', () => done()))
+    }
+    this.child = null
+    note('server stopped')
+  }
+
+  /** The fake agent in the shared agent list, and one finished chat in the first project. */
+  private async seed(): Promise<void> {
+    const ws = await Ws.open()
+    try {
+      const key = 'shared/lww/acp/agents'
+      const current = await ws.request<{ revision?: number }>('store_read', { key })
+      await ws.request('store_write', {
+        key,
+        value: { _version: 1, data: [{ id: SEED.agent.configId, templateId: SEED.agent.configId, ...SEED.agent }] },
+        baseRevision: current.revision ?? 0
+      })
+      const project = SEED.projects[0]
+      const spawned = await ws.request<{ agentId: string }>('spawn_agent', { config: SEED.agent, projectId: project.id }, 60_000)
+      const created = await ws.request<{ sessionId: string }>('create_session', {
+        agentId: spawned.agentId,
+        cwd: join(this.workspace, project.dir),
+        mcpServers: [],
+        ephemeral: false,
+        projectId: project.id
+      })
+      await ws.request(
+        'send_prompt',
+        { agentId: spawned.agentId, sessionId: created.sessionId, text: SEED.chatPrompt, turnId: randomUUID() },
+        60_000
+      )
+      this.seededChat = { sessionId: created.sessionId, title: SEED.chatPrompt }
+      note(`seeded chat ${created.sessionId} in ${project.id}`)
+    } finally {
+      ws.close()
+    }
+  }
+
+  /** A fresh single-use code, as a link on the emulator's LAN base. */
+  async pairingLink(): Promise<{ link: string; code: string; hostId: string; key: string }> {
+    const hostLocalToken = (await readFile(join(this.stateDir, 'host-local.token'), 'utf8')).trim()
+    const ws = await Ws.open({ hostLocalToken, deviceId: 'android-e2e-operator' })
+    try {
+      if (!this.tunnelSet) {
+        // pairing.create needs a sharing route; an external tunnel URL is the cheapest one.
+        await ws.request('listeners_set_tunnel', {
+          enabled: true,
+          tunnelMode: { mode: 'external', url: 'https://android-e2e.invalid' }
+        })
+        this.tunnelSet = true
+      }
+      const reply = await ws.request<{ url: string }>('pairing.create', { access: 'full-control' })
+      const fields = new URLSearchParams(new URL(reply.url).hash.slice(1))
+      const code = fields.get('pair')
+      const hostId = fields.get('host')
+      const key = fields.get('key')
+      if (!code || !hostId || !key) throw new Error(`pairing.create gave no code: ${reply.url}`)
+      const link = `${PUBLIC_BASE}/#pair=${code}&host=${hostId}&key=${key}`
+      note(`pairing link minted for ${hostId}`)
+      return { link, code, hostId, key }
+    } finally {
+      ws.close()
+    }
+  }
+}
+
+async function waitForHealth(timeoutMs = 60_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    try {
+      if ((await fetch(`http://127.0.0.1:${PORT}/health`)).ok) return
+    } catch {
+      // not up yet
+    }
+    if (Date.now() > deadline) throw new Error('troupe-server never became healthy')
+    await sleep(250)
+  }
+}
+
+function note(message: string): void {
+  console.log(`[fixture ${new Date().toISOString()}] ${message}`)
+}
+
+async function main(): Promise<void> {
+  if (!existsSync(SERVER_BIN)) throw new Error(`troupe-server binary missing at ${SERVER_BIN}`)
+  const fixture = new Fixture()
+  await fixture.setup()
+  let restarting: Promise<void> | null = null
+
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+  Bun.serve({
+    hostname: '127.0.0.1',
+    port: CONTROL_PORT,
+    idleTimeout: 120,
+    async fetch(request) {
+      const url = new URL(request.url)
+      try {
+        switch (`${request.method} ${url.pathname}`) {
+          case 'GET /state':
+            return json({
+              serverUp: fixture.up,
+              port: PORT,
+              hostId: fixture.hostId,
+              projects: SEED.projects,
+              seededChat: fixture.seededChat
+            })
+          case 'POST /pair':
+            return json(await fixture.pairingLink())
+          case 'POST /server/stop':
+            await fixture.stop()
+            return json({ serverUp: fixture.up })
+          case 'POST /server/start':
+            await fixture.start()
+            return json({ serverUp: fixture.up })
+          case 'POST /server/restart': {
+            const downMs = Number(url.searchParams.get('downMs') ?? 10_000)
+            await fixture.stop()
+            restarting = sleep(downMs).then(() => fixture.start())
+            restarting.catch((error) => note(`restart failed: ${error}`))
+            return json({ serverUp: fixture.up, downMs })
+          }
+          case 'POST /mark': {
+            const mark = { flow: url.searchParams.get('flow'), name: url.searchParams.get('name'), at: Date.now() }
+            await appendFile(join(OUT, 'marks.jsonl'), `${JSON.stringify(mark)}\n`)
+            return json(mark)
+          }
+          default:
+            return json({ error: 'not found' }, 404)
+        }
+      } catch (error) {
+        note(`${request.method} ${url.pathname} failed: ${error}`)
+        return json({ error: String(error) }, 500)
+      }
+    }
+  })
+  await writeFile(join(OUT, 'fixture-ready'), JSON.stringify({ port: PORT, controlPort: CONTROL_PORT, hostId: fixture.hostId }))
+  note(`control API on http://127.0.0.1:${CONTROL_PORT}`)
+
+  const shutdown = async () => {
+    await fixture.stop()
+    process.exit(0)
+  }
+  process.on('SIGTERM', shutdown)
+  process.on('SIGINT', shutdown)
+}
+
+if (import.meta.main) {
+  main().catch((error) => {
+    console.error(error)
+    process.exit(1)
+  })
+}

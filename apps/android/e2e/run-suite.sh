@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Runs the Android E2E flows against the server fixture on a booted emulator.
+#
+#   apps/android/e2e/run-suite.sh [flow ...]
+#
+# Needs: adb with one device, maestro on PATH, bun, TROUPE_SERVER_BIN, APK (the staging APK).
+# With no arguments it runs every flow in flows/*.yaml (the files in flows/common are
+# subflows). Writes everything under E2E_OUT (default android-e2e-out):
+#   <flow>/*.png          the flow's screenshots (takeScreenshot)
+#   <flow>/logcat.txt     adb logcat -s TroupeConn during the flow
+#   <flow>/maestro/       Maestro's own output (commands, failure screenshot, hierarchy)
+#   server.log            troupe-server output for the whole run
+#   marks.jsonl           timestamps the flows record through the fixture
+#   results.tsv, summary.md
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/../../.." && pwd)"
+OUT="$(mkdir -p "${E2E_OUT:-android-e2e-out}" && cd "${E2E_OUT:-android-e2e-out}" && pwd)"
+export E2E_OUT="$OUT"
+APP_ID="${APP_ID:-dev.usetroupe.android.staging}"
+CONTROL_PORT="${E2E_CONTROL_PORT:-8190}"
+CONTROL="http://127.0.0.1:$CONTROL_PORT"
+: "${APK:?APK must point at the staging APK}"
+
+flows=("$@")
+if [ ${#flows[@]} -eq 0 ] || [ -z "${flows[*]// /}" ]; then
+  flows=()
+  for file in "$HERE"/flows/*.yaml; do flows+=("$(basename "$file" .yaml)"); done
+fi
+
+echo "::group::Start the server fixture"
+rm -f "$OUT/fixture-ready"
+bun "$HERE/server-fixture.ts" >"$OUT/fixture.log" 2>&1 &
+fixture_pid=$!
+for _ in $(seq 1 180); do
+  [ -f "$OUT/fixture-ready" ] && break
+  if ! kill -0 "$fixture_pid" 2>/dev/null; then
+    echo "::error::The server fixture exited"; cat "$OUT/fixture.log"; exit 1
+  fi
+  sleep 1
+done
+[ -f "$OUT/fixture-ready" ] || { echo "::error::The server fixture was not ready in 180 s"; cat "$OUT/fixture.log"; exit 1; }
+cat "$OUT/fixture.log"
+echo "::endgroup::"
+
+echo "::group::Install the app"
+adb wait-for-device
+adb install -r -g "$APK"
+echo "::endgroup::"
+
+printf 'flow\tresult\tseconds\n' >"$OUT/results.tsv"
+suite_start=$(date +%s)
+failed=0
+for flow in "${flows[@]}"; do
+  file="$HERE/flows/$flow.yaml"
+  dir="$OUT/$flow"
+  mkdir -p "$dir"
+  if [ ! -f "$file" ]; then
+    echo "::error::No flow $flow"; printf '%s\tMISSING\t0\n' "$flow" >>"$OUT/results.tsv"; failed=1; continue
+  fi
+  echo "::group::Flow $flow"
+  adb logcat -c || true
+  adb logcat -v time -s TroupeConn:V >"$dir/logcat.txt" 2>&1 &
+  logcat_pid=$!
+  start=$(date +%s)
+  # takeScreenshot writes into the working directory.
+  (cd "$dir" && maestro test \
+    --format junit --output "$dir/report.xml" \
+    --test-output-dir "$dir/maestro" \
+    -e APP_ID="$APP_ID" -e CONTROL="$CONTROL" -e FLOW="$flow" \
+    "$file")
+  status=$?
+  seconds=$(( $(date +%s) - start ))
+  kill "$logcat_pid" 2>/dev/null || true
+  wait "$logcat_pid" 2>/dev/null || true
+  # A flow may forbid log lines: flows/<flow>.logcheck holds one extended regex per line.
+  if [ $status -eq 0 ] && [ -f "$HERE/flows/$flow.logcheck" ]; then
+    while IFS= read -r pattern; do
+      [ -z "$pattern" ] && continue
+      if grep -Eq "$pattern" "$dir/logcat.txt"; then
+        echo "::error::$flow: logcat matched the forbidden pattern '$pattern'"
+        grep -E "$pattern" "$dir/logcat.txt" | head -n 5
+        status=1
+      fi
+    done <"$HERE/flows/$flow.logcheck"
+  fi
+  result=PASS
+  [ $status -eq 0 ] || { result=FAIL; failed=1; }
+  printf '%s\t%s\t%s\n' "$flow" "$result" "$seconds" >>"$OUT/results.tsv"
+  echo "$flow: $result in ${seconds}s"
+  echo "::endgroup::"
+done
+suite_seconds=$(( $(date +%s) - suite_start ))
+
+kill "$fixture_pid" 2>/dev/null || true
+wait "$fixture_pid" 2>/dev/null || true
+
+python3 -I "$HERE/summarize.py" "$OUT" "$suite_seconds" >"$OUT/summary.md"
+cat "$OUT/summary.md"
+exit $failed
