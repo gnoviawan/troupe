@@ -271,6 +271,28 @@ class HostRepositoryTest {
     }
 
     @Test
+    fun aNetworkStillInUseSurvivesTheHintCap() = runBlocking {
+        repository.mergeFleet(listOf(fleetHost()))
+        repeat(HostRepository.NETWORK_HINT_LIMIT) { index ->
+            repository.recordLastGoodRoute("host-a", "network-$index", "https://route-$index.example")
+        }
+
+        // The oldest hint is used again, then a new network arrives.
+        repository.recordLastGoodRoute("host-a", "network-0", "https://route-0.example")
+        repository.recordLastGoodRoute("host-a", "network-new", "https://route-new.example")
+
+        val hints = checkNotNull(repository.findHost("host-a")).lastRouteByNetwork
+        assertEquals(HostRepository.NETWORK_HINT_LIMIT, hints.size)
+        assertEquals(
+            "the hint used again is not the one evicted",
+            "https://route-0.example",
+            hints["network-0"],
+        )
+        assertNull("the least recently used hint goes instead", hints["network-1"])
+        assertEquals("https://route-new.example", hints["network-new"])
+    }
+
+    @Test
     fun saveHostPinsTheKeyAndLaterCallsDoNotMoveIt() = runBlocking {
         repository.saveHost("host-paired", "Paired Mac", SPKI_A, e2eeOnly = true)
 

@@ -158,6 +158,9 @@ class HostRepository(
         db.withTransaction {
             val row = db.hostDao().find(hostId) ?: return@withTransaction
             val hints = decodeHints(row.lastRouteByNetwork).toMutableMap()
+            // Remove before inserting so a network used again moves to the newest position and
+            // the cap evicts the least recently used hint, not the one inserted first.
+            hints.remove(networkKey)
             hints[networkKey] = routeUrl
             while (hints.size > NETWORK_HINT_LIMIT) {
                 val oldest = hints.keys.firstOrNull() ?: break
