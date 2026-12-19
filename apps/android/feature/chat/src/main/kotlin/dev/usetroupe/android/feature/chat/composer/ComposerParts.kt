@@ -77,6 +77,8 @@ import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeShadow
+import dev.usetroupe.android.core.design.AgentLogo
+import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.pressScale
 import dev.usetroupe.android.core.design.troupeShadow
@@ -271,11 +273,20 @@ internal fun AgentGlyph(modifier: Modifier = Modifier, size: Dp = 14.dp, tint: C
 }
 
 /**
- * A sheet row's agent glyph without artwork: the first letter, uppercase, semibold, on
- * `foreground` at 10% in a 16dp radius-4 tile (`pickers.tsx:411-470`).
+ * A sheet row's agent glyph (`EntryGlyph`, `pickers.tsx:411-470`): the agent's [logo] at 16dp,
+ * else the first letter, uppercase, semibold, on `foreground` at 10% in a radius-4 tile.
  */
 @Composable
-internal fun EntryGlyph(name: String, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+internal fun EntryGlyph(name: String, logo: AgentLogoSpec?, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    if (logo == null) {
+        LetterGlyph(name, modifier, size)
+        return
+    }
+    AgentLogo(logo, size, modifier) { LetterGlyph(name, modifier, size) }
+}
+
+@Composable
+private fun LetterGlyph(name: String, modifier: Modifier, size: Dp) {
     val colors = TroupeTheme.colors
     Box(
         modifier.size(size).background(colors.foreground.copy(alpha = 0.10f), TroupeRadii.SmShape),

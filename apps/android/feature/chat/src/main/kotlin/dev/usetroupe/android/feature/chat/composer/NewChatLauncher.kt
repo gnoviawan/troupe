@@ -304,7 +304,7 @@ private fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) ->
                     val current = project.id == state.projectId
                     SheetRow(
                         title = project.name,
-                        leading = { EntryGlyph(project.name, size = 18.dp) },
+                        leading = { EntryGlyph(project.name, logo = null, size = 18.dp) },
                         value = if (current) "Current" else null,
                         selected = current,
                         onClick = { onEvent(LauncherEvent.PickProject(project.id)) },

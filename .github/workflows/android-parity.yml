@@ -53,6 +53,16 @@ jobs:
       - name: Compare unit tests
         run: bun scripts/test.ts tools/parity-android/__tests__/compare.test.ts
 
+      - name: Android agent logos match the PWA's
+        # apps/android draws the PWA's bundled agent logos from a copy in its assets.
+        run: |
+          android=apps/android/core/design/src/main/assets/agent-icons/acp
+          web=src/renderer/assets/agent-icons/acp
+          cmp "$web/manifest.json" "$android/manifest.json"
+          cmp "$web/troupe.json" "$android/troupe.json"
+          for svg in "$web"/*.svg; do cmp "$svg" "$android/$(basename "$svg")"; done
+          [ "$(ls "$web"/*.svg | wc -l)" -eq "$(ls "$android"/*.svg | wc -l)" ]
+
       - name: Build the web client
         run: bun run build:web
 

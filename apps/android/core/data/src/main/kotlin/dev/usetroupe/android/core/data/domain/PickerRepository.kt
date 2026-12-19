@@ -3,6 +3,8 @@ package dev.usetroupe.android.core.data.domain
 import dev.usetroupe.android.core.data.DataLog
 import dev.usetroupe.android.core.model.AcpCatalog
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.AgentOverride
+import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.ListAcpCatalogPayload
 import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.SessionEvent
@@ -109,6 +111,9 @@ class PickerRepository(
 ) {
     private val stored = MutableStateFlow<List<StoredAgentConfig>>(emptyList())
     private val catalog = MutableStateFlow<AcpCatalog?>(null)
+
+    /** Troupe's registry overlay as this host serves it, by agent id; empty until it answers. */
+    private val overlay = MutableStateFlow<Map<String, AgentOverride>>(emptyMap())
     private val _entries = MutableStateFlow<List<ComposerAgentEntry>>(emptyList())
 
     /** Every agent row, in catalog order, then the custom configs the catalog does not name. */
@@ -147,6 +152,15 @@ class PickerRepository(
             catalog.value = catalogReply
         } else {
             DataLog.warn("list_acp_catalog failed: ${reply.failureLabel()}")
+        }
+        // Logos and brand colours (`agent-overlay.ts` `loadAgentOverlay`). A failure keeps what is shown.
+        val overlayReply = link.request(WsMethods.GetAcpAgentOverlay, Empty)
+        val presentation = overlayReply.okOrNull()
+        if (presentation != null) {
+            // The first entry of a repeated id wins (`indexAgentOverlay`).
+            overlay.value = presentation.overrides.filter { it.id.isNotEmpty() }.reversed().associateBy { it.id }
+        } else {
+            DataLog.warn("get_acp_agent_overlay failed: ${overlayReply.failureLabel()}")
         }
         reproject()
     }
@@ -242,7 +256,9 @@ class PickerRepository(
         val host = catalog.value
         val unavailable = ((host?.host?.runtimes as? JsonObject)?.get("unavailableReason") as? JsonPrimitive)
             ?.takeIf { it.isString }?.content
+        val overrides = overlay.value
         _entries.value = ComposerProjection.entries(host, stored.value, unavailable)
+            .map { entry -> entry.copy(hostOverride = overrides[entry.templateId]) }
     }
 
     private fun WsResult<*>.toControlResult(): ControlResult {

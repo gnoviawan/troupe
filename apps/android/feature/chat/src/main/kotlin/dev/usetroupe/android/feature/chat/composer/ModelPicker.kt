@@ -179,7 +179,7 @@ private fun ModelSheetRoot(picker: ModelPickerState, onEvent: (ModelPickerEvent)
         SheetRow(
             title = picker.viewingName,
             overline = "Provider",
-            leading = { EntryGlyph(picker.viewingName) },
+            leading = { EntryGlyph(picker.viewingName, picker.viewingAgent?.logo) },
             value = providerValue(picker),
             chevron = multiAgent,
             enabled = picker.enabled,
@@ -494,7 +494,7 @@ private fun ProvidersView(picker: ModelPickerState, onEvent: (ModelPickerEvent) 
                 SheetRow(
                     title = agent.name,
                     subtitle = if (group == AgentGroup.Ready) agent.modelCount?.let(::modelCountLabel) else null,
-                    leading = { EntryGlyph(agent.name) },
+                    leading = { EntryGlyph(agent.name, agent.logo) },
                     value = agent.badge,
                     chevron = group != AgentGroup.Ready,
                     selected = group == AgentGroup.Ready && agent.id == picker.viewingAgentId,
