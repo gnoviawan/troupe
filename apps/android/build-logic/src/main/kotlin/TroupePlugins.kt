@@ -17,6 +17,7 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 object TroupeBuild {
     const val COMPILE_SDK = 37
+    const val COMPILE_SDK_MINOR = 2
     const val TARGET_SDK = 37
     const val MIN_SDK = 26
     const val JDK = 17
@@ -37,7 +38,9 @@ private fun Project.android(block: CommonExtension.() -> Unit) {
 }
 
 private fun CommonExtension.configureAndroidCommon() {
-    compileSdk { version = release(TroupeBuild.COMPILE_SDK) }
+    compileSdk {
+        version = release(TroupeBuild.COMPILE_SDK) { minorApiLevel = TroupeBuild.COMPILE_SDK_MINOR }
+    }
     defaultConfig.minSdk = TroupeBuild.MIN_SDK
     compileOptions.sourceCompatibility = JavaVersion.VERSION_17
     compileOptions.targetCompatibility = JavaVersion.VERSION_17
