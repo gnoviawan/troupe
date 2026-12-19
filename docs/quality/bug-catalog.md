@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 22, tested 16, todo 823.
+Progress on rows that aren't skipped: no property 2, partial 23, tested 16, todo 822.
 
 ## Rows
 
@@ -121,7 +121,7 @@ Progress on rows that aren't skipped: no property 2, partial 22, tested 16, todo
 | `996185d19` | 2026-12-12 | #2783 | rune | in scope | todo |  |  | fix(rune): settings, dialogs, markdown and copy polish from #2525 (#2783) |
 | `4d0bba43d` | 2026-12-12 | #2784 | rune | in scope | todo |  |  | fix(rune): rail focus reveals, menu label width and phone composer text (#2525) (#2784) |
 | `983f776b4` | 2026-12-12 | #2748 | rune | in scope | todo |  |  | fix(rune): close ME4 follow-ups for downloads and chips (#2748) |
-| `f8321d4dd` | 2026-12-12 | #2780 | rune | in scope | todo |  |  | fix(rune): canvas disk reload, Alt+comma settings and media tab restore (#2780) |
+| `f8321d4dd` | 2026-12-12 | #2780 | rune | in scope | partial | reopening a project opens exactly its saved folders under the root, in the root's spelling, each listed once, closing others; prefix siblings, the root and folders elsewhere stay closed; saved folders reopen the same set (tested). Canvas disk reload, Alt+comma and media tab restore: P1.2 | `exactly_the_saved_folders_under_the_root_open`, `saved_open_folders_reopen_the_same_folders` in `apps/rune/crates/model/src/explorer/restore_props_tests.rs` | fix(rune): canvas disk reload, Alt+comma settings and media tab restore (#2780) |
 | `3b8609859` | 2026-12-12 | #2781 | rune | in scope | todo |  |  | fix(rune): markdown document view mermaid controls, stats and heading sizes (#2781) |
 | `eab693c11` | 2026-12-12 | #2772 | rune | in scope | todo |  |  | fix(rune): notification titles, thread notes, sub-agent models and custom agent dialog (#2699) (#2772) |
 | `6e81d5424` | 2026-12-12 | #2768 | rune | in scope | todo |  |  | fix(rune): editor save follow-ups and held-save edge cases (#2768) |
