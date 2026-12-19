@@ -225,6 +225,7 @@ async fn reopening_a_stopped_worker_takes_a_place_under_the_cap() {
             .chat_id,
     );
     turn_ended(&host, &first, 1).await;
+    save_agent(&host, &first);
     let old = host.acp.launch_recipe(&first).unwrap().agent_id;
     host.acp.kill(&old).await.unwrap();
 
@@ -282,6 +283,7 @@ async fn a_send_during_the_stopped_agents_teardown_keeps_the_recovered_writer() 
             .chat_id,
     );
     turn_ended(&host, &child, 1).await;
+    save_agent(&host, &child);
     let old = host.acp.launch_recipe(&child).unwrap().agent_id;
     host.acp.reap_agent(&old).await.unwrap();
     // The old agent's writer, still installed: its teardown is pending.

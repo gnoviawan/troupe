@@ -224,6 +224,12 @@ async fn reopening_a_stopped_chat_started_here_takes_a_running_place_first() {
         .expect("the chat starts");
     let chat = SessionId(started.thread_id.clone());
     turns_ended(&host, &chat, 1).await;
+    // The registry entry the shared spawn path saves; this fixture has no
+    // installed automation service.
+    crate::automation::agents::AgentRegistry::open(
+        host.state().join(crate::automation::agents::FILE_NAME),
+    )
+    .record(&host.acp.launch_recipe(&chat).unwrap().launch.config);
     let agent = host.acp.launch_recipe(&chat).unwrap().agent_id;
     host.acp.kill(&agent).await.unwrap();
     assert!(host.acp.list_agents().is_empty());

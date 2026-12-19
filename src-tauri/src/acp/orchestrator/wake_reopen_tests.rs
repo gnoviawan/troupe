@@ -31,6 +31,19 @@ async fn a_wake_reopens_a_stopped_parent_and_delivers_the_update() {
         records.iter().any(|(kind, _)| kind == "prompt_complete")
     })
     .await;
+    // The registry entry the shared spawn path saves; this fixture has no
+    // installed automation service.
+    crate::automation::agents::AgentRegistry::open(
+        host.state().join(crate::automation::agents::FILE_NAME),
+    )
+    .record(
+        &host
+            .acp
+            .launch_recipe(&parent.session_id)
+            .unwrap()
+            .launch
+            .config,
+    );
     host.acp.reap_agent(&parent.agent_id).await.unwrap();
     assert!(host.acp.list_agents().is_empty());
 
