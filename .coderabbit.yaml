@@ -4,8 +4,38 @@ reviews:
     # Skip draft pull requests. Set this explicitly. The schema default is
     # false, and a draft pull request was still auto-reviewed.
     drafts: false
+    # Also review PRs into integration branches, not only into `dev`.
+    # CodeRabbit reads this file from the PR head, so a branch only gets
+    # auto-reviews once it contains this setting.
+    base_branches:
+      - "^feat/"
+      - "^android/"
+      - "^crew/"
+      - "^ios/"
   path_filters:
     - "!**/*.test.ts"
     - "!**/*.test.tsx"
     - "!**/*.test.js"
     - "!**/*.test.jsx"
+  path_instructions:
+    - path: "apps/android/**"
+      instructions: |
+        Native Android client (Kotlin, Jetpack Compose, coroutines, Gradle).
+        - Flag blocking I/O or heavy work on the main thread, leaked coroutine
+          scopes, and collectors that outlive their lifecycle.
+        - Flag Compose state read in the wrong scope, missing `remember` or
+          stable keys in lazy lists, and recomposition on every frame.
+        - The wire format must match `crates/troupe-protocol` (fixtures in
+          `crates/troupe-protocol/fixtures/`). Flag fields or message names
+          that drift from it.
+        - Device keys, tokens and pairing secrets never reach logs, crash
+          reports or plain SharedPreferences.
+        - Reconnect and resubscribe paths must be idempotent.
+    - path: "apps/ios*/**"
+      instructions: |
+        iOS client work (Swift/SwiftUI and Kotlin Multiplatform shared code).
+        - Shared Kotlin code must stay platform-neutral. Flag JVM or Android
+          APIs used from common or iOS source sets.
+        - Flag main-actor violations, retain cycles in closures, and UI work
+          off the main thread.
+        - Secrets belong in the Keychain, never in UserDefaults or logs.
