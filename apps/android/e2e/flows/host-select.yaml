@@ -6,13 +6,15 @@ appId: ${APP_ID}
 - runScript:
     file: scripts/state.js
 - tapOn: "Open menu.*"
+- waitForAnimationToEnd
 - tapOn: "(?s)${output.state.hostName}.*"
 - extendedWaitUntil:
     visible: "Computers"
     timeout: 10000
 - takeScreenshot: host-select-sheet
+# The row itself (its status line), not the section label above it that repeats the name.
 - tapOn:
-    text: "(?s)${output.state.hostName}.*"
+    text: "Online.*"
     below: "Computers"
 - extendedWaitUntil:
     notVisible: "Computers"
