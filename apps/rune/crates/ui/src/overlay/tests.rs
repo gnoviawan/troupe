@@ -577,13 +577,16 @@ const TALL_ROWS: usize = 40;
 
 /// The composer's repo and Connectors menus: a trigger near the window's foot opening a list
 /// longer than the window.
-fn tall_menu_view(_: &(), _cx: &mut Cx<()>) -> El {
+fn tall_menu_view(cap: &Option<f32>, _cx: &mut Cx<Option<f32>>) -> El {
     let t = theme::tokens("termul", true);
     let mut layer = Vec::new();
     let opener = Button::new("Repository").build(t).key("opener");
     let mut menu = Menu::new("tall").width(280.0).placement(Placement::TopStart).label("MCP servers · 3 on");
     for i in 0..TALL_ROWS {
         menu = menu.item(MenuItem::new(format!("gnoviawan/repo-{i} · Download on start")));
+    }
+    if let Some(h) = *cap {
+        menu = menu.max_height(h);
     }
     menu = menu.separator().item(MenuItem::new("Manage MCP servers")).open(true);
     root(col().pt(340.0).pl(20.0).child(menu.build(t, &mut layer, opener)), layer)
@@ -595,11 +598,11 @@ fn tall_menu_view(_: &(), _cx: &mut Cx<()>) -> El {
 #[test]
 fn a_menu_longer_than_the_window_stays_inside_it_and_scrolls() {
     let (win_h, margin) = (400.0, 8.0);
-    let mut rt = Runtime::new((), tall_menu_view, (800.0, win_h), Env::new(true, 1.0));
+    let mut rt = Runtime::new(None, tall_menu_view, (800.0, win_h), Env::new(true, 1.0));
     rt.frame(0.0);
     rt.settle_all();
     rt.frame(0.0);
-    let rect = |rt: &Runtime<()>, key: &str| {
+    let rect = |rt: &Runtime<Option<f32>>, key: &str| {
         rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect
     };
     let menu = rt.elements().into_iter().find(|e| e.role == "menu" && !e.exiting).expect("the open menu").rect;
@@ -619,4 +622,16 @@ fn a_menu_longer_than_the_window_stays_inside_it_and_scrolls() {
     rt.frame(0.0);
     let last = rect(&rt, &last_key);
     assert!(last[1] + last[3] <= menu[1] + menu[3] + 0.5, "a wheel brings the last row into the menu: {last:?} in {menu:?}");
+}
+
+/// Given a cap, a long menu stops there even with room to spare, as the composer's Connectors
+/// (416) and repository (384) menus do on the web.
+#[test]
+fn a_capped_menu_stops_at_its_max_height() {
+    let mut rt = Runtime::new(Some(384.0), tall_menu_view, (800.0, 1400.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
+    let menu = rt.elements().into_iter().find(|e| e.role == "menu" && !e.exiting).expect("the open menu").rect;
+    assert!(menu[3] <= 384.5 && menu[3] >= 380.0, "the menu stops at its cap: {menu:?}");
 }
