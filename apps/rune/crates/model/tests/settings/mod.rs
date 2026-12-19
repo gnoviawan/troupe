@@ -190,7 +190,8 @@ pub fn replay_routes(vector: &Value) -> Result<usize, String> {
 
 /// The palette's lists, and cmdk's score as a read.
 pub fn replay_palette(vector: &Value) -> Result<usize, String> {
-    use model::settings::palette::{ChatCard, Commands, command_score};
+    use model::settings::palette::{ChatCard, Commands};
+    use troupe_fuzzy::command_score;
     let text = |v: &Value| v.as_str().map(str::to_owned);
     let chat_card = |c: &Value| ChatCard {
         id: text(&c["entry"]["id"]).unwrap_or_default(),

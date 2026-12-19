@@ -30,6 +30,7 @@ on:
       - '.github/workflows/rune.yml'
       - 'apps/rune/**'
       - 'scripts/rune/**'
+      - 'crates/troupe-fuzzy/**'
       - 'tools/parity/vectors/**'
       # The TypeScript sources the store vectors pin (both manifests in
       # tools/parity/vectors/out/). A change to one runs the model's
@@ -188,6 +189,7 @@ on:
       - '.github/workflows/rune.yml'
       - 'apps/rune/**'
       - 'scripts/rune/**'
+      - 'crates/troupe-fuzzy/**'
       - 'tools/parity/vectors/**'
   workflow_dispatch:
     inputs:
@@ -296,7 +298,7 @@ jobs:
           while IFS= read -r -d '' file; do
             [ -n "$file" ] || continue
             case "$file" in
-              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|crates/troupe-update/*|.github/workflows/rune.yml)
+              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|crates/troupe-update/*|crates/troupe-fuzzy/*|.github/workflows/rune.yml)
                 echo "rune code path: $file"
                 rune_code=true
                 ;;

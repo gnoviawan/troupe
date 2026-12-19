@@ -414,6 +414,7 @@ impl State {
                 let skills = self.session.composer.skills.get(&root).cloned().unwrap_or_default();
                 let mut sections = menu::slash_sections(&commands, &skills, &trigger.query);
                 sections.extend(self.slash_option_sections(host, &trigger.query));
+                menu::rank_sections(&mut sections);
                 sections
             }
             TriggerKind::Mention => {

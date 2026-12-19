@@ -65,6 +65,7 @@ jobs:
               src-tauri|src-tauri/*) return 0 ;;
               crates/troupe-protocol|crates/troupe-protocol/*) return 0 ;;
               crates/troupe-update|crates/troupe-update/*) return 0 ;;
+              crates/troupe-fuzzy|crates/troupe-fuzzy/*) return 0 ;;
               .cargo|.cargo/*) return 0 ;;
               Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock) return 0 ;;
               rust-toolchain|*/rust-toolchain) return 0 ;;
@@ -294,6 +295,7 @@ jobs:
           workspaces: |
             src-tauri
             crates/troupe-update
+            crates/troupe-fuzzy
           shared-key: rust-checks
           cache-on-failure: true
           # PR-scoped caches are invisible to other PRs and crowd the 10 GB cap.
@@ -342,6 +344,10 @@ jobs:
       # tests, including the local-server timeout cases, run nowhere.
       - name: Cargo test (troupe-update)
         run: cargo test --manifest-path crates/troupe-update/Cargo.toml --all-features
+
+      # Also its own package: src-tauri's `cargo test` runs only its own workspace.
+      - name: Cargo test (troupe-fuzzy)
+        run: cargo test --manifest-path crates/troupe-fuzzy/Cargo.toml
 
   standalone-server-build:
     name: Standalone Server Build
