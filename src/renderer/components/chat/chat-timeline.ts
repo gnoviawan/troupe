@@ -557,16 +557,33 @@ function sameItem(a: TurnTimelineItem, b: TurnTimelineItem): boolean {
 /**
  * Where a turn's activity group stands: `active` while its turn runs, `ended`
  * for the latest turn (no user message after it), else `superseded`.
+ *
+ * A steered message joins the running turn rather than opening one: it splits
+ * the turn's activity into groups, and every group of that turn stands where
+ * its latest group does.
  */
 export function activityParentTurn(
   items: readonly TurnTimelineItem[],
   group: TurnActivityItem
 ): ParentTurn {
   if (group.active) return 'active'
+  // Whether the latest group of this turn (one after a steer) still runs.
+  let latestActive: boolean | null = null
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]
-    if (item?.kind === 'activity') return item.key === group.key ? 'ended' : 'superseded'
-    if (item?.kind === 'message' && item.message.role === 'user') return 'superseded'
+    if (item?.kind === 'activity') {
+      if (item.key === group.key) return latestActive ? 'active' : 'ended'
+      latestActive ??= item.active
+      continue
+    }
+    if (item?.kind === 'message' && item.message.role === 'user') {
+      if (item.message.steered) continue
+      return 'superseded'
+    }
+    // A switch, worktree or reload marker flushes the turn like a user message.
+    if (item?.kind === 'switch' || item?.kind === 'worktree' || item?.kind === 'reload') {
+      return 'superseded'
+    }
   }
   return 'superseded'
 }
