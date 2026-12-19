@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 20, tested 16, todo 825.
+Progress on rows that aren't skipped: no property 2, partial 21, tested 16, todo 824.
 
 ## Rows
 
@@ -115,7 +115,7 @@ Progress on rows that aren't skipped: no property 2, partial 20, tested 16, todo
 | `2dcb3c591` | 2026-12-12 | #2792 | rune | in scope | todo |  |  | fix(rune): profile picker options, note card meta, tool strip badges and agent form paste icon (#2792) |
 | `f580a3f69` | 2026-12-12 | #2809 | connect | needs review | todo |  |  | fix(connect): call the platform fetch unbound in the Cloudflare tunnel provider (#2809) |
 | `73a6610e5` | 2026-12-12 | #2790 | rune | in scope | todo |  |  | fix(rune): install agents from the composer picker (#2790) |
-| `99187c2e1` | 2026-12-12 | #2791 | rune | in scope | todo |  |  | fix(rune): chat pane focus, Mermaid light export and per-repo Changes discard hold (#2791) |
+| `99187c2e1` | 2026-12-12 | #2791 | rune | in scope | partial | the Mermaid view: a press without movement stops it following a new fit, a zoom step is exact (unrounded), and zoom and pan stay finite and bounded (tested). Chat pane focus and the light export: P1.2 | `a_grab_stops_the_view_following_a_new_fit`, `one_step_in_moves_exactly_one_step`, `zoom_stays_in_bounds_and_the_view_stays_finite` in `apps/rune/crates/model/src/diagram_view_props_tests.rs` | fix(rune): chat pane focus, Mermaid light export and per-repo Changes discard hold (#2791) |
 | `eb0911903` | 2026-12-12 | #2789 | rune | in scope | todo |  |  | fix(rune): type AltGr characters in the web code editor and terminal (#2789) |
 | `88c002154` | 2026-12-12 | #2733 | rune-handoff | in scope | todo |  |  | fix(rune-handoff): let a slow Rune download finish and show its progress (#2733) |
 | `996185d19` | 2026-12-12 | #2783 | rune | in scope | todo |  |  | fix(rune): settings, dialogs, markdown and copy polish from #2525 (#2783) |
