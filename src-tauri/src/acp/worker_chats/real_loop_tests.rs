@@ -453,7 +453,9 @@ fn save_agent(host: &Host, child: &SessionId) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn send_to_a_reaped_chat_restores_its_saved_agent_and_account() {
-    let Some((host, chats)) = start_host(&[("Work", 50.0), ("Spare", 10.0)]).await else {
+    let Some((host, chats)) =
+        start_host(&[("default", 90.0), ("Work", 50.0), ("Spare", 10.0)]).await
+    else {
         return;
     };
     let caller = host.open_chat_with(&UNIQUE_IDS).await.session_id;
@@ -488,7 +490,9 @@ async fn send_to_a_reaped_chat_restores_its_saved_agent_and_account() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_sends_to_a_stopped_chat_spawn_only_one_agent() {
-    let Some((host, chats)) = start_host(&[("Work", 50.0), ("Spare", 10.0)]).await else {
+    let Some((host, chats)) =
+        start_host(&[("default", 90.0), ("Work", 50.0), ("Spare", 10.0)]).await
+    else {
         return;
     };
     let caller = host
@@ -536,7 +540,9 @@ async fn concurrent_sends_to_a_stopped_chat_spawn_only_one_agent() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failed_reopen_is_typed_and_does_not_leave_an_agent() {
-    let Some((host, chats)) = start_host(&[("Work", 50.0), ("Spare", 10.0)]).await else {
+    let Some((host, chats)) =
+        start_host(&[("default", 90.0), ("Work", 50.0), ("Spare", 10.0)]).await
+    else {
         return;
     };
     let caller = host
@@ -575,7 +581,9 @@ async fn failed_reopen_is_typed_and_does_not_leave_an_agent() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_writer_stays_refused_after_its_agent_stops() {
-    let Some((host, chats)) = start_host(&[("Work", 50.0), ("Spare", 10.0)]).await else {
+    let Some((host, chats)) =
+        start_host(&[("default", 90.0), ("Work", 50.0), ("Spare", 10.0)]).await
+    else {
         return;
     };
     let caller = host.open_chat_with(&UNIQUE_IDS).await.session_id;
@@ -605,7 +613,9 @@ async fn a_failed_writer_stays_refused_after_its_agent_stops() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sending_to_a_deleted_worker_does_not_recreate_it() {
-    let Some((host, chats)) = start_host(&[("Work", 50.0), ("Spare", 10.0)]).await else {
+    let Some((host, chats)) =
+        start_host(&[("default", 90.0), ("Work", 50.0), ("Spare", 10.0)]).await
+    else {
         return;
     };
     let caller = host.open_chat_with(&UNIQUE_IDS).await.session_id;
