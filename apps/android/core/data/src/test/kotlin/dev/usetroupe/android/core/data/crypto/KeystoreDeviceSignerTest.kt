@@ -85,8 +85,11 @@ class KeystoreDeviceSignerTest {
         val hostKeys = KeystoreHostKeys(keys)
 
         val signer = hostKeys.signer("host-1")
-        assertTrue(hostKeys.contains("host-1"))
+        // The key is minted on first use, not when the signer is handed out: a host that is
+        // saved but never reached costs no Keystore entry.
+        assertFalse(hostKeys.contains("host-1"))
         assertEquals(EcdsaP1363.SIGNATURE_LENGTH, signer.sign(message).size)
+        assertTrue(hostKeys.contains("host-1"))
 
         hostKeys.delete("host-1")
         assertFalse(hostKeys.contains("host-1"))

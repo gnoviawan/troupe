@@ -11,8 +11,9 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -53,9 +54,15 @@ class ConnectSessionStoreTest {
         return ConnectSessionStore(dataStore, cipher, clock = { NOW_MS })
     }
 
+    /**
+     * Closes every store opened over [file]. DataStore refuses two live instances on one file,
+     * so the reopen tests must wait for the first instance's scope to finish deregistering the
+     * path rather than just cancelling it.
+     */
     private fun closeStores() {
-        scopes.forEach { it.cancel() }
+        val open = scopes.toList()
         scopes.clear()
+        runBlocking { open.forEach { it.coroutineContext.job.cancelAndJoin() } }
     }
 
     @Test

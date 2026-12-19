@@ -6,8 +6,9 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -27,8 +28,17 @@ class InstallIdStoreTest {
 
     @After
     fun tearDown() {
-        scopes.forEach { it.cancel() }
+        closeStores()
+    }
+
+    /**
+     * Closes every store opened over [file]. DataStore refuses two live instances on one file,
+     * so a reopen must wait for the first instance's scope to deregister the path.
+     */
+    private fun closeStores() {
+        val open = scopes.toList()
         scopes.clear()
+        runBlocking { open.forEach { it.coroutineContext.job.cancelAndJoin() } }
     }
 
     private fun store(): InstallIdStore {
@@ -53,8 +63,7 @@ class InstallIdStoreTest {
     @Test
     fun theIdSurvivesANewStoreOverTheSameFile() = runBlocking {
         val minted = store().installId()
-        scopes.forEach { it.cancel() }
-        scopes.clear()
+        closeStores()
 
         assertEquals(minted, store().installId())
     }
