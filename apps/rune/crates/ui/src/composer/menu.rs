@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::persistence::terminal_layout::{STORE_VALUE_MAX_BYTES, stored_value_bytes};
 use model::selector as sel;
-use model::settings::palette::command_score;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use troupe_fuzzy::command_score;
 
 /// A skill from the host's `/skills` route (`AgentSkillSummary`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

@@ -10,6 +10,7 @@ rune = { workspace = true }
 theme = { path = "../theme" }
 pulldown-cmark = { version = "0.13", default-features = false }
 model = { path = "../model" }
+troupe-fuzzy = { path = "../../../../crates/troupe-fuzzy" }
 troupe-term = { path = "../term" }
 troupe-editor = { path = "../editor" }
 rune-kit = { workspace = true, features = ["markdown", "mermaid", "syntax"] }
