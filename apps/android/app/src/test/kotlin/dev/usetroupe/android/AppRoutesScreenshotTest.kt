@@ -1,12 +1,13 @@
 package dev.usetroupe.android
 
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.fakes.FakeHostsPort
@@ -22,6 +23,7 @@ import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.session.LinkState
+import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
@@ -57,7 +59,12 @@ class AppRoutesScreenshotTest {
             shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW }),
             chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             launcher = LauncherViewModel(sessions),
-            settings = SettingsViewModel(InMemoryConnectionSettings()),
+            settings = SettingsViewModel(
+                InMemoryConnectionSettings(),
+                hosts,
+                InMemoryAppearanceSettings(),
+                AboutThisPhone("Pixel 9", "0.1.0-staging"),
+            ) { "" },
         )
     }
 

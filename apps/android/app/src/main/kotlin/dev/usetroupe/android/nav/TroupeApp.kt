@@ -36,7 +36,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
-import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
@@ -87,8 +86,7 @@ class AppViewModels(
     val shell: ShellViewModel,
     val chat: ChatViewModel,
     val launcher: LauncherViewModel,
-    /** Defaults to an in-memory store so screen tests that never open Settings need not build one. */
-    val settings: SettingsViewModel = SettingsViewModel(InMemoryConnectionSettings()),
+    val settings: SettingsViewModel,
 )
 
 /** Copy the app adds around the feature screens. */
@@ -177,9 +175,12 @@ fun TroupeApp(
             vms.settings.nav.collect { nav ->
                 when (nav) {
                     SettingsNav.Back -> set(BackStack.pop(stack))
+                    // The gate moves to sign in; from the sign-in screen it already is there.
+                    SettingsNav.SignedOut -> set(BackStack.toRoot(stack))
                 }
             }
         }
+        launch { vms.settings.clipboard.collect { copy(context, it) } }
         launch {
             vms.launcher.nav.collect { nav ->
                 when (nav) {
@@ -332,7 +333,7 @@ private fun SignInRoute(hosts: HostsViewModel, onPair: () -> Unit, onSettings: (
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            for ((label, onClick) in listOf(AppCopy.PAIR_INSTEAD to onPair, SettingsCopy.TITLE to onSettings)) {
+            for ((label, onClick) in listOf(AppCopy.PAIR_INSTEAD to onPair, SettingsCopy.ENTRY to onSettings)) {
                 Text(
                     text = label,
                     color = colors.mutedForeground,

@@ -2,11 +2,12 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.session.AppearanceMode
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
+import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
-import dev.usetroupe.android.feature.settings.AppSettingsEvent
+import dev.usetroupe.android.feature.settings.SettingsEvent
 import dev.usetroupe.android.feature.settings.ThemeChoice
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -19,7 +20,7 @@ import org.junit.Rule
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class PreferencesViewModelTest {
+class SettingsViewModelTest {
     @get:Rule
     val main = MainDispatcherRule()
 
@@ -27,7 +28,7 @@ class PreferencesViewModelTest {
 
     @Test
     fun theStateCarriesTheThemeTheAccountThePhoneAndTheBuild() = runTest(main.dispatcher) {
-        val vm = PreferencesViewModel(FakeHostsPort(signedIn = true), InMemoryAppearanceSettings(), about) { "" }
+        val vm = SettingsViewModel(InMemoryConnectionSettings(), FakeHostsPort(signedIn = true), InMemoryAppearanceSettings(), about) { "" }
         runCurrent()
 
         val state = vm.state.value
@@ -39,11 +40,25 @@ class PreferencesViewModelTest {
     }
 
     @Test
+    fun thePlainLanSwitchIsStoredAndShown() = runTest(main.dispatcher) {
+        val settings = InMemoryConnectionSettings()
+        val vm = SettingsViewModel(settings, FakeHostsPort(), InMemoryAppearanceSettings(), about) { "" }
+        runCurrent()
+        assertFalse(vm.state.value.allowCleartextDirect)
+
+        vm.onEvent(SettingsEvent.AllowCleartextDirect(true))
+        runCurrent()
+
+        assertTrue(settings.allowCleartextDirect.value)
+        assertTrue(vm.state.value.allowCleartextDirect)
+    }
+
+    @Test
     fun pickingTroupeLightStoresLightAndRedraws() = runTest(main.dispatcher) {
         val appearance = InMemoryAppearanceSettings()
-        val vm = PreferencesViewModel(FakeHostsPort(), appearance, about) { "" }
+        val vm = SettingsViewModel(InMemoryConnectionSettings(), FakeHostsPort(), appearance, about) { "" }
 
-        vm.onEvent(AppSettingsEvent.SetTheme(ThemeChoice.TroupeLight))
+        vm.onEvent(SettingsEvent.SetTheme(ThemeChoice.TroupeLight))
         runCurrent()
 
         assertEquals(AppearanceMode.Light, appearance.mode.value)
@@ -54,14 +69,14 @@ class PreferencesViewModelTest {
     fun copyingTheConnectionLogPutsTheRedactedReportOnTheClipboard() = runTest(main.dispatcher) {
         val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")))
         val sessions = FakeSessions(FakeWorkspace())
-        val vm = PreferencesViewModel(hosts, InMemoryAppearanceSettings(), about) {
+        val vm = SettingsViewModel(InMemoryConnectionSettings(), hosts, InMemoryAppearanceSettings(), about) {
             ConnectionReport.build(hosts, sessions) { listOf("relay upgrade with Authorization: Bearer tcs_live0123456789") }
         }
         val copied = mutableListOf<String>()
         backgroundScope.launch { vm.clipboard.collect { copied += it } }
         runCurrent()
 
-        vm.onEvent(AppSettingsEvent.CopyConnectionLog)
+        vm.onEvent(SettingsEvent.CopyConnectionLog)
         runCurrent()
 
         val report = copied.single()
@@ -76,17 +91,17 @@ class PreferencesViewModelTest {
             saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"), Fixtures.host(Fixtures.HOST_B, "Laptop", archived = true)),
             signedIn = true,
         )
-        val vm = PreferencesViewModel(hosts, InMemoryAppearanceSettings(), about) { "" }
-        val nav = mutableListOf<PreferencesNav>()
+        val vm = SettingsViewModel(InMemoryConnectionSettings(), hosts, InMemoryAppearanceSettings(), about) { "" }
+        val nav = mutableListOf<SettingsNav>()
         backgroundScope.launch { vm.nav.collect { nav += it } }
         runCurrent()
 
-        vm.onEvent(AppSettingsEvent.SignOut)
+        vm.onEvent(SettingsEvent.SignOut)
         runCurrent()
 
         assertFalse(hosts.account.value.signedIn)
         assertEquals(emptyList<Any>(), hosts.hosts.value)
-        assertEquals(listOf(PreferencesNav.SignedOut), nav)
+        assertEquals(listOf(SettingsNav.SignedOut), nav)
         assertFalse(vm.state.value.signingOut)
     }
 }

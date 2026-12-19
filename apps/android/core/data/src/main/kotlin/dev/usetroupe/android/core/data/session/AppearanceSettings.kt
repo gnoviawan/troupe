@@ -59,9 +59,6 @@ class DataStoreAppearanceSettings private constructor(
             DataStoreAppearanceSettings(dataStore, AppearanceMode.of(dataStore.data.first()[KEY_APPEARANCE_MODE]))
 
         suspend fun create(context: Context): DataStoreAppearanceSettings =
-            load(TroupeDataStores.preferences(context, SETTINGS_STORE))
-
-        /** The file `ConnectionSettings` shares; one DataStore instance per file per process. */
-        private const val SETTINGS_STORE = "settings"
+            load(TroupeDataStores.preferences(context, TroupeDataStores.SETTINGS))
     }
 }

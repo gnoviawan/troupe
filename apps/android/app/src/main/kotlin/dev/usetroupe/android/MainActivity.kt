@@ -20,7 +20,9 @@ import dev.usetroupe.android.core.data.session.AppearanceMode
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.TroupeApp
+import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.ConnectionReport
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
@@ -55,7 +57,15 @@ class MainActivity : ComponentActivity() {
                     shell = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState) },
                     chat = viewModel { ChatViewModel(c.sessions, c.appState) },
                     launcher = viewModel { LauncherViewModel(c.sessions) },
-                    settings = viewModel { SettingsViewModel(c.settings) },
+                    settings = viewModel {
+                        SettingsViewModel(
+                            settings = c.settings,
+                            hosts = c.hosts,
+                            appearance = c.appearance,
+                            about = AboutThisPhone(c.deviceName, BuildConfig.VERSION_NAME),
+                            connectionReport = { ConnectionReport.build(c.hosts, c.sessions) },
+                        )
+                    },
                 )
                 LaunchedEffect(hostsVm) {
                     hosts = hostsVm
