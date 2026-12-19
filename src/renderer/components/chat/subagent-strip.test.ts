@@ -10,6 +10,7 @@ import {
   countSubagents,
   formatSubagentElapsed,
   formatTokens,
+  lastUserBoundary,
   runningBackgroundSubagents,
   selectCurrentTurnSubagents,
   subagentDetail,
@@ -49,6 +50,18 @@ describe('selectCurrentTurnSubagents', () => {
   it('keeps only subagent calls after the latest user message', () => {
     const picked = selectCurrentTurnSubagents(calls, { seq: 5 })
     expect(picked.map((t) => t.toolCallId)).toEqual(['new'])
+  })
+
+  it('keeps the turn boundary at its prompt across a steer into it', () => {
+    const boundary = lastUserBoundary([
+      { role: 'user', seq: 1, timestamp: 1 },
+      { role: 'user', seq: 5, timestamp: 5, steered: true }
+    ])
+    expect(boundary).toEqual({ seq: 1, timestamp: 1 })
+    expect(selectCurrentTurnSubagents(calls, boundary).map((t) => t.toolCallId)).toEqual([
+      'old',
+      'new'
+    ])
   })
 
   it('uses every subagent call when there is no user message', () => {
