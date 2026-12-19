@@ -8,6 +8,7 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent

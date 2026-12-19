@@ -108,7 +108,7 @@ class FakeHostLink : HostLink {
 }
 
 /** One chat's stream in a [FakeHostLink]; the test pushes events into it. */
-class FakeSessionStream(override val sessionId: SessionId) : SessionStream {
+class FakeSessionStream(val sessionId: SessionId) : SessionStream {
     private val updatesFlow = MutableSharedFlow<SessionUpdate>(
         replay = 0,
         extraBufferCapacity = 128,

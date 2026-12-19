@@ -10,7 +10,7 @@ import dev.usetroupe.android.core.model.SpawnAgentPayload
 import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsRequestType
-import dev.usetroupe.android.core.model.WsResult
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
