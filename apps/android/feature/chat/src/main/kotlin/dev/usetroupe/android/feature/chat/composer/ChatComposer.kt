@@ -212,11 +212,14 @@ internal fun ComposerToolbar(
                 onAdd()
             },
         )
-        ModelPill(picker, onClick = {
-            focus.clearFocus()
-            onPicker(ModelPickerEvent.Open)
-        }, modifier = Modifier.weight(1f, fill = false))
-        Spacer(Modifier.weight(1f))
+        // The pill takes what it needs and truncates only when the row runs out; the space after
+        // it is the toolbar's spacer, so the trailing button stays pinned to the end.
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            ModelPill(picker, onClick = {
+                focus.clearFocus()
+                onPicker(ModelPickerEvent.Open)
+            })
+        }
         trailing()
     }
 }
