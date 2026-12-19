@@ -66,7 +66,7 @@ class RelayFallbackTest {
         val manager = world.manager(enrollment = grant)
 
         manager.start(hostId)
-        world.settleUntil(180_000) { world.state(manager).status is HostStatus.Connected }
+        world.settleUntil(180_000) { manager.states.value[hostId]?.status is HostStatus.Connected }
 
         val status = world.state(manager).status
         assertTrue("expected Connected, got $status", status is HostStatus.Connected)
