@@ -1,3 +1,9 @@
 plugins {
     alias(libs.plugins.troupe.android.feature)
+    alias(libs.plugins.troupe.android.screenshots)
+}
+
+dependencies {
+    // BackHandler for the actions sheet, select mode and the fullscreen table.
+    implementation(libs.androidx.activity.compose)
 }
