@@ -4,6 +4,6 @@ plugins {
 }
 
 dependencies {
-    // Composer: BackHandler for the full-screen new chat launcher.
+    // BackHandler for the new chat launcher, the actions sheet, select mode and the fullscreen table.
     implementation(libs.androidx.activity.compose)
 }
