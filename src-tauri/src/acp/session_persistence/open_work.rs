@@ -309,3 +309,7 @@ pub(super) fn reconcile_open_work(
     );
     outcome
 }
+
+#[cfg(test)]
+#[path = "open_work_props_tests.rs"]
+mod props_tests;
