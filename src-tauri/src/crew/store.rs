@@ -145,7 +145,7 @@ impl CrewStore {
     /// when the store is read-only. Call with the writer lock held.
     fn prepare(&self) -> Result<CrewState, CrewError> {
         if let Some(reason) = &self.read_only {
-            log::warn!("[crew] a change was refused: the crew is read-only ({reason})");
+            log::warn!("[crew] a change was refused: the crew is read-only");
             return Err(CrewError::ReadOnly {
                 reason: reason.clone(),
             });

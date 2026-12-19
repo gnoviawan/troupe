@@ -41,7 +41,7 @@ impl Loaded {
     }
 
     fn read_only(state: CrewState, reason: String) -> Self {
-        log::warn!("[crew] the crew is read-only: {reason}");
+        log::warn!("[crew] the crew is read-only; see the Crew view for recovery details");
         Self {
             state,
             read_only: Some(reason),
@@ -65,10 +65,7 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
         Err(error) => {
             return Loaded::read_only(
                 CrewState::default(),
-                format!(
-                    "{} could not be read ({error}); fix it and restart Troupe",
-                    path.display()
-                ),
+                format!("crew.json could not be read ({error}); fix it and restart Troupe"),
             );
         }
     };
@@ -102,11 +99,10 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
         log::warn!("[crew] dropped an invalid entry: {why}");
     }
     match backup(path, &bytes, "invalid") {
-        Ok(copy) => {
+        Ok(_) => {
             log::warn!(
-                "[crew] {} invalid entries dropped; the file as found is kept at {}",
-                dropped.len(),
-                copy.display()
+                "[crew] {} invalid entries dropped; the original record was copied aside",
+                dropped.len()
             );
             Loaded::writable(state)
         }
@@ -123,18 +119,14 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
 
 fn corrupt(path: &Path, bytes: &[u8], why: &str, backup: Backup<'_>) -> Loaded {
     match backup(path, bytes, "corrupt") {
-        Ok(copy) => {
-            log::warn!(
-                "[crew] the record is corrupt ({why}); it is kept at {} and an empty crew loaded",
-                copy.display()
-            );
+        Ok(_) => {
+            log::warn!("[crew] the corrupt record was copied aside and an empty crew loaded");
             Loaded::writable(CrewState::default())
         }
         Err(error) => Loaded::read_only(
             CrewState::default(),
             format!(
-                "{} is corrupt ({why}) and could not be backed up ({error}); it is kept untouched",
-                path.display()
+                "crew.json is corrupt ({why}) and could not be backed up ({error}); it is kept untouched"
             ),
         ),
     }
