@@ -1084,9 +1084,12 @@ pub async fn search_file_names_stream(
             guard.remove(&search_id);
         }
 
+        // A walk that stopped at the candidate pool killed rg on purpose, so
+        // its signal exit is not a failure.
         let final_error = stream_error.or_else(|| {
             exit_status
                 .as_ref()
+                .filter(|_| !stdout_stopped_early)
                 .filter(|s| !s.success() && s.code() != Some(1))
                 .map(|s| format!("rg exited with status: {:?}", s))
         });
