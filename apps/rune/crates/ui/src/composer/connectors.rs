@@ -191,6 +191,7 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
     let mut menu = Menu::new(key.clone())
         .name("Connectors")
         .width(288.0)
+        .max_height(416.0)
         .placement(Placement::TopEnd)
         .label(format!("MCP servers · {} on", lit.len()));
     if model.rows.is_empty() {
