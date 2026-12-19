@@ -1070,6 +1070,8 @@ mod replay_import_tests;
 
 #[cfg(test)]
 mod subagents_tests;
+#[cfg(test)]
+mod subagents_props_tests;
 
 #[cfg(test)]
 mod sign_in_tests;
