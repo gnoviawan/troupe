@@ -20,7 +20,8 @@ pub use shell::{desktop_frame, phone_code_switch_row, phone_frame};
 pub const SWITCH_MENU: &str = "workspace-switch";
 
 /// Reserved `/ws` call for the Crew place read. Sequential ids 1–9 stay the boot reads and
-/// the first project's workspace and terminals.
+/// the first project's workspace and terminals. Tests that take the newest sequential id
+/// read `sync.last_call()`, not the max of every sent call.
 pub(crate) const PLACE_CALL: client::CallId = 1 << 60;
 
 impl State {
