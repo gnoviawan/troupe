@@ -95,6 +95,8 @@ fn land(
         return Ok(());
     };
     let result = if ok {
+        // A write landed: the disk now holds Rune's text, so the next write may check it.
+        *overwrote = false;
         host.disk.clone_from(&content);
         Ok(())
     } else {
@@ -112,7 +114,9 @@ fn land(
     take(host, fx, ok, overwrote)
 }
 
-fn run(initial: &str, ops: &[Op]) -> Result<(), TestCaseError> {
+/// `react_rule`: hold an Overwrite asked for while a write is in flight to React's rule too
+/// (#3095). Without it, only an Overwrite asked for with no write in flight is checked.
+fn run(initial: &str, ops: &[Op], react_rule: bool) -> Result<(), TestCaseError> {
     let mut docs = Docs::default();
     let mut host = Host {
         disk: initial.to_owned(),
@@ -158,9 +162,12 @@ fn run(initial: &str, ops: &[Op]) -> Result<(), TestCaseError> {
                 } else {
                     Event::Overwrite { path: PATH.into() }
                 };
-                // An Overwrite that writes nothing now still leaves the next write without a
-                // precondition; one that writes now carries none itself.
-                if matches!(op, Op::Overwrite) && docs.docs[PATH].saving.is_none() {
+                // React's rule (`overwriteFile` drops the hash at once): after an Overwrite,
+                // the next write carries no precondition unless a write landed since. An
+                // Overwrite with no write in flight writes now, or leaves the next write
+                // unchecked; one queued behind a write is held to the rule only with
+                // `react_rule`, because Rune loses it when that write fails (#3095).
+                if matches!(op, Op::Overwrite) && (react_rule || docs.docs[PATH].saving.is_none()) {
                     overwrote = true;
                 }
                 let fx = step(&mut docs, event, now);
@@ -193,14 +200,27 @@ proptest! {
     /// From d4ef3b491 (#2726) and 6e81d5424 (#2768): over any run of edits, saves,
     /// Overwrites and writes that land or fail, at most one write is in flight, each
     /// precondition matches the disk, `Saved.wrote` says whether a write landed (so the
-    /// watcher's echo of it is ours), the first write after an Overwrite has no precondition,
-    /// and a final save reaches the disk once its writes land: a save asked for while
-    /// another is in flight is never lost.
+    /// watcher's echo of it is ours), an Overwrite asked for with no write in flight leaves
+    /// the next write without a precondition until a write lands, and a final save reaches
+    /// the disk once its writes land: a save asked for while another is in flight is never
+    /// lost.
     #[test]
     fn saves_reach_the_disk_one_write_at_a_time(
         initial in select(&["", "a\n", "a\r\nb\r\n"][..]),
         ops in proptest::collection::vec(op(), 0..24),
     ) {
-        run(initial, &ops)?;
+        run(initial, &ops, false)?;
+    }
+
+    /// The same, with an Overwrite queued behind a write in flight held to React's rule too:
+    /// the next write carries no precondition unless a write landed since. Rune keeps neither
+    /// the Overwrite's intent nor the queued save when that write fails (#3095).
+    #[test]
+    #[ignore = "#3095: an Overwrite queued behind a write that then fails is lost"]
+    fn an_overwrite_queued_behind_a_write_keeps_its_intent(
+        initial in select(&["", "a\n", "a\r\nb\r\n"][..]),
+        ops in proptest::collection::vec(op(), 0..24),
+    ) {
+        run(initial, &ops, true)?;
     }
 }
