@@ -404,9 +404,9 @@ private fun DrawerSectionTrack() {
     Row(
         Modifier
             .fillMaxWidth()
+            .testTag("drawer-sections")
             .padding(horizontal = 8.dp)
             .padding(bottom = 8.dp)
-            .testTag("drawer-sections")
             .background(colors.secondary, TroupeRadii.Full)
             .padding(4.dp)
             .semantics { contentDescription = "Sections" },
