@@ -25,6 +25,7 @@ import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.ShellViewModel
+import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,7 +53,7 @@ class AppRoutesScreenshotTest {
         val vms = AppViewModels(
             hosts = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { Fixtures.NOW }),
             shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW }),
-            chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }),
+            chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             launcher = LauncherViewModel(sessions),
         )
     }

@@ -37,6 +37,8 @@ import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.session.SubagentStopResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -53,9 +55,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
@@ -109,10 +112,34 @@ private data class ChatInputs(
     val entries: List<ComposerAgentEntry>,
 )
 
+/** One update's inputs with the work projection of its model, computed once for the transcript and the work chrome. */
+private class Projected(val inputs: ChatInputs, val projection: WorkProjection?)
+
+/**
+ * The work projection of the newest model. Every update that leaves the model alone (a chat list,
+ * prompt or picker change, the clock) reuses it, and the transcript and the work chrome share it.
+ */
+internal class ProjectionMemo(private val project: (TranscriptModel) -> WorkProjection) {
+    private var model: TranscriptModel? = null
+    private var value: WorkProjection? = null
+
+    @Synchronized
+    fun of(model: TranscriptModel?): WorkProjection? {
+        if (model == null) return null
+        if (model !== this.model) {
+            value = project(model)
+            this.model = model
+        }
+        return value
+    }
+}
+
 /**
  * One chat on screen: F3a's transcript, F4's composer and picker, and the quiet connection strip.
  * The chat is chosen with [show]; it tells the session manager which chat is visible so it is
  * resubscribed first after a reconnect, and remembers it for process death.
+ *
+ * The transcript and work projections run on [compute], off the main thread, once per model.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(
@@ -120,7 +147,10 @@ class ChatViewModel(
     private val lastPlace: LastPlaceStore,
     private val reconnectGraceMs: Long = RECONNECT_GRACE_MS,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val compute: CoroutineDispatcher = Dispatchers.Default,
+    project: (TranscriptModel) -> WorkProjection = WorkMapping::project,
 ) : ViewModel() {
+    private val projections = ProjectionMemo(project)
     private val chatId = MutableStateFlow<String?>(null)
     private val opening = MutableStateFlow<ChatMapping.Opening>(ChatMapping.Opening.Loading)
     private val modelSource = MutableStateFlow<StateFlow<TranscriptModel>?>(null)
@@ -132,6 +162,7 @@ class ChatViewModel(
     private val _nav = MutableSharedFlow<ChatNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<ChatNav> = _nav.asSharedFlow()
 
+    /** Shared: the transcript, composer, work chrome and read marker all read one upstream. */
     private val inputs: Flow<ChatInputs> = combine(sessions.workspace, chatId) { ws, id -> ws to id }
         .flatMapLatest { (ws, id) ->
             if (ws == null || id == null) {
@@ -139,19 +170,26 @@ class ChatViewModel(
             } else {
                 val sid = SessionId(id)
                 val model = modelSource.flatMapLatest { it ?: flowOf(null) }
-                val chat = ws.chats.map { list -> list.firstOrNull { it.id.value == id } }
+                val chat = ws.chats.map { list -> list.firstOrNull { it.id.value == id } }.distinctUntilChanged()
                 combine(chat, ws.projects, model, ws.prompt(sid), ws.controls(sid)) { c, p, m, pr, ctl ->
                     ChatInputs(ws, c, p, m, pr, ctl, emptyList())
                 }.combine(ws.agentEntries) { i, entries -> i.copy(entries = entries) }
             }
         }
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
+
+    private val projected: Flow<Projected> = inputs
+        .map { Projected(it, projections.of(it.model)) }
+        .flowOn(compute)
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
 
     private val link: Flow<LinkState?> = combine(sessions.links, sessions.activeHostId) { links, id -> id?.let { links[it] } }
 
-    val transcript: StateFlow<ChatTranscriptUiState> = combine(inputs, opening, older) { i, open, olderPhase ->
+    val transcript: StateFlow<ChatTranscriptUiState> = combine(projected, opening, older) { p, open, olderPhase ->
+        val i = p.inputs
         val projectName = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid }?.name }
-        ChatMapping.transcript(i.model, open, olderPhase, projectName, quick = i.chat?.quick == true)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = dev.usetroupe.android.feature.chat.transcript.ChatPhase.Restoring))
+        ChatMapping.transcript(i.model, open, olderPhase, projectName, quick = i.chat?.quick == true, projection = p.projection)
+    }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = dev.usetroupe.android.feature.chat.transcript.ChatPhase.Restoring))
 
     val composer: StateFlow<ComposerUiState> = combine(inputs, local, link) { i, l, link -> composerOf(i, l, link) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ComposerUiState(picker = emptyPicker()))
@@ -159,6 +197,7 @@ class ChatViewModel(
     /** The clock the work rows read: ticks every second while the turn or a subagent runs. */
     private val ticks: Flow<Long> = inputs
         .map { it.model?.let(WorkMapping::needsClock) == true }
+        .flowOn(compute)
         .distinctUntilChanged()
         .transformLatest { live ->
             emit(clock())
@@ -169,7 +208,8 @@ class ChatViewModel(
         }
 
     /** The plan bar, status rail and its sheets around the open chat (F3b `ChatWorkScreen`). */
-    val work: StateFlow<ChatWorkUiState> = combine(inputs, link, workLocal, ticks) { i, link, w, now ->
+    val work: StateFlow<ChatWorkUiState> = combine(projected, link, workLocal, ticks) { p, link, w, now ->
+        val i = p.inputs
         val id = i.chat?.id ?: chatId.value?.let(::SessionId)
         val agentLive = id != null && i.workspace?.agentFor(id) != null
         val canControl = agentLive && (link as? LinkState.Connected)?.write == true
@@ -182,8 +222,9 @@ class ChatViewModel(
             seenFingerprint = id?.let { w.seen[it.value] },
             stopping = w.stopping,
             reveal = w.reveal,
+            projection = p.projection,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatWorkUiState(canOpenFiles = false))
+    }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatWorkUiState(canOpenFiles = false))
 
     /** `AgentChatPanel.tsx:293-302`: the pill shows after 1 s of reconnecting; never a button. */
     val banner: StateFlow<ConnectionBannerUiState> = link

@@ -7,6 +7,7 @@ import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.fakes.WorkFixtures
 import dev.usetroupe.android.core.data.domain.TranscriptItem
+import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.WorkEvent
@@ -194,7 +195,7 @@ class ViewModelsTest {
         val ws = FakeWorkspace().apply { live("c1") }
         val sessions = FakeSessions(ws)
         val places = InMemoryLastPlaceStore()
-        val vm = ChatViewModel(sessions, places)
+        val vm = ChatViewModel(sessions, places, compute = main.dispatcher)
         backgroundScope.launch { vm.transcript.collect {} }
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
@@ -216,9 +217,41 @@ class ViewModelsTest {
     }
 
     @Test
+    fun oneTranscriptUpdateIsProjectedOnceForTheTranscriptAndTheWorkChrome() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val projected = mutableListOf<TranscriptModel>()
+        val vm = ChatViewModel(
+            FakeSessions(ws),
+            InMemoryLastPlaceStore(),
+            compute = main.dispatcher,
+            project = { model -> projected += model; WorkMapping.project(model) },
+        )
+        backgroundScope.launch { vm.transcript.collect {} }
+        backgroundScope.launch { vm.work.collect {} }
+        backgroundScope.launch { vm.composer.collect {} }
+        vm.show("c1")
+        runCurrent()
+        assertEquals(1, projected.size)
+        assertTrue(vm.transcript.value.rows.isNotEmpty())
+
+        // A live event: one new model, one projection shared by both screens.
+        val model = ws.transcriptOf("c1")
+        model.value = model.value.copy(items = model.value.items + TranscriptItem.AssistantText("m-live", 99, "m-live", "more", streaming = false))
+        runCurrent()
+        assertEquals(2, projected.size)
+        assertTrue(vm.transcript.value.rows.any { it.key == "m-live" })
+
+        // Neither the chat list nor the draft changes the model: nothing is projected again.
+        ws.chats.value = ws.chats.value.map { if (it.id.value == "c2") it.copy(title = "Renamed elsewhere") else it }
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("typing")))
+        runCurrent()
+        assertEquals(2, projected.size)
+    }
+
+    @Test
     fun sendingToAStoppedChatReopensItFirst() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore())
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c2")
         runCurrent()
@@ -231,7 +264,7 @@ class ViewModelsTest {
     @Test
     fun aPermissionAnswerGoesToTheHost() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore())
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()
@@ -244,7 +277,7 @@ class ViewModelsTest {
     fun reconnectingShowsThePillOnlyAfterAGrace() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val sessions = FakeSessions(ws)
-        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), reconnectGraceMs = 1_000)
+        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), reconnectGraceMs = 1_000, compute = main.dispatcher)
         backgroundScope.launch { vm.banner.collect {} }
         runCurrent()
         assertNull(vm.banner.value.transport)
@@ -263,7 +296,7 @@ class ViewModelsTest {
     @Test
     fun aViewOnlyConnectionLocksTheComposer() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
-        val vm = ChatViewModel(FakeSessions(ws, LinkState.Connected(write = false)), InMemoryLastPlaceStore())
+        val vm = ChatViewModel(FakeSessions(ws, LinkState.Connected(write = false)), InMemoryLastPlaceStore(), compute = main.dispatcher)
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()
@@ -292,7 +325,7 @@ class ViewModelsTest {
     @Test
     fun theWorkChromeStopsASubagentOnTheHostAndMarksChangesSeen() = runTest(main.dispatcher) {
         val ws = runningSubagentChat()
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.work.collect {} }
         vm.show(WorkFixtures.CHAT)
         runCurrent()
@@ -319,7 +352,7 @@ class ViewModelsTest {
     @Test
     fun aViewerCannotStopASubagent() = runTest(main.dispatcher) {
         val ws = runningSubagentChat()
-        val vm = ChatViewModel(FakeSessions(ws, LinkState.Connected(write = false)), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
+        val vm = ChatViewModel(FakeSessions(ws, LinkState.Connected(write = false)), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.work.collect {} }
         vm.show(WorkFixtures.CHAT)
         runCurrent()
