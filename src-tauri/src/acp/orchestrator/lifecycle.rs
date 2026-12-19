@@ -308,7 +308,8 @@ impl OrchestratorEngine {
     /// enqueue a wake notice for the root chat when applicable.
     pub(super) async fn finish(self: &Arc<Self>, run: &RunId, end: RunEnd) {
         let graph_end = end.clone();
-        let write;
+        // Waiters wake only once the settle is on disk.
+        let (write, waiters);
         let (parent_agent, mut record, content, base_commit, root, wake_draft, graph_effects) = {
             let mut ledger = self.ledger.lock();
             let Some(entry) = ledger.runs.get_mut(run) else {
@@ -324,10 +325,7 @@ impl OrchestratorEngine {
             if !entry.settle(end, settled_at) {
                 return;
             }
-            let waiters = std::mem::take(&mut entry.waiters);
-            for waiter in waiters {
-                let _ = waiter.send(());
-            }
+            waiters = std::mem::take(&mut entry.waiters);
             if entry.result.is_none() {
                 let text = entry.capture.result_text();
                 entry.result = (!text.is_empty()).then_some(text);
@@ -387,6 +385,9 @@ impl OrchestratorEngine {
             )
         };
         self.durable.commit_logged(write);
+        for waiter in waiters {
+            let _ = waiter.send(());
+        }
         let graph_line = graph_effects.wake_line();
         {
             let engine = self.clone();
@@ -642,6 +643,7 @@ impl OrchestratorEngine {
         // One write for the whole teardown: the newest snapshot holds every
         // run settled here.
         let mut write = None;
+        let mut waiters = Vec::new();
         let (cards, children) = {
             let mut ledger = self.ledger.lock();
             ledger.cancel_starts(|start| &start.parent_agent == agent);
@@ -657,9 +659,7 @@ impl OrchestratorEngine {
                 if !entry.settle(RunEnd::Cancelled, now_millis()) {
                     continue;
                 }
-                for waiter in std::mem::take(&mut entry.waiters) {
-                    let _ = waiter.send(());
-                }
+                waiters.append(&mut entry.waiters);
                 let root = entry.root.clone();
                 write = Some(
                     self.durable
@@ -686,6 +686,9 @@ impl OrchestratorEngine {
         };
         if let Some(write) = write {
             self.durable.commit_logged(write);
+        }
+        for waiter in waiters {
+            let _ = waiter.send(());
         }
         if !cards.is_empty() {
             log::info!(

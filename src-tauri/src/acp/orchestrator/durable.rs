@@ -256,7 +256,8 @@ impl OrchestratorEngine {
         reason: &str,
     ) {
         let reason = bounded(reason, 512);
-        let write;
+        // Waiters wake only once the failure is on disk.
+        let (write, waiters);
         let (root, record, notice) = {
             let mut ledger = self.ledger.lock();
             let Some(entry) = ledger.runs.get_mut(run).filter(|e| e.is_interrupted()) else {
@@ -266,9 +267,7 @@ impl OrchestratorEngine {
                 end: RunEnd::Failed(reason.clone()),
                 at_ms: now_millis(),
             };
-            for waiter in std::mem::take(&mut entry.waiters) {
-                let _ = waiter.send(());
-            }
+            waiters = std::mem::take(&mut entry.waiters);
             write = self
                 .durable
                 .stage_upsert(LedgerEntry::from_run(entry), now_millis());
@@ -290,6 +289,9 @@ impl OrchestratorEngine {
             (entry.root.clone(), entry.record(), notice)
         };
         self.durable.commit_logged(write);
+        for waiter in waiters {
+            let _ = waiter.send(());
+        }
         log::warn!(
             "[orchestrator] run {} failed after the host restart",
             crate::logging::redact_session_id(run.as_str())
@@ -318,24 +320,25 @@ impl OrchestratorEngine {
         &self,
         run: &RunId,
     ) -> Option<Option<(AgentId, crate::acp::subagents::Subagent)>> {
-        let (card, write) = {
+        let (card, write, waiters) = {
             let mut ledger = self.ledger.lock();
             let entry = ledger.runs.get_mut(run).filter(|e| e.is_interrupted())?;
             entry.body = RunBody::Settled {
                 end: RunEnd::Cancelled,
                 at_ms: now_millis(),
             };
-            for waiter in std::mem::take(&mut entry.waiters) {
-                let _ = waiter.send(());
-            }
+            let waiters = std::mem::take(&mut entry.waiters);
             let write = self
                 .durable
                 .stage_upsert(LedgerEntry::from_run(entry), now_millis());
             let card = (!entry.parent_agent.0.is_empty())
                 .then(|| (entry.parent_agent.clone(), entry.record()));
-            (card, write)
+            (card, write, waiters)
         };
         self.durable.commit_logged(write);
+        for waiter in waiters {
+            let _ = waiter.send(());
+        }
         log::info!(
             "[orchestrator] interrupted run {} cancelled",
             crate::logging::redact_session_id(run.as_str())
