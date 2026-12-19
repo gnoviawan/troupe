@@ -209,4 +209,20 @@ class TurnGroupingTest {
         val asking = running.copy(subagent = SubagentInfo("Review", activity = SubagentActivity.RequiresAction))
         assertTrue(isSubagentWaiting(asking, subagentStatus(asking, ParentTurn.Active, agentLive = true)))
     }
+
+    @Test
+    fun workTranscriptRowsKeepOnlyWorkWithItsTurnState() {
+        val items = listOf(
+            msg(user("u1", ts = 1_000)),
+            call(tool("c1", ts = 2_000)),
+            msg(agent("a1", "Done", ts = 3_000)),
+            msg(user("u2", ts = 4_000)),
+            call(tool("c2", ts = 5_000)),
+            msg(agent("a2", "Done again", ts = 6_000)),
+        )
+        val rows = workTranscriptRows(groupTurnActivity(items, activeTurn = false))
+        assertEquals(listOf("activity:u1", "activity:u2"), rows.map { it.key })
+        val parents = rows.map { (it.work as WorkTranscriptItem).parentTurn }
+        assertEquals(listOf(ParentTurn.Superseded, ParentTurn.Ended), parents)
+    }
 }
