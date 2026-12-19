@@ -174,10 +174,104 @@ fn download_paths(dir: &Path) -> (PathBuf, PathBuf) {
     (dir.join(format!("{stem}.part")), dir.join(stem))
 }
 
+/// Whether the process with `pid` may still be running. When unsure, answer `true`, so a live
+/// download is never deleted. Linux checks `/proc`, other Unix systems use `kill -0`, and
+/// Windows asks the OS whether the process has exited. The file is not relied on to stay
+/// undeletable: std opens files with `FILE_SHARE_DELETE`, so `remove_file` succeeds on a
+/// partial file that a live process is still writing.
+fn owner_alive(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if !Path::new("/proc/self").exists() {
+            return true;
+        }
+        Path::new("/proc").join(pid.to_string()).exists()
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        std::process::Command::new("kill")
+            .arg("-0")
+            .arg(pid.to_string())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(true)
+    }
+    #[cfg(windows)]
+    {
+        win::process_running(pid)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use std::io;
+
+    type Handle = isize;
+
+    const PROCESS_SYNCHRONIZE: u32 = 0x0010;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const WAIT_OBJECT_0: u32 = 0x0000_0000;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit_handle: i32, process_id: u32) -> Handle;
+        fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+
+    /// Whether `pid` names a process that has not exited. A process that cannot be opened is
+    /// gone unless access was denied, which means it exists but cannot be inspected. A wait
+    /// that does not report a signalled (exited) process counts as running.
+    pub fn process_running(pid: u32) -> bool {
+        // SAFETY: plain Win32 calls; the handle is checked for null and closed exactly once.
+        unsafe {
+            let handle = OpenProcess(
+                PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                0,
+                pid,
+            );
+            if handle == 0 {
+                return io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
+            }
+            let waited = WaitForSingleObject(handle, 0);
+            CloseHandle(handle);
+            waited != WAIT_OBJECT_0
+        }
+    }
+}
+
+/// Removes partial downloads whose owning process is gone, left behind after a crash or a
+/// quit. A partial file of a live process is kept: its download may still be writing it.
+fn sweep_stale_parts(dir: &Path) {
+    const PREFIX: &str = ".rune-update-";
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name.strip_prefix(PREFIX).and_then(|r| r.strip_suffix(".part")) else {
+            continue;
+        };
+        let Some(pid) = rest.split('-').next().and_then(|p| p.parse::<u32>().ok()) else {
+            continue;
+        };
+        if pid != std::process::id() && !owner_alive(pid) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Streams `url` into a temp file in `dir`, at most `cap` bytes, reporting `(received, total)`
 /// as it goes. `expected` is the size the caller already knows, so progress has a total when
 /// the server sends no `Content-Length`. The file is renamed atomically once complete and is
-/// removed if the transfer fails.
+/// removed if the transfer fails. Partial files left by other processes are swept first.
 pub fn download(
     url: &str,
     expected: u64,
@@ -187,6 +281,7 @@ pub fn download(
     mut progress: impl FnMut(u64, u64),
 ) -> Result<Download> {
     fs::create_dir_all(dir).context("cannot create the download folder")?;
+    sweep_stale_parts(dir);
     let response = agent(timeouts)
         .get(url)
         .call()
