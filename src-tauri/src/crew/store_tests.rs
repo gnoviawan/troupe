@@ -543,7 +543,7 @@ fn a_huge_role_md_is_read_up_to_the_cap_and_flagged() {
     let mut text = "r".repeat(MAX_ROLE_BYTES - 1);
     text.push('é');
     text.push_str(&"r".repeat(1000));
-    std::fs::write(&role_path, &text).unwrap();
+    std::fs::write(role_path, text).unwrap();
     let view = store.view();
     assert_eq!(view.truncated_roles, vec!["ana"]);
     assert_eq!(view.roles["ana"].len(), MAX_ROLE_BYTES - 1);

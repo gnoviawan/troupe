@@ -302,9 +302,10 @@ impl CrewStore {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
         validate_group(&mut group, &next)?;
+        let full = next.groups.len() >= MAX_GROUPS;
         match next.groups.iter_mut().find(|stored| stored.id == group.id) {
             Some(stored) => *stored = group,
-            None if next.groups.len() >= MAX_GROUPS => {
+            None if full => {
                 return Err(CrewError::TooLarge {
                     what: "the crew (groups)".into(),
                     limit: MAX_GROUPS,
