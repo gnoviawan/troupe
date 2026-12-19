@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.net.crypto
 
+import java.security.GeneralSecurityException
 import java.security.Signature
 import java.security.SignatureException
 import java.security.interfaces.ECPublicKey
@@ -52,7 +53,11 @@ object EcdsaP1363 {
         return byteArrayOf(SEQUENCE, (r.size + s.size).toByte()) + r + s
     }
 
-    /** Verifies a 64-byte P1363 [signature] over [message]; false for any malformed input. */
+    /**
+     * Verifies a 64-byte P1363 [signature] over [message]; false for any malformed input and for
+     * any provider failure (unknown algorithm, unusable key), so a refusal never escapes as an
+     * exception.
+     */
     fun verify(publicKey: ECPublicKey, message: ByteArray, signature: ByteArray): Boolean {
         if (signature.size != SIGNATURE_LENGTH) return false
         return try {
@@ -61,7 +66,7 @@ object EcdsaP1363 {
                 update(message)
                 verify(toDer(signature))
             }
-        } catch (_: SignatureException) {
+        } catch (_: GeneralSecurityException) {
             false
         }
     }
