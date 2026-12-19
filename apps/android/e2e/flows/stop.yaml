@@ -1,7 +1,7 @@
 # Lane 5: stop a running turn. Pass: the turn ends and the composer sends again (stop.png).
 appId: ${APP_ID}
 ---
-- runFlow: common/paired.yaml
+- runFlow: common/workspace.yaml
 - runFlow: common/open-seeded-chat.yaml
 - runFlow:
     file: common/send.yaml
@@ -21,3 +21,4 @@ appId: ${APP_ID}
     text: "Send message"
     enabled: true
 - takeScreenshot: stop
+- eraseText: 40

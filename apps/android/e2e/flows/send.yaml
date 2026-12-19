@@ -1,7 +1,7 @@
 # Lane 4: send a prompt. Pass: the fake agent's reply appears (send.png).
 appId: ${APP_ID}
 ---
-- runFlow: common/paired.yaml
+- runFlow: common/workspace.yaml
 - runFlow: common/open-seeded-chat.yaml
 - runFlow:
     file: common/send.yaml

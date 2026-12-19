@@ -1,0 +1,14 @@
+# The paired workspace. Reuses the pairing an earlier flow left (the suite runs the lanes
+# in order), and pairs a fresh install when there is none, so each lane also runs alone.
+appId: ${APP_ID}
+---
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+- extendedWaitUntil:
+    visible: "(?s).*switch project.*|Pair a computer with a code instead"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Pair a computer with a code instead"
+    file: paired.yaml

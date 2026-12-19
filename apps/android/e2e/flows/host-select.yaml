@@ -2,7 +2,7 @@
 # Pass: the sheet closes and the host's name is shown (host-select.png).
 appId: ${APP_ID}
 ---
-- runFlow: common/paired.yaml
+- runFlow: common/workspace.yaml
 - runScript:
     file: scripts/state.js
 - tapOn: "Open menu.*"

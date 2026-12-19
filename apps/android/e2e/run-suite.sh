@@ -68,7 +68,7 @@ for flow in "${flows[@]}"; do
   adb logcat -v time -s TroupeConn:V >"$dir/logcat.txt" 2>&1 &
   logcat_pid=$!
   start=$(date +%s)
-  # takeScreenshot writes into the working directory.
+  # Older Maestro writes takeScreenshot files into the working directory.
   (cd "$dir" && maestro test \
     --format junit --output "$dir/report.xml" \
     --test-output-dir "$dir/maestro" \
@@ -76,6 +76,8 @@ for flow in "${flows[@]}"; do
     "$file")
   status=$?
   seconds=$(( $(date +%s) - start ))
+  # Newer Maestro writes takeScreenshot files under the test output directory instead.
+  find "$dir/maestro" -path '*/takeScreenshot/*.png' -exec cp {} "$dir/" \; 2>/dev/null || true
   kill "$logcat_pid" 2>/dev/null || true
   wait "$logcat_pid" 2>/dev/null || true
   # A flow may forbid log lines: flows/<flow>.logcheck holds one extended regex per line.

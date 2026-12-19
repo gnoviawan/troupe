@@ -8,7 +8,7 @@ appId: ${APP_ID}
     visible: "(?s).*only reachable over plain http.*"
     timeout: 30000
 - takeScreenshot: cleartext-off-cover
-- tapOn: "Troupe host"
+- tapOn: "Switch host: .*"
 - extendedWaitUntil:
     visible: "Computers"
     timeout: 10000

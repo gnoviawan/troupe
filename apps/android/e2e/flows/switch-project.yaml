@@ -2,7 +2,7 @@
 # reconnect (switch-project.logcheck; switch-project.png).
 appId: ${APP_ID}
 ---
-- runFlow: common/paired.yaml
+- runFlow: common/workspace.yaml
 - tapOn: "Open menu.*"
 - tapOn: "(?s)(alpha-app|beta-service).*"
 - extendedWaitUntil:

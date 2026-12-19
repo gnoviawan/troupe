@@ -2,7 +2,7 @@
 # its own (reconnect.png) and the chat answers a new prompt.
 appId: ${APP_ID}
 ---
-- runFlow: common/paired.yaml
+- runFlow: common/workspace.yaml
 - runFlow: common/open-seeded-chat.yaml
 - runScript:
     file: scripts/control.js
