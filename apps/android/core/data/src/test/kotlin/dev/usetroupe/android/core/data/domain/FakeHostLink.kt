@@ -117,7 +117,7 @@ class FakeSessionStream(override val sessionId: SessionId) : SessionStream {
     override val updates: Flow<SessionUpdate> = updatesFlow.asSharedFlow()
 
     override val pendingPermissions: StateFlow<List<SessionEvent.PermissionRequested>> =
-        MutableStateFlow(emptyList()).asStateFlow()
+        MutableStateFlow<List<SessionEvent.PermissionRequested>>(emptyList()).asStateFlow()
 
     override val cursor: StateFlow<SessionCursor> = MutableStateFlow(SessionCursor()).asStateFlow()
 

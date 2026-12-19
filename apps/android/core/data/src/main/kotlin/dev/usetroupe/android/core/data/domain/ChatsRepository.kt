@@ -14,13 +14,11 @@ import dev.usetroupe.android.core.model.TitleSource
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsWatchName
-import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -121,7 +119,7 @@ class ChatsRepository(
 
     /** Every chat, newest activity first. */
     val chats: StateFlow<List<ChatSummary>> =
-        combine(sessions, activity) { index, activity -> build(index, activity) }
+        combine(sessions, activity) { index, records -> build(index, records) }
             .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     init {
@@ -161,10 +159,12 @@ class ChatsRepository(
      * `chat_history` watch is `unsupported` in `live_only` history mode (protocol.md §3.2).
      */
     suspend fun refresh() {
-        when (val reply = link.request(WsMethods.ListPersistedSessions, Empty)) {
-            is WsResult.Ok -> sessions.value = reply.value.associateBy { it.sessionId.value }
-            is WsResult.Err -> DataLog.warn("list_persisted_sessions refused: ${reply.error.code.value}")
-            is WsResult.Failed -> DataLog.warn("list_persisted_sessions failed: ${reply.failure.name}")
+        val reply = link.request(WsMethods.ListPersistedSessions, Empty)
+        val list = reply.okOrNull()
+        if (list != null) {
+            sessions.value = list.associateBy { it.sessionId.value }
+        } else {
+            DataLog.warn("list_persisted_sessions failed: ${reply.failureLabel()}")
         }
     }
 
@@ -193,19 +193,13 @@ class ChatsRepository(
     suspend fun markRead(sessionId: SessionId): MarkReadResult {
         val record = activity.value[sessionId.value] ?: return MarkReadResult.NoMarker
         val end = record.turnEnd ?: return MarkReadResult.NoMarker
-        return when (
-            val reply = link.request(
-                WsMethods.MarkChatRead,
-                ChatReadMark(sessionId, end.seq, end.logEpoch),
-            )
-        ) {
-            is WsResult.Ok -> {
-                activity.value = activity.value + (sessionId.value to record.copy(unread = false))
-                MarkReadResult.Marked
-            }
-            is WsResult.Err -> MarkReadResult.Failed(reply.error.code.value, reply.error.message)
-            is WsResult.Failed -> MarkReadResult.Failed(null, reply.failureText())
+        val reply = link.request(WsMethods.MarkChatRead, ChatReadMark(sessionId, end.seq, end.logEpoch))
+        if (reply.okOrNull() != null) {
+            activity.value = activity.value + (sessionId.value to record.copy(unread = false))
+            return MarkReadResult.Marked
         }
+        val error = reply.errOrNull()
+        return MarkReadResult.Failed(error?.code?.value, error?.message ?: reply.failureText())
     }
 
     /** The chat's activity record as the watch has it, for a caller that needs `turnEnd` alone. */

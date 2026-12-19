@@ -9,7 +9,6 @@ import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.SessionUpdate
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest

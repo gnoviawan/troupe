@@ -8,16 +8,15 @@ import dev.usetroupe.android.core.model.CreateSessionPayload
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.RespondPermissionPayload
 import dev.usetroupe.android.core.model.SendPromptPayload
-import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionReopenPayload
 import dev.usetroupe.android.core.model.SpawnAgentPayload
 import dev.usetroupe.android.core.model.SpawnOutcome
 import dev.usetroupe.android.core.model.TurnId
+import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.RequestFailure
-import dev.usetroupe.android.core.net.ws.WsResult
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -185,11 +184,9 @@ class ChatActions(
         val agentId = current.agentId ?: agents.agentFor(chatId)?.id
         if (!current.running && agents.agentFor(chatId) == null) return StopResult.Idle
         if (agentId == null) return StopResult.Failed(null, "No live agent owns this chat.")
-        return when (val reply = link.request(WsMethods.CancelPrompt, AgentSessionPayload(agentId, chatId))) {
-            is WsResult.Ok -> StopResult.Stopped
-            is WsResult.Err -> StopResult.Failed(reply.error.code.value, reply.error.message)
-            is WsResult.Failed -> StopResult.Failed(null, reply.failureText())
-        }
+        val reply = link.request(WsMethods.CancelPrompt, AgentSessionPayload(agentId, chatId))
+        if (reply.okOrNull() != null) return StopResult.Stopped
+        return StopResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
     }
 
     /**
@@ -201,19 +198,19 @@ class ChatActions(
         requestId: String,
         agentId: AgentId?,
         optionId: String?,
-    ): PermissionResult = when (
+    ): PermissionResult {
         val reply = link.command(
             WsMethods.RespondPermission,
             RespondPermissionPayload(agentId = agentId, requestId = requestId, optionId = optionId),
             CommandId(idFactory()),
         )
-    ) {
-        is WsResult.Ok -> PermissionResult.Answered
-        is WsResult.Err -> when (reply.error.code.value) {
-            "already_resolved" -> PermissionResult.AlreadyResolved
-            else -> PermissionResult.Failed(reply.error.code.value, reply.error.message)
+        if (reply.okOrNull() != null) return PermissionResult.Answered
+        val error = reply.errOrNull() ?: return PermissionResult.Failed(null, reply.failureText())
+        return if (error.code.value == "already_resolved") {
+            PermissionResult.AlreadyResolved
+        } else {
+            PermissionResult.Failed(error.code.value, error.message)
         }
-        is WsResult.Failed -> PermissionResult.Failed(null, reply.failureText())
     }
 
     /**
@@ -239,29 +236,30 @@ class ChatActions(
         if (project != null && project.path == null) {
             return NewChatResult.Failed("project_has_no_path", "${project.name} has no folder on the host.")
         }
-        val agentId = agents.agentForConfig(config.key)?.id ?: when (
+        val live = agents.agentForConfig(config.key)
+        val agentId: AgentId
+        if (live != null) {
+            agentId = live.id
+        } else {
             val spawned = spawn(config, project?.id, sessionId = null)
-        ) {
-            is Attempt.Ok -> spawned.value.agentId
-            is Attempt.Failed -> return NewChatResult.Failed(spawned.code, spawned.message)
+            val outcome = spawned.valueOrNull()
+                ?: return NewChatResult.Failed(spawned.failureCode(), spawned.failureMessage())
+            agentId = outcome.agentId
         }
-        val created = when (
-            val attempt = attempt(
-                WsMethods.CreateSession,
-                CreateSessionPayload(
-                    agentId = agentId,
-                    cwd = project?.path,
-                    mcpServers = emptyList(),
-                    ephemeral = false,
-                    projectId = project?.id,
-                    kind = if (project == null) KIND_QUICK else null,
-                ),
-                commandId = CommandId(idFactory()),
-            )
-        ) {
-            is Attempt.Ok -> attempt.value
-            is Attempt.Failed -> return NewChatResult.Failed(attempt.code, attempt.message)
-        }
+        val createReply = attempt(
+            WsMethods.CreateSession,
+            CreateSessionPayload(
+                agentId = agentId,
+                cwd = project?.path,
+                mcpServers = emptyList(),
+                ephemeral = false,
+                projectId = project?.id,
+                kind = if (project == null) KIND_QUICK else null,
+            ),
+            commandId = CommandId(idFactory()),
+        )
+        val created = createReply.valueOrNull()
+            ?: return NewChatResult.Failed(createReply.failureCode(), createReply.failureMessage())
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
         applyPicks(created.sessionId, agentId, modelId, modeId, configOption)
         val prompt = draft?.takeIf { it.isNotBlank() }?.let { submit(created.sessionId, agentId, it) }
@@ -278,10 +276,9 @@ class ChatActions(
         agents.agentFor(chat.id)?.let { return ReopenResult.AlreadyLive(it.id) }
         val config = (entry ?: picker.entryForConfig(chat.agentConfigId))?.config
             ?: return ReopenResult.Failed("agent_missing", "This chat's agent is no longer configured.")
-        val spawned = when (val attempt = spawn(config, chat.projectId, sessionId = chat.id)) {
-            is Attempt.Ok -> attempt.value
-            is Attempt.Failed -> return ReopenResult.Failed(attempt.code, attempt.message)
-        }
+        val spawnReply = spawn(config, chat.projectId, sessionId = chat.id)
+        val spawned = spawnReply.valueOrNull()
+            ?: return ReopenResult.Failed(spawnReply.failureCode(), spawnReply.failureMessage())
         val payload = SessionReopenPayload(
             agentId = spawned.agentId,
             sessionId = chat.id,
@@ -295,19 +292,15 @@ class ChatActions(
     }
 
     private suspend fun reopen(agentId: AgentId, method: ReopenMethod, payload: SessionReopenPayload): ReopenResult {
-        val attempt = when (method) {
+        val reply = when (method) {
             ReopenMethod.Resume -> attempt(WsMethods.ResumeSession, payload, CommandId(idFactory()))
             ReopenMethod.Load -> attempt(WsMethods.LoadSession, payload, CommandId(idFactory()))
             ReopenMethod.Local -> return ReopenResult.ReadOnly(agentId)
         }
-        return when (attempt) {
-            is Attempt.Ok -> {
-                val outcome = attempt.value
-                picker.seed(payload.sessionId, agentId, outcome.models, outcome.modes, outcome.configOptions)
-                ReopenResult.Reopened(agentId, method)
-            }
-            is Attempt.Failed -> ReopenResult.Failed(attempt.code, attempt.message)
-        }
+        val outcome = reply.valueOrNull()
+            ?: return ReopenResult.Failed(reply.failureCode(), reply.failureMessage())
+        picker.seed(payload.sessionId, agentId, outcome.models, outcome.modes, outcome.configOptions)
+        return ReopenResult.Reopened(agentId, method)
     }
 
     private suspend fun applyPicks(
@@ -354,28 +347,33 @@ class ChatActions(
         text: String,
         turn: TurnId,
     ) {
-        when (val reply = link.sendPrompt(SendPromptPayload(agentId, chatId, text = text, turnId = turn))) {
-            is WsResult.Ok -> finish(chatId, flow, turn)
-            is WsResult.Err -> {
-                if (isTurnBusy(reply)) {
-                    requeue(chatId, flow, turn, text)
-                } else {
-                    fail(flow, turn, reply.error.code.value, reply.error.message)
-                }
+        val reply = link.sendPrompt(SendPromptPayload(agentId, chatId, text = text, turnId = turn))
+        if (reply.okOrNull() != null) {
+            // The reply arrives when the turn ends, or as a receipt for a resend.
+            finish(chatId, flow, turn)
+            return
+        }
+        val error = reply.errOrNull()
+        if (error != null) {
+            if (isTurnBusy(error)) {
+                requeue(chatId, flow, turn, text)
+            } else {
+                fail(flow, turn, error.code.value, error.message)
             }
-            is WsResult.Failed -> when (reply.failure) {
-                // The socket journals the command and resends it with the same turn id; a
-                // `prompt_complete` in the replay, or `Expired`, settles it.
-                RequestFailure.Timeout, RequestFailure.Closed -> Unit
-                else -> fail(flow, turn, null, reply.failureText())
-            }
+            return
+        }
+        when (reply.requestFailureOrNull()) {
+            // The socket journals the command and resends it with the same turn id; a
+            // `prompt_complete` in the replay, or `Expired`, settles it.
+            RequestFailure.Timeout, RequestFailure.Closed -> Unit
+            else -> fail(flow, turn, null, reply.failureText())
         }
     }
 
-    private fun isTurnBusy(reply: WsResult.Err): Boolean =
-        reply.error.code.value == "rate_limited" ||
-            reply.error.message.contains(ACP_TURN_IN_PROGRESS) ||
-            reply.error.message.contains("prompt turn is already in progress")
+    private fun isTurnBusy(error: WsError): Boolean =
+        error.code.value == "rate_limited" ||
+            error.message.contains(ACP_TURN_IN_PROGRESS) ||
+            error.message.contains("prompt turn is already in progress")
 
     private fun requeue(chatId: SessionId, flow: MutableStateFlow<PromptState>, turn: TurnId, text: String) {
         val current = flow.value
@@ -432,19 +430,28 @@ class ChatActions(
         data class Failed(val code: String?, val message: String?) : Attempt<Nothing>
     }
 
+    /** The value of an [Attempt.Ok], else null (`Attempt.Ok` is generic, so this is the one cast). */
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> Attempt<T>.valueOrNull(): T? = (this as? Attempt.Ok<T>)?.value
+
+    private fun Attempt<*>.failureCode(): String? = (this as? Attempt.Failed)?.code
+
+    private fun Attempt<*>.failureMessage(): String? = (this as? Attempt.Failed)?.message
+
     /** A journaled call, typed as [Attempt] so every caller can surface the same reason. */
     private suspend fun <P, R> attempt(
         method: WsMethod<P, R>,
         payload: P,
         commandId: CommandId,
-    ): Attempt<R> = when (val reply = link.command(method, payload, commandId)) {
-        is WsResult.Ok -> Attempt.Ok(reply.value)
-        is WsResult.Err -> {
-            DataLog.warn("${method.type.value} refused: ${reply.error.code.value}")
-            Attempt.Failed(reply.error.code.value, reply.error.message)
-        }
-        is WsResult.Failed -> {
-            DataLog.warn("${method.type.value} failed: ${reply.failure.name}")
+    ): Attempt<R> {
+        val reply = link.command(method, payload, commandId)
+        val value = reply.okOrNull()
+        if (value != null) return Attempt.Ok(value)
+        DataLog.warn("${method.type.value} failed: ${reply.failureLabel()}")
+        val error = reply.errOrNull()
+        return if (error != null) {
+            Attempt.Failed(error.code.value, error.message)
+        } else {
             Attempt.Failed(null, reply.failureText())
         }
     }

@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
+import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.HostConnection
@@ -90,17 +91,24 @@ private class SubscriptionStream(private val subscription: SessionSubscription) 
     override fun close() = subscription.close()
 }
 
-/** The wire error code, or null when the call did not reach the host. */
-internal fun WsResult<*>.errorCode(): String? = when (this) {
-    is WsResult.Err -> error.code.value
-    else -> null
-}
+/** The wire error, or null when the call did not reach the host. */
+internal fun WsResult<*>.errOrNull(): WsError? = (this as? WsResult.Err)?.error
+
+/** The transport failure, or null when the host answered. */
+internal fun WsResult<*>.requestFailureOrNull(): RequestFailure? = (this as? WsResult.Failed)?.failure
+
+/**
+ * The value of an `Ok`, else null. `WsResult.Ok` carries its own type parameter, so this is the
+ * one place with an unchecked cast; every call site stays typed.
+ */
+@Suppress("UNCHECKED_CAST")
+internal fun <T> WsResult<T>.okOrNull(): T? = (this as? WsResult.Ok<T>)?.value
 
 /** A one-line reason for a failed or refused call, for a banner. Never carries a secret. */
-internal fun WsResult<*>.failureText(): String? = when (this) {
-    is WsResult.Err -> error.message.ifBlank { error.code.value }
-    is WsResult.Ok -> null
-    is WsResult.Failed -> when (failure) {
+internal fun WsResult<*>.failureText(): String? {
+    errOrNull()?.let { return it.message.ifBlank { it.code.value } }
+    return when (requestFailureOrNull()) {
+        null -> null
         RequestFailure.Timeout -> "The host did not answer in time."
         RequestFailure.Closed -> "The connection dropped."
         RequestFailure.Malformed -> "The host sent a reply this app could not read."
@@ -108,3 +116,7 @@ internal fun WsResult<*>.failureText(): String? = when (this) {
         RequestFailure.NotConnected -> "Not connected to the host."
     }
 }
+
+/** What to log when a call failed: the host's code, else the transport failure's name. */
+internal fun WsResult<*>.failureLabel(): String =
+    errOrNull()?.code?.value ?: requestFailureOrNull()?.name ?: "ok"

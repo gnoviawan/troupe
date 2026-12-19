@@ -13,7 +13,6 @@ import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.core.model.ToolCallUpdate
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -341,15 +340,12 @@ object TranscriptFold {
         }
         val thought = role == ChunkRole.Thought
         val messageId = event.messageId
-        val key = if (messageId != null) {
-            "msg:${role.value}:$messageId"
-        } else {
-            val open = items.lastOrNull()
-            val sameOpen = when {
-                thought -> open is TranscriptItem.Thought && open.streaming
-                else -> open is TranscriptItem.AssistantText && open.streaming
-            }
-            if (sameOpen) open.key else "msg:${role.value}:$seq"
+        val key = when {
+            messageId != null -> "msg:${role.value}:$messageId"
+            thought -> (items.lastOrNull() as? TranscriptItem.Thought)
+                ?.takeIf { it.streaming }?.key ?: "msg:thought:$seq"
+            else -> (items.lastOrNull() as? TranscriptItem.AssistantText)
+                ?.takeIf { it.streaming }?.key ?: "msg:${role.value}:$seq"
         }
         val index = items.indexOfFirst { it.key == key }
         var appended = index >= 0

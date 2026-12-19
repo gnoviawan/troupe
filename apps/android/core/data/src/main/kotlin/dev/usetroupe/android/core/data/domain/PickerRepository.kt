@@ -71,7 +71,7 @@ data class SessionControls(
     val currentModeId: String? get() = modes?.currentModeId
 
     /** Folds one picker event; other events return this unchanged. */
-    fun apply(event: SessionEvent): SessionControls = when (event) {
+    fun withEvent(event: SessionEvent): SessionControls = when (event) {
         is SessionEvent.SessionCreated -> copy(
             agentId = agentId ?: event.agentId,
             models = event.models ?: models,
@@ -135,25 +135,27 @@ class PickerRepository(
     /** Reloads the stored configs and the host catalog, then reprojects. */
     suspend fun refresh() {
         val store = link.request(WsMethods.StoreRead, StoreReadPayload(ACP_AGENTS_STORE_KEY))
-        if (store is WsResult.Ok) {
-            stored.value = StoredAgentList.fromJson(store.value.value).configs
-        } else if (store is WsResult.Err && store.error.code.value != "not_found") {
-            DataLog.warn("store_read ${ACP_AGENTS_STORE_KEY} refused: ${store.error.code.value}")
+        val storedReply = store.okOrNull()
+        if (storedReply != null) {
+            stored.value = StoredAgentList.fromJson(storedReply.value).configs
+        } else if (store.errOrNull()?.code?.value != "not_found") {
+            DataLog.warn("store_read ${ACP_AGENTS_STORE_KEY} failed: ${store.failureLabel()}")
         }
-        when (val reply = link.request(WsMethods.ListAcpCatalog, ListAcpCatalogPayload())) {
-            is WsResult.Ok -> catalog.value = reply.value
-            is WsResult.Err -> DataLog.warn("list_acp_catalog refused: ${reply.error.code.value}")
-            is WsResult.Failed -> DataLog.warn("list_acp_catalog failed: ${reply.failure.name}")
+        val reply = link.request(WsMethods.ListAcpCatalog, ListAcpCatalogPayload())
+        val catalogReply = reply.okOrNull()
+        if (catalogReply != null) {
+            catalog.value = catalogReply
+        } else {
+            DataLog.warn("list_acp_catalog failed: ${reply.failureLabel()}")
         }
         reproject()
     }
 
     /** The entry a chat reopens with: its `config:<configId>` namespace, else the sole ready row. */
     fun entryForConfig(configId: String?): ComposerAgentEntry? {
-        if (configId != null) {
-            _entries.value.firstOrNull { it.configId == configId }?.let { return it }
-        }
-        return _entries.value.firstOrNull { it.config?.key == configId }
+        if (configId == null) return null
+        return _entries.value.firstOrNull { it.configId == configId }
+            ?: _entries.value.firstOrNull { it.config?.key == configId }
     }
 
     /** One chat's controls; the returned flow is stable per chat. */
@@ -187,13 +189,13 @@ class PickerRepository(
             else -> return
         }
         val flow = controls.computeIfAbsent(chat.value) { MutableStateFlow(SessionControls()) }
-        flow.value = flow.value.apply(event)
+        flow.value = flow.value.withEvent(event)
     }
 
     /** `set_model`; the host also emits `models_update`, which stays authoritative. */
     suspend fun setModel(chatId: SessionId, agentId: AgentId, modelId: String): ControlResult {
         val reply = link.request(WsMethods.SetModel, SetModelPayload(agentId, chatId, modelId))
-        if (reply is WsResult.Ok) {
+        if (reply.okOrNull() != null) {
             val flow = controls.computeIfAbsent(chatId.value) { MutableStateFlow(SessionControls()) }
             val current = flow.value
             val models = current.models?.let { it.copy(currentModelId = modelId) }
@@ -205,7 +207,7 @@ class PickerRepository(
     /** `set_mode`; the host also emits `mode_update`. */
     suspend fun setMode(chatId: SessionId, agentId: AgentId, modeId: String): ControlResult {
         val reply = link.request(WsMethods.SetMode, SetModePayload(agentId, chatId, modeId))
-        if (reply is WsResult.Ok) {
+        if (reply.okOrNull() != null) {
             val flow = controls.computeIfAbsent(chatId.value) { MutableStateFlow(SessionControls()) }
             val current = flow.value
             val modes = current.modes?.let { it.copy(currentModeId = modeId) }
@@ -228,9 +230,10 @@ class PickerRepository(
             WsMethods.SetConfigOption,
             SetConfigOptionPayload(agentId, chatId, configId, value),
         )
-        if (reply is WsResult.Ok) {
+        val options = reply.okOrNull()
+        if (options != null) {
             val flow = controls.computeIfAbsent(chatId.value) { MutableStateFlow(SessionControls()) }
-            flow.value = flow.value.copy(configOptions = reply.value)
+            flow.value = flow.value.copy(configOptions = options)
         }
         return reply.toControlResult()
     }
@@ -242,10 +245,10 @@ class PickerRepository(
         _entries.value = ComposerProjection.entries(host, stored.value, unavailable)
     }
 
-    private fun <T> WsResult<T>.toControlResult(): ControlResult = when (this) {
-        is WsResult.Ok -> ControlResult.Ok
-        is WsResult.Err -> ControlResult.Failed(error.code.value, error.message)
-        is WsResult.Failed -> ControlResult.Failed(null, failureText())
+    private fun WsResult<*>.toControlResult(): ControlResult {
+        if (okOrNull() != null) return ControlResult.Ok
+        val error = errOrNull()
+        return ControlResult.Failed(error?.code?.value, error?.message ?: failureText())
     }
 }
 

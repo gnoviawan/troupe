@@ -10,7 +10,6 @@ import dev.usetroupe.android.core.model.WsAgentSummary
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
-import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,10 +72,12 @@ class AgentsRepository(
     }
 
     suspend fun refresh() {
-        when (val reply = link.request(WsMethods.ListAgents, Empty)) {
-            is WsResult.Ok -> _agents.value = reply.value.map(::toLiveAgent)
-            is WsResult.Err -> DataLog.warn("list_agents refused: ${reply.error.code.value}")
-            is WsResult.Failed -> DataLog.warn("list_agents failed: ${reply.failure.name}")
+        val reply = link.request(WsMethods.ListAgents, Empty)
+        val list = reply.okOrNull()
+        if (list != null) {
+            _agents.value = list.map(::toLiveAgent)
+        } else {
+            DataLog.warn("list_agents failed: ${reply.failureLabel()}")
         }
     }
 

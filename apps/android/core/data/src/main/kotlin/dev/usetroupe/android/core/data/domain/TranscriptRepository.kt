@@ -18,7 +18,6 @@ import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.SessionUpdate
-import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -164,32 +163,25 @@ class TranscriptRepository(
             WsMethods.GetSessionPayloadTail,
             SessionPayloadTailRequest(chatId, pageSize),
         )
-        return when (reply) {
-            is WsResult.Ok -> {
-                val history = TranscriptFold.fromHistory(chatId, reply.value, agentId ?: current.agentId)
-                val merged = if (current.lastSeq > history.lastSeq) {
-                    current.copy(
-                        title = history.title ?: current.title,
-                        agentId = current.agentId ?: history.agentId,
-                        logEpoch = current.logEpoch ?: history.logEpoch,
-                        hasOlder = current.hasOlder && history.hasOlder,
-                    )
-                } else {
-                    history.copy(agentId = agentId ?: history.agentId, fromCache = false)
-                }
-                entry.state.value = merged
-                persistRow(chatId, merged)
-                merged
-            }
-            is WsResult.Err -> {
-                DataLog.warn("get_session_payload_tail ${chatId.value} refused: ${reply.error.code.value}")
-                current
-            }
-            is WsResult.Failed -> {
-                DataLog.warn("get_session_payload_tail ${chatId.value} failed: ${reply.failure.name}")
-                current
-            }
+        val page = reply.okOrNull()
+        if (page == null) {
+            DataLog.warn("get_session_payload_tail ${chatId.value} failed: ${reply.failureLabel()}")
+            return current
         }
+        val history = TranscriptFold.fromHistory(chatId, page, agentId ?: current.agentId)
+        val merged = if (current.lastSeq > history.lastSeq) {
+            current.copy(
+                title = history.title ?: current.title,
+                agentId = current.agentId ?: history.agentId,
+                logEpoch = current.logEpoch ?: history.logEpoch,
+                hasOlder = current.hasOlder && history.hasOlder,
+            )
+        } else {
+            history.copy(agentId = agentId ?: history.agentId, fromCache = false)
+        }
+        entry.state.value = merged
+        persistRow(chatId, merged)
+        return merged
     }
 
     /**
@@ -205,20 +197,16 @@ class TranscriptRepository(
             WsMethods.GetSessionPayloadBefore,
             SessionPayloadBeforeRequest(chatId, beforeSeq = oldest, limit = limit),
         )
-        return when (reply) {
-            is WsResult.Ok -> {
-                val page = TranscriptFold.fromHistory(chatId, reply.value, current.agentId)
-                val known = current.items.mapTo(HashSet()) { it.key }
-                val added = page.items.filter { it.key !in known }
-                entry.state.value = current.copy(
-                    items = added + current.items,
-                    hasOlder = reply.value.exhausted != true,
-                )
-                OlderResult.Loaded(added.size)
-            }
-            is WsResult.Err -> OlderResult.Failed(reply.error.code.value, reply.error.message)
-            is WsResult.Failed -> OlderResult.Failed(null, reply.failureText())
-        }
+        val payload = reply.okOrNull()
+            ?: return OlderResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+        val page = TranscriptFold.fromHistory(chatId, payload, current.agentId)
+        val known = current.items.mapTo(HashSet()) { it.key }
+        val added = page.items.filter { it.key !in known }
+        entry.state.value = current.copy(
+            items = added + current.items,
+            hasOlder = payload.exhausted != true,
+        )
+        return OlderResult.Loaded(added.size)
     }
 
     /** Closes the stream of [chatId] and persists its cursor; the model stays readable. */
@@ -336,16 +324,13 @@ class TranscriptRepository(
 }
 
 /** A single-page read of a chat the socket does not need to subscribe to (a preview, a search hit). */
-suspend fun HostLink.pageTail(chatId: SessionId, limit: Int = TranscriptRepository.DEFAULT_PAGE_SIZE): MaterializedSessionPayload? =
-    when (val reply = request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(chatId, limit))) {
-        is WsResult.Ok -> reply.value
-        else -> null
-    }
+suspend fun HostLink.pageTail(
+    chatId: SessionId,
+    limit: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
+): MaterializedSessionPayload? = request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(chatId, limit)).okOrNull()
 
 /** The chat's cursor, seeded without subscribing (`get_session_cursor`, protocol.md §4.3). */
 suspend fun HostLink.sessionCursor(chatId: SessionId): SessionCursor? {
-    val reply = request(WsMethods.GetSessionCursor, SessionIdPayload(chatId))
-    if (reply !is WsResult.Ok) return null
-    val value = reply.value
+    val value = request(WsMethods.GetSessionCursor, SessionIdPayload(chatId)).okOrNull() ?: return null
     return SessionCursor(logEpoch = value.logEpoch, lastSeq = value.watermark, headSeq = value.headSeq ?: 0)
 }
