@@ -59,12 +59,12 @@ impl CrewHomes {
     /// ROLE.md when given. ROLE.md is replaced through a temp file and a
     /// rename. A pre-rename failure keeps the old role; a sync failure can
     /// leave the new role visible. An existing MEMORY.md
-    /// is never touched.
+    /// is never touched. Returns whether ROLE.md was replaced.
     pub fn ensure(
         &self,
         id: &MemberId,
         role: Option<&str>,
-    ) -> Result<(), atomic_file::ReplaceError> {
+    ) -> Result<bool, atomic_file::ReplaceError> {
         let home = self.home_dir(id);
         std::fs::create_dir_all(&home)?;
         let memory_path = home.join(MEMORY_FILE);
@@ -75,9 +75,9 @@ impl CrewHomes {
         match role {
             Some(role) => atomic_file::replace_tracked(&role_path, role.as_bytes())?,
             None if !role_path.try_exists()? => atomic_file::replace_tracked(&role_path, b"")?,
-            None => {}
+            None => return Ok(false),
         }
-        Ok(())
+        Ok(true)
     }
 
     /// The member's ROLE.md, read up to [`MAX_ROLE_BYTES`]; empty when the

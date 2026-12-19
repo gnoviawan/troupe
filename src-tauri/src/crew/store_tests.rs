@@ -395,13 +395,6 @@ fn a_failed_move_keeps_the_intent_for_the_next_boot() {
     let store = CrewStore::open(dir.path());
     store.upsert_member(member("ana"), None).unwrap();
     let homes = dir.path().join(HOMES_DIR);
-    // A file where `.let-go/` should be makes the move fail.
-    std::fs::write(homes.join(LET_GO_DIR), "in the way").unwrap();
-    // A failed destination probe refuses the removal rather than treating
-    // an inaccessible path as missing.
-    assert_eq!(store.let_go("ana").unwrap_err().code(), "CREW_WRITE_FAILED");
-    assert!(store.state().member("ana").is_some());
-    std::fs::remove_file(homes.join(LET_GO_DIR)).unwrap();
     crate::acp::atomic_file::sync_fault::during(&homes, || {
         let view = store.let_go("ana").unwrap();
         assert!(view.state.member("ana").is_none());

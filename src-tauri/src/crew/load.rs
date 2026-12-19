@@ -306,7 +306,7 @@ pub(super) fn settle_moves(moves: &mut Vec<PendingMove>, homes: &CrewHomes) -> b
                     true
                 }
             },
-            (false, true) => match homes.sync_parked() {
+            (false, true) | (false, false) => match homes.sync_parked() {
                 Ok(()) => false,
                 Err(error) => {
                     log::warn!("[crew] cannot sync parked home of {id}: {error}");
@@ -318,10 +318,6 @@ pub(super) fn settle_moves(moves: &mut Vec<PendingMove>, homes: &CrewHomes) -> b
                     "[crew] both the home of {id} and {name} exist; both are kept and recovery remains pending"
                 );
                 true
-            }
-            (false, false) => {
-                log::warn!("[crew] the home of {id} is gone from both places; nothing to move");
-                false
             }
         }
     });

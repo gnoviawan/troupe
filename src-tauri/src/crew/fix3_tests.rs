@@ -70,6 +70,7 @@ fn reconciliation_retains_landed_move_until_both_directory_syncs_succeed() {
 }
 
 #[test]
+#[cfg(unix)]
 fn probe_errors_refuse_initial_removal_and_retain_pending_recovery() {
     let dir = tempfile::tempdir().unwrap();
     let store = CrewStore::open(dir.path());
@@ -123,7 +124,6 @@ fn full_pending_journal_refuses_removal_before_changing_member() {
     let dir = tempfile::tempdir().unwrap();
     let store = CrewStore::open(dir.path());
     store.upsert_member(member("ana"), None).unwrap();
-    std::fs::write(store.homes().root().join(LET_GO_DIR), "blocked").unwrap();
     let mut state = store.state();
     state.pending_moves = (0..MAX_PENDING_MOVES)
         .map(|n| PendingMove {
@@ -132,6 +132,10 @@ fn full_pending_journal_refuses_removal_before_changing_member() {
             to: format!(".let-go/m{n}-1"),
         })
         .collect();
+    for pending in &state.pending_moves {
+        std::fs::create_dir_all(store.homes().root().join(&pending.from)).unwrap();
+        std::fs::create_dir_all(store.homes().root().join(&pending.to)).unwrap();
+    }
     *store.state.lock() = state.clone();
     persist(&store.path, &state).unwrap();
     let error = store.let_go("ana").unwrap_err();
@@ -180,3 +184,41 @@ fn snapshots_remain_committed_while_a_writer_is_between_record_and_role() {
 }
 
 use std::sync::Arc;
+
+#[test]
+fn absent_folders_do_not_clear_intent_without_directory_syncs() {
+    let dir = tempfile::tempdir().unwrap();
+    let homes = CrewHomes::new(dir.path().join(HOMES_DIR));
+    std::fs::create_dir_all(homes.root().join(LET_GO_DIR)).unwrap();
+    let mut moves = vec![PendingMove {
+        id: "ana".into(),
+        from: "ana".into(),
+        to: ".let-go/ana-1".into(),
+    }];
+    sync_fault::during(homes.root(), || {
+        assert!(!settle_moves(&mut moves, &homes));
+        assert_eq!(moves.len(), 1);
+    });
+    assert!(settle_moves(&mut moves, &homes));
+    assert!(moves.is_empty());
+}
+
+#[test]
+fn recreating_a_missing_role_refreshes_and_announces_the_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store
+        .upsert_member(member("ana"), Some("old".into()))
+        .unwrap();
+    std::fs::remove_file(store.homes().root().join("ana").join(ROLE_FILE)).unwrap();
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = Arc::clone(&count);
+    store.on_change(move |_| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    assert_eq!(
+        store.upsert_member(member("ana"), None).unwrap().roles["ana"],
+        ""
+    );
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

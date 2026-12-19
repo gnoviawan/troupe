@@ -241,7 +241,7 @@ impl CrewStore {
         let changed = self.save(next)?;
         let home = self.homes.ensure(&id, new_role);
         let role_written =
-            home.is_ok() && new_role.is_some() || home.as_ref().is_err_and(|error| error.landed);
+            matches!(home, Ok(true)) || home.as_ref().is_err_and(|error| error.landed);
         let view = if changed || role_written {
             self.announce()
         } else {
