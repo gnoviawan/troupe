@@ -7,7 +7,7 @@
 //! (finished ones too) from before the restart. Each interrupted run then
 //! waits for its parent chat to have a live owner and is resumed through the
 //! `subagent_send` resume path: its child session is reloaded and sent
-//! [`CONTINUE_PROMPT`], once per boot (claimed on disk before it goes out).
+//! [`continue_prompt`], once per boot (claimed on disk before it goes out).
 //! A run that cannot be resumed is failed with the reason, and its parent
 //! chat is woken through the usual wake path so it learns the outcome.
 
@@ -18,15 +18,21 @@ use tokio_util::sync::CancellationToken;
 
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::orchestrator::engine::OrchestratorEngine;
-use crate::acp::orchestrator::ledger::{ContinueClaim, LedgerEntry};
+use crate::acp::orchestrator::ledger::{ContinueClaim, LedgerEntry, LedgerState};
 use crate::acp::orchestrator::lifecycle::now_millis;
 use crate::acp::orchestrator::profiles::SubagentProfile;
 use crate::acp::orchestrator::run::{bounded, CallerRef, RunBody, RunEnd, RunId, SendRequest};
 use crate::acp::orchestrator::wake::{WakeNotice, WakeRun};
 
-/// The prompt an interrupted run is resumed with.
-pub(crate) const CONTINUE_PROMPT: &str = "The host restarted while you were working on this \
-task. Continue where you left off; your previous messages are in this chat.";
+/// The prompt an interrupted run is resumed with. It repeats the task: a
+/// host that died between creating the child's session and sending it the
+/// task leaves a child that never saw it.
+pub(crate) fn continue_prompt(task: &str) -> String {
+    format!(
+        "The host restarted while you were working on this task. Your task was: {task}. \
+         Continue where you left off; if you had not started, start now."
+    )
+}
 
 /// The sender the parent chat's transcript shows for the continue prompt.
 const HOST_SENDER: &str = "Troupe";
@@ -67,6 +73,17 @@ impl OrchestratorEngine {
             );
         }
         runs.into_iter().map(|(_, _, run)| run).collect()
+    }
+
+    /// The worktrees of runs the ledger still resumes (running or
+    /// interrupted): the startup sweep never removes them.
+    pub(crate) fn resumable_worktrees(&self) -> Vec<std::path::PathBuf> {
+        self.durable
+            .entries()
+            .into_iter()
+            .filter(|entry| matches!(entry.state, LedgerState::Running | LedgerState::Interrupted))
+            .filter_map(|entry| entry.workspace.path.map(std::path::PathBuf::from))
+            .collect()
     }
 
     /// Resume each run once its parent chat has a live owner, on its own task.
@@ -118,12 +135,12 @@ impl OrchestratorEngine {
     }
 
     /// Resume one interrupted run whose parent chat `owner` holds: reload
-    /// its child session and send it [`CONTINUE_PROMPT`], at most once per
+    /// its child session and send it [`continue_prompt`], at most once per
     /// boot. Returns true when the continue prompt went out. A run that
     /// cannot be resumed ends `failed` and its parent chat is woken.
     pub(crate) async fn resume_interrupted(self: &Arc<Self>, run: &RunId, owner: AgentId) -> bool {
         let run_log = crate::logging::redact_session_id(run.as_str());
-        let Some((parent_session, profile_id, model)) = self
+        let Some((parent_session, profile_id, model, task)) = self
             .ledger
             .lock()
             .runs
@@ -134,6 +151,7 @@ impl OrchestratorEngine {
                     entry.parent_session_id.clone(),
                     entry.profile_id.clone(),
                     entry.model.clone(),
+                    entry.task.clone(),
                 )
             })
         else {
@@ -143,6 +161,13 @@ impl OrchestratorEngine {
         match self.durable.claim_continue(run.as_str(), &self.boot_id) {
             ContinueClaim::Send => {}
             ContinueClaim::Skip => return false,
+            ContinueClaim::Unsaved(error) => {
+                // Nothing was sent: an unsaved claim would let the next boot
+                // resume the run again, uncounted.
+                let reason = format!("could not resume after the host restart: {error}");
+                self.fail_interrupted(run, Some(&owner), &reason).await;
+                return false;
+            }
             ContinueClaim::Exhausted(restarts) => {
                 let reason = format!(
                     "the host restarted {restarts} times while this subagent worked; \
@@ -175,7 +200,7 @@ impl OrchestratorEngine {
         };
         let request = SendRequest {
             subagent_id: run.0.clone(),
-            message: CONTINUE_PROMPT.to_string(),
+            message: continue_prompt(&task),
             interrupt: false,
         };
         let sent = self
@@ -231,6 +256,7 @@ impl OrchestratorEngine {
         reason: &str,
     ) {
         let reason = bounded(reason, 512);
+        let write;
         let (root, record, notice) = {
             let mut ledger = self.ledger.lock();
             let Some(entry) = ledger.runs.get_mut(run).filter(|e| e.is_interrupted()) else {
@@ -243,8 +269,9 @@ impl OrchestratorEngine {
             for waiter in std::mem::take(&mut entry.waiters) {
                 let _ = waiter.send(());
             }
-            self.durable
-                .upsert(LedgerEntry::from_run(entry), now_millis());
+            write = self
+                .durable
+                .stage_upsert(LedgerEntry::from_run(entry), now_millis());
             let summary = entry.summary();
             let notice = entry.parent_run.is_none().then(|| WakeNotice::Settled {
                 run: WakeRun {
@@ -262,6 +289,7 @@ impl OrchestratorEngine {
             });
             (entry.root.clone(), entry.record(), notice)
         };
+        self.durable.commit_logged(write);
         log::warn!(
             "[orchestrator] run {} failed after the host restart",
             crate::logging::redact_session_id(run.as_str())
@@ -277,6 +305,91 @@ impl OrchestratorEngine {
         }
         if let Some(notice) = notice {
             self.enqueue_and_deliver(root, notice);
+        }
+    }
+}
+
+impl OrchestratorEngine {
+    /// End a still-interrupted run `cancelled`: resolve its waiters and
+    /// write the ledger. Its recovery task sees it is no longer interrupted
+    /// and stops. Returns the card to send, when the run knows its parent
+    /// agent; `None` when the run is not interrupted.
+    pub(crate) fn cancel_interrupted(
+        &self,
+        run: &RunId,
+    ) -> Option<Option<(AgentId, crate::acp::subagents::Subagent)>> {
+        let (card, write) = {
+            let mut ledger = self.ledger.lock();
+            let entry = ledger.runs.get_mut(run).filter(|e| e.is_interrupted())?;
+            entry.body = RunBody::Settled {
+                end: RunEnd::Cancelled,
+                at_ms: now_millis(),
+            };
+            for waiter in std::mem::take(&mut entry.waiters) {
+                let _ = waiter.send(());
+            }
+            let write = self
+                .durable
+                .stage_upsert(LedgerEntry::from_run(entry), now_millis());
+            let card = (!entry.parent_agent.0.is_empty())
+                .then(|| (entry.parent_agent.clone(), entry.record()));
+            (card, write)
+        };
+        self.durable.commit_logged(write);
+        log::info!(
+            "[orchestrator] interrupted run {} cancelled",
+            crate::logging::redact_session_id(run.as_str())
+        );
+        Some(card)
+    }
+
+    /// Cancel an interrupted run on a stop, and update its card when it
+    /// knows its parent agent.
+    pub(super) fn stop_interrupted(
+        self: &Arc<Self>,
+        run: &RunId,
+    ) -> crate::acp::orchestrator::StopOutcome {
+        match self.cancel_interrupted(run) {
+            None => crate::acp::orchestrator::StopOutcome::AlreadyEnded,
+            Some(card) => {
+                if let Some((parent_agent, record)) = card {
+                    let engine = self.clone();
+                    self.handle.spawn(async move {
+                        if let Err(error) = engine
+                            .manager
+                            .upsert_subagent_record(&parent_agent, record, None)
+                            .await
+                        {
+                            log::warn!("[orchestrator] cancelled-run card failed: {error}");
+                        }
+                    });
+                }
+                crate::acp::orchestrator::StopOutcome::Sent
+            }
+        }
+    }
+
+    /// A parent chat was deleted: cancel its interrupted runs, so none is
+    /// resumed into (or fails a wake onto) a chat that no longer exists.
+    pub(crate) fn chat_deleted(&self, root: &str) {
+        let interrupted: Vec<RunId> = {
+            let ledger = self.ledger.lock();
+            ledger
+                .runs
+                .values()
+                .filter(|entry| entry.root == root && entry.is_interrupted())
+                .map(|entry| entry.run.clone())
+                .collect()
+        };
+        for run in &interrupted {
+            self.cancel_interrupted(run);
+        }
+        if !interrupted.is_empty() {
+            log::info!(
+                "[orchestrator] chat {} deleted: cancelled {} interrupted run(s)",
+                crate::logging::redact_session_id(root),
+                interrupted.len()
+            );
         }
     }
 }

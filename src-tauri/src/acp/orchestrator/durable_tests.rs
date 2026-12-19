@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use tokio::runtime::Handle;
 
-use super::CONTINUE_PROMPT;
+use super::continue_prompt;
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::orchestrator::engine::OrchestratorEngine;
 use crate::acp::orchestrator::ledger::{LedgerEntry, LedgerState, RunLedgerStore, FILE_NAME};
@@ -96,8 +96,8 @@ async fn a_running_entry_resumes_once_with_one_continue_prompt() {
     let second = wait_settled(&engine, &test.caller, &run).await;
     assert_eq!(second.state, RunState::Completed);
     // `turns=2`: the original task, then exactly one continue prompt, on
-    // the reloaded child session.
-    let expected = format!("reply:{CONTINUE_PROMPT} loaded=true turns=2");
+    // the reloaded child session; the prompt repeats the task.
+    let expected = format!("reply:{} loaded=true turns=2", continue_prompt("finish"));
     assert_eq!(second.result.as_deref(), Some(expected.as_str()));
     let on_disk = stored(test._data.path(), &run);
     assert_eq!(on_disk.state, LedgerState::Completed);
@@ -253,4 +253,142 @@ async fn restoring_twice_in_one_boot_adds_nothing() {
     assert_eq!(first, vec![RunId("sub-000000000002".to_string())]);
     assert_eq!(engine.restore_runs(), first);
     assert_eq!(engine.ledger.lock().runs.len(), 1);
+}
+
+/// A restarted engine (no live agents) holding `entry`, restored.
+fn restored_engine(data: &std::path::Path, entry: LedgerEntry) -> Arc<OrchestratorEngine> {
+    RunLedgerStore::open(data).upsert(entry, crate::acp::session_persistence::now_millis());
+    let engine = Arc::new(OrchestratorEngine::new(
+        Arc::new(crate::acp::manager::AcpManager::new(Vec::new())),
+        data.to_path_buf(),
+        None,
+        Handle::current(),
+    ));
+    engine.restore_runs();
+    engine
+}
+
+fn running_entry(run: &str, root: &str) -> LedgerEntry {
+    let mut entry = completed_entry(run);
+    entry.root_chat_id = root.to_string();
+    entry.parent_session_id = root.to_string();
+    entry.state = LedgerState::Running;
+    entry.ended_at = None;
+    entry.result = None;
+    entry
+}
+
+fn restored_caller() -> CallerRef {
+    CallerRef {
+        agent: AgentId("agent-after-restart".to_string()),
+        session: SessionId("chat-restored".to_string()),
+    }
+}
+
+#[test]
+fn the_continue_prompt_repeats_the_task() {
+    let prompt = continue_prompt("summarize the logs");
+    assert!(
+        prompt.contains("Your task was: summarize the logs."),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("if you had not started, start now"),
+        "{prompt}"
+    );
+}
+
+#[tokio::test]
+async fn a_stop_cancels_an_interrupted_run_for_good() {
+    let data = tempfile::tempdir().unwrap();
+    let run = RunId("sub-000000000003".to_string());
+    let engine = restored_engine(data.path(), running_entry(run.as_str(), "chat-restored"));
+
+    let stopped = engine.stop_from_ui("chat-restored", run.as_str()).await;
+    assert!(
+        matches!(
+            stopped,
+            Some(Ok(crate::acp::orchestrator::StopOutcome::Sent))
+        ),
+        "{stopped:?}"
+    );
+    let status = engine
+        .status(restored_caller(), Some(vec![run.clone()]))
+        .unwrap();
+    assert_eq!(status[0].state, RunState::Cancelled);
+    assert_eq!(stored(data.path(), &run).state, LedgerState::Cancelled);
+    assert!(
+        !engine
+            .resume_interrupted(&run, AgentId("agent-after-restart".to_string()))
+            .await,
+        "a stopped run is never resumed"
+    );
+    assert_eq!(stored(data.path(), &run).resumes, 0);
+}
+
+#[tokio::test]
+async fn deleting_the_parent_chat_cancels_its_interrupted_runs() {
+    let data = tempfile::tempdir().unwrap();
+    let mine = RunId("sub-000000000004".to_string());
+    let other = RunId("sub-000000000005".to_string());
+    RunLedgerStore::open(data.path()).upsert(
+        running_entry(other.as_str(), "chat-other"),
+        crate::acp::session_persistence::now_millis(),
+    );
+    let engine = restored_engine(data.path(), running_entry(mine.as_str(), "chat-restored"));
+
+    engine.chat_deleted("chat-restored");
+    assert_eq!(stored(data.path(), &mine).state, LedgerState::Cancelled);
+    assert_eq!(
+        stored(data.path(), &other).state,
+        LedgerState::Interrupted,
+        "another chat's run is untouched"
+    );
+    assert!(
+        !engine
+            .resume_interrupted(&mine, AgentId("agent-after-restart".to_string()))
+            .await
+    );
+}
+
+#[tokio::test]
+async fn an_unsaved_continue_claim_fails_the_run_without_sending() {
+    let data = tempfile::tempdir().unwrap();
+    let run = RunId("sub-000000000006".to_string());
+    let engine = restored_engine(data.path(), running_entry(run.as_str(), "chat-restored"));
+    // The disk refuses the claim: the ledger path is now a directory.
+    let path = data.path().join(FILE_NAME);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir_all(path.join("blocker")).unwrap();
+
+    assert!(
+        !engine
+            .resume_interrupted(&run, AgentId("agent-after-restart".to_string()))
+            .await,
+        "nothing is sent"
+    );
+    let status = engine
+        .status(restored_caller(), Some(vec![run.clone()]))
+        .unwrap();
+    assert_eq!(status[0].state, RunState::Failed);
+    let error = status[0].error.clone().unwrap_or_default();
+    assert!(error.contains("could not be saved"), "{error}");
+}
+
+#[tokio::test]
+async fn the_sweep_spares_only_worktrees_of_resumable_runs() {
+    let data = tempfile::tempdir().unwrap();
+    let mut done = completed_entry("sub-000000000007");
+    done.workspace.path = Some("/tmp/repo/.termul/worktrees/sub-done".to_string());
+    RunLedgerStore::open(data.path()).upsert(done, crate::acp::session_persistence::now_millis());
+    let mut resumable = running_entry("sub-000000000008", "chat-restored");
+    resumable.workspace.mode = SubagentWorkspaceMode::Worktree;
+    resumable.workspace.path = Some("/tmp/repo/.termul/worktrees/sub-live".to_string());
+    let engine = restored_engine(data.path(), resumable);
+    assert_eq!(
+        engine.resumable_worktrees(),
+        vec![std::path::PathBuf::from(
+            "/tmp/repo/.termul/worktrees/sub-live"
+        )]
+    );
 }

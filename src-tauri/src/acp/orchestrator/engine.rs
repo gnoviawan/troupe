@@ -536,9 +536,9 @@ impl OrchestratorEngine {
                 return Err(StartError::SpawnFailed(error));
             }
         };
-        {
+        let write = {
             let mut ledger = self.ledger.lock();
-            if let Some(entry) = ledger.runs.get_mut(&run) {
+            ledger.runs.get_mut(&run).map(|entry| {
                 entry.session_id = Some(session.clone());
                 entry.body = RunBody::Live {
                     child_agent: child_agent.clone(),
@@ -546,8 +546,11 @@ impl OrchestratorEngine {
                     awaiting_permission: false,
                 };
                 self.durable
-                    .upsert(LedgerEntry::from_run(entry), now_millis());
-            }
+                    .stage_upsert(LedgerEntry::from_run(entry), now_millis())
+            })
+        };
+        if let Some(write) = write {
+            self.durable.commit_logged(write);
         }
         // A refused model switch keeps the agent's own model, and the record
         // then names none.

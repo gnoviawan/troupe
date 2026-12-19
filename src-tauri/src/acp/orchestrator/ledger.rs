@@ -2,8 +2,9 @@
 //! `<data dir>/subagent-runs.json` so runs survive a host restart.
 //!
 //! The engine writes an entry on every state transition (live, settled,
-//! interrupted, failed resume); this store is the file's one writer and
-//! replaces it atomically under its own lock. At boot every entry still
+//! interrupted, failed resume); this store is the file's one writer. A
+//! transition is staged under the run lock and the file replaced after the
+//! lock is released, newest snapshot wins. At boot every entry still
 //! `running` turns `interrupted` (see [`RunLedgerStore::interrupt_running`])
 //! and the engine resumes it (`durable.rs`).
 //!
@@ -28,8 +29,9 @@ const SCHEMA_VERSION: u32 = 1;
 pub(crate) const KEEP_FINISHED_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// At least this many finished runs are kept, however old.
 pub(crate) const KEEP_FINISHED_MIN: usize = 500;
-/// Longest result text kept on disk, tail-capped like the live capture.
-pub(crate) const MAX_LEDGER_RESULT_CHARS: usize = 8_000;
+/// Longest result text kept on disk: the live capture's own cap, so a
+/// result reads the same before and after a restart.
+pub(crate) const MAX_LEDGER_RESULT_CHARS: usize = crate::acp::orchestrator::run::MAX_RESULT_CHARS;
 /// Host restarts one run may survive before it is failed instead of resumed.
 pub(crate) const MAX_RESUMES: u32 = 3;
 
@@ -198,54 +200,107 @@ pub(crate) enum ContinueClaim {
     Skip,
     /// Too many restarts: fail the run instead.
     Exhausted(u32),
+    /// The claim could not be written: send nothing, fail the run with
+    /// this reason.
+    Unsaved(String),
+}
+
+/// A ledger snapshot taken under the store's lock, written by
+/// [`RunLedgerStore::commit`] after the caller released its own locks.
+/// Snapshots are numbered: an older one never overwrites a newer one on
+/// disk, so dropping one uncommitted is fine once a later one commits.
+#[must_use = "commit the snapshot once the run lock is released"]
+pub(crate) struct LedgerWrite {
+    generation: u64,
+    /// `Ok(None)`: an in-memory store, nothing to write.
+    bytes: Result<Option<Vec<u8>>, String>,
+}
+
+struct Runs {
+    entries: BTreeMap<String, LedgerEntry>,
+    /// Bumped on every change; numbers the snapshots.
+    generation: u64,
 }
 
 /// The ledger file and its one writer.
 pub(crate) struct RunLedgerStore {
     /// `None`: in memory only (a host without a data dir, tests).
     path: Option<PathBuf>,
-    runs: Mutex<BTreeMap<String, LedgerEntry>>,
+    /// Why the file must not be written (it could not be read, or its
+    /// corrupt bytes could not be set aside): the store works in memory
+    /// and leaves the file as it is.
+    read_only: Option<String>,
+    runs: Mutex<Runs>,
+    /// The generation of the newest snapshot on disk; serializes writes.
+    written: Mutex<u64>,
 }
 
 impl RunLedgerStore {
     /// Load `<data_dir>/subagent-runs.json`. A missing file is empty; a
-    /// corrupt one is copied aside and the ledger starts empty.
+    /// corrupt one is copied aside and the ledger starts empty. A file that
+    /// cannot be read, is from a newer schema, or is corrupt and could not
+    /// be copied aside is never overwritten: the store stays read-only.
     pub(crate) fn open(data_dir: &Path) -> Self {
+        Self::open_with(data_dir, atomic_file::backup_corrupt)
+    }
+
+    pub(crate) fn open_with(
+        data_dir: &Path,
+        backup: impl FnOnce(&Path, &[u8]) -> std::io::Result<PathBuf>,
+    ) -> Self {
         let path = data_dir.join(FILE_NAME);
+        let mut read_only = None;
         let runs = match std::fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<LedgerFile>(&bytes) {
                 Ok(file) if file.schema_version <= SCHEMA_VERSION => file.runs,
                 Ok(file) => {
                     log::warn!(
                         "[orchestrator] run ledger schema {} is newer than {SCHEMA_VERSION}; \
-                         starting empty",
+                         keeping it untouched and running without a ledger",
                         file.schema_version
                     );
+                    read_only = Some("the run ledger is from a newer Troupe".to_string());
                     Vec::new()
                 }
-                Err(error) => {
-                    let backup = atomic_file::backup_corrupt(&path, &bytes);
-                    log::warn!(
-                        "[orchestrator] run ledger is corrupt ({error}); starting empty \
-                         (backup: {})",
-                        backup.is_ok()
-                    );
-                    Vec::new()
-                }
+                Err(error) => match backup(&path, &bytes) {
+                    Ok(_) => {
+                        log::warn!(
+                            "[orchestrator] run ledger is corrupt ({error}); set aside, \
+                             starting empty"
+                        );
+                        Vec::new()
+                    }
+                    Err(backup_error) => {
+                        log::error!(
+                            "[orchestrator] run ledger is corrupt ({error}) and could not be \
+                             set aside ({backup_error}); leaving it untouched, runs are not \
+                             saved until it is"
+                        );
+                        read_only = Some(
+                            "the run ledger is corrupt and could not be set aside".to_string(),
+                        );
+                        Vec::new()
+                    }
+                },
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => {
-                log::warn!("[orchestrator] run ledger unreadable: {error}");
+                log::warn!("[orchestrator] run ledger unreadable ({error}); leaving it untouched");
+                read_only = Some(format!("the run ledger could not be read: {error}"));
                 Vec::new()
             }
         };
         Self {
             path: Some(path),
-            runs: Mutex::new(
-                runs.into_iter()
+            read_only,
+            runs: Mutex::new(Runs {
+                entries: runs
+                    .into_iter()
                     .map(|entry| (entry.run_id.clone(), entry))
                     .collect(),
-            ),
+                generation: 0,
+            }),
+            written: Mutex::new(0),
         }
     }
 
@@ -253,41 +308,52 @@ impl RunLedgerStore {
     pub(crate) fn in_memory() -> Self {
         Self {
             path: None,
-            runs: Mutex::new(BTreeMap::new()),
+            read_only: None,
+            runs: Mutex::new(Runs {
+                entries: BTreeMap::new(),
+                generation: 0,
+            }),
+            written: Mutex::new(0),
         }
     }
 
     /// Every entry, oldest start first.
     pub(crate) fn entries(&self) -> Vec<LedgerEntry> {
-        let mut entries: Vec<LedgerEntry> = self.runs.lock().values().cloned().collect();
+        let mut entries: Vec<LedgerEntry> = self.runs.lock().entries.values().cloned().collect();
         entries.sort_by(|a, b| (a.started_at, &a.run_id).cmp(&(b.started_at, &b.run_id)));
         entries
     }
 
     #[cfg(test)]
     pub(crate) fn get(&self, run: &str) -> Option<LedgerEntry> {
-        self.runs.lock().get(run).cloned()
+        self.runs.lock().entries.get(run).cloned()
     }
 
-    /// Write `entry`, keeping the store-owned resume fields of the entry it
-    /// replaces, then prune and save.
-    pub(crate) fn upsert(&self, mut entry: LedgerEntry, now_ms: u64) {
+    /// Write `entry` now; see [`Self::stage_upsert`].
+    pub(crate) fn upsert(&self, entry: LedgerEntry, now_ms: u64) {
+        let write = self.stage_upsert(entry, now_ms);
+        self.commit_logged(write);
+    }
+
+    /// Put `entry` in the store, keeping the store-owned resume fields of
+    /// the entry it replaces, prune, and snapshot. The caller commits the
+    /// snapshot after releasing its run lock.
+    pub(crate) fn stage_upsert(&self, mut entry: LedgerEntry, now_ms: u64) -> LedgerWrite {
         let mut runs = self.runs.lock();
-        if let Some(previous) = runs.get(&entry.run_id) {
+        if let Some(previous) = runs.entries.get(&entry.run_id) {
             entry.continued_boot = previous.continued_boot.clone();
             entry.resumes = previous.resumes;
         }
-        runs.insert(entry.run_id.clone(), entry);
-        prune(&mut runs, now_ms);
-        self.save(&runs);
+        runs.entries.insert(entry.run_id.clone(), entry);
+        prune(&mut runs.entries, now_ms);
+        self.snapshot(&mut runs)
     }
 
     /// Forget a run that never became visible (an abandoned start).
-    pub(crate) fn remove(&self, run: &str) {
+    pub(crate) fn stage_remove(&self, run: &str) -> Option<LedgerWrite> {
         let mut runs = self.runs.lock();
-        if runs.remove(run).is_some() {
-            self.save(&runs);
-        }
+        runs.entries.remove(run)?;
+        Some(self.snapshot(&mut runs))
     }
 
     /// Boot: every entry still `running` becomes `interrupted`, saved in one
@@ -296,64 +362,105 @@ impl RunLedgerStore {
     pub(crate) fn interrupt_running(&self, now_ms: u64) -> Vec<LedgerEntry> {
         let mut runs = self.runs.lock();
         let mut changed = 0;
-        for entry in runs.values_mut() {
+        for entry in runs.entries.values_mut() {
             if entry.state == LedgerState::Running {
                 entry.state = LedgerState::Interrupted;
                 changed += 1;
             }
         }
-        prune(&mut runs, now_ms);
-        if changed > 0 {
-            self.save(&runs);
-            log::info!("[orchestrator] run ledger: {changed} run(s) interrupted by the restart");
-        }
+        prune(&mut runs.entries, now_ms);
+        let write = (changed > 0).then(|| self.snapshot(&mut runs));
         let mut interrupted: Vec<LedgerEntry> = runs
+            .entries
             .values()
             .filter(|entry| entry.state == LedgerState::Interrupted)
             .cloned()
             .collect();
+        drop(runs);
+        if let Some(write) = write {
+            self.commit_logged(write);
+            log::info!("[orchestrator] run ledger: {changed} run(s) interrupted by the restart");
+        }
         interrupted.sort_by_key(|entry| entry.started_at);
         interrupted
     }
 
     /// Claim the one continue prompt of `run` in boot `boot`, on disk
     /// before the prompt goes out, so a second resume in the same boot (or a
-    /// crash mid-resume replayed by the same boot) sends nothing.
+    /// crash mid-resume replayed by the same boot) sends nothing. A claim
+    /// that did not reach the disk is [`ContinueClaim::Unsaved`]: nothing
+    /// may be sent, or a restart would resume the run again uncounted.
     pub(crate) fn claim_continue(&self, run: &str, boot: &str) -> ContinueClaim {
-        let mut runs = self.runs.lock();
-        let Some(entry) = runs.get_mut(run) else {
-            return ContinueClaim::Skip;
+        let write = {
+            let mut runs = self.runs.lock();
+            let Some(entry) = runs.entries.get_mut(run) else {
+                return ContinueClaim::Skip;
+            };
+            if entry.state != LedgerState::Interrupted
+                || entry.continued_boot.as_deref() == Some(boot)
+            {
+                return ContinueClaim::Skip;
+            }
+            if entry.resumes >= MAX_RESUMES {
+                return ContinueClaim::Exhausted(entry.resumes);
+            }
+            entry.continued_boot = Some(boot.to_string());
+            entry.resumes += 1;
+            self.snapshot(&mut runs)
         };
-        if entry.state != LedgerState::Interrupted || entry.continued_boot.as_deref() == Some(boot)
-        {
-            return ContinueClaim::Skip;
+        match self.commit(write) {
+            Ok(()) => ContinueClaim::Send,
+            Err(error) => {
+                log::warn!("[orchestrator] run ledger: the continue claim was not saved: {error}");
+                ContinueClaim::Unsaved(error)
+            }
         }
-        if entry.resumes >= MAX_RESUMES {
-            return ContinueClaim::Exhausted(entry.resumes);
-        }
-        entry.continued_boot = Some(boot.to_string());
-        entry.resumes += 1;
-        self.save(&runs);
-        ContinueClaim::Send
     }
 
-    fn save(&self, runs: &BTreeMap<String, LedgerEntry>) {
-        let Some(path) = &self.path else { return };
-        let file = LedgerFile {
-            schema_version: SCHEMA_VERSION,
-            runs: runs.values().cloned().collect(),
+    fn snapshot(&self, runs: &mut Runs) -> LedgerWrite {
+        runs.generation += 1;
+        let bytes = match (&self.path, &self.read_only) {
+            (None, _) => Ok(None),
+            (Some(_), Some(reason)) => Err(reason.clone()),
+            (Some(_), None) => serde_json::to_vec(&LedgerFile {
+                schema_version: SCHEMA_VERSION,
+                runs: runs.entries.values().cloned().collect(),
+            })
+            .map(Some)
+            .map_err(|error| format!("the run ledger could not be encoded: {error}")),
         };
-        let bytes = match serde_json::to_vec(&file) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                log::warn!("[orchestrator] run ledger could not be encoded: {error}");
-                return;
-            }
+        LedgerWrite {
+            generation: runs.generation,
+            bytes,
+        }
+    }
+
+    /// Write a snapshot unless a newer one is already on disk.
+    pub(crate) fn commit(&self, write: LedgerWrite) -> Result<(), String> {
+        let mut written = self.written.lock();
+        if write.generation <= *written {
+            return Ok(());
+        }
+        let Some(bytes) = write.bytes? else {
+            *written = write.generation;
+            return Ok(());
+        };
+        let Some(path) = &self.path else {
+            return Ok(());
         };
         if let Err(error) = atomic_file::replace_private(path, &bytes) {
             if !std::fs::read(path).is_ok_and(|on_disk| on_disk == bytes) {
-                log::warn!("[orchestrator] run ledger could not be saved: {error}");
+                return Err(format!("the run ledger could not be saved: {error}"));
             }
+        }
+        *written = write.generation;
+        Ok(())
+    }
+
+    /// [`Self::commit`], logging a failure.
+    pub(crate) fn commit_logged(&self, write: LedgerWrite) {
+        if let Err(error) = self.commit(write) {
+            log::warn!("[orchestrator] {error}");
         }
     }
 }

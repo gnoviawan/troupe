@@ -105,8 +105,9 @@ pub fn install(
     engine.attach_activity_source();
     wake_sink.attach(&engine);
     host_plan_server.set_orchestrator(Arc::clone(&engine));
-    worktree::sweep(&engine.handle, project_roots);
+    // Restore first: the sweep must spare the worktrees of runs it resumes.
     let interrupted = engine.restore_runs();
+    worktree::sweep(&engine.handle, project_roots, engine.resumable_worktrees());
     engine.resume_after_boot(interrupted);
     if INSTALLED.set(engine.clone()).is_err() {
         log::warn!("[orchestrator] an engine was already installed");

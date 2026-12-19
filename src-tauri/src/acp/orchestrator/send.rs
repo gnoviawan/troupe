@@ -55,8 +55,12 @@ impl OrchestratorEngine {
         if subagent_id.is_empty() || subagent_id.len() > crate::acp::subagents::MAX_ID_CHARS {
             return Err(SendError::InvalidInput("subagentId"));
         }
+        // The host's continue prompt repeats a task of up to the same bound,
+        // so only a caller's own message is held to it.
         let message_chars = req.message.chars().count();
-        if req.message.trim().is_empty() || message_chars > MAX_TASK_CHARS {
+        if req.message.trim().is_empty()
+            || (host_sender.is_none() && message_chars > MAX_TASK_CHARS)
+        {
             return Err(SendError::InvalidInput("message"));
         }
 
@@ -481,7 +485,7 @@ impl OrchestratorEngine {
             ));
         }
 
-        let (snapshot, record) = {
+        let (snapshot, record, write) = {
             let mut ledger = self.ledger.lock();
             let Some(entry) = ledger.runs.get_mut(run) else {
                 return Err(SendError::NotFound);
@@ -502,12 +506,13 @@ impl OrchestratorEngine {
             entry.result = None;
             entry.stop_origin = None;
             entry.capture.clear_text();
-            self.durable.upsert(
+            let write = self.durable.stage_upsert(
                 crate::acp::orchestrator::ledger::LedgerEntry::from_run(entry),
                 crate::acp::orchestrator::lifecycle::now_millis(),
             );
-            (snapshot, entry.record())
+            (snapshot, entry.record(), write)
         };
+        self.durable.commit_logged(write);
         self.wake.reopen_run(&meta.root, run);
         progress.lock().previous = Some(snapshot);
 
@@ -576,16 +581,21 @@ impl OrchestratorEngine {
             // does not stay stuck running.
             self.finish(run, end).await;
         } else if let Some(previous) = previous {
-            let mut ledger = self.ledger.lock();
-            if let Some(entry) = ledger.runs.get_mut(run) {
-                entry.body = previous.body;
-                entry.result = previous.result;
-                entry.identity = previous.identity;
-                entry.model = previous.model;
-                self.durable.upsert(
-                    crate::acp::orchestrator::ledger::LedgerEntry::from_run(entry),
-                    crate::acp::orchestrator::lifecycle::now_millis(),
-                );
+            let write = {
+                let mut ledger = self.ledger.lock();
+                ledger.runs.get_mut(run).map(|entry| {
+                    entry.body = previous.body;
+                    entry.result = previous.result;
+                    entry.identity = previous.identity;
+                    entry.model = previous.model;
+                    self.durable.stage_upsert(
+                        crate::acp::orchestrator::ledger::LedgerEntry::from_run(entry),
+                        crate::acp::orchestrator::lifecycle::now_millis(),
+                    )
+                })
+            };
+            if let Some(write) = write {
+                self.durable.commit_logged(write);
             }
         }
     }

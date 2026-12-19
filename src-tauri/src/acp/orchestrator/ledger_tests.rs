@@ -2,6 +2,7 @@
 //! once-per-boot continue claim, and pruning.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::*;
 use crate::acp::subagents::SubagentWorkspaceMode;
@@ -169,7 +170,9 @@ fn a_removed_run_leaves_the_file() {
     let dir = tempfile::tempdir().unwrap();
     let store = RunLedgerStore::open(dir.path());
     store.upsert(entry("sub-a", LedgerState::Running, 100), 1_000);
-    store.remove("sub-a");
+    let write = store.stage_remove("sub-a").expect("the run was there");
+    store.commit(write).expect("the removal is saved");
+    assert!(store.stage_remove("sub-a").is_none());
     assert!(RunLedgerStore::open(dir.path()).entries().is_empty());
 }
 
@@ -226,4 +229,70 @@ fn upsert_prunes_as_it_writes() {
         store.upsert(entry(&id, LedgerState::Cancelled, index), now);
     }
     assert_eq!(store.entries().len(), KEEP_FINISHED_MIN);
+}
+
+#[test]
+fn a_result_within_the_live_cap_survives_whole() {
+    let mut run = entry("sub-a", LedgerState::Completed, 100).to_run();
+    let long = format!("START{}END", "x".repeat(12_000));
+    run.result = Some(long.clone());
+    assert_eq!(
+        LedgerEntry::from_run(&run).result.as_deref(),
+        Some(long.as_str())
+    );
+}
+
+/// Replace the ledger file with a directory, so every later write fails.
+fn break_the_file(dir: &Path) {
+    let path = dir.join(FILE_NAME);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir_all(path.join("blocker")).unwrap();
+}
+
+#[test]
+fn an_unsaved_continue_claim_is_not_a_send() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RunLedgerStore::open(dir.path());
+    store.upsert(entry("sub-a", LedgerState::Interrupted, 100), 1_000);
+    break_the_file(dir.path());
+    let claim = store.claim_continue("sub-a", "boot-1");
+    assert!(
+        matches!(&claim, ContinueClaim::Unsaved(error) if error.contains("could not be saved")),
+        "{claim:?}"
+    );
+}
+
+#[test]
+fn a_corrupt_file_that_cannot_be_set_aside_is_never_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    std::fs::write(&path, b"{\"runs\": [ truncated").unwrap();
+    let store =
+        RunLedgerStore::open_with(dir.path(), |_, _| Err(std::io::Error::other("disk full")));
+    assert!(store.entries().is_empty());
+    store.upsert(entry("sub-a", LedgerState::Completed, 100), 1_000);
+    let write = store.stage_upsert(entry("sub-b", LedgerState::Running, 200), 1_000);
+    assert!(
+        store.commit(write).is_err(),
+        "a read-only store refuses writes"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"{\"runs\": [ truncated",
+        "the original bytes survive"
+    );
+    // In memory the store still works.
+    assert_eq!(store.entries().len(), 2);
+}
+
+#[test]
+fn an_older_snapshot_never_overwrites_a_newer_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RunLedgerStore::open(dir.path());
+    let older = store.stage_upsert(entry("sub-a", LedgerState::Running, 100), 1_000);
+    let newer = store.stage_upsert(entry("sub-a", LedgerState::Completed, 100), 1_000);
+    store.commit(newer).unwrap();
+    store.commit(older).unwrap();
+    let reopened = RunLedgerStore::open(dir.path());
+    assert_eq!(reopened.get("sub-a").unwrap().state, LedgerState::Completed);
 }

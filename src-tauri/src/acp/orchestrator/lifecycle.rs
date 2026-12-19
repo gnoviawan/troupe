@@ -73,6 +73,7 @@ impl OrchestratorEngine {
                 progress.announced,
             )
         };
+        let mut write = None;
         let root = {
             let mut ledger = self.ledger.lock();
             let root = ledger
@@ -82,7 +83,7 @@ impl OrchestratorEngine {
                 .or_else(|| ledger.starting.get(run).map(|start| start.root.clone()));
             if !announced {
                 ledger.remove(run);
-                self.durable.remove(run.as_str());
+                write = self.durable.stage_remove(run.as_str());
             } else if let Some(entry) = ledger.runs.get_mut(run) {
                 if worktree.is_some() {
                     entry.workspace.path = None;
@@ -91,6 +92,9 @@ impl OrchestratorEngine {
             }
             root
         };
+        if let Some(write) = write {
+            self.durable.commit_logged(write);
+        }
         if let Some(child) = child {
             self.manager.kill_detached(&child);
         }
@@ -304,6 +308,7 @@ impl OrchestratorEngine {
     /// enqueue a wake notice for the root chat when applicable.
     pub(super) async fn finish(self: &Arc<Self>, run: &RunId, end: RunEnd) {
         let graph_end = end.clone();
+        let write;
         let (parent_agent, mut record, content, base_commit, root, wake_draft, graph_effects) = {
             let mut ledger = self.ledger.lock();
             let Some(entry) = ledger.runs.get_mut(run) else {
@@ -364,8 +369,9 @@ impl OrchestratorEngine {
                     },
                 )
             });
-            self.durable
-                .upsert(LedgerEntry::from_run(entry), settled_at);
+            write = self
+                .durable
+                .stage_upsert(LedgerEntry::from_run(entry), settled_at);
             ledger.evict_settled(&root);
             // A full idle window starts at the settle, not at the parent's
             // last own turn.
@@ -380,6 +386,7 @@ impl OrchestratorEngine {
                 graph_effects,
             )
         };
+        self.durable.commit_logged(write);
         let graph_line = graph_effects.wake_line();
         {
             let engine = self.clone();
@@ -401,13 +408,18 @@ impl OrchestratorEngine {
         }
         let updated_workspace = record.workspace.clone();
         if let Some(diff_stat) = updated_workspace.as_ref().and_then(|w| w.diff_stat.clone()) {
-            let mut ledger = self.ledger.lock();
-            if let Some(entry) = ledger.runs.get_mut(run) {
-                entry.workspace.diff_stat = Some(diff_stat);
-                if !entry.is_live() {
-                    self.durable
-                        .upsert(LedgerEntry::from_run(entry), now_millis());
-                }
+            let write = {
+                let mut ledger = self.ledger.lock();
+                ledger.runs.get_mut(run).and_then(|entry| {
+                    entry.workspace.diff_stat = Some(diff_stat);
+                    (!entry.is_live()).then(|| {
+                        self.durable
+                            .stage_upsert(LedgerEntry::from_run(entry), now_millis())
+                    })
+                })
+            };
+            if let Some(write) = write {
+                self.durable.commit_logged(write);
             }
         }
         if self
@@ -486,6 +498,12 @@ impl OrchestratorEngine {
             };
             if entry.root != root {
                 return None;
+            }
+            if entry.is_interrupted() && starting.is_none() {
+                // Waiting to be resumed after a restart: the stop cancels it
+                // for good, once the lock is released.
+                drop(ledger);
+                return Some(Ok(self.stop_interrupted(run)));
             }
             if !entry.is_live() && starting.is_none() {
                 return Some(Ok(StopOutcome::AlreadyEnded));
@@ -621,6 +639,9 @@ impl OrchestratorEngine {
         self: &Arc<Self>,
         agent: &AgentId,
     ) -> Vec<(Subagent, Option<String>)> {
+        // One write for the whole teardown: the newest snapshot holds every
+        // run settled here.
+        let mut write = None;
         let (cards, children) = {
             let mut ledger = self.ledger.lock();
             ledger.cancel_starts(|start| &start.parent_agent == agent);
@@ -640,8 +661,10 @@ impl OrchestratorEngine {
                     let _ = waiter.send(());
                 }
                 let root = entry.root.clone();
-                self.durable
-                    .upsert(LedgerEntry::from_run(entry), now_millis());
+                write = Some(
+                    self.durable
+                        .stage_upsert(LedgerEntry::from_run(entry), now_millis()),
+                );
                 let (_, record, content) = settle_card(entry);
                 self.note_task_graph_settle(
                     &root,
@@ -661,6 +684,9 @@ impl OrchestratorEngine {
             }
             (cards, children)
         };
+        if let Some(write) = write {
+            self.durable.commit_logged(write);
+        }
         if !cards.is_empty() {
             log::info!(
                 "[orchestrator] agent {} gone: stopped {} run(s)",
