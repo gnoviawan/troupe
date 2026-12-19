@@ -12,6 +12,40 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    buildTypes {
+        // What the phone should test: R8-minified and resource-shrunk like a release, not
+        // debuggable, signed with the debug key so no release keystore is needed, and installed
+        // beside the debug app.
+        create("staging") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            applicationIdSuffix = ".staging"
+            versionNameSuffix = "-staging"
+            signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            matchingFallbacks += listOf("release")
+        }
+    }
+}
+
+baselineProfile {
+    // One profile for every variant, committed at src/main/generated/baselineProfiles. CI
+    // generates it on an emulator (.github/workflows/android-perf.yml); nothing builds it here.
+    mergeIntoMain = true
+    saveInSrc = true
+    automaticGenerationDuringBuild = false
+}
+
+// The benchmark host: the `benchmark*` and `nonMinified*` build types the baseline profile plugin
+// adds compile `src/fakeHost` (an in-app host serving a fixed large transcript); every other
+// build type, release and staging included, compiles `src/liveHost`. Both define `createAppGraph`.
+androidComponents {
+    onVariants { variant ->
+        val buildType = variant.buildType.orEmpty()
+        val fake = buildType.startsWith("benchmark") || buildType.startsWith("nonMinified")
+        variant.sources.kotlin?.addStaticSourceDirectory(if (fake) "src/fakeHost/kotlin" else "src/liveHost/kotlin")
+    }
 }
 
 dependencies {
@@ -39,4 +73,5 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlinx.coroutines.test)
+    "baselineProfile"(project(":baselineprofile"))
 }

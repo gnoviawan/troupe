@@ -1,6 +1,8 @@
 import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.dsl.CommonExtension
 import com.android.build.api.dsl.LibraryExtension
+import com.android.build.api.dsl.TestExtension
+import com.android.build.api.variant.TestAndroidComponentsExtension
 import org.gradle.api.JavaVersion
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -11,6 +13,7 @@ import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.findByType
 import org.gradle.kotlin.dsl.getByType
+import org.jetbrains.kotlin.compose.compiler.gradle.ComposeCompilerGradlePluginExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
@@ -22,6 +25,15 @@ object TroupeBuild {
     const val MIN_SDK = 26
     const val JDK = 17
     const val NAMESPACE_ROOT = "dev.usetroupe.android"
+
+    /** `BaselineProfileRule` needs API 28; the app itself still runs on [MIN_SDK]. */
+    const val BENCHMARK_MIN_SDK = 28
+
+    /** The R8-minified, debug-signed build the phone tests run on; `.staging` installs beside debug. */
+    const val STAGING = "staging"
+
+    /** `-Ptroupe.composeReports=true` writes Compose stability reports to `build/compose_compiler`. */
+    const val COMPOSE_REPORTS_PROPERTY = "troupe.composeReports"
 }
 
 private fun Project.lib(alias: String): Provider<MinimalExternalModuleDependency> =
@@ -99,6 +111,12 @@ class TroupeAndroidComposePlugin : Plugin<Project> {
     override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("org.jetbrains.kotlin.plugin.compose")
         android { buildFeatures.compose = true }
+        if (providers.gradleProperty(TroupeBuild.COMPOSE_REPORTS_PROPERTY).orNull == "true") {
+            extensions.configure<ComposeCompilerGradlePluginExtension> {
+                reportsDestination.set(layout.buildDirectory.dir("compose_compiler"))
+                metricsDestination.set(layout.buildDirectory.dir("compose_compiler"))
+            }
+        }
         dependencies {
             add("implementation", platform(lib("compose-bom")))
             add("implementation", lib("compose-ui"))
@@ -124,7 +142,11 @@ class TroupeAndroidFeaturePlugin : Plugin<Project> {
     }
 }
 
-/** `troupe.android.application`: the `:app` module. */
+/**
+ * `troupe.android.application`: the `:app` module. It also consumes the baseline profile
+ * (`androidx.baselineprofile`), which adds the `benchmark<BuildType>` and `nonMinified<BuildType>`
+ * build types the `troupe.android.benchmark` modules run against.
+ */
 class TroupeAndroidApplicationPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("com.android.application")
@@ -135,9 +157,50 @@ class TroupeAndroidApplicationPlugin : Plugin<Project> {
         }
         configureKotlinAndroid()
         pluginManager.apply("troupe.android.compose")
+        pluginManager.apply("androidx.baselineprofile")
         dependencies {
             add("implementation", lib("kotlinx-coroutines-android"))
+            // Installs the baseline profile on sideloaded builds (no Play Store to do it).
+            add("implementation", lib("androidx-profileinstaller"))
             add("testImplementation", lib("junit"))
+        }
+    }
+}
+
+/**
+ * `troupe.android.benchmark`: a self-instrumenting test module that drives the `:app` APK
+ * (`:baselineprofile`, `:macrobenchmark`). The baseline profile producer plugin gives it the
+ * `nonMinified<BuildType>` and `benchmark<BuildType>` variants that match the app's; declaring
+ * [TroupeBuild.STAGING] here is what makes it create the staging ones. Both modules share the
+ * user journeys in `apps/android/benchmark-journeys`.
+ */
+class TroupeAndroidBenchmarkPlugin : Plugin<Project> {
+    override fun apply(target: Project): Unit = with(target) {
+        pluginManager.apply("com.android.test")
+        extensions.configure<TestExtension> {
+            configureAndroidCommon()
+            namespace = troupeNamespace()
+            defaultConfig.minSdk = TroupeBuild.BENCHMARK_MIN_SDK
+            defaultConfig.targetSdk = TroupeBuild.TARGET_SDK
+            defaultConfig.testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+            // CI runs on an emulator: its numbers are relative baselines, not device truth.
+            defaultConfig.testInstrumentationRunnerArguments["androidx.benchmark.suppressErrors"] = "EMULATOR"
+            buildTypes.maybeCreate(TroupeBuild.STAGING)
+            targetProjectPath = ":app"
+            experimentalProperties["android.experimental.self-instrumenting"] = true
+        }
+        configureKotlinAndroid()
+        pluginManager.apply("androidx.baselineprofile")
+        val journeys = rootProject.layout.projectDirectory.dir("benchmark-journeys/kotlin").asFile
+        extensions.configure<TestAndroidComponentsExtension> {
+            onVariants { variant ->
+                variant.sources.kotlin?.addStaticSourceDirectory(journeys.relativeTo(projectDir).invariantSeparatorsPath)
+            }
+        }
+        dependencies {
+            add("implementation", lib("androidx-benchmark-macro-junit4"))
+            add("implementation", lib("androidx-test-ext-junit"))
+            add("implementation", lib("androidx-test-uiautomator"))
         }
     }
 }

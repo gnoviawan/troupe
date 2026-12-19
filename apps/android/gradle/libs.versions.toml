@@ -20,6 +20,10 @@ ksp = "2.3.16"
 junit = "4.13.2"
 robolectric = "4.18.1"
 roborazzi = "1.82.0"
+benchmark = "1.6.0-alpha04"
+profileinstaller = "1.4.1"
+androidxTestExtJunit = "1.3.0"
+uiautomator = "2.4.0"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -63,12 +67,20 @@ robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectr
 roborazzi = { module = "io.github.takahirom.roborazzi:roborazzi", version.ref = "roborazzi" }
 roborazzi-compose = { module = "io.github.takahirom.roborazzi:roborazzi-compose", version.ref = "roborazzi" }
 
+# Startup and frame performance: the profile installer ships in the app; the rest runs in the
+# :baselineprofile and :macrobenchmark test modules only.
+androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
+androidx-benchmark-macro-junit4 = { module = "androidx.benchmark:benchmark-macro-junit4", version.ref = "benchmark" }
+androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExtJunit" }
+androidx-test-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "uiautomator" }
+
 # build-logic classpath
 android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 compose-compiler-gradle-plugin = { module = "org.jetbrains.kotlin:compose-compiler-gradle-plugin", version.ref = "kotlin" }
 kotlin-serialization-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-serialization", version.ref = "kotlin" }
 roborazzi-gradle-plugin = { module = "io.github.takahirom.roborazzi:roborazzi-gradle-plugin", version.ref = "roborazzi" }
+baselineprofile-gradle-plugin = { module = "androidx.benchmark:benchmark-baseline-profile-gradle-plugin", version.ref = "benchmark" }
 
 [plugins]
 troupe-android-application = { id = "troupe.android.application" }
@@ -77,4 +89,5 @@ troupe-android-compose = { id = "troupe.android.compose" }
 troupe-android-feature = { id = "troupe.android.feature" }
 troupe-android-screenshots = { id = "troupe.android.screenshots" }
 troupe-jvm-library = { id = "troupe.jvm.library" }
+troupe-android-benchmark = { id = "troupe.android.benchmark" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
