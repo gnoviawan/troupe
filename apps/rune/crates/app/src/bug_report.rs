@@ -518,9 +518,19 @@ impl State {
             self.bug_shot_rejected();
             return;
         };
-        tx.copy_rich(ClipboardContent::default().with_image(image));
-        log::info!("[ReportBugDialog] copied a screenshot");
-        self.toasts.push(self.now, ToastKind::Success, "Image copied — paste it into the GitHub issue", None);
+        tx.copy_rich_then(ClipboardContent::default().with_image(image), |s: &mut State, result, _| {
+            match result {
+                Ok(()) => {
+                    log::info!("[ReportBugDialog] copied a screenshot");
+                    s.toasts.push(s.now, ToastKind::Success, "Image copied — paste it into the GitHub issue", None);
+                }
+                Err(rune::CopyError::Superseded) => {}
+                Err(err) => {
+                    log::warn!("[ReportBugDialog] copying a screenshot failed: {err}");
+                    s.toasts.push(s.now, ToastKind::Error, "Could not copy the image to the clipboard", None);
+                }
+            }
+        });
     }
 
     fn bug_shot_rejected(&mut self) {

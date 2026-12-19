@@ -491,3 +491,37 @@ fn a_long_description_scrolls_inside_its_box() {
     assert!(field[3] > boxed[3], "the text is taller than the box, so it scrolls: {field:?}");
     assert!(shots[1] >= boxed[1] + boxed[3], "the screenshots sit below the box: {shots:?} {boxed:?}");
 }
+
+/// 1x1 PNG.
+const PNG: [u8; 70] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 100, 248, 207, 80, 15, 0, 3, 134, 1, 128, 90, 52, 125, 107, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+
+fn copy_shot_with(result: Result<(), rune::CopyError>) -> Vec<(String, ui::overlay::ToastKind)> {
+    let mut s = State::default();
+    s.open_bug_report();
+    s.bug.shots.push(Shot { name: "shot.png".into(), png: PNG.to_vec() });
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    rt.update(|s, tx| s.copy_bug_shot(0, tx));
+    let write = rt.take_copy_request().expect("a clipboard write");
+    let before = rt.state.toasts.visible().len();
+    rt.frame(0.032);
+    assert_eq!(rt.state.toasts.visible().len(), before, "no toast before the clipboard answers");
+    assert!(rt.complete_copy(write.id().expect("a write with a result callback"), result));
+    rt.frame(0.048);
+    rt.state.toasts.visible()[before..].iter().map(|t| (t.title.clone(), t.kind)).collect()
+}
+
+/// `ReportBugDialog.tsx` `copyImage`: success is toasted only once the clipboard took the image.
+#[test]
+fn copying_a_screenshot_toasts_success_only_after_the_clipboard_accepts_it() {
+    assert_eq!(
+        copy_shot_with(Ok(())),
+        vec![("Image copied — paste it into the GitHub issue".to_owned(), ui::overlay::ToastKind::Success)]
+    );
+    assert_eq!(
+        copy_shot_with(Err(rune::CopyError::Failed("denied".into()))),
+        vec![("Could not copy the image to the clipboard".to_owned(), ui::overlay::ToastKind::Error)]
+    );
+    assert!(copy_shot_with(Err(rune::CopyError::Superseded)).is_empty(), "a newer copy replaced it");
+}
