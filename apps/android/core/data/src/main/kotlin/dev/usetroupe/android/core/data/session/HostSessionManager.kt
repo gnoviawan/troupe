@@ -38,7 +38,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
@@ -202,7 +201,7 @@ class HostSessionManager(
         val subscription = host.connection.subscribe(sessionId, cursor)
         lateinit var chat: ChatSubscription
         val writer = scope.launch {
-            subscription.cursor.conflate().collect { value ->
+            subscription.cursor.collect { value ->
                 saveCursor(hostId, sessionId, value)
                 delay(config.cursorWriteIntervalMs)
             }
