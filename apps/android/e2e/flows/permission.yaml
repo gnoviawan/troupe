@@ -16,7 +16,11 @@ appId: ${APP_ID}
     visible: "(?s).*ANSWERED permission allow-once.*"
     timeout: 30000
 - takeScreenshot: permission
-- tapOn: "Cancel turn"
-- extendedWaitUntil:
-    notVisible: "Cancel turn"
-    timeout: 30000
+- runFlow:
+    when:
+      visible: "Cancel turn"
+    commands:
+      - tapOn: "Cancel turn"
+      - extendedWaitUntil:
+          notVisible: "Cancel turn"
+          timeout: 30000
