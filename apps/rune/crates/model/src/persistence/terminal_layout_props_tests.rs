@@ -114,6 +114,23 @@ proptest! {
             }
         }
 
+        // After them, in tab order, each shown terminal the fresh list lacks, when Rune knows
+        // something of it (an entry it last read or wrote, a name or a shell). That entry's
+        // scrollback comes along.
+        let appended: Vec<&Shown> = shown
+            .iter()
+            .filter(|t| !fresh.iter().any(|e| id_of(e) == Some(t.id.as_str())))
+            .filter(|t| known.iter().any(|e| id_of(e) == Some(t.id.as_str())) || t.name.is_some() || t.shell.is_some())
+            .collect();
+        let tail: Vec<Option<&str>> = out[kept.len().min(out.len())..].iter().map(id_of).collect();
+        let want_tail: Vec<Option<&str>> = appended.iter().map(|t| Some(t.id.as_str())).collect();
+        prop_assert_eq!(&tail, &want_tail, "appended after {:?}", kept);
+        for tab in appended {
+            let got = out.iter().find(|e| id_of(e) == Some(tab.id.as_str())).expect("appended");
+            let from = known.iter().find(|e| id_of(e) == Some(tab.id.as_str()));
+            prop_assert_eq!(&got["scrollback"], from.map_or(&Value::Null, |k| &k["scrollback"]));
+        }
+
         let ids: Vec<&str> = out.iter().filter_map(id_of).collect();
         let unique: BTreeSet<&str> = ids.iter().copied().collect();
         prop_assert_eq!(unique.len(), ids.len(), "duplicate ids: {:?}", ids);
@@ -159,7 +176,16 @@ proptest! {
                         prop_assert_eq!(&got[field], &base[field], "{} of {} unchanged since Rune's save", field, tab.id);
                     }
                     (Some(now), Some(_)) => prop_assert_eq!(&got[field], &Value::from(now), "{} of {} changed by Rune", field, tab.id),
-                    (Some(_), None) => {}
+                    // Rune held no value then: it compares with the entry it last read or
+                    // wrote, so a value that entry already had is not Rune's change.
+                    (Some(now), None) => {
+                        let seen = known.iter().find(|e| id_of(e) == Some(tab.id.as_str())).and_then(|k| k[field].as_str());
+                        if seen == Some(now) {
+                            prop_assert_eq!(&got[field], &base[field], "{} of {} as Rune last saw it", field, tab.id);
+                        } else {
+                            prop_assert_eq!(&got[field], &Value::from(now), "{} of {} new to Rune", field, tab.id);
+                        }
+                    }
                 }
             }
         }
