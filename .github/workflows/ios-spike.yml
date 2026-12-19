@@ -1,0 +1,99 @@
+name: iOS spike
+
+# K0: can one shared Kotlin core drive an iOS app? Builds variant A (SwiftUI over the shared
+# store, bridged by SKIE) and variant B (Compose Multiplatform) from apps/ios-spike, runs the
+# :core:model golden tests on the JVM and on the iOS simulator, then drives both apps with
+# `xcrun simctl` for screenshots, scroll videos, launch times and framework sizes.
+# Everything lands in the `ios-spike` artifact. Simulator only: no signing, no Apple secrets.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [feat/android]
+    paths:
+      - '.github/workflows/ios-spike.yml'
+      - 'apps/ios-spike/**'
+      - 'apps/android/core/model/**'
+      - 'apps/android/build-logic/**'
+      - 'apps/android/gradle/**'
+      - 'apps/android/feature/chat/src/main/kotlin/dev/usetroupe/android/feature/chat/transcript/markdown/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spike:
+    name: Build and drive both variants
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: apps/ios-spike
+    env:
+      OUT: ${{ github.workspace }}/apps/ios-spike/build/evidence
+      DERIVED: ${{ github.workspace }}/apps/ios-spike/build/xcode
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/feat/android' }}
+
+      - name: Select the newest stable Xcode
+        run: |
+          version=$(ls -d /Applications/Xcode_*.app | grep -iv beta | sed -E 's#.*/Xcode_([0-9.]+)\.app#\1#' \
+            | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+          sudo xcode-select -s "/Applications/Xcode_${version}.app"
+          xcodebuild -version
+          brew install xcodegen
+
+      - name: Boot a simulator
+        run: echo "UDID=$(python3 scripts/boot_simulator.py)" >> "$GITHUB_ENV"
+
+      - name: ':core:model golden tests on the JVM and the iOS simulator'
+        run: ../android/gradlew :core:model:jvmTest :core:model:iosSimulatorArm64Test --device "$UDID"
+
+      - name: Link the release frameworks
+        run: ../android/gradlew :shared:linkReleaseFrameworkIosSimulatorArm64 :compose:linkReleaseFrameworkIosSimulatorArm64
+
+      - name: Build both apps
+        run: |
+          cd iosApp
+          xcodegen generate
+          for scheme in SpikeA SpikeB; do
+            xcodebuild build-for-testing -project TroupeSpike.xcodeproj -scheme "$scheme" -configuration Release \
+              -destination "id=$UDID" -derivedDataPath "$DERIVED" | tail -5
+          done
+
+      - name: Drive both apps
+        run: scripts/evidence.sh
+
+      - name: Collect test results
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$OUT/core-model-tests"
+          cp -R ../android/core/model/build/test-results "$OUT/core-model-tests/" 2>/dev/null || true
+          cp -R ../android/core/model/build/reports "$OUT/core-model-tests/" 2>/dev/null || true
+
+      - name: Upload evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: ios-spike
+          path: apps/ios-spike/build/evidence/
+          if-no-files-found: error
