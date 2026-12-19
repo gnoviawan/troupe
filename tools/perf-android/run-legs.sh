@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# Drives the perf gate's four legs on the one emulator the job boots: base, head, base, head.
+#
+# A leg installs one commit's app APK (the `benchmarkStaging` build of that commit), runs the four
+# `Partial` journeys on it, and pulls the benchmark JSON. The harness APK comes from the head and is
+# installed once, so both sides are driven by identical test code; only the app under test changes,
+# which is the thing being measured. Installing a fresh app per leg also means the per-leg compile
+# step in `CompilationMode.Partial(Require)` starts from the same state every time.
+#
+# Inputs: BASE_APK HEAD_APK TEST_APK LEGS_DIR BASE_SHA HEAD_SHA
+# Optional: APP_ID WARMUP LEG_TIMEOUT
+#
+# Log lines are "== leg N of 4: A|B (base|head <sha>) ==" so the ABAB ordering is readable.
+set -euo pipefail
+
+: "${BASE_APK:?BASE_APK is not set}"
+: "${HEAD_APK:?HEAD_APK is not set}"
+: "${TEST_APK:?TEST_APK is not set}"
+: "${LEGS_DIR:?LEGS_DIR is not set}"
+BASE_SHA=${BASE_SHA:-unknown}
+HEAD_SHA=${HEAD_SHA:-unknown}
+APP_ID=${APP_ID:-dev.usetroupe.android.staging}
+WARMUP=${WARMUP:-1}
+LEG_TIMEOUT=${LEG_TIMEOUT:-30m}
+
+# The four journeys, in the order the plan lists them. `Partial` is the shipped configuration: the
+# APK carries the committed baseline profile, so a profile that no longer matches the code shows up
+# here as a regression rather than going unnoticed.
+STARTUP=dev.usetroupe.android.macrobenchmark.StartupBenchmark
+CHAT=dev.usetroupe.android.macrobenchmark.ChatBenchmark
+CLASSES="$STARTUP#coldStartPartial,$CHAT#openLongChatPartial,$CHAT#scrollLongChatPartial,$CHAT#loadOlderPagesPartial"
+
+mkdir -p "$LEGS_DIR"
+
+command -v adb >/dev/null || {
+  echo "::error::adb is not on PATH"
+  exit 1
+}
+adb start-server >/dev/null
+echo "== adb devices =="
+adb devices
+echo "boot_completed=$(adb shell getprop sys.boot_completed | tr -d '\r')"
+
+component=$(adb shell pm list instrumentation | tr -d '\r' | sed -n 's/^instrumentation:\([^ ]*\).*/\1/p' | grep -i macrobenchmark | head -n 1 || true)
+if [ -z "$component" ]; then
+  echo "::error::No macrobenchmark instrumentation is installed. The harness APK did not install."
+  adb shell pm list packages | grep -i troupe || true
+  exit 1
+fi
+TEST_PKG=${component%%/*}
+echo "Harness: $component (package $TEST_PKG)"
+
+app_sha() { sha256sum "$1" | cut -d' ' -f1; }
+size_of() { stat -c%s "$1"; }
+
+echo "App under test: base $BASE_SHA ($(size_of "$BASE_APK") bytes, $(app_sha "$BASE_APK"))"
+echo "App under test: head $HEAD_SHA ($(size_of "$HEAD_APK") bytes, $(app_sha "$HEAD_APK"))"
+echo "Harness APK: $(size_of "$TEST_APK") bytes, $(app_sha "$TEST_APK")"
+
+# One JSON per leg, written into the harness's own external media dir. Clear the old ones first
+# rather than trusting a timestamp.
+clear_results() {
+  adb shell "find /sdcard/Android -name '*benchmarkData.json' -exec rm -f {} \; 2>/dev/null" || true
+}
+
+clear_results
+adb install -r -t "$TEST_APK" >/dev/null
+echo "Installed the harness."
+
+# A discarded warm-up. The first measured leg otherwise pays for the emulator's own cold state
+# (GPU shader cache, CPU governor, the first install) and is systematically slower than the leg
+# opposite it. Nothing here is measured.
+if [ "$WARMUP" = "1" ]; then
+  echo "== warm-up: install the base APK, draw a transcript, discard =="
+  adb uninstall "$APP_ID" >/dev/null 2>&1 || true
+  adb install -r -t "$BASE_APK" >/dev/null
+  launch=$(adb shell cmd package resolve-activity --brief "$APP_ID" | tr -d '\r' | tail -n 1)
+  echo "Launch component: $launch"
+  if [ -n "$launch" ]; then
+    adb shell am start -W -n "$launch" >/dev/null || true
+    sleep 15
+    size=$(adb shell wm size | tr -d '\r' | sed -n 's/.*: *//p' | head -n 1)
+    x=$(echo "$size" | cut -dx -f1)
+    y=$(echo "$size" | cut -dx -f2)
+    for _ in 1 2 3 4 5; do
+      adb shell input swipe "$((x / 2))" "$((y * 3 / 4))" "$((x / 2))" "$((y / 4))" 200 >/dev/null || true
+      sleep 1
+    done
+    adb shell am force-stop "$APP_ID" >/dev/null || true
+  fi
+  adb uninstall "$APP_ID" >/dev/null 2>&1 || true
+  echo "Warm-up done."
+fi
+
+fail_leg() {
+  local leg=$1 apk=$2
+  echo "::error::Leg $leg failed on $apk"
+  adb logcat -d -t 4000 | tail -n 120 || true
+  adb shell "find /sdcard/Android -name '*.png' -o -name '*.xml' 2>/dev/null | grep -i journey | head -n 10" || true
+}
+
+run_leg() {
+  local leg=$1 apk=$2 sha=$3 side=$4
+  local log="$LEGS_DIR/$leg.log"
+  local kind="head"
+  [ "$side" = "A" ] && kind="base"
+  echo "== leg $leg of 4: $side ($kind ${sha:0:7}) =="
+
+  adb uninstall "$APP_ID" >/dev/null 2>&1 || true
+  if ! adb install -r -t "$apk" >/dev/null; then
+    echo "::error::Leg $leg could not install $apk"
+    fail_leg "$leg" "$apk"
+    exit 1
+  fi
+  clear_results
+
+  set +e
+  timeout --signal=INT "$LEG_TIMEOUT" adb shell am instrument -w \
+    -e class "$CLASSES" \
+    -e androidx.benchmark.suppressErrors EMULATOR \
+    -e androidx.benchmark.enabledRules Macrobenchmark \
+    -e androidx.benchmark.targetPackageName "$APP_ID" \
+    "$component" > "$log" 2>&1
+  local status=$?
+  set -e
+
+  if ! grep -qE '^OK \(' "$log"; then
+    tail -n 60 "$log"
+    fail_leg "$leg" "$apk"
+    echo "::error::Leg $leg did not finish with OK (exit $status)"
+    exit 1
+  fi
+  if [ "$status" -ne 0 ]; then
+    echo "::error::Leg $leg exited $status although the runner reported OK"
+    exit 1
+  fi
+  echo "Leg $leg: $(grep -E '^OK \(' "$log" | tail -n 1 | tr -d '\r')"
+
+  local remote
+  remote=$(adb shell "find /sdcard/Android -name '*benchmarkData.json' 2>/dev/null | head -n 1" | tr -d '\r')
+  if [ -z "$remote" ]; then
+    tail -n 60 "$log"
+    fail_leg "$leg" "$apk"
+    echo "::error::Leg $leg wrote no benchmarkData.json"
+    exit 1
+  fi
+  adb pull "$remote" "$LEGS_DIR/$leg.json" >/dev/null
+  adb shell rm -f "$remote" || true
+  echo "Leg $leg: pulled $(basename "$remote") as $leg.json"
+  printf '%s\t%s\t%s\t%s\n' "$leg" "$side" "$sha" "$(app_sha "$apk")" >> "$LEGS_DIR/legs.tsv"
+}
+
+printf 'leg\tside\tsha\tapk_sha256\n' > "$LEGS_DIR/legs.tsv"
+
+run_leg A1 "$BASE_APK" "$BASE_SHA" A
+run_leg B1 "$HEAD_APK" "$HEAD_SHA" B
+run_leg A2 "$BASE_APK" "$BASE_SHA" A
+run_leg B2 "$HEAD_APK" "$HEAD_SHA" B
+
+for leg in A1 B1 A2 B2; do
+  if [ ! -f "$LEGS_DIR/$leg.json" ]; then
+    echo "::error::Leg $leg has no result file"
+    exit 1
+  fi
+done
+
+{
+  echo "{"
+  printf '  "baseSha": "%s",\n' "$BASE_SHA"
+  printf '  "headSha": "%s",\n' "$HEAD_SHA"
+  printf '  "appId": "%s",\n' "$APP_ID"
+  printf '  "harness": "%s",\n' "$(basename "$TEST_APK")"
+  printf '  "legs": ['
+  first=1
+  while IFS=$'\t' read -r leg side sha apkSha; do
+    [ "$first" = "1" ] || printf ', '
+    first=0
+    printf '{"leg": "%s", "side": "%s", "sha": "%s", "apkSha256": "%s"}' "$leg" "$side" "$sha" "$apkSha"
+  done < <(tail -n +2 "$LEGS_DIR/legs.tsv")
+  printf ']\n}\n'
+} > "$LEGS_DIR/manifest.json"
+
+echo "== legs =="
+cat "$LEGS_DIR/legs.tsv"
+echo "Gate legs done: A1 B1 A2 B2."
