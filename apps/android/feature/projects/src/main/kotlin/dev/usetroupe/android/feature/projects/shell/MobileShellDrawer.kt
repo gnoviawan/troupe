@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -326,6 +327,7 @@ private fun DrawerHostRow(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .padding(bottom = 4.dp)
+            .testTag("host-row")
             .heightIn(min = 40.dp)
             .background(pressedRowFill(interaction), TroupeRadii.LgShape)
             .clickable(
@@ -375,6 +377,7 @@ private fun DrawerSearch(
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .padding(bottom = 8.dp)
+            .testTag("drawer-search")
             .height(44.dp)
             .background(colors.secondary, TroupeRadii.Full)
             .padding(start = 12.dp, end = if (query.isEmpty()) 12.dp else 0.dp),
@@ -444,7 +447,7 @@ private fun DrawerFooter(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
             icon = TroupeIcons.Settings,
             contentDescription = "Settings",
             onClick = { onEvent(ShellEvent.OpenSettings) },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).testTag("drawer-settings"),
         )
         TroupeButton(
             text = "New chat",
@@ -452,7 +455,7 @@ private fun DrawerFooter(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
             size = TroupeButtonSize.Sm,
             enabled = state.canNewChat,
             leadingIcon = TroupeIcons.Plus,
-            modifier = Modifier.padding(start = 4.dp),
+            modifier = Modifier.padding(start = 4.dp).testTag("drawer-new-chat"),
         )
     }
 }

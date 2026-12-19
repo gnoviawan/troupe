@@ -16,7 +16,7 @@ import org.gradle.kotlin.dsl.getByType
 import org.jetbrains.kotlin.compose.compiler.gradle.ComposeCompilerGradlePluginExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
-import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
+import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 
 object TroupeBuild {
     const val COMPILE_SDK = 37
@@ -70,21 +70,27 @@ private fun Project.configureKotlinAndroid() {
     }
 }
 
-/** `troupe.jvm.library`: pure Kotlin/JVM with kotlinx.serialization (`:core:model`). */
-class TroupeJvmLibraryPlugin : Plugin<Project> {
+/**
+ * `troupe.kmp.library`: Kotlin Multiplatform with kotlinx.serialization (`:core:model`). The Android
+ * modules consume its `jvm` target; `iosSimulatorArm64` builds only on a macOS host, so on Linux CI
+ * its tasks are skipped. Shared tests live in `commonTest` (kotlin.test), JVM-only ones in `jvmTest`.
+ */
+class TroupeKmpLibraryPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit = with(target) {
-        pluginManager.apply("org.jetbrains.kotlin.jvm")
+        pluginManager.apply("org.jetbrains.kotlin.multiplatform")
         pluginManager.apply("org.jetbrains.kotlin.plugin.serialization")
-        extensions.configure<KotlinJvmProjectExtension> {
+        extensions.configure<KotlinMultiplatformExtension> {
             jvmToolchain(TroupeBuild.JDK)
-            compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+            jvm { compilerOptions.jvmTarget.set(JvmTarget.JVM_17) }
+            iosSimulatorArm64()
         }
         dependencies {
-            add("implementation", lib("kotlinx-serialization-json"))
-            add("testImplementation", lib("junit"))
+            add("commonMainImplementation", lib("kotlinx-serialization-json"))
+            add("commonTestImplementation", lib("kotlin-test"))
+            add("jvmTestImplementation", lib("junit"))
         }
-        // CI runs one task name across every module; a JVM module's tests answer to it too.
-        tasks.register("testDebugUnitTest") { dependsOn("test") }
+        // CI runs one task name across every module; the JVM tests answer to it too.
+        tasks.register("testDebugUnitTest") { dependsOn("jvmTest") }
     }
 }
 

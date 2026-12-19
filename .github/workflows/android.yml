@@ -3,6 +3,8 @@ name: Android
 # Builds the Android app in apps/android: debug and staging APKs, JVM unit and
 # Roborazzi screenshot tests, Android lint, Compose compiler stability reports.
 # Uploads the APKs, screenshots and reports. Emulator benchmarks: android-perf.yml.
+# A push to feat/android also republishes the fixed-name `android-nightly`
+# pre-release with the staging APK; nothing is published from a pull request.
 
 on:
   pull_request:
@@ -104,3 +106,137 @@ jobs:
             apps/android/**/build/reports/
             apps/android/**/build/test-results/
           if-no-files-found: warn
+
+  nightly:
+    # Publishes the fixed-name pre-release that the download link points at:
+    # https://github.com/gnoviawan/troupe/releases/tag/android-nightly
+    # Push-only. A pull request, including one from a fork, never publishes.
+    name: Publish android-nightly pre-release
+    needs: build
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat/android' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only job in this workflow that writes to the repository. `build`
+    # inherits the workflow-level `contents: read`.
+    permissions:
+      contents: write
+    # Two quick pushes must leave the newer APK on the release, never a mix.
+    # Not cancelling a publish that is already running: the waiting run
+    # overwrites its assets afterwards, so the newest commit wins.
+    concurrency:
+      group: android-nightly-publish
+      cancel-in-progress: false
+    steps:
+      - name: Download staging APK
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: app-staging-apk
+          path: dist
+
+      - name: Prepare assets and release notes
+        env:
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          apk="$(find dist -name '*.apk' -print -quit)"
+          if [ -z "$apk" ]; then
+            echo "No APK in the app-staging-apk artifact." >&2
+            exit 1
+          fi
+          # Fixed asset names so the download URL is stable across commits.
+          # The APK is the R8-minified, debug-signed staging build.
+          install -m 0644 "$apk" troupe-staging.apk
+          sha256sum troupe-staging.apk > troupe-staging.apk.sha256
+          date_utc="$(date -u +%Y-%m-%d)"
+          echo "DATE_UTC=$date_utc" >> "$GITHUB_ENV"
+          echo "TITLE=Troupe Android nightly ${date_utc} (${SHA:0:7})" >> "$GITHUB_ENV"
+          cat > release-notes.md <<EOF
+          Staging build of the Android app from \`feat/android\`, republished on
+          every push to that branch.
+
+          - Commit: ${SHA}
+          - Date: ${date_utc}
+          - Build: ${RUN_URL}
+
+          Assets:
+
+          - \`troupe-staging.apk\` — R8-minified, debug-signed staging build.
+          - \`troupe-staging.apk.sha256\` — SHA-256 of the APK, in \`sha256sum\` format.
+
+          This release is a pre-release that is never marked latest. It does not
+          replace stable or nightly desktop builds.
+          EOF
+          sha256sum troupe-staging.apk
+
+      - name: Publish android-nightly
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=android-nightly
+
+          # Move the tag to the commit this run built. `gh release edit --target`
+          # updates only target_commitish, so the tag ref moves separately, the
+          # same way nightly.yml moves `nightly`. Force-updating via the API is
+          # atomic: on a missing ref the PATCH 422s and the POST creates it.
+          if ! gh api --method PATCH "repos/${REPO}/git/refs/tags/${tag}" \
+              -f sha="$SHA" -F force=true >/dev/null 2>&1; then
+            gh api --method POST "repos/${REPO}/git/refs" \
+              -f ref="refs/tags/${tag}" -f sha="$SHA" >/dev/null 2>&1 ||
+              gh api --method PATCH "repos/${REPO}/git/refs/tags/${tag}" \
+                -f sha="$SHA" -F force=true >/dev/null
+          fi
+
+          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+            gh release edit "$tag" --repo "$REPO" --target "$SHA" \
+              --title "$TITLE" --notes-file release-notes.md --prerelease --latest=false
+          else
+            gh release create "$tag" --repo "$REPO" --target "$SHA" \
+              --title "$TITLE" --notes-file release-notes.md --prerelease --latest=false
+          fi
+
+          # A pre-release is never "latest", but set the flag explicitly so the
+          # release cannot take over the latest pointer from a desktop channel.
+          release_id="$(gh release view "$tag" --repo "$REPO" --json databaseId --jq .databaseId)"
+          gh api --method PATCH "repos/${REPO}/releases/${release_id}" \
+            -f make_latest=false >/dev/null
+
+          # Replace the assets: clobber the two fixed names, drop anything a
+          # previous scheme left behind so the release only serves this commit.
+          gh release upload "$tag" --repo "$REPO" \
+            troupe-staging.apk troupe-staging.apk.sha256 --clobber
+          gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[].name' |
+            while IFS= read -r name; do
+              case "$name" in
+                troupe-staging.apk|troupe-staging.apk.sha256) ;;
+                *) gh release delete-asset "$tag" "$name" --repo "$REPO" --yes ;;
+              esac
+            done
+
+          {
+            echo "Published https://github.com/${REPO}/releases/tag/${tag}"
+            echo ""
+            echo '```'
+            cat troupe-staging.apk.sha256
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Fail loudly rather than leaving a release with the wrong flags or
+          # assets. A pre-release must never be the repository's latest release.
+          # `gh release view` has no latest flag, so ask the API which release is latest.
+          latest="$(gh api "repos/${REPO}/releases/latest" --jq .tag_name 2>/dev/null || true)"
+          state="$(gh release view "$tag" --repo "$REPO" --json tagName,isPrerelease,assets |
+            jq --arg latest "$latest" '. + {isLatest: (.tagName == $latest)}')"
+          jq -e '
+            .tagName == "android-nightly"
+            and .isPrerelease == true
+            and .isLatest == false
+            and ([.assets[].name] | sort
+                 == ["troupe-staging.apk", "troupe-staging.apk.sha256"])
+          ' <<<"$state" >/dev/null
+          jq -r '"\(.tagName) prerelease=\(.isPrerelease) latest=\(.isLatest) assets=\([.assets[].name] | join(", "))"' \
+            <<<"$state" | tee -a "$GITHUB_STEP_SUMMARY"
