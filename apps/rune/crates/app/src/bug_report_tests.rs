@@ -502,9 +502,9 @@ fn copy_shot_with(result: Result<(), rune::CopyError>) -> Vec<(String, ui::overl
     s.open_bug_report();
     s.bug.shots.push(Shot { name: "shot.png".into(), png: PNG.to_vec() });
     let mut rt = runtime_with(s, (1280.0, 800.0));
+    let before = rt.state.toasts.visible().len();
     rt.update(|s, tx| s.copy_bug_shot(0, tx));
     let write = rt.take_copy_request().expect("a clipboard write");
-    let before = rt.state.toasts.visible().len();
     rt.frame(0.032);
     assert_eq!(rt.state.toasts.visible().len(), before, "no toast before the clipboard answers");
     assert!(rt.complete_copy(write.id().expect("a write with a result callback"), result));
