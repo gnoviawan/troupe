@@ -14,7 +14,9 @@ const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
 
 export function scoreText(result: ScreenResult): string {
   if (!result.pwa || !result.android) {
-    const missing = [!result.pwa && 'PWA', !result.android && 'Android'].filter(Boolean).join(' and ')
+    const missing = [!result.pwa && 'PWA', !result.android && 'Android']
+      .filter(Boolean)
+      .join(' and ')
     return `missing ${missing} capture`
   }
   return `${result.pixel ? result.pixel.score.toFixed(1) : '?'}%`
@@ -33,7 +35,9 @@ export function rankScreens(results: ScreenResult[]): ScreenResult[] {
 
 function boxText(row: BoundsRow, side: 'pwa' | 'android'): string {
   const box = row[side]
-  return box ? `${fmt(box.x)}, ${fmt(box.y)} &middot; ${fmt(box.width)}&times;${fmt(box.height)}` : '&mdash;'
+  return box
+    ? `${fmt(box.x)}, ${fmt(box.y)} &middot; ${fmt(box.width)}&times;${fmt(box.height)}`
+    : '&mdash;'
 }
 
 function boundsTable(rows: BoundsRow[]): string {
@@ -58,12 +62,17 @@ function nitsFor(screen: string): string {
   const nits = KNOWN_NITS.filter((nit) => nit.screen === screen)
   if (nits.length === 0) return ''
   return `<ul class="nits">${nits
-    .map((nit) => `<li data-nit="${nit.id}"><strong>Known nit, ${esc(nit.id)}</strong> (<code>${esc(nit.tag)}</code>): ${esc(nit.note)}</li>`)
+    .map(
+      (nit) =>
+        `<li data-nit="${nit.id}"><strong>Known nit, ${esc(nit.id)}</strong> (<code>${esc(nit.tag)}</code>): ${esc(nit.note)}</li>`
+    )
     .join('')}</ul>`
 }
 
 function image(src: string | null, alt: string): string {
-  return src ? `<a href="${src}"><img src="${src}" alt="${esc(alt)}" loading="lazy"></a>` : '<div class="none">no capture</div>'
+  return src
+    ? `<a href="${src}"><img src="${src}" alt="${esc(alt)}" loading="lazy"></a>`
+    : '<div class="none">no capture</div>'
 }
 
 export function renderReport(results: ScreenResult[], meta = ''): string {
@@ -84,10 +93,14 @@ export function renderReport(results: ScreenResult[], meta = ''): string {
     )
     .join('\n')
   const index = ranked
-    .map((r) => `<tr><td><a href="#${r.name}">${esc(r.name)}</a></td><td>${scoreText(r)}</td><td>${r.boundsFailures}</td></tr>`)
+    .map(
+      (r) =>
+        `<tr><td><a href="#${r.name}">${esc(r.name)}</a></td><td>${scoreText(r)}</td><td>${r.boundsFailures}</td></tr>`
+    )
     .join('\n')
   const nits = KNOWN_NITS.map(
-    (nit) => `<li data-nit="${nit.id}"><strong>${esc(nit.id)}</strong> on <a href="#${nit.screen}">${nit.screen}</a> (<code>${esc(nit.tag)}</code>): ${esc(nit.note)}</li>`
+    (nit) =>
+      `<li data-nit="${nit.id}"><strong>${esc(nit.id)}</strong> on <a href="#${nit.screen}">${nit.screen}</a> (<code>${esc(nit.tag)}</code>): ${esc(nit.note)}</li>`
   ).join('\n')
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Android parity report</title>

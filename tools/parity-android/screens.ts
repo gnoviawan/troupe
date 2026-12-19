@@ -11,16 +11,56 @@ export interface Screen {
   theme: Theme
   /** What the screen shows, for the report. */
   title: string
+  /** The tags whose bounds this screen compares (both sides record every tag they see). */
+  tags: readonly string[]
 }
 
+const HEADER = ['shell-header', 'menu-button', 'new-chat-button'] as const
+const COMPOSER = ['composer-input', 'composer-add', 'agent-picker', 'composer-send'] as const
+
 export const SCREENS: readonly Screen[] = [
-  { name: 'composer', theme: 'dark', title: 'New chat launcher: hero, composer input and agent picker' },
-  { name: 'picker', theme: 'dark', title: 'Agent and model picker sheet from the launcher' },
-  { name: 'shell', theme: 'dark', title: 'Drawer: project row, search field, chat rows and footer' },
-  { name: 'chat', theme: 'dark', title: 'Chat transcript: a user message and a reply' },
-  { name: 'work', theme: 'dark', title: 'Finished turn with work rows, plan bar and rail' },
-  { name: 'hosts', theme: 'dark', title: 'Computers sheet: the saved hosts' },
-  { name: 'chat-light', theme: 'light', title: 'Chat transcript in the light theme' }
+  {
+    name: 'composer',
+    theme: 'dark',
+    title: 'New chat launcher: hero, composer input and agent picker',
+    tags: [...HEADER, ...COMPOSER]
+  },
+  {
+    name: 'picker',
+    theme: 'dark',
+    title: 'Agent and model picker sheet from the launcher',
+    tags: ['picker-provider', 'picker-search']
+  },
+  {
+    name: 'shell',
+    theme: 'dark',
+    title: 'Drawer: host row, search field, chat rows and footer',
+    tags: ['host-row', 'drawer-search', 'chat-row', 'drawer-settings', 'drawer-new-chat']
+  },
+  {
+    name: 'chat',
+    theme: 'dark',
+    title: 'Chat transcript: a user message and a reply',
+    tags: [...HEADER, ...COMPOSER]
+  },
+  {
+    name: 'work',
+    theme: 'dark',
+    title: 'Finished turn with work rows, plan bar and rail',
+    tags: [...HEADER, ...COMPOSER, 'plan-bar', 'rail', 'rail-subagents', 'rail-changes']
+  },
+  {
+    name: 'hosts',
+    theme: 'dark',
+    title: 'Computers list: the saved hosts',
+    tags: ['computer-row']
+  },
+  {
+    name: 'chat-light',
+    theme: 'light',
+    title: 'Chat transcript in the light theme',
+    tags: [...HEADER, ...COMPOSER]
+  }
 ]
 
 /**
@@ -47,7 +87,7 @@ export const TAGS: Record<string, TagSpec> = {
   'composer-send': 'button[aria-label="Send message"], button[aria-label="Start agent chat"]',
   'agent-picker': '[data-testid="agent-model-selector-trigger"]',
   'plan-bar': 'button[aria-label^="Plan,"]',
-  'rail': '[aria-label="Session status"]',
+  rail: '[aria-label="Session status"]',
   'rail-subagents': 'button[aria-label^="Subagents:"]',
   'rail-changes': 'button[aria-label^="Changes:"]',
   'computer-row': 'ul[aria-label="Saved hosts"] > li',

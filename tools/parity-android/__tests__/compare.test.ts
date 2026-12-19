@@ -70,7 +70,12 @@ describe('report', () => {
   })
 
   test('ranks a missing capture first, then bounds failures, then the lowest score', () => {
-    const ranked = rankScreens([result('a', 90), result('b', null), result('c', 95, 2), result('d', 70)])
+    const ranked = rankScreens([
+      result('a', 90),
+      result('b', null),
+      result('c', 95, 2),
+      result('d', 70)
+    ])
     expect(ranked.map((r) => r.name)).toEqual(['b', 'c', 'd', 'a'])
   })
 
@@ -79,7 +84,9 @@ describe('report', () => {
     const html = renderReport(results)
     for (const screen of SCREENS) expect(html).toContain(`id="${screen.name}"`)
     for (const nit of KNOWN_NITS) expect(html).toContain(`data-nit="${nit.id}"`)
-    const worst = renderSummary(results).split('\n').filter((line) => /^\| \d \|/.test(line))
+    const worst = renderSummary(results)
+      .split('\n')
+      .filter((line) => /^\| \d \|/.test(line))
     expect(worst).toHaveLength(5)
   })
 })

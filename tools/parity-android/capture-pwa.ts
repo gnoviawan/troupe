@@ -33,7 +33,12 @@ function seedStore(fixture: Fixture, screen: Screen): Store {
     lww(
       fixture.agents
         .filter((agent) => agent.command)
-        .map((agent) => ({ id: agent.configId, name: agent.name, command: agent.command, args: [] }))
+        .map((agent) => ({
+          id: agent.configId,
+          name: agent.name,
+          command: agent.command,
+          args: []
+        }))
     )
   )
   store.set(`device/${DEVICE_ID}/active-project`, lww(fixture.activeProjectId))
@@ -46,7 +51,8 @@ function savedHosts(fixture: Fixture) {
     .filter((host) => host.id !== fixture.activeHostId)
     .map((host) => {
       const seen = fixture.now - host.lastSeenAgoMs
-      const url = host.route === 'relay' ? 'https://connect.usetroupe.dev' : `https://${host.id}.example.com`
+      const url =
+        host.route === 'relay' ? 'https://connect.usetroupe.dev' : `https://${host.id}.example.com`
       return {
         id: host.id,
         displayName: host.name,
@@ -73,24 +79,39 @@ async function reach(page: Page, screen: Screen): Promise<void> {
       await page.locator('[data-testid="agent-model-selector-trigger"]').click()
       return
     case 'shell':
-      await page.getByRole('button', { name: /navigation|menu/i }).first().click()
+      await page
+        .getByRole('button', { name: /navigation|menu/i })
+        .first()
+        .click()
       return
     case 'hosts':
-      await page.getByRole('button', { name: /navigation|menu/i }).first().click()
-      await page.getByRole('button', { name: /computer|host/i }).first().click()
+      await page
+        .getByRole('button', { name: /navigation|menu/i })
+        .first()
+        .click()
+      await page
+        .getByRole('button', { name: /computer|host/i })
+        .first()
+        .click()
       return
     case 'chat':
     case 'chat-light':
       await page.evaluate(() => {
         window.location.hash = '#/c/c1'
       })
-      await page.getByText('fixed 500 ms sleep', { exact: false }).first().waitFor({ timeout: 20_000 })
+      await page
+        .getByText('fixed 500 ms sleep', { exact: false })
+        .first()
+        .waitFor({ timeout: 20_000 })
       return
     case 'work':
       await page.evaluate(() => {
         window.location.hash = '#/c/c2'
       })
-      await page.getByText('six settings tests pass', { exact: false }).first().waitFor({ timeout: 20_000 })
+      await page
+        .getByText('six settings tests pass', { exact: false })
+        .first()
+        .waitFor({ timeout: 20_000 })
       return
   }
 }
@@ -112,7 +133,14 @@ async function bounds(page: Page): Promise<Box[]> {
         if (text !== null && !el.textContent?.trim().startsWith(text)) continue
         const rect = el.getBoundingClientRect()
         if (rect.width === 0 || rect.height === 0 || !onTop(el, rect)) continue
-        boxes.push({ tag, index: index++, x: rect.x, y: rect.y, width: rect.width, height: rect.height })
+        boxes.push({
+          tag,
+          index: index++,
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height
+        })
       }
     }
     return boxes
@@ -145,9 +173,8 @@ export async function captureScreen(
       const offset = now - RealDate.now()
       // A fixed clock, so relative times ("1m", "1h") read the same on every run.
       class FixedDate extends RealDate {
-        constructor(...args: ConstructorParameters<typeof Date>) {
-          if (args.length === 0) super(RealDate.now() + offset)
-          else super(...args)
+        constructor(...args: unknown[]) {
+          super(...((args.length ? args : [RealDate.now() + offset]) as [number]))
         }
         static now() {
           return RealDate.now() + offset
@@ -207,10 +234,14 @@ export async function captureScreen(
       )
       console.error(`[capture] saved hosts ${JSON.stringify(saved)}`)
       const dom = await page.evaluate(() =>
-        Array.from(document.querySelectorAll('[data-testid], [aria-label], input, textarea, header, nav, footer, [contenteditable], [role=textbox]'))
+        Array.from(
+          document.querySelectorAll(
+            '[data-testid], [aria-label], input, textarea, header, nav, footer, [contenteditable], [role=textbox]'
+          )
+        )
           .map((el) => {
             const r = el.getBoundingClientRect()
-            return `${el.tagName.toLowerCase()} testid=${el.getAttribute('data-testid')} label=${el.getAttribute('aria-label')} ph=${el.getAttribute("placeholder")} ce=${el.getAttribute("contenteditable")} role=${el.getAttribute("role")} cls=${String(el.className).slice(0,60)} [${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}]`
+            return `${el.tagName.toLowerCase()} testid=${el.getAttribute('data-testid')} label=${el.getAttribute('aria-label')} ph=${el.getAttribute('placeholder')} ce=${el.getAttribute('contenteditable')} role=${el.getAttribute('role')} cls=${String(el.className).slice(0, 60)} [${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}]`
           })
           .join('\n')
       )

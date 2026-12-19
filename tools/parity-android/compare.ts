@@ -78,7 +78,14 @@ export function compareBounds(pwa: Box[], android: Box[], tolerance = TOLERANCE_
     const a = androidByKey.get(key(p)) ?? null
     androidByKey.delete(key(p))
     if (!a) {
-      rows.push({ tag: p.tag, index: p.index, pwa: p, android: null, delta: null, status: 'missing-android' })
+      rows.push({
+        tag: p.tag,
+        index: p.index,
+        pwa: p,
+        android: null,
+        delta: null,
+        status: 'missing-android'
+      })
       continue
     }
     const delta = Math.max(
@@ -97,7 +104,14 @@ export function compareBounds(pwa: Box[], android: Box[], tolerance = TOLERANCE_
     })
   }
   for (const a of androidByKey.values()) {
-    rows.push({ tag: a.tag, index: a.index, pwa: null, android: a, delta: null, status: 'missing-pwa' })
+    rows.push({
+      tag: a.tag,
+      index: a.index,
+      pwa: null,
+      android: a,
+      delta: null,
+      status: 'missing-pwa'
+    })
   }
   return rows.sort((x, y) => x.tag.localeCompare(y.tag) || x.index - y.index)
 }
@@ -138,14 +152,26 @@ export function pixelScore(a: Image, b: Image): { score: PixelScore; diff: Image
       ? null
       : `PWA ${a.width}x${a.height} px, Android ${b.width}x${b.height} px; compared the shared ${width}x${height}`
   return {
-    score: { score: compared ? (100 * (compared - differing)) / compared : 0, differing, compared, sizeNote },
+    score: {
+      score: compared ? (100 * (compared - differing)) / compared : 0,
+      differing,
+      compared,
+      sizeNote
+    },
     diff
   }
 }
 
-function readBounds(file: string): Box[] {
+/** The boxes of `tags` in `file`, renumbered per tag from the top so both sides count alike. */
+export function readBounds(file: string, tags: readonly string[]): Box[] {
   if (!existsSync(file)) return []
-  return (JSON.parse(readFileSync(file, 'utf8')) as BoundsFile).boxes
+  const boxes = (JSON.parse(readFileSync(file, 'utf8')) as BoundsFile).boxes
+  return tags.flatMap((tag) =>
+    boxes
+      .filter((box) => box.tag === tag)
+      .sort((a, b) => a.y - b.y || a.x - b.x)
+      .map((box, index) => ({ ...box, index }))
+  )
 }
 
 /** Compares every listed screen; copies the captures and writes the diff into `out`. */
@@ -165,8 +191,8 @@ export function compareDirs(pwaDir: string, androidDir: string, out: string): Sc
       pixel = score
     }
     const bounds = compareBounds(
-      readBounds(join(pwaDir, `${screen.name}.bounds.json`)),
-      readBounds(join(androidDir, `${screen.name}.bounds.json`))
+      readBounds(join(pwaDir, `${screen.name}.bounds.json`), screen.tags),
+      readBounds(join(androidDir, `${screen.name}.bounds.json`), screen.tags)
     )
     return {
       name: screen.name,

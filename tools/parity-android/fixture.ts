@@ -13,7 +13,13 @@ export interface Fixture {
   now: number
   viewport: { width: number; height: number }
   account: { login: string }
-  hosts: { id: string; name: string; online: boolean; route: 'relay' | 'custom'; lastSeenAgoMs: number }[]
+  hosts: {
+    id: string
+    name: string
+    online: boolean
+    route: 'relay' | 'custom'
+    lastSeenAgoMs: number
+  }[]
   activeHostId: string
   projects: { id: string; name: string; color: string; path: string }[]
   activeProjectId: string

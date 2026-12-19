@@ -49,7 +49,15 @@ export function catalog(fixture: Fixture) {
     host: {
       os: 'linux',
       arch: 'x86_64',
-      runtimes: { npx: true, uvx: true, node: true, bun: true, python3: true, npm: true, nodeMajor: 22 }
+      runtimes: {
+        npx: true,
+        uvx: true,
+        node: true,
+        bun: true,
+        python3: true,
+        npm: true,
+        nodeMajor: 22
+      }
     },
     agents: fixture.agents.map((agent) => ({
       id: agent.id,
@@ -222,7 +230,11 @@ function wsReply(
   switch (type) {
     case 'store_read': {
       const entry = store.get(String(payload.key))
-      return ok({ value: entry?.value ?? null, revision: entry?.revision ?? 0, clientInstanceId: null })
+      return ok({
+        value: entry?.value ?? null,
+        revision: entry?.revision ?? 0,
+        clientInstanceId: null
+      })
     }
     case 'store_write': {
       const key = String(payload.key)
@@ -353,7 +365,8 @@ export async function installStubHost(
         })
       )
       ws.onMessage((raw) => {
-        if (DEBUG) console.error(`[stub] ws +${Date.now() - started}ms <- ${String(raw).slice(0, 200)}`)
+        if (DEBUG)
+          console.error(`[stub] ws +${Date.now() - started}ms <- ${String(raw).slice(0, 200)}`)
         let frame: { id?: string; type?: string; payload?: Record<string, unknown> }
         try {
           frame = JSON.parse(String(raw))
@@ -364,7 +377,9 @@ export async function installStubHost(
         if (frame.type === 'subscribe' || frame.type === 'open_persisted_session') {
           const sessionId = String(frame.payload?.sessionId ?? '')
           const after = Number(frame.payload?.lastSeq ?? frame.payload?.afterSeq ?? 0)
-          ws.send(JSON.stringify({ id: frame.id, ok: true, payload: subscribed(fixture, sessionId) }))
+          ws.send(
+            JSON.stringify({ id: frame.id, ok: true, payload: subscribed(fixture, sessionId) })
+          )
           ws.send(JSON.stringify(eventsFrame(fixture, sessionId, after)))
           return
         }
