@@ -1,19 +1,21 @@
 # Settings > "Allow plain LAN connections" on, from the sign-in screen, then back.
-# The switch row merges its texts into one checkable node, so it is selected by its child.
+# The switch row merges its texts into one checkable node with no text of its own, so its
+# state is read as "the checked node below Connections" (the only switch on the screen).
 appId: ${APP_ID}
 ---
 - tapOn: "Settings"
 - extendedWaitUntil:
     visible: "Allow plain LAN connections"
     timeout: 10000
-- assertVisible:
-    containsChild: "Allow plain LAN connections"
-    checked: false
-- tapOn:
-    containsChild: "Allow plain LAN connections"
-- assertVisible:
-    containsChild: "Allow plain LAN connections"
+- assertNotVisible:
     checked: true
+    below: "Connections"
+- tapOn: "Allow plain LAN connections"
+- extendedWaitUntil:
+    visible:
+      checked: true
+      below: "Connections"
+    timeout: 5000
 - takeScreenshot: settings-cleartext-on
 - tapOn: "Back"
 - extendedWaitUntil:
