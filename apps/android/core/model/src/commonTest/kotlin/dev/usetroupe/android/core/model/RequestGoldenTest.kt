@@ -2,10 +2,11 @@ package dev.usetroupe.android.core.model
 
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.reflect.KClass
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Each v1 request fixture decodes into its typed payload and encodes back to the same keys. */
 class RequestGoldenTest {
@@ -15,11 +16,11 @@ class RequestGoldenTest {
     private fun roundTrip(label: String, method: WsMethod<*, *>): Any? {
         val typed = method as WsMethod<Any?, Any?>
         val request = request(label)
-        assertEquals("ws-request $label type", typed.type, request.type)
+        assertEquals(typed.type, request.type, "ws-request $label type")
         val payload = typed.decodePayload(request)
         val rebuilt = typed.request(request.id, payload, request.commandId)
         assertSamePayload("ws-request $label", request.payload, rebuilt.payload)
-        assertEquals("ws-request $label command_id", request.commandId, rebuilt.commandId)
+        assertEquals(request.commandId, rebuilt.commandId, "ws-request $label command_id")
         return payload
     }
 
@@ -35,7 +36,7 @@ class RequestGoldenTest {
         assertEquals(DeviceId("fixture-device"), auth.deviceId)
         assertEquals("fixture-tab", auth.clientInstanceId)
         assertEquals("fixture-token", auth.token)
-        assertTrue("toString redacts the token", "fixture-token" !in auth.toString())
+        assertTrue("fixture-token" !in auth.toString(), "toString redacts the token")
     }
 
     @Test
@@ -58,8 +59,8 @@ class RequestGoldenTest {
         assertNull(payload["pairingCode"])
         assertEquals(WsRequestType.Authenticate, request.type)
         assertTrue(
-            "toString redacts the credential",
             "secret" !in WsMethods.AuthenticateDevice.decodePayload(request).toString(),
+            "toString redacts the credential",
         )
     }
 
@@ -104,7 +105,7 @@ class RequestGoldenTest {
             val reopen = roundTrip(label, method) as SessionReopenPayload
             assertEquals(SessionId("sess-b9ac9edb"), reopen.sessionId)
             assertEquals("/fixture/work/proj-a", reopen.cwd)
-            assertNull("$label without mcpServers reopens without a client MCP list", reopen.mcpServers)
+            assertNull(reopen.mcpServers, "$label without mcpServers reopens without a client MCP list")
         }
     }
 
@@ -141,7 +142,7 @@ class RequestGoldenTest {
         assertEquals("perm-e3d0cb63-aea4-4e90-bedb-e8bd71d48dc7", answer.requestId)
         assertEquals("reject-once", answer.optionId)
         val deny = WsMethods.RespondPermission.request("r", RespondPermissionPayload(requestId = "perm-1")).payload.jsonObject
-        assertEquals("a deny omits optionId", setOf("requestId"), deny.keys)
+        assertEquals(setOf("requestId"), deny.keys, "a deny omits optionId")
     }
 
     @Test
@@ -208,25 +209,25 @@ object V1 {
     )
 
     /** ws-event labels this model types; every other label must decode to [SessionEvent.Unknown]. */
-    val events: Map<String, Class<out SessionEvent>> = mapOf(
-        "auth_required" to SessionEvent.AuthRequired::class.java,
-        "authChallenge" to SessionEvent.AuthChallengeReceived::class.java,
-        "session_created" to SessionEvent.SessionCreated::class.java,
-        "user_prompt" to SessionEvent.UserPrompt::class.java,
-        "message_chunk" to SessionEvent.MessageChunk::class.java,
-        "tool_call" to SessionEvent.ToolCallStarted::class.java,
-        "tool_call_update" to SessionEvent.ToolCallUpdated::class.java,
-        "plan_update" to SessionEvent.PlanUpdated::class.java,
-        "prompt_complete" to SessionEvent.PromptCompleted::class.java,
-        "session_info_update" to SessionEvent.SessionInfoUpdated::class.java,
-        "local_title_generated" to SessionEvent.LocalTitleGenerated::class.java,
-        "agent_working" to SessionEvent.AgentWorking::class.java,
-        "agent_error" to SessionEvent.AgentError::class.java,
-        "permission_request" to SessionEvent.PermissionRequested::class.java,
-        "permission_resolved" to SessionEvent.PermissionResolved::class.java,
-        "models_update" to SessionEvent.ModelsUpdated::class.java,
-        "mode_update" to SessionEvent.ModeUpdated::class.java,
-        "config_options_update" to SessionEvent.ConfigOptionsUpdated::class.java,
+    val events: Map<String, KClass<out SessionEvent>> = mapOf(
+        "auth_required" to SessionEvent.AuthRequired::class,
+        "authChallenge" to SessionEvent.AuthChallengeReceived::class,
+        "session_created" to SessionEvent.SessionCreated::class,
+        "user_prompt" to SessionEvent.UserPrompt::class,
+        "message_chunk" to SessionEvent.MessageChunk::class,
+        "tool_call" to SessionEvent.ToolCallStarted::class,
+        "tool_call_update" to SessionEvent.ToolCallUpdated::class,
+        "plan_update" to SessionEvent.PlanUpdated::class,
+        "prompt_complete" to SessionEvent.PromptCompleted::class,
+        "session_info_update" to SessionEvent.SessionInfoUpdated::class,
+        "local_title_generated" to SessionEvent.LocalTitleGenerated::class,
+        "agent_working" to SessionEvent.AgentWorking::class,
+        "agent_error" to SessionEvent.AgentError::class,
+        "permission_request" to SessionEvent.PermissionRequested::class,
+        "permission_resolved" to SessionEvent.PermissionResolved::class,
+        "models_update" to SessionEvent.ModelsUpdated::class,
+        "mode_update" to SessionEvent.ModeUpdated::class,
+        "config_options_update" to SessionEvent.ConfigOptionsUpdated::class,
     )
 
     /** ws-watch labels this model types. */

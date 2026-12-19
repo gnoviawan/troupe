@@ -8,8 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.junit.Assert.assertEquals
-import java.io.File
+import kotlin.test.assertEquals
 
 /**
  * The recorded frames of `crates/troupe-protocol/fixtures`, read the way
@@ -17,12 +16,6 @@ import java.io.File
  * `handwritten.json` entries whose `file` names it.
  */
 object Fixtures {
-    private val dir: File by lazy {
-        val path = System.getProperty("troupe.fixtures")
-            ?: error("system property troupe.fixtures is not set (see core/model/build.gradle.kts)")
-        File(path).also { check(it.isDirectory) { "fixtures directory $it does not exist" } }
-    }
-
     private val handwritten: List<JsonObject> by lazy {
         parse("handwritten.json").jsonArray.map { it.jsonObject }
     }
@@ -43,8 +36,11 @@ object Fixtures {
     fun frame(file: String, label: String): JsonElement =
         frames(file)[label] ?: error("no fixture $label in $file")
 
-    private fun parse(file: String): JsonElement = Json.parseToJsonElement(File(dir, file).readText())
+    private fun parse(file: String): JsonElement = Json.parseToJsonElement(readFixture(file))
 }
+
+/** The text of one file of the fixtures directory that core/model/build.gradle.kts hands each test task. */
+expect fun readFixture(file: String): String
 
 const val REQUESTS = "ws-request.json"
 const val REPLIES = "ws-reply.json"
@@ -64,9 +60,9 @@ fun withoutNulls(element: JsonElement): JsonElement = when (element) {
 }
 
 fun assertSameJson(label: String, expected: JsonElement, actual: JsonElement) {
-    assertEquals("$label changed on the round trip", expected, actual)
+    assertEquals(expected, actual, "$label changed on the round trip")
 }
 
 fun assertSamePayload(label: String, expected: JsonElement, actual: JsonElement) {
-    assertEquals("$label payload changed on the typed round trip", withoutNulls(expected), withoutNulls(actual))
+    assertEquals(withoutNulls(expected), withoutNulls(actual), "$label payload changed on the typed round trip")
 }

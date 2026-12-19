@@ -29,7 +29,7 @@ class EventGoldenTest {
             if (expected == null) {
                 assertTrue("ws-event $label is not modelled, got $typed", typed is SessionEvent.Unknown)
             } else {
-                assertEquals("ws-event $label", expected, typed.javaClass)
+                assertEquals("ws-event $label", expected, typed::class)
             }
             assertEquals("ws-event $label type", envelope.type, typed.type)
             assertSamePayload("ws-event $label", envelope.payload, SessionEvents.encode(typed))
