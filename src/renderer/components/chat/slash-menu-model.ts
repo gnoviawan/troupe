@@ -16,6 +16,7 @@ import {
   dropDuplicateSingletonConfigOptions,
   flattenConfigOptionValues
 } from './chat-input-bar-config'
+import { bestFirst, type MatchFields, rankByFields, type Scored } from './menu-match'
 
 export interface SlashCommandItem {
   kind: 'command'
@@ -70,10 +71,26 @@ export interface SlashMenuInput {
   filter: string
 }
 
-function matches(filter: string, ...fields: (string | null | undefined)[]): boolean {
-  const f = filter.trim().toLowerCase()
-  if (!f) return true
-  return fields.some((x) => (x ?? '').toLowerCase().includes(f))
+function scoreEntries<T>(
+  entries: readonly T[],
+  filter: string,
+  fields: (entry: T) => MatchFields,
+  toItem: (entry: T) => SlashItem
+): Scored<SlashItem>[] {
+  return rankByFields(entries, filter, fields).map(({ value, score }) => ({
+    value: toItem(value),
+    score
+  }))
+}
+
+function pushSection(
+  out: Scored<SlashSection>[],
+  id: string,
+  heading: string,
+  scored: Scored<SlashItem>[]
+): void {
+  if (scored.length === 0) return
+  out.push({ value: { id, heading, items: scored.map((s) => s.value) }, score: scored[0].score })
 }
 
 export const KNOWN_CATEGORY_HEADINGS: Record<string, string> = {
@@ -117,14 +134,19 @@ function commandNamesInstalledSkill(commandName: string, skillNames: Set<string>
 /**
  * Build ordered menu sections from the active session's ACP state.
  *
- * Order: Skills first, then Commands, then each config option as its own
+ * Unfiltered order: Skills, then Commands, then each config option as its own
  * section (preserving the agent's array order). When `configOptions` is
  * non-empty, the legacy `modes` section is omitted entirely (precedence).
  * When it is empty, a single legacy Modes section is emitted if modes exist.
+ *
+ * A filter ranks items within each section by score, then sections by their
+ * best item, both stable. Otherwise a section of weak fuzzy hits would sit
+ * above a section holding the exact match, and take the highlight.
  */
 export function buildSlashSections(input: SlashMenuInput): SlashSection[] {
-  const { commands, configOptions, modes, skills = [], filter } = input
-  const sections: SlashSection[] = []
+  const { commands, configOptions, modes, skills = [] } = input
+  const filter = input.filter.trim()
+  const sections: Scored<SlashSection>[] = []
 
   // First-wins dedupe for promoted singleton categories (#444): a duplicate
   // `thought_level`/`model` option must not emit a second "Thinking Level"/
@@ -137,70 +159,86 @@ export function buildSlashSections(input: SlashMenuInput): SlashSection[] {
   const installedSkillNames = new Set(
     skills.map((skill) => skillKey(skill.name)).filter((name) => name.length > 0)
   )
-  const visibleSkills = skills.filter((s) => matches(filter, s.name, s.description))
-  const skillItems: SlashItem[] = visibleSkills.map((s) => ({
-    kind: 'skill',
-    name: s.name,
-    description: s.description || null,
-    scope: s.scope,
-    path: s.path
-  }))
-  if (skillItems.length > 0) {
-    sections.push({ id: 'skills', heading: 'Skills', items: skillItems })
-  }
+  pushSection(
+    sections,
+    'skills',
+    'Skills',
+    scoreEntries(
+      skills,
+      filter,
+      (s) => ({ names: [s.name], details: [s.description] }),
+      (s) => ({
+        kind: 'skill',
+        name: s.name,
+        description: s.description || null,
+        scope: s.scope,
+        path: s.path
+      })
+    )
+  )
 
   // Disk skills are the skill rows. Hide a harness command that repeats one:
   // the same name, or a re-promotion `skill:<name>`. A `skill:` command whose
   // suffix termul did not discover stays listed.
-  const commandItems: SlashItem[] = commands
-    .filter((c) => !commandNamesInstalledSkill(c.name, installedSkillNames))
-    .filter((c) => matches(filter, c.name, c.description))
-    .map((c) => ({
-      kind: 'command',
-      name: c.name,
-      description: c.description ?? null,
-      hint: c.input?.hint?.trim() || null
-    }))
-  if (commandItems.length > 0) {
-    sections.push({ id: 'commands', heading: 'Commands', items: commandItems })
-  }
+  pushSection(
+    sections,
+    'commands',
+    'Commands',
+    scoreEntries(
+      commands.filter((c) => !commandNamesInstalledSkill(c.name, installedSkillNames)),
+      filter,
+      (c) => ({ names: [c.name], details: [c.description] }),
+      (c) => ({
+        kind: 'command',
+        name: c.name,
+        description: c.description ?? null,
+        hint: c.input?.hint?.trim() || null
+      })
+    )
+  )
 
   if (dedupedConfigOptions.length > 0) {
     for (const option of dedupedConfigOptions) {
-      const items: SlashItem[] = flattenConfigOptionValues(option)
-        .filter((v) => matches(filter, v.name, v.description, option.name))
-        .map((v) => ({
-          kind: 'config',
-          configId: option.id,
-          valueId: v.value ?? '',
-          label: v.name,
-          description: v.description ?? null,
-          selected: v.value === option.currentValue
-        }))
-      if (items.length > 0) {
-        sections.push({
-          id: `config:${option.id}`,
-          heading: headingForCategory(option.category, option.name),
-          items
-        })
-      }
+      pushSection(
+        sections,
+        `config:${option.id}`,
+        headingForCategory(option.category, option.name),
+        scoreEntries(
+          flattenConfigOptionValues(option),
+          filter,
+          (v) => ({ names: [v.name, option.name], details: [v.description] }),
+          (v) => ({
+            kind: 'config',
+            configId: option.id,
+            valueId: v.value ?? '',
+            label: v.name,
+            description: v.description ?? null,
+            selected: v.value === option.currentValue
+          })
+        )
+      )
     }
   } else if (modes && modes.availableModes.length > 0) {
-    const items: SlashItem[] = modes.availableModes
-      .filter((m: SessionMode) => matches(filter, m.name, m.description))
-      .map((m: SessionMode) => ({
-        kind: 'mode',
-        modeId: m.id,
-        label: m.name,
-        description: m.description ?? null,
-        selected: m.id === modes.currentModeId
-      }))
-    if (items.length > 0) {
-      sections.push({ id: 'modes', heading: 'Mode', items })
-    }
+    pushSection(
+      sections,
+      'modes',
+      'Mode',
+      scoreEntries(
+        modes.availableModes,
+        filter,
+        (m: SessionMode) => ({ names: [m.name], details: [m.description] }),
+        (m: SessionMode) => ({
+          kind: 'mode',
+          modeId: m.id,
+          label: m.name,
+          description: m.description ?? null,
+          selected: m.id === modes.currentModeId
+        })
+      )
+    )
   }
 
-  return sections
+  return bestFirst(sections)
 }
 
 /** True when the input value is a lone leading slash-token (opens the menu). */

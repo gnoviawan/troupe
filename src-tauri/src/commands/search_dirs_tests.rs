@@ -1,5 +1,6 @@
 use super::search::{path_is_ignored, SearchFileHit};
 use super::search_dirs::*;
+use super::search_rank::CANDIDATE_POOL;
 use std::io::{self, Cursor, Read};
 
 fn paths(hits: &[SearchFileHit]) -> Vec<&str> {
@@ -9,9 +10,7 @@ fn paths(hits: &[SearchFileHit]) -> Vec<&str> {
 fn collect(query: &str, include_ignored: bool, files: &[&str]) -> (Vec<SearchFileHit>, bool) {
     let mut collector = DirCollector::new(query, include_ignored);
     for file in files {
-        if !collector.push_path(file) {
-            break;
-        }
+        collector.push_path(file);
     }
     collector.finish()
 }
@@ -21,8 +20,8 @@ fn dir_args_use_dir_glob_and_keep_file_pass_ignore_rules() {
     let dir_args = build_dir_name_search_args("comp", "/proj", false);
     let file_args = super::search::build_file_name_search_args("comp", "/proj", false);
     let glob_idx = dir_args.iter().position(|a| a == "--iglob").unwrap();
-    assert_eq!(dir_args[glob_idx + 1], "**/*comp*/**");
-    assert_eq!(file_args[glob_idx + 1], "**/*comp*");
+    assert_eq!(dir_args[glob_idx + 1], "**/*c*o*m*p*/**");
+    assert_eq!(file_args[glob_idx + 1], "**/*c*o*m*p*");
     // Everything except the glob is identical (same bare-basename `-g !name`
     // ignore form, same root).
     let mut a = dir_args.clone();
@@ -38,7 +37,7 @@ fn dir_args_use_dir_glob_and_keep_file_pass_ignore_rules() {
 fn dir_args_escape_glob_metacharacters_and_honor_include_ignored() {
     let args = build_dir_name_search_args("a*b[c]", "/proj", true);
     let glob_idx = args.iter().position(|a| a == "--iglob").unwrap();
-    assert_eq!(args[glob_idx + 1], "**/*a\\*b\\[c\\]*/**");
+    assert_eq!(args[glob_idx + 1], r"**/*a*\**b*\[*c*\]*/**");
     assert!(args.iter().any(|a| a == "--no-ignore"));
     assert!(args.iter().any(|a| a == "--hidden"));
     assert!(!args.iter().any(|a| a == "!node_modules"));
@@ -99,9 +98,11 @@ fn collector_excludes_the_file_name_and_non_matching_dirs() {
     // The file's own name matches but it is not a directory.
     let (hits, _) = collect("search", false, &["src/search.rs", "search.rs"]);
     assert!(hits.is_empty());
-    // A matching dir name only in a longer segment still matches (contains).
+    // A dir name holding the query as a subsequence matches.
     let (hits, _) = collect("comp", false, &["src/mycomponents/x.ts"]);
     assert_eq!(paths(&hits), vec!["src/mycomponents"]);
+    let (hits, _) = collect("rndr", false, &["src/renderer/x.ts"]);
+    assert_eq!(paths(&hits), vec!["src/renderer"]);
 }
 
 #[test]
@@ -115,14 +116,15 @@ fn collector_is_case_insensitive_and_dedupes() {
             "src/components/c.ts",
         ],
     );
-    // Distinct case = distinct paths; identical paths are deduped.
+    // Distinct case = distinct paths; identical paths are deduped. The exact
+    // case scores a little higher.
     assert_eq!(paths(&hits), vec!["src/Components", "src/components"]);
 }
 
 #[test]
-fn collector_emits_every_matching_ancestor_shallow_first() {
-    let (hits, _) = collect("search", false, &["a/search/b/search_x/f.rs"]);
-    assert_eq!(paths(&hits), vec!["a/search", "a/search/b/search_x"]);
+fn collector_emits_every_matching_ancestor_best_first() {
+    let (hits, _) = collect("search", false, &["a/b/search_x/search/f.rs"]);
+    assert_eq!(paths(&hits), vec!["a/b/search_x/search", "a/b/search_x"]);
 }
 
 #[test]
@@ -134,15 +136,6 @@ fn collector_caps_non_ignored_and_reports_truncation() {
     let (hits, truncated) = collect("match", false, &refs);
     assert_eq!(hits.len(), MAX_DIR_HITS);
     assert!(truncated);
-}
-
-#[test]
-fn collector_stops_walk_signal_when_non_ignored_full() {
-    let mut collector = DirCollector::new("m", false);
-    for i in 0..DIR_CANDIDATE_POOL {
-        assert!(collector.push_path(&format!("m{i}/f")));
-    }
-    assert!(!collector.push_path("mextra/f"));
 }
 
 #[test]
@@ -234,7 +227,7 @@ fn collect_dir_hits_reads_lines_skips_foreign_paths_and_flags_early_stop() {
     assert_eq!(paths(&outcome.hits), vec!["src/components"]);
     assert!(outcome.error.is_none());
 
-    let many: String = (0..DIR_CANDIDATE_POOL + 3)
+    let many: String = (0..=CANDIDATE_POOL)
         .map(|i| format!("/r/m{i}/f\n"))
         .collect();
     let (outcome, stopped_early) = collect_dir_hits(Cursor::new(many), prefix, "m", false);
@@ -354,14 +347,12 @@ fn collector_keeps_shallow_dir_arriving_after_many_deep_ones() {
 }
 
 #[test]
-fn collector_candidate_pool_is_bounded_and_truncates() {
-    let files: Vec<String> = (0..DIR_CANDIDATE_POOL + 5)
-        .map(|i| format!("m{i}/f"))
-        .collect();
-    let refs: Vec<&str> = files.iter().map(String::as_str).collect();
-    let (hits, truncated) = collect("m", false, &refs);
-    assert_eq!(hits.len(), MAX_DIR_HITS);
-    assert!(truncated);
+fn collect_dir_hits_reads_to_the_end_below_the_pool() {
+    let few: String = (0..MAX_DIR_HITS).map(|i| format!("/r/m{i}/f\n")).collect();
+    let (outcome, stopped_early) = collect_dir_hits(Cursor::new(few), "/r/", "m", false);
+    assert!(!stopped_early);
+    assert!(!outcome.truncated);
+    assert_eq!(outcome.hits.len(), MAX_DIR_HITS);
 }
 
 /// A reader that yields one valid line and then an I/O error.
@@ -389,81 +380,4 @@ fn collect_dir_hits_read_error_requests_kill_and_keeps_partial_hits() {
     assert!(stopped_early);
     assert!(outcome.error.as_deref().unwrap().contains("read error"));
     assert_eq!(paths(&outcome.hits), vec!["src/components"]);
-}
-
-fn hit(path: &str, ignored: bool, dir: bool) -> SearchFileHit {
-    SearchFileHit {
-        path: path.to_string(),
-        ignored,
-        kind: dir.then_some(DIR_KIND),
-    }
-}
-
-fn walk(include_ignored: bool, last_batch_count: usize) -> FileWalkResult {
-    FileWalkResult {
-        include_ignored,
-        files: vec![hit("a.ts", false, false), hit("b.ts", false, false)],
-        non_ignored: vec![hit("src/x.ts", false, false)],
-        ignored: vec![hit("node_modules/x.js", true, false)],
-        max_files: 100,
-        truncated: false,
-        last_batch_count,
-    }
-}
-
-#[test]
-fn final_batch_appends_dirs_after_files() {
-    let batch = assemble_final_batch(walk(false, 0), vec![hit("src/comp", false, true)], false);
-    assert_eq!(paths(&batch.files), vec!["a.ts", "b.ts", "src/comp"]);
-    assert_eq!(batch.files[2].kind, Some("dir"));
-    assert!(batch.files[..2].iter().all(|h| h.kind.is_none()));
-    assert!(batch.emit);
-}
-
-#[test]
-fn final_batch_emits_when_count_equals_last_batch_but_dirs_exist() {
-    // 2 files already emitted mid-stream (last_batch_count == 2): without
-    // dirs nothing to emit, with dirs the cumulative batch must go out.
-    let with_dirs = assemble_final_batch(walk(false, 2), vec![hit("d", false, true)], false);
-    assert!(with_dirs.emit);
-    let without = assemble_final_batch(walk(false, 2), vec![], false);
-    assert!(!without.emit);
-    assert_eq!(paths(&without.files), vec!["a.ts", "b.ts"]);
-}
-
-#[test]
-fn final_batch_emits_when_file_count_changed_since_last_batch() {
-    let batch = assemble_final_batch(walk(false, 1), vec![], false);
-    assert!(batch.emit);
-}
-
-#[test]
-fn final_batch_ors_truncation_from_dir_pass() {
-    let batch = assemble_final_batch(walk(false, 0), vec![hit("d", false, true)], true);
-    assert!(batch.truncated);
-    let mut w = walk(false, 0);
-    w.truncated = true;
-    assert!(assemble_final_batch(w, vec![], false).truncated);
-    assert!(!assemble_final_batch(walk(false, 0), vec![], false).truncated);
-}
-
-#[test]
-fn final_batch_include_ignored_ranks_files_then_dirs_and_always_emits() {
-    let dirs = vec![
-        hit("src/comp", false, true),
-        hit("node_modules/comp", true, true),
-    ];
-    let batch = assemble_final_batch(walk(true, 2), dirs, false);
-    assert!(batch.emit);
-    assert_eq!(
-        paths(&batch.files),
-        vec![
-            "src/x.ts",
-            "node_modules/x.js",
-            "src/comp",
-            "node_modules/comp"
-        ]
-    );
-    // Without dirs it still emits the single ranked batch.
-    assert!(assemble_final_batch(walk(true, 99), vec![], false).emit);
 }
