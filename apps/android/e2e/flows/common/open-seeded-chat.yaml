@@ -1,0 +1,20 @@
+# Drawer > the fixture's seeded chat in alpha-app, then a clean composer (a turn left
+# running by an earlier flow is cancelled).
+appId: ${APP_ID}
+---
+- tapOn: "Open menu.*"
+- extendedWaitUntil:
+    visible: "(?s).*Seeded chat from the fixture.*|Agent Chat"
+    timeout: 30000
+- tapOn: "(?s).*Seeded chat from the fixture.*|Agent Chat"
+- extendedWaitUntil:
+    visible: "Message"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Cancel turn"
+    commands:
+      - tapOn: "Cancel turn"
+      - extendedWaitUntil:
+          notVisible: "Cancel turn"
+          timeout: 30000

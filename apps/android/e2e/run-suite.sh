@@ -4,8 +4,8 @@
 #   apps/android/e2e/run-suite.sh [flow ...]
 #
 # Needs: adb with one device, maestro on PATH, bun, TROUPE_SERVER_BIN, APK (the staging APK).
-# With no arguments it runs every flow in flows/*.yaml (the files in flows/common are
-# subflows). Writes everything under E2E_OUT (default android-e2e-out):
+# With no arguments it runs every flow in flows/*.yaml, lanes in plan order (the files in
+# flows/common are subflows). Writes everything under E2E_OUT (default android-e2e-out):
 #   <flow>/*.png          the flow's screenshots (takeScreenshot)
 #   <flow>/logcat.txt     adb logcat -s TroupeConn during the flow
 #   <flow>/maestro/       Maestro's own output (commands, failure screenshot, hierarchy)
@@ -25,8 +25,12 @@ CONTROL="http://127.0.0.1:$CONTROL_PORT"
 
 flows=("$@")
 if [ ${#flows[@]} -eq 0 ] || [ -z "${flows[*]// /}" ]; then
-  flows=()
-  for file in "$HERE"/flows/*.yaml; do flows+=("$(basename "$file" .yaml)"); done
+  # The plan's lane order first, then any other flow in name order.
+  flows=(pair host-select chat-open send stop permission switch-project resume reconnect cleartext-off)
+  for file in "$HERE"/flows/*.yaml; do
+    name="$(basename "$file" .yaml)"
+    [[ " ${flows[*]} " == *" $name "* ]] || flows+=("$name")
+  done
 fi
 
 echo "::group::Start the server fixture"

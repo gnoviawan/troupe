@@ -1,0 +1,17 @@
+# Lane 10: leave "Allow plain LAN connections" off and pair over http://10.0.2.2.
+# Pass: the host row shows why instead of "Connecting" (cleartext-off.png).
+appId: ${APP_ID}
+---
+- runFlow: common/launch-fresh.yaml
+- runFlow: common/pair-with-link.yaml
+- extendedWaitUntil:
+    visible: "(?s).*only reachable over plain http.*"
+    timeout: 30000
+- takeScreenshot: cleartext-off-cover
+- tapOn: "Troupe host"
+- extendedWaitUntil:
+    visible: "Computers"
+    timeout: 10000
+- assertVisible: "(?s).*Link lost.*"
+- assertNotVisible: "(?s).*Connecting.*"
+- takeScreenshot: cleartext-off

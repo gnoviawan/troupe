@@ -13,7 +13,8 @@
  *   POST /server/start     start it again on the same port and state
  *   POST /server/restart?downMs=10000   stop now, start after downMs, answer at once
  *   POST /mark?flow=&name= record a timestamp in marks.jsonl (the suite's timers)
- *   GET  /state            {serverUp, port, hostId, projects, seededChat}
+ *   GET  /state            {serverUp, port, hostId, hostName, projects, seededChat}
+ *   POST /wait?ms=5000     answer after ms (at most 8000): the flows' clock for long waits
  *
  * Everything is throwaway (mkdtemp state and workspace). The server never sees the host's
  * GitHub login: GH_CONFIG_DIR points at an empty directory.
@@ -275,6 +276,18 @@ class Fixture {
     }
   }
 
+  /** The name the host gives itself in `authenticate` (`remote/identity.json` `displayName`, `auth/identity.rs`). */
+  async hostName(): Promise<string> {
+    try {
+      const identity = JSON.parse(await readFile(join(this.stateDir, 'remote', 'identity.json'), 'utf8')) as {
+        displayName?: string
+      }
+      return identity.displayName ?? ''
+    } catch {
+      return ''
+    }
+  }
+
   /** A fresh single-use code, as a link on the emulator's LAN base. */
   async pairingLink(): Promise<{ link: string; code: string; hostId: string; key: string }> {
     const hostLocalToken = (await readFile(join(this.stateDir, 'host-local.token'), 'utf8')).trim()
@@ -342,6 +355,7 @@ async function main(): Promise<void> {
               serverUp: fixture.up,
               port: PORT,
               hostId: fixture.hostId,
+              hostName: await fixture.hostName(),
               projects: SEED.projects,
               seededChat: fixture.seededChat
             })
@@ -359,6 +373,11 @@ async function main(): Promise<void> {
             restarting = sleep(downMs).then(() => fixture.start())
             restarting.catch((error) => note(`restart failed: ${error}`))
             return json({ serverUp: fixture.up, downMs })
+          }
+          case 'POST /wait': {
+            const ms = Math.min(Number(url.searchParams.get('ms') ?? 5_000), 8_000)
+            await sleep(ms)
+            return json({ waited: ms })
           }
           case 'POST /mark': {
             const mark = { flow: url.searchParams.get('flow'), name: url.searchParams.get('name'), at: Date.now() }

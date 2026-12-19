@@ -1,0 +1,33 @@
+# Lane 7: switch project from the drawer. Pass: the chat list changes and logcat shows no
+# reconnect (switch-project.logcheck; switch-project.png).
+appId: ${APP_ID}
+---
+- runFlow: common/paired.yaml
+- tapOn: "Open menu.*"
+- tapOn: "(?s)(alpha-app|beta-service).*"
+- extendedWaitUntil:
+    visible: "(?s)beta-service.*"
+    timeout: 10000
+- tapOn: "(?s)beta-service.*"
+- extendedWaitUntil:
+    visible: "(?s)beta-service, switch project"
+    timeout: 15000
+- tapOn: "Open menu.*"
+- extendedWaitUntil:
+    visible: "(?s)beta-service.*"
+    timeout: 10000
+- assertNotVisible: "(?s).*Seeded chat from the fixture.*"
+- takeScreenshot: switch-project-beta
+- tapOn: "(?s)beta-service.*"
+- extendedWaitUntil:
+    visible: "(?s)alpha-app.*"
+    timeout: 10000
+- tapOn: "(?s)alpha-app.*"
+- extendedWaitUntil:
+    visible: "(?s)alpha-app, switch project"
+    timeout: 15000
+- tapOn: "Open menu.*"
+- extendedWaitUntil:
+    visible: "(?s).*Seeded chat from the fixture.*|Agent Chat"
+    timeout: 15000
+- takeScreenshot: switch-project

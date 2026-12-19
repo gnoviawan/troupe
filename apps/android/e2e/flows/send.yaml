@@ -1,0 +1,13 @@
+# Lane 4: send a prompt. Pass: the fake agent's reply appears (send.png).
+appId: ${APP_ID}
+---
+- runFlow: common/paired.yaml
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[REPLY:60] lane four from android"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*lane four from android.*"
+    timeout: 60000
+- takeScreenshot: send
