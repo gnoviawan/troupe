@@ -101,22 +101,45 @@ class HostSessionManagerTest {
         val world = SessionWorld(this).apply { standardHost() }
         val cleartext = MutableStateFlow(false)
         val manager = world.manager(allowCleartext = cleartext)
+        try {
+            manager.start(hostId)
+            world.settle(1_000)
 
-        manager.start(hostId)
-        world.settle(1_000)
+            world.connected(manager)
+            assertEquals(TUNNEL.url, world.state(manager).route?.url)
+            assertFalse("off: no socket to the cleartext route", world.net.opened.contains(SessionWorld.socketUrl(LAN)))
 
-        world.connected(manager)
-        assertEquals(TUNNEL.url, world.state(manager).route?.url)
-        assertFalse("off: no socket to the cleartext route", world.net.opened.contains(SessionWorld.socketUrl(LAN)))
+            cleartext.value = true
+            world.settle(5_000)
 
-        cleartext.value = true
-        world.settle(15_000)
+            assertTrue("on: the cleartext route is raced", world.net.opened.contains(SessionWorld.socketUrl(LAN)))
+            world.connected(manager)
+        } finally {
+            manager.close()
+            world.settle()
+        }
+    }
 
-        assertTrue("on: the cleartext route is raced", world.net.opened.contains(SessionWorld.socketUrl(LAN)))
-        world.connected(manager)
-        assertEquals(LAN.url, world.state(manager).route?.url)
-        manager.close()
-        world.settle()
+    @Test
+    fun turningTheSettingOffMovesALiveSessionOffItsHttpRoute() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        val cleartext = MutableStateFlow(true)
+        val manager = world.manager(allowCleartext = cleartext)
+        try {
+            manager.start(hostId)
+            world.settle(1_000)
+            world.connected(manager)
+            assertEquals(LAN.url, world.state(manager).route?.url)
+
+            cleartext.value = false
+            world.settle(5_000)
+
+            world.connected(manager)
+            assertEquals(TUNNEL.url, world.state(manager).route?.url)
+        } finally {
+            manager.close()
+            world.settle()
+        }
     }
 
     @Test
