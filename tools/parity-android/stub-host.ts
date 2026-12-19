@@ -192,9 +192,17 @@ function watchState(fixture: Fixture, store: Store, watch: string, scope: string
 
 const HOST_EPOCH = 'parity-epoch'
 
+/**
+ * The host's session index (`ws-reply.json` `list_persisted_sessions`). A chat with no project
+ * is a quick chat: the host stamps `kind: "quick"` and its `quickChatId`
+ * (`list_persisted_sessions.quick_chat` in `crates/troupe-protocol/fixtures/handwritten.json`),
+ * and the web client files only `kind: "quick"` entries under Quick chats
+ * (`lib/acp-history-persistence.ts` `quickSessions`).
+ */
 export function persistedSessions(fixture: Fixture) {
   return fixture.chats.map((chat) => {
     const events = fixture.transcripts[chat.id] ?? []
+    const quick = chat.projectId === null ? { kind: 'quick', quickChatId: `qc-${chat.id}` } : {}
     return {
       storageKey: `key-${chat.id}`,
       sessionId: chat.id,
@@ -213,7 +221,8 @@ export function persistedSessions(fixture: Fixture) {
       lastSeq: events.at(-1)?.seq ?? 0,
       discovered: false,
       resumeEligible: true,
-      logEpoch: `epoch-${chat.id}`
+      logEpoch: `epoch-${chat.id}`,
+      ...quick
     }
   })
 }

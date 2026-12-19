@@ -10,15 +10,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Text
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.design.PopoverAnchor
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.popoverAnchor
 import dev.usetroupe.android.core.design.TroupeIcons
 import org.junit.Rule
 import org.junit.Test
@@ -219,6 +224,37 @@ class HostsScreensScreenshotTest {
 
     @Test
     fun offlineHostError() = capture("offline_host_error_dark") { OfflineHostScreen(HostsFakes.offlineScreenError) {} }
+
+    @Test
+    fun offlineHostPicker() {
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) { OfflineHostScreen(HostsFakes.offlineScreen, HostsFakes.picker) {} }
+        }
+        composeRule.onNodeWithContentDescription("Switch host:", substring = true).performClick()
+        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/offline_host_picker_dark.png")
+    }
+
+    // --- Host picker popover (the drawer's) -----------------------------------
+    @Composable
+    private fun PopoverUnderRow(state: HostPickerUiState) {
+        val anchor = remember { PopoverAnchor() }
+        Box(Modifier.fillMaxSize()) {
+            HostSwitcherButton(label = "Studio", onClick = {}, modifier = Modifier.padding(8.dp).popoverAnchor(anchor))
+            HostPickerPopover(visible = true, anchor = anchor, state = state) {}
+        }
+    }
+
+    @Test
+    fun hostPickerPopover() = capture("host_picker_popover_dark") { PopoverUnderRow(HostsFakes.picker) }
+
+    @Test
+    fun hostPickerPopoverLight() = capture("host_picker_popover_light", dark = false) { PopoverUnderRow(HostsFakes.picker) }
+
+    @Test
+    fun hostPickerPopoverRename() = capture("host_picker_popover_rename_dark") { PopoverUnderRow(HostsFakes.pickerRename) }
+
+    @Test
+    fun hostPickerPopoverOffline() = capture("host_picker_popover_offline_dark") { PopoverUnderRow(HostsFakes.pickerOffline) }
 
     // --- Device changes banner -------------------------------------------------
     @Test

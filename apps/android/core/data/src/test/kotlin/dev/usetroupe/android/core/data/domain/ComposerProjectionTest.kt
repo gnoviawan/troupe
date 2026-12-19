@@ -1,5 +1,8 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.model.AgentOverlayPresentation
+import dev.usetroupe.android.core.model.AgentOverride
+import dev.usetroupe.android.core.model.OverlaySource
 import dev.usetroupe.android.core.model.AcpCatalog
 import dev.usetroupe.android.core.model.TroupeJson
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -150,6 +153,29 @@ class ComposerProjectionTest {
         assertTrue(entries[0].ready)
         assertEquals(AgentStatus.InstallRequired, entries[1].status)
         assertEquals("fake-longrun", picker.entryForConfig("fake-longrun")?.configId)
+    }
+
+    @Test
+    fun `the host overlay rides on the entry it names`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(
+            dev.usetroupe.android.core.model.WsRequestType.ListAcpCatalog,
+            TroupeJson.decodeFromJsonElement(AcpCatalog.serializer(), Fixtures.json(Fixtures.CATALOG)),
+        )
+        val amp = AgentOverride(id = "amp-acp", icon = "<svg/>")
+        link.respond(
+            dev.usetroupe.android.core.model.WsRequestType.GetAcpAgentOverlay,
+            AgentOverlayPresentation(
+                overrides = listOf(amp, AgentOverride(id = "amp-acp", name = "Second")),
+                source = OverlaySource.Network,
+            ),
+        )
+        val picker = PickerRepository(link, backgroundScope)
+        runCurrent()
+
+        val byId = picker.entries.value.associateBy { it.id }
+        assertEquals(amp, byId.getValue("amp-acp").hostOverride)
+        assertNull(byId.getValue("agoragentic-acp").hostOverride)
     }
 
     private fun catalog(agent: String): AcpCatalog =

@@ -75,7 +75,7 @@ fun NewChatLauncherScreen(
     if (autoFocus) {
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     }
-    val root = composerRootPadding(top = 0.dp)
+    val root = composerRootPadding(LauncherGutter, top = 0.dp)
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(modifier.fillMaxSize().background(colors.background)) {
         Column(Modifier.fillMaxSize().padding(root)) {
@@ -304,7 +304,7 @@ private fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) ->
                     val current = project.id == state.projectId
                     SheetRow(
                         title = project.name,
-                        leading = { EntryGlyph(project.name, size = 18.dp) },
+                        leading = { EntryGlyph(project.name, logo = null, size = 18.dp) },
                         value = if (current) "Current" else null,
                         selected = current,
                         onClick = { onEvent(LauncherEvent.PickProject(project.id)) },

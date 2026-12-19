@@ -2,6 +2,7 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.model.AcpCatalog
 import dev.usetroupe.android.core.model.AgentConfig
+import dev.usetroupe.android.core.model.AgentOverride
 import dev.usetroupe.android.core.model.CatalogAgent
 import dev.usetroupe.android.core.model.CatalogAgentStatus
 import dev.usetroupe.android.core.model.InstalledCatalogInfo
@@ -110,8 +111,13 @@ data class ComposerAgentEntry(
     val unavailableReason: String? = null,
     val installedVersion: String? = null,
     val runtimeLauncher: String? = null,
+    /** The host overlay's entry for [templateId] (`get_acp_agent_overlay`): logo, brand colour. */
+    val hostOverride: AgentOverride? = null,
 ) {
     val ready: Boolean get() = status == AgentStatus.Ready && config?.spawnable == true
+
+    /** The registry id a logo is keyed by (`EntryGlyph`: `config.templateId ?? templateId`). */
+    val templateId: String get() = config?.templateId?.takeIf { it.isNotBlank() } ?: id
 }
 
 /** `acp-registry:<agentId>`: how a catalog agent maps to a stored config id (`aliases.rs:23-26`). */

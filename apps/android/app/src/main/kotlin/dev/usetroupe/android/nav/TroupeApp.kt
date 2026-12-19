@@ -50,9 +50,10 @@ import dev.usetroupe.android.feature.hosts.BootLoadingScreen
 import dev.usetroupe.android.feature.hosts.ConnectSignInScreen
 import dev.usetroupe.android.feature.hosts.ConnectionBanner
 import dev.usetroupe.android.feature.hosts.DevicePendingScreen
+import dev.usetroupe.android.feature.hosts.HostPickerEvent
+import dev.usetroupe.android.feature.hosts.HostPickerPopover
 import dev.usetroupe.android.feature.hosts.HostPickerScreen
 import dev.usetroupe.android.feature.hosts.ManualUrlScreen
-import dev.usetroupe.android.feature.hosts.OfflineHostEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostScreen
 import dev.usetroupe.android.feature.hosts.PairingCodeScreen
 import dev.usetroupe.android.feature.hosts.RemotePolicyOffScreen
@@ -61,7 +62,6 @@ import dev.usetroupe.android.feature.hosts.ScanQrScreen
 import dev.usetroupe.android.feature.hosts.openAppSettings
 import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
 import dev.usetroupe.android.feature.projects.shell.MobileShellScreen
-import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellSheet
 import dev.usetroupe.android.ui.ChatNav
 import dev.usetroupe.android.ui.ChatViewModel
@@ -223,8 +223,17 @@ fun TroupeApp(
 private fun Workspace(vms: AppViewModels, route: Route, activeProjectId: String?) {
     val shell by vms.shell.state.collectAsStateWithLifecycle()
     val cover by vms.hosts.cover.collectAsStateWithLifecycle()
+    val picker by vms.hosts.picker.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
-        MobileShellScreen(shell, vms.shell::onEvent) {
+        MobileShellScreen(
+            shell,
+            vms.shell::onEvent,
+            hostPicker = { anchor ->
+                HostPickerPopover(visible = shell.sheet == ShellSheet.Hosts, anchor = anchor, state = picker) { event ->
+                    if (vms.hosts.onPicker(event)) vms.shell.closeHostPicker(keepDrawer = event == HostPickerEvent.Close)
+                }
+            },
+        ) {
             when (route) {
                 is Route.Chat -> ChatPane(vms.chat)
                 is Route.Launcher -> LauncherPane(vms.launcher, route.projectId)
@@ -235,16 +244,7 @@ private fun Workspace(vms: AppViewModels, route: Route, activeProjectId: String?
             HostCover.None -> Unit
             is HostCover.Pending -> DevicePendingScreen(c.state, vms.hosts::onPending)
             is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, vms.hosts::onPolicyOff)
-            is HostCover.Offline -> OfflineHostScreen(c.state) { event ->
-                if (event == OfflineHostEvent.OpenHostPicker) vms.shell.onEvent(ShellEvent.OpenHostSwitcher)
-                vms.hosts.onOffline(event)
-            }
-        }
-        // The shell's host sheet is the hosts feature's picker: a scrim over the shell, which
-        // stays in view, and the sheet from the bottom (the PWA's mobile host sheet).
-        if (shell.sheet == ShellSheet.Hosts) {
-            val picker by vms.hosts.picker.collectAsStateWithLifecycle()
-            HostPickerScreen(picker, overlay = true) { if (vms.hosts.onPicker(it)) vms.shell.closeHostPicker() }
+            is HostCover.Offline -> OfflineHostScreen(c.state, picker, vms.hosts::onPicker, vms.hosts::onOffline)
         }
     }
 }

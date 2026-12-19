@@ -328,8 +328,6 @@ class HostsViewModel(
 
     fun onOffline(event: OfflineHostEvent) {
         when (event) {
-            // The picker is the shell's sheet: the nav host opens it.
-            OfflineHostEvent.OpenHostPicker -> Unit
             is OfflineHostEvent.SwitchHost -> {
                 _nav.tryEmit(HostsNav.BackToShell)
                 openHost(event.id)

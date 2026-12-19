@@ -150,8 +150,12 @@ class ShellViewModel(
         }
     }
 
-    /** The host picker closed itself (a pick, Add host or a dismiss). */
-    fun closeHostPicker() {
-        if (presentation.value.sheet == ShellSheet.Hosts) presentation.value = presentation.value.copy(sheet = null, drawerOpen = false)
+    /**
+     * The host picker closed itself. A dismiss leaves the drawer it opened from, as the PWA's
+     * popover does; a pick or Add host leaves the drawer too, for the screen that follows.
+     */
+    fun closeHostPicker(keepDrawer: Boolean) {
+        if (presentation.value.sheet != ShellSheet.Hosts) return
+        presentation.value = presentation.value.copy(sheet = null, drawerOpen = keepDrawer && presentation.value.drawerOpen)
     }
 }

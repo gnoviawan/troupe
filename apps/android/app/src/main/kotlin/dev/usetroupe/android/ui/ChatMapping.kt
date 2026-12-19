@@ -7,6 +7,11 @@ import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.design.AgentBrand
+import dev.usetroupe.android.core.design.AgentLogoOverride
+import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.core.design.parseAgentBrand
+import dev.usetroupe.android.core.model.AgentBrandColor
 import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.feature.chat.composer.AgentChoice
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
@@ -20,12 +25,16 @@ import dev.usetroupe.android.feature.chat.composer.OptionChoice
 import dev.usetroupe.android.feature.chat.composer.PermissionChoice
 import dev.usetroupe.android.feature.chat.composer.PermissionKind
 import dev.usetroupe.android.feature.chat.composer.PermissionRequest
+import dev.usetroupe.android.feature.chat.composer.QueuedPrompt as UiQueuedPrompt
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.EmptyHero
 import dev.usetroupe.android.feature.chat.transcript.OlderHistory
 import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
-import dev.usetroupe.android.feature.chat.composer.QueuedPrompt as UiQueuedPrompt
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * Pure projections of W2's transcript, prompt and picker state onto the F3a transcript and F4
@@ -106,7 +115,23 @@ object ChatMapping {
     }
 
     fun agents(entries: List<ComposerAgentEntry>): List<AgentChoice> =
-        entries.map { AgentChoice(id = it.configId, name = it.name, group = group(it)) }
+        entries.map { AgentChoice(id = it.configId, name = it.name, group = group(it), logo = logo(it)) }
+
+    /** The row's logo inputs (`EntryGlyph`): the stored config's icon, the registry id, the host overlay. */
+    fun logo(entry: ComposerAgentEntry): AgentLogoSpec = AgentLogoSpec(
+        templateId = entry.templateId,
+        customSvg = entry.config?.icon,
+        host = entry.hostOverride?.let { override ->
+            AgentLogoOverride(icon = override.icon, brand = override.brandColor?.let(::brand))
+        },
+    )
+
+    /** `troupe_overlay.rs` `AgentBrandColor`: the gradient is `{ light: [a, b], dark: [a, b] }`. */
+    private fun brand(color: AgentBrandColor): AgentBrand? {
+        val gradient = color.gradient as? JsonObject
+        fun stops(key: String) = (gradient?.get(key) as? JsonArray)?.map { (it as? JsonPrimitive)?.contentOrNull.orEmpty() }
+        return parseAgentBrand(color.light, color.dark, stops("light"), stops("dark"))
+    }
 
     /**
      * The chat's picker: the live controls (models, mode, effort) of [controls] on the agent the
