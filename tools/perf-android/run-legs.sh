@@ -41,15 +41,6 @@ echo "== adb devices =="
 adb devices
 echo "boot_completed=$(adb shell getprop sys.boot_completed | tr -d '\r')"
 
-component=$(adb shell pm list instrumentation | tr -d '\r' | sed -n 's/^instrumentation:\([^ ]*\).*/\1/p' | grep -i macrobenchmark | head -n 1 || true)
-if [ -z "$component" ]; then
-  echo "::error::No macrobenchmark instrumentation is installed. The harness APK did not install."
-  adb shell pm list packages | grep -i troupe || true
-  exit 1
-fi
-TEST_PKG=${component%%/*}
-echo "Harness: $component (package $TEST_PKG)"
-
 app_sha() { sha256sum "$1" | cut -d' ' -f1; }
 size_of() { stat -c%s "$1"; }
 
@@ -64,8 +55,21 @@ clear_results() {
 }
 
 clear_results
-adb install -r -t "$TEST_APK" >/dev/null
-echo "Installed the harness."
+
+# Install the harness first, then resolve its instrumentation: the component only exists once the
+# APK is on the device.
+if ! adb install -r -t "$TEST_APK"; then
+  echo "::error::The harness APK did not install: $TEST_APK"
+  exit 1
+fi
+component=$(adb shell pm list instrumentation | tr -d '\r' | sed -n 's/^instrumentation:\([^ ]*\).*/\1/p' | grep -i macrobenchmark | head -n 1 || true)
+if [ -z "$component" ]; then
+  echo "::error::The harness APK installed but registered no macrobenchmark instrumentation."
+  adb shell pm list instrumentation || true
+  adb shell pm list packages | grep -i troupe || true
+  exit 1
+fi
+echo "Harness: $component"
 
 # A discarded warm-up. The first measured leg otherwise pays for the emulator's own cold state
 # (GPU shader cache, CPU governor, the first install) and is systematically slower than the leg
@@ -92,11 +96,14 @@ if [ "$WARMUP" = "1" ]; then
   echo "Warm-up done."
 fi
 
+# The journeys save a window hierarchy and a screenshot to the harness's media dir when a step
+# fails. Pull that dir next to the leg log, so the perf-results artifact carries it.
 fail_leg() {
   local leg=$1 apk=$2
   echo "::error::Leg $leg failed on $apk"
-  adb logcat -d -t 4000 | tail -n 120 || true
-  adb shell "find /sdcard/Android -name '*.png' -o -name '*.xml' 2>/dev/null | grep -i journey | head -n 10" || true
+  adb logcat -d -t 4000 > "$LEGS_DIR/$leg-logcat.txt" 2>&1 || true
+  tail -n 120 "$LEGS_DIR/$leg-logcat.txt" || true
+  adb pull "/sdcard/Android/media/${component%%/*}" "$LEGS_DIR/$leg-device" >/dev/null 2>&1 || true
 }
 
 run_leg() {

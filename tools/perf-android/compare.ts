@@ -259,6 +259,14 @@ export function evaluate(options: GateOptions): GateResult {
   if (options.maxSpread !== undefined) {
     for (const row of rows) {
       if (row.measure.maxRatio === undefined || row.ratio === null) continue
+      // Both sides are the same code, so the ratio the gate reads is pure noise. It must stay
+      // inside the limit too, or an unrelated change would trip the rule.
+      if (Math.abs(row.ratio - 1) > options.maxSpread) {
+        failures.push({
+          kind: 'spread',
+          message: `${row.measure.journey} ${row.label} reads ${percent(row.ratio)} head against base on identical code, over the ${percentOf(options.maxSpread)} A-against-A limit`
+        })
+      }
       for (const [side, spread] of [
         ['A (base)', row.baseSpread],
         ['B (head)', row.headSpread]
@@ -374,9 +382,12 @@ export function markdown(result: GateResult, options: GateOptions): string {
     )
   }
   if (options.maxSpread !== undefined && widestSpread !== null) {
+    const widestRatio = Math.max(
+      ...gated.map((row) => (row.ratio === null ? 0 : Math.abs(row.ratio - 1)))
+    )
     lines.push('')
     lines.push(
-      `A-against-A spread across the gated metrics: ${percentOf(widestSpread)} (limit ${percentOf(options.maxSpread)}).` +
+      `A-against-A: widest gated ratio off 1 by ${percentOf(widestRatio)}, widest within-side spread ${percentOf(widestSpread)} (limit ${percentOf(options.maxSpread)} each).` +
         ' This is the noise the gate has to see through: a wider spread flaps.'
     )
   }

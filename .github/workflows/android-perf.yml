@@ -146,9 +146,9 @@ jobs:
       - name: Checkout the head
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          # `refs/pull/N/head` is the commit under review; it also works for a fork. Two commits, so
-          # a manual run can fall back to the previous one as the base.
-          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.sha }}
+          # On a pull request this is GitHub's test merge of the PR into its base, so head differs
+          # from base by exactly the PR's changes even when the branch is behind. Two commits, so the
+          # base can be read as the merge's first parent, or a manual run can fall back to HEAD^.
           fetch-depth: 2
           persist-credentials: false
 
@@ -157,14 +157,14 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           INPUT_SHA: ${{ inputs.base_sha }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           head=$(git rev-parse HEAD)
           base=""
           case "$EVENT" in
-            pull_request) base="$PR_BASE_SHA" ;;
+            pull_request) base=$(git rev-parse HEAD^1) ;;
             push) base="$PUSH_BEFORE" ;;
             workflow_dispatch) base="$INPUT_SHA" ;;
           esac
@@ -178,12 +178,15 @@ jobs:
             echo "## Perf gate"
             echo
             echo "Head \`$head\`, base \`$base\`."
+            if [ -n "$PR_HEAD_SHA" ]; then
+              echo "Head is the test merge of PR head \`$PR_HEAD_SHA\` into base, so the two differ by exactly the PR."
+            fi
             if [ "$base" = "$head" ]; then
               echo
-              echo "**A-against-A run**: both sides are the same commit, so every ratio is noise and the gate also requires the spread to stay under 5 percent."
+              echo "**A-against-A run**: both sides are the same commit, so every ratio is noise. The gate also requires every gated ratio and every within-side spread to stay under 5 percent."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "head=$head base=$base"
+          echo "head=$head base=$base pr_head=${PR_HEAD_SHA:-none}"
 
       - name: Checkout the base
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -191,15 +194,46 @@ jobs:
           ref: ${{ steps.commits.outputs.base }}
           path: base-src
           fetch-depth: 1
+          # The app's build reads nothing outside these two; the fixtures serve :core:model's tests.
+          sparse-checkout: |
+            apps/android
+            crates/troupe-protocol
           persist-credentials: false
 
+      - name: Check the base has the benchmark harness
+        id: harness
+        run: |
+          set -euo pipefail
+          # The head's harness drives the base's app, so the base app must carry the in-app bench
+          # host (`app/src/fakeHost`, wired into the `benchmark*` variants) that the journeys talk to.
+          # A base from before the harness (PR #3109), or a base branch without the Android app at
+          # all, has nothing to measure: say so and pass.
+          missing=""
+          for path in apps/android/app/src/fakeHost apps/android/macrobenchmark/build.gradle.kts apps/android/benchmark-journeys; do
+            [ -e "base-src/$path" ] || missing="$missing \`$path\`"
+          done
+          if [ -n "$missing" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Perf gate skipped::Base ${BASE_SHA} has no benchmark harness (missing:${missing//\`/}). Nothing to compare; the gate passes."
+            {
+              echo
+              echo "**Skipped: the base has no benchmark harness.** Base \`${BASE_SHA}\` lacks${missing}, so there is no base side to measure. The gate passes with this note; it compares once the base carries the harness."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          BASE_SHA: ${{ steps.commits.outputs.base }}
+
       - name: Setup JDK 17
+        if: steps.harness.outputs.present == 'true'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Gradle
+        if: steps.harness.outputs.present == 'true'
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
@@ -214,18 +248,22 @@ jobs:
         run: bun test
 
       - name: Enable KVM
+        if: steps.harness.outputs.present == 'true'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
       - name: Build the base app APK
+        if: steps.harness.outputs.present == 'true'
         run: bash tools/perf-android/gradle-with-retry.sh base-src/apps/android :app:assembleBenchmarkStaging
 
       - name: Build the head app and harness APKs
+        if: steps.harness.outputs.present == 'true'
         run: bash tools/perf-android/gradle-with-retry.sh apps/android :app:assembleBenchmarkStaging :macrobenchmark:assembleBenchmarkStaging
 
       - name: Locate the APKs and check the baseline profile
+        if: steps.harness.outputs.present == 'true'
         id: apks
         run: |
           set -euo pipefail
@@ -267,6 +305,7 @@ jobs:
           ls -la "$base_apk" "$head_apk" "$test_apk"
 
       - name: Run the four journeys ABAB on one emulator
+        if: steps.harness.outputs.present == 'true'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           BASE_APK: ${{ steps.apks.outputs.base }}
@@ -288,7 +327,7 @@ jobs:
           script: bash tools/perf-android/run-legs.sh
 
       - name: Compare base against head
-        if: ${{ !cancelled() }}
+        if: steps.harness.outputs.present == 'true'
         env:
           LEGS_DIR: ${{ runner.temp }}/perf-legs
           BASE_SHA: ${{ steps.commits.outputs.base }}
@@ -318,7 +357,7 @@ jobs:
           exit "$status"
 
       - name: Upload the results
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.harness.outputs.present == 'true' }}
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: perf-results
@@ -326,7 +365,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload the harness outputs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.harness.outputs.present == 'true' }}
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: macrobenchmark-outputs

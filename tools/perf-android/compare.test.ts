@@ -183,6 +183,25 @@ describe('the gate', () => {
     expect(narrow.ok).toBe(true)
   })
 
+  test('--max-spread fails an A-against-A pair whose two sides read more than its limit apart', async () => {
+    const data = await load('base.json')
+    const slower = (await load('base.json')) as BenchmarkData
+    for (const entry of slower.benchmarks ?? []) {
+      for (const metric of Object.values(entry.sampledMetrics ?? {})) {
+        metric.runs = (metric.runs as number[][]).map((run) => run.map((value) => value * 1.06))
+      }
+    }
+
+    const result = evaluate(options([data, data], [slower, slower], { maxSpread: 0.05 }))
+    expect(result.ok).toBe(false)
+    const messages = result.failures.map((failure) => failure.message)
+    expect(
+      messages.some((message) => message.includes('openLongChat frameOverrunMs P90 reads +6.0%'))
+    ).toBe(true)
+    // Each side is steady, so only the ratio rule fires.
+    expect(messages.some((message) => message.includes('between the two'))).toBe(false)
+  })
+
   test('--expect-identical refuses an A-against-A run whose two commits differ', async () => {
     const data = await load('base.json')
     const result = evaluate(

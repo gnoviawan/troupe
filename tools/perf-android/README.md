@@ -11,14 +11,20 @@ sides inside one runner instead of comparing a number against a stored baseline.
 
 ## What a run does
 
-1. Checks out the head, resolves the base (the PR's `base.sha`; on a push, the previous commit; on a
-   manual run, the `base_sha` input or the previous commit) and checks that commit out too.
+1. Checks out the head and resolves the base. On a pull request the head is GitHub's test merge of
+   the PR into its base and the base is that merge's first parent, so the two differ by exactly
+   the PR even when the branch is behind. On a push the base is the previous tip; on a manual run
+   it is the `base_sha` input, or the previous commit. The base is checked out beside the head.
+   If the base has no benchmark harness (`app/src/fakeHost`, `macrobenchmark`,
+   `benchmark-journeys`), for example a base from before PR #3109 or a branch without the app,
+   the job says so in the summary and passes: there is no base side to measure.
 2. Builds `:app:assembleBenchmarkStaging` from both trees, and the harness
    (`:macrobenchmark:assembleBenchmarkStaging`) from the head only. Both app APKs are R8-minified
    `benchmarkStaging` builds carrying the committed baseline profile; both are signed with the CI
    runner's debug keystore, so they install over each other.
 3. Boots one API 34 emulator and runs four legs on it: `A1` (base), `B1` (head), `A2` (base), `B2`
-   (head). Each leg installs that side's app APK, runs `coldStart`, `openLongChat`, `scrollLongChat`
+   (head). The harness APK is installed first and its instrumentation resolved from the device.
+   Each leg installs that side's app APK, runs `coldStart`, `openLongChat`, `scrollLongChat`
    and `loadOlderPages` under `CompilationMode.Partial(BaselineProfileMode.Require)` (five iterations
    each, ten cold starts), and pulls the `benchmarkData.json`. A discarded warm-up runs before `A1`.
 4. Compares the legs with `compare.ts` and appends the table to the job summary. The job fails when a
@@ -58,14 +64,17 @@ columns and restated under **Verdict** rather than painted red.
 - **On a PR:** automatic for anything touching `apps/android/**`, `tools/perf-android/**` or the
   workflow. Base is the PR's base commit.
 - **A-against-A (noise check):** dispatch the workflow on the head commit with `base_sha` set to
-  that same commit. The job then also requires the A-against-A spread of every gated metric to stay
-  under 5 % and fails if it does not.
+  that same commit, for example
+  `gh workflow run android-perf.yml --ref <branch> -f base_sha=$(git rev-parse <branch>)`. The job
+  then also requires, for every gated metric, the head-against-base ratio to stay within 5 % of 1
+  and the movement between the two legs of each side to stay under 5 %, and fails if either does
+  not.
 - **Canary:** dispatch on a scratch commit that adds a 50 ms sleep to the transcript fold; the
   `openLongChat` row must fail.
 - **The compare script on its own:**
 
   ```sh
-  cd tools/perf-android && bun test          # 10 tests over two fixed result files
+  cd tools/perf-android && bun test          # 11 tests over two fixed result files
   bun compare.ts --base A1.json --base A2.json --head B1.json --head B2.json \
     --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" --json perf-gate.json
   ```
@@ -78,7 +87,7 @@ columns and restated under **Verdict** rather than painted red.
 | File | What it is |
 | --- | --- |
 | `compare.ts` | Reads the legs, builds the table, applies the rules, writes the JSON. |
-| `compare.test.ts` | `bun test`: two fixed result files, the failing row, the A-against-A spread. |
+| `compare.test.ts` | `bun test`: two fixed result files, the failing row, the A-against-A ratio and spread. |
 | `__fixtures__/base.json` | A healthy pair of numbers. |
 | `__fixtures__/head-open-regression.json` | The same run with every open-chat frame 19 % slower. |
 | `run-legs.sh` | Installs each side's APK, runs the four journeys, pulls the JSONs (ABAB). |
