@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 28, tested 18, todo 815.
+Progress on rows that aren't skipped: no property 2, partial 29, tested 18, todo 814.
 
 ## Rows
 
@@ -315,7 +315,7 @@ Progress on rows that aren't skipped: no property 2, partial 28, tested 18, todo
 | `8e71b607f` | 2026-11-17 | #1888 | chat | needs Rune check | todo |  |  | fix(chat): float the status rail on the phone without a gutter (#1888) |
 | `3b4741ee1` | 2026-11-17 | #1884 | chat | needs review | todo |  |  | fix(chat): move an empty chat to another agent without a handoff (#1884) |
 | `37a682885` | 2026-11-17 | #1875 | chat | needs review | todo |  |  | fix(chat): consistent quick chats flow, plus chat streaming and rail polish (#1875) |
-| `c16b9e8ea` | 2026-11-16 | #1858 | chat | in scope | todo |  |  | fix(chat): show one plan in the header and replace it in place (#1858) |
+| `c16b9e8ea` | 2026-11-16 | #1858 | chat | in scope | partial | the host recognises a plan tool by its leaf name in any case, dash or namespace spelling, as the renderer's planToolLeaf does, and keeps a bounded copy of the first plan list (tested). The header's one-plan replace in the renderer: P1.2 | `a_plan_tool_is_recognised_in_any_spelling`, `a_name_that_only_contains_a_plan_name_is_not_one`, `the_durable_plan_keeps_a_bounded_copy_of_the_first_list` in `src-tauri/src/acp/session_persistence/normalize_plan_props_tests.rs` | fix(chat): show one plan in the header and replace it in place (#1858) |
 | `6cc15a9c4` | 2026-11-15 | #1853 | mcp-catalog | needs review | todo |  |  | fix(mcp-catalog): keep the source card below the search box and the list (#1853) |
 | `7bc8868d6` | 2026-11-15 | #1852 | rename-notice | needs Rune check | todo |  |  | fix(rename-notice): re-measure the notice when the window gets its real size (#1852) |
 | `cf6584222` | 2026-11-13 | #1839 | - | in scope | todo |  |  | fix: satisfy clippy 1.100 needless\_bool on Linux and Windows (#1839) |
