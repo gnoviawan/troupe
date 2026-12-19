@@ -224,9 +224,10 @@ class HostConnection(
     }
 
     /**
-     * A typed request. Waits for [ConnectionState.Connected] within the same budget; the default
-     * budget is per type (`ws-transport-timing.ts:66-95`). Not journaled: use [command] for a
-     * mutating request that must survive a reconnect.
+     * A typed request. Waits for [ConnectionState.Connected] within the same budget (failing
+     * `NotConnected` at once when refused or stopped); the default budget is per type
+     * (`ws-transport-timing.ts:66-95`). Not journaled: use [command] for a mutating request that
+     * must survive a reconnect.
      */
     suspend fun <P, R> request(
         method: WsMethod<P, R>,

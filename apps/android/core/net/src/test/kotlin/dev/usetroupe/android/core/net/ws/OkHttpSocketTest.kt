@@ -49,7 +49,11 @@ class OkHttpSocketTest {
 
     @After
     fun stop() {
-        connection?.close()
+        connection?.let { c ->
+            c.stop()
+            runBlocking { withTimeout(5_000) { c.state.first { it == ConnectionState.Offline } } }
+            c.close()
+        }
         server.close()
     }
 
@@ -123,7 +127,8 @@ class OkHttpSocketTest {
         }
     }
 
-    private fun connect(route: HostRoute, timing: WsTiming = WsTiming()): HostConnection {
+    /** A long backoff: no reconnect starts against the empty response queue before teardown. */
+    private fun connect(route: HostRoute, timing: WsTiming = WsTiming(backoffBaseMs = 60_000, backoffMaxMs = 60_000)): HostConnection {
         val c = HostConnection(
             pin = host.pin,
             route = route,
