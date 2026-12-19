@@ -3,7 +3,7 @@
 // Steer itself waits on the `steer_prompt` reply, which the recorder does not
 // reach; `prompting.test.ts` and `steer_tests.rs` cover it.
 import type { Scenario } from '../record'
-import { AGENT, chunk, ev, S, seeded, text } from './acp-fixtures'
+import { AGENT, chunk, ev, message, S, seeded, text } from './acp-fixtures'
 
 const steer = (seq: number, steerId: string | undefined = 'q-1') =>
   ev(
@@ -48,6 +48,38 @@ export const steerScenarios: Scenario[] = [
       }
     ),
     steps: [steer(3)]
+  },
+  {
+    // Another device sends the turn's prompt text again after a steer: a new
+    // turn id is a new prompt, not an echo of the older bubble.
+    name: 'a_remote_prompt_repeating_an_older_one_after_a_steer_is_kept',
+    initial: seeded(
+      { activeTurn: false, openTurnId: null },
+      {
+        messages: {
+          [S]: [
+            message('turn:t1', 'user', 'matrix hold'),
+            message('steer:q-1', 'user', 'use staging', { steered: true })
+          ]
+        }
+      }
+    ),
+    steps: [ev('_onUserPrompt', { sessionId: S, turnId: 't2', content: [text('matrix hold')] }, 5)]
+  },
+  {
+    name: 'an_echo_of_the_same_turn_after_a_steer_adds_nothing',
+    initial: seeded(
+      { activeTurn: false, openTurnId: null },
+      {
+        messages: {
+          [S]: [
+            message('turn:t1', 'user', 'matrix hold'),
+            message('steer:q-1', 'user', 'use staging', { steered: true })
+          ]
+        }
+      }
+    ),
+    steps: [ev('_onUserPrompt', { sessionId: S, turnId: 't1', content: [text('matrix hold')] }, 5)]
   },
   {
     name: 'a_steer_for_an_unknown_session_is_dropped',

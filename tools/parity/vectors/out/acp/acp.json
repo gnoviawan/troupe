@@ -219618,6 +219618,20 @@
         "timestamp": 1700000001000,
         "seq": 52401,
         "sentHere": true
+       },
+       {
+        "id": "turn:t9",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hello"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000002000,
+        "seq": 52402,
+        "hostSeq": 3
        }
       ]
      },
@@ -281171,6 +281185,380 @@
  },
  {
   "store": "acp",
+  "name": "a_remote_prompt_repeating_an_older_one_after_a_steer_is_kept",
+  "initial": {
+   "sessions": {
+    "s1": {
+     "id": "s1",
+     "agentId": "agent-1",
+     "cwd": "/work",
+     "projectId": "p1",
+     "status": "active",
+     "title": null,
+     "activeTurn": false,
+     "openTurnId": null,
+     "modes": null,
+     "models": null,
+     "configOptions": [],
+     "lastError": null,
+     "createdAt": 1
+    }
+   },
+   "messages": {
+    "s1": [
+     {
+      "id": "turn:t1",
+      "role": "user",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "matrix hold"
+       }
+      ],
+      "streaming": false,
+      "timestamp": 1
+     },
+     {
+      "id": "steer:q-1",
+      "role": "user",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "use staging"
+       }
+      ],
+      "streaming": false,
+      "timestamp": 1,
+      "steered": true
+     }
+    ]
+   },
+   "toolCalls": {},
+   "plans": {},
+   "commands": {},
+   "commandsSeq": {},
+   "sessionUsage": {},
+   "sessionIndex": [],
+   "pendingPermissions": {},
+   "pendingQuestions": {},
+   "pendingElicitations": {},
+   "pendingBrowserConsents": {},
+   "agentStatus": {},
+   "turnEndNotices": {},
+   "promptQueues": {},
+   "suppressQueueFlush": {},
+   "agentOptionsCache": {},
+   "configToLiveAgent": {},
+   "activeSessionId": null,
+   "preparedSessions": {},
+   "agentSwitches": {},
+   "agents": {},
+   "pendingSignIn": {},
+   "autoOpenBrowserUrl": {},
+   "launchingSessionIds": {},
+   "discoveredSessions": {},
+   "book": {
+    "seq": 66300,
+    "historyWatermarks": {},
+    "mcpSharedSync": true
+   }
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "_onUserPrompt",
+     "args": [
+      {
+       "sessionId": "s1",
+       "turnId": "t2",
+       "content": [
+        {
+         "type": "text",
+         "text": "matrix hold"
+        }
+       ]
+      },
+      5
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "sessions": {
+      "s1": {
+       "id": "s1",
+       "agentId": "agent-1",
+       "cwd": "/work",
+       "projectId": "p1",
+       "status": "active",
+       "title": null,
+       "activeTurn": true,
+       "openTurnId": "turn:t2",
+       "modes": null,
+       "models": null,
+       "configOptions": [],
+       "lastError": null,
+       "createdAt": 1
+      }
+     },
+     "messages": {
+      "s1": [
+       {
+        "id": "turn:t1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "matrix hold"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1
+       },
+       {
+        "id": "steer:q-1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "use staging"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1,
+        "steered": true
+       },
+       {
+        "id": "turn:t2",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "matrix hold"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1700000001000,
+        "seq": 66301,
+        "hostSeq": 5
+       }
+      ]
+     },
+     "toolCalls": {},
+     "plans": {},
+     "commands": {},
+     "commandsSeq": {},
+     "sessionUsage": {},
+     "sessionIndex": [],
+     "pendingPermissions": {},
+     "pendingQuestions": {},
+     "pendingElicitations": {},
+     "pendingBrowserConsents": {},
+     "agentStatus": {},
+     "turnEndNotices": {},
+     "promptQueues": {},
+     "suppressQueueFlush": {},
+     "agentOptionsCache": {},
+     "configToLiveAgent": {},
+     "activeSessionId": null,
+     "preparedSessions": {},
+     "agentSwitches": {},
+     "agents": {},
+     "pendingSignIn": {},
+     "autoOpenBrowserUrl": {},
+     "launchingSessionIds": {},
+     "discoveredSessions": {},
+     "book": {
+      "seq": 66301,
+      "historyWatermarks": {},
+      "mcpSharedSync": true
+     }
+    }
+   }
+  ]
+ },
+ {
+  "store": "acp",
+  "name": "an_echo_of_the_same_turn_after_a_steer_adds_nothing",
+  "initial": {
+   "sessions": {
+    "s1": {
+     "id": "s1",
+     "agentId": "agent-1",
+     "cwd": "/work",
+     "projectId": "p1",
+     "status": "active",
+     "title": null,
+     "activeTurn": false,
+     "openTurnId": null,
+     "modes": null,
+     "models": null,
+     "configOptions": [],
+     "lastError": null,
+     "createdAt": 1
+    }
+   },
+   "messages": {
+    "s1": [
+     {
+      "id": "turn:t1",
+      "role": "user",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "matrix hold"
+       }
+      ],
+      "streaming": false,
+      "timestamp": 1
+     },
+     {
+      "id": "steer:q-1",
+      "role": "user",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "use staging"
+       }
+      ],
+      "streaming": false,
+      "timestamp": 1,
+      "steered": true
+     }
+    ]
+   },
+   "toolCalls": {},
+   "plans": {},
+   "commands": {},
+   "commandsSeq": {},
+   "sessionUsage": {},
+   "sessionIndex": [],
+   "pendingPermissions": {},
+   "pendingQuestions": {},
+   "pendingElicitations": {},
+   "pendingBrowserConsents": {},
+   "agentStatus": {},
+   "turnEndNotices": {},
+   "promptQueues": {},
+   "suppressQueueFlush": {},
+   "agentOptionsCache": {},
+   "configToLiveAgent": {},
+   "activeSessionId": null,
+   "preparedSessions": {},
+   "agentSwitches": {},
+   "agents": {},
+   "pendingSignIn": {},
+   "autoOpenBrowserUrl": {},
+   "launchingSessionIds": {},
+   "discoveredSessions": {},
+   "book": {
+    "seq": 66400,
+    "historyWatermarks": {},
+    "mcpSharedSync": true
+   }
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "_onUserPrompt",
+     "args": [
+      {
+       "sessionId": "s1",
+       "turnId": "t1",
+       "content": [
+        {
+         "type": "text",
+         "text": "matrix hold"
+        }
+       ]
+      },
+      5
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "sessions": {
+      "s1": {
+       "id": "s1",
+       "agentId": "agent-1",
+       "cwd": "/work",
+       "projectId": "p1",
+       "status": "active",
+       "title": null,
+       "activeTurn": false,
+       "openTurnId": null,
+       "modes": null,
+       "models": null,
+       "configOptions": [],
+       "lastError": null,
+       "createdAt": 1
+      }
+     },
+     "messages": {
+      "s1": [
+       {
+        "id": "turn:t1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "matrix hold"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1
+       },
+       {
+        "id": "steer:q-1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "use staging"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1,
+        "steered": true
+       }
+      ]
+     },
+     "toolCalls": {},
+     "plans": {},
+     "commands": {},
+     "commandsSeq": {},
+     "sessionUsage": {},
+     "sessionIndex": [],
+     "pendingPermissions": {},
+     "pendingQuestions": {},
+     "pendingElicitations": {},
+     "pendingBrowserConsents": {},
+     "agentStatus": {},
+     "turnEndNotices": {},
+     "promptQueues": {},
+     "suppressQueueFlush": {},
+     "agentOptionsCache": {},
+     "configToLiveAgent": {},
+     "activeSessionId": null,
+     "preparedSessions": {},
+     "agentSwitches": {},
+     "agents": {},
+     "pendingSignIn": {},
+     "autoOpenBrowserUrl": {},
+     "launchingSessionIds": {},
+     "discoveredSessions": {},
+     "book": {
+      "seq": 66401,
+      "historyWatermarks": {},
+      "mcpSharedSync": true
+     }
+    }
+   }
+  ]
+ },
+ {
+  "store": "acp",
   "name": "a_steer_for_an_unknown_session_is_dropped",
   "initial": {
    "sessions": {},
@@ -281202,7 +281590,7 @@
    "launchingSessionIds": {},
    "discoveredSessions": {},
    "book": {
-    "seq": 66300,
+    "seq": 66500,
     "historyWatermarks": {},
     "mcpSharedSync": true
    }
@@ -281259,7 +281647,7 @@
      "launchingSessionIds": {},
      "discoveredSessions": {},
      "book": {
-      "seq": 66300,
+      "seq": 66500,
       "historyWatermarks": {},
       "mcpSharedSync": true
      }
