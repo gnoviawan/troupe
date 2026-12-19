@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -235,41 +236,45 @@ private fun ChangeRow(file: ChangedFile, onOpen: () -> Unit) {
     val deleted = file.status == ChangedFileStatus.Deleted
     val interaction = remember { MutableInteractionSource() }
     val label = file.status?.let { "${file.path}, ${it.label}" } ?: file.path
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = ChatRowMinHeight)
-            .background(if (deleted) androidx.compose.ui.graphics.Color.Transparent else pressFill(interaction), TroupeRadii.MdShape)
-            .then(
-                if (deleted) {
-                    Modifier
-                } else {
-                    Modifier.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onOpen)
-                },
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // The name keeps its width up to 70% of the row (`max-w-[70%] shrink-0`); the folder takes the rest.
+        val nameMax = (maxWidth - 20.dp) * 0.7f
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = ChatRowMinHeight)
+                .background(if (deleted) androidx.compose.ui.graphics.Color.Transparent else pressFill(interaction), TroupeRadii.MdShape)
+                .then(
+                    if (deleted) {
+                        Modifier
+                    } else {
+                        Modifier.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onOpen)
+                    },
+                )
+                .semantics(mergeDescendants = true) { contentDescription = label }
+                .padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(TroupeIcons.File, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
+            Text(
+                changedFileName(file.path),
+                style = type.row,
+                color = if (deleted) colors.mutedForeground else colors.secondaryForeground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = nameMax),
             )
-            .semantics(mergeDescendants = true) { contentDescription = label }
-            .padding(horizontal = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(TroupeIcons.File, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
-        Text(
-            changedFileName(file.path),
-            style = type.row,
-            color = if (deleted) colors.mutedForeground else colors.secondaryForeground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false).widthIn(max = 240.dp),
-        )
-        Text(
-            file.dir,
-            style = type.row,
-            color = colors.mutedForeground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        CountLane(file)
+            Text(
+                file.dir,
+                style = type.row,
+                color = colors.mutedForeground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            CountLane(file)
+        }
     }
 }
 
