@@ -380,6 +380,7 @@ async fn resume_after_complete_loads_kept_session_and_returns_to_running() {
             workspace_mode: entry.workspace.mode,
             session_id: entry.session_id.clone().unwrap(),
             capture: entry.capture.clone(),
+            recovery_epoch: None,
         };
         drop(ledger);
         let mut current = profile.clone();
