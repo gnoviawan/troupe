@@ -11,6 +11,7 @@ use parking_lot::Mutex;
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::{AcpManager, StartedPrompt};
 use crate::acp::orchestrator::engine::OrchestratorEngine;
+use crate::acp::orchestrator::ledger::LedgerEntry;
 use crate::acp::orchestrator::run::{
     bounded, ChildRun, QueuedPrompt, RunBody, RunEnd, RunId, StopError, StopOrigin, StopOutcome,
 };
@@ -81,6 +82,7 @@ impl OrchestratorEngine {
                 .or_else(|| ledger.starting.get(run).map(|start| start.root.clone()));
             if !announced {
                 ledger.remove(run);
+                self.durable.remove(run.as_str());
             } else if let Some(entry) = ledger.runs.get_mut(run) {
                 if worktree.is_some() {
                     entry.workspace.path = None;
@@ -106,7 +108,7 @@ impl OrchestratorEngine {
                 RunEnd::Cancelled => TaskRunOutcome::Cancelled {
                     at_ms: now_millis(),
                 },
-                RunEnd::Failed(_) => TaskRunOutcome::Failed {
+                RunEnd::Failed(_) | RunEnd::Interrupted => TaskRunOutcome::Failed {
                     at_ms: now_millis(),
                 },
             };
@@ -309,7 +311,7 @@ impl OrchestratorEngine {
             };
             let should_wake = match (&end, entry.stop_origin) {
                 (_, Some(StopOrigin::ChatClosed)) => false,
-                (RunEnd::Completed | RunEnd::Failed(_), _) => true,
+                (RunEnd::Completed | RunEnd::Failed(_) | RunEnd::Interrupted, _) => true,
                 (RunEnd::Cancelled, None) => true,
                 (RunEnd::Cancelled, Some(StopOrigin::Parent | StopOrigin::User)) => false,
             };
@@ -338,7 +340,9 @@ impl OrchestratorEngine {
                     at_ms: settled_at,
                 },
                 RunEnd::Cancelled => TaskRunOutcome::Cancelled { at_ms: settled_at },
-                RunEnd::Failed(_) => TaskRunOutcome::Failed { at_ms: settled_at },
+                RunEnd::Failed(_) | RunEnd::Interrupted => {
+                    TaskRunOutcome::Failed { at_ms: settled_at }
+                }
             };
             let graph_effects = self.note_task_graph_settle(&root, run, graph_outcome);
             let wake_draft = (should_wake && entry.parent_run.is_none()).then(|| {
@@ -360,6 +364,8 @@ impl OrchestratorEngine {
                     },
                 )
             });
+            self.durable
+                .upsert(LedgerEntry::from_run(entry), settled_at);
             ledger.evict_settled(&root);
             // A full idle window starts at the settle, not at the parent's
             // last own turn.
@@ -398,6 +404,10 @@ impl OrchestratorEngine {
             let mut ledger = self.ledger.lock();
             if let Some(entry) = ledger.runs.get_mut(run) {
                 entry.workspace.diff_stat = Some(diff_stat);
+                if !entry.is_live() {
+                    self.durable
+                        .upsert(LedgerEntry::from_run(entry), now_millis());
+                }
             }
         }
         if self
@@ -630,6 +640,8 @@ impl OrchestratorEngine {
                     let _ = waiter.send(());
                 }
                 let root = entry.root.clone();
+                self.durable
+                    .upsert(LedgerEntry::from_run(entry), now_millis());
                 let (_, record, content) = settle_card(entry);
                 self.note_task_graph_settle(
                     &root,

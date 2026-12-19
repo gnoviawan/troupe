@@ -19,9 +19,10 @@ use crate::acp::subagents::{
 const MAX_SETTLED_PER_CHAT: usize = 64;
 
 /// Host-minted run id, `sub-<12 hex>`: wide enough that an id is never
-/// reused, though the ledger forgets evicted runs and a restart forgets
-/// all. Also the record id the renderer stops and looks up; the dispatch
-/// tool call id is `termul-subagent:<run id>`.
+/// reused, though the in-memory ledger forgets evicted runs (the durable
+/// ledger, `ledger.rs`, keeps them across restarts for a while). Also the
+/// record id the renderer stops and looks up; the dispatch tool call id is
+/// `termul-subagent:<run id>`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RunId(pub String);
 
@@ -49,7 +50,14 @@ pub(crate) enum RunEnd {
     Completed,
     Cancelled,
     Failed(String),
+    /// The host stopped while the run worked (restored from the durable
+    /// ledger at boot). Not terminal: the engine resumes it.
+    Interrupted,
 }
+
+/// Why an interrupted run is not running, as status and the card report it.
+pub(crate) const INTERRUPTED_ERROR: &str =
+    "the host restarted while this subagent was working; Troupe is resuming it";
 
 /// Who asked to stop a run before it settled, so the wake policy knows whether
 /// a `Cancelled` settle was requested by the parent, the user, or a closing
@@ -70,6 +78,7 @@ impl RunEnd {
             Self::Completed => SubagentEndReason::Completed,
             Self::Cancelled => SubagentEndReason::Cancelled,
             Self::Failed(_) => SubagentEndReason::Failed,
+            Self::Interrupted => SubagentEndReason::Unexplained,
         }
     }
 }
@@ -248,12 +257,24 @@ impl ChildRun {
                 RunEnd::Completed => RunState::Completed,
                 RunEnd::Cancelled => RunState::Cancelled,
                 RunEnd::Failed(_) => RunState::Failed,
+                RunEnd::Interrupted => RunState::Interrupted,
             },
         }
     }
 
     pub(crate) fn is_live(&self) -> bool {
         !matches!(self.body, RunBody::Settled { .. })
+    }
+
+    /// Restored at boot and waiting to be resumed.
+    pub(crate) fn is_interrupted(&self) -> bool {
+        matches!(
+            self.body,
+            RunBody::Settled {
+                end: RunEnd::Interrupted,
+                ..
+            }
+        )
     }
 
     /// Settle: the first caller wins, so a repeated end report changes
@@ -353,6 +374,7 @@ impl ChildRun {
                     reason: end.reason(),
                     error: match end {
                         RunEnd::Failed(error) => Some(bounded(error, MAX_TEXT_CHARS)),
+                        RunEnd::Interrupted => Some(INTERRUPTED_ERROR.to_string()),
                         _ => None,
                     },
                 },
@@ -396,6 +418,10 @@ impl ChildRun {
             state: self.state(),
             title: self.title.clone(),
             ended_at: match &self.body {
+                RunBody::Settled {
+                    end: RunEnd::Interrupted,
+                    ..
+                } => None,
                 RunBody::Settled { at_ms, .. } => Some(*at_ms),
                 _ => None,
             },
@@ -405,6 +431,10 @@ impl ChildRun {
                     end: RunEnd::Failed(error),
                     ..
                 } => Some(bounded(error, MAX_TEXT_CHARS)),
+                RunBody::Settled {
+                    end: RunEnd::Interrupted,
+                    ..
+                } => Some(INTERRUPTED_ERROR.to_string()),
                 _ => None,
             },
             workspace: Some(self.workspace.clone()),
@@ -434,6 +464,8 @@ pub enum RunState {
     Completed,
     Cancelled,
     Failed,
+    /// The host restarted while the run worked; it resumes on its own.
+    Interrupted,
 }
 
 impl RunState {
@@ -489,160 +521,10 @@ pub struct StartRequest {
     pub(crate) model: Option<String>,
 }
 
-/// A start the engine refused, or could not deliver.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StartError {
-    Disabled,
-    /// `allowed`: the profile ids a start may name, for the error text.
-    UnknownAgent {
-        agent: String,
-        allowed: Vec<String>,
-    },
-    AgentNotAllowed(String),
-    Capacity {
-        max: u32,
-    },
-    Depth {
-        max: u8,
-    },
-    /// Names the field, never the value.
-    InvalidInput(&'static str),
-    WorkspaceUnavailable(String),
-    SpawnFailed(String),
-}
-
-impl std::fmt::Display for StartError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Disabled => f.write_str("subagents are disabled in the settings"),
-            Self::UnknownAgent { agent, allowed } if allowed.is_empty() => write!(
-                f,
-                "unknown agent {agent}; subagent_list_agents lists the agentIds you can start"
-            ),
-            Self::UnknownAgent { agent, allowed } => write!(
-                f,
-                "unknown agent {agent}; the agentIds you can start are {}",
-                allowed.join(", ")
-            ),
-            Self::AgentNotAllowed(agent) => write!(f, "agent {agent} is not allowed"),
-            Self::Capacity { max } => write!(f, "too many running subagents (max {max})"),
-            Self::Depth { max } => write!(f, "the subagent depth limit is {max}"),
-            Self::InvalidInput(field) => write!(f, "invalid {field}"),
-            Self::WorkspaceUnavailable(error) => f.write_str(error),
-            Self::SpawnFailed(error) => write!(f, "could not start the subagent: {error}"),
-        }
-    }
-}
-
-/// A lookup that named no run of the caller's chat.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RunLookupError;
-
-/// The outcome of `wait`.
-#[derive(Debug)]
-pub enum WaitOutcome {
-    Settled(Box<RunSummary>),
-    /// The budget ended; an outcome, never an error.
-    TimedOut {
-        state: RunState,
-    },
-}
-
-/// The outcome of `stop`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopOutcome {
-    Sent,
-    AlreadyEnded,
-}
-
-/// Why `message_parent` was refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MessageParentError {
-    /// The calling session is not an orchestrated sub-agent.
-    NotASubagent,
-    /// A nested sub-agent must report to its own parent run, not the root chat.
-    Nested,
-}
-
-impl std::fmt::Display for MessageParentError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotASubagent => f.write_str("this session is not an orchestrated sub-agent"),
-            Self::Nested => f.write_str("only a depth-1 sub-agent can message its orchestrator"),
-        }
-    }
-}
-
-/// A stop the engine could not deliver.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StopError {
-    /// No run of the caller's chat has this id.
-    NotFound,
-}
-
-impl std::fmt::Display for StopError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotFound => f.write_str("no such subagent in this chat"),
-        }
-    }
-}
-
-/// What `send` was asked for.
-#[derive(Debug, Clone)]
-pub struct SendRequest {
-    pub(crate) subagent_id: String,
-    pub(crate) message: String,
-    pub(crate) interrupt: bool,
-}
-
-/// The outcome of `subagent_send`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SendOutcome {
-    pub(crate) run: RunId,
-    pub(crate) state: RunState,
-    /// True when queued onto a running subagent; false when an idle run was
-    /// resumed and started immediately.
-    pub(crate) queued: bool,
-}
-
-/// A `subagent_send` the engine refused or could not deliver.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SendError {
-    /// No run of the caller's chat has this id.
-    NotFound,
-    /// Names the invalid field, never its value.
-    InvalidInput(&'static str),
-    Disabled,
-    UnknownAgent(String),
-    AgentNotAllowed(String),
-    Capacity {
-        max: u32,
-    },
-    Busy(&'static str),
-    NotResumable(&'static str),
-    SessionUnloadable(String),
-    SpawnFailed(String),
-}
-
-impl std::fmt::Display for SendError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotFound => f.write_str("no such subagent in this chat"),
-            Self::InvalidInput(field) => write!(f, "invalid {field}"),
-            Self::Disabled => f.write_str("subagents are disabled in the settings"),
-            Self::UnknownAgent(agent) => write!(f, "unknown agent {agent}"),
-            Self::AgentNotAllowed(agent) => write!(f, "agent {agent} is not allowed"),
-            Self::Capacity { max } => write!(f, "too many running subagents (max {max})"),
-            Self::Busy(reason) => f.write_str(reason),
-            Self::NotResumable(reason) => f.write_str(reason),
-            Self::SessionUnloadable(error) => {
-                write!(f, "could not reload the subagent session: {error}")
-            }
-            Self::SpawnFailed(error) => write!(f, "could not resume the subagent: {error}"),
-        }
-    }
-}
+pub use super::outcomes::{
+    MessageParentError, RunLookupError, SendError, SendOutcome, SendRequest, StartError, StopError,
+    StopOutcome, WaitOutcome,
+};
 
 /// A start in flight, from the capacity check until `start` returns. It
 /// holds a capacity slot, and a closing chat or a dying parent agent
@@ -763,10 +645,11 @@ impl RunLedger {
                 ids.iter()
                     .enumerate()
                     .filter_map(|(order, id)| {
-                        let run = self
-                            .runs
-                            .get(id)
-                            .filter(|run| !run.is_live() && !self.starting.contains_key(id))?;
+                        let run = self.runs.get(id).filter(|run| {
+                            !run.is_live()
+                                && !run.is_interrupted()
+                                && !self.starting.contains_key(id)
+                        })?;
                         Some(((run.ended_at_ms(), order), id))
                     })
                     .min_by_key(|(key, _)| *key)
@@ -789,7 +672,9 @@ impl RunLedger {
     }
 
     fn is_settled(&self, id: &RunId) -> bool {
-        self.runs.get(id).is_some_and(|run| !run.is_live())
+        self.runs
+            .get(id)
+            .is_some_and(|run| !run.is_live() && !run.is_interrupted())
     }
 
     /// The live and settled runs of `root`: live first, then settled newest

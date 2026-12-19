@@ -84,6 +84,7 @@ fn state_name(state: RunState) -> &'static str {
         RunState::Completed => "completed",
         RunState::Cancelled => "cancelled",
         RunState::Failed => "failed",
+        RunState::Interrupted => "interrupted",
     }
 }
 
