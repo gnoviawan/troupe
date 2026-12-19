@@ -12,9 +12,11 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,20 +43,26 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.PopoverAnchor
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeDurations
@@ -66,6 +74,8 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.fadeEnd
 import dev.usetroupe.android.core.design.hairlineTop
+import dev.usetroupe.android.core.design.popoverAnchor
+import dev.usetroupe.android.core.design.troupeShadow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -76,11 +86,14 @@ import kotlinx.coroutines.launch
  * - The panel is full width, `background`, with the top safe-area inset. It slides in over 300ms
  *   and out over 200ms on the drawer ease, over an `overlay` scrim at 80%.
  * - Header: the project row (avatar, name, `branch · mode`, chevron) beside the 44dp ✕; then the
- *   host row (Server icon, name, chevron); the section track (Chats only in v1, so it is omitted);
- *   the search field; the scrolling chat list; and the footer (Settings, New chat).
+ *   host row (Server icon, name, chevron); the section track; the search field; the scrolling chat
+ *   list; and the footer (Settings, New chat).
  * - Swipe left to dismiss: 8dp slop, horizontal axis lock only, 1:1 tracking, a 0.2x rightward
  *   rubber band, and a release past min(80dp, 20% of the width) or faster than 0.15dp/ms closes it.
  *   System back closes it too.
+ * - [hostPicker] draws the computer picker, a popover under the host row (`HostSwitcher` in the
+ *   drawer, `MobileShellDrawer.tsx:414-418`), as the last child of the panel; it gets the host
+ *   row's anchor.
  */
 @Composable
 fun MobileShellDrawerOverlay(
@@ -88,12 +101,14 @@ fun MobileShellDrawerOverlay(
     state: ShellUiState,
     onEvent: (ShellEvent) -> Unit,
     modifier: Modifier = Modifier,
+    hostPicker: @Composable BoxScope.(PopoverAnchor) -> Unit = {},
 ) {
     val colors = TroupeTheme.colors
     val reduced = TroupeTheme.reducedMotion
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val dismiss by rememberUpdatedState { onEvent(ShellEvent.CloseDrawer) }
+    val hostAnchor = remember { PopoverAnchor() }
 
     val progress = remember { Animatable(if (open && reduced) 1f else 0f) }
     var rendered by remember { mutableStateOf(open) }
@@ -222,27 +237,31 @@ fun MobileShellDrawerOverlay(
                     }
                 },
         ) {
-            Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                DrawerHeader(state = state, onEvent = onEvent)
-                DrawerHostRow(state = state, onEvent = onEvent)
-                DrawerSearch(
-                    query = state.search,
-                    onQueryChange = { onEvent(ShellEvent.SetSearch(it)) },
-                )
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    DrawerChatList(
-                        model = state.chatList,
-                        nowMs = state.nowMs,
-                        moreChats = state.moreChats,
-                        onEvent = onEvent,
+            Box(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                    DrawerHeader(state = state, onEvent = onEvent)
+                    DrawerHostRow(state = state, anchor = hostAnchor, onEvent = onEvent)
+                    DrawerSectionTrack()
+                    DrawerSearch(
+                        query = state.search,
+                        onQueryChange = { onEvent(ShellEvent.SetSearch(it)) },
                     )
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        DrawerChatList(
+                            model = state.chatList,
+                            nowMs = state.nowMs,
+                            moreChats = state.moreChats,
+                            onEvent = onEvent,
+                        )
+                    }
+                    DrawerFooter(state = state, onEvent = onEvent)
                 }
-                DrawerFooter(state = state, onEvent = onEvent)
+                hostPicker(hostAnchor)
             }
         }
     }
@@ -319,7 +338,7 @@ private fun DrawerHeader(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
 
 /** The host row (`HostSwitcher variant="row"`, `components/HostSwitcher.tsx:600-616`). */
 @Composable
-private fun DrawerHostRow(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
+private fun DrawerHostRow(state: ShellUiState, anchor: PopoverAnchor, onEvent: (ShellEvent) -> Unit) {
     val colors = TroupeTheme.colors
     val interaction = remember { MutableInteractionSource() }
     Row(
@@ -328,6 +347,7 @@ private fun DrawerHostRow(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
             .padding(horizontal = 8.dp)
             .padding(bottom = 4.dp)
             .testTag("host-row")
+            .popoverAnchor(anchor)
             .heightIn(min = 40.dp)
             .background(pressedRowFill(interaction), TroupeRadii.LgShape)
             .clickable(
@@ -363,6 +383,73 @@ private fun DrawerHostRow(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
         )
     }
 }
+
+/** One section tab of the drawer's track (`SECTION_NAV`, `MobileShellDrawer.tsx:94-104`). */
+private enum class DrawerSection(val label: String, val icon: ImageVector, val onAndroid: Boolean) {
+    Chats("Chats", TroupeIcons.MessageSquare, onAndroid = true),
+    Terminals("Terminals", TroupeIcons.Terminal, onAndroid = false),
+    Editors("Editors", TroupeIcons.FileCode, onAndroid = false),
+    GitHub("GitHub", TroupeIcons.Github, onAndroid = false),
+}
+
+/**
+ * The section track (`MobileShellDrawer.tsx:419-458`): four equal 44dp icon tabs in a `secondary`
+ * pill with 4dp padding, the current one on `background` with `shadow-sm`. Chats is the only
+ * section this app lists, so it is always current; the other three show where the PWA keeps them
+ * but are disabled at half opacity rather than tappable with nothing behind them.
+ */
+@Composable
+private fun DrawerSectionTrack() {
+    val colors = TroupeTheme.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .padding(bottom = 8.dp)
+            .testTag("drawer-sections")
+            .background(colors.secondary, TroupeRadii.Full)
+            .padding(4.dp)
+            .semantics { contentDescription = "Sections" },
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DrawerSection.entries.forEach { section ->
+            val current = section == DrawerSection.Chats
+            Box(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .then(
+                        if (current) {
+                            Modifier.troupeShadow(TroupeTheme.shadows.sm, TroupeRadii.Full, fill = colors.background)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .alpha(if (section.onAndroid) 1f else DISABLED_ALPHA)
+                    .semantics {
+                        contentDescription = section.label
+                        if (current) selected = true
+                        if (!section.onAndroid) {
+                            disabled()
+                            stateDescription = "Not available on Android"
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    section.icon,
+                    contentDescription = null,
+                    tint = if (current) colors.foreground else colors.mutedForeground,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+/** `disabled:opacity-50`, the web's disabled control. */
+private const val DISABLED_ALPHA = 0.5f
 
 /** The search field: 44dp, `secondary`, fully rounded, 16sp text, a 14dp glyph and a clear ✕. */
 @Composable
@@ -430,6 +517,13 @@ private fun DrawerSearch(
     }
 }
 
+/**
+ * The footer's icon slots this app does not fill: Snapshots, Git history and Automations
+ * (`MobileShellDrawer.tsx:555-603`). They stay empty so Settings keeps its slot's width at the
+ * left edge, as on the PWA, instead of stretching across the row.
+ */
+private const val FOOTER_SLOTS_NOT_ON_ANDROID = 3
+
 /** The pinned footer: Settings, then the primary New chat pill (`MobileShellDrawer.tsx:542-614`). */
 @Composable
 private fun DrawerFooter(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
@@ -449,6 +543,7 @@ private fun DrawerFooter(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
             onClick = { onEvent(ShellEvent.OpenSettings) },
             modifier = Modifier.weight(1f).testTag("drawer-settings"),
         )
+        Spacer(Modifier.weight(FOOTER_SLOTS_NOT_ON_ANDROID.toFloat()))
         TroupeButton(
             text = "New chat",
             onClick = { onEvent(ShellEvent.NewChat) },

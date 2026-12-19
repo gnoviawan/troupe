@@ -87,21 +87,27 @@ internal val ComposerCardShape = RoundedCornerShape(20.dp)
 /** Toolbar controls: 36dp, radius 10 (`ComposerAddSheet.tsx:165`, `ComposerSendButton.tsx:43-47`). */
 internal val ControlShape = RoundedCornerShape(10.dp)
 
-/** The composer side gutter: 16dp, or the side safe area when it is wider. */
-internal const val GUTTER_DP = 16
+/** The launcher's side gutter: 16dp, or the side safe area when it is wider. */
+internal val LauncherGutter = 16.dp
 
 /**
- * The composer root's padding: [top], max(16dp, side insets), and 16dp above whichever of the
+ * The chat composer's side gutter: 12dp, or the side safe area when it is wider. `ChatInputBar`
+ * puts `pl-[max(0.75rem,…)]` after `COMPOSER_PHONE_GUTTER_X`, so the 12dp wins on the phone.
+ */
+internal val ChatGutter = 12.dp
+
+/**
+ * The composer root's padding: [top], max([gutter], side insets), and 16dp above whichever of the
  * keyboard and the navigation bar is taller (their union, never the sum).
  */
 @Composable
-internal fun composerRootPadding(top: Dp = 12.dp): PaddingValues {
+internal fun composerRootPadding(gutter: Dp, top: Dp = 12.dp): PaddingValues {
     val dir = LocalLayoutDirection.current
     val sides = WindowInsets.displayCutout.union(WindowInsets.navigationBars).asPaddingValues()
     val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues().calculateBottomPadding()
     return PaddingValues(
-        start = max(GUTTER_DP.dp, sides.calculateStartPadding(dir)),
-        end = max(GUTTER_DP.dp, sides.calculateEndPadding(dir)),
+        start = max(gutter, sides.calculateStartPadding(dir)),
+        end = max(gutter, sides.calculateEndPadding(dir)),
         top = top,
         bottom = 16.dp + bottom,
     )

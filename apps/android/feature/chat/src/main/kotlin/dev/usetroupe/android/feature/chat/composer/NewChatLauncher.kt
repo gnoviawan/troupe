@@ -75,7 +75,7 @@ fun NewChatLauncherScreen(
     if (autoFocus) {
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     }
-    val root = composerRootPadding(top = 0.dp)
+    val root = composerRootPadding(LauncherGutter, top = 0.dp)
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(modifier.fillMaxSize().background(colors.background)) {
         Column(Modifier.fillMaxSize().padding(root)) {

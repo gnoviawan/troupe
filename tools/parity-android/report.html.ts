@@ -129,9 +129,7 @@ export function renderReport(results: ScreenResult[], meta = ''): string {
 ${index}
 </tbody></table>
 <h2>Known parity nits</h2>
-<ul>
-${nits}
-</ul>
+${nits ? `<ul>\n${nits}\n</ul>` : '<p class="muted">None.</p>'}
 ${rows}
 </body></html>
 `
@@ -155,6 +153,6 @@ ${lines.join('\n')}
 
 ### Known parity nits
 
-${KNOWN_NITS.map((nit) => `- **${nit.id}** (${nit.screen}, \`${nit.tag}\`): ${nit.note}`).join('\n')}
+${KNOWN_NITS.map((nit) => `- **${nit.id}** (${nit.screen}, \`${nit.tag}\`): ${nit.note}`).join('\n') || 'None.'}
 `
 }

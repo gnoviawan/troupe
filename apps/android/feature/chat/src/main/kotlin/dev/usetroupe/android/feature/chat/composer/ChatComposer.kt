@@ -56,7 +56,7 @@ fun ComposerScreen(
 }
 
 /**
- * The phone composer dock (`ChatInputBar.tsx:681-905`): 16dp gutter, 12dp top, 16dp above the
+ * The phone composer dock (`ChatInputBar.tsx:681-905`): 12dp gutter, 12dp top, 16dp above the
  * keyboard or navigation bar. Inside the radius-20 popover card, top to bottom: the notice band,
  * queued prompts, the approval prompt, the input row and the toolbar. A pending agent question
  * replaces the card (`AgentChatPanel.tsx:1091-1130`).
@@ -70,7 +70,7 @@ fun ChatComposer(
 ) {
     val question = state.question
     Column(
-        modifier.fillMaxWidth().padding(composerRootPadding()),
+        modifier.fillMaxWidth().padding(composerRootPadding(ChatGutter)),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (question != null) {
