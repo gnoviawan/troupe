@@ -347,9 +347,11 @@ impl State {
         };
         let count = matches.len();
         let draft = self.draft_mut(host);
-        // The ranked file rows can move whole sections, so a highlight set
-        // before they landed would point at a different row.
-        draft.highlight = 0;
+        // New file rows can move whole sections, so a highlight set before
+        // they landed would point at a different row. The same rows keep it.
+        if draft.mention_search.matches != matches {
+            draft.highlight = 0;
+        }
         draft.mention_search.pending = false;
         draft.mention_search.matches = matches;
         log::info!("[composer] mention file search returned {count} matches");

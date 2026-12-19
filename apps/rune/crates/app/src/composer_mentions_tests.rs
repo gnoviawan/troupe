@@ -514,3 +514,17 @@ fn landing_file_hits_move_the_highlight_back_to_the_top() {
     );
     assert_eq!(s.draft(&host).expect("draft").highlight, 0, "the ranked rows can reorder sections, so the highlight restarts at the best row");
 }
+
+#[test]
+fn an_empty_file_answer_keeps_the_highlight() {
+    let (mut s, host) = chat();
+    let root = s.root_of(&host).expect("chat-1 is in alpha");
+    s.draft_mut(&host).edit.insert("@review");
+    s.composer_changed(&host);
+    let generation = s.draft(&host).expect("draft").mention_search.generation;
+    s.draft_mut(&host).mention_search.pending = true;
+    s.draft_mut(&host).highlight = 2;
+
+    s.mention_searched(&host, generation, &root, Ok(json!({ "files": [], "truncated": false })));
+    assert_eq!(s.draft(&host).expect("draft").highlight, 2, "no file rows landed, so the rows and the highlight stay put");
+}
