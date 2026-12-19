@@ -24,6 +24,7 @@ dependencyResolutionManagement {
 rootProject.name = "troupe-ios-spike"
 
 include(":core:model")
+project(":core").projectDir = file("../android/core")
 project(":core:model").projectDir = file("../android/core/model")
 
 // Variant A: the shared store and fake host, exported to Swift through SKIE as TroupeCore.
