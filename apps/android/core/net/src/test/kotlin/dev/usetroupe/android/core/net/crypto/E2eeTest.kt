@@ -3,13 +3,16 @@ package dev.usetroupe.android.core.net.crypto
 import dev.usetroupe.android.core.net.crypto.CryptoVectors.Fixed
 import dev.usetroupe.android.core.net.crypto.CryptoVectors.hex
 import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -249,6 +252,19 @@ class E2eeTest {
         for (text in texts) assertEquals(text, client.open(hostSession.seal(text)))
         val decoded = RelayFraming.decode(client.open(hostSession.seal(RelayFraming.encodeBinary(bytes))))
         assertArrayEquals(bytes, (decoded as RelayPlaintext.Binary).bytes)
+    }
+
+    @Test
+    fun negative_a_client_ephemeral_key_on_another_curve_is_an_e2ee_failure() {
+        val p384 = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp384r1")) }.generateKeyPair()
+        assertFailure(E2eeFailure.InvalidKey) { E2eeClient.accept(Fixed.hello(), Fixed.HOST_ID, Fixed.HOST_SPKI, p384) }
+    }
+
+    @Test
+    fun a_fresh_ephemeral_key_is_generated_when_none_is_given() {
+        val first = E2eeClient.accept(Fixed.hello(), Fixed.HOST_ID, Fixed.HOST_SPKI).clientFrame
+        val second = E2eeClient.accept(Fixed.hello(), Fixed.HOST_ID, Fixed.HOST_SPKI).clientFrame
+        assertNotEquals(first, second)
     }
 
     @Test

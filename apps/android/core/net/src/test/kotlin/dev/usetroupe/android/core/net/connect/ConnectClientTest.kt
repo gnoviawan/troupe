@@ -1,5 +1,9 @@
 package dev.usetroupe.android.core.net.connect
 
+import dev.usetroupe.android.core.net.crypto.Base64Url
+import dev.usetroupe.android.core.net.crypto.ConnectDpop
+import dev.usetroupe.android.core.net.crypto.EcdsaP1363
+import dev.usetroupe.android.core.net.crypto.P256
 import java.util.Base64
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -212,7 +216,7 @@ class ConnectClientTest : ConnectMockServerTest() {
     @Test
     fun createGrantSendsADpopProofBoundToTheDeviceKey() = runBlocking {
         enqueue(200, grantBody)
-        val signer = RecordingSigner(publicSpki = "device-spki-for-host-lan")
+        val signer = RecordingSigner()
 
         val grant =
             client(clock = { FIXED_NOW_MS })
@@ -233,7 +237,6 @@ class ConnectClientTest : ConnectMockServerTest() {
 
         val dpop = request.headers["X-Troupe-Dpop"].orEmpty().split(".")
         assertEquals(2, dpop.size)
-        assertEquals("raw-signature-b64url", dpop[1])
         assertEquals("troupe-connect-dpop-v1\n${dpop[0]}", signer.signingInput)
 
         val claims =
@@ -243,8 +246,19 @@ class ConnectClientTest : ConnectMockServerTest() {
         assertEquals("POST", claims["htm"]?.jsonPrimitive?.content)
         assertEquals("/v1/grants", claims["htu"]?.jsonPrimitive?.content)
         assertEquals(FIXED_NOW_MS, claims["iat"]?.jsonPrimitive?.long)
-        assertEquals("device-spki-for-host-lan", claims["publicSpki"]?.jsonPrimitive?.content)
+        assertEquals(signer.publicSpki, claims["publicSpki"]?.jsonPrimitive?.content)
         assertTrue((claims["jti"]?.jsonPrimitive?.content ?: "").length >= 8)
+
+        // The Worker checks the proof with the device key from the claims (crypto.ts:138-173).
+        val signature = Base64Url.decode(dpop[1])
+        assertEquals(64, signature.size)
+        assertTrue(
+            EcdsaP1363.verify(
+                P256.parseSpki(signer.publicSpki),
+                ConnectDpop.transcript(dpop[0]).encodeToByteArray(),
+                signature,
+            )
+        )
     }
 
     @Test
