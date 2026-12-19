@@ -1,0 +1,302 @@
+package dev.usetroupe.android.feature.chat.transcript.markdown
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeRadii
+import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.troupeShadow
+
+/**
+ * A GFM table (`ChatMarkdownTable`, `chat-markdown-table.tsx:105-169`): a 6dp-radius wrapper with
+ * a `border/40` edge, the toolbar (Copy menu, Download menu, Fullscreen) on its own row, then the
+ * table scrolling sideways. Cells never wrap; a narrow table stretches to the column.
+ *
+ * Spacing follows screenshot 06: the toolbar row is 4x2 with an 8dp gap between buttons (the
+ * `pointer-coarse` 10dp padding and 20dp gap did not apply there), the header row has no fill.
+ */
+@Composable
+internal fun MarkdownTableView(table: MdTable, modifier: Modifier = Modifier) {
+    val colors = TroupeTheme.colors
+    val streaming = LocalProseStreaming.current
+    val actions = LocalMarkdownActions.current
+    val edge = colors.border.copy(alpha = 0.4f)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(TroupeRadii.MdShape)
+            .border(1.dp, edge, TroupeRadii.MdShape),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    val y = size.height - 0.5.dp.toPx()
+                    drawLine(edge, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+                }
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TableToolbar(table, streaming = streaming, fullscreen = false, onExit = {}, onFullscreen = { actions.onFullscreenTable(table) })
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val min = maxWidth
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.background)
+                    .horizontalScroll(rememberScrollState())
+                    .semantics { contentDescription = "Markdown table" },
+            ) {
+                TableGrid(table, minWidth = min, cellPadding = PaddingValues(horizontal = 8.dp, vertical = 4.8.dp))
+            }
+        }
+    }
+}
+
+/**
+ * The toolbar group (`IconActionGroup dense`): Copy (Markdown, CSV, TSV), Download (CSV,
+ * Markdown), then Fullscreen, or Exit fullscreen in the dialog. Fullscreen is off while streaming.
+ */
+@Composable
+internal fun TableToolbar(
+    table: MdTable,
+    streaming: Boolean,
+    fullscreen: Boolean,
+    onExit: () -> Unit,
+    onFullscreen: () -> Unit,
+) {
+    val colors = TroupeTheme.colors
+    val actions = LocalMarkdownActions.current
+    var menu by remember { mutableStateOf<TableMenu?>(null) }
+    val button: Dp = if (fullscreen) 44.dp else 24.dp
+    Row(
+        Modifier
+            .clip(TroupeRadii.MdShape)
+            .background(colors.sidebarBackground.copy(alpha = 0.8f))
+            .border(1.dp, colors.sidebarBackground, TroupeRadii.MdShape)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (fullscreen) 4.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            IconAction(TroupeIcons.Copy, "Copy table", onClick = { menu = TableMenu.Copy }, size = button)
+            if (menu == TableMenu.Copy) {
+                TableMenuPopup(
+                    below = button,
+                    items = listOf(
+                        MenuItem("Markdown", "Copy table as Markdown") { actions.onCopy(TableExport.markdown(table)) },
+                        MenuItem("CSV", "Copy table as CSV") { actions.onCopy(TableExport.csv(table)) },
+                        MenuItem("TSV", "Copy table as TSV") { actions.onCopy(TableExport.tsv(table)) },
+                    ),
+                    onDismiss = { menu = null },
+                )
+            }
+        }
+        Box {
+            IconAction(TroupeIcons.Download, "Download table", onClick = { menu = TableMenu.Download }, size = button)
+            if (menu == TableMenu.Download) {
+                TableMenuPopup(
+                    below = button,
+                    items = listOf(
+                        MenuItem("CSV", "Download table as CSV") { actions.onDownload("table.csv", TableExport.csv(table)) },
+                        MenuItem("Markdown", "Download table as Markdown") { actions.onDownload("table.md", TableExport.markdown(table)) },
+                    ),
+                    onDismiss = { menu = null },
+                )
+            }
+        }
+        if (fullscreen) {
+            IconAction(TroupeIcons.X, "Exit fullscreen", onClick = onExit, size = button)
+        } else {
+            IconAction(TroupeIcons.Maximize2, "View fullscreen", onClick = onFullscreen, enabled = !streaming, size = button)
+        }
+    }
+}
+
+private enum class TableMenu { Copy, Download }
+
+private class MenuItem(val label: String, val description: String, val onClick: () -> Unit)
+
+/**
+ * Streamdown's `TableCopyDropdown`: under the trigger, end-aligned, 120dp min, 6dp radius, 1dp
+ * border, `background`, `shadow-lg`; items 12x8, 15px.
+ */
+@Composable
+private fun TableMenuPopup(below: Dp, items: List<MenuItem>, onDismiss: () -> Unit) {
+    val colors = TroupeTheme.colors
+    val shadows = TroupeTheme.shadows
+    // `top-full mt-1`: 4dp under the trigger.
+    val offsetY = with(LocalDensity.current) { (below + 4.dp).roundToPx() }
+    Popup(
+        alignment = Alignment.TopEnd,
+        offset = IntOffset(0, offsetY),
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Column(
+            Modifier
+                .widthIn(min = 120.dp)
+                .troupeShadow(shadows.lg, TroupeRadii.MdShape, colors.background)
+                .clip(TroupeRadii.MdShape)
+                .border(1.dp, colors.border, TroupeRadii.MdShape),
+        ) {
+            items.forEach { item ->
+                Text(
+                    item.label,
+                    style = TroupeTheme.typography.row,
+                    color = colors.foreground,
+                    modifier = Modifier
+                        .widthIn(min = 120.dp)
+                        .clickable(role = Role.Button, onClickLabel = item.description) {
+                            item.onClick()
+                            onDismiss()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The cell grid. Columns take their widest cell (no wrapping, `min-width: max-content`); when the
+ * table is narrower than [minWidth] the extra width is shared in proportion to column widths, as a
+ * `w-full` auto table does. 1dp `border` lines run under the header and between rows.
+ */
+@Composable
+internal fun TableGrid(table: MdTable, minWidth: Dp, cellPadding: PaddingValues, modifier: Modifier = Modifier) {
+    val colors = TroupeTheme.colors
+    val actions = LocalMarkdownActions.current
+    val columns = maxOf(table.header.size, table.rows.maxOfOrNull { it.size } ?: 0)
+    val allRows: List<List<List<MdInline>>> = listOf(table.header) + table.rows
+    val lines = remember { TableLines() }
+    val divider = colors.border
+    Layout(
+        modifier = modifier.drawBehind {
+            val stroke = 1.dp.toPx()
+            for (y in lines.rowBottoms) {
+                drawLine(divider, Offset(0f, y - stroke / 2f), Offset(size.width, y - stroke / 2f), strokeWidth = stroke)
+            }
+        },
+        content = {
+            allRows.forEachIndexed { rowIndex, row ->
+                for (col in 0 until columns) {
+                    val inlines = row.getOrNull(col) ?: emptyList()
+                    val header = rowIndex == 0
+                    val prose = remember(inlines, colors, actions) { buildProse(inlines, colors, actions) }
+                    val align = when (table.alignments.getOrNull(col) ?: MdAlign.Start) {
+                        MdAlign.Start -> TextAlign.Start
+                        MdAlign.Center -> TextAlign.Center
+                        MdAlign.End -> TextAlign.End
+                    }
+                    Box(Modifier.padding(cellPadding)) {
+                        ProseText(
+                            prose,
+                            TroupeTheme.typography.body.copy(
+                                fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal,
+                                textAlign = align,
+                            ),
+                            colors.foreground,
+                            colors,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        },
+    ) { measurables, constraints ->
+        val rowCount = allRows.size
+        val loose = Constraints()
+        val natural = IntArray(columns)
+        val intrinsic = measurables.map { it.maxIntrinsicWidth(Constraints.Infinity) }
+        for (r in 0 until rowCount) {
+            for (c in 0 until columns) natural[c] = maxOf(natural[c], intrinsic[r * columns + c])
+        }
+        val widths = TableLayout.columnWidths(natural, minWidth.roundToPx())
+        val placeables = measurables.mapIndexed { i, m ->
+            val w = widths[i % columns]
+            m.measure(loose.copy(minWidth = w, maxWidth = w))
+        }
+        val stroke = 1.dp.roundToPx()
+        val heights = IntArray(rowCount) { r -> (0 until columns).maxOfOrNull { c -> placeables[r * columns + c].height } ?: 0 }
+        val bottoms = ArrayList<Float>(rowCount)
+        var y = 0
+        val tops = IntArray(rowCount)
+        for (r in 0 until rowCount) {
+            tops[r] = y
+            y += heights[r] + stroke
+            bottoms.add(y.toFloat())
+        }
+        lines.rowBottoms = bottoms
+        val width = widths.sum().coerceAtLeast(constraints.minWidth)
+        layout(width, y) {
+            for (r in 0 until rowCount) {
+                var x = 0
+                for (c in 0 until columns) {
+                    placeables[r * columns + c].place(x, tops[r])
+                    x += widths[c]
+                }
+            }
+        }
+    }
+}
+
+/** Row boundaries from the last layout, read by the divider drawing. */
+private class TableLines {
+    var rowBottoms: List<Float> = emptyList()
+}
+
+/** Pure column sizing, tested on the JVM. */
+internal object TableLayout {
+    /** Columns at their natural width, stretched in proportion when the sum is under [minTotal]. */
+    fun columnWidths(natural: IntArray, minTotal: Int): IntArray {
+        val sum = natural.sum()
+        if (sum >= minTotal || sum == 0 || natural.isEmpty()) return natural.copyOf()
+        val extra = minTotal - sum
+        val out = IntArray(natural.size)
+        var given = 0
+        for (i in natural.indices) {
+            val add = if (i == natural.lastIndex) extra - given else (extra.toLong() * natural[i] / sum).toInt()
+            out[i] = natural[i] + add
+            given += add
+        }
+        return out
+    }
+}

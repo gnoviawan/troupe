@@ -1,0 +1,337 @@
+package dev.usetroupe.android.feature.chat.transcript
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.StreamingCaret
+import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
+import dev.usetroupe.android.feature.chat.transcript.markdown.CopyAction
+import dev.usetroupe.android.feature.chat.transcript.markdown.IconAction
+
+/** What a message row needs from the screen beyond its own data. */
+internal class MessageCallbacks(
+    val onEvent: (TranscriptEvent) -> Unit,
+    val openSheet: (TranscriptRow) -> Unit,
+    val exitSelect: () -> Unit,
+)
+
+/**
+ * The user bubble (`ChatMessage.tsx:450-547`): right-aligned, at most 85% of the column, `secondary`
+ * fill, 16dp radius, 16x10 padding, 15/24.4 text with the user's newlines kept, then the action row.
+ */
+@Composable
+internal fun UserMessage(
+    row: TranscriptRow.User,
+    selecting: Boolean,
+    notesEnabled: Boolean,
+    callbacks: MessageCallbacks,
+) {
+    val colors = TroupeTheme.colors
+    MessageFrame(
+        row = row,
+        selecting = selecting,
+        longPressEnabled = !selecting,
+        actionsLabel = "Message",
+        callbacks = callbacks,
+        accessibilityActions = listOf(
+            "Copy" to { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) },
+            "Edit" to { callbacks.onEvent(TranscriptEvent.Edit(row.messageId, row.editText)) },
+        ),
+    ) { revealed ->
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.End) {
+            Column(Modifier.fillMaxWidth(0.85f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SelectableText(selecting) {
+                    Text(
+                        row.text,
+                        style = TroupeTheme.typography.body.copy(lineHeight = 24.4.sp),
+                        color = colors.foreground,
+                        modifier = Modifier
+                            .clip(TroupeRadii16)
+                            .background(colors.secondary)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                }
+                if (!selecting) {
+                    ActionRow(alignEnd = true, visible = revealed) {
+                        CopyAction(onCopy = { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) }, size = 44.dp, glyph = 18.dp)
+                        if (row.text.isNotBlank()) {
+                            IconAction(TroupeIcons.Edit, "Edit", onClick = { callbacks.onEvent(TranscriptEvent.Edit(row.messageId, row.editText)) }, size = 44.dp, glyph = 18.dp)
+                        }
+                        IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = 44.dp, glyph = 18.dp)
+                    }
+                }
+            }
+            if (selecting) SelectHint(notesEnabled, onSave = { callbacks.onEvent(TranscriptEvent.SaveToNotes(row.messageId, row.copyText)); callbacks.exitSelect() }, onDone = callbacks.exitSelect)
+        }
+    }
+}
+
+private val TroupeRadii16 = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+
+/**
+ * The assistant reply (`ChatMessage.tsx:550-658`): full width, no bubble, the markdown body, the
+ * blinking caret before the first token, and the action row once the turn tail has settled.
+ */
+@Composable
+internal fun AssistantMessage(
+    row: TranscriptRow.Assistant,
+    selecting: Boolean,
+    notesEnabled: Boolean,
+    filePathLinks: Boolean,
+    callbacks: MessageCallbacks,
+) {
+    val hasActions = !row.streaming && row.turnTail
+    MessageFrame(
+        row = row,
+        selecting = selecting,
+        longPressEnabled = hasActions && !selecting,
+        actionsLabel = "Reply",
+        callbacks = callbacks,
+        pinnedActions = row.lastReply,
+        accessibilityActions = if (!hasActions) {
+            emptyList()
+        } else {
+            buildList {
+                add("Copy" to { callbacks.onEvent(TranscriptEvent.Copy(row.turnText)) })
+                if (row.retryOffered) add("Retry" to { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) })
+            }
+        },
+    ) { revealed ->
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (row.markdown.isEmpty() && row.streaming) {
+                // `ml-0.5 h-[1.1em] w-[2px] translate-y-0.5`: the bar before the first token.
+                Box(Modifier.height(22.5.dp).padding(start = 2.dp), contentAlignment = Alignment.CenterStart) {
+                    StreamingCaret(Modifier.offset(y = 2.dp))
+                }
+            } else {
+                SelectableText(selecting) {
+                    AgentProse(row.markdown, streaming = row.streaming, filePathLinks = filePathLinks, modifier = Modifier.fillMaxWidth())
+                }
+            }
+            if (hasActions && !selecting) {
+                ActionRow(alignEnd = false, visible = revealed) {
+                    CopyAction(onCopy = { callbacks.onEvent(TranscriptEvent.Copy(row.turnText)) }, size = 44.dp, glyph = 18.dp)
+                    if (row.retryOffered) {
+                        IconAction(TroupeIcons.RotateCcw, "Retry", onClick = { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) }, size = 44.dp, glyph = 18.dp)
+                    }
+                    IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = 44.dp, glyph = 18.dp)
+                }
+            }
+            if (selecting) SelectHint(notesEnabled, onSave = { callbacks.onEvent(TranscriptEvent.SaveToNotes(row.messageId, row.turnText)); callbacks.exitSelect() }, onDone = callbacks.exitSelect)
+        }
+    }
+}
+
+/**
+ * The shared message wrapper: long-press (and TalkBack's long-click) opens the actions sheet with
+ * a haptic tick; keyboard focus reveals a resting action row; select mode draws the
+ * `bg-primary/10 ring-primary/55` frame 10dp past each side so the text does not move.
+ */
+@Composable
+private fun MessageFrame(
+    row: TranscriptRow,
+    selecting: Boolean,
+    longPressEnabled: Boolean,
+    actionsLabel: String,
+    callbacks: MessageCallbacks,
+    accessibilityActions: List<Pair<String, () -> Unit>>,
+    pinnedActions: Boolean = false,
+    content: @Composable (revealed: Boolean) -> Unit,
+) {
+    val colors = TroupeTheme.colors
+    val haptics = LocalHapticFeedback.current
+    var focused by remember { mutableStateOf(false) }
+    val fill = colors.primary.copy(alpha = 0.10f)
+    val ring = colors.primary.copy(alpha = 0.55f)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (selecting) {
+                    Modifier.drawBehind {
+                        val bleed = 10.dp.toPx()
+                        val radius = CornerRadius(10.dp.toPx())
+                        val topLeft = Offset(-bleed, 0f)
+                        val box = Size(size.width + bleed * 2f, size.height)
+                        drawRoundRect(fill, topLeft, box, radius)
+                        val stroke = 1.dp.toPx()
+                        drawRoundRect(
+                            ring,
+                            Offset(-bleed + stroke / 2f, stroke / 2f),
+                            Size(box.width - stroke, box.height - stroke),
+                            radius,
+                            style = Stroke(stroke),
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (longPressEnabled) {
+                    Modifier.pointerInput(row.key) {
+                        detectTapGestures(onLongPress = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            callbacks.openSheet(row)
+                        })
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .onFocusChanged { focused = it.hasFocus }
+            .focusable()
+            .semantics {
+                if (longPressEnabled) {
+                    onLongClick(label = "Open $actionsLabel actions") {
+                        callbacks.openSheet(row)
+                        true
+                    }
+                }
+                if (accessibilityActions.isNotEmpty() && !selecting) {
+                    customActions = accessibilityActions.map { (label, action) ->
+                        CustomAccessibilityAction(label) {
+                            action()
+                            true
+                        }
+                    }
+                }
+            },
+    ) {
+        content(pinnedActions || focused)
+    }
+}
+
+/**
+ * `MessageActions` in `focus-reveal` mode: 44dp slots with 18dp glyphs and no gap, pulled 13dp
+ * past the text edge so the glyph lines up with it. A hidden row keeps its 44dp height and leaves
+ * the semantics tree (the message carries the same actions for TalkBack). An end row reverses order.
+ */
+@Composable
+private fun ActionRow(alignEnd: Boolean, visible: Boolean, content: @Composable () -> Unit) {
+    val reduced = TroupeTheme.reducedMotion
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, animationSpec = tween(if (reduced) 0 else 150), label = "actions")
+    Row(
+        Modifier
+            .height(44.dp)
+            .offset(x = if (alignEnd) 13.dp else (-13).dp)
+            .graphicsLayer { this.alpha = alpha }
+            .then(if (visible) Modifier else Modifier.clearAndSetSemantics { }),
+        horizontalArrangement = if (alignEnd) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (visible) {
+            if (alignEnd) ReversedRow(content) else content()
+        } else {
+            // Kept for its height only; nothing in it takes a tap.
+            Box(Modifier.height(44.dp))
+        }
+    }
+}
+
+/** Lays [content] out right to left, the way `flex-row-reverse` orders the user row. */
+@Composable
+private fun ReversedRow(content: @Composable () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
+            ) { content() }
+        }
+    }
+}
+
+/** Select-text mode wraps the message body in a selection container. */
+@Composable
+private fun SelectableText(selecting: Boolean, content: @Composable () -> Unit) {
+    if (selecting) SelectionContainer { content() } else content()
+}
+
+/**
+ * `MessageSelectHint` (`MessageSelectHint.tsx:72-94`): the hint text, then "Save to Notes" (with
+ * notes) and "Done" as 44dp primary text buttons pulled 12dp to the edge.
+ */
+@Composable
+private fun SelectHint(notesEnabled: Boolean, onSave: () -> Unit, onDone: () -> Unit) {
+    val colors = TroupeTheme.colors
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Press and drag to select. Tap Done to go back.",
+            style = TroupeTheme.typography.row,
+            color = colors.mutedForeground,
+            modifier = Modifier.weight(1f),
+        )
+        Row(Modifier.offset(x = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (notesEnabled) HintButton("Save to Notes", onSave)
+            HintButton("Done", onDone)
+        }
+    }
+}
+
+@Composable
+private fun HintButton(label: String, onClick: () -> Unit) {
+    val colors = TroupeTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        Modifier
+            .height(44.dp)
+            .clip(dev.usetroupe.android.core.design.TroupeRadii.LgShape)
+            .background(if (pressed) colors.primary.copy(alpha = 0.10f) else androidx.compose.ui.graphics.Color.Transparent)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = TroupeTheme.typography.button.copy(fontWeight = FontWeight.Medium), color = colors.primary)
+    }
+}
