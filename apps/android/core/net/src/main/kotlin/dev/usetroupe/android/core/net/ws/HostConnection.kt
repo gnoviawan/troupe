@@ -122,6 +122,7 @@ class HostConnection(
     private var linkSeq = 0
     private var attempt = 0
     private var runJob: Job? = null
+    private var stopped = false
     private var current: Link? = null
 
     /** The socket that authenticated approved; set before the priority resubscribe. */
@@ -136,6 +137,7 @@ class HostConnection(
     /** Starts connecting. Idempotent. */
     fun start() {
         scope.launch {
+            stopped = false
             if (runJob?.isActive == true) return@launch
             runJob = scope.launch { runLoop() }
         }
@@ -144,6 +146,7 @@ class HostConnection(
     /** Closes the socket and stays [ConnectionState.Offline]; open commands fail `NotConnected`. */
     fun stop() {
         scope.launch {
+            stopped = true
             runJob?.cancelAndJoin()
             runJob = null
             _state.value = ConnectionState.Offline
@@ -618,7 +621,7 @@ class HostConnection(
         if (_state.value.isTerminal) RequestFailure.NotConnected else RequestFailure.Timeout
 
     private val ConnectionState.isTerminal: Boolean
-        get() = this is ConnectionState.Refused || (this is ConnectionState.Offline && runJob == null)
+        get() = this is ConnectionState.Refused || stopped
 
     private sealed interface LiveOrStop {
         data class Live(val link: Link) : LiveOrStop
