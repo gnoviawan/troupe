@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 28, tested 17, todo 816.
+Progress on rows that aren't skipped: no property 2, partial 28, tested 18, todo 815.
 
 ## Rows
 
@@ -355,7 +355,7 @@ Progress on rows that aren't skipped: no property 2, partial 28, tested 17, todo
 | `8b70fc141` | 2026-11-06 | #1715 | backup | needs Rune check | todo |  |  | fix(backup): remove the partial backup folder when a pre-update backup fails (#1715) |
 | `947fe45e4` | 2026-11-06 | #1739 | canvas | in scope | todo |  |  | fix(canvas): send the real content-length for head on bundle files (#1739) |
 | `04bfb4abf` | 2026-11-06 | #1733 | explorer | needs Rune check | todo |  |  | fix(explorer): reveal and open Windows verbatim paths in the file manager (#1733) |
-| `a43cf1beb` | 2026-11-06 | #1706 | chat | in scope | todo |  |  | fix(chat): claim every diff path of a multi-file edit call (#1706) |
+| `a43cf1beb` | 2026-11-06 | #1706 | chat | in scope | tested | a file-changing tool event keeps every path it claims (its own path, each location, each diff), trimmed, once, in the renderer's order, without blank or over-long ones, capped at the first 256 | `every_claimed_file_is_kept_once_in_order`, `a_call_keeps_its_first_paths_up_to_the_cap` in `src-tauri/src/acp/session_persistence/normalize_paths_props_tests.rs` | fix(chat): claim every diff path of a multi-file edit call (#1706) |
 | `c1bcfca8e` | 2026-11-06 | #1718 | automation | in scope | todo |  |  | fix(automation): follow a symlink before .. when checking an agent's file path (#1718) |
 | `afebdf7b3` | 2026-11-06 | #1516 | acp | in scope | todo |  |  | fix(acp): link Claude shared directories as junctions on Windows (#1516) |
 | `2f2ed3259` | 2026-11-06 | #1723 | host-mcp | in scope | todo |  |  | fix(host-mcp): make the plan and title tools visible to Claude agents (#1723) |
