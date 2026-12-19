@@ -227,8 +227,10 @@ jobs:
 
           # Fail loudly rather than leaving a release with the wrong flags or
           # assets. A pre-release must never be the repository's latest release.
-          state="$(gh release view "$tag" --repo "$REPO" \
-            --json tagName,isPrerelease,isLatest,assets)"
+          # `gh release view` has no latest flag, so ask the API which release is latest.
+          latest="$(gh api "repos/${REPO}/releases/latest" --jq .tag_name 2>/dev/null || true)"
+          state="$(gh release view "$tag" --repo "$REPO" --json tagName,isPrerelease,assets |
+            jq --arg latest "$latest" '. + {isLatest: (.tagName == $latest)}')"
           jq -e '
             .tagName == "android-nightly"
             and .isPrerelease == true
