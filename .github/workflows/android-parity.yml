@@ -109,7 +109,9 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/feat/android' }}
 
       - name: Capture the Android screens
-        run: ./gradlew :app:testDebugUnitTest --tests 'dev.usetroupe.android.parity.ParityScreensTest' -Proborazzi.test.record=true
+        # --rerun: the PNGs are not a declared output of the test task, so a build-cache hit (any PR
+        # that leaves the app's test inputs unchanged) skips the test and writes no captures.
+        run: ./gradlew :app:testDebugUnitTest --tests 'dev.usetroupe.android.parity.ParityScreensTest' -Proborazzi.test.record=true --rerun
 
       - name: Upload the Android captures
         if: ${{ !cancelled() }}

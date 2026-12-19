@@ -9,10 +9,11 @@
  * thermal history, so the ratio between them means something the raw numbers do not.
  *
  * The statistic: `androidx.benchmark` writes one entry per test with per-iteration raw samples in
- * `sampledMetrics.<metric>.runs`. Open-chat measured frames are few (about seven per iteration), so
- * a percentile over all frames of a leg rests on a handful of values. We take the percentile inside
- * each iteration, then the median across iterations, then the median across the legs of a side. The
- * same function runs on both sides, which is what keeps the A-against-A ratio near 1.
+ * `sampledMetrics.<metric>.runs`. A frame percentile pools every frame of every iteration of a leg,
+ * which is how the library computes its own P90 and how Q1 reported its baseline; the side's value
+ * is the median across its legs. Open-chat iterations draw about seven frames, one or two of them
+ * the 400 ms turn-completion frames, so a P90 taken inside one iteration jumps between those two
+ * cases and left the A-against-A ratio noisier than the pooled P90 (see README.md).
  *
  * Usage:
  *   bun tools/perf-android/compare.ts \
@@ -126,7 +127,7 @@ function flatSamples(values: MetricValues | undefined): number[] | null {
 /**
  * One leg's value for one measure.
  *
- * Frame metrics: the percentile inside each iteration, then the median across iterations. Startup:
+ * Frame metrics: the percentile over every frame of every iteration. Startup:
  * the median across the per-iteration values when the JSON keeps them, otherwise the aggregate
  * median the benchmark already computed. `frames` is the number of samples the leg measured.
  */
@@ -154,7 +155,7 @@ export function legValue(entry: BenchmarkEntry | undefined, measure: Measure): n
   }
 
   const p = measure.stat === 'median' ? 0.5 : Number(measure.stat.slice(1)) / 100
-  if (iterations !== null) return median(iterations.map((run) => percentile(run, p)))
+  if (iterations !== null) return percentile(iterations.flat(), p)
   const flat = flatSamples(values)
   if (flat !== null) return percentile(flat, p)
   return values[measure.stat] ?? null
@@ -335,9 +336,9 @@ export function markdown(result: GateResult, options: GateOptions): string {
   )
   lines.push('')
   lines.push(
-    'Every cell is the percentile inside each iteration, then the median across iterations, then the' +
-      ' median across the legs of that side. Emulator numbers are relative baselines: read the ratio,' +
-      ' not the milliseconds.'
+    'A leg cell is the percentile over every frame of every iteration (cold start: the median of its' +
+      ' starts); Base and Head are the median across the legs of that side. Emulator numbers are' +
+      ' relative baselines: read the ratio, not the milliseconds.'
   )
   lines.push('')
   lines.push(

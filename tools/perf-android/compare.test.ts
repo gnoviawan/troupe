@@ -59,15 +59,15 @@ describe('leg statistics', () => {
     expect(median([700, 728, 715, 745])).toBeCloseTo(721.5, 6)
   })
 
-  test('the frame statistic is the median of the per-iteration percentiles, not the pooled percentile', () => {
+  test('the frame statistic is the percentile over every frame of the leg, not per iteration', () => {
     const data = {
       benchmarks: [
         {
           name: 'openLongChatPartial',
           sampledMetrics: {
             frameOverrunMs: {
-              // Two iterations, 116 and 73 at P90. Pooling the fourteen frames gives 88, which
-              // lets one slow iteration own the leg; the median of the two is 94.5.
+              // Two iterations of seven frames. Their own P90s are 116 and 73, whose median is
+              // 94.5; the P90 over all fourteen frames, the library's definition, is 88.
               runs: [
                 [10, 20, 30, 40, 50, 60, 200],
                 [10, 20, 30, 40, 50, 55, 100]
@@ -79,7 +79,7 @@ describe('leg statistics', () => {
     } as BenchmarkData
     const entry = indexLeg(data, 'Partial').get('openLongChat')
     expect(OPEN_P90).toBeDefined()
-    expect(legValue(entry, OPEN_P90!)).toBeCloseTo(94.5, 6)
+    expect(legValue(entry, OPEN_P90!)).toBeCloseTo(88, 6)
   })
 
   test('startup reads the per-iteration values when present and the aggregate otherwise', () => {

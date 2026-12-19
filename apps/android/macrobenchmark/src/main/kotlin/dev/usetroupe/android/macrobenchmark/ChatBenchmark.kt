@@ -47,7 +47,9 @@ class ChatBenchmark {
     // The reply text shows before the turn's completion folds in, and that fold draws the open's
     // heaviest frames (300 ms and up on the emulator). Without the settle, whether they land in the
     // trace is a race: an iteration's P90 came out at either about 140 ms or about 340 ms.
-    private fun openLongChat(mode: CompilationMode) = frames(mode, setup = { startFresh() }) {
+    // 15 iterations, not five: an open draws about seven frames, so the gate's P90 needs the extra
+    // frames to stop resting on a few, and this is the cheapest journey to repeat.
+    private fun openLongChat(mode: CompilationMode) = frames(mode, iterations = 15, setup = { startFresh() }) {
         openChat(Bench.LONG_CHAT, Bench.LONG_CHAT_READY)
         device.waitForIdle()
         SystemClock.sleep(OPEN_SETTLE_MS)

@@ -26,7 +26,7 @@ sides inside one runner instead of comparing a number against a stored baseline.
    (head). The harness APK is installed first and its instrumentation resolved from the device.
    Each leg installs that side's app APK, runs `coldStart`, `openLongChat`, `scrollLongChat`
    and `loadOlderPages` under `CompilationMode.Partial(BaselineProfileMode.Require)` (five iterations
-   each, ten cold starts), and pulls the `benchmarkData.json`. Before `A1` the device settles: it
+   each, 15 for `openLongChat`, ten cold starts), and pulls the `benchmarkData.json`. Before `A1` the device settles: it
    runs the pending background dexopt, then one full discarded leg on the base APK. Without that,
    the first leg's cold starts ran 30 to 60 percent slower than every later leg's. Each leg logs
    the emulator's load average.
@@ -49,11 +49,18 @@ plan.
 
 ## Reading the table
 
-Each cell is the percentile **inside each iteration**, then the **median across iterations**, then
-the median across the legs of that side. Open-chat frames are few (about seven per iteration), so a
-percentile over a whole leg rests on a handful of values; taking it per iteration first keeps one
-slow iteration from owning the leg. The same function runs on both sides, which is what keeps an
-A-against-A ratio near 1.
+A leg's frame cell is the percentile over **every frame of every iteration** of that leg, the way
+`androidx.benchmark` computes its own P90 and the way Q1 reported its baseline. Cold start is the
+median of the leg's starts. `Base` and `Head` are the median across the legs of that side.
+
+Why pooled and not a percentile per iteration: an open-chat iteration draws about seven frames,
+one or two of them the 400 ms turn-completion frames, so a P90 inside one iteration jumps between
+about 300 ms and about 450 ms depending on that count. A bootstrap over one A-against-A run's
+iterations put the per-iteration estimator's ratio noise above the pooled one's at every iteration
+count: a median deviation of 10.6 against 6.4 percent at five iterations, and a P95 of 19.0
+against 8.7 percent at 15 (`/root/mobile-research/reports/M3.md`). `openLongChat` also runs 15
+iterations rather than five: it is the cheapest journey, and the pooled P90 then rests on about 110
+frames instead of 35.
 
 `Head/Base` is the ratio. `A spread` and `B spread` are the movement between the two legs of one
 side: that is the noise floor of the run. A gate whose noise floor is as wide as its limit flips on
