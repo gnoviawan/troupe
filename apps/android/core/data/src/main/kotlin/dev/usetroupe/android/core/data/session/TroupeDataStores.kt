@@ -23,6 +23,9 @@ object TroupeDataStores {
     /** The install id (`InstallIdStore`). Not a secret. */
     const val IDENTITY = "identity"
 
+    /** User settings (`ConnectionSettings`). Not secret. */
+    const val SETTINGS = "settings"
+
     private val lock = Any()
     private val stores = mutableMapOf<String, DataStore<Preferences>>()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())

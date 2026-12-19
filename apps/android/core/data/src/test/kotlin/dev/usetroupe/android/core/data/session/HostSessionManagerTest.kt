@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.net.ws.RefusalReason
 import java.util.Collections
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -83,7 +84,7 @@ class HostSessionManagerTest {
     @Test
     fun plainHttpLanIsSkippedByDefaultAndTheTunnelWins() = runTest {
         val world = SessionWorld(this).apply { standardHost() }
-        val manager = world.manager(SessionManagerConfig())
+        val manager = world.manager(allowCleartext = MutableStateFlow(false))
 
         manager.start(hostId)
         world.settle(1_000)
@@ -91,6 +92,29 @@ class HostSessionManagerTest {
         world.connected(manager)
         assertEquals(TUNNEL.url, world.state(manager).route?.url)
         assertFalse("no socket opened to the cleartext route", world.net.opened.contains(SessionWorld.socketUrl(LAN)))
+        manager.close()
+        world.settle()
+    }
+
+    @Test
+    fun anHttpRouteIsSkippedWhileTheSettingIsOffAndRacedOnceItIsOn() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        val cleartext = MutableStateFlow(false)
+        val manager = world.manager(allowCleartext = cleartext)
+
+        manager.start(hostId)
+        world.settle(1_000)
+
+        world.connected(manager)
+        assertEquals(TUNNEL.url, world.state(manager).route?.url)
+        assertFalse("off: no socket to the cleartext route", world.net.opened.contains(SessionWorld.socketUrl(LAN)))
+
+        cleartext.value = true
+        world.settle(15_000)
+
+        assertTrue("on: the cleartext route is raced", world.net.opened.contains(SessionWorld.socketUrl(LAN)))
+        world.connected(manager)
+        assertEquals(LAN.url, world.state(manager).route?.url)
         manager.close()
         world.settle()
     }
