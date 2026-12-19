@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 30, tested 18, todo 813.
+Progress on rows that aren't skipped: no property 2, partial 30, tested 19, todo 812.
 
 ## Rows
 
@@ -543,7 +543,7 @@ Progress on rows that aren't skipped: no property 2, partial 30, tested 18, todo
 | `a4c241f0e` | 2026-10-16 | #1193 | chat | needs Rune check | todo |  |  | fix(chat): wrap long unbroken text inside the user message bubble (#1193) |
 | `1f7e2d6d5` | 2026-10-16 | #1209 | acp | in scope | todo |  |  | fix(acp): stop rescanning unsalvageable session logs and clean up index temps (#1209) |
 | `1795cb96f` | 2026-10-16 | #1213 | mcp | needs Rune check | todo |  |  | fix(mcp): re-probe edited MCP servers and retry disconnected probes (#1213) |
-| `dec9219dd` | 2026-10-16 | #1203 | acp | in scope | todo |  |  | fix(acp): title skill-framed sessions from the user text (#1203) |
+| `dec9219dd` | 2026-10-16 | #1203 | acp | in scope | tested | a chat that opens with skills (framed as formatPromptWithSkills does, after an optional /command) is titled from the user's text, or the skill names in parentheses when there is none; a prompt without skills has no skills title (tested; a skill name with a combining mark is #3144) | `a_skills_prompt_is_titled_from_the_user_text` in `src-tauri/src/acp/session_persistence/normalize_skill_title_props_tests.rs` | fix(acp): title skill-framed sessions from the user text (#1203) |
 | `f98fd3a68` | 2026-10-16 | #1207 | acp | needs Rune check | todo |  |  | fix(acp): queue sends made while a chat is still launching (#1207) |
 | `cbbd03603` | 2026-10-16 | #1200 | chat | needs Rune check | todo |  |  | fix(chat): close four chat rendering gaps (#1200) |
 | `3f30f4cbd` | 2026-10-16 | #1185 | browser | needs Rune check | todo |  |  | fix(browser): stop popups rendering under the browser and fix zoomed browser bounds (#1185) |
