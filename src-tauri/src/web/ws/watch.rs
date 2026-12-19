@@ -1,7 +1,8 @@
 //! `watch` / `unwatch` handlers: subscriptions to the watches of
 //! [`crate::web::watch::WatchHub`] (projects, chat-history index, agent
 //! roster, project file changes, store keys, project terminal set, chat
-//! activity, SSH events for a host-local connection, and browser screencasts).
+//! activity, SSH events for a host-local connection, browser screencasts, and
+//! the Crew record).
 //! The notify watchers behind the `fs` watch live in
 //! [`crate::web::fs_watcher::FsWatchHub`]; connection close releases every
 //! subscription through `ConnectionCleanup`.
@@ -116,6 +117,18 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
                 });
             }
             subscribed
+        }
+        WatchKind::Crew => {
+            let Some(crew) = crate::crew::installed() else {
+                return WsReply::err(
+                    id,
+                    WsErrorCode::Unsupported,
+                    "Crew is not available on this host",
+                );
+            };
+            hub.subscribe(kind, &scope, &env.out_tx, || {
+                crate::crew::view_value(&crew.view())
+            })
         }
         WatchKind::Fs => {
             let Some(root) = env.registry.canonical_root(&scope) else {

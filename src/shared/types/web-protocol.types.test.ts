@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 153 request types including mid-turn steering, device access changes, restoring and deleting removed devices, requests to make changes, chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect including its http.invoke workspace bridge', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(153)
+  it('exports exactly 159 request types including mid-turn steering, device access changes, restoring and deleting removed devices, requests to make changes, chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect including its http.invoke workspace bridge, and the Crew record', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(159)
     const expected = [
       'connect.status',
       'connect.link',
@@ -205,6 +205,13 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       // Orchestrated sub-agents: the settings view read and its write.
       'subagent_settings_get',
       'subagent_settings_set',
+      // Crew: the host-owned record of members and groups.
+      'crew_list',
+      'crew_member_upsert',
+      'crew_member_let_go',
+      'crew_group_upsert',
+      'crew_group_delete',
+      'crew_set_paused',
       // Claude Accounts: view, choose, add, rename, remove and link sign-in.
       'list_claude_accounts',
       'list_claude_usage',
