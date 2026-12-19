@@ -79,8 +79,9 @@ class AppSessions(
     private fun workspaceFor(hostId: String): HostWorkspace {
         workspaces[hostId]?.let { return it.first }
         val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[kotlinx.coroutines.Job]))
-        val domain = HostDomain(ManagerHostLink(manager, hostId), child, hostId, cacheFor(hostId))
-        val workspace = DomainWorkspace(hostId, domain)
+        val link = ManagerHostLink(manager, hostId)
+        val domain = HostDomain(link, child, hostId, cacheFor(hostId))
+        val workspace = DomainWorkspace(hostId, domain, link)
         workspaces[hostId] = workspace to child
         if (links.value[hostId] is LinkState.Connected) child.launch { workspace.refresh() }
         return workspace

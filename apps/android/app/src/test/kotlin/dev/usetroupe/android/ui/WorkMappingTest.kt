@@ -1,0 +1,299 @@
+package dev.usetroupe.android.ui
+
+import dev.usetroupe.android.core.data.domain.RunState
+import dev.usetroupe.android.core.data.domain.TranscriptFold
+import dev.usetroupe.android.core.data.domain.TranscriptItem
+import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.core.model.SessionEvent
+import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.ToolCall
+import dev.usetroupe.android.core.model.ToolCallContent
+import dev.usetroupe.android.core.model.ToolCallLocation
+import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.model.ToolCallUpdate
+import dev.usetroupe.android.core.model.ToolKind
+import dev.usetroupe.android.core.model.TurnId
+import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.WorkFixtures
+import dev.usetroupe.android.fakes.WorkFixtures.input
+import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.work.ChangedFileStatus
+import dev.usetroupe.android.feature.chat.work.LineStat
+import dev.usetroupe.android.feature.chat.work.ParentTurn
+import dev.usetroupe.android.feature.chat.work.PlanPriority
+import dev.usetroupe.android.feature.chat.work.PlanStatus
+import dev.usetroupe.android.feature.chat.work.SubagentActivity
+import dev.usetroupe.android.feature.chat.work.SubagentEndReason
+import dev.usetroupe.android.feature.chat.work.SubagentStatus
+import dev.usetroupe.android.feature.chat.work.TimelineItem
+import dev.usetroupe.android.feature.chat.work.TurnActivityItem
+import dev.usetroupe.android.feature.chat.work.WorkTranscriptItem
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** W2's transcript model onto F3b's work models: rows, plan, rail, changes, and the `_meta` records. */
+class WorkMappingTest {
+    private val settled = WorkFixtures.transcript()
+
+    private fun chat() = Fixtures.chat(WorkFixtures.CHAT, "Add dark mode to settings")
+
+    private fun TranscriptRow.AgentWork.payload() = work as WorkTranscriptItem
+
+    @Test
+    fun aFinishedTurnIsItsUserRowOneFoldedActivityAndTheReply() {
+        val rows = WorkMapping.rows(settled)
+        assertEquals(listOf("turn:t2", "activity:turn:t2", "msg:agent:m2"), rows.map { it.key })
+
+        val user = rows[0] as TranscriptRow.User
+        assertEquals("t2", user.messageId)
+        val reply = rows[2] as TranscriptRow.Assistant
+        assertTrue(reply.turnTail)
+        assertTrue(reply.lastReply)
+        assertFalse(reply.streaming)
+        assertEquals("m2", reply.messageId)
+
+        val work = (rows[1] as TranscriptRow.AgentWork).payload()
+        assertEquals(ParentTurn.Ended, work.parentTurn)
+        val activity = work.item as TurnActivityItem
+        assertFalse(activity.active)
+        assertTrue(activity.hasFinalResponse)
+        assertFalse(activity.attentionRequired)
+        // The thought, then every card in log order; the plan never becomes a step.
+        assertEquals(
+            listOf("msg:thought:th1", "read-1", "search-1", WorkFixtures.DISPATCH, "edit-1", "edit-2", "run-1"),
+            activity.items.map { it.key },
+        )
+        assertTrue(activity.items[0] is TimelineItem.ThoughtGroup)
+    }
+
+    @Test
+    fun toolCardsKeepTheirInputContentAndTheSubagentRecord() {
+        val calls = WorkMapping.toolCalls(settled).associateBy { it.toolCallId }
+        assertEquals(ToolKind.Execute, calls.getValue("run-1").kind)
+        assertEquals(input("command" to "bun test src/settings"), calls.getValue("run-1").rawInput)
+        assertTrue(calls.getValue("edit-1").content.single() is ToolCallContent.Diff)
+        assertNull("a live edit carries its diff, not a stat", calls.getValue("edit-1").diffStat)
+
+        val record = calls.getValue(WorkFixtures.DISPATCH).subagent
+        assertNotNull(record)
+        record!!
+        assertEquals("Check theme contrast", record.title)
+        assertEquals(SubagentActivity.Idle, record.activity)
+        assertEquals(SubagentEndReason.Completed, record.endReason)
+        assertEquals(Fixtures.NOW - 120_000, record.startedAt)
+        assertEquals(Fixtures.NOW - 72_000, record.endedAt)
+        assertTrue(record.liveProgress)
+        assertTrue(record.canStop)
+        // Settled: the first line of what the subagent wrote.
+        assertEquals("Checked 14 colour tokens against the dark palette.", record.detail)
+    }
+
+    @Test
+    fun thePlanBarShowsTheNewestPlan() {
+        val plan = WorkMapping.plan(settled).entries
+        assertEquals(4, plan.size)
+        assertEquals(listOf(PlanStatus.Completed, PlanStatus.Completed, PlanStatus.Completed, PlanStatus.Pending), plan.map { it.status })
+        assertEquals(PlanPriority.High, plan[0].priority)
+        assertEquals("Add a test for the reload", plan[3].content)
+        assertTrue(WorkMapping.plan(settled.copy(items = settled.items.filterNot { it is TranscriptItem.Plan })).entries.isEmpty())
+    }
+
+    @Test
+    fun theRailListsTheTurnsSubagentsAndTheFilesItChanged() {
+        val work = WorkMapping.work(settled, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW)
+        val subagent = work.rail.subagents.single()
+        assertEquals(WorkFixtures.DISPATCH, subagent.toolCallId)
+        assertEquals(SubagentStatus.Done, subagent.status)
+        assertEquals(48_000L, subagent.elapsedMs)
+        assertFalse("a settled subagent has nothing to stop", subagent.canStop)
+
+        val changes = work.rail.changes
+        assertEquals(listOf(WorkFixtures.SETTINGS, WorkFixtures.THEME_CHOICE), changes.files.map { it.path })
+        assertEquals(listOf("src/settings", "src/settings"), changes.files.map { it.dir })
+        assertEquals(listOf(ChangedFileStatus.Modified, ChangedFileStatus.Modified), changes.files.map { it.status })
+        assertEquals(7, changes.files[1].added)
+        assertEquals(0, changes.files[1].removed)
+        // No Git source on this client: no "Open in Git", no "Discard all".
+        assertFalse(changes.gitAvailable)
+        assertFalse(changes.canDiscard)
+        assertFalse(work.canOpenFiles)
+        assertTrue("unseen files carry the new mark", changes.hasNew)
+
+        val seen = WorkMapping.changesFingerprint(changes.files)
+        val after = WorkMapping.work(settled, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW, seenFingerprint = seen)
+        assertFalse(after.rail.changes.hasNew)
+        val quick = WorkMapping.work(settled, chat().copy(quick = true), agentLive = true, canControl = true, nowMs = Fixtures.NOW)
+        assertTrue("quick chats hide the Changes segment", quick.rail.changes.hidden)
+    }
+
+    @Test
+    fun aLiveTurnKeepsEveryReplyInsideItsOpenActivity() {
+        val running = settled.copy(
+            items = settled.items.map { item ->
+                if (item is TranscriptItem.ToolCall && item.toolCallId == WorkFixtures.DISPATCH) {
+                    item.copy(status = ToolCallStatus.InProgress, meta = WorkFixtures.subagentMeta(activity = "running", reason = null, endedAt = null))
+                } else {
+                    item
+                }
+            },
+            runState = RunState.Running,
+            completedTurns = emptySet(),
+            openTurn = TurnId("t2"),
+        )
+        assertTrue(WorkMapping.needsClock(running))
+        val rows = WorkMapping.rows(running)
+        assertEquals(listOf("turn:t2", "activity:turn:t2"), rows.map { it.key })
+        val work = (rows[1] as TranscriptRow.AgentWork).payload()
+        assertEquals(ParentTurn.Active, work.parentTurn)
+        assertTrue((work.item as TurnActivityItem).active)
+
+        val live = WorkMapping.work(running, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW, stopping = setOf(WorkFixtures.DISPATCH))
+        val row = live.rail.subagents.single()
+        assertEquals(SubagentStatus.Running, row.status)
+        assertEquals(120_000L, row.elapsedMs)
+        assertTrue(row.canStop)
+        assertTrue(row.stopping)
+        val viewer = WorkMapping.work(running, chat(), agentLive = true, canControl = false, nowMs = Fixtures.NOW)
+        assertFalse("a view-only device cannot stop a subagent", viewer.rail.subagents.single().canStop)
+        val dead = WorkMapping.work(running, chat(), agentLive = false, canControl = false, nowMs = Fixtures.NOW)
+        assertEquals("no live agent, nothing still runs", SubagentStatus.Stopped, dead.rail.subagents.single().status)
+        assertFalse(WorkMapping.needsClock(settled))
+    }
+
+    @Test
+    fun childCallsPlanWritesStartCallsAndRestoredSummariesNeverBecomeSteps() {
+        val dispatchRunning = WorkFixtures.subagentMeta(activity = "running", reason = null, endedAt = null)
+        val child = TranscriptItem.ToolCall(
+            key = "tool:child-1",
+            seq = 6,
+            toolCallId = "child-1",
+            title = "Read tokens.css",
+            kind = ToolKind.Read,
+            status = ToolCallStatus.Completed,
+            locations = listOf(ToolCallLocation("${WorkFixtures.CWD}/src/theme/tokens.css")),
+            meta = buildJsonObject { putJsonObject("claudeCode") { put("parentToolUseId", WorkFixtures.DISPATCH) } },
+        )
+        val todo = TranscriptItem.ToolCall(
+            key = "tool:todo-1",
+            seq = 7,
+            toolCallId = "todo-1",
+            title = "Update todos",
+            kind = ToolKind.Other,
+            status = ToolCallStatus.Completed,
+            meta = buildJsonObject { putJsonObject("claudeCode") { put("toolName", "TodoWrite") } },
+        )
+        val start = TranscriptItem.ToolCall(
+            key = "tool:start-1",
+            seq = 8,
+            toolCallId = "start-1",
+            title = "mcp__troupe__subagent_start",
+            kind = ToolKind.Other,
+            status = ToolCallStatus.Completed,
+            content = listOf(ToolCallContent.Content(ContentBlock.Text("{\"subagentId\":\"sess-c2-sub-a\"}"))),
+        )
+        val restored = TranscriptItem.ToolCall(
+            key = "tool:old-edit",
+            seq = 9,
+            toolCallId = "old-edit",
+            title = "Edit README.md",
+            kind = ToolKind.Edit,
+            status = ToolCallStatus.Completed,
+            locations = listOf(ToolCallLocation("README.md")),
+            added = 3,
+            removed = 1,
+            restored = true,
+        )
+        val dispatch = TranscriptItem.ToolCall(
+            key = "tool:${WorkFixtures.DISPATCH}",
+            seq = 5,
+            toolCallId = WorkFixtures.DISPATCH,
+            title = "Check theme contrast",
+            kind = ToolKind.Other,
+            status = ToolCallStatus.InProgress,
+            meta = dispatchRunning,
+        )
+        val user = settled.items.first()
+        val model = TranscriptModel(
+            chatId = SessionId(WorkFixtures.CHAT),
+            items = listOf(user, dispatch, child, todo, start, restored),
+            runState = RunState.Running,
+            openTurn = TurnId("t2"),
+        )
+        val projection = WorkMapping.project(model)
+        val activity = projection.timeline.filterIsInstance<TurnActivityItem>().single()
+        assertEquals(listOf(WorkFixtures.DISPATCH), activity.items.map { it.key })
+
+        val calls = projection.calls.associateBy { it.toolCallId }
+        assertEquals(WorkFixtures.DISPATCH, calls.getValue("child-1").parentToolCallId)
+        assertTrue(calls.getValue("todo-1").planTool)
+        assertEquals(WorkFixtures.DISPATCH, calls.getValue("start-1").startedDispatchId)
+        assertEquals(LineStat(3, 1), calls.getValue("old-edit").diffStat)
+        // While running, the detail line is the newest child call and the tool count.
+        assertEquals("Read tokens.css · 1 tool", calls.getValue(WorkFixtures.DISPATCH).subagent?.detail)
+
+        // A restored summary still counts as a changed file, resolved against the chat's folder.
+        val files = WorkMapping.changedFiles(projection.calls, WorkFixtures.CWD)
+        assertEquals(listOf("${WorkFixtures.CWD}/README.md"), files.map { it.path })
+        assertEquals("", files.single().dir)
+        assertEquals(3, files.single().added)
+    }
+
+    @Test
+    fun theFoldKeepsWhatTheWorkRowsReadAndMergesMetaUpdates() {
+        val agent = AgentId("agent-1")
+        val chat = SessionId(WorkFixtures.CHAT)
+        val claude = buildJsonObject { putJsonObject("claudeCode") { put("toolName", "Task") } }
+        var model = TranscriptModel(chatId = chat)
+        model = TranscriptFold.apply(
+            model,
+            1,
+            SessionEvent.ToolCallStarted(
+                agent,
+                chat,
+                ToolCall(
+                    toolCallId = WorkFixtures.DISPATCH,
+                    title = "Check theme contrast",
+                    kind = ToolKind.Other,
+                    status = ToolCallStatus.InProgress,
+                    rawInput = input("description" to "Check theme contrast"),
+                    meta = claude,
+                ),
+            ),
+        )
+        model = TranscriptFold.apply(
+            model,
+            2,
+            SessionEvent.ToolCallUpdated(agent, chat, ToolCallUpdate(toolCallId = WorkFixtures.DISPATCH, status = ToolCallStatus.Completed, meta = WorkFixtures.subagentMeta())),
+        )
+        val card = model.items.single() as TranscriptItem.ToolCall
+        assertEquals(input("description" to "Check theme contrast"), card.rawInput)
+        val meta = card.meta as JsonObject
+        assertEquals("the update's record joins the card", setOf("claudeCode", WorkMapping.SUBAGENT_META), meta.keys)
+        assertEquals("Task", meta.getValue("claudeCode").jsonObject["toolName"]?.toString()?.trim('"'))
+        assertEquals(WorkFixtures.SUBAGENT_ID, WorkMapping.subagentId(card.meta))
+        assertEquals(SubagentStatus.Done, WorkMapping.work(model, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW).rail.subagents.single().status)
+    }
+
+    @Test
+    fun pathsResolveAgainstTheChatFolderAsTheWebDoes() {
+        assertEquals("/w/src/a.ts", WorkMapping.resolveFilePath("./src//a.ts", "/w"))
+        assertEquals("/w/a.ts", WorkMapping.resolveFilePath("src/../a.ts", "/w/"))
+        assertEquals("C:/w/a.ts", WorkMapping.resolveFilePath("c:\\w\\a.ts", "/x"))
+        assertEquals("src/a.ts", WorkMapping.resolveFilePath("src/a.ts", ""))
+        assertEquals("src", WorkMapping.dirName("/w/src/a.ts", "/w"))
+        assertEquals("/other", WorkMapping.dirName("/other/a.ts", "/w"))
+        assertEquals("plan", WorkMapping.planToolLeaf("mcp__server__plan"))
+        assertEquals("todo_write", WorkMapping.planToolLeaf("server:Todo-Write"))
+    }
+}

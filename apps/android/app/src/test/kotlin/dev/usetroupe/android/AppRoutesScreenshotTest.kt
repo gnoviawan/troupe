@@ -1,6 +1,7 @@
 package dev.usetroupe.android
 
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -11,6 +12,7 @@ import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeSignIn
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.fakes.WorkFixtures
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.nav.AppCopy
 import dev.usetroupe.android.nav.AppViewModels
@@ -49,7 +51,7 @@ class AppRoutesScreenshotTest {
         val vms = AppViewModels(
             hosts = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { Fixtures.NOW }),
             shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW }),
-            chat = ChatViewModel(sessions, places),
+            chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }),
             launcher = LauncherViewModel(sessions),
         )
     }
@@ -118,6 +120,37 @@ class AppRoutesScreenshotTest {
     fun chatLight() {
         val (hosts, sessions) = connected()
         show(App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1")), "07_chat_restored_light", dark = false)
+    }
+
+    /** A restored chat whose finished turn did real work: a thought, reads, a subagent, two edits, a test run, a plan. */
+    private fun workChat(): App {
+        val ws = FakeWorkspace().apply {
+            live(WorkFixtures.CHAT)
+            transcript(WorkFixtures.CHAT, WorkFixtures.transcript())
+        }
+        val hosts = FakeHostsPort(saved = savedHosts(), signedIn = true)
+        return App(hosts, FakeSessions(ws), LastPlace(hostId = Fixtures.HOST_A, chatId = WorkFixtures.CHAT))
+    }
+
+    @Test
+    fun chatWork() = show(workChat(), "13_chat_work_dark")
+
+    @Test
+    fun chatWorkLight() = show(workChat(), "13_chat_work_light", dark = false)
+
+    @Test
+    fun chatWorkExpanded() = show(workChat(), "14_chat_work_expanded_dark") {
+        composeRule.onNodeWithText("Worked", substring = true).performClick()
+    }
+
+    @Test
+    fun chatWorkChangesSheet() = show(workChat(), "15_chat_work_changes_sheet_dark") {
+        composeRule.onNodeWithContentDescription("Changes: ", substring = true).performClick()
+    }
+
+    @Test
+    fun chatWorkSubagentsSheet() = show(workChat(), "16_chat_work_subagents_sheet_dark") {
+        composeRule.onNodeWithContentDescription("Subagents: ", substring = true).performClick()
     }
 
     @Test

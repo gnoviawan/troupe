@@ -8,10 +8,13 @@ import android.content.pm.PackageManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -37,6 +40,11 @@ import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
+import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
+import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
+import dev.usetroupe.android.feature.chat.work.NarrationContent
+import dev.usetroupe.android.feature.chat.work.TranscriptWorkRow
+import dev.usetroupe.android.feature.chat.work.agentText
 import dev.usetroupe.android.feature.hosts.AddHostScreen
 import dev.usetroupe.android.feature.hosts.BootLoadingScreen
 import dev.usetroupe.android.feature.hosts.ConnectSignInScreen
@@ -55,7 +63,6 @@ import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
 import dev.usetroupe.android.feature.projects.shell.MobileShellScreen
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellSheet
-import dev.usetroupe.android.ui.BasicWorkRow
 import dev.usetroupe.android.ui.ChatNav
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.Gate
@@ -240,21 +247,43 @@ private fun Workspace(vms: AppViewModels, route: Route, activeProjectId: String?
     }
 }
 
+/**
+ * Narration between a turn's steps, drawn with the transcript's reply renderer
+ * (`ChatMessage showHeader={false}`). Local paths stay plain: this client has no editor.
+ */
+private val MarkdownNarration: NarrationContent = { message, isLast ->
+    AgentProse(
+        markdown = agentText(message),
+        streaming = message.streaming && isLast,
+        filePathLinks = false,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatPane(chat: ChatViewModel) {
     val banner by chat.banner.collectAsStateWithLifecycle()
     val transcript by chat.transcript.collectAsStateWithLifecycle()
     val composer by chat.composer.collectAsStateWithLifecycle()
+    val work by chat.work.collectAsStateWithLifecycle()
+    // The rail fades out while the keyboard is up or the reconnect pill shows (`ChatStatusChips.tsx`).
+    val railHidden = WindowInsets.isImeVisible || banner.transport != null
     ConnectionBanner(banner) {
-        // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
-        // transcript must not pad for it again.
-        ChatTranscriptScreen(
-            state = transcript,
-            onEvent = chat::onTranscript,
-            modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
-            agentWork = { row -> BasicWorkRow(row) },
-            composer = { ChatComposer(composer, chat::onComposer) },
-        )
+        ChatWorkScreen(
+            state = if (railHidden) work.copy(rail = work.rail.copy(hidden = true)) else work,
+            onEvent = chat::onWork,
+        ) {
+            // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
+            // transcript must not pad for it again.
+            ChatTranscriptScreen(
+                state = transcript,
+                onEvent = chat::onTranscript,
+                modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
+                agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
+                composer = { ChatComposer(composer, chat::onComposer) },
+            )
+        }
     }
     ComposerOverlays(composer, chat::onComposer)
 }
