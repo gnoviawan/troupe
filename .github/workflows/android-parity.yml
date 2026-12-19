@@ -51,7 +51,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Compare unit tests
-        run: bun test tools/parity-android
+        run: bun scripts/test.ts tools/parity-android/__tests__/compare.test.ts
 
       - name: Build the web client
         run: bun run build:web
