@@ -26,6 +26,8 @@ enum class HostTag { ThisComputer, ThisWindow }
  * @param lastSeenLabel the PWA's relative time (`5m`, `2h`), shown on an offline row
  * @param routeLabel how the phone reaches it (`Troupe Connect`, `Same Wi-Fi`, a URL). Shown after
  *   the status word, never as the status: `connect-ux/spec.md` section 5.2
+ * @param statusDetail why a connecting or failed host is not online yet (`Relay refused (503)`);
+ *   when set it follows the status word in place of the route
  */
 @Immutable
 data class HostRowUi(
@@ -39,6 +41,7 @@ data class HostRowUi(
     val archived: Boolean = false,
     val isActive: Boolean = false,
     val needsPairing: Boolean = false,
+    val statusDetail: String? = null,
 )
 
 // ---------------------------------------------------------------------------------------------
@@ -60,6 +63,8 @@ data class HostPickerUiState(
     val removeTarget: HostRowUi? = null,
     val removing: Boolean = false,
     val removeError: String? = null,
+    /** The connection log was just copied: the row says so until the sheet closes. */
+    val logCopied: Boolean = false,
 )
 
 sealed interface HostPickerEvent {
@@ -68,6 +73,8 @@ sealed interface HostPickerEvent {
     data object Refresh : HostPickerEvent
     data object AddHost : HostPickerEvent
     data object OpenRemoteAccessSettings : HostPickerEvent
+    /** Copy the shown host's recent, redacted connection log for a bug report. */
+    data object CopyConnectionLog : HostPickerEvent
     data class StartRename(val id: String) : HostPickerEvent
     data class RenameValueChange(val value: String) : HostPickerEvent
     data object SaveRename : HostPickerEvent

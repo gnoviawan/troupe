@@ -126,6 +126,13 @@ object HostsCopy {
     /** `remote-access-copy.ts` `popover.settings`. */
     const val REMOTE_ACCESS_SETTINGS = "Remote access settings"
 
+    /** Android only: the diagnostics row under Remote access settings. */
+    const val COPY_CONNECTION_LOG = "Copy connection log"
+    const val CONNECTION_LOG_COPIED = "Connection log copied"
+
+    /** Android only: the action a screen reader announces on a host row. */
+    const val OPEN_HOST_ARIA = "Open {name}"
+
     /** `HostSwitcher.tsx:581`. */
     const val ERROR_INVALID_ADDRESS = "Enter a valid http:// or https:// host or pairing link."
 
