@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ backup and device-transfer rules for the local store (see the module manifest). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="database" path="troupe.db" />
+        <exclude domain="database" path="troupe.db-wal" />
+        <exclude domain="database" path="troupe.db-shm" />
+        <exclude domain="file" path="datastore" />
+        <exclude domain="sharedpref" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="database" path="troupe.db" />
+        <exclude domain="database" path="troupe.db-wal" />
+        <exclude domain="database" path="troupe.db-shm" />
+        <exclude domain="file" path="datastore" />
+        <exclude domain="sharedpref" path="." />
+    </device-transfer>
+</data-extraction-rules>

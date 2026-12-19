@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and below full-backup rules: the same exclusions as data_extraction_rules.xml. -->
+<full-backup-content>
+    <exclude domain="database" path="troupe.db" />
+    <exclude domain="database" path="troupe.db-wal" />
+    <exclude domain="database" path="troupe.db-shm" />
+    <exclude domain="file" path="datastore" />
+    <exclude domain="sharedpref" path="." />
+</full-backup-content>
