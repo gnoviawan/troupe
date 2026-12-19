@@ -1,5 +1,7 @@
 package dev.usetroupe.android.core.net.connect
 
+import dev.usetroupe.android.core.net.crypto.DeviceSigner
+import dev.usetroupe.android.core.net.crypto.SoftwareDeviceSigner
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
@@ -23,17 +25,22 @@ internal fun <T> ConnectResult<T>.errorOrFail(): ConnectError =
         is ConnectResult.Failure -> error
     }
 
-/** Records the transcript it is asked to sign, so tests can assert the DPoP input. */
-internal class RecordingSigner(
-    override val publicSpki: String = "device-spki",
-    private val signature: String = "raw-signature-b64url",
-) : DpopSigner {
+/**
+ * A real P-256 software device key that records the transcript it was asked to sign, so tests
+ * can assert the DPoP input and verify the signature the way the Worker does.
+ */
+internal class RecordingSigner : DeviceSigner {
+    private val delegate = SoftwareDeviceSigner.generate()
+
+    override val publicSpki: String get() = delegate.publicSpki
+
+    /** The exact bytes the caller handed to [sign], decoded as UTF-8. */
     var signingInput: String? = null
         private set
 
-    override suspend fun sign(signingInput: String): String {
-        this.signingInput = signingInput
-        return signature
+    override fun sign(message: ByteArray): ByteArray {
+        signingInput = message.decodeToString()
+        return delegate.sign(message)
     }
 }
 

@@ -1,12 +1,14 @@
 package dev.usetroupe.android.core.net.connect
 
+import dev.usetroupe.android.core.net.crypto.ConnectDpop
+import dev.usetroupe.android.core.net.crypto.DeviceSigner
 import java.io.IOException
 import java.time.Duration
-import java.util.Base64
-import java.util.UUID
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
@@ -139,15 +141,21 @@ class ConnectClient(
      * [signer] (`POST /v1/grants`, `infra/connect/src/app.ts:549-594`,
      * `infra/connect/src/crypto.ts:130-173`). Use the grant at once as the `connectGrant`
      * secret in `authenticate`.
+     *
+     * The proof comes from `core.net.crypto.ConnectDpop`, so the wire bytes match every other
+     * Troupe client. Signing runs on [Dispatchers.IO]: an Android Keystore key signs off the
+     * caller's thread.
      */
     suspend fun createGrant(
         sessionToken: String,
         hostId: String,
-        signer: DpopSigner,
+        signer: DeviceSigner,
     ): ConnectResult<EnrollmentGrant> {
         val dpop =
             try {
-                buildDpopProof(signer)
+                withContext(Dispatchers.IO) {
+                    ConnectDpop.header(signer, method = "POST", urlOrPath = GRANT_PATH, timestampMs = clock())
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -159,10 +167,10 @@ class ConnectClient(
                 val result =
                     request(
                         method = "POST",
-                        url = urlFor("/v1/grants"),
+                        url = urlFor(GRANT_PATH),
                         token = sessionToken,
                         body = body,
-                        headers = mapOf(DPOP_HEADER to dpop),
+                        headers = mapOf(ConnectDpop.HEADER to dpop),
                     )
             ) {
                 is ConnectResult.Failure -> return result
@@ -183,24 +191,6 @@ class ConnectClient(
         } else {
             ConnectResult.Failure(errorFor(reply))
         }
-    }
-
-    /**
-     * DPoP claims and signature (`infra/connect/src/crypto.ts:130-173`): the header is
-     * `<b64url(claims)>.<b64url(P1363 signature)>` over `troupe-connect-dpop-v1\n<claims>`.
-     */
-    private suspend fun buildDpopProof(signer: DpopSigner): String {
-        val claims =
-            buildJsonObject {
-                put("jti", UUID.randomUUID().toString())
-                put("htm", "POST")
-                put("htu", "/v1/grants")
-                put("iat", clock())
-                put("publicSpki", signer.publicSpki)
-            }.toString()
-        val encodedClaims = base64Url(claims.toByteArray(Charsets.UTF_8))
-        val signature = signer.sign("$DPOP_TRANSCRIPT_PREFIX\n$encodedClaims")
-        return "$encodedClaims.$signature"
     }
 
     private fun pollStateFrom(reply: HttpReply): ConnectResult<PollState> {
@@ -394,9 +384,8 @@ class ConnectClient(
     private companion object {
         const val AUTHORIZATION_HEADER = "Authorization"
         const val POLL_SECRET_HEADER = "X-Troupe-Poll-Secret"
-        const val DPOP_HEADER = "X-Troupe-Dpop"
         const val RETRY_AFTER_HEADER = "Retry-After"
-        const val DPOP_TRANSCRIPT_PREFIX = "troupe-connect-dpop-v1"
+        const val GRANT_PATH = "/v1/grants"
     }
 }
 
@@ -415,6 +404,3 @@ private fun defaultJson(): Json =
         explicitNulls = false
         encodeDefaults = true
     }
-
-private fun base64Url(bytes: ByteArray): String =
-    Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
