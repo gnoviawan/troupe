@@ -70,7 +70,7 @@ async function reach(page: Page, screen: Screen): Promise<void> {
       await page.evaluate(() => {
         window.location.hash = '#/c/c2'
       })
-      await page.getByText('Dark mode', { exact: false }).first().waitFor({ timeout: 20_000 })
+      await page.getByText('six settings tests pass', { exact: false }).first().waitFor({ timeout: 20_000 })
       return
   }
 }
@@ -146,6 +146,12 @@ export async function captureScreen(
     seedStore(fixture, screen)
   )
   const page = await context.newPage()
+  if (process.env.PARITY_DEBUG) {
+    page.on('pageerror', (error) => console.error(`[page] ${error.stack ?? error.message}`))
+    page.on('console', (message) => {
+      if (message.type() === 'error') console.error(`[console] ${message.text().slice(0, 600)}`)
+    })
+  }
   try {
     await page.goto(`${ORIGIN}/`)
     await reach(page, screen)

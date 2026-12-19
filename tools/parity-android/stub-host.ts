@@ -43,13 +43,90 @@ export function projectSummaries(fixture: Fixture) {
   }))
 }
 
+/** The live agent that owns every fixture chat (`ws-reply.json` `list_agents`). */
+export function agentSummaries(fixture: Fixture) {
+  const agent = fixture.runtimeAgent
+  return [
+    {
+      id: agent.id,
+      name: agent.name,
+      configId: agent.configId,
+      namespace: `config:${agent.configId}`,
+      capabilities: {
+        loadSession: true,
+        promptCapabilities: { image: true, audio: false, embeddedContext: true },
+        mcpCapabilities: { http: false, sse: false },
+        sessionCapabilities: {},
+        auth: {}
+      },
+      ownsSession: Object.keys(fixture.transcripts),
+      workingSessions: fixture.chats.filter((chat) => chat.busy).map((chat) => chat.id),
+      backgroundCommands: { revision: 0, sessions: {} }
+    }
+  ]
+}
+
+/** The reply to `subscribe` / `open_persisted_session` (`ws-reply.json`). */
+function subscribed(fixture: Fixture, sessionId: string) {
+  const events = fixture.transcripts[sessionId] ?? []
+  const headSeq = events.at(-1)?.seq ?? 0
+  return {
+    sessionId,
+    replayed: events.length,
+    logEpoch: `epoch-${sessionId}`,
+    headSeq,
+    pendingPermissions: [],
+    pendingQuestions: [],
+    pendingElicitations: [],
+    pendingMcpInstalls: []
+  }
+}
+
+/**
+ * An empty history page (`ws-reply.json` `get_session_payload`) at seq 0, so
+ * the client's subscribe replays the whole log as live events: the chat draws
+ * from the same events the Android fold reads, full tool cards included.
+ */
+function emptyPayload(fixture: Fixture, sessionId: string) {
+  const chat = fixture.chats.find((c) => c.id === sessionId)
+  return {
+    metadata: {
+      id: sessionId,
+      agentId: fixture.runtimeAgent.id,
+      agentConfigId: fixture.runtimeAgent.configId,
+      title: chat?.title ?? sessionId,
+      cwd: fixture.projects.find((p) => p.id === chat?.projectId)?.path ?? '/src',
+      projectId: chat?.projectId ?? null,
+      createdAt: fixture.now - (chat?.ageMs ?? 0) - 1_000,
+      lastActivityAt: fixture.now - (chat?.ageMs ?? 0),
+      messageCount: 0,
+      lastSeq: 0,
+      logEpoch: `epoch-${sessionId}`,
+      status: 'active',
+      turnActive: Boolean(chat?.busy)
+    },
+    messages: [],
+    switches: [],
+    toolCalls: [],
+    exhausted: true
+  }
+}
+
+/** One chat's log as an `events` frame (`ws-frame.json`), from seq `after` on. */
+export function eventsFrame(fixture: Fixture, sessionId: string, after = 0) {
+  const events = (fixture.transcripts[sessionId] ?? [])
+    .filter((event) => event.seq > after)
+    .map((event) => ({ sid: sessionId, seq: event.seq, type: event.type, payload: event.payload }))
+  return { type: 'events', events }
+}
+
 /** The `state` of one watch (`crates/troupe-protocol/fixtures/ws-watch.json`). */
 function watchState(fixture: Fixture, store: Store, watch: string, scope: string): unknown {
   switch (watch) {
     case 'projects':
       return { projects: projectSummaries(fixture) }
     case 'agents':
-      return []
+      return agentSummaries(fixture)
     case 'chat_activity':
       return {
         sessions: Object.fromEntries(
@@ -148,10 +225,34 @@ function wsReply(
       })
     case 'ping':
       return ok({})
+    case 'list_claude_accounts':
+    case 'list_codex_accounts':
+    case 'list_antigravity_accounts':
+      return ok({
+        accounts: [{ id: 'default', name: 'Default', builtin: true, signedIn: true }],
+        defaultAccountId: 'default',
+        projectAccounts: {},
+        chatAccounts: {},
+        autoSwitch: false
+      })
+    case 'list_claude_usage':
+    case 'list_codex_usage':
+    case 'list_antigravity_usage':
+      return ok({ usage: [] })
     case 'list_persisted_sessions':
       return ok(persistedSessions(fixture))
     case 'list_agents':
-      return ok([])
+      return ok(agentSummaries(fixture))
+    case 'get_session_payload':
+    case 'get_session_payload_tail':
+    case 'get_session_payload_before':
+      return ok(emptyPayload(fixture, String(payload.sessionId)))
+    case 'get_session_cursor': {
+      const sessionId = String(payload.sessionId)
+      const headSeq = fixture.transcripts[sessionId]?.at(-1)?.seq ?? 0
+      // Watermark 0 matches the empty history page: the subscribe replays the whole log.
+      return ok({ sessionId, watermark: 0, logEpoch: `epoch-${sessionId}`, headSeq })
+    }
     default:
       return null
   }
@@ -207,6 +308,21 @@ export async function installStubHost(
           return
         }
         if (!frame.id || !frame.type) return
+        if (frame.type === 'subscribe' || frame.type === 'open_persisted_session') {
+          const sessionId = String(frame.payload?.sessionId ?? '')
+          const after = Number(frame.payload?.lastSeq ?? frame.payload?.afterSeq ?? 0)
+          ws.send(JSON.stringify({ id: frame.id, ok: true, payload: subscribed(fixture, sessionId) }))
+          ws.send(JSON.stringify(eventsFrame(fixture, sessionId, after)))
+          return
+        }
+        if (frame.type === 'load_session') {
+          // `ws-reply.json` `load_session`: the log is visible from `visible_at` on.
+          const sessionId = String(frame.payload?.sessionId ?? '')
+          const head = fixture.transcripts[sessionId]?.at(-1)?.seq ?? 0
+          ws.send(JSON.stringify({ id: frame.id, ok: true, payload: {}, visible_at: head }))
+          ws.send(JSON.stringify(eventsFrame(fixture, sessionId)))
+          return
+        }
         if (frame.type === 'watch') {
           const watch = String(frame.payload?.watch ?? '')
           const scope = String(frame.payload?.scope ?? '')
