@@ -285,3 +285,32 @@ fun subagentStatus(call: WorkToolCall, parentTurn: ParentTurn, agentLive: Boolea
 /** A running subagent that waits on the user reads "Needs input" (`isSubagentWaiting`). */
 fun isSubagentWaiting(call: WorkToolCall, status: SubagentStatus): Boolean =
     status == SubagentStatus.Running && call.subagent?.activity == SubagentActivity.RequiresAction
+
+/**
+ * A subagent row's duration from the host start stamp (the call's arrival when absent): live
+ * elapsed while running, else the agent's own total, the host end stamp or the observed settle
+ * time, in that order (`subagentDurationMs`, `subagent-strip.ts:178-191`).
+ */
+fun subagentDurationMs(call: WorkToolCall, status: SubagentStatus, now: Long, observedSettledAt: Long? = null): Long? {
+    val record = call.subagent
+    val started = record?.startedAt ?: call.timestamp
+    if (status == SubagentStatus.Running) return started?.let { now - it }
+    val total = record?.usageDurationMs
+    if (total != null && record?.background != true) return total
+    if (started == null) return total
+    val endedAt = record?.endedAt ?: observedSettledAt
+    return if (endedAt != null) maxOf(0L, endedAt - started) else total
+}
+
+/** Earliest start to latest end over a group's members (`SubagentSpanElapsed`, `subagent-time.tsx:81-102`). */
+fun subagentSpanMs(members: List<Pair<WorkToolCall, SubagentStatus>>, now: Long): Long? {
+    var start: Long? = null
+    var end: Long? = null
+    for ((call, status) in members) {
+        val started = call.subagent?.startedAt ?: call.timestamp ?: continue
+        val duration = subagentDurationMs(call, status, now) ?: continue
+        start = if (start == null) started else minOf(start, started)
+        end = if (end == null) started + duration else maxOf(end, started + duration)
+    }
+    return if (start != null && end != null) end - start else null
+}
