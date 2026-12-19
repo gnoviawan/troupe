@@ -58,8 +58,11 @@ internal const val INLINE_TASK_DONE = "md-task-done"
 /** The caret Streamdown appends to the last block while streaming (`caret="block"`). */
 internal const val BLOCK_CARET = " ▋"
 
-/** Thin spaces around inline code give its fill the 0.3em side padding (`index.css:2172-2179`). */
-private const val CODE_PAD = " "
+/**
+ * Narrow no-break spaces around inline code give its fill the 0.3em side padding
+ * (`index.css:2172-2179`) and never wrap away from the code.
+ */
+private const val CODE_PAD = "\u202F"
 
 /** A built prose string plus the ranges whose rounded fill is drawn behind the text. */
 @Immutable
