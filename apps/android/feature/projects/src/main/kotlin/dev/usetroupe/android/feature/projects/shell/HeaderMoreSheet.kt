@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.projects.shell
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,7 +33,10 @@ fun HeaderMoreSheet(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
             color = colors.mutedForeground,
             textAlign = TextAlign.Center,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 8.dp),
         )
         ShellActionRow(
             label = "Project settings",

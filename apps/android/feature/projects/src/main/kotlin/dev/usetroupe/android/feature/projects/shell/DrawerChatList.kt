@@ -139,7 +139,7 @@ private fun QuickChatsHeading(onNewQuickChat: () -> Unit) {
 @Composable
 private fun EmptyListMessage(message: String) {
     Box(
-        Modifier.fillMaxWidth().heightIn(min = 360.dp).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().heightIn(min = 520.dp).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
