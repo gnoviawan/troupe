@@ -51,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -145,6 +146,23 @@ internal fun TranscriptList(
         }
     }
 
+    // Keep the reader's place when the first visible row is re-keyed by a prepended page (see
+    // `anchorAfterRekey`): otherwise the list stays at index 0, jumps to the top of the new page
+    // and asks for the next page at once. The request applies before the next measure.
+    val shown = remember { ShownRows() }
+    if (shown.rows !== rows) {
+        val old = shown.rows
+        shown.rows = rows
+        if (old != null && old.isNotEmpty() && !follow.pinned) {
+            Snapshot.withoutReadObservation {
+                val first = listState.firstVisibleItemIndex
+                TranscriptFollow.anchorAfterRekey(old.map { it.key }, rows.map { it.key }, first)?.let { index ->
+                    listState.requestScrollToItem(index, listState.firstVisibleItemScrollOffset)
+                }
+            }
+        }
+    }
+
     // Open at the live edge, then follow every change while pinned.
     LaunchedEffect(listState) {
         listState.scrollToEnd()
@@ -214,6 +232,11 @@ internal fun TranscriptList(
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
         )
     }
+}
+
+/** The rows the list last composed; not state, only compared on the next composition. */
+private class ShownRows {
+    var rows: List<TranscriptRow>? = null
 }
 
 /** `h-6` gradient from `terminal-bg` to transparent (`ChatMessageList.tsx:557-558`). */
