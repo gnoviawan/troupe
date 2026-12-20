@@ -210,8 +210,10 @@ pub fn to_event(event: &WsEvent) -> Option<Result<Event, serde_json::Error>> {
 }
 
 impl State {
-    /// A rail chat row: show the chat's project, then its tab.
+    /// A rail chat row: show the chat's project, then its tab. A stopped chat reopens from its
+    /// history on the press (`useChatCardActions`), not on its first keystroke.
     pub fn open_chat(&mut self, session_id: &str) {
+        self.open_stopped_chat(session_id);
         self.leave_ssh_workspace_if_open();
         // The chat opens as a tab: the quick chat view covering the panes closes
         // (`useMobileTabActions.selectTab`).
