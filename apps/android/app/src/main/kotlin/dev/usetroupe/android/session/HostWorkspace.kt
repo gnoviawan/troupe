@@ -63,6 +63,8 @@ interface HostWorkspace {
 
     fun cancelQueued(chatId: SessionId, queuedId: String)
 
+    fun moveQueued(chatId: SessionId, queuedId: String, toIndex: Int)
+
     suspend fun stop(chatId: SessionId): StopResult
 
     suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult
@@ -140,6 +142,8 @@ class DomainWorkspace(
         domain.actions.submit(chatId, agentId, text)
 
     override fun cancelQueued(chatId: SessionId, queuedId: String) = domain.actions.cancelQueued(chatId, queuedId)
+
+    override fun moveQueued(chatId: SessionId, queuedId: String, toIndex: Int) = domain.actions.moveQueued(chatId, queuedId, toIndex)
 
     override suspend fun stop(chatId: SessionId): StopResult = domain.actions.stop(chatId)
 

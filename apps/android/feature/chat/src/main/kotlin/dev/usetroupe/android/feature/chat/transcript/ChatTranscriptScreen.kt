@@ -79,7 +79,6 @@ fun ChatTranscriptScreen(
     val actions = remember(onEvent) {
         MarkdownActions(
             onCopy = { onEvent(TranscriptEvent.Copy(it)) },
-            onDownload = { name, content -> onEvent(TranscriptEvent.Download(name, content)) },
             onExternalLink = { pendingLink = it },
             onFilePath = { path, line -> onEvent(TranscriptEvent.OpenFilePath(path, line)) },
             onImage = { urls, index -> onEvent(TranscriptEvent.OpenImage(urls, index)) },
@@ -134,6 +133,7 @@ fun ChatTranscriptScreen(
             MessageActionsSheet(
                 row = sheetRow,
                 notesEnabled = state.notesEnabled,
+                editEnabled = state.editEnabled,
                 onDismiss = { sheetRow = null },
                 onSelectText = { selectingKey = it.key },
                 onEvent = onEvent,

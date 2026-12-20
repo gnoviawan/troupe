@@ -104,8 +104,8 @@ class ShellReducerTest {
     }
 
     @Test
-    fun settingsAndProjectHandOffsCloseEveryOverlay() {
-        for (event in listOf(ShellEvent.OpenSettings, ShellEvent.OpenProjectSettings, ShellEvent.AddProject)) {
+    fun settingsAndAddHostHandOffsCloseEveryOverlay() {
+        for (event in listOf(ShellEvent.OpenSettings, ShellEvent.AddHost)) {
             val next = state().reduce(ShellEvent.OpenDrawer).reduce(event)
             assertFalse("$event left the drawer open", next.drawerOpen)
             assertNull(next.sheet)

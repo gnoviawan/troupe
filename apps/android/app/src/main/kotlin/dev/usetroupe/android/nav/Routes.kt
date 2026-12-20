@@ -4,6 +4,8 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import dev.usetroupe.android.ui.Gate
+import java.net.URLDecoder
+import java.net.URLEncoder
 
 /** The app's destinations. The workspace ones ([Shell], [Chat], [Launcher]) draw inside the shell. */
 sealed interface Route {
@@ -34,7 +36,22 @@ sealed interface Route {
 
     data object Settings : Route
 
+    /** A subagent of [chatId], drawn as a chat of its own; [toolCallId] is its dispatch card. */
+    data class Subagent(val chatId: String, val toolCallId: String) : Route
+
+    /** One changed file of [chatId] full screen; [subagentId] scopes the file list to a subagent's. */
+    data class Diff(val chatId: String, val path: String, val subagentId: String? = null) : Route
+
     val inWorkspace: Boolean get() = this == Shell || this is Chat || this is Launcher
+
+    /** The chat this route shows or sits on: the chat screen keeps it open underneath. */
+    val chatOnScreen: String?
+        get() = when (this) {
+            is Chat -> chatId
+            is Subagent -> chatId
+            is Diff -> chatId
+            else -> null
+        }
 
     companion object {
         fun root(gate: Gate): Route = when (gate) {
@@ -56,6 +73,8 @@ sealed interface Route {
             PairingCode -> "pairing-code"
             ManualUrl -> "manual-url"
             Settings -> "settings"
+            is Subagent -> "subagent:${parts(route.chatId, route.toolCallId)}"
+            is Diff -> "diff:${parts(route.chatId, route.path, route.subagentId.orEmpty())}"
         }
 
         fun decode(value: String): Route? = when {
@@ -70,8 +89,16 @@ sealed interface Route {
             value == "pairing-code" -> PairingCode
             value == "manual-url" -> ManualUrl
             value == "settings" -> Settings
+            value.startsWith("subagent:") -> split(value.removePrefix("subagent:"), 2)?.let { (chat, call) -> Subagent(chat, call) }
+            value.startsWith("diff:") -> split(value.removePrefix("diff:"), 3)?.let { (chat, path, sub) -> Diff(chat, path, sub.ifEmpty { null }) }
             else -> null
         }
+
+        /** Ids and paths may hold any character, so each part is URL-encoded around the `|`. */
+        private fun parts(vararg values: String): String = values.joinToString("|") { URLEncoder.encode(it, "UTF-8") }
+
+        private fun split(value: String, count: Int): List<String>? =
+            value.split('|').takeIf { it.size == count }?.map { URLDecoder.decode(it, "UTF-8") }
 
         /** Keeps the back stack across rotation and process death (the saved-state bundle). */
         val StackSaver: Saver<SnapshotStateList<Route>, ArrayList<String>> = Saver(
@@ -92,11 +119,15 @@ object BackStack {
 
     fun push(stack: List<Route>, route: Route): List<Route> = if (stack.lastOrNull() == route) stack else stack + route
 
-    /** Shows [chatId]: replaces a chat or launcher on top, else pushes it above the root. */
+    /** Shows [chatId]: replaces a chat, its subagents and diffs, or a launcher on top, else pushes it above the root. */
     fun openChat(stack: List<Route>, chatId: String): List<Route> {
-        val base = stack.dropLastWhile { it is Route.Chat || it is Route.Launcher }
+        val base = stack.dropLastWhile { it is Route.Launcher || it.chatOnScreen != null }
         return base + Route.Chat(chatId)
     }
+
+    /** A diff replaces the diff on top (Previous and Next), so back returns to where it opened. */
+    fun openDiff(stack: List<Route>, diff: Route.Diff): List<Route> =
+        if (stack.lastOrNull() is Route.Diff) stack.dropLast(1) + diff else push(stack, diff)
 
     fun pop(stack: List<Route>): List<Route> = if (stack.size > 1) stack.dropLast(1) else stack
 

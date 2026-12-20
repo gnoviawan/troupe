@@ -129,17 +129,19 @@ internal fun TableToolbar(
                 )
             }
         }
-        Box {
-            IconAction(TroupeIcons.Download, "Download table", onClick = { menu = TableMenu.Download }, size = button)
-            if (menu == TableMenu.Download) {
-                TableMenuPopup(
-                    below = button,
-                    items = listOf(
-                        MenuItem("CSV", "Download table as CSV") { actions.onDownload("table.csv", TableExport.csv(table)) },
-                        MenuItem("Markdown", "Download table as Markdown") { actions.onDownload("table.md", TableExport.markdown(table)) },
-                    ),
-                    onDismiss = { menu = null },
-                )
+        actions.onDownload?.let { download ->
+            Box {
+                IconAction(TroupeIcons.Download, "Download table", onClick = { menu = TableMenu.Download }, size = button)
+                if (menu == TableMenu.Download) {
+                    TableMenuPopup(
+                        below = button,
+                        items = listOf(
+                            MenuItem("CSV", "Download table as CSV") { download("table.csv", TableExport.csv(table)) },
+                            MenuItem("Markdown", "Download table as Markdown") { download("table.md", TableExport.markdown(table)) },
+                        ),
+                        onDismiss = { menu = null },
+                    )
+                }
             }
         }
         if (fullscreen) {

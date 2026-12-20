@@ -2,8 +2,8 @@ package dev.usetroupe.android.feature.chat.composer
 
 /**
  * Events from the model picker. Navigation, search and optimistic picks are local ([reduce]);
- * the wiring also acts on [SelectModel], [PickAgent], [SetOption], [ToggleOption],
- * [ToggleFavorite] and [ListAction].
+ * the wiring also acts on [SelectModel], [PickAgent], [SetOption], [ToggleOption] and
+ * [ListAction].
  */
 sealed interface ModelPickerEvent {
     data object Open : ModelPickerEvent
@@ -17,7 +17,6 @@ sealed interface ModelPickerEvent {
     data class SelectModel(val modelId: String) : ModelPickerEvent
     data class SetOption(val optionId: String, val value: String) : ModelPickerEvent
     data class ToggleOption(val optionId: String, val checked: Boolean) : ModelPickerEvent
-    data class ToggleFavorite(val modelId: String, val favorite: Boolean) : ModelPickerEvent
 
     /** A button on the failed-list card (`Try again`, `Use {agent}`, `Sign in to {agent}`). */
     data class ListAction(val label: String) : ModelPickerEvent
@@ -109,12 +108,6 @@ fun ModelPickerState.reduce(event: ModelPickerEvent): ModelPickerState = when (e
     is ModelPickerEvent.ToggleOption -> copy(
         options = options.map { if (it is AgentOption.Toggle && it.id == event.optionId) it.copy(checked = event.checked) else it },
     )
-    is ModelPickerEvent.ToggleFavorite -> when (val list = models) {
-        is ModelListState.Loaded -> copy(
-            models = list.copy(models = list.models.map { if (it.id == event.modelId) it.copy(favorite = event.favorite) else it }),
-        )
-        else -> this
-    }
     is ModelPickerEvent.ListAction -> this
 }
 

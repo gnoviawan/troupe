@@ -427,17 +427,24 @@ object WorkMapping {
         val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage }?.seq
         return calls.mapNotNull { call ->
             if (call.subagent == null || call.parentToolCallId != null) return@mapNotNull null
-            val current = lastUserSeq == null || (call.seq ?: 0L) >= lastUserSeq
-            val parent = when {
-                !current -> ParentTurn.Superseded
-                active -> ParentTurn.Active
-                else -> ParentTurn.Ended
-            }
+            val parent = parentTurn(call, active, lastUserSeq)
             val status = subagentStatus(call, parent, agentLive)
-            if (!current && status != SubagentStatus.Running) return@mapNotNull null
+            if (parent == ParentTurn.Superseded && status != SubagentStatus.Running) return@mapNotNull null
             val row = subagentRowState(call, status, nowMs)
             row.copy(canStop = row.canStop && canControl, stopping = call.toolCallId in stopping)
         }
+    }
+
+    /** The status [subagents] gives [call]'s subagent: the subagent screen reads the same one. */
+    fun subagentStatusIn(model: TranscriptModel, call: WorkToolCall, agentLive: Boolean): SubagentStatus {
+        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage }?.seq
+        return subagentStatus(call, parentTurn(call, activeTurn(model), lastUserSeq), agentLive)
+    }
+
+    private fun parentTurn(call: WorkToolCall, active: Boolean, lastUserSeq: Long?): ParentTurn = when {
+        lastUserSeq != null && (call.seq ?: 0L) < lastUserSeq -> ParentTurn.Superseded
+        active -> ParentTurn.Active
+        else -> ParentTurn.Ended
     }
 
     /**

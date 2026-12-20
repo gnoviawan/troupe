@@ -60,19 +60,11 @@ sealed interface ShellEvent {
 
     data object LoadMoreChats : ShellEvent
 
-    data object OpenProjectSettings : ShellEvent
-
     data class SetProjectDefault(val projectId: String) : ShellEvent
-
-    data object AddProject : ShellEvent
 
     data object AddHost : ShellEvent
 
-    data object OpenRemoteAccessSettings : ShellEvent
-
     data object OpenSettings : ShellEvent
-
-    data object ReportBug : ShellEvent
 
     /** The toast's close button, or its timer. */
     data object DismissToast : ShellEvent
@@ -156,9 +148,8 @@ object ShellReducer {
                 announcement = "Chat closed",
             )
             ShellEvent.LoadMoreChats -> state
-            ShellEvent.OpenProjectSettings, ShellEvent.AddProject, ShellEvent.AddHost,
-            ShellEvent.OpenRemoteAccessSettings, ShellEvent.OpenSettings, ShellEvent.ReportBug,
-            -> state.copy(drawerOpen = false, sheet = null)
+            ShellEvent.AddHost, ShellEvent.OpenSettings ->
+                state.copy(drawerOpen = false, sheet = null)
             is ShellEvent.SetProjectDefault -> state
             ShellEvent.DismissToast -> state.copy(toast = null)
         }

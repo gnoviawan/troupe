@@ -22,6 +22,8 @@ data class ChatTranscriptUiState(
     val notesEnabled: Boolean = false,
     /** The chat has a working directory: local paths in replies become editor links. */
     val filePathLinks: Boolean = true,
+    /** A user message offers Edit, which puts it back in this screen's composer. */
+    val editEnabled: Boolean = true,
 )
 
 /** The full-screen states before a transcript exists (`AgentChatPanel.tsx:100-125,814-856`). */
@@ -145,9 +147,6 @@ sealed interface TranscriptEvent {
 
     /** An image in a reply was tapped: open the viewer at [index]. */
     data class OpenImage(val urls: List<String>, val index: Int) : TranscriptEvent
-
-    /** Save [content] as [fileName] (code block and table Download). */
-    data class Download(val fileName: String, val content: String) : TranscriptEvent
 
     data object RetryRestore : TranscriptEvent
 

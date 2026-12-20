@@ -130,12 +130,14 @@ internal fun CodeBlockView(block: MdCodeBlock, modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconAction(
-                icon = TroupeIcons.Download,
-                label = "Download",
-                enabled = !streaming,
-                onClick = { actions.onDownload(codeFileName(block.language), block.code) },
-            )
+            actions.onDownload?.let { download ->
+                IconAction(
+                    icon = TroupeIcons.Download,
+                    label = "Download",
+                    enabled = !streaming,
+                    onClick = { download(codeFileName(block.language), block.code) },
+                )
+            }
             CopyAction(enabled = !streaming, onCopy = { actions.onCopy(block.code) })
         }
     }

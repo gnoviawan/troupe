@@ -458,7 +458,19 @@ class FakeWorkspace(
         return SubmitResult.Sent(TurnId("t-${submitted.size}"))
     }
 
-    override fun cancelQueued(chatId: SessionId, queuedId: String) = Unit
+    override fun cancelQueued(chatId: SessionId, queuedId: String) {
+        val flow = prompts[chatId.value] ?: return
+        flow.value = flow.value.copy(queued = flow.value.queued.filterNot { it.id == queuedId })
+    }
+
+    override fun moveQueued(chatId: SessionId, queuedId: String, toIndex: Int) {
+        val flow = prompts[chatId.value] ?: return
+        val queue = flow.value.queued.toMutableList()
+        val item = queue.firstOrNull { it.id == queuedId } ?: return
+        queue.remove(item)
+        queue.add(toIndex.coerceIn(0, queue.size), item)
+        flow.value = flow.value.copy(queued = queue)
+    }
 
     override suspend fun stop(chatId: SessionId): StopResult {
         stops += chatId.value

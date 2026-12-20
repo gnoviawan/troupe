@@ -18,12 +18,15 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.SnapshotStateList
@@ -42,7 +45,10 @@ import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
+import dev.usetroupe.android.feature.chat.work.BackTopBar
 import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
+import dev.usetroupe.android.feature.chat.work.FileDiffEvent
+import dev.usetroupe.android.feature.chat.work.FileDiffScreen
 import dev.usetroupe.android.feature.chat.work.NarrationContent
 import dev.usetroupe.android.feature.chat.work.TranscriptWorkRow
 import dev.usetroupe.android.feature.chat.work.agentText
@@ -164,6 +170,8 @@ fun TroupeApp(
                     is ChatNav.OpenUrl -> onOpenUrl(nav.url)
                     ChatNav.NewChat -> set(BackStack.push(stack, Route.Launcher(vms.shell.state.value.project?.id)))
                     ChatNav.CloseChat -> set(BackStack.toRoot(stack))
+                    is ChatNav.OpenSubagent -> set(BackStack.push(stack, Route.Subagent(nav.chatId, nav.toolCallId)))
+                    is ChatNav.OpenDiff -> set(BackStack.openDiff(stack, Route.Diff(nav.chatId, nav.path, nav.subagentId)))
                 }
             }
         }
@@ -187,15 +195,16 @@ fun TroupeApp(
         }
     }
 
-    // The chat on screen follows the top of the stack.
+    // The chat on screen follows the top of the stack; a subagent or diff keeps its chat open.
     val top = stack.lastOrNull()
     LaunchedEffect(top) {
-        val chatId = (top as? Route.Chat)?.chatId
-        if (top?.inWorkspace == true) {
+        val chatId = top?.chatOnScreen
+        if (top?.inWorkspace == true || chatId != null) {
             vms.chat.show(chatId)
             vms.shell.setChatOnScreen(chatId)
         }
     }
+    val pop = { set(BackStack.pop(stack)) }
 
     if (stack.isEmpty()) {
         Blank()
@@ -234,6 +243,13 @@ fun TroupeApp(
                     Route.Settings -> {
                         val state by vms.settings.state.collectAsStateWithLifecycle()
                         SettingsScreen(state, vms.settings::onEvent)
+                    }
+                    is Route.Subagent -> SubagentPane(vms.chat, route, onBack = pop)
+                    is Route.Diff -> DiffPane(vms.chat, route) { event ->
+                        when (event) {
+                            FileDiffEvent.Back -> pop()
+                            is FileDiffEvent.Open -> set(BackStack.openDiff(stack, route.copy(path = event.path)))
+                        }
                     }
                 }
             }
@@ -310,6 +326,42 @@ private fun ChatPane(chat: ChatViewModel) {
         }
     }
     ComposerOverlays(composer, chat::onComposer)
+}
+
+/**
+ * A subagent as a chat of its own: the main chat's work chrome and transcript composables over the
+ * subagent's part of the chat, under a top bar that reads "Subagent of <parent>" and goes back to
+ * the parent. No composer: only the parent agent sends to a subagent.
+ */
+@Composable
+private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () -> Unit) {
+    val flow = remember(route.toolCallId) { chat.subagent(route.toolCallId) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
+        BackTopBar(
+            title = state?.title ?: "Subagent",
+            subtitle = state?.let { "Subagent of ${it.parentTitle}" },
+            onBack = onBack,
+        )
+        val s = state ?: return@Column
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            ChatWorkScreen(state = s.work, onEvent = { chat.onWork(it, route.toolCallId) }) {
+                ChatTranscriptScreen(
+                    state = s.transcript,
+                    onEvent = chat::onTranscript,
+                    agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
+                    composer = { Spacer(Modifier.navigationBarsPadding()) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiffPane(chat: ChatViewModel, route: Route.Diff, onEvent: (FileDiffEvent) -> Unit) {
+    val flow = remember(route) { chat.diff(route.path, route.subagentId) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    FileDiffScreen(path = route.path, state = state, onEvent = onEvent)
 }
 
 @Composable

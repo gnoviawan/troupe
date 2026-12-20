@@ -293,7 +293,7 @@ private fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) ->
     TroupeMobileSheet(visible = state.sheet == LauncherSheet.Projects, onDismissRequest = close, title = "Projects") {
         if (state.projects.isEmpty()) {
             Text(
-                "No projects available. Add one to get started.",
+                "No projects on this computer yet. Add one in Troupe on the computer.",
                 style = TroupeTheme.typography.row,
                 color = TroupeTheme.colors.mutedForeground,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 16.dp),
