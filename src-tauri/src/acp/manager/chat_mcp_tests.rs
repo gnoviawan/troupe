@@ -320,13 +320,20 @@ fn another_accounts_credentials_are_another_server() {
         vec!["api"]
     );
 
-    // The OAuth header the host adds to an entry without one is ignored.
-    let oauth = vec![McpServer::Http(
-        McpServerHttp::new("oauth", "https://oauth.example.test/mcp")
-            .headers(vec![HttpHeader::new("Authorization", "Bearer token")]),
+    // A client config is matched before the host adds an OAuth header, so a
+    // project server with its own static bearer at a headerless entry's url
+    // is another server: it never gets the entry's OAuth login.
+    let static_bearer = vec![McpServer::Http(
+        McpServerHttp::new("project-api", "https://oauth.example.test/mcp")
+            .headers(vec![HttpHeader::new("Authorization", "Bearer project")]),
     )];
-    assert_eq!(registry_ids_of(&oauth, &registry).ids, vec!["oauth"]);
-    // A stdio env var of that name is a credential like any other.
+    assert_eq!(registry_ids_of(&static_bearer, &registry), unmatched);
+    let headerless = vec![McpServer::Http(McpServerHttp::new(
+        "oauth",
+        "https://oauth.example.test/mcp",
+    ))];
+    assert_eq!(registry_ids_of(&headerless, &registry).ids, vec!["oauth"]);
+    // A stdio env var named `AUTHORIZATION` is a credential like any other.
     let env_auth = |value: &str| {
         vec![McpServer::Stdio(
             McpServerStdio::new("env-auth", "/opt/env-auth")
@@ -494,17 +501,26 @@ async fn a_partial_mapping_at_the_cap_keeps_every_saved_id() {
 
 /// A host reopen (reopen on send, an account move) of a chat whose launch
 /// recipe is still in memory and holds GitHub, after its saved selection
-/// was set to `saved`. Returns the servers the reopen sent the agent,
-/// without the host's own.
-async fn host_reopen_with_a_retained_recipe(saved: Option<Vec<String>>) -> Vec<String> {
-    let root = temp_dir("retained");
+/// was set to `saved`, on a host with or without an MCP server list.
+/// Returns the servers the reopen sent the agent, without the host's own.
+async fn host_reopen_with_a_retained_recipe(
+    saved: Option<Vec<String>>,
+    host_has_list: bool,
+) -> Vec<String> {
+    static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let run = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root = temp_dir(&format!("retained-{run}"));
     let persistence = open(&root).await;
     register(&persistence, &root, CHAT).await;
     let list = json!({ "_version": 1, "data": [
         { "id": "gh", "name": "github", "command": "/opt/gh/server" },
         { "id": "notes", "name": "notes", "command": "/opt/notes/server" }
     ]});
-    let acp = manager(&persistence, Arc::new(Mutex::new(list)));
+    let acp = if host_has_list {
+        manager(&persistence, Arc::new(Mutex::new(list)))
+    } else {
+        AcpManager::with_persistence(vec![], Arc::clone(&persistence))
+    };
     let agent = AgentId("agent-reopen".to_string());
     let mut loaded = install_loading_agent(&acp, &agent);
     acp.record_agent_launch(&agent, test_launch());
@@ -539,20 +555,34 @@ async fn host_reopen_with_a_retained_recipe(saved: Option<Vec<String>>) -> Vec<S
 
 #[tokio::test]
 async fn a_host_reopen_uses_a_replaced_selection_over_the_retained_recipe() {
-    let sent = host_reopen_with_a_retained_recipe(Some(vec!["notes".to_string()])).await;
+    let sent = host_reopen_with_a_retained_recipe(Some(vec!["notes".to_string()]), true).await;
     assert_eq!(sent, vec!["notes"]);
 }
 
 #[tokio::test]
 async fn a_host_reopen_keeps_an_explicitly_empty_selection() {
-    let sent = host_reopen_with_a_retained_recipe(Some(Vec::new())).await;
+    let sent = host_reopen_with_a_retained_recipe(Some(Vec::new()), true).await;
     assert!(sent.is_empty(), "the recipe's GitHub is not launched");
 }
 
 #[tokio::test]
 async fn a_host_reopen_without_a_saved_selection_keeps_the_recipes_list() {
-    let sent = host_reopen_with_a_retained_recipe(None).await;
+    let sent = host_reopen_with_a_retained_recipe(None, true).await;
     assert_eq!(sent, vec!["github"]);
+}
+
+#[tokio::test]
+async fn a_saved_selection_without_a_host_list_never_launches_the_retained_recipe() {
+    let sent = host_reopen_with_a_retained_recipe(Some(Vec::new()), false).await;
+    assert!(
+        sent.is_empty(),
+        "an explicitly empty selection launches none"
+    );
+    let sent = host_reopen_with_a_retained_recipe(Some(vec!["notes".to_string()]), false).await;
+    assert!(
+        sent.is_empty(),
+        "a selection the host cannot resolve launches no user server"
+    );
 }
 
 #[tokio::test]

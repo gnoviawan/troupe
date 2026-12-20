@@ -28,40 +28,16 @@ use crate::automation::mcp::{find_server, McpServerEntry, ProjectMcpServers};
 /// Name of the host's own MCP server (`gates::build_internal_plan_stdio`).
 const HOST_SERVER_NAME: &str = "troupe";
 
-/// Header the host adds for an OAuth login (`gates::oauth_header`), only to
-/// an http or sse server that has no header of that name.
-const OAUTH_HEADER: &str = "authorization";
-
 /// Which server a config reaches: the transport, its command and args or its
-/// url, and its env or headers by name and value. Values hold secrets, so a
-/// `Launch` lives in memory only, to compare two configs: it is never saved
-/// or logged, and has no `Debug`.
+/// url, and its env or headers by name and value. A client's config is
+/// compared before the host adds an OAuth header, so every header counts.
+/// Values hold secrets, so a `Launch` lives in memory only, to compare two
+/// configs: it is never saved or logged, and has no `Debug`.
+#[derive(PartialEq, Eq)]
 struct Launch {
     transport: String,
     target: Value,
     credentials: Vec<(String, String)>,
-}
-
-impl Launch {
-    /// The credentials other than an OAuth header.
-    fn without_oauth(&self) -> impl Iterator<Item = &(String, String)> {
-        self.credentials
-            .iter()
-            .filter(|(name, _)| !name.eq_ignore_ascii_case(OAUTH_HEADER))
-    }
-
-    /// Whether a client's config with this launch is `entry`'s server. Every
-    /// env var or header must match by name and value: the same command with
-    /// another account's token is another server. The one exception is the
-    /// OAuth header the host adds to an http or sse entry without one.
-    fn reaches(&self, entry: &Launch) -> bool {
-        self.transport == entry.transport
-            && self.target == entry.target
-            && (self.credentials == entry.credentials
-                || (self.transport != "stdio"
-                    && entry.without_oauth().count() == entry.credentials.len()
-                    && self.without_oauth().eq(entry.credentials.iter())))
-    }
 }
 
 /// The name and launch of `server`.
@@ -116,12 +92,12 @@ pub(crate) struct Mapping {
 }
 
 /// The registry ids of `servers`, in order, each once. A server maps to the
-/// one entry its launch reaches (credential values included); when several
+/// one entry with its launch (credential values included); when several
 /// entries share that launch, to the one of them with its name. A name alone
 /// never maps (another entry may have taken it after an import renamed a
-/// server), and an ambiguous launch maps to nothing. The host's `troupe` server is left out; every
-/// other server that maps to nothing (a project's own server, a disabled or
-/// renamed entry) counts as unmatched.
+/// server), and an ambiguous launch maps to nothing. The host's `troupe`
+/// server is left out; every other server that maps to nothing (a project's
+/// own server, a disabled or renamed entry) counts as unmatched.
 pub(crate) fn registry_ids_of(servers: &[McpServer], registry: &[McpServerEntry]) -> Mapping {
     let entries: Vec<(&McpServerEntry, Option<(String, Launch)>)> = registry
         .iter()
@@ -136,7 +112,7 @@ pub(crate) fn registry_ids_of(servers: &[McpServer], registry: &[McpServerEntry]
         let same_launch: Vec<(&McpServerEntry, &str)> = entries
             .iter()
             .filter_map(|(entry, identity)| match identity {
-                Some((entry_name, entry_launch)) if launch.reaches(entry_launch) => {
+                Some((entry_name, entry_launch)) if *entry_launch == launch => {
                     Some((*entry, entry_name.as_str()))
                 }
                 _ => None,
@@ -290,9 +266,11 @@ impl AcpManager {
 
     /// The MCP servers `session_id` runs with when the host opens it without
     /// a client list: its saved ids resolved against the host's current MCP
-    /// server list. `None` when the chat has no saved list (or no record), or
-    /// the host has no list: the caller then opens it as before. Ids that
-    /// name no enabled entry are skipped and logged, and so is a server whose
+    /// server list. `None` only when the chat has no saved list (or no
+    /// record): the caller then opens it as before. A saved `[]` opens with
+    /// none, and so does a saved list on a host with no list to resolve it
+    /// from (logged), never with servers from elsewhere. Ids that name no
+    /// enabled entry are skipped and logged, and so is a server whose
     /// transport `agent_id` cannot take, so the session still opens. The
     /// configs carry no OAuth header; the session open adds it and gates
     /// the transports, as for a client list.
@@ -303,12 +281,15 @@ impl AcpManager {
     ) -> Option<Vec<McpServer>> {
         let persistence = self.persistence.as_deref()?;
         let ids = persistence.chat_mcp_server_ids(session_id).ok()??;
+        if ids.is_empty() {
+            return Some(Vec::new());
+        }
         let Some(registry) = self.mcp_registry_entries() else {
             log::warn!(
-                "[acp] session {} has a saved MCP server list but this host has no list to read it from",
+                "[acp] session {} has a saved MCP server list but this host has no list to read it from; it opens with none",
                 crate::logging::redact_session_id(session_id)
             );
-            return None;
+            return Some(Vec::new());
         };
         let (mut servers, missing) = resolve_ids(&ids, &registry);
         if !missing.is_empty() {
