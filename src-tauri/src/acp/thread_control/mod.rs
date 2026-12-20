@@ -17,7 +17,9 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use crate::acp::chat_turn::{is_busy, live_owner, owner_for_send, start_text_turn};
+use crate::acp::chat_turn::{
+    is_busy, live_owner, open_host_chat, owner_for_send, start_text_turn, OpenChatError, OpenedChat,
+};
 use crate::acp::claude_agent::LaunchChat;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::host_mcp::chat_reader::{self, ReadChatError};
@@ -711,42 +713,28 @@ impl ThreadControl {
         // when this start was admitted: an archive from here on is caught
         // after the chat opens.
         let was_active = true;
-        let agent_id = acp
-            .spawn_with_command_id(
-                config,
-                None,
-                SpawnScope {
-                    project_id: Some(project_id.clone()),
-                    chat: LaunchChat::None,
-                },
-            )
-            .await
-            .map_err(|error| {
-                log::warn!("[thread-control] the agent {agent_key} did not start: {error}");
-                ThreadControlError::Failed(format!("The chat's agent did not start: {error}"))
-            })?
-            .agent_id;
-        let created = match acp
-            .new_session_with_context(
-                &agent_id,
-                context.cwd.clone(),
-                merge_servers(context.mcp_servers.clone(), host_mcp_servers(&project_id)),
-                SessionCreationContext {
-                    project_id: Some(project_id.clone()),
-                    ..SessionCreationContext::default()
-                },
-            )
-            .await
-        {
-            Ok(created) => created,
-            Err(error) => {
-                log::warn!("[thread-control] the agent {agent_id} did not open a chat");
-                let _ = acp.kill(&agent_id).await;
-                return Err(ThreadControlError::Failed(format!(
-                    "The new chat did not open: {error}"
-                )));
-            }
-        };
+        let OpenedChat { agent_id, created } = open_host_chat(
+            &acp,
+            config,
+            SpawnScope {
+                project_id: Some(project_id.clone()),
+                chat: LaunchChat::None,
+            },
+            context.cwd.clone(),
+            merge_servers(context.mcp_servers.clone(), host_mcp_servers(&project_id)),
+            SessionCreationContext {
+                project_id: Some(project_id.clone()),
+                ..SessionCreationContext::default()
+            },
+            "thread-control",
+        )
+        .await
+        .map_err(|error| {
+            ThreadControlError::Failed(match error {
+                OpenChatError::Spawn(error) => format!("The chat's agent did not start: {error}"),
+                OpenChatError::Session(error) => format!("The new chat did not open: {error}"),
+            })
+        })?;
         let chat = created.session_id.clone();
         if registry.project_left_while_starting(&project_id, was_active) {
             log::warn!(
@@ -850,6 +838,7 @@ impl ThreadControl {
             match error {
                 PromptTurnError::NotOwned => ThreadControlError::Stopped(chat.0.clone()),
                 PromptTurnError::Failed(reason) => ThreadControlError::Failed(reason),
+                PromptTurnError::Paused(paused) => ThreadControlError::Failed(paused.to_string()),
                 PromptTurnError::Busy { .. } => ThreadControlError::Busy(chat.0.clone()),
             }
         })
@@ -912,7 +901,9 @@ impl Drop for Starting {
 /// The MCP servers a chat started here gets: the host's enabled list, as a
 /// chat started from the composer gets. The agent's own capabilities gate
 /// them again when the session opens.
-fn host_mcp_servers(project_id: &str) -> Vec<agent_client_protocol::schema::v1::McpServer> {
+pub(crate) fn host_mcp_servers(
+    project_id: &str,
+) -> Vec<agent_client_protocol::schema::v1::McpServer> {
     let Some(service) = crate::automation::service::installed() else {
         log::warn!(
             "[thread-control] no MCP server list on this host; the chat starts without MCP servers"

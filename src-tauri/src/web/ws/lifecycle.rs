@@ -313,7 +313,8 @@ fn listing_path_buf(path: &std::path::Path) -> std::path::PathBuf {
 /// Cwd for `resume_session` and `load_session`.
 ///
 /// A quick session ignores the client path. The host derives
-/// `~/.troupe/quick-chats/<id>`. A client path that claims that root is
+/// `~/.troupe/quick-chats/<id>`, or keeps the folder it chose for a home
+/// chat. A client path that claims that root is
 /// refused for every other session, on desktop IPC and on `/ws`.
 pub(super) async fn cwd_for_reopen(
     acp: &Arc<AcpManager>,
@@ -323,8 +324,11 @@ pub(super) async fn cwd_for_reopen(
     if let Some(persistence) = acp.persistence() {
         if let Ok(metadata) = persistence.metadata(session_id) {
             if metadata.kind == crate::acp::session_persistence::SessionKind::Quick {
-                let chat_id = metadata.quick_chat_id.as_deref().unwrap_or("");
-                return crate::acp::quick_chat::cwd_for_quick_session(chat_id);
+                return match metadata.quick_chat_id.as_deref() {
+                    Some(chat_id) => crate::acp::quick_chat::cwd_for_quick_session(chat_id),
+                    // A home chat (a crew member's): the host chose its folder.
+                    None => Ok(metadata.cwd),
+                };
             }
         }
     }

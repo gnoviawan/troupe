@@ -1,22 +1,74 @@
 //! Host-side helpers to drive a persisted chat with no client connected:
-//! find the live agent that holds it, and start a text turn on it. Shared by
-//! worker chats (`start_chat` / `send_to_chat`) and the external thread
-//! control service behind Troupe MCP.
+//! open a chat on a new agent, find the live agent that holds a chat, and
+//! start a text turn on it. Shared by worker chats (`start_chat` /
+//! `send_to_chat`), the external thread control service behind Troupe MCP
+//! and crew member chats.
 
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
+use agent_client_protocol::schema::v1::{ContentBlock, McpServer, TextContent};
 
-use crate::acp::config::{AgentId, SessionId};
-use crate::acp::AcpManager;
+use crate::acp::config::{AgentConfig, AgentId, SessionId};
+use crate::acp::manager::{NewSessionOutcome, SessionCreationContext};
+use crate::acp::{AcpManager, SpawnScope};
 use crate::logging::redact_session_id;
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest,
+    TurnOrigin,
 };
 use crate::web::WsRelaySink;
 
 mod reopen;
 pub(crate) use reopen::owner_for_send;
+
+/// A chat the host opened on a new agent.
+pub(crate) struct OpenedChat {
+    pub(crate) agent_id: AgentId,
+    pub(crate) created: NewSessionOutcome,
+}
+
+/// Why the host could not open a chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OpenChatError {
+    /// The agent did not start.
+    Spawn(String),
+    /// The agent started but did not open the chat; it was stopped.
+    Session(String),
+}
+
+/// Start an agent from `config` and open a chat in `cwd` on it. When the
+/// chat does not open, the agent is stopped. `log_tag` is the caller's log
+/// prefix, e.g. `thread-control`.
+pub(crate) async fn open_host_chat(
+    acp: &AcpManager,
+    config: AgentConfig,
+    scope: SpawnScope,
+    cwd: String,
+    mcp_servers: Vec<McpServer>,
+    context: SessionCreationContext,
+    log_tag: &'static str,
+) -> Result<OpenedChat, OpenChatError> {
+    let agent_name = config.name.clone();
+    let agent_id = acp
+        .spawn_with_command_id(config, None, scope)
+        .await
+        .map_err(|error| {
+            log::warn!("[{log_tag}] the agent {agent_name} did not start: {error}");
+            OpenChatError::Spawn(error)
+        })?
+        .agent_id;
+    match acp
+        .new_session_with_context(&agent_id, cwd, mcp_servers, context)
+        .await
+    {
+        Ok(created) => Ok(OpenedChat { agent_id, created }),
+        Err(error) => {
+            log::warn!("[{log_tag}] the agent {agent_id} did not open a chat");
+            let _ = acp.kill(&agent_id).await;
+            Err(OpenChatError::Session(error))
+        }
+    }
+}
 
 /// The live agent that holds `chat`, if any.
 pub(crate) async fn live_owner(acp: &AcpManager, chat: &SessionId) -> Option<AgentId> {
@@ -52,6 +104,7 @@ pub(crate) async fn start_text_turn(
         content: blocks.clone(),
         record_content: blocks,
         turn_id: Some(format!("{turn_prefix}-{}", uuid::Uuid::new_v4())),
+        origin: TurnOrigin::Host,
     };
     let chat = redact_session_id(&session_id.0);
     match accept_prompt_turn(acp, relay, request).await {
@@ -81,6 +134,6 @@ pub(crate) fn is_busy(error: &PromptTurnError) -> bool {
     match error {
         PromptTurnError::Busy { .. } => true,
         PromptTurnError::Failed(reason) => reason.starts_with("ACP_TURN_IN_PROGRESS"),
-        PromptTurnError::NotOwned => false,
+        PromptTurnError::NotOwned | PromptTurnError::Paused(_) => false,
     }
 }

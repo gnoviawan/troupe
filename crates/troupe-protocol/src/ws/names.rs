@@ -215,6 +215,11 @@ wire_enum! {
         CrewGroupUpsert = "crew_group_upsert",
         CrewGroupDelete = "crew_group_delete",
         CrewSetPaused = "crew_set_paused",
+        // `{ memberId }` → `{ memberId, chatId }`: the member's one home chat,
+        // opened in its home folder on its brain when it has none. Every turn
+        // of that chat carries the member's role; while the member or the
+        // crew is paused, host-started turns are refused with `CREW_PAUSED`.
+        CrewMemberOpenChat = "crew_member_open_chat",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose
         // the Default `{ accountId }` → `{}` or a Project Account `{ projectId,
         // accountId | null, expectedAccountId? }` → `{ applied }`, where

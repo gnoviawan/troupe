@@ -322,6 +322,7 @@ fn prompt_request(agent_id: &AgentId, session_id: &SessionId, text: &str) -> Pro
         content: blocks.clone(),
         record_content: blocks,
         turn_id: Some(format!("client-turn-{}", uuid::Uuid::new_v4())),
+        origin: crate::web::prompt_turn::TurnOrigin::User,
     }
 }
 

@@ -226,6 +226,7 @@ async fn steer_joins_the_running_turn_and_replays_as_a_steered_bubble() {
             content: blocks.clone(),
             record_content: blocks,
             turn_id: Some("turn-1".to_string()),
+            origin: crate::web::prompt_turn::TurnOrigin::User,
         },
     )
     .await

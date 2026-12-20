@@ -15,7 +15,7 @@ use crate::acp::manager::{HostMove, LaunchRecipe};
 use crate::acp::{AcpManager, LaunchChat, SpawnScope};
 use crate::logging::redact_session_id;
 use crate::web::prompt_turn::{
-    accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest,
+    accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest, TurnOrigin,
 };
 use crate::web::WsRelaySink;
 
@@ -270,6 +270,7 @@ pub(crate) async fn send_notice(
         content: blocks.clone(),
         record_content: blocks,
         turn_id: Some(format!("{label}-{}", uuid::Uuid::new_v4())),
+        origin: TurnOrigin::Host,
     };
     match accept_prompt_turn(acp, relay, request).await {
         Ok(PromptAdmission::Running(running)) => {

@@ -17,6 +17,7 @@ use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroup, CrewMember, CrewState,
     MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS, MAX_PENDING_MOVES,
 };
+use super::turns::ChatIndex;
 use crate::acp::atomic_file;
 
 /// The record file, in the data dir.
@@ -53,6 +54,8 @@ pub struct CrewStore {
     read_only: Option<String>,
     writer: Mutex<()>,
     state: Mutex<CrewState>,
+    /// Derived from `state` each time it is stored.
+    chats: Mutex<ChatIndex>,
     committed_view: Mutex<CrewView>,
     listeners: Mutex<Vec<Listener>>,
 }
@@ -110,6 +113,7 @@ impl CrewStore {
             homes,
             read_only,
             writer: Mutex::new(()),
+            chats: Mutex::new(ChatIndex::of(&state)),
             state: Mutex::new(state),
             listeners: Mutex::new(Vec::new()),
         }
@@ -123,6 +127,17 @@ impl CrewStore {
     #[must_use]
     pub fn state(&self) -> CrewState {
         self.state.lock().clone()
+    }
+
+    pub(super) fn chat_index(&self) -> parking_lot::MutexGuard<'_, ChatIndex> {
+        self.chats.lock()
+    }
+
+    /// Store `next` as the record and derive the chat index from it. Call
+    /// with the writer lock held.
+    fn store_state(&self, next: CrewState) {
+        *self.chats.lock() = ChatIndex::of(&next);
+        *self.state.lock() = next;
     }
 
     /// The record plus every member's role text.
@@ -167,7 +182,7 @@ impl CrewStore {
         let changed = next != *self.state.lock();
         if changed {
             let durability = persist(&self.path, &next)?;
-            *self.state.lock() = next;
+            self.store_state(next);
             if let Durability::VisibleNotDurable(error) = durability {
                 // The replacement landed: publish it, never roll it back, but
                 // prevent callers (especially let_go) from proceeding to a move.
@@ -309,6 +324,37 @@ impl CrewStore {
             None => log::info!("[crew] let go of {id}; it had no home folder"),
         }
         Ok(self.announce())
+    }
+
+    /// Record `chat` as the member's home chat, or forget it (`None`). Only
+    /// the host calls this: an upsert keeps the stored chat. A chat already
+    /// another member's is refused.
+    pub fn set_member_chat(
+        &self,
+        id: &MemberId,
+        chat: Option<&str>,
+    ) -> Result<CrewView, CrewError> {
+        let _writer = self.writer.lock();
+        let mut next = self.prepare()?;
+        if let Some(chat) = chat {
+            if let Some(holder) = next
+                .members
+                .iter()
+                .find(|member| member.id != id.as_str() && member.chat_id.as_deref() == Some(chat))
+            {
+                return Err(CrewError::Invalid(format!(
+                    "that chat is already the home chat of {}",
+                    holder.id
+                )));
+            }
+        }
+        let member = next
+            .members
+            .iter_mut()
+            .find(|member| member.id == id.as_str())
+            .ok_or_else(|| CrewError::UnknownMember(id.to_string()))?;
+        member.chat_id = chat.map(str::to_string);
+        self.finish(next)
     }
 
     /// Add or replace the group with `group.id`.

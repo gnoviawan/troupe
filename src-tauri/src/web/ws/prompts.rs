@@ -4,7 +4,7 @@
 use super::*;
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptReply, PromptTurnError,
-    PromptTurnRequest, RunningPrompt,
+    PromptTurnRequest, RunningPrompt, TurnOrigin,
 };
 
 /// `send_prompt` → the shared prompt-turn service (`web::prompt_turn`), the
@@ -98,6 +98,7 @@ pub(super) async fn accept_send_prompt(
             content,
             record_content,
             turn_id: parsed.turn_id,
+            origin: TurnOrigin::User,
         },
     )
     .await
@@ -113,6 +114,11 @@ pub(super) async fn accept_send_prompt(
             id,
             WsErrorCode::RateLimited,
             "a prompt turn is already in progress",
+        )),
+        Err(PromptTurnError::Paused(paused)) => Err(WsReply::err_with_code(
+            id,
+            crate::crew::PausedTurn::CODE,
+            paused.to_string(),
         )),
         Err(PromptTurnError::Failed(error)) => Err(acp_err_to_reply(id, error)),
     }

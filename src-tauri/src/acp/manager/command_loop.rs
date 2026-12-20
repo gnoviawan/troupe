@@ -211,6 +211,7 @@ pub(super) async fn run_command_loop(
                 command_id,
                 tool_allowlist,
                 quick_chat_id,
+                home_chat,
                 started_by,
                 reply,
             } => {
@@ -288,6 +289,11 @@ pub(super) async fn run_command_loop(
                                                     registration.clone(),
                                                     chat_id,
                                                 )
+                                                .await
+                                        }
+                                        None if home_chat => {
+                                            persistence
+                                                .register_home_session(registration.clone())
                                                 .await
                                         }
                                         None => {

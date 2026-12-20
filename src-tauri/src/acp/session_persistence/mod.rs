@@ -197,6 +197,17 @@ struct Inner {
     cache_apply_hook: Mutex<Option<session_cache::CacheScanTestCallback>>,
 }
 
+/// Where a chat being registered lives, which decides its kind.
+enum Placement {
+    /// A folder of a registered project (or an older unassigned chat).
+    Project,
+    /// The host-minted folder of a quick chat.
+    QuickFolder(String),
+    /// A folder the host chose and owns, such as a crew member's home: a
+    /// quick chat with no quick-chat folder.
+    HostHome,
+}
+
 pub struct SessionPersistence {
     inner: Arc<Inner>,
     #[cfg(test)]
@@ -416,7 +427,8 @@ impl SessionPersistence {
         &self,
         registration: SessionRegistration,
     ) -> Result<SessionMetadata> {
-        self.register_session_with(registration, None).await
+        self.register_session_with(registration, Placement::Project)
+            .await
     }
 
     /// Register a quick chat. `quick_chat_id` is the host-minted folder id.
@@ -426,14 +438,25 @@ impl SessionPersistence {
         registration: SessionRegistration,
         quick_chat_id: String,
     ) -> Result<SessionMetadata> {
-        self.register_session_with(registration, Some(quick_chat_id))
+        self.register_session_with(registration, Placement::QuickFolder(quick_chat_id))
+            .await
+    }
+
+    /// Register a chat with no project in a folder the host chose and owns
+    /// (a crew member's home). It is listed as a quick chat with no
+    /// quick-chat folder, so deleting it never deletes its folder.
+    pub async fn register_home_session(
+        &self,
+        registration: SessionRegistration,
+    ) -> Result<SessionMetadata> {
+        self.register_session_with(registration, Placement::HostHome)
             .await
     }
 
     async fn register_session_with(
         &self,
         registration: SessionRegistration,
-        quick_chat_id: Option<String>,
+        placement: Placement,
     ) -> Result<SessionMetadata> {
         // Idempotent catalog check BEFORE path validation: a duplicate
         // registration must return the existing entry even when its cwd is
@@ -464,8 +487,8 @@ impl SessionPersistence {
         // sanitizer keeps the `?` → an illegal Windows folder name → `mkdir`
         // fails with ENOENT and the resume is skipped (read-only transcript).
         let cwd = strip_verbatim_prefix(&canonical.to_string_lossy()).into_owned();
-        let (kind, quick_chat_id) = match quick_chat_id {
-            Some(id) => {
+        let (kind, quick_chat_id) = match placement {
+            Placement::QuickFolder(id) => {
                 let expected = crate::acp::quick_chat::cwd_for_quick_session(&id)
                     .map_err(|message| SessionPersistenceError::Io(io::Error::other(message)))?;
                 if cwd != expected {
@@ -475,14 +498,15 @@ impl SessionPersistence {
                 }
                 (SessionKind::Quick, Some(id))
             }
-            None => {
-                if crate::acp::quick_chat::chat_id_of_canonical(&canonical).is_some() {
-                    return Err(SessionPersistenceError::Io(io::Error::other(
-                        "a project chat cannot use a quick chat folder",
-                    )));
-                }
-                (SessionKind::Project, None)
+            Placement::Project | Placement::HostHome
+                if crate::acp::quick_chat::chat_id_of_canonical(&canonical).is_some() =>
+            {
+                return Err(SessionPersistenceError::Io(io::Error::other(
+                    "only a quick chat may use a quick chat folder",
+                )));
             }
+            Placement::Project => (SessionKind::Project, None),
+            Placement::HostHome => (SessionKind::Quick, None),
         };
         let storage_key = Uuid::new_v4().to_string();
         let now = now_millis();

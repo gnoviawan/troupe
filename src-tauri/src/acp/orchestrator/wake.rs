@@ -25,6 +25,7 @@ use crate::acp::orchestrator::run::{
 use crate::acp::subagents::SubagentWorkspace;
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest,
+    TurnOrigin,
 };
 use crate::web::sink::{AcpEvent, EventSink};
 
@@ -764,6 +765,7 @@ impl OrchestratorEngine {
                 content,
                 record_content,
                 turn_id: Some(turn_id.clone()),
+                origin: TurnOrigin::Host,
             };
             let chat = crate::logging::redact_session_id(&root);
             match accept_prompt_turn(&self.manager, &relay, request).await {

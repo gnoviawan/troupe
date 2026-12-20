@@ -619,6 +619,7 @@ impl WorkerChats {
             match error {
                 PromptTurnError::NotOwned => WorkerChatError::Stopped(session_id.0.clone()),
                 PromptTurnError::Failed(reason) => WorkerChatError::Failed(reason),
+                PromptTurnError::Paused(paused) => WorkerChatError::Failed(paused.to_string()),
                 PromptTurnError::Busy { .. } => WorkerChatError::Busy(session_id.0.clone()),
             }
         })

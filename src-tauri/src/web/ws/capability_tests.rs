@@ -43,6 +43,9 @@ const MUTATIONS: &[&str] = &[
     "respond_elicitation",
     "acp_deliver_auth_redirect",
     "record_agent_switch",
+    "crew_member_upsert",
+    "crew_member_let_go",
+    "crew_member_open_chat",
 ];
 
 /// A view-only peer on the `/ws` carrier: non-loopback, no opt-in.
