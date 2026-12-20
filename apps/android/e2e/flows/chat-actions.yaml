@@ -64,7 +64,6 @@ appId: ${APP_ID}
       ACTION: expect-title
       TITLE: M4 renamed chat
 - takeScreenshot: rename-empty
-- hideKeyboard
 - pressKey: back
 - extendedWaitUntil:
     notVisible: "Copy chat reference"
@@ -76,6 +75,11 @@ appId: ${APP_ID}
     env:
       ACTION: rename
       TITLE: M4 renamed on the host
+- runFlow:
+    when:
+      notVisible: "Quick chats"
+    commands:
+      - tapOn: "Open menu.*"
 - extendedWaitUntil:
     visible: "M4 renamed on the host, .*"
     timeout: 10000
