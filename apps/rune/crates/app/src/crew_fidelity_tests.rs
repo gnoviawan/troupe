@@ -240,7 +240,7 @@ fn about_is_a_page_with_only_job_live() {
     let tab = |rt: &Runtime<State>, n: usize| {
         rt.elements()
             .iter()
-            .find(|e| e.key.as_deref() == Some(&format!("crew-about-tab-{n}")))
+            .find(|e| e.key.as_deref() == Some(format!("crew-about-tab-{n}").as_str()))
             .map(|e| e.disabled)
     };
     assert_eq!(tab(&rt, 0), Some(false));

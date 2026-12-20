@@ -405,6 +405,8 @@ impl State {
             return;
         }
         self.crew_ui.mutation_pending = false;
+        // Only a form save reports into the form; everything else is a toast.
+        let form = matches!(call, Call::Save { editor: true, .. });
         match result {
             Ok(value) => {
                 if let Some(value) = value {
@@ -426,9 +428,7 @@ impl State {
             // The link closed before the host answered: the change may have landed.
             Err(e) if e.code == CLOSED => {
                 log::warn!("[crew] member change unanswered: the link closed");
-                if let (Call::Save { editor: true, .. }, Some(editor)) =
-                    (&call, &mut self.crew_ui.editor)
-                {
+                if let Some(editor) = self.crew_ui.editor.as_mut().filter(|_| form) {
                     editor.saving = false;
                     editor.error = Some(format!("{UNFINISHED}. {UNFINISHED_DETAIL}"));
                 } else {
@@ -442,17 +442,19 @@ impl State {
             }
             Err(e) => {
                 log::warn!("[crew] member change refused: {}", e.code);
-                match (&call, &mut self.crew_ui.editor) {
-                    (Call::Save { editor: true, .. }, Some(editor)) => {
-                        editor.saving = false;
-                        editor.suggestion = (e.code == "VALIDATION_ERROR")
-                            .then(|| suggested_id(&e.message))
-                            .flatten();
-                        editor.error = Some(format!("{}: {}", e.code, e.message));
-                    }
-                    (Call::Pause(true), _) => self.toast_error(PAUSE_REFUSED, &e.message),
-                    (Call::Pause(false), _) => self.toast_error(RESUME_REFUSED, &e.message),
-                    _ => self.toast_error("Could not update the member", &e.message),
+                if let Some(editor) = self.crew_ui.editor.as_mut().filter(|_| form) {
+                    editor.saving = false;
+                    editor.suggestion = (e.code == "VALIDATION_ERROR")
+                        .then(|| suggested_id(&e.message))
+                        .flatten();
+                    editor.error = Some(format!("{}: {}", e.code, e.message));
+                } else {
+                    let title = match call {
+                        Call::Pause(true) => PAUSE_REFUSED,
+                        Call::Pause(false) => RESUME_REFUSED,
+                        _ => "Could not update the member",
+                    };
+                    self.toast_error(title, &e.message);
                 }
             }
         }

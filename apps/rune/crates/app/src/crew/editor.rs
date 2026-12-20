@@ -3,7 +3,7 @@ use crate::State;
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use ui::overlay::{Dialog, Menu, MenuItem, Sheet, SheetSide};
+use ui::overlay::{Dialog, FieldMenu, Menu, MenuItem, Sheet, SheetSide};
 use ui::type_::sans;
 use ui::{Button, ButtonVariant, Input, Textarea};
 
