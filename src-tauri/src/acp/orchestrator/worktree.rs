@@ -124,18 +124,23 @@ pub(crate) async fn diff_stat(path: &str, base: Option<&str>) -> Option<String> 
 /// Remove `sub-*` worktrees older than [`SWEEP_AGE`] in each root's
 /// `.termul/worktrees` directory, where [`prepare`] makes them, then delete
 /// their `troupe/sub/*` branches. Best-effort: failures log and
-/// continue. Runs at install time only; the ledger is empty then, so a
-/// worktree's age alone decides.
-pub(crate) fn sweep(handle: &Handle, roots: Vec<PathBuf>) {
+/// continue. Runs at install time only. `keep` lists the worktrees of runs
+/// the durable ledger still resumes (running or interrupted): those stay
+/// whatever their age.
+pub(crate) fn sweep(handle: &Handle, roots: Vec<PathBuf>, keep: Vec<PathBuf>) {
     if roots.is_empty() {
         return;
     }
-    handle.spawn(sweep_roots(roots));
+    handle.spawn(sweep_roots(roots, keep));
 }
 
 /// The sweep body, awaited directly by the tests.
-pub(crate) async fn sweep_roots(roots: Vec<PathBuf>) {
+pub(crate) async fn sweep_roots(roots: Vec<PathBuf>, keep: Vec<PathBuf>) {
     tokio::task::spawn_blocking(move || {
+        let keep: std::collections::HashSet<PathBuf> = keep
+            .iter()
+            .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+            .collect();
         for root in roots {
             let root_text = root.to_string_lossy().into_owned();
             let Ok(managed) = std::fs::canonicalize(root.join(".termul").join("worktrees")) else {
@@ -155,9 +160,11 @@ pub(crate) async fn sweep_roots(roots: Vec<PathBuf>) {
                 if !entry.name.starts_with("sub-") || !entry.branch.starts_with("troupe/sub/") {
                     continue;
                 }
-                let in_managed = std::fs::canonicalize(&entry.path)
-                    .is_ok_and(|path| path.parent() == Some(managed.as_path()));
-                if !in_managed {
+                let canonical = std::fs::canonicalize(&entry.path).ok();
+                let in_managed = canonical
+                    .as_deref()
+                    .is_some_and(|path| path.parent() == Some(managed.as_path()));
+                if !in_managed || canonical.is_some_and(|path| keep.contains(&path)) {
                     continue;
                 }
                 let cutoff = std::time::SystemTime::now()
