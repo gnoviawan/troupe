@@ -96,7 +96,14 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             .w_full()
             .min_h(0.0)
             .child(if phone { col() } else { today_bar(s, t) })
-            .child(zero_members(s, t, phone, pad));
+            .child(
+                zero_members(s, t, phone, pad)
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    }),
+            );
     }
 
     body = body.child(team_prompt(s, t, phone));
