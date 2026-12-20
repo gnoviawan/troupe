@@ -59,3 +59,31 @@ fn a_refused_pick_shows_inline_and_saves_nothing() {
     let icon = s.session.projects.store.projects.iter().find(|p| p.id == "p-a").and_then(|p| p.client.icon.clone());
     assert_eq!(icon, None::<Value>);
 }
+
+#[test]
+fn the_browser_files_qa_picked_are_refused_before_any_decode_with_react_copy() {
+    // What the web picker passes for each: the name, the browser's MIME type and the size.
+    assert_eq!(file_error("big.png", "image/png", 5_900_000), Some(TOO_LARGE));
+    assert_eq!(file_error("notes.txt", "text/plain", 12), Some(UNSUPPORTED));
+    assert_eq!(file_error("anim.gif", "image/gif", 900), Some(UNSUPPORTED));
+    assert_eq!(file_error("anim.gif", "", 900), Some(UNSUPPORTED));
+    // Type is checked before size, as `customIconFileError` does.
+    assert_eq!(file_error("huge.txt", "text/plain", MAX_BYTES * 6), Some(UNSUPPORTED));
+    assert_eq!(UNSUPPORTED, "Unsupported image. Use a PNG, JPG, WebP, SVG or ICO file.");
+    assert_eq!(TOO_LARGE, "Image is too large. Pick a file under 1 MB.");
+    assert_eq!(UNREADABLE, "Could not read this image.");
+}
+
+#[test]
+fn a_web_pick_error_in_the_inbox_repaints_the_field() {
+    let mut s = loaded();
+    s.session.project_ui.inited = Some("p-a".into());
+    assert!(!s.project_icon_inbox_tick(), "an empty inbox changes nothing");
+    for error in [TOO_LARGE, UNSUPPORTED] {
+        s.session.project_ui.icon_inbox.borrow_mut().push(Err(error.to_owned()));
+        // The poll must report a change: no store echo follows a refused pick, so without it
+        // the inline error would wait for the next unrelated frame.
+        assert!(s.project_icon_inbox_tick(), "{error}");
+        assert_eq!(s.session.project_ui.icon_error.as_deref(), Some(error));
+    }
+}

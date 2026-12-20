@@ -521,3 +521,38 @@ fn the_gitignore_autofill_lists_found_dirs_and_marks_the_form_changed() {
     assert!(rt.state.project_dirty(), "React's D5 prefill asks to be saved");
     assert!(present(&rt, "settings-footer"));
 }
+
+/// Gives beta a custom icon, so the Icon field shows Change… and Reset to default.
+fn give_beta_a_custom_icon(rt: &mut Runtime<State>) {
+    edit(rt, |s| {
+        let beta = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-b").unwrap();
+        beta.client.icon = Some(json!({ "dataUri": "data:image/png;base64,QQ==", "mime": "image/png", "source": "custom" }));
+    });
+}
+
+#[test]
+fn reset_to_default_stays_inside_the_card_at_1280px() {
+    let mut rt = desktop();
+    give_beta_a_custom_icon(&mut rt);
+    edit(&mut rt, |s| s.open_project_settings(Some("p-b"), None));
+    let [cx, _, cw, _] = rect(&rt, "project-card");
+    let [fx, _, fw, _] = rect(&rt, "project-icon-field");
+    let [rx, ry, rw, _] = rect(&rt, "project-icon-reset");
+    let [_, uy, ..] = rect(&rt, "project-icon-upload");
+    assert!(rx + rw <= cx + cw, "Reset to default ({rx}+{rw}) ends inside the card ({cx}+{cw})");
+    assert!(rx + rw <= fx + fw, "the field grows to hold it: reset {rx}+{rw}, field {fx}+{fw}");
+    assert!(fw >= 240.0, "the field keeps the 240 px of the fields above: {fw}");
+    assert_eq!(ry, uy, "with room, Reset stays on Change…'s line");
+}
+
+#[test]
+fn the_icon_buttons_wrap_on_the_phone_instead_of_running_off_screen() {
+    let mut rt = runtime_at((320.0, 700.0));
+    give_beta_a_custom_icon(&mut rt);
+    edit(&mut rt, |s| s.open_project_settings(Some("p-b"), None));
+    let [cx, _, cw, _] = rect(&rt, "project-card");
+    let [rx, ry, rw, _] = rect(&rt, "project-icon-reset");
+    let [_, uy, ..] = rect(&rt, "project-icon-upload");
+    assert!(rx + rw <= cx + cw, "Reset to default ({rx}+{rw}) ends inside the card ({cx}+{cw})");
+    assert!(ry > uy, "Reset to default wrapped under Change…: {ry} vs {uy}");
+}

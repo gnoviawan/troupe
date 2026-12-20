@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { mockProject } from '@/lib/test-utils/store'
@@ -64,6 +67,24 @@ describe('ProjectIcon', () => {
     for (const banned of ['text-white', 'bg-black', 'bg-red-500', 'text-gray-']) {
       expect(cls).not.toContain(banned)
     }
+  })
+})
+
+describe('.project-avatar image backing (index.css)', () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'index.css'), 'utf8')
+
+  it('puts an icon on the neutral muted surface, never the project colour, under the ring', () => {
+    // Every block a pseudo-element's own rule (or a shared one) declares.
+    const rules = (pseudo: string): string =>
+      [...css.matchAll(new RegExp(`\\.project-avatar-media::${pseudo}\\s*\\{([^}]*)\\}`, 'g'))]
+        .map((m) => m[1])
+        .join('\n')
+    const backing = rules('before')
+    expect(backing).toContain('background: oklch(var(--muted))')
+    expect(backing).not.toContain('--avatar-fill')
+    // The 0.5px ring stays drawn over the image.
+    const ring = rules('after')
+    expect(ring).toContain('inset 0 0 0 0.5px oklch(var(--avatar-ring))')
   })
 })
 

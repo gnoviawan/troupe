@@ -66,8 +66,16 @@ export function ProjectIconField({
   }
 
   return (
-    <div className="flex min-w-0 flex-col items-end gap-1.5 @[35rem]:w-60 @[35rem]:items-start">
-      <div className="flex items-center gap-2">
+    // At least the 15rem of the fields above, growing to fit Reset to default;
+    // the buttons wrap rather than run past the card when the row is narrow.
+    <div
+      data-testid="project-icon-field"
+      className="flex min-w-0 flex-col items-end gap-1.5 @[35rem]:min-w-60 @[35rem]:items-start"
+    >
+      <div
+        data-testid="project-icon-actions"
+        className="flex min-w-0 flex-wrap items-center justify-end gap-2 @[35rem]:justify-start"
+      >
         <ProjectIcon project={{ name, color, icon }} size={40} />
         <input
           ref={inputRef}

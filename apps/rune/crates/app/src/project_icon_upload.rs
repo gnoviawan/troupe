@@ -129,12 +129,16 @@ impl State {
         self.set_project_custom_icon(&id, None);
     }
 
-    /// Drains what the web picker read. Runs every poll.
-    pub(crate) fn project_icon_inbox_tick(&mut self) {
+    /// Drains what the web picker read. Runs every poll; true when something arrived, so the
+    /// frame rebuilds and an inline error (refused before any decode, with no store echo to
+    /// repaint it) shows at once.
+    pub(crate) fn project_icon_inbox_tick(&mut self) -> bool {
         let picked: Vec<_> = self.session.project_ui.icon_inbox.borrow_mut().drain(..).collect();
+        let arrived = !picked.is_empty();
         for result in picked {
             self.project_icon_picked(result);
         }
+        arrived
     }
 }
 
