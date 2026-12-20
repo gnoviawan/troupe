@@ -268,5 +268,7 @@ object V1 {
         "agents.delta.agent_disconnected",
         "store.state",
         "store.delta",
+        "terminals.state",
+        "terminals.delta",
     )
 }

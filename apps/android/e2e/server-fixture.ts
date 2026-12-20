@@ -21,12 +21,17 @@
  *   POST /mark?flow=&name= record a timestamp in marks.jsonl (the suite's timers)
  *   GET  /state            {serverUp, port, hostId, hostName, projects, seededChat}
  *   POST /wait?ms=5000     answer after ms (at most 8000): the flows' clock for long waits
+ *   POST /gfx?action=reset  `adb shell dumpsys gfxinfo <APP_ID> reset`: frame stats start now
+ *   POST /gfx?action=dump&flow=F&name=N   `dumpsys gfxinfo <APP_ID>` into <F>/gfxinfo-<N>.txt and
+ *                          one summary line in perf.jsonl. Perf evidence, not a gate: an adb
+ *                          failure answers 200 with `error` and is recorded the same way.
  *
  * Everything is throwaway (mkdtemp state and workspace). The server never sees the host's
  * GitHub login: GH_CONFIG_DIR points at an empty directory.
  *
  * Env: TROUPE_SERVER_BIN (required), E2E_PORT (8188), E2E_CONTROL_PORT (8190),
- * E2E_PUBLIC_BASE (http://10.0.2.2:<port>), E2E_OUT (logs, default ./android-e2e-out).
+ * E2E_PUBLIC_BASE (http://10.0.2.2:<port>), E2E_OUT (logs, default ./android-e2e-out),
+ * APP_ID (the app under test for /gfx, dev.usetroupe.android.staging; run-suite.sh exports it).
  *
  * Wire shapes, all on `/ws` with the legacy token principal:
  * - `authenticate` {token, protocolVersion, deviceId, clientInstanceId[, hostLocalToken]}
@@ -43,7 +48,7 @@
  *   (`src-tauri/src/web/auth/pairing.rs`).
  */
 
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, type WriteStream } from 'node:fs'
 import { appendFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
@@ -51,6 +56,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { WS_PROTOCOL_VERSION } from '../../../src/shared/types/generated/protocol'
 import { seededServerArgs } from '../../../tests/e2e/seeded-server-args'
 
@@ -62,6 +68,7 @@ const PUBLIC_BASE = process.env.E2E_PUBLIC_BASE ?? `http://10.0.2.2:${PORT}`
 const OUT = resolve(process.env.E2E_OUT ?? 'android-e2e-out')
 const TOKEN = 'android-e2e-token'
 const FAKE_AGENT = join(REPO_ROOT, 'tests/e2e/fake-longrun-agent.ts')
+const APP_ID = process.env.APP_ID?.trim() || 'dev.usetroupe.android.staging'
 
 /** What the flows match on. Keep in sync with `flows/*.yaml`. */
 export const SEED = {
@@ -399,6 +406,76 @@ class Fixture {
   }
 }
 
+/** The frame stats `dumpsys gfxinfo` prints for the whole process, before any per-window section. */
+export type FrameStats = {
+  totalFrames: number | null
+  jankyFrames: number | null
+  jankyPercent: number | null
+  p50Ms: number | null
+  p90Ms: number | null
+  p95Ms: number | null
+  p99Ms: number | null
+}
+
+export function parseGfxinfo(dump: string): FrameStats {
+  const first = (pattern: RegExp): number | null => {
+    const match = pattern.exec(dump)
+    return match ? Number(match[1]) : null
+  }
+  const percentile = (n: number) => first(new RegExp(`^\\s*${n}th percentile: ([\\d.]+)ms`, 'm'))
+  return {
+    totalFrames: first(/^\s*Total frames rendered: (\d+)/m),
+    jankyFrames: first(/^\s*Janky frames: (\d+)/m),
+    jankyPercent: first(/^\s*Janky frames: \d+ \(([\d.]+)%\)/m),
+    p50Ms: percentile(50),
+    p90Ms: percentile(90),
+    p95Ms: percentile(95),
+    p99Ms: percentile(99)
+  }
+}
+
+const execFileAsync = promisify(execFile)
+
+/** `adb shell dumpsys gfxinfo <APP_ID> [args]` on the runner's one device. */
+async function gfxinfo(...args: string[]): Promise<string> {
+  const { stdout } = await execFileAsync('adb', ['shell', 'dumpsys', 'gfxinfo', APP_ID, ...args], {
+    timeout: 30_000,
+    maxBuffer: 16 * 1024 * 1024
+  })
+  return stdout
+}
+
+async function gfxReset(): Promise<{ reset: boolean; error?: string }> {
+  try {
+    await gfxinfo('reset')
+    note(`gfxinfo reset for ${APP_ID}`)
+    return { reset: true }
+  } catch (error) {
+    note(`gfxinfo reset failed: ${error}`)
+    return { reset: false, error: String(error) }
+  }
+}
+
+async function gfxDump(flow: string, name: string): Promise<Record<string, unknown>> {
+  const at = Date.now()
+  let line: Record<string, unknown>
+  try {
+    const dump = await gfxinfo()
+    const dir = join(OUT, flow)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, `gfxinfo-${name}.txt`), dump)
+    line = { flow, name, app: APP_ID, at, ...parseGfxinfo(dump) }
+  } catch (error) {
+    line = { flow, name, app: APP_ID, at, error: String(error) }
+  }
+  await appendFile(join(OUT, 'perf.jsonl'), `${JSON.stringify(line)}\n`)
+  note(`gfxinfo ${flow}/${name}: ${JSON.stringify(line)}`)
+  return line
+}
+
+/** A flow or capture name that is safe as one path segment. */
+const SAFE_NAME = /^[A-Za-z0-9_-]+$/
+
 async function waitForHealth(timeoutMs = 60_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
@@ -476,6 +553,17 @@ async function main(): Promise<void> {
             const ms = Math.min(Number(url.searchParams.get('ms') ?? 5_000), 8_000)
             await sleep(ms)
             return json({ waited: ms })
+          }
+          case 'POST /gfx': {
+            const action = url.searchParams.get('action')
+            if (action === 'reset') return json(await gfxReset())
+            if (action !== 'dump') return json({ error: 'action must be reset or dump' }, 400)
+            const flow = url.searchParams.get('flow') ?? ''
+            const name = url.searchParams.get('name') ?? ''
+            if (!SAFE_NAME.test(flow) || !SAFE_NAME.test(name)) {
+              return json({ error: 'flow and name must match [A-Za-z0-9_-]+' }, 400)
+            }
+            return json(await gfxDump(flow, name))
           }
           case 'POST /mark': {
             const mark = { flow: url.searchParams.get('flow'), name: url.searchParams.get('name'), at: Date.now() }

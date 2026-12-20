@@ -147,7 +147,13 @@ class TerminalConnection(
      * Spawns a shell in [projectId] and attaches to it. The PTY keeps running after this device
      * leaves; its claim (64 hex, terminal.rs:316-318) lets this or another connection re-attach.
      */
-    suspend fun spawn(projectId: String, cols: Int, rows: Int, cwd: String? = null): WsResult<TerminalSession> =
+    suspend fun spawn(
+        projectId: String,
+        cols: Int,
+        rows: Int,
+        cwd: String? = null,
+        preface: String? = null,
+    ): WsResult<TerminalSession> =
         when (
             val spawned = command(
                 TerminalRequestType.Spawn,
@@ -155,7 +161,7 @@ class TerminalConnection(
                 SpawnedTerminal.serializer(),
             )
         ) {
-            is WsResult.Ok -> WsResult.Ok(open(spawned.value.id, spawned.value.claim, cols, rows))
+            is WsResult.Ok -> WsResult.Ok(open(spawned.value.id, spawned.value.claim, cols, rows, preface = preface))
             is WsResult.Err -> spawned
             is WsResult.Failed -> spawned
         }
@@ -194,8 +200,15 @@ class TerminalConnection(
         }
 
     /** Attaches to [terminalId] with [claim]; the session re-attaches by itself after every reconnect. */
-    fun open(terminalId: String, claim: String, cols: Int, rows: Int, scrollback: Int = DEFAULT_SCROLLBACK): TerminalSession {
-        val session = TerminalSession(this, terminalId, cols, rows, scrollback)
+    fun open(
+        terminalId: String,
+        claim: String,
+        cols: Int,
+        rows: Int,
+        scrollback: Int = DEFAULT_SCROLLBACK,
+        preface: String? = null,
+    ): TerminalSession {
+        val session = TerminalSession(this, terminalId, cols, rows, scrollback, preface)
         scope.launch {
             attachments.remove(terminalId)?.sink?.detached()
             val attachment = Attachment(terminalId, claim, session)

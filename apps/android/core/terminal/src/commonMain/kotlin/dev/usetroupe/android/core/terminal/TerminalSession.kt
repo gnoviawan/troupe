@@ -49,6 +49,10 @@ data class TerminalScreen(
     val status: TerminalStatus,
     /** This device is view-only on the host: input, paste and resize are not sent. */
     val readOnly: Boolean,
+    /** Lines dropped off the top of a full scrollback; with [scrollbackLines] it counts every line written. */
+    val droppedLines: Int = 0,
+    /** The shell the host runs, from the attach reply (`TerminalAttachResult.shell`); null before it. */
+    val shell: String? = null,
 ) {
     val text: String get() = lines.joinToString("\n") { it.text }
 }
@@ -68,10 +72,12 @@ class TerminalSession internal constructor(
     cols: Int,
     rows: Int,
     private val scrollback: Int,
+    private var preface: String? = null,
 ) : AttachSink {
     private var term = Term(cols, rows, scrollback)
     private var status: TerminalStatus = TerminalStatus.Connecting
     private var cwd: String? = null
+    private var shell: String? = null
     private var publishQueued = false
     private var closed = false
 
@@ -117,6 +123,21 @@ class TerminalSession internal constructor(
         }
     }
 
+    /**
+     * Clears this view as xterm.js's `clear()` does: the cursor's row moves to the top and the
+     * rows above it and the scrollback are dropped. Only this device's view changes; the PTY and
+     * other devices keep theirs.
+     */
+    fun clear() {
+        connection.post {
+            val row = term.cursor.row
+            val up = if (row > 0) "\u001b[${row}S\u001b[${row}A" else ""
+            term.advance((up + "\u001b[3J").encodeToByteArray())
+            term.takeReplies()
+            publish()
+        }
+    }
+
     /** Ends the PTY for every device. */
     fun kill() {
         connection.post { if (accepting()) connection.kill(terminalId) }
@@ -150,6 +171,9 @@ class TerminalSession internal constructor(
 
     override fun replay(reset: Boolean, gap: Boolean, bytes: ByteArray, snapshot: TerminalStateSnapshot) {
         if (reset) term = Term(term.cols, term.rows, scrollback)
+        // Output a restored snapshot kept, drawn once above the new shell's first output.
+        preface?.let { term.advance(it.encodeToByteArray()) }
+        preface = null
         term.advance(bytes)
         // Replayed queries were answered when they first ran: drop the emulator's answers.
         term.takeReplies()
@@ -169,6 +193,7 @@ class TerminalSession internal constructor(
 
     override fun attached(result: TerminalAttachResult) {
         cwd = result.snapshot.cwd ?: result.cwd
+        shell = result.shell
         if (result.snapshot.exited) status = TerminalStatus.Exited(result.snapshot.exitCode, null)
         schedulePublish()
     }
@@ -224,6 +249,8 @@ class TerminalSession internal constructor(
             cwd = cwd,
             status = status,
             readOnly = readOnly(),
+            droppedLines = term.dropped,
+            shell = shell,
         )
     }
 

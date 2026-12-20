@@ -106,6 +106,9 @@ value class WsWatchName(val value: String) {
         val ChatActivity = WsWatchName("chat_activity")
         val Agents = WsWatchName("agents")
         val Store = WsWatchName("store")
+
+        /** A project's terminals; scope = the project id (`watch.rs` `TerminalsWatchState`). */
+        val Terminals = WsWatchName("terminals")
     }
 }
 

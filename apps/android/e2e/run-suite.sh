@@ -11,6 +11,7 @@
 #   <flow>/maestro/       Maestro's own output (commands, failure screenshot, hierarchy)
 #   server.log            troupe-server output for the whole run
 #   marks.jsonl           timestamps the flows record through the fixture
+#   perf.jsonl            frame stats the flows record through the fixture (POST /gfx)
 #   results.tsv, summary.md
 set -uo pipefail
 
@@ -18,7 +19,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
 OUT="$(mkdir -p "${E2E_OUT:-android-e2e-out}" && cd "${E2E_OUT:-android-e2e-out}" && pwd)"
 export E2E_OUT="$OUT"
-APP_ID="${APP_ID:-dev.usetroupe.android.staging}"
+export APP_ID="${APP_ID:-dev.usetroupe.android.staging}"
 CONTROL_PORT="${E2E_CONTROL_PORT:-8190}"
 CONTROL="http://127.0.0.1:$CONTROL_PORT"
 : "${APK:?APK must point at the staging APK}"
