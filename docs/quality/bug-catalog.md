@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 33, tested 20, todo 808.
+Progress on rows that aren't skipped: no property 2, partial 34, tested 20, todo 807.
 
 ## Rows
 
@@ -49,7 +49,7 @@ Progress on rows that aren't skipped: no property 2, partial 33, tested 20, todo
 | `a6ce3b203` | 2026-12-17 | #2991 | remote | in scope | todo |  |  | fix(remote): hold device-session HTTP until /ws signs the device in (#2991) |
 | `838ea319a` | 2026-12-17 | #2992 | remote | in scope | todo | the model part is copy only; refusing a revoked key lives in the client crate: P1.3 |  | fix(remote): drop a revoked device key and stop retrying (#2992) |
 | `4e48a3a36` | 2026-12-17 | #2989 | connect | in scope | todo |  |  | fix(connect): computer list loading state and web-client toasts (#2989) |
-| `15e44af05` | 2026-12-16 |  | - | in scope | todo |  |  | Fix Rail filter review findings in both clients |
+| `15e44af05` | 2026-12-16 |  | - | in scope | partial | the Rail filter trims the query exactly as JavaScript's trim does (all Unicode scalars checked), a query from any name in any case finds its owner (a folder with no chats included) with ids in project order, and a query in no name matches nothing (tested). Focus return, toggle visibility, held folds and drops: P1.2 | `the_query_is_trimmed_as_javascript_trims_it`, `a_query_from_any_name_finds_its_owner`, `a_query_in_no_name_matches_nothing` in `apps/rune/crates/model/src/sidebar_layout/filter_props_tests.rs` | Fix Rail filter review findings in both clients |
 | `ef64e4723` | 2026-12-16 |  | rail | in scope | todo |  |  | fix(rail): match the needs-you count to drawn rows; keep renamed rows shown |
 | `2bb2771bf` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): sidebar layout sync review round 5 (#2957) |
 | `ce9c55e7b` | 2026-12-16 |  | rail | in scope | todo |  |  | fix(rail): keep row keys to rail rows, collapsed rows and focus on archive |
