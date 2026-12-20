@@ -43,6 +43,21 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import dev.usetroupe.android.core.data.domain.PromptError
+import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
+import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.ToolKind
+import dev.usetroupe.android.feature.chat.composer.ComposerNotice
+import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
+import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.work.DiffLineType
+import dev.usetroupe.android.feature.hosts.DevicePendingEvent
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -610,6 +625,161 @@ class ViewModelsTest {
         vm.show(WorkFixtures.CHAT)
         runCurrent()
         assertFalse(vm.work.value.rail.subagents.single().canStop)
+    }
+
+    // ---- taps that used to do nothing (U01) --------------------------------------------------
+
+    @Test
+    fun aChangedFileRowOpensItsDiff() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live(WorkFixtures.CHAT); transcript(WorkFixtures.CHAT, WorkFixtures.transcript()) }
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val navs = mutableListOf<ChatNav>()
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        backgroundScope.launch { vm.work.collect {} }
+        vm.show(WorkFixtures.CHAT)
+        runCurrent()
+        val row = vm.work.value.rail.changes.files.first()
+        assertEquals(WorkFixtures.SETTINGS, row.path)
+
+        vm.onWork(WorkEvent.OpenChangedFile(row.path))
+        runCurrent()
+        assertEquals(listOf<ChatNav>(ChatNav.OpenDiff(WorkFixtures.CHAT, WorkFixtures.SETTINGS, null)), navs)
+
+        val diff = vm.diff(WorkFixtures.SETTINGS, null).first()!!
+        assertEquals(1, diff.edits.size)
+        assertTrue(diff.edits.single().any { it.type == DiffLineType.Added && "useThemeChoice" in it.text })
+        assertEquals(1 to 2, diff.position to diff.total)
+        assertEquals(WorkFixtures.THEME_CHOICE, diff.next)
+        assertNull(diff.previous)
+    }
+
+    @Test
+    fun aSubagentRowOpensTheSubagentAsAChat() = runTest(main.dispatcher) {
+        val child = TranscriptItem.ToolCall(
+            key = "tool:sub-read",
+            seq = 11,
+            toolCallId = "sub-read",
+            title = "Read tokens.css",
+            kind = ToolKind.Read,
+            status = ToolCallStatus.Completed,
+            meta = buildJsonObject { putJsonObject("claudeCode") { put("parentToolUseId", WorkFixtures.DISPATCH) } },
+        )
+        val ws = FakeWorkspace().apply {
+            live(WorkFixtures.CHAT)
+            transcript(WorkFixtures.CHAT, WorkFixtures.transcript().let { it.copy(items = it.items + child) })
+        }
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val navs = mutableListOf<ChatNav>()
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        backgroundScope.launch { vm.work.collect {} }
+        vm.show(WorkFixtures.CHAT)
+        runCurrent()
+
+        vm.onWork(WorkEvent.OpenSubagent(WorkFixtures.DISPATCH, listOf(WorkFixtures.DISPATCH)))
+        runCurrent()
+        assertEquals(listOf<ChatNav>(ChatNav.OpenSubagent(WorkFixtures.CHAT, WorkFixtures.DISPATCH)), navs)
+
+        val screen = vm.subagent(WorkFixtures.DISPATCH).first()
+        assertEquals("Check theme contrast", screen.title)
+        assertEquals("Add dark mode to settings", screen.parentTitle)
+        assertEquals(ChatPhase.Ready, screen.transcript.phase)
+        assertFalse(screen.transcript.editEnabled)
+        val rows = screen.transcript.rows
+        assertTrue(rows.first() is TranscriptRow.User)
+        assertTrue(rows.any { it is TranscriptRow.AgentWork })
+        assertTrue(rows.any { it is TranscriptRow.Assistant && "Checked 14 colour tokens" in it.markdown })
+        // The parent's own reply and plan are not the subagent's.
+        assertFalse(rows.any { it is TranscriptRow.Assistant && "Dark mode" in it.markdown })
+        assertTrue(screen.work.plan.entries.isEmpty())
+
+        // A changed file opened from the subagent's screen lists the subagent's files.
+        vm.onWork(WorkEvent.OpenChangedFile("/x"), subagentId = WorkFixtures.DISPATCH)
+        runCurrent()
+        assertEquals(ChatNav.OpenDiff(WorkFixtures.CHAT, "/x", WorkFixtures.DISPATCH), navs.last())
+    }
+
+    @Test
+    fun aSubagentTheChatNoLongerHoldsSaysSo() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live(WorkFixtures.CHAT); transcript(WorkFixtures.CHAT, WorkFixtures.transcript()) }
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        vm.show(WorkFixtures.CHAT)
+        runCurrent()
+        val screen = vm.subagent("gone").first()
+        assertEquals(ChatPhase.RestoreFailed(ChatViewModel.SUBAGENT_GONE), screen.transcript.phase)
+    }
+
+    @Test
+    fun aWebImageOpensInTheBrowser() = runTest(main.dispatcher) {
+        val vm = ChatViewModel(FakeSessions(FakeWorkspace()), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val navs = mutableListOf<ChatNav>()
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        vm.onTranscript(TranscriptEvent.OpenImage(listOf("https://example.com/a.png", "notes/b.png"), 0))
+        vm.onTranscript(TranscriptEvent.OpenImage(listOf("https://example.com/a.png", "notes/b.png"), 1))
+        runCurrent()
+        assertEquals(listOf<ChatNav>(ChatNav.OpenUrl("https://example.com/a.png")), navs)
+    }
+
+    @Test
+    fun steerPutsThePromptFirstAndStopsTheTurn() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        backgroundScope.launch { vm.composer.collect {} }
+        vm.show("c1")
+        runCurrent()
+        val prompt = ws.prompt(SessionId("c1")) as MutableStateFlow<PromptState>
+        prompt.value = PromptState(running = true, queued = listOf(QueuedPrompt("q1", "first", 1), QueuedPrompt("q2", "second", 2)))
+        runCurrent()
+        assertTrue(vm.composer.value.busy)
+
+        vm.onComposer(ComposerEvent.MoveQueued(0, 1))
+        runCurrent()
+        assertEquals(listOf("q2", "q1"), prompt.value.queued.map { it.id })
+
+        vm.onComposer(ComposerEvent.SendQueuedNow("q1"))
+        runCurrent()
+        assertEquals(listOf("q1", "q2"), prompt.value.queued.map { it.id })
+        assertEquals(listOf("c1"), ws.stops)
+        assertTrue(ws.submitted.isEmpty())
+    }
+
+    @Test
+    fun turnErrorDetailsStayOpenOnceToggled() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        backgroundScope.launch { vm.composer.collect {} }
+        vm.show("c1")
+        runCurrent()
+        val prompt = ws.prompt(SessionId("c1")) as MutableStateFlow<PromptState>
+        prompt.value = PromptState(lastError = PromptError("rate_limited", "Slow down"))
+        runCurrent()
+        val notice = vm.composer.value.notice as ComposerNotice.TurnError
+        assertFalse(notice.detailsOpen)
+
+        vm.onComposer(ComposerEvent.ToggleErrorDetails)
+        runCurrent()
+        assertTrue((vm.composer.value.notice as ComposerNotice.TurnError).detailsOpen)
+    }
+
+    @Test
+    fun anOpenChatOffersNoOtherAgentToSwitchTo() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        backgroundScope.launch { vm.composer.collect {} }
+        vm.show("c1")
+        runCurrent()
+        assertEquals(listOf(Fixtures.claude.configId), vm.composer.value.picker.agents.map { it.id })
+    }
+
+    @Test
+    fun cancellingTheOnlyPendingComputerGoesToAddHost() = runTest(main.dispatcher) {
+        val sessions = FakeSessions(FakeWorkspace(), LinkState.Pending("K7Q2"))
+        val vm = HostsViewModel(FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), sessions, FakeSignIn(), InMemoryLastPlaceStore())
+        val navs = mutableListOf<HostsNav>()
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        runCurrent()
+        vm.onPending(DevicePendingEvent.Cancel)
+        runCurrent()
+        assertEquals(listOf<HostsNav>(HostsNav.AddHost), navs)
     }
 
     // ---- launcher --------------------------------------------------------------------------

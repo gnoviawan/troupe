@@ -9,8 +9,9 @@ import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 
 /**
  * The `+` sheet, v1 items only (`ComposerAddSheet.tsx`): the Mention and Commands rows, which put
- * `@` or `/` into the draft as plain text and close the sheet. The attach tiles, Troupe tools and
- * Connectors are out of v1 and not shown.
+ * `@` or `/` into the draft as plain text and close the sheet. Their subtitles say only that, since
+ * this app attaches nothing and lists no commands. The attach tiles, Troupe tools and Connectors are
+ * out of v1 and not shown.
  */
 @Composable
 internal fun ComposerAddSheet(visible: Boolean, enabled: Boolean, onEvent: (ComposerEvent) -> Unit) {
@@ -28,14 +29,14 @@ internal fun AddSheetRows(enabled: Boolean, onTrigger: (String) -> Unit) {
     SheetGroup {
         SheetRow(
             title = "Mention a file or conversation",
-            subtitle = "Attach project files or another chat as context",
+            subtitle = "Types @ so you can name a file or chat for the agent",
             leading = { IconWellText("@") },
             enabled = enabled,
             onClick = { onTrigger("@") },
         )
         SheetRow(
             title = "Commands",
-            subtitle = "Agent commands and skills",
+            subtitle = "Types / so you can start an agent command",
             leading = { IconWellText("/") },
             enabled = enabled,
             onClick = { onTrigger("/") },

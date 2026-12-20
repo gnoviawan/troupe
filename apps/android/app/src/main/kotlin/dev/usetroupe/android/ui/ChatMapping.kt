@@ -194,13 +194,19 @@ object ChatMapping {
         )
     }
 
-    /** The launcher banner for an agent that cannot start yet (`launcher/banners.tsx`). */
+    /**
+     * The launcher banner for an agent that cannot start yet (`launcher/banners.tsx`). This client
+     * installs neither agents nor runtimes, so those banners say where to do it instead of offering
+     * an Install button.
+     */
     fun banner(entry: ComposerAgentEntry?): LauncherBanner? = when {
         entry == null -> null
         entry.ready -> null
-        entry.status == AgentStatus.InstallRequired -> LauncherBanner.installRequired(entry.name)
+        entry.status == AgentStatus.InstallRequired ->
+            LauncherBanner.installRequired(entry.name).copy(body = "Install ${entry.name} in Troupe on your computer, then start the chat here.", actions = emptyList())
         entry.status == AgentStatus.NeedsRuntime ->
             LauncherBanner.runtimeRequired(entry.unavailableReason ?: "${entry.name} needs a runtime.", uv = entry.runtimeLauncher == "uvx")
+                .copy(actions = emptyList())
         else -> LauncherBanner.unavailable(entry.unavailableReason)
     }
 }

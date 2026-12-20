@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,23 +19,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.keycap
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 
 /**
  * The project switcher (`ProjectSwitcherDrawer`, `components/chat/ProjectSwitcherDrawer.tsx:204-240`,
  * phone bottom sheet): each row is an 18dp colour avatar, the name, an optional `Default` tag and a
- * `Current` label; the current row is the neutral keycap and carries the settings gear; a non-default
- * project with a path offers Set as host default. `Add project` is pinned at the foot.
+ * `Current` label; the current row is the neutral keycap; a non-default project with a path offers
+ * Set as host default. The PWA's settings gear and `Add project` foot are left out: this app has no
+ * project settings screen, and adding a project needs the host's folder picker
+ * (`NewProjectModal.tsx`, `filesystemApi` over `http.invoke`), which this client does not speak.
  */
 @Composable
 fun ProjectSwitcherSheet(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
@@ -51,7 +49,7 @@ fun ProjectSwitcherSheet(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
         Column(Modifier.fillMaxWidth().padding(8.dp)) {
             if (state.projects.isEmpty()) {
                 Text(
-                    text = "No projects available. Add one to get started.",
+                    text = "No projects on this computer yet. Add one in Troupe on the computer.",
                     style = TroupeTheme.typography.body,
                     color = colors.mutedForeground,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 16.dp),
@@ -63,18 +61,6 @@ fun ProjectSwitcherSheet(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
                     }
                 }
             }
-        }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .hairlineTop(colors.border.copy(alpha = 0.6f), TroupeHairline.Regular)
-                .padding(8.dp),
-        ) {
-            ShellActionRow(
-                label = "Add project",
-                icon = TroupeIcons.Plus,
-                onClick = { onEvent(ShellEvent.AddProject) },
-            )
         }
     }
 }
@@ -141,16 +127,6 @@ private fun ProjectRow(project: ProjectEntry, onEvent: (ShellEvent) -> Unit) {
                     maxLines = 1,
                 )
             }
-        }
-        if (project.isCurrent) {
-            TroupeIconButton(
-                icon = TroupeIcons.Settings,
-                contentDescription = "\"${project.name}\" project settings",
-                onClick = { onEvent(ShellEvent.OpenProjectSettings) },
-                iconSize = 18.dp,
-                tint = colors.mutedForeground,
-                modifier = Modifier.padding(start = 4.dp),
-            )
         }
         if (!project.isDefault && !project.archived && project.hasPath) {
             TroupeIconButton(

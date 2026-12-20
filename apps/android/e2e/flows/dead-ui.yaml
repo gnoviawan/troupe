@@ -1,0 +1,111 @@
+# U01: no dead taps. Every control fixed in U01 is tapped against the real server and its
+# destination is captured. Pass screenshots:
+# - diff (a changed-file row opens the file's diff), diff-next (Next opens the next file),
+# - subagent (a subagent row opens it as a chat, "Subagent of <chat>"), subagent-back
+#   (back returns to the parent chat),
+# - more-sheet (the header's More sheet holds only rows that work), switcher (no Add
+#   project and no settings gear), drawer (no Sections track).
+# The turn is sent from the composer so the edits' diffs stream live: the fake agent's
+# `[DOCK]` sends three edit tool calls with `diff` content (tests/e2e/fake-longrun-agent.ts
+# pushDock: src/auth.ts, src/session.ts, src/token.ts) and `[SUBAGENTS:8]` two legacy
+# background `Agent` dispatches whose steps carry `_meta.claudeCode.parentToolUseId`
+# (runSubagentTurn), which the host marks with `_meta["termul/subagent"]`.
+appId: ${APP_ID}
+---
+# A fresh pairing: chat-actions, the flow before this one, ends paired, but a fresh pairing
+# keeps this flow independent of it.
+- runFlow: common/paired.yaml
+- runFlow: common/open-seeded-chat.yaml
+- startRecording: U01-review
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DOCK] [SUBAGENTS:8] U01 dead ui"
+- extendedWaitUntil:
+    visible: "(?s).*Both reviewers finished.*"
+    timeout: 60000
+
+# Changed files: the rail segment opens the list, a row opens the full-screen diff.
+- tapOn: "Changes: .*"
+- extendedWaitUntil:
+    visible: "(?s).*/src/auth\\.ts, .*"
+    timeout: 10000
+- tapOn: "(?s).*/src/auth\\.ts, .*"
+- extendedWaitUntil:
+    visible: "1 of 3"
+    timeout: 10000
+- assertVisible: "auth.ts"
+- assertVisible: "auth1"
+- takeScreenshot: diff
+- tapOn: "Next"
+- extendedWaitUntil:
+    visible: "2 of 3"
+    timeout: 10000
+- assertVisible: "session.ts"
+- takeScreenshot: diff-next
+# Next replaced the diff, so one back leaves the diff screen.
+- tapOn: "Back"
+- extendedWaitUntil:
+    notVisible: "2 of 3"
+    timeout: 10000
+- runFlow:
+    when:
+      visible: "(?s).*/src/auth\\.ts, .*"
+    commands:
+      - pressKey: back
+
+# Subagents: the rail segment opens the list, a row opens the subagent as a chat.
+- tapOn: "Subagents: .*"
+- extendedWaitUntil:
+    visible: "Review the store, .*"
+    timeout: 10000
+- tapOn: "Review the store, .*"
+- extendedWaitUntil:
+    visible: "(?s)Subagent of .*"
+    timeout: 10000
+- assertVisible: "(?s).*Read src/store\\.ts and src/slices/chat\\.ts.*"
+# Its row in the parent reads stopped once the turn ended, so its screen is not working.
+- assertNotVisible: "Working.*"
+- takeScreenshot: subagent
+- pressKey: back
+- extendedWaitUntil:
+    visible: "(?s).*Both reviewers finished.*"
+    timeout: 10000
+- assertNotVisible: "(?s)Subagent of .*"
+- runFlow:
+    when:
+      visible: "Review the store, .*"
+    commands:
+      - pressKey: back
+- takeScreenshot: subagent-back
+- stopRecording
+
+# The header's More sheet: only rows that do something.
+- tapOn: "More"
+- extendedWaitUntil:
+    visible: "Reload this chat"
+    timeout: 5000
+- assertVisible: "Close chat"
+- assertNotVisible: "Project settings"
+- assertNotVisible: "Report a bug"
+- takeScreenshot: more-sheet
+- pressKey: back
+
+# The project switcher: no Add project foot and no settings gear.
+- tapOn: "(?s).*switch project"
+- extendedWaitUntil:
+    visible: "(?s).*beta-service.*"
+    timeout: 5000
+- assertNotVisible: "Add project"
+- assertNotVisible: "(?s).*project settings"
+- takeScreenshot: switcher
+- pressKey: back
+
+# The drawer: no Sections track.
+- tapOn: "Open menu.*"
+- extendedWaitUntil:
+    visible: "(?s).*Seeded chat from the fixture, .*"
+    timeout: 10000
+- assertNotVisible: "Sections"
+- takeScreenshot: drawer
+- pressKey: back
