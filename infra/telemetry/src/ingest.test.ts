@@ -93,12 +93,36 @@ describe('POST /batch', () => {
                 channel: 'nightly',
                 surface: 'server',
                 $geoip_country_code: 'ID',
-                $geoip_disable: true
+                $geoip_disable: true,
+                $process_person_profile: false
               }
             }
           ]
         }
       }
+    ])
+  })
+
+  test('overrides a client person-profile flag and drops non-country codes', async () => {
+    const { deps, sent } = harness()
+    const optIn = JSON.stringify({
+      batch: [
+        {
+          event: 'daily_ping',
+          distinct_id: ID_A,
+          uuid: ID_B,
+          properties: { os: 'linux', $process_person_profile: true }
+        }
+      ]
+    })
+    for (const country of ['XX', 'T1']) {
+      expect((await handle(post(optIn, {}, { country }), deps)).status).toBe(200)
+    }
+    expect(
+      sent.map((s) => (s.body as { batch: { properties: unknown }[] }).batch[0]?.properties)
+    ).toEqual([
+      { os: 'linux', $geoip_disable: true, $process_person_profile: false },
+      { os: 'linux', $geoip_disable: true, $process_person_profile: false }
     ])
   })
 
@@ -123,6 +147,20 @@ describe('POST /batch', () => {
     })
     const lying = post(big, { 'Content-Length': '10' })
     expect((await handle(lying, deps)).status).toBe(413)
+    let pulled = 0
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++
+        controller.enqueue(new Uint8Array(64 * 1024))
+      }
+    })
+    const chunked = new Request('https://t.usetroupe.dev/batch', {
+      method: 'POST',
+      body: endless,
+      duplex: 'half'
+    } as RequestInit)
+    expect((await handle(chunked, deps)).status).toBe(413)
+    expect(pulled).toBeLessThan(10)
     expect(sent).toHaveLength(0)
   })
 

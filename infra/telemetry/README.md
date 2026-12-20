@@ -37,10 +37,13 @@ A batch holds 1 to 50 events. Each `distinct_id` gets 120 events per minute. Suc
 `src/catalog.json` is the allowlist. It maps each event name to its allowed property keys, and each key to one type:
 
 - `"string"`: at most 512 characters.
+- `"semver"`: a release version like `0.7.0` or `1.0.0-rc.2`. Build metadata and free-form prerelease tags are rejected.
 - `"integer"`, `"number"`, `"boolean"`.
 - An array of strings: the value must be one of them.
 
-Properties are optional. Any event, key or `$` property missing from the catalog is rejected. The host telemetry module generates this file from its Rust event catalog.
+Properties are optional. Any event, key or `$` property missing from the catalog is rejected. A `timestamp` must be strict ISO 8601 with a time zone and is forwarded in UTC. The host telemetry module generates this file from its Rust event catalog.
+
+On the way out the Worker sets `$geoip_country_code` from Cloudflare's country (dropping the `XX` and `T1` markers), `$geoip_disable: true` so PostHog does not geolocate the Worker, and `$process_person_profile: false` so no person profile is created.
 
 ## Develop
 
@@ -57,7 +60,7 @@ bun scripts/smoke.ts http://127.0.0.1:8787
 
 ## Deploy
 
-The operator deploys. Set the secret once per environment, then deploy:
+The operator deploys. Turn on "Discard client IP data" in the PostHog project first: the Worker never forwards the client IP, but PostHog would otherwise store the Worker's own egress IP. Workers invocation logs are off in `wrangler.toml` because they record request headers, including the client IP. Set the secret once per environment, then deploy:
 
 ```sh
 bunx wrangler secret put POSTHOG_PROJECT_KEY --env staging

@@ -70,11 +70,22 @@ function reject(request: Request, deps: Deps, code: ErrorCode, index?: number): 
 }
 
 async function readCappedBody(request: Request): Promise<string | null> {
-  const declared = Number(request.headers.get('Content-Length') ?? 0)
-  if (declared > MAX_BODY_BYTES) return null
-  const bytes = await request.arrayBuffer()
-  if (bytes.byteLength > MAX_BODY_BYTES) return null
-  return new TextDecoder().decode(bytes)
+  if (Number(request.headers.get('Content-Length') ?? 0) > MAX_BODY_BYTES) return null
+  if (!request.body) return ''
+  const reader = request.body.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return text + decoder.decode()
+    size += value.byteLength
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel()
+      return null
+    }
+    text += decoder.decode(value, { stream: true })
+  }
 }
 
 async function forward(
@@ -88,7 +99,8 @@ async function forward(
     properties: {
       ...event.properties,
       ...(country ? { $geoip_country_code: country } : {}),
-      $geoip_disable: true
+      $geoip_disable: true,
+      $process_person_profile: false
     }
   }))
   let upstream: Response
@@ -107,6 +119,12 @@ async function forward(
     return false
   }
   return true
+}
+
+const NOT_A_COUNTRY = new Set(['XX', 'T1'])
+
+function realCountry(code: string | undefined): string | undefined {
+  return code && !NOT_A_COUNTRY.has(code) ? code : undefined
 }
 
 async function withinRateLimit(events: IngestEvent[], limiter: RateLimiter): Promise<boolean> {
@@ -130,7 +148,7 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     return reject(request, deps, 'rate_limited')
   }
 
-  const country = (request as { cf?: { country?: string } }).cf?.country
+  const country = realCountry((request as { cf?: { country?: string } }).cf?.country)
   if (!(await forward(parsed.events, deps.postHogKey, country, deps))) {
     return reject(request, deps, 'upstream_error')
   }

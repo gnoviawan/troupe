@@ -38,9 +38,38 @@ describe('parseBatch', () => {
     })
   })
 
-  test('keeps a valid timestamp', () => {
-    const result = parseBatch(body(ping({ timestamp: '2026-12-20T10:00:00Z' })))
-    expect(result.ok && result.events[0]?.timestamp).toBe('2026-12-20T10:00:00Z')
+  test('normalizes an ISO 8601 timestamp to UTC milliseconds', () => {
+    const timestampOf = (timestamp: string) => {
+      const result = parseBatch(body(ping({ timestamp })))
+      return result.ok ? result.events[0]?.timestamp : result.reason
+    }
+    expect(timestampOf('2026-12-20T10:00:00Z')).toBe('2026-12-20T10:00:00.000Z')
+    expect(timestampOf('2026-12-20T17:00:00.123456789+07:00')).toBe('2026-12-20T10:00:00.123Z')
+  })
+
+  test('rejects a timestamp that is not strict ISO 8601', () => {
+    const reasonFor = (timestamp: unknown) => {
+      const result = parseBatch(body(ping({ timestamp })))
+      return result.ok ? 'ok' : result.reason
+    }
+    expect(reasonFor('yesterday')).toBe('invalid_shape')
+    expect(reasonFor('Sun Dec 20 2026 10:00:00 (me@example.com)')).toBe('invalid_shape')
+    expect(reasonFor('2026-12-20')).toBe('invalid_shape')
+    expect(reasonFor('2026-13-40T10:00:00Z')).toBe('invalid_shape')
+    expect(reasonFor(1766224800000)).toBe('invalid_shape')
+  })
+
+  test('accepts release and nightly versions and rejects free text in a semver field', () => {
+    const reasonFor = (version: string) => {
+      const result = parseBatch(body(ping({}, { version })))
+      return result.ok ? 'ok' : result.reason
+    }
+    expect(reasonFor('0.7.0')).toBe('ok')
+    expect(reasonFor('0.7.12')).toBe('ok')
+    expect(reasonFor('1.0.0-rc.2')).toBe('ok')
+    expect(reasonFor('0.7.0-my-laptop')).toBe('invalid_property')
+    expect(reasonFor('0.7.0+build.host')).toBe('invalid_property')
+    expect(reasonFor('/home/me/troupe')).toBe('invalid_property')
   })
 
   test('rejects an unknown event name', () => {
@@ -65,12 +94,14 @@ describe('parseBatch', () => {
   })
 
   test('rejects a string over 512 chars and accepts one at 512', () => {
-    expect(parseBatch(body(ping({}, { version: 'x'.repeat(513) })))).toEqual({
-      ok: false,
-      reason: 'string_too_long',
-      index: 0
-    })
-    expect(parseBatch(body(ping({}, { version: 'x'.repeat(512) }))).ok).toBe(true)
+    const catalog = parseCatalog({ daily_ping: { note: 'string' } })
+    const withNote = (note: string) =>
+      parseBatch(
+        body({ event: 'daily_ping', distinct_id: ID, uuid: UUID, properties: { note } }),
+        catalog
+      )
+    expect(withNote('x'.repeat(513))).toEqual({ ok: false, reason: 'string_too_long', index: 0 })
+    expect(withNote('x'.repeat(512)).ok).toBe(true)
   })
 
   test('rejects more than 50 events and accepts exactly 50', () => {
@@ -120,7 +151,6 @@ describe('parseBatch', () => {
     }
     expect(reasonFor(ping({ distinct_id: 'me@example.com' }))).toBe('invalid_shape')
     expect(reasonFor(ping({ uuid: 'not-a-uuid' }))).toBe('invalid_shape')
-    expect(reasonFor(ping({ timestamp: 'yesterday' }))).toBe('invalid_shape')
     expect(reasonFor(ping({ $set: { email: 'a@b.c' } }))).toBe('invalid_shape')
     expect(reasonFor(ping({ properties: ['linux'] }))).toBe('invalid_shape')
   })
@@ -128,8 +158,11 @@ describe('parseBatch', () => {
 
 describe('parseCatalog', () => {
   test('reads scalar and enum types', () => {
-    const catalog = parseCatalog({ app_started: { startup_ms: 'integer', os: ['linux'] } })
+    const catalog = parseCatalog({
+      app_started: { startup_ms: 'integer', version: 'semver', os: ['linux'] }
+    })
     expect(catalog.get('app_started')?.get('startup_ms')).toBe('integer')
+    expect(catalog.get('app_started')?.get('version')).toBe('semver')
     expect(catalog.get('app_started')?.get('os')).toEqual(['linux'])
   })
 

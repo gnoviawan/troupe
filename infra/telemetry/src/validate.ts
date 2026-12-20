@@ -1,6 +1,12 @@
 import catalogJson from './catalog.json'
 
-export type PropertyType = 'string' | 'integer' | 'number' | 'boolean' | readonly string[]
+export type PropertyType =
+  | 'string'
+  | 'semver'
+  | 'integer'
+  | 'number'
+  | 'boolean'
+  | readonly string[]
 export type Catalog = ReadonlyMap<string, ReadonlyMap<string, PropertyType>>
 export type PropertyValue = string | number | boolean
 
@@ -31,10 +37,11 @@ export const MAX_BODY_BYTES = 256 * 1024
 export const MAX_EVENTS = 50
 export const MAX_STRING_LENGTH = 512
 
-const SCALAR_TYPES = new Set(['string', 'integer', 'number', 'boolean'])
+const SCALAR_TYPES = new Set(['string', 'semver', 'integer', 'number', 'boolean'])
 const EVENT_FIELDS = new Set(['event', 'distinct_id', 'uuid', 'timestamp', 'properties'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const MAX_TIMESTAMP_LENGTH = 64
+const SEMVER = /^\d{1,5}\.\d{1,5}\.\d{1,8}(?:-(?:alpha|beta|rc|nightly|dev)(?:\.\d{1,8})?)?$/
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -69,6 +76,8 @@ function matchesType(type: PropertyType, value: unknown): value is PropertyValue
   switch (type) {
     case 'string':
       return typeof value === 'string'
+    case 'semver':
+      return typeof value === 'string' && SEMVER.test(value)
     case 'boolean':
       return typeof value === 'boolean'
     case 'integer':
@@ -76,6 +85,12 @@ function matchesType(type: PropertyType, value: unknown): value is PropertyValue
     case 'number':
       return typeof value === 'number' && Number.isFinite(value)
   }
+}
+
+function normalizeTimestamp(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !ISO_TIMESTAMP.test(raw)) return null
+  const ms = Date.parse(raw)
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString()
 }
 
 function parseEvent(
@@ -94,14 +109,8 @@ function parseEvent(
     return { ok: false, reason: 'invalid_shape' }
   }
   if (typeof uuid !== 'string' || !UUID.test(uuid)) return { ok: false, reason: 'invalid_shape' }
-  if (
-    timestamp !== undefined &&
-    (typeof timestamp !== 'string' ||
-      timestamp.length > MAX_TIMESTAMP_LENGTH ||
-      Number.isNaN(Date.parse(timestamp)))
-  ) {
-    return { ok: false, reason: 'invalid_shape' }
-  }
+  const normalized = timestamp === undefined ? undefined : normalizeTimestamp(timestamp)
+  if (normalized === null) return { ok: false, reason: 'invalid_shape' }
   if (!isRecord(properties)) return { ok: false, reason: 'invalid_shape' }
   const props: Record<string, PropertyValue> = {}
   for (const [key, value] of Object.entries(properties)) {
@@ -119,7 +128,7 @@ function parseEvent(
       event,
       distinct_id,
       uuid,
-      ...(timestamp === undefined ? {} : { timestamp }),
+      ...(normalized === undefined ? {} : { timestamp: normalized }),
       properties: props
     }
   }

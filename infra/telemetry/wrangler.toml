@@ -7,6 +7,9 @@ routes = [{ pattern = "t.usetroupe.dev", custom_domain = true }]
 [observability]
 enabled = true
 
+[observability.logs]
+invocation_logs = false
+
 [[ratelimits]]
 name = "EVENTS_LIMITER"
 namespace_id = "2001"
