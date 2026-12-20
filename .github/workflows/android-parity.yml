@@ -1,11 +1,16 @@
 name: Android parity
 
 # Captures the same screens from the PWA (React client) and the Android app,
-# both drawn from tools/parity-android/fixture.json at 412x915, and compares
-# them: tag bounds within 2 dp and a perceptual pixel score. The PWA runs
-# against a stub host in Playwright (no troupe-server); Android runs the
-# Roborazzi ParityScreensTest. The `parity-report` artifact holds index.html,
-# and the job summary lists the worst five screens. See tools/parity-android.
+# both drawn from tools/parity-android/fixture.json at 412x915, and scores each
+# Android capture against its screen's reference (tools/parity-android/screens.ts).
+# A screen the approved redesign mockup covers is scored against its vendored
+# mockup image (tools/parity-android/mockup) and is reported only. Any other
+# screen is scored against the PWA: tag bounds within 2 dp and a perceptual
+# pixel score, and a missing capture fails the job. The PWA runs against a stub
+# host in Playwright (no troupe-server); Android runs the Roborazzi
+# ParityScreensTest. The `parity-report` artifact holds index.html, and the job
+# summary lists every mockup screen and the worst five PWA screens. See
+# tools/parity-android.
 
 on:
   pull_request:
@@ -175,10 +180,15 @@ jobs:
           path: parity/report/
           if-no-files-found: error
 
-      - name: Every screen has both captures
+      # Only PWA screens gate. A mockup screen without an Android capture is a
+      # warning, so the Android screen set and the screen table can change in
+      # either order.
+      - name: Every PWA screen has both captures
         run: |
           bun -e '
             const results = JSON.parse(await Bun.file("parity/report/results.json").text())
-            const missing = results.filter((r) => !r.pwa || !r.android).map((r) => r.name)
+            const unseen = results.filter((r) => r.mockup !== null && !r.android).map((r) => r.name)
+            if (unseen.length) console.log(`::warning::no Android capture for mockup screens: ${unseen.join(", ")}`)
+            const missing = results.filter((r) => r.mockup === null && (!r.pwa || !r.android)).map((r) => r.name)
             if (missing.length) { console.error(`missing captures: ${missing.join(", ")}`); process.exit(1) }
           '

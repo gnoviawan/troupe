@@ -2,7 +2,14 @@
  * The screens both captures draw, by name. The PWA capture (`capture-pwa.ts`)
  * and the Android Roborazzi `ParityScreensTest` write `<name>.png` and
  * `<name>.bounds.json`, and the report pairs the two sides by name.
+ *
+ * Each screen names its reference. A screen the approved redesign mockup
+ * covers is scored against the vendored mockup image and never fails the job.
+ * A screen the mockup does not cover keeps the PWA as its reference and its
+ * gate.
  */
+
+import { join } from 'node:path'
 
 export type Theme = 'dark' | 'light'
 
@@ -13,6 +20,12 @@ export interface Screen {
   title: string
   /** The tags whose bounds this screen compares (both sides record every tag they see). */
   tags: readonly string[]
+  /**
+   * The redesign mockup screen that covers this one, by its section id on the
+   * mockup page, or null when the mockup does not cover it and the PWA stays
+   * the reference.
+   */
+  mockup: string | null
 }
 
 const HEADER = ['shell-header', 'menu-button', 'new-chat-button'] as const
@@ -23,13 +36,15 @@ export const SCREENS: readonly Screen[] = [
     name: 'composer',
     theme: 'dark',
     title: 'New chat launcher: hero, composer input and agent picker',
-    tags: [...HEADER, ...COMPOSER]
+    tags: [...HEADER, ...COMPOSER],
+    mockup: 'c-new-chat'
   },
   {
     name: 'picker',
     theme: 'dark',
     title: 'Agent and model picker sheet from the launcher',
-    tags: ['picker-provider', 'picker-search']
+    tags: ['picker-provider', 'picker-search'],
+    mockup: 'c-agent-picker'
   },
   {
     name: 'shell',
@@ -42,33 +57,47 @@ export const SCREENS: readonly Screen[] = [
       'chat-row',
       'drawer-settings',
       'drawer-new-chat'
-    ]
+    ],
+    mockup: 'home'
   },
   {
     name: 'chat',
     theme: 'dark',
     title: 'Chat transcript: a user message and a reply',
-    tags: [...HEADER, ...COMPOSER]
+    tags: [...HEADER, ...COMPOSER],
+    mockup: 'chat-working'
   },
   {
     name: 'work',
     theme: 'dark',
     title: 'Finished turn with work rows, plan bar and rail',
-    tags: [...HEADER, ...COMPOSER, 'plan-bar', 'rail', 'rail-subagents', 'rail-changes']
+    tags: [...HEADER, ...COMPOSER, 'plan-bar', 'rail', 'rail-subagents', 'rail-changes'],
+    mockup: 'd-long-turn'
   },
   {
     name: 'hosts',
     theme: 'dark',
     title: 'Computers popover from the drawer host row: the saved hosts',
-    tags: ['host-row', 'computer-row']
+    tags: ['host-row', 'computer-row'],
+    mockup: 'b-switch-computer'
   },
   {
     name: 'chat-light',
     theme: 'light',
     title: 'Chat transcript in the light theme',
-    tags: [...HEADER, ...COMPOSER]
+    tags: [...HEADER, ...COMPOSER],
+    mockup: 'chat-working'
   }
 ]
+
+/** The vendored mockup images, rendered by `render-mockups.ts`. */
+export const MOCKUP_DIR = join(import.meta.dir, 'mockup')
+
+/** The mockup image a screen is scored against: `<id>.png`, or `<id>-light.png` in the light theme. */
+export function mockupImage(screen: Screen): string | null {
+  if (screen.mockup === null) return null
+  return join(MOCKUP_DIR, `${screen.mockup}${screen.theme === 'light' ? '-light' : ''}.png`)
+}
 
 /**
  * Element tags compared by bounds. Android sets them with `Modifier.testTag`.

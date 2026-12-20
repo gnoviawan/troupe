@@ -1,7 +1,9 @@
 /**
- * Renders the parity report: `index.html` with one row per screen (PWA,
- * Android, diff, score, bounds table) and the known nits, and the markdown job
- * summary that lists the worst five screens.
+ * Renders the parity report: `index.html` with one row per screen and the
+ * known nits, and the markdown job summary. A PWA screen shows the PWA,
+ * Android, diff, score and bounds table. A mockup screen shows the PWA as the
+ * before picture, the mockup, Android, the diff against the mockup and the
+ * score. The summary lists every mockup screen and the worst five PWA screens.
  */
 
 import { type BoundsRow, type ScreenResult, TOLERANCE_DP } from './compare'
@@ -13,6 +15,10 @@ const esc = (text: string) =>
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
 
 export function scoreText(result: ScreenResult): string {
+  if (result.mockup !== null) {
+    if (!result.android) return 'missing Android capture'
+    return result.pixel ? `${result.pixel.score.toFixed(1)}%` : 'missing mockup image'
+  }
   if (!result.pwa || !result.android) {
     const missing = [!result.pwa && 'PWA', !result.android && 'Android']
       .filter(Boolean)
@@ -22,9 +28,12 @@ export function scoreText(result: ScreenResult): string {
   return `${result.pixel ? result.pixel.score.toFixed(1) : '?'}%`
 }
 
+const referenceText = (r: ScreenResult) =>
+  r.mockup === null ? 'PWA (gated)' : `mockup <code>${esc(r.mockup)}</code> (reported)`
+
 /** Worst first: a missing capture, then the most bounds failures, then the lowest pixel score. */
 export function rankScreens(results: ScreenResult[]): ScreenResult[] {
-  const complete = (r: ScreenResult) => Number(r.pwa && r.android)
+  const complete = (r: ScreenResult) => Number(r.android && (r.mockup !== null || r.pwa))
   return [...results].sort(
     (a, b) =>
       complete(a) - complete(b) ||
@@ -75,27 +84,44 @@ function image(src: string | null, alt: string): string {
     : '<div class="none">no capture</div>'
 }
 
-export function renderReport(results: ScreenResult[], meta = ''): string {
-  const ranked = rankScreens(results)
-  const rows = results
-    .map(
-      (r) => `<section class="screen" id="${r.name}">
-  <h2>${esc(r.name)} <span class="score" data-score="${r.pixel?.score ?? ''}">${scoreText(r)}</span> <span class="fails">${r.boundsFailures} bounds failure${r.boundsFailures === 1 ? '' : 's'}</span></h2>
-  <p class="muted">${esc(r.title)}. Theme ${r.theme}.${r.pixel?.sizeNote ? ` ${esc(r.pixel.sizeNote)}.` : ''}</p>
+function pwaSection(r: ScreenResult): string {
+  return `<h2>${esc(r.name)} <span class="score" data-score="${r.pixel?.score ?? ''}">${scoreText(r)}</span> <span class="fails">${r.boundsFailures} bounds failure${r.boundsFailures === 1 ? '' : 's'}</span></h2>
+  <p class="muted">${esc(r.title)}. Theme ${r.theme}. Reference: the PWA capture.${r.pixel?.sizeNote ? ` ${esc(r.pixel.sizeNote)}.` : ''}</p>
   ${nitsFor(r.name)}
   <div class="shots">
     <figure><figcaption>PWA</figcaption>${image(r.pwa ? `${r.name}.pwa.png` : null, `${r.name} PWA`)}</figure>
     <figure><figcaption>Android</figcaption>${image(r.android ? `${r.name}.android.png` : null, `${r.name} Android`)}</figure>
     <figure><figcaption>Diff (red differs)</figcaption>${image(r.pixel ? `${r.name}.diff.png` : null, `${r.name} diff`)}</figure>
   </div>
-  ${boundsTable(r.bounds)}
+  ${boundsTable(r.bounds)}`
+}
+
+function mockupSection(r: ScreenResult, id: string): string {
+  const mockup = r.android && !r.pixel ? null : `${r.name}.mockup.png`
+  return `<h2>${esc(r.name)} <span class="score" data-score="${r.pixel?.score ?? ''}">${scoreText(r)}</span> <span class="fails">against mockup <code>${esc(id)}</code>, reported only</span></h2>
+  <p class="muted">${esc(r.title)}. Theme ${r.theme}. Reference: the redesign mockup <code>${esc(id)}</code> at 412&times;915. Reported only, with no bounds check, so it never fails the job.${r.pixel?.sizeNote ? ` ${esc(r.pixel.sizeNote)}.` : ''}</p>
+  ${nitsFor(r.name)}
+  <div class="shots">
+    <figure><figcaption>PWA (before)</figcaption>${image(r.pwa ? `${r.name}.pwa.png` : null, `${r.name} PWA`)}</figure>
+    <figure><figcaption>Mockup</figcaption>${image(mockup, `${r.name} mockup`)}</figure>
+    <figure><figcaption>Android</figcaption>${image(r.android ? `${r.name}.android.png` : null, `${r.name} Android`)}</figure>
+    <figure><figcaption>Diff against the mockup (red differs)</figcaption>${image(r.pixel ? `${r.name}.diff.png` : null, `${r.name} diff`)}</figure>
+  </div>`
+}
+
+export function renderReport(results: ScreenResult[], meta = ''): string {
+  const ranked = rankScreens(results)
+  const rows = results
+    .map(
+      (r) => `<section class="screen" id="${r.name}">
+  ${r.mockup === null ? pwaSection(r) : mockupSection(r, r.mockup)}
 </section>`
     )
     .join('\n')
   const index = ranked
     .map(
       (r) =>
-        `<tr><td><a href="#${r.name}">${esc(r.name)}</a></td><td>${scoreText(r)}</td><td>${r.boundsFailures}</td></tr>`
+        `<tr><td><a href="#${r.name}">${esc(r.name)}</a></td><td>${referenceText(r)}</td><td>${scoreText(r)}</td><td>${r.mockup === null ? r.boundsFailures : '&mdash;'}</td></tr>`
     )
     .join('\n')
   const nits = KNOWN_NITS.map(
@@ -123,9 +149,9 @@ export function renderReport(results: ScreenResult[], meta = ''): string {
   .fails { color: #8a8f98; font-weight: normal; font-size: 13px; margin-left: 8px; }
 </style></head><body>
 <h1>Android parity report</h1>
-<p class="muted">PWA (React client, 412&times;915) against Android (Roborazzi, 412&times;915 dp at xxhdpi), one fixture (<code>tools/parity-android/fixture.json</code>). Score: share of pixels that match perceptually. Bounds match within ${TOLERANCE_DP} dp on every edge.${meta ? ` ${esc(meta)}` : ''}</p>
+<p class="muted">Android (Roborazzi, 412&times;915 dp at xxhdpi) against each screen's reference, one fixture (<code>tools/parity-android/fixture.json</code>). A screen the approved redesign covers is scored against its mockup image at 412&times;915 and never fails the job. Any other screen is scored against the PWA (React client, 412&times;915), and its bounds must match within ${TOLERANCE_DP} dp on every edge. Score: share of pixels that match perceptually.${meta ? ` ${esc(meta)}` : ''}</p>
 <h2>Screens, worst first</h2>
-<table><thead><tr><th>Screen</th><th>Score</th><th>Bounds failures</th></tr></thead><tbody>
+<table><thead><tr><th>Screen</th><th>Reference</th><th>Score</th><th>Bounds failures</th></tr></thead><tbody>
 ${index}
 </tbody></table>
 <h2>Known parity nits</h2>
@@ -136,20 +162,31 @@ ${rows}
 }
 
 export function renderSummary(results: ScreenResult[]): string {
-  const worst = rankScreens(results).slice(0, 5)
-  const lines = worst.map(
-    (r, i) => `| ${i + 1} | ${r.name} | ${scoreText(r)} | ${r.boundsFailures} |`
+  const gated = results.filter((r) => r.mockup === null)
+  const mockups = rankScreens(results.filter((r) => r.mockup !== null))
+  const worst = rankScreens(gated)
+    .slice(0, 5)
+    .map((r, i) => `| ${i + 1} | ${r.name} | ${scoreText(r)} | ${r.boundsFailures} |`)
+  const complete = gated.filter((r) => r.pwa && r.android).length
+  const mockupRows = mockups.map(
+    (r) =>
+      `| ${r.name} | \`${r.mockup}\`${r.theme === 'light' ? ' (light)' : ''} | ${scoreText(r)} |`
   )
-  const complete = results.filter((r) => r.pwa && r.android).length
   return `## Android parity report
 
-${complete} of ${results.length} screens have both captures. Full report: the \`parity-report\` artifact, \`index.html\`.
+Full report: the \`parity-report\` artifact, \`index.html\`.
 
-### Worst five screens
+### Screens against the redesign mockup
 
-| # | Screen | Score | Bounds failures |
-|---|---|---|---|
-${lines.join('\n')}
+Reported only. These never fail the job.
+
+${mockupRows.length ? `| Screen | Mockup | Score |\n|---|---|---|\n${mockupRows.join('\n')}` : 'None.'}
+
+### Screens against the PWA, worst five
+
+${complete} of ${gated.length} PWA screens have both captures. A missing capture fails the job.
+
+${worst.length ? `| # | Screen | Score | Bounds failures |\n|---|---|---|---|\n${worst.join('\n')}` : 'None. The redesign mockup covers every screen.'}
 
 ### Known parity nits
 
