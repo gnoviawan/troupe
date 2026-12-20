@@ -1,5 +1,6 @@
 package dev.usetroupe.android.macrobenchmark
 
+import android.os.SystemClock
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.MacrobenchmarkScope
@@ -43,8 +44,15 @@ class ChatBenchmark {
     @Test
     fun loadOlderPagesPartial() = loadOlderPages(Modes.partial)
 
-    private fun openLongChat(mode: CompilationMode) = frames(mode, setup = { startFresh() }) {
+    // The reply text shows before the turn's completion folds in, and that fold draws the open's
+    // heaviest frames (300 ms and up on the emulator). Without the settle, whether they land in the
+    // trace is a race: an iteration's P90 came out at either about 140 ms or about 340 ms.
+    // 15 iterations, not five: an open draws about seven frames, so the gate's P90 needs the extra
+    // frames to stop resting on a few, and this is the cheapest journey to repeat.
+    private fun openLongChat(mode: CompilationMode) = frames(mode, iterations = 15, setup = { startFresh() }) {
         openChat(Bench.LONG_CHAT, Bench.LONG_CHAT_READY)
+        device.waitForIdle()
+        SystemClock.sleep(OPEN_SETTLE_MS)
     }
 
     private fun scrollLongChat(mode: CompilationMode) = frames(mode, setup = {
@@ -55,8 +63,9 @@ class ChatBenchmark {
         flingTranscript(times = 10, towardOlder = false)
     }
 
-    // Three iterations: each scrolls about four pages of history.
-    private fun loadOlderPages(mode: CompilationMode) = frames(mode, iterations = 3, setup = {
+    // Five iterations like the other journeys, so the gate compares like with like. Each one
+    // scrolls through about four pages of history.
+    private fun loadOlderPages(mode: CompilationMode) = frames(mode, iterations = 5, setup = {
         startFresh()
         openChat(Bench.PAGED_CHAT, Bench.PAGED_CHAT_READY)
     }) {
@@ -76,4 +85,8 @@ class ChatBenchmark {
         setupBlock = setup,
         measureBlock = measure,
     )
+
+    private companion object {
+        const val OPEN_SETTLE_MS = 1_500L
+    }
 }

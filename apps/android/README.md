@@ -11,6 +11,7 @@ The module list in `settings.gradle.kts` is fixed. Add code inside an existing m
 | `:app` | Application, `MainActivity`, navigation host | `troupe.android.application` |
 | `:core:model` | Protocol types (Kotlin Multiplatform: JVM + iOS simulator, kotlinx.serialization) | `troupe.kmp.library` |
 | `:core:net` | WebSocket and HTTP client, auth and E2EE (Kotlin Multiplatform: OkHttp and JCA on JVM, NSURLSession and CryptoKit on iOS) | `troupe.kmp.library` |
+| `:core:terminal` | Terminal emulator (VT parser and cell buffer, checked against Rune's recorded xterm screens) and the `/terminal/ws` client with `TerminalSession` screen snapshots (Kotlin Multiplatform, no UI) | `troupe.kmp.library` |
 | `:core:data` | Repositories, local cache, Keystore-backed secrets | `troupe.android.library` |
 | `:core:design` | `TroupeTheme`, tokens, fonts, shared composables | `troupe.android.library` + `troupe.android.compose` |
 | `:feature:hosts` | Sign-in, host picker, pairing | `troupe.android.feature` |
