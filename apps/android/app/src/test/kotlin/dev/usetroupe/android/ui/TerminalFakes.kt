@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
-fun line(text: String, cols: Int = 20): ScreenLine =
+fun line(text: String, cols: Int = 40): ScreenLine =
     ScreenLine(text.padEnd(cols).take(cols).map { Cell(if (it == ' ') "" else it.toString(), 1, Style.DEFAULT) }, wrapped = false)
 
 fun screen(
@@ -37,7 +37,7 @@ fun screen(
     val padded = (rows + List((height - rows.size).coerceAtLeast(0)) { "" }).take(height)
     return TerminalScreen(
         terminalId = id,
-        cols = 20,
+        cols = 40,
         rows = height,
         lines = padded.map { line(it) },
         scrollbackLines = scrollback,
