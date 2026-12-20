@@ -14,6 +14,9 @@
 //! is pressed, or Right opens a sibling. A pass across a row shorter than the delay does nothing,
 //! so the pointer can cross rows on its way into the open submenu; inside the submenu, or
 //! outside the menu, the submenu stays open until another parent row is hovered.
+//!
+//! Left closes an open submenu, as Radix's `SubContent` does: on one of its rows, focus goes
+//! back to the row that opened it; on that row itself, focus stays there.
 
 use std::time::Duration;
 
@@ -56,6 +59,26 @@ impl Dismiss {
             }),
         }
     }
+}
+
+/// Left's close of a submenu: given the parent row to focus (or none, when the parent row has
+/// focus already), the key handler that closes it.
+type Back = std::rc::Rc<dyn Fn(Option<String>) -> KeyHandler>;
+
+fn back<S: 'static>(f: impl Fn(&mut S) + Clone + 'static) -> Back {
+    std::rc::Rc::new(move |parent: Option<String>| {
+        let close = f.clone();
+        KeyHandler::new(move |s: &mut S, k: &rune::KeyEvent, tx: &mut rune::Tx| {
+            if k.key != rune::Key::Left || !plain(k) {
+                return false;
+            }
+            close(s);
+            if let Some(parent) = &parent {
+                tx.focus(parent.clone(), true);
+            }
+            true
+        })
+    })
 }
 
 /// Runs `f` once the pointer has rested on the row (`build` gives it the wait).
@@ -289,8 +312,12 @@ impl MenuItem {
             e = e.expanded(sub.open).child(row().key("chevron").pl(16.0).a11y_hidden().child(icon(chevron, 14.0).color(c.muted_foreground)));
             if sub.open {
                 e = e.fill(c.foreground.alpha(0.06));
+                // Left on this row closes its open submenu.
+                if let Some(back) = &sub.back {
+                    e = e.chain_on_key_handler(back(None));
+                }
                 let mut deeper = Vec::new();
-                let surface = sub.surface(t, &mut deeper, true);
+                let surface = sub.surface(t, &mut deeper, Some(&key));
                 layer.push(anchor(surface, &key, Placement::RightStart, 4.0));
                 layer.extend(deeper);
             }
@@ -338,6 +365,8 @@ pub struct Menu {
     close: Option<Close>,
     /// The same close request, for the parent menu of a submenu (a sibling row closes it).
     dismiss: Option<Dismiss>,
+    /// The same close request, for Left inside a submenu or on its parent row.
+    back: Option<Back>,
 }
 
 impl Menu {
@@ -353,6 +382,7 @@ impl Menu {
             name: None,
             close: None,
             dismiss: None,
+            back: None,
         }
     }
     /// The menu's accessible name: its trigger's text, as `aria-labelledby` gives it.
@@ -407,13 +437,16 @@ impl Menu {
     /// the whole menu, as in Radix).
     pub fn on_close<S: 'static>(mut self, f: impl Fn(&mut S) + Clone + 'static) -> Self {
         self.dismiss = Some(Dismiss::new(f.clone()));
+        self.back = Some(back(f.clone()));
         self.close = Some(Close::new(f));
         self
     }
 
-    /// The menu's surface; a `nested` one (a submenu) is not modal, so its parent's rows keep
-    /// taking the pointer while it is open.
-    fn surface(self, t: &Tokens, layer: &mut Vec<El>, nested: bool) -> El {
+    /// The menu's surface; a submenu's (`parent`: the row that opened it) is not modal, so its
+    /// parent's rows keep taking the pointer while it is open, and Left on its rows closes it.
+    fn surface(self, t: &Tokens, layer: &mut Vec<El>, parent: Option<&str>) -> El {
+        let nested = parent.is_some();
+        let left = parent.zip(self.back.as_ref()).map(|(parent, back)| back(Some(parent.to_owned())));
         let c = &t.colors;
         let key = self.key;
         let mut frame = col()
@@ -447,7 +480,11 @@ impl Menu {
                 MenuEntry::Separator => el().key(format!("sep{i}")).h(0.5).mt(4.0).mb(4.0).ml(-4.0).mr(-4.0).fill(c.border).role("separator"),
                 MenuEntry::Item(item) => {
                     let siblings: Vec<Dismiss> = open_subs.iter().filter(|(at, _)| *at != i).map(|(_, d)| d.clone()).collect();
-                    item.build(t, format!("{key}-item{i}"), layer, &siblings)
+                    let row = item.build(t, format!("{key}-item{i}"), layer, &siblings);
+                    match &left {
+                        Some(left) => row.chain_on_key_handler(left.clone()),
+                        None => row,
+                    }
                 }
                 MenuEntry::Custom(e) => e,
             });
@@ -477,7 +514,7 @@ impl Menu {
         let placement = if context { Placement::BottomStart } else { self.placement };
         // Submenus anchor to rows inside this surface, so they mount after it.
         let mut subs = Vec::new();
-        let surface = self.surface(t, &mut subs, false).focus_return(&anchor_key);
+        let surface = self.surface(t, &mut subs, None).focus_return(&anchor_key);
         layer.push(anchor(surface, &anchor_to, placement, gap));
         layer.extend(subs);
         trigger
@@ -491,7 +528,7 @@ impl Menu {
         }
         let placement = self.placement;
         let mut subs = Vec::new();
-        let surface = self.surface(t, &mut subs, false).focus_return(anchor_to);
+        let surface = self.surface(t, &mut subs, None).focus_return(anchor_to);
         layer.push(anchor(surface, anchor_to, placement, 4.0));
         layer.extend(subs);
     }
