@@ -268,7 +268,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     }
     let c = &t.colors;
     let phone = place == ui::composer::view::Place::Phone;
-    let simple = s.in_crew() && matches!(s.crew.crew_page, model::crew::CrewPage::Member { .. }) && !s.crew.detailed;
+    let simple = s.in_crew() && matches!(s.crew.crew_page, model::crew::CrewPage::Member { .. }) && s.crew.open_chat() == Some(session_id.as_str()) && !s.crew.detailed;
     // The pane this view is drawn in: a table or diagram it opens becomes that pane's.
     let pane = model::workspace::find_pane_containing_tab(s.session.workspace.root(), tab.id()).map(|leaf| leaf.id.clone());
     let start = crate::chat_start::shown(s, t, session_id);

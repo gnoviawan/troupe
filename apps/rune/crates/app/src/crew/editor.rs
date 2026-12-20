@@ -143,6 +143,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         if let Some(id) = &e.suggestion {
             body = body.child(
                 Button::new(format!("Retry as {id}"))
+                    .variant(ButtonVariant::Outline)
                     .disabled(locked)
                     .build(t)
                     .key("crew-hire-retry-id")
