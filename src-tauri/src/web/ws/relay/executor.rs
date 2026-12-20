@@ -120,15 +120,20 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
     if crate::web::ws::SSH_WS_REQUESTS.contains(&request.type_.as_str()) {
         return text("sessionId").map(|id| format!("ssh-session:{id}"));
     }
-    // A browser tab is its own entity, not its chat's, and its pointer input
-    // has a second queue: a click must not wait behind the pane's 120 ms
-    // annotation polls, a navigation or a chat request.
+    // A browser tab is its own entity, not its chat's, and what acts on its
+    // focus, selection or scroll has a second queue: a click must not wait
+    // behind the pane's 120 ms annotation polls, a navigation or a chat
+    // request, and a paste must not overtake the keys typed around it.
+    // Dialog and file chooser answers stay off it: they unblock the click
+    // that opened them. Annotation commands stay off it: the overlay hide
+    // must land before the screenshot the pane pipelines after it.
     if request.type_.starts_with("browser_tab_") {
         if let Some(tab) = text("tabId") {
-            return Some(if request.type_ == "browser_tab_input" {
-                format!("browser-input:{tab}")
-            } else {
-                format!("browser-tab:{tab}")
+            return Some(match request.type_.as_str() {
+                "browser_tab_input" | "browser_tab_clipboard" | "browser_tab_find" => {
+                    format!("browser-input:{tab}")
+                }
+                _ => format!("browser-tab:{tab}"),
             });
         }
     }

@@ -36,13 +36,23 @@ fn ssh_session_requests_never_share_a_key_with_an_acp_session() {
 fn browser_tab_requests_key_by_tab_with_input_on_its_own_queue() {
     let key = |type_, payload| entity_key(&request(type_, payload));
     let ids = json!({"tabId": "t1", "projectId": "p", "sessionId": "s"});
-    assert_eq!(
-        key("browser_tab_input", ids.clone()).as_deref(),
-        Some("browser-input:t1"),
-        "pointer input never queues behind the chat it belongs to"
-    );
+    for type_ in [
+        "browser_tab_input",
+        "browser_tab_clipboard",
+        "browser_tab_find",
+    ] {
+        assert_eq!(
+            key(type_, ids.clone()).as_deref(),
+            Some("browser-input:t1"),
+            "{type_} keeps its order with keys and clicks"
+        );
+    }
     for type_ in [
         "browser_tab_annotation_outbox",
+        "browser_tab_annotation_cmd",
+        "browser_tab_screenshot",
+        "browser_tab_dialog",
+        "browser_tab_file_chooser",
         "browser_tab_navigate",
         "browser_tab_resize",
         "browser_tab_close",
