@@ -290,6 +290,17 @@ proptest! {
         host.drain(&mut s, |_| Ok(()))?;
         let shown = names(&s);
         prop_assert!(!host.value.is_null(), "the host holds a record");
+        // Every project the host places shows: a dropped one would pass the order check below.
+        let mut placed: Vec<String> = sidebar_layout::parse(&host.value["data"])
+            .projects
+            .iter()
+            .filter(|(_, entry)| entry.key.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        placed.sort();
+        let mut sorted_shown = shown.clone();
+        sorted_shown.sort();
+        prop_assert_eq!(placed, sorted_shown, "steps {:?}", steps);
         prop_assert_eq!(host_order(&host.value, &shown), Some(shown.clone()), "steps {:?}", steps);
     }
 }
