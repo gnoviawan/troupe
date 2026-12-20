@@ -2,7 +2,7 @@
 use crate::State;
 use rune::{El, col, row, text};
 use theme::Tokens;
-use ui::overlay::{Dialog, DialogKind, Sheet, SheetSide};
+use ui::overlay::{Dialog, DialogKind, FieldMenu, Sheet, SheetSide};
 use ui::type_::sans;
 use ui::{Button, ButtonVariant, Input, Textarea};
 
@@ -33,6 +33,14 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                     .key("crew-hire-name")
                     .on_edit_menu(|s: &mut State| {
                         &mut s.crew_ui.editor.as_mut().expect("open editor").name
+                    })
+                    .on_input_key(|s: &mut State, key, _| {
+                        if key.key == rune::Key::Enter {
+                            s.save_crew_member(false);
+                            true
+                        } else {
+                            false
+                        }
                     }),
             )
             .child(label("Title"))
@@ -45,6 +53,14 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                     .key("crew-hire-title")
                     .on_edit_menu(|s: &mut State| {
                         &mut s.crew_ui.editor.as_mut().expect("open editor").title
+                    })
+                    .on_input_key(|s: &mut State, key, _| {
+                        if key.key == rune::Key::Enter {
+                            s.save_crew_member(false);
+                            true
+                        } else {
+                            false
+                        }
                     }),
             )
             .child(label("Agent"));
@@ -85,6 +101,14 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                     .key("crew-hire-model")
                     .on_edit_menu(|s: &mut State| {
                         &mut s.crew_ui.editor.as_mut().expect("open editor").model
+                    })
+                    .on_input_key(|s: &mut State, key, _| {
+                        if key.key == rune::Key::Enter {
+                            s.save_crew_member(false);
+                            true
+                        } else {
+                            false
+                        }
                     }),
             )
             .child(label("Role"))

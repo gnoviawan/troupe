@@ -149,7 +149,8 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
             let id = id.to_owned();
             out.child(
                 col()
-                    .p(16.0)
+                    .px(16.0)
+                    .py(16.0)
                     .gap(12.0)
                     .child(
                         text(message.clone())
@@ -169,7 +170,8 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
                 .key("crew-member-opening")
                 .font(sans(16.0, 400.0, 24.0))
                 .color(t.colors.muted_foreground)
-                .p(16.0),
+                .px(16.0)
+                .py(16.0),
         ),
     }
 }

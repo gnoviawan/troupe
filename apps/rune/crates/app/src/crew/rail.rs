@@ -91,6 +91,7 @@ pub fn body(
                 member,
                 selected,
                 collapsed && !phone,
+                phone,
                 move |s: &mut State| {
                     s.open_crew_member(&id);
                 },
@@ -284,13 +285,14 @@ fn member_row(
     member: &model::crew::CrewMemberView,
     selected: bool,
     collapsed: bool,
+    phone: bool,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     let mut e = row()
         .key(format!("crew-member-{}", member.id))
         .role("button")
         .label(member.name.clone())
-        .h(44.0)
+        .h(if phone { 44.0 } else { 36.0 })
         .px(if collapsed { 0.0 } else { 8.0 })
         .gap(8.0)
         .items_center()
@@ -310,7 +312,11 @@ fn member_row(
                 .min_w(0.0)
                 .child(
                     text(member.name.clone())
-                        .font(sans(15.0, 500.0, 20.0))
+                        .font(sans(
+                            if phone { 15.0 } else { 12.0 },
+                            500.0,
+                            if phone { 20.0 } else { 16.0 },
+                        ))
                         .color(t.colors.foreground)
                         .single_line()
                         .truncate(),
@@ -321,7 +327,11 @@ fn member_row(
                         member.job,
                         if member.paused { " · Paused" } else { "" }
                     ))
-                    .font(sans(15.0, 400.0, 20.0))
+                    .font(sans(
+                        if phone { 15.0 } else { 12.0 },
+                        400.0,
+                        if phone { 20.0 } else { 16.0 },
+                    ))
                     .color(t.colors.muted_foreground)
                     .single_line()
                     .truncate(),
