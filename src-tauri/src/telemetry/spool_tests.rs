@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use axum::routing::post;
 use axum::Router;
 
-use super::sender::Transport;
+use super::sender::{classify_status, SendOutcome, Transport};
 use super::spool::{self, Drained};
 
 #[derive(Clone)]
@@ -189,4 +189,25 @@ async fn a_spooled_batch_with_nothing_left_to_send_is_deleted_unsent() {
     );
     assert_eq!(ingest.hits.load(Ordering::SeqCst), 0);
     assert!(spool::pending(dir.path()).is_empty());
+}
+
+#[test]
+fn only_server_errors_are_retried_and_every_4xx_drops_the_batch() {
+    let outcomes: Vec<(u16, SendOutcome)> = [200, 204, 400, 408, 413, 429, 500, 503]
+        .into_iter()
+        .map(|status| (status, classify_status(status)))
+        .collect();
+    assert_eq!(
+        outcomes,
+        vec![
+            (200, SendOutcome::Delivered),
+            (204, SendOutcome::Delivered),
+            (400, SendOutcome::Drop("HTTP 400".into())),
+            (408, SendOutcome::Drop("HTTP 408".into())),
+            (413, SendOutcome::Drop("HTTP 413".into())),
+            (429, SendOutcome::Drop("HTTP 429".into())),
+            (500, SendOutcome::Retry("HTTP 500".into())),
+            (503, SendOutcome::Retry("HTTP 503".into())),
+        ]
+    );
 }

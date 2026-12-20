@@ -65,7 +65,7 @@ pub enum SendOutcome {
 pub fn classify_status(status: u16) -> SendOutcome {
     match status {
         200..=299 => SendOutcome::Delivered,
-        408 | 429 | 500..=599 => SendOutcome::Retry(format!("HTTP {status}")),
+        500..=599 => SendOutcome::Retry(format!("HTTP {status}")),
         _ => SendOutcome::Drop(format!("HTTP {status}")),
     }
 }

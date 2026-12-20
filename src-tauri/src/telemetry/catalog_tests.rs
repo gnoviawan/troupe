@@ -159,6 +159,9 @@ fn a_ping_batch_carries_the_wire_shape_the_ingest_expects() {
         install_id.to_wire(),
         "the ping never carries the install id"
     );
+    for id in [queued.uuid.to_string(), queued.distinct_id.clone()] {
+        assert_eq!(id, id.to_lowercase(), "ids go out lowercase");
+    }
     let again = Queued::new(TelemetryEvent::DailyPing(ping), install_id, at);
     assert_ne!(
         again.distinct_id, queued.distinct_id,
