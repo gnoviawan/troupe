@@ -81,7 +81,7 @@ const DAILY_PING: EventSpec = EventSpec {
 const TELEMETRY_OPTED_OUT: EventSpec = EventSpec {
     name: "telemetry_opted_out",
     tier: Tier::Usage,
-    sent_when: "Once, when you turn usage stats off",
+    sent_when: "Each time you turn usage stats off after the notice",
     sample_rate: 1.0,
     milestone: true,
     properties: &[],

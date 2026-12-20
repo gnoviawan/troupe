@@ -1,7 +1,7 @@
 {
   "daily_ping": { "sent_when": "Once per day (UTC)", "tier": "Anonymous ping" },
   "telemetry_opted_out": {
-    "sent_when": "Once, when you turn usage stats off",
+    "sent_when": "Each time you turn usage stats off after the notice",
     "tier": "Usage stats"
   }
 }

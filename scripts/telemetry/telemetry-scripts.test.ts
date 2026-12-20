@@ -15,7 +15,7 @@ describe('gen-docs-table', () => {
         '| Event | Tier | Sent when | Properties |',
         '| --- | --- | --- | --- |',
         '| `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |',
-        '| `telemetry_opted_out` | Usage stats | Once, when you turn usage stats off | None |'
+        '| `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |'
       ].join('\n')
     )
   })

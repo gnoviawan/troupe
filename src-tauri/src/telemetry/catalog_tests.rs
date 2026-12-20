@@ -59,7 +59,7 @@ fn the_event_docs_name_each_tier_and_when_it_is_sent() {
             "daily_ping": { "tier": "Anonymous ping", "sent_when": "Once per day (UTC)" },
             "telemetry_opted_out": {
                 "tier": "Usage stats",
-                "sent_when": "Once, when you turn usage stats off",
+                "sent_when": "Each time you turn usage stats off after the notice",
             },
         })
     );
