@@ -517,27 +517,27 @@ fn show_more_is_kept_in_the_shared_layout() {
 }
 
 #[test]
-fn the_fold_menu_collapses_all_expands_all_and_turns_focus_mode_off() {
+fn the_view_menu_collapses_all_expands_all_and_turns_focus_mode_off() {
     let mut rt = with_shared_layout(3);
-    tap(&mut rt, "rail-fold-menu");
-    assert!(rt.state.overlays.is_open(crate::rail::FOLD_MENU));
+    tap(&mut rt, crate::rail_view_options::VIEW_TOGGLE);
+    assert!(rt.state.overlays.is_open(crate::rail_view_options::VIEW_MENU));
     tap_text(&mut rt, "Collapse all");
     assert_eq!(listed(&rt), 0);
     confirm(&mut rt);
-    tap(&mut rt, "rail-fold-menu");
+    tap(&mut rt, crate::rail_view_options::VIEW_TOGGLE);
     tap_text(&mut rt, "Expand all");
     assert_eq!(listed(&rt), 3);
     confirm(&mut rt);
-    tap(&mut rt, "rail-fold-menu");
+    tap(&mut rt, crate::rail_view_options::VIEW_TOGGLE);
     tap_text(&mut rt, "Focus mode");
     let (_, value) = layout_write(&rt.state).expect("focus mode is written");
     assert_eq!(value["data"]["focusMode"], json!(false));
 }
 
 #[test]
-fn without_the_shared_layout_the_fold_menu_is_not_offered() {
+fn without_the_shared_layout_the_view_menu_is_not_offered() {
     let rt = with_chats(3);
-    assert!(!present(&rt, "rail-fold-menu"));
+    assert!(!present(&rt, crate::rail_view_options::VIEW_TOGGLE));
 }
 
 

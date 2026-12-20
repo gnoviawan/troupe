@@ -1,5 +1,11 @@
 import { LayoutGroup, Reorder } from 'framer-motion'
-import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react'
+import {
+  type Dispatch,
+  type MutableRefObject,
+  type ReactNode,
+  type SetStateAction,
+  useMemo
+} from 'react'
 import { openNewChat } from '@/components/chat/new-chat/open-new-chat'
 import { ChevronDown, ChevronRight, FolderPlus } from '@/components/icons'
 import { useRailCollapsed } from '@/components/shell/rail/rail-density'
@@ -11,8 +17,18 @@ import {
   useRailFilterStore
 } from '@/components/shell/rail/rail-filter'
 import { RAIL_BLOCK_FADE_CLASS } from '@/components/shell/rail/rail-motion'
+import {
+  combineRailHits,
+  railOrderHoldHandlers,
+  sortProjects,
+  useHeldOrder,
+  useProjectActivity,
+  useRailShowHits,
+  useRailView
+} from '@/components/shell/rail/rail-view'
 import { RailTooltip } from '@/components/shell/rail-button'
 import { logRailEvent } from '@/components/shell/shell-log'
+import { useOpenChatSessionId } from '@/components/shell/use-project-chats'
 import { CollapseExpandMotion } from '@/components/ui/collapse-expand-motion'
 import { FOCUS_RING_CLASS } from '@/components/ui/panel-styles'
 import { cn } from '@/lib/utils'
@@ -21,7 +37,6 @@ import type { Project, ProjectGroup } from '@/types/project'
 import { AddProjectMenu } from './add-project-menu'
 import { ArchivedProjectItem } from './archived-project-item'
 import type { ProjectRowStatus } from './indicators'
-import { RailFoldMenu } from './rail-fold-menu'
 import { RailGroupRow } from './rail-group-row'
 import { RailProjectItem } from './rail-project-item'
 import {
@@ -30,6 +45,8 @@ import {
   railSectionListId,
   useProjectsSectionFold
 } from './rail-section-header'
+import { RailViewMenu } from './rail-view-menu'
+import { RailViewEmpty, ReorderHint, useReorderHint } from './rail-view-parts'
 import { useDragLift } from './use-drag-lift'
 
 const INSTANT_LAYOUT = { layout: { duration: 0 } } as const
@@ -150,20 +167,50 @@ export function ProjectList({
   // moves in one frame, so a sliding row would paint over the new chats.
   const layoutTransition =
     liftedId !== null || groupLift.liftedId !== null ? undefined : INSTANT_LAYOUT
-  // The inline filter (expanded Rail only): the projects it keeps, by id. While it
-  // filters, rows do not drag (a reorder of a filtered list would drop the rest).
+  // The inline filter (expanded Rail only) and the view's Show only: the projects they keep,
+  // by id (both must keep a chat). While they filter, rows do not drag (a reorder of a
+  // filtered list would drop the rest).
   const filterOpen = useRailFilterStore((state) => state.open) && !collapsed
-  const hits = useRailFilterHits(projects, groups, !collapsed)
+  const textHits = useRailFilterHits(projects, groups, !collapsed)
+  const view = useRailView()
+  const showHits = useRailShowHits(projects, view.show, useOpenChatSessionId())
+  const hits = useMemo(() => combineRailHits(textHits, showHits), [textHits, showHits])
   const filtering = hits !== null
-  const shownGroups = hits
-    ? visibleGroups.flatMap((entry) => {
-        const kept = entry.projects.filter((project) => hits.has(project.id))
-        return kept.length > 0 ? [{ ...entry, projects: kept }] : []
-      })
-    : visibleGroups
-  const shownUngrouped = hits
-    ? ungroupedActiveProjects.filter((project) => hits.has(project.id))
-    : ungroupedActiveProjects
+  // A project sort other than Manual orders each group's projects and the ungrouped ones
+  // (groups keep their manual order); rows then do not drag either.
+  const sorted = view.projectSort !== 'manual'
+  const activity = useProjectActivity(projects)
+  const reorderHint = useReorderHint(sorted && !filtering)
+  const canDrag = !filtering && !sorted
+  const keptGroups = (
+    hits
+      ? visibleGroups.flatMap((entry) => {
+          const kept = entry.projects.filter((project) => hits.has(project.id))
+          return kept.length > 0 ? [{ ...entry, projects: kept }] : []
+        })
+      : visibleGroups
+  ).map((entry) => ({
+    ...entry,
+    projects: sortProjects(entry.projects, view.projectSort, activity)
+  }))
+  const keptUngrouped = sortProjects(
+    hits
+      ? ungroupedActiveProjects.filter((project) => hits.has(project.id))
+      : ungroupedActiveProjects,
+    view.projectSort,
+    activity
+  )
+  // While the pointer is on the list, activity does not move a project from under it.
+  const heldIds = useHeldOrder(
+    [...keptGroups.flatMap((entry) => entry.projects), ...keptUngrouped].map((p) => p.id),
+    [view.projectSort, hits === null, groups]
+  )
+  const heldAt = new Map(heldIds.map((id, at) => [id, at]))
+  const byHeld = (list: Project[]): Project[] =>
+    sorted ? [...list].sort((a, b) => (heldAt.get(a.id) ?? 0) - (heldAt.get(b.id) ?? 0)) : list
+  const shownGroups = keptGroups.map((entry) => ({ ...entry, projects: byHeld(entry.projects) }))
+  const shownUngrouped = byHeld(keptUngrouped)
+  const showEmpty = view.show !== 'all' && hits !== null && hits.size === 0
   // Section folds (the filter and the collapsed Rail hold them open). With no
   // group the sidebar draws the Projects header itself, from the same fold.
   const groupsFold = useProjectsSectionFold(
@@ -186,7 +233,8 @@ export function ProjectList({
       <Reorder.Item
         key={project.id}
         value={project}
-        drag={filtering ? false : 'y'}
+        drag={canDrag ? 'y' : false}
+        onPointerDown={(event) => reorderHint.start(project.id, event)}
         layout="position"
         transition={layoutTransition}
         data-dragging={liftedId === project.id || undefined}
@@ -254,6 +302,7 @@ export function ProjectList({
           }
         />
         {renderProjectContent?.(project, project.id === activeProjectId)}
+        {reorderHint.hintId === project.id && <ReorderHint />}
       </Reorder.Item>
     )
   }
@@ -263,6 +312,7 @@ export function ProjectList({
       className={cn('flex-1 overflow-y-auto px-2 pt-0.5 pb-1', collapsed && 'scrollbar-hide')}
       data-group-id="root"
       data-rail-rows
+      {...railOrderHoldHandlers}
     >
       {projects.length === 0 ? (
         collapsed ? null : (
@@ -280,7 +330,10 @@ export function ProjectList({
         )
       ) : (
         <div data-testid="active-projects-container">
-          {filterOpen && <RailFilterField matches={hits ? hits.size : null} />}
+          {filterOpen && (
+            <RailFilterField matches={view.show === 'all' && hits ? hits.size : null} />
+          )}
+          {showEmpty && view.show !== 'all' && !collapsed && <RailViewEmpty show={view.show} />}
           <RailFilterHitsProvider value={hits}>
             {/* LayoutGroup keeps Reorder layout measurements in sync when an item's
           own height changes (e.g. expanding/collapsing a project's chat list via the
@@ -323,14 +376,16 @@ export function ProjectList({
                         <Reorder.Item
                           key={group.id}
                           value={groupEntry}
-                          drag={filtering ? false : 'y'}
+                          drag={canDrag ? 'y' : false}
+                          onPointerDown={(event) => reorderHint.start(`group:${group.id}`, event)}
                           layout="position"
                           transition={layoutTransition}
                           onDragStart={() => groupLift.lift(group.id)}
                           onDragEnd={() => groupLift.release(group.id)}
                           onDragTransitionEnd={() => groupLift.settle(group.id)}
-                          className="list-none"
+                          className="relative list-none"
                         >
+                          {reorderHint.hintId === `group:${group.id}` && <ReorderHint />}
                           <div
                             className={cn(
                               'flex flex-col gap-px',
@@ -394,7 +449,7 @@ export function ProjectList({
               {showSections && (
                 <RailSectionHeader label="Projects" className="mt-1" fold={projectsFold}>
                   <RailFilterButton className={RAIL_SECTION_BUTTON_CLASS} />
-                  <RailFoldMenu buttonClassName={RAIL_SECTION_BUTTON_CLASS} />
+                  <RailViewMenu buttonClassName={RAIL_SECTION_BUTTON_CLASS} />
                   <AddProjectMenu
                     onNewProject={() => onNewProject?.()}
                     onNewGroup={() => onNewGroup?.()}

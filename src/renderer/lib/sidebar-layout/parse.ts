@@ -4,10 +4,12 @@ import type {
   SidebarGroupEntry,
   SidebarLayoutRecord,
   SidebarProjectEntry,
-  SidebarSectionEntry
+  SidebarSectionEntry,
+  SidebarView
 } from '@shared/types/sidebar-layout.types'
 import { emptySidebarLayout, RESERVED_ID } from './ops'
 import { isOrderKey } from './order-key'
+import { nextSidebarView } from './view-options'
 
 type Raw = Record<string, unknown>
 
@@ -107,6 +109,13 @@ export function parseSidebarLayout(value: unknown): SidebarLayoutRecord {
     folders: table(value.folders, folder),
     chats: table(value.chats, chat),
     sections: table(value.sections, section),
-    focusMode: flag(value.focusMode) ?? true
+    focusMode: flag(value.focusMode) ?? true,
+    // A value this build does not know (a later build's) reads as the default.
+    ...viewOf(value.view)
   }
+}
+
+function viewOf(raw: unknown): { view?: SidebarView } {
+  const view = isRecord(raw) ? nextSidebarView(undefined, raw) : undefined
+  return view ? { view } : {}
 }

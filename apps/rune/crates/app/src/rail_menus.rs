@@ -439,10 +439,22 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 },
             ));
         if arrange.placed && !arrange.pinned {
-            menu = menu.item(MenuItem::new("Reset position").icon(glyph("RotateCcw")).on_select(move |s: &mut State| {
-                s.close(CHAT_MENU);
-                s.reset_chat_position(&reset_p, &reset_c);
-            }));
+            menu = menu.item(MenuItem::new("Reset position").icon(glyph("RotateCcw")).disabled(arrange.sort_locked).on_select(
+                move |s: &mut State| {
+                    s.close(CHAT_MENU);
+                    s.reset_chat_position(&reset_p, &reset_c);
+                },
+            ));
+        }
+        if arrange.sort_locked {
+            menu = menu.custom(
+                text("Switch to Recent activity to reorder")
+                    .key("rail-chat-sort-hint")
+                    .font(sans(12.0, 400.0, 16.0))
+                    .color(t.colors.muted_foreground)
+                    .px(8.0)
+                    .pb(6.0),
+            );
         }
         menu = menu.item(move_to_folder(
             s,
@@ -847,34 +859,6 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             .on_close(|s: &mut State| s.close(DELETE_CHAT))
             .build(t, layer);
     }
-}
-
-/// The Projects header's fold menu (`RailFoldMenu`): Collapse all, Expand all and Focus mode,
-/// on the shared sidebar layout; `None` before that record is read.
-pub fn fold_menu(s: &State, t: &Tokens, layer: &mut Vec<El>, trigger: El) -> Option<El> {
-    let focus = s.session.sidebar.shown()?.focus_mode;
-    let menu = Menu::new(crate::rail::FOLD_MENU)
-        .width(160.0)
-        .placement(ui::overlay::Placement::BottomEnd)
-        .open(s.overlays.is_open(crate::rail::FOLD_MENU))
-        .item(MenuItem::new("Collapse all").icon(glyph("ChevronsDownUp")).on_select(|s: &mut State| {
-            s.close(crate::rail::FOLD_MENU);
-            s.fold_all_projects(true);
-        }))
-        .item(MenuItem::new("Expand all").icon(glyph("Eye")).on_select(|s: &mut State| {
-            s.close(crate::rail::FOLD_MENU);
-            s.fold_all_projects(false);
-        }))
-        .separator()
-        .item(MenuItem::new("Focus mode").checked(focus).on_select(move |s: &mut State| {
-            s.close(crate::rail::FOLD_MENU);
-            s.set_focus_mode(!focus);
-        }));
-    Some(menu.on_close(|s: &mut State| s.close(crate::rail::FOLD_MENU)).build(
-        t,
-        layer,
-        trigger.on_press(|s: &mut State| s.overlays.open(crate::rail::FOLD_MENU)),
-    ))
 }
 
 /// The `+` in the Projects header and its menu (`AddProjectMenu`), anchored under it.

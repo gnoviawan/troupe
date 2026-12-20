@@ -36,9 +36,9 @@ const CAS_FAILED: &str = "STORE_CAS_FAILED";
 const FORBIDDEN: &str = "forbidden";
 
 /// The ops a view-only connection keeps on this device when the host refuses them: how the Rail
-/// is folded, not what it holds (`isDeviceOnlyOp` in `sidebar-layout-sync.ts`).
+/// is folded and viewed, not what it holds (`isDeviceOnlyOp` in `sidebar-layout-sync.ts`).
 pub(crate) fn is_device_only(op: &Op) -> bool {
-    matches!(op, Op::SetCollapsed { .. } | Op::SetShowAll { .. } | Op::FoldProjects { .. } | Op::SetFocusMode { .. })
+    matches!(op, Op::SetCollapsed { .. } | Op::SetShowAll { .. } | Op::FoldProjects { .. } | Op::SetFocusMode { .. } | Op::SetView { .. })
 }
 
 /// Waits (seconds) before a read or import that did not land is tried again; the last repeats.

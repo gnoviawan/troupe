@@ -1,15 +1,21 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { SidebarLayoutRecord } from '@shared/types/sidebar-layout.types'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { applySidebarOp, emptySidebarLayout } from '@/lib/sidebar-layout'
+import { mockSessionIndexEntry } from '@/lib/test-utils/acp'
 import { resetChatActivity, seedChatActivity } from '@/lib/test-utils/chat-activity'
+import { useAcpStore } from '@/stores/acp-store'
 import { useGitStatusStore } from '@/stores/git-status-store'
 import { useProjectStore } from '@/stores/project-store'
+import { useSidebarLayoutStore } from '@/stores/sidebar-layout-store'
 import type { Project } from '@/types/project'
 import { ProjectSidebar } from './ProjectSidebar'
 import { RailDensityProvider } from './shell/rail/rail-density'
 import { useRailFilterStore } from './shell/rail/rail-filter'
 import { useLocalSectionFolds } from './shell/rail/rail-folds'
+import { useRailOrderHold } from './shell/rail/rail-view'
 
 const {
   mockSelectDirectory,
@@ -1402,5 +1408,114 @@ describe('ProjectSidebar section folds', () => {
       'aria-expanded',
       'true'
     )
+  })
+})
+
+describe('ProjectSidebar view options', () => {
+  const projects: Project[] = [
+    { id: '1', name: 'beta', color: 'blue' },
+    { id: '2', name: 'Alpha 10', color: 'green' },
+    { id: '3', name: 'alpha 9', color: 'red' }
+  ]
+  const chat = (id: string, projectId: string, lastActivityAt: number) =>
+    mockSessionIndexEntry({ id, title: `Chat ${id}`, projectId, status: 'active', lastActivityAt })
+
+  /** A read shared layout with `view`, whose dispatch applies ops at once. */
+  const withView = (view: SidebarLayoutRecord['view']) =>
+    useSidebarLayoutStore.setState({
+      layout: { ...emptySidebarLayout(), ...(view ? { view } : {}) },
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+  const order = () =>
+    screen
+      .getAllByTestId(/^project-item-/)
+      .map((row) => row.getAttribute('data-testid')?.replace('project-item-', ''))
+
+  beforeEach(() => {
+    useProjectStore.setState({ groups: [] })
+    useRailFilterStore.setState({ open: false, query: '' })
+    useRailOrderHold.setState({ pointerIn: false, pressed: false, lingering: false })
+    useAcpStore.setState({
+      sessionIndex: [chat('c1', '1', 100), chat('c2', '2', 300), chat('c3', '3', 200)]
+    })
+  })
+  afterEach(() => {
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+    useAcpStore.setState({ sessionIndex: [] })
+    useRailFilterStore.setState({ open: false, query: '' })
+    useRailOrderHold.setState({ pointerIn: false, pressed: false, lingering: false })
+  })
+
+  it('swaps the fold menu for View options', () => {
+    withView(undefined)
+    renderWithRouter({ projects })
+    expect(screen.getByRole('button', { name: 'View options' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Fold project chats' })).toBeNull()
+  })
+
+  it('sorts projects by name (numbers by value) and by recent activity', () => {
+    withView({ projectSort: 'name' })
+    const { unmount } = renderWithRouter({ projects })
+    expect(order()).toEqual(['3', '2', '1'])
+    unmount()
+    withView({ projectSort: 'activity' })
+    renderWithRouter({ projects })
+    expect(order()).toEqual(['2', '3', '1'])
+  })
+
+  it('refuses a project drag under a sort with a hint to switch to Manual', () => {
+    withView({ projectSort: 'name' })
+    renderWithRouter({ projects })
+    const row = screen.getByTestId('project-item-1')
+    fireEvent.pointerDown(row, { button: 0, clientX: 10, clientY: 10 })
+    fireEvent.pointerMove(window, { clientX: 10, clientY: 30 })
+    expect(screen.getByTestId('rail-reorder-hint')).toHaveTextContent('Switch to Manual to reorder')
+  })
+
+  it('lists only the projects with chats Show only keeps', () => {
+    seedChatActivity({ c3: { needsYou: true, projectId: '3' } })
+    withView({ show: 'needs-you' })
+    renderWithRouter({ projects })
+    expect(order()).toEqual(['3'])
+    expect(screen.getByRole('button', { name: 'View options (filtered)' })).toBeInTheDocument()
+  })
+
+  it('ANDs Show only with the text filter', () => {
+    seedChatActivity({ c2: { busy: true }, c3: { busy: true } })
+    withView({ show: 'running' })
+    useRailFilterStore.setState({ open: true, query: 'alpha 9' })
+    renderWithRouter({ projects })
+    expect(order()).toEqual(['3'])
+  })
+
+  it('says nothing matches, with Show all to drop the filter', () => {
+    withView({ show: 'running' })
+    renderWithRouter({ projects })
+    expect(screen.getByTestId('rail-view-empty')).toHaveTextContent('Nothing running')
+    expect(screen.queryAllByTestId(/^project-item-/)).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(useSidebarLayoutStore.getState().layout?.view).toBeUndefined()
+    expect(order()).toEqual(['1', '2', '3'])
+  })
+
+  it('holds the activity order while the pointer is on the list', () => {
+    withView({ projectSort: 'activity' })
+    renderWithRouter({ projects })
+    expect(order()).toEqual(['2', '3', '1'])
+    fireEvent.pointerEnter(screen.getByTestId('active-projects-container').parentElement!)
+    act(() => {
+      useAcpStore.setState({
+        sessionIndex: [chat('c1', '1', 900), chat('c2', '2', 300), chat('c3', '3', 200)]
+      })
+    })
+    expect(order()).toEqual(['2', '3', '1'])
+    // Once the hold lets go, the newest activity leads.
+    act(() => useRailOrderHold.setState({ pointerIn: false, pressed: false, lingering: false }))
+    expect(order()).toEqual(['1', '2', '3'])
   })
 })

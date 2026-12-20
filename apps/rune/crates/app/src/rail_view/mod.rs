@@ -103,15 +103,6 @@ pub fn body(
         )
         .key("rail-add-project");
         let add = rail_menus::add_menu(s, t, layer, add);
-        let fold = shell::rail_button(
-            t,
-            glyph("MoreHorizontal"),
-            "Fold project chats",
-            20.0,
-            12.0,
-            s.overlays.is_open(crate::rail::FOLD_MENU),
-        )
-        .key("rail-fold-menu");
         // With no project there is no list to filter, and no field (React draws it in the list).
         let filter = (!s.session.projects.store.projects.is_empty()).then(|| shell::rail_button(
             t,
@@ -123,10 +114,8 @@ pub fn body(
         )
         .key(crate::rail_filter::FILTER_TOGGLE)
         .on_press(|s: &mut State, tx: &mut rune::Tx| s.toggle_rail_filter(tx)));
-        match rail_menus::fold_menu(s, t, layer, fold) {
-            Some(fold) => row().gap(2.0).items_center().children(filter).child(fold).child(add),
-            None => row().gap(2.0).items_center().children(filter).child(add),
-        }
+        let view = crate::rail_view_options::view_menu(s, t, layer);
+        row().gap(2.0).items_center().children(filter).children(view).child(add)
     });
     // A commit that changes nothing the lists read (typing, a streamed reply, a toast) reuses
     // them whole; `rail_stamp::inputs` names everything they read.
@@ -217,7 +206,7 @@ thread_local! {
 /// The rail's lists under the navigation: the Groups, Projects and Quick chats sections with
 /// their headers, or the collapsed rail's project icons. `add` is the Projects header's `+`
 /// with its menu, which the caller builds (the menu goes on the layer).
-fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Option<El>) -> El {
+fn lists<'a>(s: &'a State, t: &'static Tokens, collapsed: bool, still: bool, add: Option<El>) -> El {
     #[cfg(test)]
     LIST_BUILDS.with(|n| n.set(n.get() + 1));
     // The rows below note themselves as they are drawn (`rail_keys`).
@@ -231,16 +220,26 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
         .role("list")
         .label("Projects");
     let (groups, ungrouped) = layout(&s.session.projects.store.projects, &s.session.projects.store.groups);
-    // The inline filter (expanded rail only): the projects it keeps, by id.
-    let hits = if collapsed { None } else { crate::rail_filter::hits(ix) };
+    // The inline filter (expanded rail only) and the view's Show only: the projects they keep,
+    // by id (both must keep a chat).
+    let view = s.rail_view();
+    let text_hits = if collapsed { None } else { crate::rail_filter::hits(ix) };
+    let hits = crate::rail_view_options::combine_hits(text_hits, crate::rail_view_options::show_hits(ix, view.show));
     let kept = |project: &Project| hits.as_ref().is_none_or(|h| h.contains_key(&project.id));
     let hit = |project: &Project| hits.as_ref().and_then(|h| h.get(&project.id));
+    // A project sort other than Manual orders each group's projects and the ungrouped ones
+    // (groups keep their manual order).
+    let activity = crate::rail_view_options::project_activity(s);
+    let sort = |members: Vec<&'a Project>| crate::rail_view_options::sort_projects(members, view.project_sort, &activity);
     let groups: Vec<_> = groups
         .into_iter()
-        .map(|(group, members)| (group, members.into_iter().filter(|p| kept(p)).collect::<Vec<_>>()))
+        .map(|(group, members)| (group, sort(members.into_iter().filter(|p| kept(p)).collect::<Vec<_>>())))
         .filter(|(_, members)| hits.is_none() || !members.is_empty())
         .collect();
-    let ungrouped: Vec<_> = ungrouped.into_iter().filter(|p| kept(p)).collect();
+    let ungrouped: Vec<_> = sort(ungrouped.into_iter().filter(|p| kept(p)).collect());
+    // While the pointer is on the lists, activity does not move a project from under it.
+    let (groups, ungrouped) = held_projects(s, groups, ungrouped, view.project_sort);
+    let show_empty = view.show != model::sidebar_layout::view_options::Show::All && hits.as_ref().is_some_and(std::collections::BTreeMap::is_empty);
     let drag_preview = crate::rail_project_drag::preview_ids(s);
     let mut grouped = col()
         .key("rail-section-groups-list")
@@ -288,7 +287,10 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             .px(4.0)
             .gap(1.0)
             .radius(10.0)
-            .child(group_row(s, t, group, folded, hits.is_some()));
+            .child(group_row(s, t, group, folded, hits.is_some()))
+            .children(
+                crate::rail_project_drag::hinted(s, &format!("group:{}", group.id)).then(|| crate::rail_view_options::reorder_hint(t)),
+            );
         if !folded {
             block = block.pb(4.0).fill(t.colors.row_hover);
             for project in members {
@@ -333,7 +335,11 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
     } else {
         body = body.child(el().h(22.0));
         if let Some(edit) = s.rail.filter.as_ref().filter(|_| !s.session.projects.store.projects.is_empty()) {
-            body = body.child(crate::rail_filter::field(t, edit, hits.as_ref().map(std::collections::BTreeMap::len)));
+            let matches = hits.as_ref().filter(|_| view.show == model::sidebar_layout::view_options::Show::All).map(std::collections::BTreeMap::len);
+            body = body.child(crate::rail_filter::field(t, edit, matches));
+        }
+        if show_empty {
+            body = body.child(crate::rail_view_options::empty_state(t, view.show));
         }
         let quick_open = s.rail_section_open(crate::rail_sections::QUICK_CHATS, collapsed);
         let quick = quick_open.then(|| {
@@ -421,7 +427,34 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             .child(quick_header)
             .children(quick);
     }
-    body
+    body.on_hover_change_any(|on: bool, tx: &mut rune::Tx| {
+        // Nothing drawn changes on entering or leaving: the hold's end re-sorts on its tick.
+        crate::rail_view_options::pointer_hover(on);
+        tx.live_only();
+    })
+}
+
+/// The projects in the order they drew last while the order is held (`useHeldOrder` over the
+/// whole list), each group's and the ungrouped ones apart. Under Manual nothing reorders by
+/// activity, so nothing is held.
+#[allow(clippy::type_complexity)]
+fn held_projects<'a>(
+    s: &State,
+    groups: Vec<(&'a Group, Vec<&'a Project>)>,
+    ungrouped: Vec<&'a Project>,
+    sort: model::sidebar_layout::view_options::ProjectSort,
+) -> (Vec<(&'a Group, Vec<&'a Project>)>, Vec<&'a Project>) {
+    let ids: Vec<String> = groups.iter().flat_map(|(_, m)| m.iter()).chain(&ungrouped).map(|p| p.id.clone()).collect();
+    let held = s.held_order("projects", ids);
+    if sort == model::sidebar_layout::view_options::ProjectSort::Manual {
+        return (groups, ungrouped);
+    }
+    let at = |p: &&Project| held.iter().position(|id| *id == p.id).unwrap_or(usize::MAX);
+    let order = |mut list: Vec<&'a Project>| {
+        list.sort_by_key(at);
+        list
+    };
+    (groups.into_iter().map(|(g, m)| (g, order(m))).collect(), order(ungrouped))
 }
 
 /// `layoutRailProjects`: groups in group order with their open projects, then the open

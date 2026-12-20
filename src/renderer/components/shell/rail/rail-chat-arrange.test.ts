@@ -276,3 +276,48 @@ describe('chat arrange', () => {
     expect(chatMoveKey({ altKey: true, metaKey: true, key: 'ArrowUp' })).toBeNull()
   })
 })
+
+describe('chat sort', () => {
+  beforeEach(() => useSidebarLayoutStore.setState({ layout: null, dispatch: () => false }))
+
+  const titled = (id: string, title: string, lastActivityAt: number, createdAt: number) =>
+    ({ entry: { id, title, lastActivityAt, createdAt } }) as unknown as ChatCardData
+  const list = [
+    titled('a', 'zed', 3000, 10),
+    titled('b', 'Chat 10', 2000, 30),
+    titled('c', 'chat 9', 1000, 20)
+  ]
+
+  it('orders the unpinned by created or name, with Pinned kept on top', () => {
+    shared()
+    const pin = renderHook(() => useChatArrange('p', list))
+    act(() => pin.result.current('a')?.pin(true))
+    const layout = useSidebarLayoutStore.getState().layout
+    expect(ids(orderChatCards(list, layout, 'p'))).toEqual(['a', 'b', 'c'])
+    expect(ids(orderChatCards(list, layout, 'p', 'created'))).toEqual(['a', 'b', 'c'])
+    expect(ids(orderChatCards(list, layout, 'p', 'name'))).toEqual(['a', 'c', 'b'])
+    const rows = railChatListRows(list, layout, 'p', false, null, null, 'name')
+    expect(rows.map((row) => (row.kind === 'chat' ? row.card.entry.id : row.id))).toEqual([
+      'a',
+      'c',
+      'b'
+    ])
+  })
+
+  it('locks manual moves of unpinned chats under Created or Name', () => {
+    const sent = shared()
+    act(() => {
+      useSidebarLayoutStore.getState().dispatch({ op: 'setView', chatSort: 'name' })
+    })
+    const hook = renderHook(() => useChatArrange('p', list))
+    const b = hook.result.current('b')
+    expect(b).toMatchObject({ sortLocked: true, canMoveUp: false, canMoveDown: false })
+    act(() => b?.move(-1))
+    expect(b?.takes('c')).toBe(false)
+    expect(b?.drop('c', 'before')).toBe(false)
+    expect(sent.map((op) => op.op)).toEqual(['setView'])
+    // A pinned chat keeps its manual order in Pinned.
+    act(() => b?.pin(true))
+    expect(hook.result.current('b')).toMatchObject({ sortLocked: false })
+  })
+})

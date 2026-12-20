@@ -1,0 +1,234 @@
+//! The rail's View options (`rail-view-menu.test.tsx`, `rail-view.test.tsx` and
+//! `ProjectSidebar.test.tsx` cover React).
+
+use client::ws::{Command, Output};
+use model::sidebar_layout::view_options::{ChatSort, ProjectSort, Show, View};
+use rune::Runtime;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsRequestType, WsWatchName};
+
+use super::{HOLD_RELEASE, VIEW_MENU, VIEW_TOGGLE, empty_words, view_label};
+use crate::State;
+use crate::tests::{chats_state_with, confirm_write, layout_write, present, runtime_with, shared_layout_runtime, tap};
+
+/// alpha's `n` chats (`Chat 0` the newest), and `others` after them.
+fn runtime(n: usize, others: Vec<Value>) -> Runtime<State> {
+    shared_layout_runtime(chats_state_with(n, others))
+}
+
+fn activity(rt: &mut Runtime<State>, sessions: Value) {
+    rt.update(|s, _| s.apply(Output::WatchState { watch: WsWatchName::ChatActivity, scope: String::new(), state: json!({ "sessions": sessions.clone() }) }));
+    rt.frame(0.016);
+}
+
+fn set_view(rt: &mut Runtime<State>, view: View) {
+    rt.update(|s, _| {
+        s.set_rail_view(view.clone());
+        confirm_write(s);
+    });
+    rt.frame(0.016);
+}
+
+/// Whether a live element's name starts with `words` (a menu row's badge follows its label).
+fn named(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| e.label.as_deref().is_some_and(|l| l.starts_with(words)) && !e.exiting)
+}
+
+/// Runs frames until rows that moved have landed (rows slide to their new place).
+fn settle(rt: &mut Runtime<State>) {
+    for _ in 0..90 {
+        rt.frame(0.016);
+    }
+}
+
+/// The project rows in the order drawn, top to bottom.
+fn project_order(rt: &mut Runtime<State>) -> Vec<String> {
+    settle(rt);
+    let mut rows: Vec<(f32, String)> = ["p-a", "p-b", "p-c"]
+        .iter()
+        .filter_map(|id| rt.find(&format!("project-item-{id}")).map(|(_, y)| (y, (*id).to_owned())))
+        .collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, id)| id).collect()
+}
+
+/// alpha's chat rows in the order drawn.
+fn chat_order(rt: &mut Runtime<State>, ids: &[&str]) -> Vec<String> {
+    settle(rt);
+    let mut rows: Vec<(f32, String)> =
+        ids.iter().filter_map(|id| rt.find(&format!("rail-chat-{id}")).map(|(_, y)| (y, (*id).to_owned()))).collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, id)| id).collect()
+}
+
+fn label(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting)?.label
+}
+
+#[test]
+fn the_button_names_what_is_on() {
+    let view = |project_sort, chat_sort, show| model::sidebar_layout::view_options::RailView { project_sort, chat_sort, show };
+    assert_eq!(view_label(&view(ProjectSort::Manual, ChatSort::Activity, Show::All)), "View options");
+    assert_eq!(view_label(&view(ProjectSort::Name, ChatSort::Activity, Show::All)), "View options (sorted)");
+    assert_eq!(view_label(&view(ProjectSort::Manual, ChatSort::Activity, Show::Running)), "View options (filtered)");
+    assert_eq!(empty_words(Show::NeedsYou), "No chats need you");
+    assert_eq!(empty_words(Show::Running), "Nothing running");
+    assert_eq!(empty_words(Show::Unread), "No unread chats");
+}
+
+#[test]
+fn the_menu_saves_a_sort_in_the_shared_layout_and_reset_puts_the_defaults_back() {
+    let mut rt = runtime(2, Vec::new());
+    assert_eq!(label(&rt, VIEW_TOGGLE).as_deref(), Some("View options"));
+    tap(&mut rt, VIEW_TOGGLE);
+    assert!(rt.state.overlays.is_open(VIEW_MENU));
+    for words in ["Sort projects", "Sort chats", "Show only", "Collapse all", "Expand all", "Focus mode", "Mark all as read", "Reset to defaults"] {
+        assert!(named(&rt, words), "{words}");
+    }
+    rt.update(|s, _| s.overlays.open(super::PROJECT_SORT_MENU));
+    rt.frame(0.016);
+    let name = rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Name") && !e.exiting).and_then(|e| e.key).expect("Name");
+    tap(&mut rt, &name);
+    let (_, value) = layout_write(&rt.state).expect("the sort is written");
+    assert_eq!(value["data"]["view"], json!({ "projectSort": "name" }));
+    assert!(!rt.state.overlays.is_open(VIEW_MENU), "a pick closes the menu");
+    rt.update(|s, _| confirm_write(s));
+    rt.frame(0.016);
+    assert_eq!(label(&rt, VIEW_TOGGLE).as_deref(), Some("View options (sorted)"));
+    rt.update(|s, _| s.reset_rail_view());
+    let (_, value) = layout_write(&rt.state).expect("the reset is written");
+    assert!(value["data"].get("view").is_none());
+}
+
+#[test]
+fn projects_sort_by_recent_activity_and_by_name() {
+    let gamma = json!({ "sessionId": "g-1", "projectId": "p-c", "title": "G", "lastActivityAt": 5000.0 });
+    let mut rt = runtime(2, vec![gamma]);
+    assert_eq!(project_order(&mut rt), ["p-a", "p-b", "p-c"]);
+    set_view(&mut rt, View { project_sort: Some(ProjectSort::Activity), ..View::default() });
+    assert_eq!(project_order(&mut rt), ["p-c", "p-a", "p-b"]);
+    set_view(&mut rt, View { project_sort: Some(ProjectSort::Name), ..View::default() });
+    assert_eq!(project_order(&mut rt), ["p-a", "p-b", "p-c"]);
+}
+
+#[test]
+fn a_refused_project_drag_hints_to_switch_to_manual_then_goes() {
+    let mut rt = runtime(1, Vec::new());
+    set_view(&mut rt, View { project_sort: Some(ProjectSort::Name), ..View::default() });
+    rt.update(|s, _| s.refuse_reorder("p-b"));
+    rt.frame(0.016);
+    assert!(present(&rt, "rail-reorder-hint"));
+    let now = rt.state.now;
+    rt.update(|s, _| {
+        s.rail_hold_tick(now + 2.0);
+    });
+    rt.frame(0.016);
+    assert!(!present(&rt, "rail-reorder-hint"));
+}
+
+#[test]
+fn chats_sort_by_name_with_pinned_kept_on_top_and_manual_moves_locked() {
+    let titled = |id: &str, title: &str, at: f64| json!({ "sessionId": id, "projectId": "p-a", "title": title, "lastActivityAt": at, "createdAt": at });
+    let mut rt = runtime(0, vec![titled("z", "zed", 900.0), titled("t", "Chat 10", 800.0), titled("n", "chat 9", 700.0)]);
+    assert_eq!(chat_order(&mut rt, &["z", "t", "n"]), ["z", "t", "n"]);
+    rt.update(|s, _| {
+        s.pin_chat("p-a", "z", true);
+        confirm_write(s);
+    });
+    set_view(&mut rt, View { chat_sort: Some(ChatSort::Name), ..View::default() });
+    assert_eq!(chat_order(&mut rt, &["z", "t", "n"]), ["z", "n", "t"]);
+    let arrange = rt.state.chat_arrange("p-a", "t").expect("arrange");
+    assert!(arrange.sort_locked && !arrange.can_move_up && !arrange.can_move_down);
+    assert!(!rt.state.chat_arrange("p-a", "z").expect("pinned").sort_locked, "Pinned keeps its manual order");
+    let before = layout_write(&rt.state).map(|(call, _)| call);
+    rt.update(|s, _| s.move_chat("p-a", "n", 1));
+    assert_eq!(layout_write(&rt.state).map(|(call, _)| call), before, "a locked move writes nothing");
+    set_view(&mut rt, View { chat_sort: Some(ChatSort::Created), ..View::default() });
+    assert_eq!(chat_order(&mut rt, &["z", "t", "n"]), ["z", "t", "n"]);
+}
+
+#[test]
+fn show_only_lists_the_matching_chats_and_says_when_none_match() {
+    let mut rt = runtime(3, Vec::new());
+    activity(&mut rt, json!({ "chat-1": { "busy": false, "needsYou": true, "unread": false, "turnEnd": null, "projectId": "p-a" } }));
+    set_view(&mut rt, View { show: Some(Show::NeedsYou), ..View::default() });
+    assert_eq!(label(&rt, VIEW_TOGGLE).as_deref(), Some("View options (filtered)"));
+    assert!(present(&rt, "project-item-p-a"));
+    assert!(!present(&rt, "project-item-p-b"), "a project with no matching chat goes");
+    assert!(present(&rt, "rail-chat-chat-1"));
+    assert!(!present(&rt, "rail-chat-chat-0"));
+    set_view(&mut rt, View { show: Some(Show::Running), ..View::default() });
+    assert!(present(&rt, "rail-view-empty"));
+    assert!(!present(&rt, "project-item-p-a"));
+    tap(&mut rt, "rail-view-show-all");
+    let (_, value) = layout_write(&rt.state).expect("Show all is written");
+    assert!(value["data"].get("view").is_none());
+}
+
+#[test]
+fn show_only_and_the_text_filter_both_must_keep_a_chat() {
+    let mut rt = runtime(3, Vec::new());
+    let busy = json!({ "busy": true, "needsYou": false, "unread": false, "turnEnd": null, "projectId": "p-a" });
+    activity(&mut rt, json!({ "chat-0": busy.clone(), "chat-2": busy }));
+    set_view(&mut rt, View { show: Some(Show::Running), ..View::default() });
+    tap(&mut rt, crate::rail_filter::FILTER_TOGGLE);
+    rt.update(|s, _| s.rail.filter.as_mut().expect("the field").text = "chat 2".to_owned());
+    rt.frame(0.016);
+    assert!(present(&rt, "rail-chat-chat-2"));
+    assert!(!present(&rt, "rail-chat-chat-0"));
+}
+
+#[test]
+fn the_order_holds_under_the_pointer_and_lets_go_a_second_after_it_leaves() {
+    let gamma = json!({ "sessionId": "g-1", "projectId": "p-c", "title": "G", "lastActivityAt": 5000.0 });
+    let mut rt = runtime(2, vec![gamma]);
+    set_view(&mut rt, View { project_sort: Some(ProjectSort::Activity), ..View::default() });
+    assert_eq!(project_order(&mut rt), ["p-c", "p-a", "p-b"]);
+    rt.update(|s, _| s.rail_hold_hover(true));
+    rt.frame(0.016);
+    // beta gets the newest activity while the pointer is on the rail.
+    let mut chats = rt.state.session.chats.list().to_vec();
+    let beta = json!({ "sessionId": "b-1", "projectId": "p-b", "title": "B", "lastActivityAt": 9000.0 });
+    chats.push(serde_json::from_value(beta).expect("chat"));
+    rt.update(|s, _| s.session.chats.replace(chats.clone()));
+    rt.frame(0.016);
+    assert_eq!(project_order(&mut rt), ["p-c", "p-a", "p-b"], "nothing moves under the pointer");
+    rt.update(|s, _| s.rail_hold_hover(false));
+    rt.frame(0.016);
+    assert_eq!(project_order(&mut rt), ["p-c", "p-a", "p-b"], "held for a second after it leaves");
+    let now = rt.state.now;
+    rt.update(|s, _| {
+        s.rail_hold_tick(now + HOLD_RELEASE);
+    });
+    rt.frame(0.016);
+    assert_eq!(project_order(&mut rt), ["p-b", "p-c", "p-a"]);
+}
+
+#[test]
+fn mark_all_as_read_marks_every_unread_chat() {
+    let mut rt = runtime(2, Vec::new());
+    let unread = json!({ "busy": false, "needsYou": false, "unread": true, "turnEnd": { "seq": 4, "logEpoch": "e" }, "projectId": "p-a" });
+    activity(&mut rt, json!({ "chat-0": unread }));
+    assert!(rt.state.any_unread_chat());
+    let mut marked = 0;
+    rt.update(|s, _| marked = s.mark_all_chats_read());
+    assert_eq!(marked, 1);
+    let marks: Vec<Value> = rt
+        .state
+        .session
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { kind: WsRequestType::MarkChatRead, payload, .. } => Some(payload.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(marks.contains(&json!({ "sessionId": "chat-0", "seq": 4, "logEpoch": "e" })), "{marks:?}");
+}
+
+#[test]
+fn without_the_shared_layout_there_is_no_view_menu() {
+    let rt = runtime_with(chats_state_with(2, Vec::new()), (1280.0, 800.0));
+    assert!(!present(&rt, VIEW_TOGGLE));
+}

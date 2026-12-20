@@ -12,7 +12,7 @@ use crate::State;
 
 mod view;
 
-pub(crate) use view::{group_frame, preview_ids, project_frame};
+pub(crate) use view::{group_frame, hinted, preview_ids, project_frame};
 
 /// The React lift fallback (`DRAG_LIFT_FALLBACK_MS`). Rune has no spring-completion callback,
 /// so the ordinary settle below is an estimate and this remains the backstop.
@@ -671,12 +671,13 @@ fn drag_event(s: &mut State, start: Start, d: &mut Drag, tx: &mut Tx) {
     }
 }
 
-// While the filter narrows the rail, rows do not drag: a reorder of a filtered list would drop
-// the rest (React's `drag={filtering ? false : 'y'}`). The collapsed rail lists every project
-// whatever the query, so its rows drag.
+// While the filter or Show only narrows the rail, rows do not drag: a reorder of a filtered
+// list would drop the rest (React's `drag={canDrag ? 'y' : false}`). The collapsed rail lists
+// every project whatever the query, so its rows drag. Under a project sort other than Manual
+// they do not drag either: a drag past the slop shows "Switch to Manual to reorder" on the row.
 pub(crate) fn project_drag(id: String) -> impl Fn(&mut State, &mut Drag, &mut Tx) + 'static {
     move |s, d, tx| {
-        if !s.rail_filter_applied() {
+        if reorder_allowed(s, &id, d) {
             drag_event(s, Start::Project(id.clone()), d, tx);
         }
     }
@@ -684,10 +685,25 @@ pub(crate) fn project_drag(id: String) -> impl Fn(&mut State, &mut Drag, &mut Tx
 
 pub(crate) fn group_drag(id: String) -> impl Fn(&mut State, &mut Drag, &mut Tx) + 'static {
     move |s, d, tx| {
-        if !s.rail_filter_applied() {
+        if reorder_allowed(s, &format!("group:{id}"), d) {
             drag_event(s, Start::Group(id.clone()), d, tx);
         }
     }
+}
+
+/// Whether a project or group row drags now; a drag the project sort refuses hints on `hint_id`.
+fn reorder_allowed(s: &mut State, hint_id: &str, d: &Drag) -> bool {
+    let view = s.rail_view();
+    if s.rail_filter_applied() || view.show != model::sidebar_layout::view_options::Show::All {
+        return false;
+    }
+    if view.project_sort == model::sidebar_layout::view_options::ProjectSort::Manual {
+        return true;
+    }
+    if matches!(d.phase, Phase::Move) && past_slop(d.dx, d.dy) {
+        s.refuse_reorder(hint_id);
+    }
+    false
 }
 
 fn apply_commit(s: &mut State, commit: Commit) {

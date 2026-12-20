@@ -7,12 +7,12 @@ import { RAIL_BLOCK_FADE_CLASS } from './shell/rail/rail-motion'
 import { AddProjectMenu } from './sidebar/add-project-menu'
 import { ProjectList } from './sidebar/project-list'
 import { RailDialogs } from './sidebar/rail-dialogs'
-import { RailFoldMenu } from './sidebar/rail-fold-menu'
 import {
   RAIL_SECTION_BUTTON_CLASS,
   RailSectionHeader,
   useProjectsSectionFold
 } from './sidebar/rail-section-header'
+import { RailViewMenu } from './sidebar/rail-view-menu'
 import { SSHResizableSection } from './sidebar/ssh-section'
 import type { ProjectSidebarProps } from './sidebar/types'
 import { useRailController } from './sidebar/use-rail-controller'
@@ -50,7 +50,7 @@ export function ProjectSidebar(props: ProjectSidebarProps): React.JSX.Element {
           <RailSectionHeader label="Projects" fold={projectsFold}>
             {/* No project: no list to filter, so no field would open. */}
             {list.projects.length > 0 && <RailFilterButton className={RAIL_SECTION_BUTTON_CLASS} />}
-            <RailFoldMenu buttonClassName={RAIL_SECTION_BUTTON_CLASS} />
+            <RailViewMenu buttonClassName={RAIL_SECTION_BUTTON_CLASS} />
             <AddProjectMenu
               onNewProject={header.onNewProject}
               onNewGroup={header.onNewGroup}

@@ -13,6 +13,7 @@ pub mod ops;
 pub mod order_key;
 mod parse;
 pub mod view;
+pub mod view_options;
 
 use std::collections::BTreeMap;
 
@@ -45,6 +46,9 @@ pub struct Layout {
     pub chats: BTreeMap<String, ChatEntry>,
     pub sections: BTreeMap<String, SectionEntry>,
     pub focus_mode: bool,
+    /// The rail's view options (`view_options`); absent at their defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<view_options::View>,
 }
 
 impl Default for Layout {
@@ -58,6 +62,7 @@ impl Default for Layout {
             chats: BTreeMap::new(),
             sections: BTreeMap::new(),
             focus_mode: true,
+            view: None,
         }
     }
 }

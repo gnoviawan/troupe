@@ -10,6 +10,7 @@ use ui::shell;
 use ui::type_::sans;
 
 use crate::rail::Paint;
+use crate::rail_arrange::ListRow;
 use crate::rail_forms::rename_field;
 use crate::rail_live::RailIndex;
 use crate::State;
@@ -101,6 +102,24 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
 }
 
 /// A project row and, expanded, its chats under it unless the user folded them.
+/// A list row's key: its chat's id, or its folder's.
+fn row_key(row: &ListRow<'_>) -> String {
+    match row {
+        ListRow::Chat(chat) => chat.session_id.clone(),
+        ListRow::Folder { id, .. } => format!("folder:{id}"),
+    }
+}
+
+/// `rows` in the order `list` drew them last while the order is held.
+fn held_rows<'a>(s: &State, list: &str, rows: Vec<ListRow<'a>>) -> Vec<ListRow<'a>> {
+    let order = s.held_order(list, rows.iter().map(row_key).collect());
+    let mut rest: Vec<Option<ListRow<'a>>> = rows.into_iter().map(Some).collect();
+    order
+        .iter()
+        .filter_map(|key| rest.iter_mut().find(|r| r.as_ref().is_some_and(|r| row_key(r) == *key)).and_then(Option::take))
+        .collect()
+}
+
 pub(super) fn project_rows(
     ix: &RailIndex,
     t: &'static Tokens,
@@ -143,6 +162,8 @@ pub(super) fn project_rows(
         kept_folders.as_deref(),
         super::renaming_chat(s),
     );
+    // While the pointer is on the rail, activity does not move rows under it (the order hold).
+    let rows = held_rows(s, &format!("chats:{}:{collapsed}", project.id), rows);
     // The expanded rail's Archived shelf (none on the collapsed rail, as React's, nor while the
     // filter narrows the list).
     let archived_rows = if collapsed || narrowed.is_some() { Vec::new() } else { ix.project_archived(project) };

@@ -21,8 +21,6 @@ pub const COLOUR: &str = "colour-picker";
 pub const DELETE_PROJECT: &str = "delete-project";
 /// The Projects header's `+` menu (`AddProjectMenu`).
 pub const ADD_MENU: &str = "add-project-menu";
-/// The Projects header's fold menu: Collapse all, Expand all, Focus mode (`RailFoldMenu`).
-pub const FOLD_MENU: &str = "fold-project-chats-menu";
 pub const NEW_PROJECT: &str = "new-project";
 pub const NEW_GROUP: &str = "new-group";
 /// A group row's context menu (`GroupContextMenuContent`).
@@ -126,6 +124,8 @@ pub struct RailUi {
     pub icon_attempts: crate::project_icons::Attempts,
     /// Live work: the host's chat activity and recent terminal output (`rail_live`).
     pub live: crate::rail_live::Live,
+    /// The order hold and a refused drag's hint (`rail_view_options`).
+    pub hold: crate::rail_view_options::Hold,
     /// The read markers this client sent (`chat-read-sync.ts`).
     pub read: crate::rail_read::ReadMarks,
     /// The collapsed rail's hover panels (`rail_peek`).

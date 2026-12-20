@@ -158,6 +158,7 @@ pub(crate) fn project_frame(
         .box_shadow(shadow(2.0, 4.0, -2.0, shadow_alpha))
         .offset(0.0, project_offset(s, preview, project))
         .children(children)
+        .children(hinted(s, project).then(|| crate::rail_view_options::reorder_hint(t)))
         .on_layout_tx(move |s: &mut State, rect, tx| watch_project(s, &watch_id, rect, tx));
     if held {
         frame = frame.offset_motion(Anim::INSTANT);
@@ -169,6 +170,11 @@ pub(crate) fn project_frame(
 }
 
 /// Attach group-block measurement and the reorder preview to the existing group block.
+/// Whether the row `id` (a project id, or `group:<id>`) shows the refused drag's hint.
+pub(crate) fn hinted(s: &State, id: &str) -> bool {
+    s.rail.hold.hint.as_ref().is_some_and(|(hinted, _)| hinted == id)
+}
+
 pub(crate) fn group_frame(s: &State, group: &str, block: El, preview: &PreviewIds) -> El {
     let drag = s.rail.project_drag.as_ref();
     let held = drag.is_some_and(|drag| drag.subject.is_group(group) && drag.held());
