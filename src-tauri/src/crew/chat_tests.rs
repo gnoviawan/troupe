@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Opening a member's home chat: once, in the member's home folder, as a
-//! quick chat, recorded on the member and reused after. The first test runs
-//! against the managed mock agent of the real-loop harness.
+//! quick chat, recorded on the member and reused while an agent owns it or
+//! it has a message. A chat that was never used is replaced once its agent
+//! is gone. The real-loop tests run against the managed mock agent of the
+//! real-loop harness.
 
 use std::sync::Arc;
 
@@ -16,6 +18,12 @@ fn hire(store: &CrewStore, id: &str) {
         .unwrap();
 }
 
+async fn kill_all(host: &Host) {
+    for agent in host.acp.list_agents() {
+        let _ = host.acp.kill(&agent).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_member_chat_opens_once_in_the_home_folder_and_is_reused() {
     let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
@@ -27,14 +35,22 @@ async fn a_member_chat_opens_once_in_the_home_folder_and_is_reused() {
     let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
     let resolve = move |agent: &str| (agent == "claude-acp").then(|| config.clone());
 
-    let first = open_member_chat(&host.acp, &store, "ana", &resolve)
-        .await
-        .expect("the member chat opens");
-    let again = open_member_chat(&host.acp, &store, "ana", &resolve)
-        .await
-        .expect("the member chat is answered again");
-    assert_eq!(first, again);
+    let (first, again) = tokio::join!(
+        open_member_chat(&host.acp, &store, "ana", &resolve),
+        open_member_chat(&host.acp, &store, "ana", &resolve),
+    );
+    let first = first.expect("the member chat opens");
+    assert_eq!(again.expect("the member chat is answered again"), first);
     assert_eq!(host.acp.list_agents().len(), 1, "one agent was started");
+    let reused = open_member_chat(&host.acp, &store, "ana", &resolve)
+        .await
+        .expect("the live chat is answered");
+    assert_eq!(reused, first);
+    assert_eq!(
+        host.acp.list_agents().len(),
+        1,
+        "a live chat starts no agent"
+    );
 
     let metadata = host.persistence.metadata(&first).unwrap();
     assert_eq!(metadata.kind, SessionKind::Quick, "chat lists show it");
@@ -58,17 +74,73 @@ async fn a_member_chat_opens_once_in_the_home_folder_and_is_reused() {
         "the chat id is saved on the member"
     );
 
-    for agent in host.acp.list_agents() {
-        let _ = host.acp.kill(&agent).await;
-    }
+    kill_all(&host).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unused_chat_whose_agent_died_is_replaced_once_and_deleted() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    hire(&store, "ana");
+    let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let resolve = move |agent: &str| (agent == "claude-acp").then(|| config.clone());
+    let unused = open_member_chat(&host.acp, &store, "ana", &resolve)
+        .await
+        .expect("the member chat opens");
+    kill_all(&host).await;
+
+    let (replaced, again) = tokio::join!(
+        open_member_chat(&host.acp, &store, "ana", &resolve),
+        open_member_chat(&host.acp, &store, "ana", &resolve),
+    );
+    let replaced = replaced.expect("a new chat opens");
+    assert_eq!(again.expect("the new chat is answered"), replaced);
+    assert_ne!(replaced, unused, "the unused chat is not answered");
+    assert_eq!(host.acp.list_agents().len(), 1, "one new agent was started");
+    assert!(
+        host.persistence.metadata(&unused).is_err(),
+        "the unused chat is deleted"
+    );
+    assert_eq!(
+        store.state().member("ana").unwrap().chat_id.as_deref(),
+        Some(replaced.as_str()),
+        "the new chat is recorded on the member"
+    );
+    kill_all(&host).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_used_chat_whose_agent_died_is_still_the_members_chat() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    hire(&store, "ana");
+    let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let resolve = move |agent: &str| (agent == "claude-acp").then(|| config.clone());
+    let used = open_member_chat(&host.acp, &store, "ana", &resolve)
+        .await
+        .expect("the member chat opens");
+    let chat = SessionId(used.clone());
+    let agent = live_owner(&host.acp, &chat)
+        .await
+        .expect("the chat has a live agent");
+    host.prompt(&agent, &chat, "ok").await;
+    kill_all(&host).await;
+
     let stopped = open_member_chat(&host.acp, &store, "ana", &resolve)
         .await
-        .expect("a stopped chat is still the member's chat");
-    assert_eq!(stopped, first);
+        .expect("a stopped chat with a turn is still the member's chat");
+    assert_eq!(stopped, used);
     assert!(
         host.acp.list_agents().is_empty(),
         "answering a saved chat starts no agent"
     );
+    assert!(host.persistence.metadata(&used).unwrap().message_count > 0);
 }
 
 #[tokio::test]
@@ -157,7 +229,5 @@ async fn an_open_that_loses_its_hire_to_a_let_go_and_rehire_is_deleted() {
         store.member_of_chat(&second),
         Some(MemberId::parse("ana").unwrap())
     );
-    for agent in host.acp.list_agents() {
-        let _ = host.acp.kill(&agent).await;
-    }
+    kill_all(&host).await;
 }
