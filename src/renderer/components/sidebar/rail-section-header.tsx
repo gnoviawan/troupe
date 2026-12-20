@@ -96,7 +96,13 @@ export function RailSectionHeader({
       ) : (
         <h3 className="label-panel min-w-0 truncate">{label}</h3>
       )}
-      {children}
+      {/* The trailing buttons sit together on the right edge, 2px apart as on
+        Rune, so the label and a folded section's marks keep the rest. */}
+      {children && (
+        <div data-rail-section-actions className="flex shrink-0 items-center gap-0.5">
+          {children}
+        </div>
+      )}
     </div>
   )
 }
@@ -111,7 +117,8 @@ function FoldLabel({
   const { open, onToggle, controls, count, marks } = fold
   return (
     <div className="flex min-w-0 items-center gap-1.5">
-      <h3 className="flex min-w-0">
+      {/* Never shrinks: the marks after it give way first (`RailSectionMarks`). */}
+      <h3 className="flex shrink-0">
         <button
           type="button"
           aria-expanded={open}
@@ -145,39 +152,87 @@ function FoldLabel({
           />
         </button>
       </h3>
-      {!open && count !== undefined && count > 0 && (
-        <span
-          data-testid={`rail-section-count-${label.toLowerCase()}`}
-          className="shrink-0 text-xs tabular-nums text-muted-foreground"
-        >
-          {count}
-        </span>
-      )}
-      {!open && marks}
+      {!open &&
+        (marks ?? (
+          <RailSectionMarks
+            section={label.toLowerCase()}
+            count={count ?? 0}
+            activity={false}
+            attention={0}
+            onOpenNeedsYou={() => {}}
+          />
+        ))}
     </div>
   )
 }
 
 /**
- * What a folded section's header still shows of its rows: the live-work
- * spinner when any of them is working, then the needs-you pill with every
- * request in the section (a press opens the first). Nothing when quiet.
+ * What a folded section's header still shows of its rows: the row count, the
+ * live-work spinner when any of them is working, then the needs-you pill with
+ * every request in the section (a press opens the first). Nothing when empty
+ * and quiet.
+ *
+ * The label never shrinks: on a narrow header the marks give way, each whole,
+ * the count and the spinner first, then the pill. Each group sits in a
+ * one-line box that wraps and clips its second line, after a 0px spacer, so
+ * a mark that does not fit drops out instead of showing cut; the count and
+ * spinner box's 999 shrink empties it before the pill's box shrinks. The
+ * default 248px Rail shows all three; the 180px minimum keeps the label and
+ * the three header buttons, and no marks.
  */
 export function RailSectionMarks({
+  section,
+  count,
   activity,
   attention,
   onOpenNeedsYou
 }: {
+  /** Lower-case section label, for the count's test id. */
+  section: string
+  /** Rows the folded list holds; shown when above 0. */
+  count: number
   activity: boolean
   attention: number
   onOpenNeedsYou: () => void
 }): React.JSX.Element | null {
-  if (!activity && attention <= 0) return null
+  const counted = count > 0
+  if (!counted && !activity && attention <= 0) return null
   return (
-    <span data-rail-section-marks className="flex shrink-0 items-center gap-2">
-      {activity && <RunningMark label="Section activity" title="Activity" />}
-      <NeedsYouButton count={attention} onOpen={onOpenNeedsYou} />
-    </span>
+    <>
+      {(counted || activity) && (
+        <span
+          data-rail-section-soft-marks
+          className="flex h-5 min-w-0 shrink-[999] flex-wrap content-start items-center overflow-hidden"
+        >
+          <span aria-hidden="true" className="h-5 w-0" />
+          {counted && (
+            <span
+              data-testid={`rail-section-count-${section}`}
+              className="flex h-5 items-center text-xs tabular-nums text-muted-foreground"
+            >
+              {count}
+            </span>
+          )}
+          {activity && (
+            <span className={cn('flex h-5 items-center', counted && 'pl-1.5')}>
+              <RunningMark label="Section activity" title="Activity" />
+            </span>
+          )}
+        </span>
+      )}
+      {attention > 0 && (
+        // 2px above and below the 20px line (and 1px at the end) keep the
+        // pill's focus ring inside the clip; the 4px row gap puts a wrapped
+        // pill wholly below it.
+        <span
+          data-rail-section-marks
+          className="-my-0.5 flex h-6 min-w-0 flex-wrap content-start items-center gap-1 overflow-hidden py-0.5 pr-px"
+        >
+          <span aria-hidden="true" className="h-5 w-0" />
+          <NeedsYouButton count={attention} onOpen={onOpenNeedsYou} />
+        </span>
+      )}
+    </>
   )
 }
 
@@ -205,6 +260,8 @@ export function useProjectsSectionFold(
     count,
     marks: summary && (
       <RailSectionMarks
+        section={section}
+        count={count}
         activity={summary.activity}
         attention={summary.attention}
         onOpenNeedsYou={() => {

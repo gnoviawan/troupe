@@ -160,3 +160,53 @@ fn a_folded_section_drops_its_rows_from_up_and_down() {
     let rows = &rt.state.rail.rows;
     assert!(rows.keys().iter().all(|k| !k.starts_with("project-item-") && !k.starts_with("rail-chat-")), "{:?}", rows.keys());
 }
+
+/// A needs-you quick chat is mid-turn too: the folded header shows the spinner with its pill,
+/// as React's does.
+#[test]
+fn a_folded_quick_chats_header_spins_for_a_chat_waiting_mid_turn() {
+    let mut s = chats_state_with(1, vec![quick_chat("q1")]);
+    activity(&mut s, json!({ "q1": record(true, true, None) }));
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, "rail-section-toggle-quick-chats");
+    settle(&mut rt);
+    assert!(present(&rt, "rail-section-needs-you-quick-chats"));
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.label.as_deref() == Some("Section activity")), "the spinner shows");
+}
+
+/// The folded Projects header at a rail width: the toggle, count, pill and the first header
+/// button (the filter).
+fn folded_header_at(width: f64) -> (rune::ElementInfo, rune::ElementInfo, rune::ElementInfo, rune::ElementInfo) {
+    let mut s = shared_layout_state(2);
+    activity(&mut s, json!({ "chat-1": record(false, true, Some("p-a")), "chat-0": record(true, false, Some("p-a")) }));
+    s.layout.record.rail_width = width;
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, "rail-section-toggle-projects");
+    settle(&mut rt);
+    (
+        element(&rt, "rail-section-toggle-projects"),
+        element(&rt, "rail-section-count-projects"),
+        element(&rt, "rail-section-needs-you-projects"),
+        element(&rt, crate::rail_filter::FILTER_TOGGLE),
+    )
+}
+
+/// QA 2026-12-20 (React): folded with count, spinner and pill, the title truncated. The title
+/// never shrinks; the marks give way whole, the count and spinner before the pill.
+#[test]
+fn a_folded_headers_title_keeps_its_width_and_the_marks_give_way() {
+    let (toggle, count, pill, add) = folded_header_at(248.0);
+    let line = |e: &rune::ElementInfo| e.rect[1] + e.rect[3] / 2.0;
+    let on_line = |e: &rune::ElementInfo| (line(e) - line(&toggle)).abs() < 4.0;
+    // The default rail shows them all, clear of the header's buttons.
+    assert!(on_line(&count) && on_line(&pill), "count {:?} pill {:?} toggle {:?}", count.rect, pill.rect, toggle.rect);
+    assert!(pill.rect[0] + pill.rect[2] <= add.rect[0], "pill {:?} add {:?}", pill.rect, add.rect);
+
+    let (narrow, count, pill, add) = folded_header_at(180.0);
+    assert_eq!(narrow.rect[2], toggle.rect[2], "the title keeps its width");
+    // The marks that do not fit wrap below the clipped line instead of showing cut.
+    for e in [&count, &pill] {
+        assert!(!on_line(e) || e.rect[0] + e.rect[2] <= add.rect[0], "{:?} {:?}", e.key, e.rect);
+    }
+    assert!(narrow.rect[0] + narrow.rect[2] <= add.rect[0], "the title stays clear of the header's buttons");
+}

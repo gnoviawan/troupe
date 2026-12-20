@@ -370,7 +370,11 @@ function UnassignedSection({
               controls: listId,
               count: chats.length,
               marks: fold.open ? null : (
-                <ChatsSectionMarks ids={chats.map((chat) => chat.id)} onOpen={onOpen} />
+                <ChatsSectionMarks
+                  section={label.toLowerCase()}
+                  ids={chats.map((chat) => chat.id)}
+                  onOpen={onOpen}
+                />
               )
             }
           }
@@ -432,9 +436,11 @@ function UnassignedSection({
  * while folded, so streaming chats do not render an open section's header.
  */
 function ChatsSectionMarks({
+  section,
   ids,
   onOpen
 }: {
+  section: string
   ids: string[]
   onOpen: (id: string) => void
 }): React.JSX.Element | null {
@@ -454,6 +460,8 @@ function ChatsSectionMarks({
   }
   return (
     <RailSectionMarks
+      section={section}
+      count={ids.length}
       activity={busy}
       attention={waiting.length}
       onOpenNeedsYou={() => {
