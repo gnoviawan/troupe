@@ -1,5 +1,7 @@
 package dev.usetroupe.android.core.data.session
 
+import dev.usetroupe.android.core.data.appDataDirectory
+import dev.usetroupe.android.core.data.crypto.KeychainHostKeys
 import dev.usetroupe.android.core.data.crypto.KeychainKeys
 import dev.usetroupe.android.core.data.crypto.KeychainSecretCipher
 import dev.usetroupe.android.core.data.identity.InstallIdStore
@@ -14,6 +16,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSNumber
+import platform.Foundation.NSURL
+import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSTemporaryDirectory
 
 /** DataStore on an iOS file path, with the Connect session sealed by the Keychain cipher. */
@@ -65,5 +70,30 @@ class IosStoresTest {
         assertFalse(settings.allowCleartextDirect.value)
         settings.setAllowCleartextDirect(true)
         assertTrue(DataStoreConnectionSettings.load(dataStore).allowCleartextDirect.value)
+    }
+    @Test
+    fun minting_a_fresh_install_id_drops_the_keys_an_earlier_install_left() {
+        val hostKeys = KeychainHostKeys()
+        val hostId = "earlier-install-${randomUuid()}"
+        try {
+            hostKeys.signer(hostId).publicSpki
+            assertTrue(hostKeys.contains(hostId))
+            assertEquals(36, mintFreshInstall().length)
+            assertFalse(hostKeys.contains(hostId))
+        } finally {
+            hostKeys.delete(hostId)
+        }
+    }
+
+    @Test
+    fun the_app_data_directory_is_excluded_from_backup() {
+        val path = appDataDirectory()
+        val values = NSURL.fileURLWithPath(path).resourceValuesForKeys(listOf(NSURLIsExcludedFromBackupKey), error = null)
+        val excluded = when (val value = values?.get(NSURLIsExcludedFromBackupKey)) {
+            is Boolean -> value
+            is NSNumber -> value.boolValue
+            else -> false
+        }
+        assertTrue(excluded, "$path is excluded from backup")
     }
 }

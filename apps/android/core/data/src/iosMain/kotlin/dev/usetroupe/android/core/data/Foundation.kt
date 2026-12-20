@@ -3,7 +3,12 @@
 package dev.usetroupe.android.core.data
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCObjectVar
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.value
 import kotlinx.cinterop.usePinned
 import platform.Foundation.*
 import platform.posix.memcpy
@@ -35,6 +40,11 @@ fun appDataDirectory(): String {
         "no Application Support directory"
     }
     manager.createDirectoryAtURL(directory, withIntermediateDirectories = true, attributes = null, error = null)
-    directory.setResourceValue(NSNumber.numberWithBool(true), forKey = NSURLIsExcludedFromBackupKey, error = null)
+    memScoped {
+        val error = alloc<ObjCObjectVar<NSError?>>()
+        if (!directory.setResourceValue(NSNumber.numberWithBool(true), forKey = NSURLIsExcludedFromBackupKey, error = error.ptr)) {
+            platformWarn("TroupeFiles", "could not exclude $directory from backup: ${error.value?.localizedDescription}", null)
+        }
+    }
     return requireNotNull(directory.path) { "Application Support has no path" }
 }

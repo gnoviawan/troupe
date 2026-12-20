@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.data.crypto
 
+import dev.usetroupe.android.core.data.platformWarn
 import dev.usetroupe.android.core.data.toByteArray
 import dev.usetroupe.android.core.data.toNSData
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -17,6 +18,7 @@ import platform.CoreFoundation.CFDictionaryRef
 import platform.CoreFoundation.CFErrorRefVar
 import platform.CoreFoundation.CFMutableDictionaryRef
 import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFRetain
 import platform.CoreFoundation.CFStringRef
 import platform.CoreFoundation.CFTypeRef
 import platform.CoreFoundation.CFTypeRefVar
@@ -52,7 +54,10 @@ import platform.Security.kSecAttrTokenID
 import platform.Security.kSecAttrTokenIDSecureEnclave
 import platform.Security.kSecClass
 import platform.Security.kSecClassKey
+import platform.Security.kSecMatchLimit
+import platform.Security.kSecMatchLimitAll
 import platform.Security.kSecPrivateKeyAttrs
+import platform.Security.kSecReturnAttributes
 import platform.Security.kSecReturnRef
 
 /** A Keychain or Security framework call failed; the message names the call, never key material. */
@@ -60,9 +65,10 @@ class KeychainException(message: String) : Exception(message)
 
 /**
  * Where a P-256 private key lives on iOS: the Secure Enclave when the device has one, otherwise
- * a software key in the Keychain. The simulator has no Secure Enclave, so it always gets the
- * software key; both are `AfterFirstUnlockThisDeviceOnly`, so a background reconnect can sign
- * with the screen locked and the key never leaves the device through a backup.
+ * a software key in the Keychain. A simulator on an Apple silicon Mac reports the Secure
+ * Enclave too (the CI runner does). Both are `AfterFirstUnlockThisDeviceOnly`, so a background
+ * reconnect can sign with the screen locked and the key never leaves the device through a
+ * backup.
  */
 enum class KeyStorage { SecureEnclave, Keychain }
 
@@ -99,11 +105,70 @@ internal object KeychainKeys {
         }
     }
 
-    /** The key under [tag], generating it (Secure Enclave first) when there is none. */
+    /**
+     * The key under [tag], generating it when there is none: in the Secure Enclave, or, when
+     * that fails, as a Keychain software key. The fallback is logged, since it is permanent for
+     * that key.
+     */
     fun findOrCreate(tag: String): SecKeyRef = synchronized(lock) {
-        find(tag) ?: create(tag, KeyStorage.SecureEnclave)
-            ?: create(tag, KeyStorage.Keychain)
-            ?: throw KeychainException("could not create a P-256 key for $tag")
+        find(tag) ?: try {
+            create(tag, KeyStorage.SecureEnclave)
+        } catch (e: KeychainException) {
+            platformWarn(TAG, "no Secure Enclave key for $tag; using a Keychain key", e)
+            create(tag, KeyStorage.Keychain)
+        }
+    }
+
+    /**
+     * Deletes every key whose tag starts with [prefix]. Keychain items outlive an uninstall
+     * while the app container does not, so a fresh install clears what an earlier one left.
+     */
+    fun deleteAll(prefix: String) {
+        val tagKey = CFBridgingRelease(CFRetain(kSecAttrApplicationTag))
+        for (item in allKeyAttributes()) {
+            val tag = (item[tagKey] as? NSData)?.toByteArray()?.decodeToString() ?: continue
+            if (tag.startsWith(prefix)) delete(tag)
+        }
+    }
+
+    /** The stored attributes of the private key under [tag], keyed by attribute name. */
+    fun attributes(tag: String): Map<*, *>? = memScoped {
+        val query = dictionary(
+            kSecClass to kSecClassKey,
+            kSecAttrKeyClass to kSecAttrKeyClassPrivate,
+            kSecAttrApplicationTag to retained(tag.encodeToByteArray().toNSData()),
+            kSecReturnAttributes to kCFBooleanTrue,
+        )
+        val result = alloc<CFTypeRefVar>()
+        val status = try {
+            SecItemCopyMatching(query, result.ptr)
+        } finally {
+            CFRelease(query)
+        }
+        when (status) {
+            errSecSuccess -> CFBridgingRelease(result.value) as? Map<*, *>
+            errSecItemNotFound -> null
+            else -> throw KeychainException("SecItemCopyMatching failed with status $status")
+        }
+    }
+
+    private fun allKeyAttributes(): List<Map<*, *>> = memScoped {
+        val query = dictionary(
+            kSecClass to kSecClassKey,
+            kSecReturnAttributes to kCFBooleanTrue,
+            kSecMatchLimit to kSecMatchLimitAll,
+        )
+        val result = alloc<CFTypeRefVar>()
+        val status = try {
+            SecItemCopyMatching(query, result.ptr)
+        } finally {
+            CFRelease(query)
+        }
+        when (status) {
+            errSecSuccess -> (CFBridgingRelease(result.value) as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+            errSecItemNotFound -> emptyList()
+            else -> throw KeychainException("SecItemCopyMatching failed with status $status")
+        }
     }
 
     /** Where the key under [tag] lives, or null when there is none. */
@@ -158,15 +223,17 @@ internal object KeychainKeys {
         }
     }
 
-    private fun create(tag: String, storage: KeyStorage): SecKeyRef? = memScoped {
+    /** Generates a key under [tag] in [storage]; throws with the framework's error when it can't. */
+    internal fun create(tag: String, storage: KeyStorage): SecKeyRef = memScoped {
         val privateAttributes = when (storage) {
             KeyStorage.SecureEnclave -> {
+                val accessError = alloc<CFErrorRefVar>()
                 val access = SecAccessControlCreateWithFlags(
                     null,
                     kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
                     kSecAccessControlPrivateKeyUsage,
-                    null,
-                ) ?: return@memScoped null
+                    accessError.ptr,
+                ) ?: throw failure("SecAccessControlCreateWithFlags", accessError.value)
                 dictionary(
                     kSecAttrIsPermanent to kCFBooleanTrue,
                     kSecAttrApplicationTag to retained(tag.encodeToByteArray().toNSData()),
@@ -195,15 +262,15 @@ internal object KeychainKeys {
         }
         val error = alloc<CFErrorRefVar>()
         try {
-            SecKeyCreateRandomKey(attributes, error.ptr).also { key ->
-                if (key == null) error.value?.let { CFRelease(it) }
-            }
+            SecKeyCreateRandomKey(attributes, error.ptr)
+                ?: throw failure("SecKeyCreateRandomKey ($storage)", error.value)
         } finally {
             CFRelease(attributes)
         }
     }
 
     private const val KEY_BITS = 256
+    private const val TAG = "TroupeKeychain"
 }
 
 /**

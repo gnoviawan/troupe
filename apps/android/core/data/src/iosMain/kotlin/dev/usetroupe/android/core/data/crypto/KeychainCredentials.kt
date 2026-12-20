@@ -23,14 +23,19 @@ import platform.Security.kSecKeyAlgorithmECIESEncryptionCofactorVariableIVX963SH
  * counterpart of `KeystoreDeviceSigner`. The private key never leaves it: the Security
  * framework signs and returns DER, which [EcdsaP1363.fromDer] turns into the 64-byte P1363
  * `r‖s` form the host verifies.
+ *
+ * Like the Keystore signer, it creates the key on first use and then keeps to that key: once
+ * the host is removed and its key deleted, this signer fails rather than mint an orphan key.
  */
 class KeychainDeviceSigner(val hostId: String) : DeviceSigner {
     private val tag: String = deviceKeyAlias(hostId)
 
-    override val publicSpki: String
-        get() = withKey(tag) { key -> Base64Url.encode(P256.spkiDer(KeychainKeys.publicPoint(key))) }
+    private val created: Unit by lazy { CFRelease(KeychainKeys.findOrCreate(tag)) }
 
-    override fun sign(message: ByteArray): ByteArray = withKey(tag) { key ->
+    override val publicSpki: String
+        get() = withOwnKey { key -> Base64Url.encode(P256.spkiDer(KeychainKeys.publicPoint(key))) }
+
+    override fun sign(message: ByteArray): ByteArray = withOwnKey { key ->
         val data = cfData(message)
         try {
             memScoped {
@@ -47,6 +52,16 @@ class KeychainDeviceSigner(val hostId: String) : DeviceSigner {
     /** Where this host's key lives. */
     val storage: KeyStorage?
         get() = KeychainKeys.storage(tag)
+
+    private inline fun <T> withOwnKey(block: (SecKeyRef) -> T): T {
+        created
+        val key = KeychainKeys.find(tag) ?: throw KeychainException("the device key for $hostId was deleted")
+        try {
+            return block(key)
+        } finally {
+            CFRelease(key)
+        }
+    }
 
     override fun toString(): String = "KeychainDeviceSigner(hostId=$hostId)"
 }
