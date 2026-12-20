@@ -24,12 +24,7 @@ pub fn main_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
     match &s.crew.crew_page {
         CrewPage::Chat { session_id } => chat_pane(s, t, session_id, phone),
         CrewPage::Settings => settings_pane(t, phone),
-        CrewPage::Member { id } => placeholder(
-            t,
-            phone,
-            &format!("Member {id}"),
-            "Member pages land in a later unit.",
-        ),
+        CrewPage::Member { id } => super::member_view::pane(s, t, id, phone),
         CrewPage::Group { id } => placeholder(
             t,
             phone,
@@ -86,7 +81,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             } else {
                 top_bar(t, "Today", None)
             })
-            .child(zero_members(t, phone, pad));
+            .child(zero_members(s, t, phone, pad));
     }
 
     if !board.needs_you.is_empty() {
@@ -117,7 +112,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         }))
 }
 
-fn zero_members(t: &'static Tokens, phone: bool, pad: f32) -> El {
+fn zero_members(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
     let body = if phone { 15.0 } else { 14.0 };
     col()
         .key("crew-today-zero")
@@ -139,9 +134,10 @@ fn zero_members(t: &'static Tokens, phone: bool, pad: f32) -> El {
         )
         .child(
             ui::Button::new("Hire your first teammate")
-                .disabled(true)
+                .disabled(s.crew.read_only || !s.crew.loaded)
                 .build(t)
-                .key("crew-hire-first"),
+                .key("crew-hire-first")
+                .on_press(|s: &mut State| s.edit_crew_member(None)),
         )
 }
 

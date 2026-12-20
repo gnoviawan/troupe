@@ -115,27 +115,14 @@ fn crew_today_draws_the_zero_member_call_to_action() {
 }
 
 #[test]
-fn the_crew_place_read_leaves_the_workspace_call_numbers() {
+fn the_crew_place_watch_does_not_reserve_a_call_id() {
     let s = connected();
-    assert!(
-        matches!(
-            s.session.sync.pending.get(&crate::crew::PLACE_CALL),
-            Some(crate::sync::Pending::ReadCrew)
-        ),
-        "the Crew place is read under its reserved call"
-    );
-    assert!(
-        !s.session.sync.pending.contains_key(&8),
-        "call 8 stays free for the first project's workspace record"
-    );
+    assert!(s.session.sync.pending.keys().all(|id| *id < 100));
     let s = showing_alpha();
-    assert!(
-        matches!(
-            s.session.sync.pending.get(&8),
-            Some(crate::sync::Pending::ReadWorkspace(_))
-        ),
-        "alpha's workspace record is still call 8"
-    );
+    assert!(matches!(
+        s.session.sync.pending.get(&8),
+        Some(crate::sync::Pending::ReadWorkspace(_))
+    ));
 }
 
 #[test]
@@ -148,4 +135,63 @@ fn crew_phone_today_uses_the_crew_shell() {
         present(&rt, "crew-phone"),
         "phone width uses the Crew phone shell"
     );
+}
+
+#[test]
+fn crew_state_and_delta_replace_the_authoritative_view() {
+    let mut s = connected();
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: json!({"members":[{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"a"}}],"roles":{"mia":"Help"}}) });
+    assert_eq!(s.crew.members.len(), 1);
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Crew,
+        scope: String::new(),
+        delta: json!({"members":[],"readOnly":true,"readOnlyReason":"Newer schema"}),
+    });
+    assert!(s.crew.members.is_empty() && s.crew.read_only);
+    s.edit_crew_member(None);
+    assert!(s.crew_ui.editor.is_none());
+}
+
+#[test]
+fn member_open_chat_reply_resolves_only_the_selected_members_home() {
+    let mut s = connected();
+    s.open_crew_member("mia");
+    let call = s.session.sync.last_call();
+    assert!(matches!(
+        s.crew.member_chat,
+        model::crew::MemberChat::Opening { .. }
+    ));
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(json!({"memberId":"mia","chatId":"home-mia"}))),
+    });
+    assert_eq!(s.crew.open_chat(), Some("home-mia"));
+}
+
+#[test]
+fn member_and_hire_scenes_render_on_desktop_and_phone() {
+    for (scene, key, size) in [
+        (
+            crate::crew::members_scene as fn(&mut State),
+            "crew-member-mia",
+            (1280.0, 800.0),
+        ),
+        (
+            crate::crew::simple_scene,
+            "crew-member-chat",
+            (1280.0, 800.0),
+        ),
+        (
+            crate::crew::detailed_scene,
+            "crew-mode-Detailed",
+            (1280.0, 800.0),
+        ),
+        (crate::crew::hire_scene, "crew-hire-dialog", (1280.0, 800.0)),
+        (crate::crew::phone_scene, "crew-member-back", (390.0, 844.0)),
+    ] {
+        let mut s = State::default();
+        scene(&mut s);
+        let rt = runtime_with(s, size);
+        assert!(present(&rt, key), "missing {key}");
+    }
 }

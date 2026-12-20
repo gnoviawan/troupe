@@ -2,11 +2,13 @@
 //! workspace's last place, the member and group lists the shell draws, and
 //! Today's Needs you / Working now rows from chat activity flags.
 //!
-//! Members are a view type until the host owns CrewMember records. The list
+//! Members are filled from the host-owned Crew watch. The list
 //! starts empty. Mode lives here, never in sidebar layout, shell layout or
 //! workspace tabs.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 use crate::chat_activity::{ChatActivity, chat_needs_you};
 
@@ -40,13 +42,21 @@ pub enum CrewPage {
     },
 }
 
-/// One hired member as the Crew rail draws them. Host records land later.
+/// A host-owned member, with unknown fields preserved for round-trip edits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CrewMemberView {
     pub id: String,
     pub name: String,
+    #[serde(default, rename = "title", alias = "job")]
     pub job: String,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub chat_id: Option<String>,
+    /// Keep host fields, including brain settings, intact on a partial edit.
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
 }
 
 /// One group as the Crew rail draws it.
@@ -67,6 +77,8 @@ pub struct Record {
     pub crew_page: CrewPage,
     #[serde(default)]
     pub last_code_tab: Option<String>,
+    #[serde(default)]
+    pub detailed: bool,
 }
 
 /// Live Crew view state. Members and groups stay empty until the host lists them.
@@ -78,6 +90,14 @@ pub struct State {
     pub last_code_tab: Option<String>,
     pub members: Vec<CrewMemberView>,
     pub groups: Vec<CrewGroupView>,
+    pub roles: BTreeMap<String, String>,
+    pub truncated_roles: Vec<String>,
+    pub paused_until: Option<u64>,
+    pub read_only: bool,
+    pub read_only_reason: Option<String>,
+    pub loaded: bool,
+    pub detailed: bool,
+    pub member_chat: MemberChat,
 }
 
 impl Default for State {
@@ -89,6 +109,14 @@ impl Default for State {
             last_code_tab: None,
             members: Vec::new(),
             groups: Vec::new(),
+            roles: BTreeMap::new(),
+            truncated_roles: Vec::new(),
+            paused_until: None,
+            read_only: false,
+            read_only_reason: None,
+            loaded: false,
+            detailed: false,
+            member_chat: MemberChat::Idle,
         }
     }
 }
@@ -115,11 +143,13 @@ impl State {
             mode: self.mode,
             crew_page: self.crew_page.clone(),
             last_code_tab: self.last_code_tab.clone(),
+            detailed: self.detailed,
         }
     }
 
     /// Apply a saved record. Unknown pages fall back to Today.
     pub fn hydrate(&mut self, record: Record) {
+        self.detailed = record.detailed;
         self.mode = record.mode;
         self.crew_page = record.crew_page;
         self.last_crew_page = self.crew_page.clone();
@@ -156,9 +186,128 @@ impl State {
     pub fn open_chat(&self) -> Option<&str> {
         match &self.crew_page {
             CrewPage::Chat { session_id } if self.mode == WorkspaceMode::Crew => Some(session_id),
+            CrewPage::Member { id } if self.mode == WorkspaceMode::Crew => {
+                match &self.member_chat {
+                    MemberChat::Open { member_id, chat_id } if id == member_id => Some(chat_id),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
+
+    /// State and delta both carry the entire authoritative host view.
+    pub fn apply_watch(&mut self, value: Value) -> Result<(), serde_json::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct View {
+            members: Vec<CrewMemberView>,
+            #[serde(default)]
+            groups: Vec<CrewGroupView>,
+            #[serde(default)]
+            roles: BTreeMap<String, String>,
+            #[serde(default)]
+            truncated_roles: Vec<String>,
+            #[serde(default)]
+            paused_until: Option<u64>,
+            #[serde(default)]
+            read_only: bool,
+            #[serde(default)]
+            read_only_reason: Option<String>,
+        }
+        let v: View = serde_json::from_value(value)?;
+        self.members = v.members;
+        self.groups = v.groups;
+        self.roles = v.roles;
+        self.truncated_roles = v.truncated_roles;
+        self.paused_until = v.paused_until;
+        self.read_only = v.read_only;
+        self.read_only_reason = v.read_only_reason;
+        self.loaded = true;
+        Ok(())
+    }
+
+    pub fn begin_member_chat(&mut self, id: &str) {
+        self.member_chat = MemberChat::Opening {
+            member_id: id.into(),
+        };
+    }
+
+    /// Ignore replies for a member the user has since left.
+    pub fn settle_member_chat(&mut self, id: &str, result: Result<String, String>) {
+        if !matches!(&self.member_chat, MemberChat::Opening { member_id } if member_id == id) {
+            return;
+        }
+        self.member_chat = match result {
+            Ok(chat_id) => MemberChat::Open {
+                member_id: id.into(),
+                chat_id,
+            },
+            Err(message) => MemberChat::Error {
+                member_id: id.into(),
+                message,
+            },
+        };
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum MemberChat {
+    #[default]
+    Idle,
+    Opening {
+        member_id: String,
+    },
+    Open {
+        member_id: String,
+        chat_id: String,
+    },
+    Error {
+        member_id: String,
+        message: String,
+    },
+}
+
+/// The host accepts ASCII lowercase slugs of at most 48 characters.
+pub fn member_slug(name: &str) -> String {
+    let mut slug = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+        if slug.len() == 48 {
+            break;
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() {
+        "teammate".into()
+    } else {
+        slug.into()
+    }
+}
+
+/// Only accept a bounded slug from the host's explicit retry suggestion.
+pub fn suggested_id(message: &str) -> Option<String> {
+    let id = message.split("; hire as ").nth(1)?.trim();
+    (id.len() <= 48
+        && !id.is_empty()
+        && !id.starts_with('-')
+        && !id.ends_with('-')
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'))
+    .then(|| id.to_owned())
+}
+
+/// Simple retains human and agent messages; thoughts and tools stay in Detailed.
+pub fn simple_message(role: &crate::acp::types::Role) -> bool {
+    matches!(
+        role,
+        crate::acp::types::Role::User | crate::acp::types::Role::Agent
+    )
 }
 
 /// Today's rows from the host's per-chat activity. `title` names a session.

@@ -684,8 +684,9 @@ pub struct State {
     /// The frame clock (seconds) `poll` last saw: toasts expire on it.
     pub now: f64,
     pub rail: rail::RailUi,
-    /// Code vs Crew, last place in each, and the member list (empty until the host has members).
+    /// Code vs Crew, each place, and the authoritative host member view.
     pub crew: model::crew::State,
+    pub(crate) crew_ui: crew::members::Ui,
     pub new_project: new_project::NewProjectUi,
     pub picker: theme_picker::Picker,
     pub palette: palette::PaletteUi,
@@ -860,6 +861,7 @@ impl Default for State {
             now: 0.0,
             rail: rail::RailUi::default(),
             crew: model::crew::State::default(),
+            crew_ui: crew::members::Ui::default(),
             new_project: new_project::NewProjectUi::default(),
             picker: theme_picker::Picker::default(),
             palette: palette::PaletteUi::default(),
@@ -1393,6 +1395,11 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("rail-empty", rail_archive::empty_scene),
             ("crew-shell", crew::shell_scene),
             ("crew-shell-phone", crew::shell_phone_scene),
+            ("crew-members", crew::members_scene),
+            ("crew-member-simple", crew::simple_scene),
+            ("crew-member-detailed", crew::detailed_scene),
+            ("crew-hire", crew::hire_scene),
+            ("crew-member-phone", crew::phone_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

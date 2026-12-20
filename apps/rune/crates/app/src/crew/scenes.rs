@@ -1,0 +1,59 @@
+//! Deterministic member and hire scenes for the snapshot runner.
+use crate::State;
+use model::crew::{CrewPage, MemberChat};
+use serde_json::json;
+
+pub fn members_scene(s: &mut State) {
+    super::shell_scene(s);
+    s.crew.apply_watch(json!({
+        "members": [
+            {"id":"mia","name":"Mia","title":"Customer care","brain":{"agentId":"assistant"},"chatId":"crew-mia"},
+            {"id":"leo","name":"Leo","title":"Writing","brain":{"agentId":"assistant"},"paused":true}
+        ],
+        "roles":{"mia":"Help customers. Ask before sending replies."}
+    })).expect("scene crew");
+    s.rail
+        .live
+        .activity
+        .replace(json!({"sessions":{"crew-mia":{"busy":true,"needsYou":true}}}))
+        .expect("scene activity");
+}
+
+pub fn simple_scene(s: &mut State) {
+    members_scene(s);
+    s.crew.open_page(CrewPage::Member { id: "mia".into() });
+    s.crew.member_chat = MemberChat::Open {
+        member_id: "mia".into(),
+        chat_id: "crew-mia".into(),
+    };
+    s.session.chat.loaded.insert("crew-mia".into());
+    s.session.chat.acp.messages.insert("crew-mia".into(), [
+        ("u", "user", "Please draft a reply to this customer."),
+        ("t", "thought", "I should check the order details first."),
+        ("a", "agent", "Here is a draft. Would you like me to adjust the tone before you send it?")
+    ].into_iter().enumerate().map(|(n,(id,role,words))| serde_json::from_value(json!({"id":id,"role":role,"blocks":[{"type":"text","text":words}],"streaming":false,"timestamp":n as f64})).expect("scene message")).collect());
+}
+
+pub fn detailed_scene(s: &mut State) {
+    simple_scene(s);
+    s.crew.detailed = true;
+}
+pub fn phone_scene(s: &mut State) {
+    simple_scene(s);
+}
+pub fn hire_scene(s: &mut State) {
+    members_scene(s);
+    s.session
+        .composer
+        .agents
+        .push(crate::composer::AgentConfig {
+            id: "assistant".into(),
+            name: "Assistant".into(),
+            raw: json!({"id":"assistant","name":"Assistant"}),
+        });
+    s.edit_crew_member(None);
+    if let Some(e) = &mut s.crew_ui.editor {
+        e.name = rune::TextEdit::new("Nina");
+        e.title = rune::TextEdit::new("Operations");
+    }
+}

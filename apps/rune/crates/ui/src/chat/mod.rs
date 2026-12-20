@@ -43,6 +43,7 @@ pub mod thought;
 pub use switch::strip_handoff_header;
 pub mod timeline;
 pub mod tool_call;
+mod simple;
 pub mod tool_names;
 pub mod tool_results;
 pub mod turn;
@@ -728,6 +729,14 @@ pub fn transcript_on<S: 'static>(
     hooks: Hooks<S>,
     phone: bool,
 ) -> El {
+    transcript_mode_on(t, state, session_id, lenses, hooks, phone, false)
+}
+
+/// The same transcript, with tool activity and thoughts omitted in Simple mode.
+pub fn transcript_mode_on<S: 'static>(
+    t: &'static Tokens, state: &S, session_id: &str, lenses: Lenses<S>,
+    hooks: Hooks<S>, phone: bool, simple: bool,
+) -> El {
     let acp_state = (lenses.acp)(state);
     let messages = acp_state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
     let tools = acp_state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
@@ -739,8 +748,9 @@ pub fn transcript_on<S: 'static>(
         session_id,
         active,
         worktree,
+        simple,
         || {
-            let mut rows = rows(messages, tools, switches, active);
+            let mut rows = if simple { simple::rows(messages) } else { rows(messages, tools, switches, active) };
             if worktree {
                 // `AgentChatPanel`: right after the first user message, else first.
                 let at = rows.iter().position(|r| matches!(r.kind, RowKind::User(_))).map_or(0, |n| n + 1);

@@ -13,6 +13,7 @@ use crate::State;
 
 /// Desktop Crew: left rail and main pane. No Code side panel or tool strip.
 pub fn desktop_frame(s: &State, t: &'static Tokens, lights: f32, layer: &mut Vec<El>) -> Vec<El> {
+    super::editor::layer(s, t, false, layer);
     let width = s.layout.record.rail_width as f32;
     let expanded = s.layout.record.rail_expanded;
     let rail_w = if expanded { width } else { COLLAPSED_RAIL };
@@ -55,6 +56,7 @@ pub fn desktop_frame(s: &State, t: &'static Tokens, lights: f32, layer: &mut Vec
         .grow(1.0)
         .h_full()
         .min_w(0.0)
+        .child(super::member_view::banner(s, t, false))
         .child(today::main_pane(s, t, false));
     let shell_row = row()
         .key("crew-shell-row")
@@ -101,10 +103,12 @@ pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
         .w_full()
         .h_full()
         .child(header)
+        .child(super::member_view::banner(s, t, true))
         .child(today::main_pane(s, t, true));
     if s.overlays.is_open(crate::DRAWER) {
         frame = frame.child(phone_drawer(s, t, layer));
     }
+    super::editor::layer(s, t, true, layer);
     frame
 }
 

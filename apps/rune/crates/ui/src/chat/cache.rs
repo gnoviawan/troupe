@@ -24,6 +24,7 @@ struct Source {
     switches: u64,
     active: bool,
     worktree: bool,
+    simple: bool,
 }
 
 /// A session's rows, the timeline ids its enter tracking reads, and the version the virtual
@@ -52,6 +53,7 @@ pub(super) fn listed(
     session: &str,
     active: bool,
     worktree: bool,
+    simple: bool,
     rows: impl FnOnce() -> Vec<Row>,
     enter: impl FnOnce(&[Row]) -> Vec<String>,
 ) -> Listed {
@@ -61,6 +63,7 @@ pub(super) fn listed(
         switches: state.agent_switches.rev(),
         active,
         worktree,
+        simple,
     };
     let held = LISTS.with_borrow(|lists| lists.get(session).filter(|(from, _)| *from == source).map(|(_, listed)| listed.clone()));
     held.unwrap_or_else(|| {

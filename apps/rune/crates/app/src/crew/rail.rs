@@ -62,7 +62,23 @@ pub fn body(
         collapsed && !phone,
         CrewPage::Today,
     ));
-    nav = nav.child(shell::section_header(t, "Members", None));
+    nav = nav.child(
+        row()
+            .w_full()
+            .items_center()
+            .child(shell::section_header(t, "Members", None).grow(1.0))
+            .child(
+                ui::Button::new("+")
+                    .variant(ui::ButtonVariant::Ghost)
+                    .disabled(s.crew.read_only || !s.crew.loaded)
+                    .build(t)
+                    .min_w(44.0)
+                    .min_h(44.0)
+                    .label("Hire a teammate")
+                    .key("crew-hire-add")
+                    .on_press(|s: &mut State| s.edit_crew_member(None)),
+            ),
+    );
     if s.crew.members.is_empty() {
         nav = nav.child(zero_row(t, "Hire someone", collapsed && !phone));
     } else {
@@ -71,12 +87,13 @@ pub fn body(
             let selected =
                 matches!(&s.crew.crew_page, CrewPage::Member { id: open } if open == &member.id);
             nav = nav.child(member_row(
+                s,
                 t,
                 member,
                 selected,
                 collapsed && !phone,
                 move |s: &mut State| {
-                    s.open_crew_page(CrewPage::Member { id: id.clone() });
+                    s.open_crew_member(&id);
                 },
             ));
         }
@@ -263,6 +280,7 @@ fn nav_item(
 }
 
 fn member_row(
+    s: &State,
     t: &'static Tokens,
     member: &model::crew::CrewMemberView,
     selected: bool,
@@ -273,7 +291,7 @@ fn member_row(
         .key(format!("crew-member-{}", member.id))
         .role("button")
         .label(member.name.clone())
-        .h(if collapsed { 30.0 } else { 36.0 })
+        .h(44.0)
         .px(if collapsed { 0.0 } else { 8.0 })
         .gap(8.0)
         .items_center()
@@ -288,19 +306,43 @@ fn member_row(
                 .min_w(0.0)
                 .child(
                     text(member.name.clone())
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(sans(15.0, 500.0, 20.0))
                         .color(t.colors.foreground)
                         .single_line()
                         .truncate(),
                 )
                 .child(
-                    text(member.job.clone())
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(t.colors.muted_foreground)
-                        .single_line()
-                        .truncate(),
+                    text(format!(
+                        "{}{}",
+                        member.job,
+                        if member.paused { " · Paused" } else { "" }
+                    ))
+                    .font(sans(15.0, 400.0, 20.0))
+                    .color(t.colors.muted_foreground)
+                    .single_line()
+                    .truncate(),
                 ),
         );
+    }
+    if let Some(activity) = member
+        .chat_id
+        .as_ref()
+        .and_then(|id| s.rail.live.activity.sessions.get(id))
+    {
+        let status = if model::chat_activity::chat_needs_you(Some(activity), None) {
+            "Needs you"
+        } else if activity.busy {
+            "Working"
+        } else {
+            ""
+        };
+        if !status.is_empty() && !collapsed {
+            e = e.child(
+                text(format!("• {status}"))
+                    .font(sans(15.0, 400.0, 20.0))
+                    .color(t.colors.primary),
+            );
+        }
     }
     if selected {
         e = e.fill(t.colors.foreground.alpha(0.10));

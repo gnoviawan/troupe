@@ -76,8 +76,7 @@ pub(crate) enum Pending {
     ReadSnoozes,
     /// This device's seen record of chats' changed files (`changes-seen`).
     ReadChangesSeen,
-    /// This device's Code / Crew place (`crew/workspace`).
-    ReadCrew,
+    Crew(crate::crew::members::Call),
     /// Mention recents for one `(project, cwd)` partition; `legacy` reads the unscoped key.
     ReadMentionRecents { partition: String, legacy: bool },
     /// A composer's saved draft (`chat-draft/…`, `last-launch-draft/…`) and its read sequence.
@@ -442,6 +441,7 @@ impl State {
             WsWatchName::ChatHistory,
             WsWatchName::Agents,
             WsWatchName::ChatActivity,
+            WsWatchName::Crew,
         ] {
             self.send(Command::Watch {
                 watch,
@@ -493,6 +493,16 @@ impl State {
     /// A watched store key changed (`StoreWatchState`: `exists` and the stored `value`). While
     /// this client's own write to the key is out, its reply settles the value instead.
     fn store_watched(&mut self, scope: &str, state: &Value) {
+        if scope == self.device_key(model::crew::KEY) {
+            if !self.crew_ui.place_loaded {
+                self.crew_ui.place_loaded = true;
+                self.crew_place_read(Ok(Some(state.clone())));
+                if let model::crew::CrewPage::Member { id } = self.crew.crew_page.clone() {
+                    if self.crew.loaded { self.open_crew_member(&id); }
+                }
+            }
+            return;
+        }
         if scope == model::settings::mcp::KEY {
             return self.mcp_watched(state);
         }
@@ -877,6 +887,8 @@ impl State {
                     self.sidebar_reconnected();
                 }
             }
+            Output::WatchState { watch: WsWatchName::Crew, state, .. }
+            | Output::WatchDelta { watch: WsWatchName::Crew, delta: state, .. } => self.crew_watched(state),
             Output::WatchState {
                 watch: WsWatchName::Projects,
                 state,
@@ -1015,7 +1027,7 @@ impl State {
             return;
         };
         match pending {
-            Pending::ReadCrew => self.crew_place_read(result),
+            Pending::Crew(call) => self.crew_reply(call, result),
             Pending::ReadSidebarLayout => self.sidebar_read(result),
             Pending::WriteSidebarLayout(write) => {
                 let (next, write) = *write;

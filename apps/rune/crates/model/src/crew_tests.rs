@@ -66,6 +66,7 @@ fn hydrate_restores_mode_and_place() {
             session_id: "mia".into(),
         },
         last_code_tab: Some("edit-1".into()),
+        detailed: false,
     });
     assert_eq!(state.mode, WorkspaceMode::Crew);
     assert_eq!(state.open_chat(), Some("mia"));
@@ -139,4 +140,63 @@ fn shortcut_chords_ctrl_shift_1_and_2_are_free_on_every_default_map() {
             );
         }
     }
+}
+
+#[test]
+fn host_view_replaces_members_roles_and_read_only_state_atomically() {
+    let mut s = State::default();
+    s.apply_watch(json!({"members":[{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"a","configOptions":{"x":"y"}},"paused":true,"chatId":"c"}],"roles":{"mia":"Help"},"pausedUntil":123,"readOnly":true,"readOnlyReason":"Newer version"})).unwrap();
+    assert!(s.loaded && s.read_only);
+    assert_eq!(s.members[0].job, "Care");
+    assert_eq!(s.members[0].rest["brain"]["configOptions"]["x"], "y");
+    assert_eq!(s.roles["mia"], "Help");
+    assert_eq!(s.paused_until, Some(123));
+    s.apply_watch(json!({"members":[],"roles":{}})).unwrap();
+    assert!(s.members.is_empty() && s.roles.is_empty());
+    assert!(!s.read_only);
+    assert_eq!(s.paused_until, None);
+    assert!(s.apply_watch(json!({"members":"bad"})).is_err());
+    assert!(s.members.is_empty());
+}
+
+#[test]
+fn home_chat_state_machine_ignores_stale_replies_and_can_retry() {
+    let mut s = State::default();
+    assert_eq!(s.member_chat, MemberChat::Idle);
+    s.begin_member_chat("mia");
+    assert!(matches!(s.member_chat, MemberChat::Opening { .. }));
+    s.settle_member_chat("old", Ok("wrong-chat".into()));
+    assert!(matches!(s.member_chat, MemberChat::Opening { .. }));
+    s.settle_member_chat("mia", Err("CREW_CHAT_FAILED".into()));
+    assert!(matches!(s.member_chat, MemberChat::Error { .. }));
+    s.begin_member_chat("mia");
+    s.settle_member_chat("mia", Ok("home".into()));
+    s.open_page(CrewPage::Member { id: "mia".into() });
+    assert_eq!(s.open_chat(), Some("home"));
+}
+
+#[test]
+fn hire_slug_and_explicit_suggested_id_retry_are_bounded() {
+    assert_eq!(member_slug("  Mia Customer Care! "), "mia-customer-care");
+    assert_eq!(member_slug("你好"), "teammate");
+    assert_eq!(member_slug(&"a".repeat(100)).len(), 48);
+    assert_eq!(
+        suggested_id("mia was let go; hire as mia-2"),
+        Some("mia-2".into())
+    );
+    assert_eq!(suggested_id("mia was let go; hire as ../mia"), None);
+    assert_eq!(suggested_id("bad name"), None);
+}
+
+#[test]
+fn simple_keeps_messages_but_excludes_thoughts_and_persists_per_device() {
+    use crate::acp::types::Role;
+    assert!(simple_message(&Role::User));
+    assert!(simple_message(&Role::Agent));
+    assert!(!simple_message(&Role::Thought));
+    let mut state = State::default();
+    state.detailed = true;
+    let mut restored = State::default();
+    restored.hydrate(state.record());
+    assert!(restored.detailed);
 }
