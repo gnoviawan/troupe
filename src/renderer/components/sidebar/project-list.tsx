@@ -23,6 +23,7 @@ import {
   sortProjects,
   useHeldOrder,
   useProjectActivity,
+  useQuickChatShowHits,
   useRailShowHits,
   useRailView
 } from '@/components/shell/rail/rail-view'
@@ -210,7 +211,11 @@ export function ProjectList({
     sorted ? [...list].sort((a, b) => (heldAt.get(a.id) ?? 0) - (heldAt.get(b.id) ?? 0)) : list
   const shownGroups = keptGroups.map((entry) => ({ ...entry, projects: byHeld(entry.projects) }))
   const shownUngrouped = byHeld(keptUngrouped)
-  const showEmpty = view.show !== 'all' && hits !== null && hits.size === 0
+  // Show only matched nothing anywhere (no project's chat, no quick chat): said under the
+  // Projects header, in the list's place.
+  const quickHits = useQuickChatShowHits(view.show)
+  const showEmpty =
+    view.show !== 'all' && hits !== null && hits.size === 0 && (quickHits?.size ?? 0) === 0
   // Section folds (the filter and the collapsed Rail hold them open). With no
   // group the sidebar draws the Projects header itself, from the same fold.
   const groupsFold = useProjectsSectionFold(
@@ -333,7 +338,6 @@ export function ProjectList({
           {filterOpen && (
             <RailFilterField matches={view.show === 'all' && hits ? hits.size : null} />
           )}
-          {showEmpty && view.show !== 'all' && !collapsed && <RailViewEmpty show={view.show} />}
           <RailFilterHitsProvider value={hits}>
             {/* LayoutGroup keeps Reorder layout measurements in sync when an item's
           own height changes (e.g. expanding/collapsing a project's chat list via the
@@ -458,6 +462,7 @@ export function ProjectList({
                   />
                 </RailSectionHeader>
               )}
+              {showEmpty && view.show !== 'all' && !collapsed && <RailViewEmpty show={view.show} />}
               <div id={railSectionListId('projects')}>
                 <CollapseExpandMotion
                   open={projectsFold.open && shownUngrouped.length > 0}

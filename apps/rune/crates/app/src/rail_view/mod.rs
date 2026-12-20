@@ -239,7 +239,13 @@ fn lists<'a>(s: &'a State, t: &'static Tokens, collapsed: bool, still: bool, add
     let ungrouped: Vec<_> = sort(ungrouped.into_iter().filter(|p| kept(p)).collect());
     // While the pointer is on the lists, activity does not move a project from under it.
     let (groups, ungrouped) = held_projects(s, groups, ungrouped, view.project_sort);
-    let show_empty = view.show != model::sidebar_layout::view_options::Show::All && hits.as_ref().is_some_and(std::collections::BTreeMap::is_empty);
+    // Show only filters the Quick chats too; it says nothing matched only when nothing did
+    // anywhere (no project's chat, no quick chat), under the Projects header.
+    let quick_hits = crate::rail_view_options::quick_show_hits(ix, view.show);
+    let show_empty = view.show != model::sidebar_layout::view_options::Show::All
+        && hits.as_ref().is_some_and(std::collections::BTreeMap::is_empty)
+        && quick_hits.as_ref().is_none_or(Vec::is_empty);
+    let quick_kept = |id: &str| quick_hits.as_ref().is_none_or(|kept| kept.iter().any(|k| k == id));
     let drag_preview = crate::rail_project_drag::preview_ids(s);
     let mut grouped = col()
         .key("rail-section-groups-list")
@@ -338,9 +344,6 @@ fn lists<'a>(s: &'a State, t: &'static Tokens, collapsed: bool, still: bool, add
             let matches = hits.as_ref().filter(|_| view.show == model::sidebar_layout::view_options::Show::All).map(std::collections::BTreeMap::len);
             body = body.child(crate::rail_filter::field(t, edit, matches));
         }
-        if show_empty {
-            body = body.child(crate::rail_view_options::empty_state(t, view.show));
-        }
         let quick_open = s.rail_section_open(crate::rail_sections::QUICK_CHATS, collapsed);
         let quick = quick_open.then(|| {
             col()
@@ -351,7 +354,16 @@ fn lists<'a>(s: &'a State, t: &'static Tokens, collapsed: bool, still: bool, add
                 .role("list")
                 .label("Quick chats")
                 .transition(fold_transition(still))
-                .children(chat_list(ix, t, QUICK_LIST, s.session.chats.quick().map(crate::rail_arrange::ListRow::Chat).collect(), false, false, true, false))
+                .children(chat_list(
+                    ix,
+                    t,
+                    QUICK_LIST,
+                    s.session.chats.quick().filter(|c| quick_kept(&c.session_id)).map(crate::rail_arrange::ListRow::Chat).collect(),
+                    false,
+                    false,
+                    true,
+                    false,
+                ))
         });
         let (grouped, shown_rows) = if groups_in_section {
             (None, col().w_full().gap(4.0).child(grouped).child(projects))
@@ -399,7 +411,7 @@ fn lists<'a>(s: &'a State, t: &'static Tokens, collapsed: bool, still: bool, add
             || crate::rail_sections::project_marks(ix, &projects_members),
             add,
         );
-        let quick_chats: Vec<&str> = s.session.chats.quick().map(|chat| chat.session_id.as_str()).collect();
+        let quick_chats: Vec<&str> = s.session.chats.quick().map(|chat| chat.session_id.as_str()).filter(|id| quick_kept(id)).collect();
         let quick_header = crate::rail_sections::header(
             t,
             crate::rail_sections::QUICK_CHATS,
@@ -421,6 +433,7 @@ fn lists<'a>(s: &'a State, t: &'static Tokens, collapsed: bool, still: bool, add
         body = body
             .child(projects_header)
             .child(el().h(2.0))
+            .children(show_empty.then(|| crate::rail_view_options::empty_state(t, view.show)))
             .children(shown)
             .children(archived_tail)
             .child(el().h(12.0))

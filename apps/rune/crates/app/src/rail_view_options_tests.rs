@@ -165,6 +165,33 @@ fn show_only_lists_the_matching_chats_and_says_when_none_match() {
     assert!(value["data"].get("view").is_none());
 }
 
+/// Show only filters the Quick chats too; with no match there the section keeps its header and
+/// shows nothing extra. "Nothing matches" shows only when nothing does anywhere, under the
+/// Projects header.
+#[test]
+fn show_only_filters_quick_chats_and_says_nothing_matches_under_the_projects_header() {
+    let quick = |id: &str| json!({ "sessionId": id, "projectId": "__unassigned__", "kind": "quick", "title": id, "lastActivityAt": 10.0 });
+    let mut rt = runtime(2, vec![quick("q-wait"), quick("q-read")]);
+    let waits = json!({ "busy": false, "needsYou": true, "unread": false, "turnEnd": null, "projectId": null });
+    activity(&mut rt, json!({ "q-wait": waits }));
+    assert!(present(&rt, "rail-chat-q-wait") && present(&rt, "rail-chat-q-read"));
+    set_view(&mut rt, View { show: Some(Show::NeedsYou), ..View::default() });
+    assert!(present(&rt, "rail-chat-q-wait"), "the quick chat that needs you stays");
+    assert!(!present(&rt, "rail-chat-q-read"), "a read quick chat goes");
+    assert!(!present(&rt, "project-item-p-a"), "no project chat needs you");
+    assert!(!present(&rt, "rail-view-empty"), "a quick chat matches, so something does");
+    set_view(&mut rt, View { show: Some(Show::Running), ..View::default() });
+    assert!(!present(&rt, "rail-chat-q-wait") && !present(&rt, "rail-chat-q-read"));
+    assert!(present(&rt, "rail-section-toggle-quick-chats"), "the Quick chats header stays");
+    assert!(present(&rt, "rail-view-empty"));
+    let (_, header_y) = rt.find("rail-section-toggle-projects").expect("the Projects header");
+    let (_, empty_y) = rt.find("rail-view-empty").expect("the empty state");
+    assert!(empty_y > header_y, "the empty state sits under the Projects header ({empty_y} > {header_y})");
+    // Show all hugs its label (a ghost button), as React's does.
+    let [_, _, width, _] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("rail-view-show-all") && !e.exiting).expect("Show all").rect;
+    assert!(width < 100.0, "Show all is not stretched across the rail ({width})");
+}
+
 #[test]
 fn show_only_and_the_text_filter_both_must_keep_a_chat() {
     let mut rt = runtime(3, Vec::new());
@@ -202,6 +229,50 @@ fn the_order_holds_under_the_pointer_and_lets_go_a_second_after_it_leaves() {
     });
     rt.frame(0.016);
     assert_eq!(project_order(&mut rt), ["p-b", "p-c", "p-a"]);
+}
+
+/// A new turn in an existing chat: the host publishes a `chat_history` delta (its index
+/// entry's activity moved), the rail rereads the index, and Recent activity re-sorts both
+/// the projects and that project's chats once the hold lets go.
+#[test]
+fn a_new_turn_in_an_existing_chat_re_sorts_by_recent_activity_after_the_hold() {
+    let gamma = json!({ "sessionId": "g-1", "projectId": "p-c", "title": "G", "lastActivityAt": 5000.0 });
+    let mut rt = runtime(2, vec![gamma.clone()]);
+    set_view(&mut rt, View { project_sort: Some(ProjectSort::Activity), ..View::default() });
+    assert_eq!(project_order(&mut rt), ["p-c", "p-a", "p-b"]);
+    assert_eq!(chat_order(&mut rt, &["chat-0", "chat-1"]), ["chat-0", "chat-1"]);
+    rt.update(|s, _| s.rail_hold_hover(true));
+    rt.frame(0.016);
+    // chat-1 (alpha's older chat) gets a new turn.
+    rt.update(|s, _| s.apply(Output::WatchDelta { watch: WsWatchName::ChatHistory, scope: String::new(), delta: json!({ "changed": ["chat-1"] }) }));
+    let call = rt
+        .state
+        .session
+        .sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::ListPersistedSessions, .. } => Some(*call),
+            _ => None,
+        })
+        .expect("the delta rereads the index");
+    let index = json!([
+        { "sessionId": "chat-0", "projectId": "p-a", "title": "Chat 0", "lastActivityAt": 1000.0 },
+        { "sessionId": "chat-1", "projectId": "p-a", "title": "Chat 1", "lastActivityAt": 9000.0 },
+        gamma,
+    ]);
+    rt.update(|s, _| s.apply(Output::Reply { call, result: Ok(Some(index.clone())) }));
+    rt.frame(0.016);
+    assert_eq!(project_order(&mut rt), ["p-c", "p-a", "p-b"], "nothing moves under the pointer");
+    rt.update(|s, _| s.rail_hold_hover(false));
+    let now = rt.state.now;
+    rt.update(|s, _| {
+        s.rail_hold_tick(now + HOLD_RELEASE);
+    });
+    rt.frame(0.016);
+    assert_eq!(project_order(&mut rt), ["p-a", "p-c", "p-b"], "alpha's new turn leads");
+    assert_eq!(chat_order(&mut rt, &["chat-0", "chat-1"]), ["chat-1", "chat-0"], "and its chat leads alpha");
 }
 
 #[test]

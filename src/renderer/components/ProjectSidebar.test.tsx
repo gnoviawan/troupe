@@ -1504,6 +1504,50 @@ describe('ProjectSidebar view options', () => {
     expect(order()).toEqual(['1', '2', '3'])
   })
 
+  it('filters Quick chats too, and says nothing matches under the Projects header', () => {
+    const quick = (id: string) =>
+      mockSessionIndexEntry({
+        id,
+        title: `Quick ${id}`,
+        projectId: '__unassigned__',
+        kind: 'quick'
+      })
+    useProjectStore.setState({
+      groups: [{ id: 'group-1', name: 'My Folder', projectIds: ['1'], isCollapsed: false }]
+    })
+    useAcpStore.setState({
+      sessionIndex: [chat('c1', '1', 100), chat('c2', '2', 300), quick('q1'), quick('q2')]
+    })
+    seedChatActivity({ q1: { needsYou: true } })
+    withView({ show: 'needs-you' })
+    const { unmount } = renderWithRouter({ projects })
+    const quickRows = () =>
+      within(screen.getByTestId('quick-chats-group'))
+        .queryAllByRole('listitem')
+        .map((row) => row.textContent ?? '')
+        .filter((text) => text.includes('Quick'))
+    expect(quickRows()).toHaveLength(1)
+    expect(quickRows()[0]).toContain('Quick q1')
+    expect(screen.queryAllByTestId(/^project-item-/)).toHaveLength(0)
+    // A quick chat matches, so something does: no empty state.
+    expect(screen.queryByTestId('rail-view-empty')).toBeNull()
+    unmount()
+
+    withView({ show: 'running' })
+    renderWithRouter({ projects })
+    // No quick chat runs: the section keeps its header and shows nothing extra.
+    expect(quickRows()).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'New quick chat' })).toBeInTheDocument()
+    const empty = screen.getByTestId('rail-view-empty')
+    const header = screen.getByRole('heading', { name: 'Projects' })
+    expect(header.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Show all: a quiet ghost button, as Rune's.
+    expect(screen.getByRole('button', { name: 'Show all' })).toHaveClass(
+      'hover:bg-secondary',
+      'h-7'
+    )
+  })
+
   it('holds the activity order while the pointer is on the list', () => {
     withView({ projectSort: 'activity' })
     renderWithRouter({ projects })
