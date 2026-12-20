@@ -142,13 +142,13 @@ private fun startOf(item: TimelineItem): Long? = when (item) {
 }?.takeIf { it > 0 }
 
 private fun failedLine(line: CallLine): FailedLine {
-    val output = failureOutput(line.call)
+    val output = commandOutput(line.call)
     val tail = output.lineSequence().map { it.trimEnd() }.filter { it.isNotBlank() }.toList().takeLast(FAILED_TAIL_LINES)
     return FailedLine(line.key, line, tail, output)
 }
 
-/** What a failed call printed: its terminal output, else its readable result, else its text content. */
-internal fun failureOutput(call: WorkToolCall): String =
+/** What a call printed: its terminal output, else its readable result, else its text content. */
+fun commandOutput(call: WorkToolCall): String =
     call.terminalOutput?.takeIf { it.isNotBlank() }
         ?: readableOutput(call.rawOutput).takeIf { it.isNotBlank() }
         ?: call.content.mapNotNull { if (it is ToolCallContent.Diff) null else extractItemText(it) }.joinToString("\n")

@@ -25,16 +25,17 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*Both reviewers finished.*"
     timeout: 60000
-# The status rail hides while the keyboard is up (`ChatStatusChips.tsx`), and Send can keep it
+# The live strip hides while the keyboard is up (`ChatStatusChips.tsx`), and Send can keep it
 # up. Only then hide it: with no keyboard, Maestro's hideKeyboard presses Back and leaves the chat.
 - runFlow:
     when:
-      notVisible: "Changes: .*"
+      notVisible: "Changes, .*"
     commands:
       - hideKeyboard
 
-# Changed files: the rail segment opens the list, a row opens the full-screen diff.
-- tapOn: "Changes: .*"
+# Changed files: the strip's Changes segment opens the Work sheet on Changes, a row opens the
+# full-screen diff.
+- tapOn: "Changes, .*"
 - extendedWaitUntil:
     visible: "(?s).*/src/auth\\.ts, .*"
     timeout: 10000
@@ -51,7 +52,8 @@ appId: ${APP_ID}
     timeout: 10000
 - assertVisible: "session.ts"
 - takeScreenshot: diff-next
-# Next replaced the diff, so one back leaves the diff screen.
+# Next replaced the diff, so one back leaves the diff screen; the Work sheet is still up on
+# Changes, and back closes it.
 - tapOn: "Back"
 - extendedWaitUntil:
     notVisible: "2 of 3"
@@ -62,8 +64,9 @@ appId: ${APP_ID}
     commands:
       - pressKey: back
 
-# Subagents: the rail segment opens the list, a row opens the subagent as a chat.
-- tapOn: "Subagents: .*"
+# Subagents: the strip's Subagents segment opens the Work sheet on Subagents, a row opens the
+# subagent as a chat.
+- tapOn: "Subagents, .*"
 - extendedWaitUntil:
     visible:
       text: "Review the store, .*"
@@ -81,16 +84,19 @@ appId: ${APP_ID}
 # Its row in the parent reads stopped once the turn ended, so its screen is not working.
 - assertNotVisible: "Working.*"
 - takeScreenshot: subagent
+# Back lands on the parent's Work sheet, still on Subagents; a second back closes it.
 - pressKey: back
 - extendedWaitUntil:
-    visible: "(?s).*Both reviewers finished.*"
+    notVisible: "(?s)Subagent of .*"
     timeout: 10000
-- assertNotVisible: "(?s)Subagent of .*"
 - runFlow:
     when:
       visible: "Review the store, .*"
     commands:
       - pressKey: back
+- extendedWaitUntil:
+    visible: "(?s).*Both reviewers finished.*"
+    timeout: 10000
 - takeScreenshot: subagent-back
 - stopRecording
 

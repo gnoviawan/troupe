@@ -1,0 +1,122 @@
+# U03: the work surface in chat. The live strip above the composer opens the Work sheet; the
+# flow visits each tab, opens a diff from Changes and a subagent from Subagents, and comes back
+# each time. Pass screenshots: strip, plan, changes, subagents, background, diff, diff-back
+# (back lands on the sheet, still on Changes), subagent ("Subagent of <chat>", the Parent
+# segment), subagent-back (Parent lands on the sheet, still on Subagents), closed.
+# Two turns from the fake agent (tests/e2e/fake-longrun-agent.ts):
+# - `[BG_SHELL:240]` leaves a command running in the background (Claude `run_in_background`:
+#   a terminal and no `terminal_exit`), which the host lists in `background_commands`;
+# - `[DOCK] [SUBAGENTS:8]` sends a five-step plan, three edits with diffs (pushDock) and two
+#   legacy background `Agent` dispatches the host marks with `_meta["termul/subagent"]`.
+# The background turn goes first: a new turn hides the earlier turn's settled subagents.
+appId: ${APP_ID}
+---
+- runFlow: common/paired.yaml
+- runFlow: common/open-seeded-chat.yaml
+- startRecording: U03-review
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[BG_SHELL:240] U03 background"
+# The marker turn ends at once; a prompt sent before it does joins the queue and runs next.
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DOCK] [SUBAGENTS:8] U03 work surface"
+- extendedWaitUntil:
+    visible: "(?s).*Both reviewers finished.*"
+    timeout: 90000
+# The strip hides while the keyboard is up. Only then hide it: with no keyboard, Maestro's
+# hideKeyboard presses Back and leaves the chat.
+- runFlow:
+    when:
+      notVisible: "Subagents, .*"
+    commands:
+      - hideKeyboard
+- extendedWaitUntil:
+    visible: "Plan, step 4 of 5"
+    timeout: 10000
+- assertVisible: "Changes, 3 files, .*"
+- assertVisible: "Subagents, 2"
+- takeScreenshot: strip
+
+# Plan: "4/5" opens the sheet on Plan.
+- tapOn: "Plan, step 4 of 5"
+- extendedWaitUntil:
+    visible: "Step 4 of 5.*"
+    timeout: 10000
+- assertVisible: "(?s).*Cover login with tests.*"
+- takeScreenshot: plan
+
+# Changes: the files this chat changed.
+- tapOn: "Changes"
+- extendedWaitUntil:
+    visible: "(?s).*/src/auth\\.ts, .*"
+    timeout: 10000
+- assertVisible: "(?s).*/src/session\\.ts, .*"
+- assertVisible: "Review all"
+- takeScreenshot: changes
+
+# Subagents: Home's chat rows.
+- tapOn: "Subagents"
+- extendedWaitUntil:
+    visible:
+      text: "Review the store, .*"
+      below: "Subagents"
+    timeout: 10000
+- assertVisible:
+    text: "Review the host, .*"
+    below: "Subagents"
+- takeScreenshot: subagents
+
+# Background: the command the first turn left running.
+- tapOn: "Background"
+- extendedWaitUntil:
+    visible: "(?s).*(sleep infinity|Run the e2e background command).*"
+    timeout: 15000
+- assertVisible: "(?s).*gets each result when the command ends.*"
+- takeScreenshot: background
+
+# A diff from Changes, and back to the sheet.
+- tapOn: "Changes"
+- tapOn: "(?s).*/src/auth\\.ts, .*"
+- extendedWaitUntil:
+    visible: "1 of 3"
+    timeout: 10000
+- assertVisible: "auth1"
+- takeScreenshot: diff
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Review all"
+    timeout: 10000
+- assertNotVisible: "1 of 3"
+- takeScreenshot: diff-back
+
+# A subagent from Subagents: the same chat screen, and Parent goes back to the sheet.
+- tapOn: "Subagents"
+- tapOn:
+    text: "Review the store, .*"
+    below: "Subagents"
+- extendedWaitUntil:
+    visible: "(?s)Subagent of .*"
+    timeout: 10000
+- assertVisible: "(?s).*Read src/store\\.ts and src/slices/chat\\.ts.*"
+- assertVisible: "Parent"
+- takeScreenshot: subagent
+- tapOn: "Parent"
+- extendedWaitUntil:
+    notVisible: "(?s)Subagent of .*"
+    timeout: 10000
+- assertVisible:
+    text: "Review the store, .*"
+    below: "Subagents"
+- takeScreenshot: subagent-back
+
+# Back closes the sheet; the chat is still there.
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Background"
+    timeout: 10000
+- assertVisible: "Subagents, 2"
+- takeScreenshot: closed
+- stopRecording

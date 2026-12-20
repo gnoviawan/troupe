@@ -35,6 +35,8 @@ data class ChatWorkUiState(
     val agentLive: Boolean = true,
     /** The chat has a working directory: file rows offer "Open file". */
     val canOpenFiles: Boolean = true,
+    /** This screen can send to the agent: a failed step offers Retry and "Ask <agent> to fix". */
+    val canReply: Boolean = true,
 ) {
     /** The strip, without the clock: equal while nothing it shows changed, so it skips ticks. */
     val strip: LiveStrip
@@ -129,6 +131,7 @@ data class WorkEnvironment(
     val canOpenFiles: Boolean = true,
     val backgroundByToolCall: Map<String, BackgroundCommand> = emptyMap(),
     val agentName: String? = null,
+    val canReply: Boolean = true,
     val onEvent: (WorkEvent) -> Unit = {},
 )
 
@@ -146,6 +149,7 @@ fun ChatWorkUiState.environment(onEvent: (WorkEvent) -> Unit): WorkEnvironment =
     canOpenFiles = canOpenFiles,
     backgroundByToolCall = background.associate { it.command.toolCallId to it.command },
     agentName = agentName,
+    canReply = canReply,
     onEvent = onEvent,
 )
 

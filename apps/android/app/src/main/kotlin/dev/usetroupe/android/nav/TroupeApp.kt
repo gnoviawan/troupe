@@ -11,7 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +39,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
+import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
@@ -53,6 +53,9 @@ import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
 import dev.usetroupe.android.feature.chat.work.FileDiffScreen
 import dev.usetroupe.android.feature.chat.work.NarrationContent
+import dev.usetroupe.android.feature.chat.work.SubagentReadOnlyBar
+import dev.usetroupe.android.feature.chat.work.SubagentRowContent
+import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.chat.work.TranscriptWorkRow
 import dev.usetroupe.android.feature.chat.work.agentText
 import dev.usetroupe.android.feature.hosts.AddHostScreen
@@ -70,6 +73,7 @@ import dev.usetroupe.android.feature.hosts.ScanQrEvent
 import dev.usetroupe.android.feature.hosts.ScanQrScreen
 import dev.usetroupe.android.feature.hosts.openAppSettings
 import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
+import dev.usetroupe.android.feature.projects.shell.ChatRow
 import dev.usetroupe.android.feature.projects.shell.ChatTopBar
 import dev.usetroupe.android.feature.projects.shell.HomeScreen
 import dev.usetroupe.android.feature.projects.shell.QuickComposerEvent
@@ -94,6 +98,7 @@ import dev.usetroupe.android.ui.SettingsNav
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellNav
 import dev.usetroupe.android.ui.ShellViewModel
+import dev.usetroupe.android.ui.SubagentRows
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -315,7 +320,10 @@ fun TroupeApp(
                         is Route.Diff -> DiffPane(vms.chat, route) { event ->
                             when (event) {
                                 FileDiffEvent.Back -> pop()
-                                is FileDiffEvent.Open -> edit { BackStack.openDiff(it, route.copy(path = event.path)) }
+                                is FileDiffEvent.Open -> {
+                                    vms.chat.markSeen(event.path)
+                                    edit { BackStack.openDiff(it, route.copy(path = event.path)) }
+                                }
                             }
                         }
                     }
@@ -437,6 +445,11 @@ private val MarkdownNarration: NarrationContent = { message, isLast ->
     )
 }
 
+/** A subagent in the Work sheet is Home's chat row (U02 `ChatRow`). */
+private val SubagentChatRow: SubagentRowContent = { row, onOpen, onLongPress ->
+    ChatRow(SubagentRows.row(row), onClick = onOpen, onLongClick = onLongPress)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatPane(chat: ChatViewModel) {
@@ -444,21 +457,27 @@ private fun ChatPane(chat: ChatViewModel) {
     val transcript by chat.transcript.collectAsStateWithLifecycle()
     val composer by chat.composer.collectAsStateWithLifecycle()
     val work by chat.work.collectAsStateWithLifecycle()
-    // The rail fades out while the keyboard is up or the reconnect pill shows (`ChatStatusChips.tsx`).
-    val railHidden = WindowInsets.isImeVisible || banner.transport != null
+    // The strip steps aside while the keyboard is up or the reconnect pill shows (`ChatStatusChips.tsx`).
+    val stripHidden = WindowInsets.isImeVisible || banner.transport != null
     ConnectionBanner(banner) {
         ChatWorkScreen(
-            state = if (railHidden) work.copy(rail = work.rail.copy(hidden = true)) else work,
+            state = work.copy(stripHidden = stripHidden),
             onEvent = chat::onWork,
-        ) {
+            subagentRow = SubagentChatRow,
+        ) { strip ->
             // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
-            // transcript must not pad for it again.
+            // transcript must not pad for it again. The live strip sits right above it.
             ChatTranscriptScreen(
                 state = transcript,
                 onEvent = chat::onTranscript,
                 modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
                 agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
-                composer = { ChatComposer(composer, chat::onComposer) },
+                composer = {
+                    Column(Modifier.fillMaxWidth()) {
+                        strip()
+                        ChatComposer(composer, chat::onComposer)
+                    }
+                },
             )
         }
     }
@@ -466,31 +485,59 @@ private fun ChatPane(chat: ChatViewModel) {
 }
 
 /**
- * A subagent as a chat of its own: the main chat's work chrome and transcript composables over the
- * subagent's part of the chat, under a top bar that reads "Subagent of <parent>" and goes back to
- * the parent. No composer: only the parent agent sends to a subagent.
+ * A subagent as a chat of its own (mockup `d-subagent-detail`): the main chat's screen over the
+ * subagent's part of the chat. Only three things differ: the subtitle reads "Subagent of <parent>",
+ * its prompt reads "From <parent agent>", and the strip's Parent segment goes back. No composer:
+ * only the parent agent sends to a subagent, so a read-only bar with Stop stands in for it. Back
+ * lands on the parent's Work sheet, still open on Subagents.
  */
 @Composable
 private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () -> Unit) {
     val flow = remember(route.toolCallId) { chat.subagent(route.toolCallId) }
     val state by flow.collectAsStateWithLifecycle(initialValue = null)
-    Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
-        BackTopBar(
-            title = state?.title ?: "Subagent",
-            subtitle = state?.let { "Subagent of ${it.parentTitle}" },
-            onBack = onBack,
-        )
-        val s = state ?: return@Column
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            ChatWorkScreen(state = s.work, onEvent = { chat.onWork(it, route.toolCallId) }) {
-                ChatTranscriptScreen(
-                    state = s.transcript,
-                    onEvent = chat::onTranscript,
-                    agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
-                    composer = { Spacer(Modifier.navigationBarsPadding()) },
-                )
+    var confirmStop by rememberSaveable { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            BackTopBar(
+                title = state?.title ?: "Subagent",
+                subtitle = state?.let { "Subagent of ${it.parentTitle}" },
+                onBack = onBack,
+            )
+            val s = state ?: return@Column
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                ChatWorkScreen(
+                    state = s.work,
+                    onEvent = { event -> if (event == WorkEvent.OpenParent) onBack() else chat.onWork(event, route.toolCallId) },
+                    subagentRow = SubagentChatRow,
+                ) { strip ->
+                    ChatTranscriptScreen(
+                        state = s.transcript,
+                        onEvent = chat::onTranscript,
+                        agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
+                        composer = {
+                            Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                                strip()
+                                if (s.running) {
+                                    SubagentReadOnlyBar(s.agentName, canStop = s.canStop, stopping = s.stopping, onStop = { confirmStop = true })
+                                }
+                            }
+                        },
+                    )
+                }
             }
         }
+        TroupePhoneModal(
+            visible = confirmStop,
+            onDismissRequest = { confirmStop = false },
+            title = "Stop agent?",
+            message = "Its work so far is kept.",
+            confirmLabel = "Stop",
+            destructive = true,
+            onConfirm = {
+                confirmStop = false
+                chat.onWork(WorkEvent.StopSubagent(route.toolCallId), route.toolCallId)
+            },
+        )
     }
 }
 

@@ -1,17 +1,19 @@
 package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.ChatSummary
+import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.PlanEntry
 import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.work.BackgroundRow
 import dev.usetroupe.android.feature.chat.work.ChangedFile
 import dev.usetroupe.android.feature.chat.work.ChangedFileStatus
-import dev.usetroupe.android.feature.chat.work.ChangesPhase
 import dev.usetroupe.android.feature.chat.work.ChangesUiState
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.LineStat
@@ -21,15 +23,21 @@ import dev.usetroupe.android.feature.chat.work.ParentTurn
 import dev.usetroupe.android.feature.chat.work.PlanItem
 import dev.usetroupe.android.feature.chat.work.PlanPriority
 import dev.usetroupe.android.feature.chat.work.PlanStatus
-import dev.usetroupe.android.feature.chat.work.PlanUiState
-import dev.usetroupe.android.feature.chat.work.StatusRailUiState
 import dev.usetroupe.android.feature.chat.work.SubagentActivity
 import dev.usetroupe.android.feature.chat.work.SubagentEndReason
 import dev.usetroupe.android.feature.chat.work.SubagentInfo
 import dev.usetroupe.android.feature.chat.work.SubagentRowState
+import dev.usetroupe.android.feature.chat.work.StripStatus
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
+import dev.usetroupe.android.feature.chat.work.FailedLine
+import dev.usetroupe.android.feature.chat.work.callLine
+import dev.usetroupe.android.feature.chat.work.commandOutput
+import dev.usetroupe.android.feature.chat.work.failedStripText
+import dev.usetroupe.android.feature.chat.work.isFileCreation
+import dev.usetroupe.android.feature.chat.work.isRunning
+import dev.usetroupe.android.feature.chat.work.isSubagentCall
+import dev.usetroupe.android.feature.chat.work.stepLines
 import dev.usetroupe.android.feature.chat.work.TimelineItem
-import dev.usetroupe.android.feature.chat.work.ToolReveal
 import dev.usetroupe.android.feature.chat.work.TurnActivityItem
 import dev.usetroupe.android.feature.chat.work.TurnTimelineItem
 import dev.usetroupe.android.feature.chat.work.WorkMessage
@@ -380,12 +388,12 @@ object WorkMapping {
         return false
     }
 
-    // ---- plan bar ------------------------------------------------------------------------------
+    // ---- plan ------------------------------------------------------------------------------
 
-    /** The chat's plan (`plan_update`, newest wins); no plan draws no bar. */
-    fun plan(model: TranscriptModel): PlanUiState {
+    /** The chat's plan (`plan_update`, newest wins); no plan draws no strip segment. */
+    fun plan(model: TranscriptModel): List<PlanItem> {
         val plan = model.items.lastOrNull { it is TranscriptItem.Plan } as? TranscriptItem.Plan
-        return PlanUiState(entries = plan?.entries.orEmpty().map(::planItem))
+        return plan?.entries.orEmpty().map(::planItem)
     }
 
     private fun planItem(entry: PlanEntry): PlanItem {
@@ -408,7 +416,7 @@ object WorkMapping {
         )
     }
 
-    // ---- status rail ---------------------------------------------------------------------------
+    // ---- strip and sheet ---------------------------------------------------------------------------
 
     /**
      * The current turn's subagents in launch order, plus earlier ones that still run
@@ -462,10 +470,12 @@ object WorkMapping {
             val path = resolveFilePath(raw, cwd).trim()
             if (path.isEmpty()) continue
             val stat = describeToolCall(call).diffStat ?: LineStat(0, 0)
-            val status = settledStatus(kind, call.status)
+            val status = settledStatus(kind, call)
             val existing = byPath[path]
             byPath[path] = if (existing != null) {
-                existing.copy(added = existing.added + stat.added, removed = existing.removed + stat.removed, status = status ?: existing.status)
+                // A file this chat created stays created through later edits.
+                val next = if (existing.status == ChangedFileStatus.Added && status == ChangedFileStatus.Modified) existing.status else status
+                existing.copy(added = existing.added + stat.added, removed = existing.removed + stat.removed, status = next ?: existing.status)
             } else {
                 ChangedFile(path = path, dir = dirName(path, cwd), added = stat.added, removed = stat.removed, status = status)
             }
@@ -473,20 +483,23 @@ object WorkMapping {
         return byPath.values.toList()
     }
 
-    /** A failed call changed nothing; a delete that has not completed has not removed the file (`settledKind`). */
-    private fun settledStatus(kind: String, status: ToolCallStatus?): ChangedFileStatus? {
+    /**
+     * A failed call changed nothing; a delete that has not completed has not removed the file
+     * (`settledKind`). An edit with no old text created the file (`isFileCreation`).
+     */
+    private fun settledStatus(kind: String, call: WorkToolCall): ChangedFileStatus? {
+        val status = call.status
         if (status == ToolCallStatus.Failed) return null
         if (kind == "delete" && status != ToolCallStatus.Completed) return null
         return when (kind) {
-            "edit" -> ChangedFileStatus.Modified
+            "edit" -> if (isFileCreation(call)) ChangedFileStatus.Added else ChangedFileStatus.Modified
             "delete" -> ChangedFileStatus.Deleted
             else -> ChangedFileStatus.Renamed
         }
     }
 
-    /** Sorted `path:added:removed:status` lines: equal while the files look the same (`changesFingerprint`). */
-    fun changesFingerprint(files: List<ChangedFile>): String =
-        files.map { "${it.path}:${it.added}:${it.removed}:${it.status?.name?.lowercase().orEmpty()}" }.sorted().joinToString("\n")
+    /** `added:removed:status`: equal while the file looks the same, so a later edit shows the blue dot again. */
+    fun fileStamp(file: ChangedFile): String = "${file.added}:${file.removed}:${file.status?.name?.lowercase().orEmpty()}"
 
     /** POSIX-style normalization on a `/` path (`canonicalizePath`). */
     internal fun canonicalizePath(path: String): String {
@@ -540,10 +553,10 @@ object WorkMapping {
     // ---- the chrome ----------------------------------------------------------------------------
 
     /**
-     * The plan bar, rail and sheets of the open chat. This client has no editor and no Git sheet,
-     * and the host's Git status and discard requests are not in the domain, so file opening, "Open
-     * in Git" and "Discard all" stay off and the Changes list is the session's own (the web's
-     * no-Git source). Background commands are not in the domain either; that segment stays empty.
+     * The live strip and the Work sheet of the open chat. This client has no editor and no Git
+     * sheet, so file opening stays off and the Changes list is the session's own (the web's no-Git
+     * source). [seen] maps a file path to the [fileStamp] it had when its diff was last opened.
+     * [background] is the newest list the chat's live agent sent ([backgroundCommandsFor]).
      */
     fun work(
         model: TranscriptModel?,
@@ -551,35 +564,68 @@ object WorkMapping {
         agentLive: Boolean,
         canControl: Boolean,
         nowMs: Long,
-        seenFingerprint: String? = null,
+        seen: Map<String, String> = emptyMap(),
         stopping: Set<String> = emptySet(),
-        reveal: ToolReveal? = null,
+        background: HeldBackgroundCommands? = null,
+        agentName: String? = null,
+        parent: String? = null,
         projection: WorkProjection? = model?.let(::project),
     ): ChatWorkUiState {
         if (model == null || projection == null) {
-            return ChatWorkUiState(nowMs = nowMs, agentLive = agentLive, canOpenFiles = false, reveal = reveal)
+            return ChatWorkUiState(nowMs = nowMs, agentLive = agentLive, canOpenFiles = false, agentName = agentName, parent = parent)
         }
-        val files = changedFiles(projection.calls, chat?.cwd.orEmpty())
+        val files = changedFiles(projection.calls, chat?.cwd.orEmpty()).map { it.copy(unseen = seen[it.path] != fileStamp(it)) }
+        val calls = projection.calls.associateBy { it.toolCallId }
         return ChatWorkUiState(
             plan = plan(model),
-            rail = StatusRailUiState(
-                subagents = subagents(model, projection.calls, agentLive, canControl, nowMs, stopping),
-                changes = ChangesUiState(
-                    files = files,
-                    phase = ChangesPhase.Ready,
-                    gitAvailable = false,
-                    canDiscard = false,
-                    turnActive = activeTurn(model),
-                    hasNew = files.isNotEmpty() && seenFingerprint != changesFingerprint(files),
-                    hidden = chat?.quick == true,
-                ),
-            ),
+            status = stripStatus(model, projection),
+            subagents = subagents(model, projection.calls, agentLive, canControl, nowMs, stopping),
+            background = background?.commands.orEmpty().map { command ->
+                val call = calls[command.toolCallId]
+                BackgroundRow(command, output = call?.let(::commandOutput).orEmpty(), exitCode = call?.terminalExitCode)
+            },
+            changes = ChangesUiState(files = files, hidden = chat?.quick == true),
+            parent = parent,
+            agentName = agentName,
             nowMs = nowMs,
             agentLive = agentLive,
             canOpenFiles = false,
-            reveal = reveal,
         )
     }
+
+    /**
+     * The strip's left side: while the turn runs, the step that runs now (or the agent's status
+     * line); once it ended on a failed step, that step. A turn that ended well says nothing.
+     */
+    fun stripStatus(model: TranscriptModel, projection: WorkProjection): StripStatus {
+        val timeline = projection.timeline
+        val lastUser = timeline.indexOfLast { it is TimelineItem.Message && it.message.role == MessageRole.User }
+        val activity = timeline.drop(lastUser + 1).lastOrNull { it is TurnActivityItem } as? TurnActivityItem
+        if (activeTurn(model)) {
+            val running = activity?.items
+                ?.mapNotNull { (it as? TimelineItem.Tool)?.tool }
+                ?.lastOrNull { it.isRunning && !it.planTool && !it.isSubagentCall }
+            return if (running != null) {
+                StripStatus.Working(callLine(running.toolCallId, running).sentence.text, running.timestamp)
+            } else {
+                StripStatus.Working(model.statusLine ?: WORKING, activity?.startedAt)
+            }
+        }
+        val failed = activity?.let { stepLines(it.items, active = false) }?.lastOrNull { it is FailedLine } as? FailedLine
+        return if (failed != null) StripStatus.Failed(failedStripText(failed.line)) else StripStatus.Idle
+    }
+
+    /**
+     * The background commands to show: the newest list from the chat's live agent, between the
+     * `list_agents` snapshot and the live `background_commands` events (`newerBackgroundCommands`,
+     * `background-commands.ts`). A chat with no live agent has none: they end with it.
+     */
+    fun backgroundCommandsFor(liveAgent: AgentId?, vararg lists: HeldBackgroundCommands?): HeldBackgroundCommands? {
+        if (liveAgent == null) return null
+        return lists.filterNotNull().filter { it.agentId == liveAgent }.maxByOrNull { it.revision }
+    }
+
+    private const val WORKING = "Working"
 
     // ---- json ----------------------------------------------------------------------------------
 

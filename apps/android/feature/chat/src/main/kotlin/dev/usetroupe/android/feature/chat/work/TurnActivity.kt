@@ -492,7 +492,7 @@ private fun FailedStepCard(line: FailedLine, parentTurn: ParentTurn) {
                 Text(if (full) "Show less" else "Show full output", style = TroupeTheme.typography.row, color = colors.foreground)
             }
         }
-        if (parentTurn != ParentTurn.Superseded) {
+        if (parentTurn != ParentTurn.Superseded && env.canReply) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TroupeButton(
                     text = "Retry",

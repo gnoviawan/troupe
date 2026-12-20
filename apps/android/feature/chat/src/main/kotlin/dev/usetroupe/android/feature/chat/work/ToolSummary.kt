@@ -231,7 +231,7 @@ internal enum class ActivityCategory(val one: String, val many: (Int) -> String)
 }
 
 /** Create-only edit: some diff, and every diff created its file (`isFileCreation`, `:432-437`). */
-internal fun isFileCreation(call: WorkToolCall): Boolean {
+fun isFileCreation(call: WorkToolCall): Boolean {
     val diffs = call.content.filterIsInstance<ToolCallContent.Diff>()
     return diffs.isNotEmpty() && diffs.all { it.oldText == null }
 }

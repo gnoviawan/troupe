@@ -120,7 +120,7 @@ private fun WorkTabs(tabs: List<WorkTab>, selected: WorkTab, onSelect: (WorkTab)
             Box(
                 Modifier
                     .weight(1f)
-                    .height(42.dp)
+                    .height(48.dp)
                     .then(if (on) Modifier.keycap(RoundedCornerShape(9.dp)) else Modifier)
                     .clip(RoundedCornerShape(9.dp))
                     .clickable(role = Role.Tab) { onSelect(tab) }
