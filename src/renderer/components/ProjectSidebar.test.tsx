@@ -9,6 +9,7 @@ import type { Project } from '@/types/project'
 import { ProjectSidebar } from './ProjectSidebar'
 import { RailDensityProvider } from './shell/rail/rail-density'
 import { useRailFilterStore } from './shell/rail/rail-filter'
+import { useLocalSectionFolds } from './shell/rail/rail-folds'
 
 const {
   mockSelectDirectory,
@@ -66,6 +67,7 @@ vi.mock('@/components/ui/context-menu', () => import('@/lib/test-utils/context-m
 // Setup mock data
 beforeEach(() => {
   useProjectStore.setState(useProjectStore.getInitialState(), true)
+  useLocalSectionFolds.setState({ folded: {} })
   mockGetAvailableShells.mockReset()
   mockGetAvailableShells.mockResolvedValue({
     success: true,
@@ -1339,5 +1341,66 @@ describe('ProjectSidebar keyboard', () => {
     fireEvent.keyDown(one, { key: 'ArrowUp' })
     expect(group).toHaveFocus()
     useProjectStore.setState({ groups: [] })
+  })
+})
+
+describe('ProjectSidebar section folds', () => {
+  const projects: Project[] = [
+    { id: '1', name: 'Project One', color: 'blue' },
+    { id: '2', name: 'Project Two', color: 'green' },
+    { id: '3', name: 'Project Three', color: 'red' }
+  ]
+
+  beforeEach(() => {
+    useProjectStore.setState({ groups: [] })
+    useLocalSectionFolds.setState({ folded: {} })
+    useRailFilterStore.setState({ open: false, query: '' })
+  })
+
+  it('folds the whole project list from the Projects header and keeps needs-you on it', async () => {
+    seedChatActivity({ waiting: { needsYou: true, projectId: '2' } })
+    renderWithRouter({ projects })
+    const header = screen.getByRole('button', { name: 'Projects' })
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    await waitFor(() =>
+      expect(screen.queryByTestId('ungrouped-projects-container')).not.toBeInTheDocument()
+    )
+    expect(screen.getByTestId('rail-section-count-projects')).toHaveTextContent('3')
+    // Folding never hides an agent waiting on the user.
+    expect(
+      within(screen.getByTestId('rail-section-projects')).getByRole('button', {
+        name: '1 needs you'
+      })
+    ).toBeInTheDocument()
+  })
+
+  it('folds Groups and Projects apart when there are groups', async () => {
+    useProjectStore.setState({
+      groups: [{ id: 'group-1', name: 'My Folder', projectIds: ['1'], isCollapsed: false }]
+    })
+    renderWithRouter({ projects })
+    fireEvent.click(screen.getByRole('button', { name: 'Groups' }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('grouped-projects-container')).not.toBeInTheDocument()
+    )
+    expect(screen.getByTestId('ungrouped-projects-container')).toBeInTheDocument()
+    expect(screen.getByTestId('rail-section-count-groups')).toHaveTextContent('1')
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('ungrouped-projects-container')).not.toBeInTheDocument()
+    )
+    expect(useLocalSectionFolds.getState().folded).toEqual({ groups: true, projects: true })
+  })
+
+  it('shows folded sections while the filter is open', () => {
+    useLocalSectionFolds.setState({ folded: { projects: true } })
+    useRailFilterStore.setState({ open: true, query: '' })
+    renderWithRouter({ projects })
+    expect(screen.getByRole('button', { name: 'Projects' })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
   })
 })

@@ -299,3 +299,62 @@ pub fn section_header(t: &Tokens, title: &str, action: Option<El>) -> El {
         None => header,
     }
 }
+
+/// A folding section's header (`RailSectionHeader` with `fold`): `lead` (the
+/// [`section_toggle`], then the folded count and marks) on the left, the action on the right.
+/// A hover group, so the toggle's chevron shows under the pointer or keyboard focus.
+pub fn section_fold_header(lead: El, action: Option<El>) -> El {
+    let header = row()
+        .w_full()
+        .h(28.0)
+        .items_center()
+        .pl(20.0)
+        .pr(20.0)
+        .gap(8.0)
+        .hover_group()
+        .child(lead.grow(1.0).min_w(0.0));
+    match action {
+        Some(action) => header.child(action),
+        None => header,
+    }
+}
+
+/// The title of a folding section as its disclosure button: the 12 px medium muted title, then
+/// a 12 px chevron that shows while the header is hovered or focused, and always while folded;
+/// it points right folded and turns down open. The caller adds the press and keys.
+pub fn section_toggle(t: &Tokens, key: &str, title: &str, open: bool) -> El {
+    let c = &t.colors;
+    row()
+        .key(key.to_owned())
+        .role("button")
+        .label(title.to_owned())
+        .expanded(open)
+        .shrink()
+        .min_w(0.0)
+        .h(20.0)
+        .mx(-4.0)
+        .px(4.0)
+        .gap(4.0)
+        .items_center()
+        .radius(4.0)
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(
+            text(title.to_owned())
+                .font(sans(12.0, 500.0, 16.8))
+                .color(c.muted_foreground)
+                .group_color(c.foreground)
+                .single_line()
+                .truncate()
+                .min_w(0.0)
+                .a11y_hidden(),
+        )
+        .child(
+            icon(theme::icons::named("ChevronRight").unwrap_or(&theme::icons::X), 12.0)
+                .key(format!("{key}-chevron"))
+                .color(c.muted_foreground)
+                .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                .group_opacity(if open { 0.0 } else { 1.0 }, 1.0)
+                .a11y_hidden(),
+        )
+}

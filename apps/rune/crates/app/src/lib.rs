@@ -385,6 +385,7 @@ mod rail_menus;
 mod rail_peek;
 mod rail_peek_view;
 mod rail_project_drag;
+mod rail_sections;
 mod rail_read;
 mod rail_stamp;
 mod rail_view;

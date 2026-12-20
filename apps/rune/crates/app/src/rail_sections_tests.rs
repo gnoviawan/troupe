@@ -1,0 +1,162 @@
+//! Folding rail sections (`rail-section-header.test.tsx`, `QuickChatsGroup.test.tsx` and
+//! `ProjectSidebar.test.tsx` cover React).
+
+use client::ws::Output;
+use rune::{Key, KeyEvent, Mods, Runtime};
+use serde_json::{Value, json};
+use troupe_protocol::ws::WsWatchName;
+
+use crate::State;
+use crate::tests::{chats_state, chats_state_with, present, runtime_with, shared_layout_state, tap};
+
+fn settle(rt: &mut Runtime<State>) {
+    rt.frame(0.016);
+    rt.frame(0.5);
+    rt.frame(1.0);
+}
+
+fn element(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}"))
+}
+
+fn press(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
+    settle(rt);
+}
+
+fn focus(rt: &mut Runtime<State>, key: &str) {
+    let key = key.to_owned();
+    rt.update(move |_, tx| tx.focus_when_shown(&key, false));
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+fn activity(s: &mut State, sessions: Value) {
+    s.apply(Output::WatchState { watch: WsWatchName::ChatActivity, scope: String::new(), state: json!({ "sessions": sessions }) });
+}
+
+fn record(busy: bool, needs_you: bool, project: Option<&str>) -> Value {
+    json!({ "busy": busy, "needsYou": needs_you, "unread": false, "turnEnd": null, "projectId": project })
+}
+
+fn quick_chat(id: &str) -> Value {
+    json!({ "sessionId": id, "agentId": "a", "projectId": "__unassigned__", "kind": "quick", "title": format!("Quick {id}"), "lastActivityAt": 5.0 })
+}
+
+#[test]
+fn the_projects_header_folds_its_rows_in_the_shared_layout() {
+    let mut rt = runtime_with(shared_layout_state(2), (1280.0, 800.0));
+    let toggle = element(&rt, "rail-section-toggle-projects");
+    assert_eq!(toggle.label.as_deref(), Some("Projects"));
+    assert_eq!(toggle.expanded, Some(true));
+    assert!(present(&rt, "project-item-p-a"));
+    assert!(!present(&rt, "rail-section-count-projects"));
+
+    tap(&mut rt, "rail-section-toggle-projects");
+    settle(&mut rt);
+    assert_eq!(element(&rt, "rail-section-toggle-projects").expanded, Some(false));
+    assert!(!present(&rt, "project-item-p-a"));
+    assert!(!present(&rt, "rail-chat-chat-0"));
+    assert_eq!(element(&rt, "rail-section-count-projects").text.as_deref(), Some("3"));
+    let shown = rt.state.session.sidebar.shown().expect("layout");
+    assert_eq!(shown.sections.get("projects").and_then(|e| e.collapsed), Some(true));
+    // The `+` and the other headers are not part of the toggle.
+    assert!(present(&rt, "rail-add-project"));
+    assert!(present(&rt, "rail-section-toggle-quick-chats"));
+
+    tap(&mut rt, "rail-section-toggle-projects");
+    settle(&mut rt);
+    assert!(present(&rt, "project-item-p-a"));
+    assert!(!present(&rt, "rail-section-count-projects"));
+}
+
+#[test]
+fn a_fold_before_the_layout_is_read_stays_on_this_device() {
+    let mut rt = runtime_with(chats_state(1), (1280.0, 800.0));
+    assert!(rt.state.session.sidebar.shown().is_none());
+    tap(&mut rt, "rail-section-toggle-projects");
+    settle(&mut rt);
+    assert!(!present(&rt, "project-item-p-a"));
+    assert!(rt.state.rail.folded_sections.contains("projects"));
+}
+
+#[test]
+fn a_folded_projects_header_keeps_the_agents_waiting_on_the_user() {
+    let mut s = shared_layout_state(2);
+    activity(&mut s, json!({ "chat-1": record(false, true, Some("p-a")), "chat-0": record(true, false, Some("p-a")) }));
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    // Open: the project row shows its own marks, the header none.
+    assert!(!present(&rt, "rail-section-needs-you-projects"));
+
+    tap(&mut rt, "rail-section-toggle-projects");
+    settle(&mut rt);
+    assert!(!present(&rt, "project-item-p-a"));
+    assert_eq!(element(&rt, "rail-section-needs-you-projects").label.as_deref(), Some("1 needs you"));
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.label.as_deref() == Some("Section activity")));
+    // The pill opens the waiting chat's project; it does not unfold the section.
+    tap(&mut rt, "rail-section-needs-you-projects");
+    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-a"));
+    assert_eq!(element(&rt, "rail-section-toggle-projects").expanded, Some(false));
+}
+
+#[test]
+fn the_filter_holds_every_section_open_and_saves_no_fold() {
+    let mut rt = runtime_with(shared_layout_state(1), (1280.0, 800.0));
+    tap(&mut rt, "rail-section-toggle-projects");
+    settle(&mut rt);
+    assert!(!present(&rt, "project-item-p-a"));
+
+    rt.update(|s, _| s.rail.filter = Some(rune::TextEdit::new("")));
+    settle(&mut rt);
+    assert_eq!(element(&rt, "rail-section-toggle-projects").expanded, Some(true));
+    assert!(present(&rt, "project-item-p-a"));
+    tap(&mut rt, "rail-section-toggle-projects");
+    settle(&mut rt);
+    assert!(rt.state.rail_section_folded("projects"), "the press saved nothing");
+
+    rt.update(|s, _| s.rail.filter = None);
+    settle(&mut rt);
+    assert!(!present(&rt, "project-item-p-a"));
+}
+
+#[test]
+fn quick_chats_fold_with_left_and_right_and_keep_their_needs_you() {
+    let mut s = chats_state_with(1, vec![quick_chat("q1"), quick_chat("q2")]);
+    activity(&mut s, json!({ "q2": record(false, true, None) }));
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "rail-chat-q1"));
+
+    focus(&mut rt, "rail-section-toggle-quick-chats");
+    press(&mut rt, Key::Left);
+    assert!(!present(&rt, "rail-chat-q1"));
+    assert_eq!(element(&rt, "rail-section-count-quick-chats").text.as_deref(), Some("2"));
+    assert_eq!(element(&rt, "rail-section-needs-you-quick-chats").label.as_deref(), Some("1 needs you"));
+    // Left again keeps it folded; Right unfolds it.
+    press(&mut rt, Key::Left);
+    assert!(!present(&rt, "rail-chat-q1"));
+    press(&mut rt, Key::Right);
+    assert!(present(&rt, "rail-chat-q1"));
+    assert!(!present(&rt, "rail-section-needs-you-quick-chats"));
+}
+
+#[test]
+fn the_collapsed_rail_shows_every_section() {
+    let mut rt = runtime_with(chats_state(1), (1280.0, 800.0));
+    tap(&mut rt, "rail-section-toggle-projects");
+    settle(&mut rt);
+    assert!(!present(&rt, "project-item-p-a"));
+    rt.state.layout.record.rail_expanded = false;
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(present(&rt, "project-item-p-a"));
+    assert!(!present(&rt, "rail-section-toggle-projects"));
+}
+
+#[test]
+fn a_folded_section_drops_its_rows_from_up_and_down() {
+    let mut rt = runtime_with(shared_layout_state(1), (1280.0, 800.0));
+    tap(&mut rt, "rail-section-toggle-projects");
+    settle(&mut rt);
+    let rows = &rt.state.rail.rows;
+    assert!(rows.keys().iter().all(|k| !k.starts_with("project-item-") && !k.starts_with("rail-chat-")), "{:?}", rows.keys());
+}

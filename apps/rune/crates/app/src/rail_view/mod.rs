@@ -19,6 +19,7 @@ mod project_row;
 
 pub(crate) use chat_row::{chat_list, hidden_count, open_row, row_shown};
 pub(crate) use project_row::fold_motion;
+use project_row::fold_transition;
 use project_row::{group_row, project_rows};
 
 /// How many chats a list shows before its "Show N more" row (`RAIL_CHAT_LIMIT`).
@@ -241,10 +242,30 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
         .collect();
     let ungrouped: Vec<_> = ungrouped.into_iter().filter(|p| kept(p)).collect();
     let drag_preview = crate::rail_project_drag::preview_ids(s);
-    let mut grouped = col().w_full().px(8.0).gap(4.0).role("list").label("Groups");
+    let mut grouped = col()
+        .key("rail-section-groups-list")
+        .w_full()
+        .px(8.0)
+        .gap(4.0)
+        .role("list")
+        .label("Groups")
+        .transition(fold_transition(still));
     let has_groups = !s.session.projects.store.groups.is_empty();
     let groups_empty = groups.is_empty();
-    for (group, members) in groups {
+    // With more than one computer, the shown computer's groups go in its own
+    // section, as a parked computer's projects do, so folding it hides them and
+    // switching computers does not move them. New folder group stays in the
+    // Projects `+` menu.
+    let groups_in_section = has_groups && !s.fleet.parked.is_empty();
+    // Section folds (`rail_sections`): a folded section's rows are not drawn, so Up and Down
+    // skip them. The collapsed rail and the filter hold every section open.
+    let projects_open = s.rail_section_open(crate::rail_sections::PROJECTS, collapsed);
+    let groups_open = if groups_in_section { projects_open } else { s.rail_section_open(crate::rail_sections::GROUPS, collapsed) };
+    let group_count = groups.len();
+    let group_members: Vec<&Project> = groups.iter().flat_map(|(_, members)| members.iter().copied()).collect();
+    let ungrouped_count = ungrouped.len();
+    let ungrouped_members: Vec<&Project> = ungrouped.clone();
+    for (group, members) in groups.into_iter().filter(|_| groups_open) {
         // A group the filter keeps shows its projects, whatever its saved fold.
         let folded = group.is_collapsed == Some(true) && hits.is_none();
         if collapsed {
@@ -282,7 +303,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
         }
         grouped = grouped.child(crate::rail_project_drag::group_frame(s, &group.id, block, &drag_preview));
     }
-    for project in ungrouped {
+    for project in ungrouped.into_iter().filter(|_| projects_open) {
         projects = projects.child(crate::rail_project_drag::project_frame(
                 s,
                 t,
@@ -291,9 +312,14 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
                 &drag_preview,
             ));
     }
-    if !collapsed && hits.is_none() {
-        projects = projects.child(crate::rail_archive::projects_tail(s, t));
-    }
+    // The Archived section is its own disclosure, shown with the Projects section folded too.
+    let archived_tail = (!collapsed && hits.is_none()).then(|| crate::rail_archive::projects_tail(s, t));
+    let archived_tail = if projects_open {
+        projects = projects.children(archived_tail);
+        None
+    } else {
+        archived_tail.map(|tail| col().w_full().px(8.0).child(tail))
+    };
 
     let mut body = col().w_full();
     if collapsed {
@@ -309,18 +335,18 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
         if let Some(edit) = s.rail.filter.as_ref().filter(|_| !s.session.projects.store.projects.is_empty()) {
             body = body.child(crate::rail_filter::field(t, edit, hits.as_ref().map(std::collections::BTreeMap::len)));
         }
-        let quick = col()
-            .w_full()
-            .px(8.0)
-            .gap(1.0)
-            .role("list")
-            .label("Quick chats")
-            .children(chat_list(ix, t, QUICK_LIST, s.session.chats.quick().map(crate::rail_arrange::ListRow::Chat).collect(), false, false, true, false));
-        // With more than one computer, the shown computer's groups go in its own
-        // section, as a parked computer's projects do, so folding it hides them and
-        // switching computers does not move them. New folder group stays in the
-        // Projects `+` menu.
-        let groups_in_section = has_groups && !s.fleet.parked.is_empty();
+        let quick_open = s.rail_section_open(crate::rail_sections::QUICK_CHATS, collapsed);
+        let quick = quick_open.then(|| {
+            col()
+                .key("rail-section-quick-chats-list")
+                .w_full()
+                .px(8.0)
+                .gap(1.0)
+                .role("list")
+                .label("Quick chats")
+                .transition(fold_transition(still))
+                .children(chat_list(ix, t, QUICK_LIST, s.session.chats.quick().map(crate::rail_arrange::ListRow::Chat).collect(), false, false, true, false))
+        });
         let (grouped, shown_rows) = if groups_in_section {
             (None, col().w_full().gap(4.0).child(grouped).child(projects))
         } else {
@@ -337,27 +363,63 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             )
             .key("rail-new-group")
             .on_press(|s: &mut State| s.overlays.open(crate::rail::NEW_GROUP));
+            let header = crate::rail_sections::header(
+                t,
+                crate::rail_sections::GROUPS,
+                "Groups",
+                groups_open,
+                group_count,
+                || crate::rail_sections::project_marks(ix, &group_members),
+                Some(new_group),
+            );
             body = body
-                .child(shell::section_header(t, "Groups", Some(new_group)))
+                .child(header)
                 .child(el().h(2.0))
-                .child(grouped)
+                .children(groups_open.then_some(grouped))
                 .child(el().h(14.0));
         }
+        // With the groups inside it, the Projects section counts and marks them too.
+        let (projects_count, projects_members) = if groups_in_section {
+            (ungrouped_count + group_count, group_members.iter().chain(&ungrouped_members).copied().collect())
+        } else {
+            (ungrouped_count, ungrouped_members)
+        };
+        let projects_header = crate::rail_sections::header(
+            t,
+            crate::rail_sections::PROJECTS,
+            "Projects",
+            projects_open,
+            projects_count,
+            || crate::rail_sections::project_marks(ix, &projects_members),
+            add,
+        );
+        let quick_chats: Vec<&str> = s.session.chats.quick().map(|chat| chat.session_id.as_str()).collect();
+        let quick_header = crate::rail_sections::header(
+            t,
+            crate::rail_sections::QUICK_CHATS,
+            "Quick chats",
+            quick_open,
+            quick_chats.len(),
+            || crate::rail_sections::chat_marks(ix, quick_chats.iter().copied()),
+            Some(
+                shell::rail_button(t, &i::PLUS, "New quick chat", 20.0, 12.0, false)
+                    .key("rail-new-quick-chat")
+                    .on_press(|s: &mut State| s.open_new_quick_chat("quick-chats-header")),
+            ),
+        );
+        let shown = projects_open.then(|| {
+            crate::rail_hosts_view::sections(s, t, shown_rows, false)
+                .key("rail-section-projects-list")
+                .transition(fold_transition(still))
+        });
         body = body
-            .child(shell::section_header(t, "Projects", add))
+            .child(projects_header)
             .child(el().h(2.0))
-            .child(crate::rail_hosts_view::sections(s, t, shown_rows, false))
+            .children(shown)
+            .children(archived_tail)
             .child(el().h(12.0))
-            .child(shell::section_header(
-                t,
-                "Quick chats",
-                Some(
-                    shell::rail_button(t, &i::PLUS, "New quick chat", 20.0, 12.0, false)
-                        .key("rail-new-quick-chat")
-                        .on_press(|s: &mut State| s.open_new_quick_chat("quick-chats-header")),
-                ),
-            ))
-            .child(quick);
+            .child(quick_header)
+            .children(quick);
     }
     body
 }

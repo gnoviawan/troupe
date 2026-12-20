@@ -280,7 +280,7 @@ pub(crate) fn fold_motion(still: bool) -> Option<(f32, f32)> {
 
 /// `RailChatCollapse`: the list fades in lifting 4 px over [`FOLD_OPEN`] and out over
 /// [`FOLD_CLOSE`], its slot closing as it goes; no motion under Reduce Motion.
-fn fold_transition(still: bool) -> Transition {
+pub(super) fn fold_transition(still: bool) -> Transition {
     match fold_motion(still) {
         None => Transition::none(),
         Some((open, close)) => Transition::offset(0.0, -FOLD_LIFT)

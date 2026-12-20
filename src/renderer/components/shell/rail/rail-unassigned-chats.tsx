@@ -10,16 +10,21 @@ import {
 } from '@/components/sidebar/project-chat-row'
 import {
   RAIL_SECTION_BUTTON_CLASS,
-  RailSectionHeader
+  RailSectionHeader,
+  RailSectionMarks
 } from '@/components/sidebar/rail-section-header'
+import { CollapseExpandMotion } from '@/components/ui/collapse-expand-motion'
 import { FOCUS_RING_CLASS } from '@/components/ui/panel-styles'
 import type { SessionIndexEntry } from '@/lib/acp-history-persistence'
 import { olderChats, quickSessions, UNTITLED_HOST_TITLE } from '@/lib/acp-history-persistence'
+import { chatNeedsYou } from '@/lib/agent-chat-attention'
 import { isContextMenuKey, openContextMenuFrom } from '@/lib/context-menu-key'
 import { leaveQuickChatView, openNoProjectHistoryChat } from '@/lib/no-project-chat'
 import { formatRailRelativeTime } from '@/lib/relative-time'
 import { cn } from '@/lib/utils'
-import { useAcpStore } from '@/stores/acp-store'
+import { isEphemeralAcpSession, useAcpStore } from '@/stores/acp-store'
+import { useChatActivityStore } from '@/stores/chat-activity-store'
+import { sessionTurnBusy } from '@/stores/prompt-queue-orchestration'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
 import { RAIL_ICON_BOX_CLASS } from '../rail-layout'
 import { logRailEvent } from '../shell-log'
@@ -48,6 +53,7 @@ import {
   RailShowMore
 } from './rail-chats'
 import { RailDensityProvider, useRailCollapsed } from './rail-density'
+import { type RailSectionFold, useRailSectionFold } from './rail-folds'
 import {
   RailHoverPanel,
   RailHoverPanelContent,
@@ -241,6 +247,12 @@ interface SectionProps {
   deleteMessage: (title: string) => string
   /** A `+` on the header that starts a new chat. The section then shows when it is empty. */
   onNew?: { label: string; run: () => void }
+  /**
+   * The header label folds the list, kept in the shared layout (Quick chats,
+   * `useRailSectionFold`). Absent: the list always shows (or, `startClosed`,
+   * folds on this mount only).
+   */
+  fold?: RailSectionFold
 }
 
 /**
@@ -258,10 +270,12 @@ function UnassignedSection({
   edgeInset = false,
   deleteTitle,
   deleteMessage,
-  onNew
+  onNew,
+  fold
 }: SectionProps): React.JSX.Element | null {
   const collapsed = useRailCollapsed()
-  const [open, setOpen] = useState(!startClosed)
+  const [openHere, setOpen] = useState(!startClosed)
+  const open = fold ? fold.open : openHere
   const [peekOpen, setPeekOpen] = useState(false)
   const storedTitleOf = useCallback(
     (id: string) => {
@@ -347,7 +361,20 @@ function UnassignedSection({
           )}
         </button>
       ) : (
-        <RailSectionHeader label={label}>
+        <RailSectionHeader
+          label={label}
+          fold={
+            fold && {
+              open: fold.open,
+              onToggle: fold.setOpen,
+              controls: listId,
+              count: chats.length,
+              marks: fold.open ? null : (
+                <ChatsSectionMarks ids={chats.map((chat) => chat.id)} onOpen={onOpen} />
+              )
+            }
+          }
+        >
           {onNew && (
             <RailTooltip label={onNew.label}>
               <button
@@ -366,6 +393,12 @@ function UnassignedSection({
       {/* A long "Show more" list scrolls inside the section, so the Rail keeps its rows. */}
       {collapsed ? (
         peek
+      ) : fold ? (
+        <div id={listId}>
+          <CollapseExpandMotion open={rows !== null}>
+            <div className="min-h-0 overflow-y-auto max-h-80">{rows}</div>
+          </CollapseExpandMotion>
+        </div>
       ) : (
         <div id={listId} className="min-h-0 overflow-y-auto max-h-80">
           {rows}
@@ -393,14 +426,54 @@ function UnassignedSection({
   )
 }
 
+/**
+ * A folded chat section's marks: the spinner while any of its chats works,
+ * and the needs-you pill (a press opens the first chat waiting). Read only
+ * while folded, so streaming chats do not render an open section's header.
+ */
+function ChatsSectionMarks({
+  ids,
+  onOpen
+}: {
+  ids: string[]
+  onOpen: (id: string) => void
+}): React.JSX.Element | null {
+  const sessions = useAcpStore((state) => state.sessions)
+  const agentStatus = useAcpStore((state) => state.agentStatus)
+  const activity = useChatActivityStore((state) => state.sessions)
+  let busy = false
+  const waiting: string[] = []
+  for (const id of ids) {
+    if (isEphemeralAcpSession(id)) continue
+    const session = sessions?.[id]
+    const record = activity[id]
+    if (chatNeedsYou(record, session, session ? agentStatus?.[session.agentId] : undefined)) {
+      waiting.push(id)
+    }
+    if (record?.busy || (session?.status === 'active' && sessionTurnBusy(session))) busy = true
+  }
+  return (
+    <RailSectionMarks
+      activity={busy}
+      attention={waiting.length}
+      onOpenNeedsYou={() => {
+        const first = waiting[0]
+        if (first) onOpen(first)
+      }}
+    />
+  )
+}
+
 /** Quick chats under Projects. The header `+` starts one, so the header shows with no chats. */
 export function QuickChatsGroup(): React.JSX.Element | null {
   const sessionIndex = useAcpStore((state) => state.sessionIndex)
   const chats = useMemo(() => newestFirst(quickSessions(sessionIndex)), [sessionIndex])
+  const fold = useRailSectionFold('quick-chats')
   return (
     <UnassignedSection
       label="Quick chats"
       chats={chats}
+      fold={fold}
       rename
       testId="quick-chats-group"
       onNew={{

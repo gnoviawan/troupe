@@ -8,7 +8,11 @@ import { AddProjectMenu } from './sidebar/add-project-menu'
 import { ProjectList } from './sidebar/project-list'
 import { RailDialogs } from './sidebar/rail-dialogs'
 import { RailFoldMenu } from './sidebar/rail-fold-menu'
-import { RAIL_SECTION_BUTTON_CLASS, RailSectionHeader } from './sidebar/rail-section-header'
+import {
+  RAIL_SECTION_BUTTON_CLASS,
+  RailSectionHeader,
+  useProjectsSectionFold
+} from './sidebar/rail-section-header'
 import { SSHResizableSection } from './sidebar/ssh-section'
 import type { ProjectSidebarProps } from './sidebar/types'
 import { useRailController } from './sidebar/use-rail-controller'
@@ -25,6 +29,16 @@ export function ProjectSidebar(props: ProjectSidebarProps): React.JSX.Element {
   const { onSSHConnect, onSelectSSHProfile, activeSSHProfileId, renderProjectContent } = props
   const collapsed = useRailCollapsed()
   const { railSections, header, list, dialogs } = useRailController(props)
+  const projectIds = list.ungroupedActiveProjects.map((project) => project.id)
+  // With no group, this header folds the whole project list (`ProjectList`
+  // reads the same `projects` fold).
+  const projectsFold = useProjectsSectionFold(
+    'projects',
+    projectIds,
+    projectIds.length,
+    list.projectStatus,
+    list.openNeedsYou
+  )
 
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col">
@@ -33,7 +47,7 @@ export function ProjectSidebar(props: ProjectSidebarProps): React.JSX.Element {
           label, its + and its collapsed divider line up with theirs. */}
       {!railSections && (
         <div className="px-2">
-          <RailSectionHeader label="Projects">
+          <RailSectionHeader label="Projects" fold={projectsFold}>
             {/* No project: no list to filter, so no field would open. */}
             {list.projects.length > 0 && <RailFilterButton className={RAIL_SECTION_BUTTON_CLASS} />}
             <RailFoldMenu buttonClassName={RAIL_SECTION_BUTTON_CLASS} />

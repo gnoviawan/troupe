@@ -52,6 +52,12 @@ impl Rows {
         self.0.borrow_mut().push(key);
     }
 
+    /// The rows drawn, top to bottom.
+    #[cfg(test)]
+    pub(crate) fn keys(&self) -> Vec<String> {
+        self.0.borrow().clone()
+    }
+
     /// The row `step` rows from `from`, if there is one.
     fn beside(&self, from: &str, step: isize) -> Option<String> {
         let rows = self.0.borrow();

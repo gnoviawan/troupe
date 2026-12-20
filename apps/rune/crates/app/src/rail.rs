@@ -117,6 +117,9 @@ pub struct RailUi {
     pub focused_project: Option<String>,
     /// The chat lists opened past their first rows ("Show N more"), by list key.
     pub shown_all: std::collections::BTreeSet<String>,
+    /// The rail sections folded on this device (`rail_sections`), until the shared layout
+    /// holds their fold.
+    pub folded_sections: std::collections::BTreeSet<String>,
     /// The Archived section is open (`showArchived` in `ProjectSidebar`).
     pub show_archived: bool,
     /// The project logos asked for this session (`project_icons`).

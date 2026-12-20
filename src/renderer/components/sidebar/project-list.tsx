@@ -24,7 +24,12 @@ import type { ProjectRowStatus } from './indicators'
 import { RailFoldMenu } from './rail-fold-menu'
 import { RailGroupRow } from './rail-group-row'
 import { RailProjectItem } from './rail-project-item'
-import { RAIL_SECTION_BUTTON_CLASS, RailSectionHeader } from './rail-section-header'
+import {
+  RAIL_SECTION_BUTTON_CLASS,
+  RailSectionHeader,
+  railSectionListId,
+  useProjectsSectionFold
+} from './rail-section-header'
 import { useDragLift } from './use-drag-lift'
 
 const INSTANT_LAYOUT = { layout: { duration: 0 } } as const
@@ -159,6 +164,23 @@ export function ProjectList({
   const shownUngrouped = hits
     ? ungroupedActiveProjects.filter((project) => hits.has(project.id))
     : ungroupedActiveProjects
+  // Section folds (the filter and the collapsed Rail hold them open). With no
+  // group the sidebar draws the Projects header itself, from the same fold.
+  const groupsFold = useProjectsSectionFold(
+    'groups',
+    shownGroups.flatMap((entry) => entry.projects.map((project) => project.id)),
+    shownGroups.length,
+    projectStatus,
+    openNeedsYou
+  )
+  const projectsFold = useProjectsSectionFold(
+    'projects',
+    shownUngrouped.map((project) => project.id),
+    shownUngrouped.length,
+    projectStatus,
+    openNeedsYou
+  )
+  const groupsOpen = !showSections || groupsFold.open
   const renderProjectRow = (project: Project): React.JSX.Element => {
     return (
       <Reorder.Item
@@ -266,7 +288,7 @@ export function ProjectList({
           height change and drag-to-reorder stops working. */}
             <LayoutGroup>
               {showSections && (!filtering || shownGroups.length > 0) && (
-                <RailSectionHeader label="Groups">
+                <RailSectionHeader label="Groups" fold={groupsFold}>
                   <RailTooltip label="New group">
                     <button
                       type="button"
@@ -282,91 +304,95 @@ export function ProjectList({
               )}
 
               {/* Grouped Projects */}
-              <Reorder.Group
-                axis="y"
-                values={shownGroups}
-                onReorder={(reordered) => {
-                  reorderGroups(reordered.map((gp) => gp.group.id))
-                }}
-                className="flex flex-col gap-px"
-                data-testid="grouped-projects-container"
-              >
-                {shownGroups.map((groupEntry) => {
-                  const { group, projects: gpProjects } = groupEntry
-                  // A group the filter keeps shows its projects, whatever its saved fold.
-                  const isCollapsed = filtering ? false : group.isCollapsed
-                  return (
-                    <Reorder.Item
-                      key={group.id}
-                      value={groupEntry}
-                      drag={filtering ? false : 'y'}
-                      layout="position"
-                      transition={layoutTransition}
-                      onDragStart={() => groupLift.lift(group.id)}
-                      onDragEnd={() => groupLift.release(group.id)}
-                      onDragTransitionEnd={() => groupLift.settle(group.id)}
-                      className="list-none"
-                    >
-                      <div
-                        className={cn(
-                          'flex flex-col gap-px',
-                          // Rail: an expanded group and its projects share one
-                          // soft surface; the rows keep the shared icon column.
-                          !isCollapsed && '-mx-1 rounded-lg bg-foreground/[0.03] px-1 pb-1'
-                        )}
-                        data-testid={`rail-group-${group.id}`}
-                      >
-                        {/* Folder Header */}
-                        <RailGroupRow
-                          group={group}
-                          isCollapsed={Boolean(isCollapsed)}
-                          isDragOver={activeDragOverGroupId === group.id}
-                          isEditing={editingGroupId === group.id}
-                          editName={editGroupName}
-                          onEditNameChange={setEditGroupName}
-                          onCommitRename={() => {
-                            if (editGroupName.trim()) {
-                              renameGroup(group.id, editGroupName.trim())
-                            }
-                            setEditingGroupId(null)
-                          }}
-                          onCancelRename={() => setEditingGroupId(null)}
-                          // Held open by the filter: a press would save a fold
-                          // that shows only once the filter clears.
-                          onToggle={() => {
-                            if (!filtering) toggleGroupCollapse(group.id)
-                          }}
-                          onContextMenu={onRowContextMenu}
-                          menu={renderGroupContextMenu(group)}
-                        />
-
-                        {/* Projects in Group */}
-                        <CollapseExpandMotion open={!isCollapsed && gpProjects.length > 0}>
-                          <Reorder.Group
-                            axis="y"
-                            values={gpProjects}
-                            onReorder={(reordered) => {
-                              reorderProjectInGroup(
-                                group.id,
-                                reordered.map((p) => p.id)
-                              )
-                            }}
-                            className="flex flex-col gap-px"
-                            data-group-container-id={group.id}
+              <div id={railSectionListId('groups')}>
+                <CollapseExpandMotion open={groupsOpen} clipOnlyWhileMoving>
+                  <Reorder.Group
+                    axis="y"
+                    values={shownGroups}
+                    onReorder={(reordered) => {
+                      reorderGroups(reordered.map((gp) => gp.group.id))
+                    }}
+                    className="flex flex-col gap-px"
+                    data-testid="grouped-projects-container"
+                  >
+                    {shownGroups.map((groupEntry) => {
+                      const { group, projects: gpProjects } = groupEntry
+                      // A group the filter keeps shows its projects, whatever its saved fold.
+                      const isCollapsed = filtering ? false : group.isCollapsed
+                      return (
+                        <Reorder.Item
+                          key={group.id}
+                          value={groupEntry}
+                          drag={filtering ? false : 'y'}
+                          layout="position"
+                          transition={layoutTransition}
+                          onDragStart={() => groupLift.lift(group.id)}
+                          onDragEnd={() => groupLift.release(group.id)}
+                          onDragTransitionEnd={() => groupLift.settle(group.id)}
+                          className="list-none"
+                        >
+                          <div
+                            className={cn(
+                              'flex flex-col gap-px',
+                              // Rail: an expanded group and its projects share one
+                              // soft surface; the rows keep the shared icon column.
+                              !isCollapsed && '-mx-1 rounded-lg bg-foreground/[0.03] px-1 pb-1'
+                            )}
+                            data-testid={`rail-group-${group.id}`}
                           >
-                            {gpProjects.map(renderProjectRow)}
-                          </Reorder.Group>
-                        </CollapseExpandMotion>
-                      </div>
-                    </Reorder.Item>
-                  )
-                })}
-              </Reorder.Group>
+                            {/* Folder Header */}
+                            <RailGroupRow
+                              group={group}
+                              isCollapsed={Boolean(isCollapsed)}
+                              isDragOver={activeDragOverGroupId === group.id}
+                              isEditing={editingGroupId === group.id}
+                              editName={editGroupName}
+                              onEditNameChange={setEditGroupName}
+                              onCommitRename={() => {
+                                if (editGroupName.trim()) {
+                                  renameGroup(group.id, editGroupName.trim())
+                                }
+                                setEditingGroupId(null)
+                              }}
+                              onCancelRename={() => setEditingGroupId(null)}
+                              // Held open by the filter: a press would save a fold
+                              // that shows only once the filter clears.
+                              onToggle={() => {
+                                if (!filtering) toggleGroupCollapse(group.id)
+                              }}
+                              onContextMenu={onRowContextMenu}
+                              menu={renderGroupContextMenu(group)}
+                            />
+
+                            {/* Projects in Group */}
+                            <CollapseExpandMotion open={!isCollapsed && gpProjects.length > 0}>
+                              <Reorder.Group
+                                axis="y"
+                                values={gpProjects}
+                                onReorder={(reordered) => {
+                                  reorderProjectInGroup(
+                                    group.id,
+                                    reordered.map((p) => p.id)
+                                  )
+                                }}
+                                className="flex flex-col gap-px"
+                                data-group-container-id={group.id}
+                              >
+                                {gpProjects.map(renderProjectRow)}
+                              </Reorder.Group>
+                            </CollapseExpandMotion>
+                          </div>
+                        </Reorder.Item>
+                      )
+                    })}
+                  </Reorder.Group>
+                </CollapseExpandMotion>
+              </div>
 
               {/* Ungrouped Projects. The header stays even when every project is
                 grouped: its + is how the next project gets added. */}
               {showSections && (
-                <RailSectionHeader label="Projects" className="mt-1">
+                <RailSectionHeader label="Projects" className="mt-1" fold={projectsFold}>
                   <RailFilterButton className={RAIL_SECTION_BUTTON_CLASS} />
                   <RailFoldMenu buttonClassName={RAIL_SECTION_BUTTON_CLASS} />
                   <AddProjectMenu
@@ -377,19 +403,24 @@ export function ProjectList({
                   />
                 </RailSectionHeader>
               )}
-              {shownUngrouped.length > 0 && (
-                <Reorder.Group
-                  axis="y"
-                  values={shownUngrouped}
-                  onReorder={(reordered) => {
-                    onReorderProjects(reordered.map((p) => p.id))
-                  }}
-                  className="flex flex-col gap-px"
-                  data-testid="ungrouped-projects-container"
+              <div id={railSectionListId('projects')}>
+                <CollapseExpandMotion
+                  open={projectsFold.open && shownUngrouped.length > 0}
+                  clipOnlyWhileMoving
                 >
-                  {shownUngrouped.map(renderProjectRow)}
-                </Reorder.Group>
-              )}
+                  <Reorder.Group
+                    axis="y"
+                    values={shownUngrouped}
+                    onReorder={(reordered) => {
+                      onReorderProjects(reordered.map((p) => p.id))
+                    }}
+                    className="flex flex-col gap-px"
+                    data-testid="ungrouped-projects-container"
+                  >
+                    {shownUngrouped.map(renderProjectRow)}
+                  </Reorder.Group>
+                </CollapseExpandMotion>
+              </div>
             </LayoutGroup>
           </RailFilterHitsProvider>
 

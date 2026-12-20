@@ -276,6 +276,20 @@ export const RAIL: Surface[] = [
     ]
   },
   {
+    id: 'rail.section-fold',
+    area: 'rail',
+    title: 'Fold the Projects and Quick chats sections from their headers',
+    source: { journey: 'starter' },
+    roi: '[data-testid="shell-rail"]',
+    steps: [
+      DASHBOARD,
+      // Folded, the header keeps its project count; the rows are gone.
+      step('b-fold-projects', [click(label('Projects', 'button'))], [gone('gamma'), ...see('4')]),
+      step('c-fold-quick-chats', [click(label('Quick chats', 'button'))]),
+      step('d-unfold-projects', [click(label('Projects', 'button'))], see('gamma'))
+    ]
+  },
+  {
     id: 'rail.collapse',
     area: 'rail',
     title: 'Collapse the rail',

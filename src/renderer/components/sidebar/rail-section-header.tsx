@@ -1,10 +1,14 @@
+import { ChevronRight } from '@/components/icons'
 import { useRailCollapsed } from '@/components/shell/rail/rail-density'
+import { type RailSectionId, useRailSectionFold } from '@/components/shell/rail/rail-folds'
+import { railRowKey } from '@/components/shell/rail/rail-keys'
 import {
   RAIL_BLOCK_FADE_CLASS,
   RAIL_COLLAPSED_ROW_CLASS
 } from '@/components/shell/rail/rail-motion'
-import { QUIET_ICON_BUTTON_CLASS } from '@/components/ui/panel-styles'
+import { FOCUS_RING_CLASS, QUIET_ICON_BUTTON_CLASS } from '@/components/ui/panel-styles'
 import { cn } from '@/lib/utils'
+import { NeedsYouButton, type ProjectRowStatus, RunningMark } from './indicators'
 
 /**
  * Look of a section header's trailing icon button: the 20px box and 12px
@@ -16,12 +20,31 @@ export const RAIL_SECTION_BUTTON_CLASS = cn(
   'size-5 cursor-pointer [&_svg]:size-3'
 )
 
+/** A header that folds its section's list (`useRailSectionFold`). */
+export interface RailSectionHeaderFold {
+  /** The list shows. */
+  open: boolean
+  /** Fold or unfold the list. */
+  onToggle: (open: boolean) => void
+  /** Id of the element holding the section's list (`aria-controls`). */
+  controls: string
+  /** How many rows the folded list holds, shown after the label while folded. */
+  count?: number
+  /**
+   * What a folded list must still say: its live work and the chats waiting
+   * on the user ({@link RailSectionMarks}). Shown only while folded.
+   */
+  marks?: React.ReactNode
+}
+
 interface RailSectionHeaderProps {
   /** Section name, e.g. `Groups` or `Projects`. */
   label: string
   /** Trailing control, usually one {@link RAIL_SECTION_BUTTON_CLASS} icon button. */
   children?: React.ReactNode
   className?: string
+  /** The label folds and unfolds the section's list; absent: a plain label. */
+  fold?: RailSectionHeaderFold
 }
 
 /**
@@ -29,15 +52,23 @@ interface RailSectionHeaderProps {
  * "Projects", "Quick chats"): 40px with 12px on top, the label 20px from the
  * Rail edge (Paper S2.0: in line with the row icons' left edge), an icon
  * button at the end on the row actions' right edge.
- * The row is not focusable; only its button is.
+ * The row is not focusable; only its buttons are.
+ *
+ * With `fold`, the label is a disclosure button: a chevron after it shows on
+ * hover or focus (and stays while folded), turning down when open. A folded
+ * section shows its row count and `marks` after the label, so folding never
+ * hides an agent waiting on the user. Enter or Space toggles; Left folds and
+ * Right unfolds, as on a Rail row. The header is not one of the rows Up and
+ * Down move through: like a row's own controls, it is a Tab stop.
  *
  * Collapsed Rail: the same 40px row holds a 20×1 `border` divider (see
- * {@link RailSectionDivider}).
+ * {@link RailSectionDivider}); every section's icons show there.
  */
 export function RailSectionHeader({
   label,
   children,
-  className
+  className,
+  fold
 }: RailSectionHeaderProps): React.JSX.Element {
   if (useRailCollapsed()) {
     return (
@@ -55,15 +86,152 @@ export function RailSectionHeader({
         // end (the row fill's 12px padding), right-aligned to that edge.
         // 12px start padding: the label starts on x 20, the left edge of the
         // 16px icons on the icon column (x = 28) in the rows under it.
-        'flex h-10 w-full select-none items-center justify-between gap-2 pt-3 pr-3 pl-3 whitespace-nowrap',
+        'group/section flex h-10 w-full select-none items-center justify-between gap-2 pt-3 pr-3 pl-3 whitespace-nowrap',
         RAIL_BLOCK_FADE_CLASS,
         className
       )}
     >
-      <h3 className="label-panel min-w-0 truncate">{label}</h3>
+      {fold ? (
+        <FoldLabel label={label} fold={fold} />
+      ) : (
+        <h3 className="label-panel min-w-0 truncate">{label}</h3>
+      )}
       {children}
     </div>
   )
+}
+
+function FoldLabel({
+  label,
+  fold
+}: {
+  label: string
+  fold: RailSectionHeaderFold
+}): React.JSX.Element {
+  const { open, onToggle, controls, count, marks } = fold
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <h3 className="flex min-w-0">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={controls}
+          data-testid={`rail-section-toggle-${label.toLowerCase()}`}
+          onClick={() => onToggle(!open)}
+          onKeyDown={(event) => {
+            const key = railRowKey(event)
+            if (key !== 'fold' && key !== 'unfold') return
+            event.preventDefault()
+            if (open !== (key === 'unfold')) onToggle(key === 'unfold')
+          }}
+          className={cn(
+            'group/toggle -mx-1 flex min-w-0 cursor-pointer items-center gap-1 rounded-sm px-1',
+            FOCUS_RING_CLASS
+          )}
+        >
+          <span className="label-panel min-w-0 truncate transition-colors duration-150 ease-out group-hover/toggle:text-foreground motion-reduce:transition-none">
+            {label}
+          </span>
+          <ChevronRight
+            size={12}
+            aria-hidden="true"
+            data-rail-section-chevron
+            className={cn(
+              'shrink-0 text-muted-foreground/70 transition-[transform,opacity] duration-150 ease-out motion-reduce:transition-none',
+              open
+                ? 'rotate-90 opacity-0 group-focus-within/section:opacity-100 group-hover/section:opacity-100'
+                : 'opacity-100'
+            )}
+          />
+        </button>
+      </h3>
+      {!open && count !== undefined && count > 0 && (
+        <span
+          data-testid={`rail-section-count-${label.toLowerCase()}`}
+          className="shrink-0 text-xs tabular-nums text-muted-foreground"
+        >
+          {count}
+        </span>
+      )}
+      {!open && marks}
+    </div>
+  )
+}
+
+/**
+ * What a folded section's header still shows of its rows: the live-work
+ * spinner when any of them is working, then the needs-you pill with every
+ * request in the section (a press opens the first). Nothing when quiet.
+ */
+export function RailSectionMarks({
+  activity,
+  attention,
+  onOpenNeedsYou
+}: {
+  activity: boolean
+  attention: number
+  onOpenNeedsYou: () => void
+}): React.JSX.Element | null {
+  if (!activity && attention <= 0) return null
+  return (
+    <span data-rail-section-marks className="flex shrink-0 items-center gap-2">
+      {activity && <RunningMark label="Section activity" title="Activity" />}
+      <NeedsYouButton count={attention} onOpen={onOpenNeedsYou} />
+    </span>
+  )
+}
+
+/** Id of the element holding a Rail section's list (the header's `aria-controls`). */
+export const railSectionListId = (section: RailSectionId): string => `rail-section-${section}-list`
+
+/**
+ * The fold of a projects section (Groups or Projects) for its header: open
+ * state, toggle, the folded row count and, folded, the marks of the projects
+ * it hides.
+ */
+export function useProjectsSectionFold(
+  section: 'groups' | 'projects',
+  projectIds: readonly string[],
+  count: number,
+  status: (projectId: string) => ProjectRowStatus,
+  openNeedsYou: (projectId: string) => void
+): RailSectionHeaderFold {
+  const { open, setOpen } = useRailSectionFold(section)
+  const summary = open ? null : projectsSectionMarks(projectIds, status)
+  return {
+    open,
+    onToggle: setOpen,
+    controls: railSectionListId(section),
+    count,
+    marks: summary && (
+      <RailSectionMarks
+        activity={summary.activity}
+        attention={summary.attention}
+        onOpenNeedsYou={() => {
+          if (summary.first) openNeedsYou(summary.first)
+        }}
+      />
+    )
+  }
+}
+
+/** A folded projects section's marks, summed over its projects' row status. */
+export function projectsSectionMarks(
+  projectIds: readonly string[],
+  status: (projectId: string) => ProjectRowStatus
+): { activity: boolean; attention: number; first: string | null } {
+  let activity = false
+  let attention = 0
+  let first: string | null = null
+  for (const id of projectIds) {
+    const row = status(id)
+    if (row.live === 'activity') activity = true
+    if (row.attentionCount > 0) {
+      attention += row.attentionCount
+      first ??= id
+    }
+  }
+  return { activity, attention, first }
 }
 
 /**
