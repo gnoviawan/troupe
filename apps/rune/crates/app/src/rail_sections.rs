@@ -4,7 +4,8 @@
 //! this device until the record is read. The collapsed rail shows every section (its headers
 //! are dividers), and while the filter is open every section shows its matches and a press
 //! saves nothing. A folded header keeps its row count, the live-work spinner and the needs-you
-//! pill, so folding never hides an agent waiting on the user.
+//! pill; on a narrow rail the count and the spinner give way, never the pill, so folding never
+//! hides an agent waiting on the user.
 
 use model::chat_activity::LiveState;
 use model::projects::Project;
@@ -101,40 +102,58 @@ pub(crate) fn chat_marks<'a>(ix: &RailIndex, ids: impl IntoIterator<Item = &'a s
     marks
 }
 
+/// `flex-shrink` of the box holding a folded header's count and of the one holding its spinner
+/// (`COUNT_SHRINK_CLASS`, `ACTIVITY_SHRINK_CLASS`). Overflow splits by shrink x width, so against
+/// the title's 1 these give way in turn: the count's box empties before the spinner's loses a
+/// thousandth of a point, and the spinner's before the title loses one.
+const COUNT_SHRINK: f32 = 10_000_000_000.0;
+const ACTIVITY_SHRINK: f32 = 1_000_000.0;
+/// The spinner's box is this much wider than its 18 px mark (and gives it back as a negative
+/// margin, so the header does not move): the share of the overflow it takes while the count's
+/// box empties is far below it, and the mark wraps away only once the box itself gives way.
+/// Browsers snap that share away (layout units are 1/64 px); Rune's wrap test is exact.
+const ACTIVITY_SLACK: f32 = 0.5;
+
+/// One soft mark of a folded header (`SoftMark`) in a one-line box that wraps and clips its
+/// second line, after a 0 px spacer, so the mark drops out whole instead of showing cut once the
+/// box is narrower than it. The 6 px lead is inside the box, so a mark that gave way leaves no
+/// gap.
+fn soft_mark(key: String, shrink: f32, mark: El) -> El {
+    row()
+        .key(key)
+        .h(20.0)
+        .min_w(0.0)
+        .shrink_by(shrink)
+        .flex_wrap()
+        .items_center()
+        .clip_y()
+        .child(el().w(0.0).h(20.0))
+        .child(row().h(20.0).pl(6.0).items_center().child(mark))
+}
+
 /// A folded header's marks after its title (`RailSectionMarks`): the row count, the spinner,
-/// then the needs-you pill. The title never shrinks: on a narrow header the marks give way, each
-/// whole, the count and the spinner first, then the pill. Each group sits in a one-line box that
-/// wraps and clips its second line, after a 0 px spacer, so a mark that does not fit drops out
-/// instead of showing cut; the count and spinner box's 999 shrink empties it before the pill's
-/// box shrinks.
+/// then the needs-you pill. The pill never gives way: folding must not hide an agent waiting on
+/// the user. On a narrow header the count drops out first, then the spinner (each whole, see
+/// [`soft_mark`]), and only then does the title truncate. The default 248 px rail shows the
+/// title and all three; the 180 px minimum keeps the pill and the header's buttons, the title
+/// cut with "…".
 fn marks_view(t: &'static Tokens, id: &str, count: usize, marks: Marks) -> Vec<El> {
     let mut out = Vec::new();
-    if count > 0 || marks.activity {
-        let mut soft = row()
-            .key(format!("rail-section-soft-marks-{id}"))
-            .h(20.0)
-            .min_w(0.0)
-            .shrink_by(999.0)
-            .flex_wrap()
-            .items_center()
-            .clip_y()
-            .child(el().w(0.0).h(20.0));
-        if count > 0 {
-            soft = soft.child(
-                row().h(20.0).items_center().child(
-                    text(count.to_string())
-                        .key(format!("rail-section-count-{id}"))
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(t.colors.muted_foreground)
-                        .single_line(),
-                ),
-            );
-        }
-        if marks.activity {
-            let pad = if count > 0 { 6.0 } else { 0.0 };
-            soft = soft.child(row().h(20.0).pl(pad).items_center().child(shell::running_mark(t, "Section activity", "Activity")));
-        }
-        out.push(soft);
+    if count > 0 {
+        let count = text(count.to_string())
+            .key(format!("rail-section-count-{id}"))
+            .font(sans(12.0, 400.0, 16.0))
+            .color(t.colors.muted_foreground)
+            .single_line();
+        out.push(soft_mark(format!("rail-section-count-box-{id}"), COUNT_SHRINK, count));
+    }
+    if marks.activity {
+        let spinner = shell::running_mark(t, "Section activity", "Activity");
+        let boxed = soft_mark(format!("rail-section-activity-box-{id}"), ACTIVITY_SHRINK, spinner)
+            // The 6 px lead and the 12 px spinner.
+            .flex_basis(6.0 + 12.0 + ACTIVITY_SLACK)
+            .mr(-ACTIVITY_SLACK);
+        out.push(boxed);
     }
     if let Some(pill) = shell::needs_you_pill(t, marks.attention) {
         let first = marks.first;
@@ -143,23 +162,8 @@ fn marks_view(t: &'static Tokens, id: &str, count: usize, marks: Marks) -> Vec<E
             Some((None, Some(chat))) => s.open_chat(chat),
             _ => {}
         });
-        // 2 px above and below the 20 px line keep the pill's focus ring inside the clip; the
-        // 4 px gap puts a wrapped pill wholly below it.
-        out.push(
-            row()
-                .key(format!("rail-section-marks-{id}"))
-                .my(-2.0)
-                .h(24.0)
-                .py(2.0)
-                .min_w(0.0)
-                .shrink()
-                .gap(4.0)
-                .flex_wrap()
-                .items_center()
-                .clip_y()
-                .child(el().w(0.0).h(20.0))
-                .child(pill),
-        );
+        // Never shrinks; nothing clips it, so its focus ring shows whole.
+        out.push(row().key(format!("rail-section-marks-{id}")).h(20.0).pl(6.0).items_center().child(pill));
     }
     out
 }
@@ -190,7 +194,8 @@ pub(crate) fn header(
             true
         })
         .on_press(move |s: &mut State| s.set_rail_section_open(id, !open));
-    let mut lead = row().gap(6.0).items_center().min_w(0.0).child(toggle);
+    // No gap: each mark brings its own 6 px lead, so a mark that gave way leaves no space.
+    let mut lead = row().items_center().min_w(0.0).child(toggle);
     if !open {
         lead = lead.children(marks_view(t, id, count, marks()));
     }

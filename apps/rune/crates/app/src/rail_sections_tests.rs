@@ -238,39 +238,76 @@ fn a_folded_quick_chats_header_spins_for_a_chat_waiting_mid_turn() {
     assert!(rt.elements().iter().any(|e| !e.exiting && e.label.as_deref() == Some("Section activity")), "the spinner shows");
 }
 
-/// The folded Projects header at a rail width: the toggle, count, pill and the first header
-/// button (the filter).
-fn folded_header_at(width: f64) -> (rune::ElementInfo, rune::ElementInfo, rune::ElementInfo, rune::ElementInfo) {
+/// The folded Projects header at a rail width (`rail-section-header.test.tsx` lays React's out
+/// by hand): the toggle, the count, the spinner, the pill and the first header button (the
+/// filter).
+struct Folded {
+    toggle: rune::ElementInfo,
+    count: rune::ElementInfo,
+    spinner: rune::ElementInfo,
+    pill: rune::ElementInfo,
+    first_button: rune::ElementInfo,
+}
+
+fn folded_header_at(width: f64) -> Folded {
     let mut s = shared_layout_state(2);
     activity(&mut s, json!({ "chat-1": record(false, true, Some("p-a")), "chat-0": record(true, false, Some("p-a")) }));
     s.layout.record.rail_width = width;
     let mut rt = runtime_with(s, (1280.0, 800.0));
     tap(&mut rt, "rail-section-toggle-projects");
     settle(&mut rt);
-    (
-        element(&rt, "rail-section-toggle-projects"),
-        element(&rt, "rail-section-count-projects"),
-        element(&rt, "rail-section-needs-you-projects"),
-        element(&rt, crate::rail_filter::FILTER_TOGGLE),
-    )
+    let spinner = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.label.as_deref() == Some("Section activity"))
+        .expect("the spinner");
+    Folded {
+        toggle: element(&rt, "rail-section-toggle-projects"),
+        count: element(&rt, "rail-section-count-projects"),
+        spinner,
+        pill: element(&rt, "rail-section-needs-you-projects"),
+        first_button: element(&rt, crate::rail_filter::FILTER_TOGGLE),
+    }
 }
 
-/// QA 2026-12-20 (React): folded with count, spinner and pill, the title truncated. The title
-/// never shrinks; the marks give way whole, the count and spinner before the pill.
+/// QA 2026-12-20 (React): folded with count, spinner and pill, the title truncated; then at the
+/// 180 px minimum the pill dropped out, hiding an agent waiting on the user. The pill never gives
+/// way: the count goes first, then the spinner, each whole, and only then is the title cut.
 #[test]
-fn a_folded_headers_title_keeps_its_width_and_the_marks_give_way() {
-    let (toggle, count, pill, add) = folded_header_at(248.0);
+fn a_folded_headers_pill_stays_and_the_count_spinner_then_title_give_way() {
+    let wide = folded_header_at(248.0);
     let line = |e: &rune::ElementInfo| e.rect[1] + e.rect[3] / 2.0;
-    let on_line = |e: &rune::ElementInfo| (line(e) - line(&toggle)).abs() < 4.0;
+    let mid = line(&wide.toggle);
+    // A mark that does not fit wraps below the clipped line instead of showing cut.
+    let shown = |e: &rune::ElementInfo| (line(e) - mid).abs() < 4.0;
     // The default rail shows them all, clear of the header's buttons.
-    assert!(on_line(&count) && on_line(&pill), "count {:?} pill {:?} toggle {:?}", count.rect, pill.rect, toggle.rect);
-    assert!(pill.rect[0] + pill.rect[2] <= add.rect[0], "pill {:?} add {:?}", pill.rect, add.rect);
-
-    let (narrow, count, pill, add) = folded_header_at(180.0);
-    assert_eq!(narrow.rect[2], toggle.rect[2], "the title keeps its width");
-    // The marks that do not fit wrap below the clipped line instead of showing cut.
-    for e in [&count, &pill] {
-        assert!(!on_line(e) || e.rect[0] + e.rect[2] <= add.rect[0], "{:?} {:?}", e.key, e.rect);
+    for e in [&wide.count, &wide.spinner, &wide.pill] {
+        assert!(shown(e), "{:?} {:?} toggle {:?}", e.key, e.rect, wide.toggle.rect);
     }
-    assert!(narrow.rect[0] + narrow.rect[2] <= add.rect[0], "the title stays clear of the header's buttons");
+    assert!(wide.pill.rect[0] + wide.pill.rect[2] <= wide.first_button.rect[0], "pill {:?} button {:?}", wide.pill.rect, wide.first_button.rect);
+
+    let mut saw = [false; 4];
+    for width in (180..=248).rev().step_by(2) {
+        let f = folded_header_at(f64::from(width));
+        let at = format!("at {width}: toggle {:?} count {:?} spinner {:?} pill {:?}", f.toggle.rect, f.count.rect, f.spinner.rect, f.pill.rect);
+        // The pill always shows whole, clear of the header's buttons.
+        assert!(shown(&f.pill), "the pill shows {at}");
+        assert!((f.pill.rect[2] - wide.pill.rect[2]).abs() < 0.01, "the pill is whole {at}");
+        assert!(f.pill.rect[0] + f.pill.rect[2] <= f.first_button.rect[0], "the pill clears the buttons {at}");
+        assert!(f.toggle.rect[0] + f.toggle.rect[2] <= f.first_button.rect[0], "the title clears the buttons {at}");
+        let cut = f.toggle.rect[2] < wide.toggle.rect[2] - 0.01;
+        // The order they give way in: the count, then the spinner, then the title.
+        if shown(&f.count) {
+            assert!(shown(&f.spinner) && !cut, "the count goes first {at}");
+        }
+        if shown(&f.spinner) {
+            assert!(!cut, "the spinner goes before the title is cut {at}");
+        }
+        saw[usize::from(shown(&f.count)) + usize::from(shown(&f.spinner)) + usize::from(!cut)] = true;
+        if width == 180 {
+            assert!(cut && f.toggle.rect[2] > 0.0, "the 180 px rail cuts the title {at}");
+        }
+    }
+    // Every step showed up: all, no count, no spinner, and a cut title.
+    assert_eq!(saw, [true; 4], "states seen (shown marks + whole title)");
 }

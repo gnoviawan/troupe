@@ -116,9 +116,12 @@ function FoldLabel({
 }): React.JSX.Element {
   const { open, onToggle, controls, count, marks } = fold
   return (
-    <div className="flex min-w-0 items-center gap-1.5">
-      {/* Never shrinks: the marks after it give way first (`RailSectionMarks`). */}
-      <h3 className="flex shrink-0">
+    // No gap: each mark brings its own 6px lead, so a mark that gave way
+    // leaves no space behind.
+    <div className="flex min-w-0 items-center">
+      {/* Shrinks (truncating the label) only once the count and the spinner
+        are gone; the needs-you pill never gives way (`RailSectionMarks`). */}
+      <h3 className="flex min-w-0">
         <button
           type="button"
           aria-expanded={open}
@@ -167,18 +170,56 @@ function FoldLabel({
 }
 
 /**
+ * `flex-shrink` of the box holding a folded header's count and of the one
+ * holding its spinner. Overflow splits by shrink × width, so against the
+ * label's 1 these give way in turn: the count's box empties before the
+ * spinner's loses a thousandth of a pixel, and the spinner's before the label
+ * loses one (shares a browser snaps to 0 at its 1/64px layout unit). Rune's
+ * `rail_sections.rs` uses the same factors.
+ */
+const COUNT_SHRINK_CLASS = 'shrink-[10000000000]'
+const ACTIVITY_SHRINK_CLASS = 'shrink-[1000000]'
+
+/**
+ * One soft mark of a folded header in a one-line box that wraps and clips its
+ * second line, after a 0px spacer, so the mark drops out whole instead of
+ * showing cut once the box is narrower than it. The 6px lead is inside the
+ * box, so a mark that gave way leaves no gap.
+ */
+function SoftMark({
+  shrinkClass,
+  children,
+  ...props
+}: {
+  shrinkClass: string
+  children: React.ReactNode
+} & Omit<React.ComponentPropsWithoutRef<'span'>, 'children' | 'className'>): React.JSX.Element {
+  return (
+    <span
+      className={cn(
+        'flex h-5 min-w-0 flex-wrap content-start items-center overflow-hidden',
+        shrinkClass
+      )}
+      {...props}
+    >
+      <span aria-hidden="true" className="h-5 w-0" />
+      <span className="flex h-5 items-center pl-1.5">{children}</span>
+    </span>
+  )
+}
+
+/**
  * What a folded section's header still shows of its rows: the row count, the
  * live-work spinner when any of them is working, then the needs-you pill with
  * every request in the section (a press opens the first). Nothing when empty
  * and quiet.
  *
- * The label never shrinks: on a narrow header the marks give way, each whole,
- * the count and the spinner first, then the pill. Each group sits in a
- * one-line box that wraps and clips its second line, after a 0px spacer, so
- * a mark that does not fit drops out instead of showing cut; the count and
- * spinner box's 999 shrink empties it before the pill's box shrinks. The
- * default 248px Rail shows all three; the 180px minimum keeps the label and
- * the three header buttons, and no marks.
+ * The needs-you pill never gives way: folding must not hide an agent waiting
+ * on the user. On a narrow header the count drops out first, then the
+ * spinner (each whole, see {@link SoftMark}), and only then does the label
+ * truncate. The default 248px Rail shows the label and all three; the 180px
+ * minimum keeps the pill and the three header buttons, the label cut with
+ * "…".
  */
 export function RailSectionMarks({
   section,
@@ -199,36 +240,23 @@ export function RailSectionMarks({
   if (!counted && !activity && attention <= 0) return null
   return (
     <>
-      {(counted || activity) && (
-        <span
-          data-rail-section-soft-marks
-          className="flex h-5 min-w-0 shrink-[999] flex-wrap content-start items-center overflow-hidden"
-        >
-          <span aria-hidden="true" className="h-5 w-0" />
-          {counted && (
-            <span
-              data-testid={`rail-section-count-${section}`}
-              className="flex h-5 items-center text-xs tabular-nums text-muted-foreground"
-            >
-              {count}
-            </span>
-          )}
-          {activity && (
-            <span className={cn('flex h-5 items-center', counted && 'pl-1.5')}>
-              <RunningMark label="Section activity" title="Activity" />
-            </span>
-          )}
-        </span>
+      {counted && (
+        <SoftMark shrinkClass={COUNT_SHRINK_CLASS} data-rail-section-count-box>
+          <span
+            data-testid={`rail-section-count-${section}`}
+            className="text-xs tabular-nums text-muted-foreground"
+          >
+            {count}
+          </span>
+        </SoftMark>
+      )}
+      {activity && (
+        <SoftMark shrinkClass={ACTIVITY_SHRINK_CLASS} data-rail-section-activity-box>
+          <RunningMark label="Section activity" title="Activity" />
+        </SoftMark>
       )}
       {attention > 0 && (
-        // 2px above and below the 20px line (and 1px at the end) keep the
-        // pill's focus ring inside the clip; the 4px row gap puts a wrapped
-        // pill wholly below it.
-        <span
-          data-rail-section-marks
-          className="-my-0.5 flex h-6 min-w-0 flex-wrap content-start items-center gap-1 overflow-hidden py-0.5 pr-px"
-        >
-          <span aria-hidden="true" className="h-5 w-0" />
+        <span data-rail-section-marks className="flex h-5 shrink-0 items-center pl-1.5">
           <NeedsYouButton count={attention} onOpen={onOpenNeedsYou} />
         </span>
       )}
