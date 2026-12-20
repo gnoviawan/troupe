@@ -20,11 +20,14 @@ import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
+import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.StopSubagentPayload
 import dev.usetroupe.android.core.model.WsMethods
+import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonPrimitive
@@ -43,6 +46,9 @@ interface HostWorkspace {
     /** The chat index arrived once; until then an empty [chats] is not a first day. */
     val chatsLoaded: StateFlow<Boolean>
     val agentEntries: StateFlow<List<ComposerAgentEntry>>
+
+    /** The host's files, search and git routes, over `http.invoke` on this host's `/ws`. */
+    val files: WorkspaceApi
 
     fun selectProject(projectId: ProjectId?)
 
@@ -120,6 +126,7 @@ class DomainWorkspace(
     override val chats: StateFlow<List<ChatSummary>> get() = domain.chats.chats
     override val chatsLoaded: StateFlow<Boolean> get() = domain.chats.loaded
     override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
+    override val files: WorkspaceApi = HttpWorkspaceApi(WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) })
 
     override fun selectProject(projectId: ProjectId?) = domain.projects.select(projectId)
 
