@@ -57,15 +57,25 @@ function area(el) {
   return Math.max(1, width) * Math.max(1, height)
 }
 
+// The accessibility tree reports transcript text with invisible bidi isolates
+// (U+2066..U+2069) around runs such as `chunk-1` or `[DONE`, so matching
+// strips format characters and compares what a person reads.
+const visible = (value) => (value ?? '').replace(/\p{Cf}/gu, '')
+
 function findElement(elements, match) {
   const candidates = elements.filter((el) => {
     if (match.key && el.key !== match.key) return false
     if (match.keyPrefix && !el.key?.startsWith(match.keyPrefix)) return false
     if (match.keySuffix && !el.key?.endsWith(match.keySuffix)) return false
     if (match.role && el.role !== match.role) return false
-    if (match.text !== undefined && el.text !== match.text && el.label !== match.text) return false
+    if (
+      match.text !== undefined &&
+      visible(el.text) !== match.text &&
+      visible(el.label) !== match.text
+    )
+      return false
     if (match.contains) {
-      const haystack = `${el.text ?? ''}\n${el.label ?? ''}`
+      const haystack = `${visible(el.text)}\n${visible(el.label)}`
       if (!haystack.includes(match.contains)) return false
     }
     return true
@@ -329,7 +339,7 @@ async function sendComposer(base, text) {
     return
   } catch (firstTimeout) {
     const field = findElement(await tree(), { key: `${base}-field` })
-    const draftHeld = field && `${field.text ?? ''}`.includes(text)
+    const draftHeld = field && visible(field.text).includes(text)
     if (!draftHeld) {
       await poll('a late streamed fake-agent chunk', { contains: 'chunk-1' }, 10_000)
       return
