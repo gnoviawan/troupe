@@ -156,6 +156,9 @@ pub enum ThreadControlError {
     UnknownApproval(String),
     ApprovalOption(String),
     AnswerInTroupe(String),
+    /// The chat is a crew member's home chat and the member or the crew is
+    /// paused, so the host starts no turn on it.
+    Paused(crate::crew::PausedTurn),
     Failed(String),
 }
 
@@ -178,6 +181,7 @@ impl ThreadControlError {
             Self::UnknownApproval(_) => "unknown_approval",
             Self::ApprovalOption(_) => "invalid_option",
             Self::AnswerInTroupe(_) => "answer_in_troupe",
+            Self::Paused(_) => crate::crew::PausedTurn::CODE,
             Self::Failed(_) => "failed",
         }
     }
@@ -227,6 +231,10 @@ impl ThreadControlError {
                 "Request {id} is answered only in Troupe itself. Ask the user to answer it there."
             ),
             Self::ReopenFailed(id, reason) => format!("Chat {id} could not reopen: {reason}"),
+            Self::Paused(paused) => format!(
+                "The message was not sent: {paused}. Ask the user to resume it in Troupe, \
+                 then send again."
+            ),
             Self::Failed(reason) => reason.clone(),
         }
     }
@@ -831,17 +839,20 @@ impl ThreadControl {
             "thread-control",
         )
         .await
-        .map_err(|error| {
-            if is_busy(&error) {
-                return ThreadControlError::Busy(chat.0.clone());
-            }
-            match error {
-                PromptTurnError::NotOwned => ThreadControlError::Stopped(chat.0.clone()),
-                PromptTurnError::Failed(reason) => ThreadControlError::Failed(reason),
-                PromptTurnError::Paused(paused) => ThreadControlError::Failed(paused.to_string()),
-                PromptTurnError::Busy { .. } => ThreadControlError::Busy(chat.0.clone()),
-            }
-        })
+        .map_err(|error| turn_refusal(chat, error))
+    }
+}
+
+/// What a caller reads when `chat` did not take a turn.
+fn turn_refusal(chat: &SessionId, error: PromptTurnError) -> ThreadControlError {
+    if is_busy(&error) {
+        return ThreadControlError::Busy(chat.0.clone());
+    }
+    match error {
+        PromptTurnError::NotOwned => ThreadControlError::Stopped(chat.0.clone()),
+        PromptTurnError::Failed(reason) => ThreadControlError::Failed(reason),
+        PromptTurnError::Paused(paused) => ThreadControlError::Paused(paused),
+        PromptTurnError::Busy { .. } => ThreadControlError::Busy(chat.0.clone()),
     }
 }
 

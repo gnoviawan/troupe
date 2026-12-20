@@ -101,3 +101,60 @@ async fn an_unknown_or_let_go_member_and_an_unknown_agent_are_not_found() {
         assert_eq!(refused.code(), "not_found");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_that_loses_its_hire_to_a_let_go_and_rehire_is_deleted() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    hire(&store, "ana");
+    let saved_before = host.persistence.list_sessions().len();
+    let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let swapped = std::sync::atomic::AtomicBool::new(false);
+    // The agent is resolved after the open bound itself to the first hire:
+    // letting Ana go and hiring her again here is the race of a let-go and
+    // a rehire while the agent starts.
+    let resolve = |agent: &str| {
+        if !swapped.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            store.let_go("ana").unwrap();
+            store
+                .upsert_member(test_member("ana"), Some("The second Ana.".to_string()))
+                .unwrap();
+        }
+        (agent == "claude-acp").then(|| config.clone())
+    };
+
+    let lost = open_member_chat(&host.acp, &store, "ana", &resolve)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &lost,
+            OpenMemberChatError::Crew(CrewError::UnknownMember(_))
+        ),
+        "{lost:?}"
+    );
+    assert_eq!(store.state().member("ana").unwrap().chat_id, None);
+    assert!(
+        host.acp.list_agents().is_empty(),
+        "the losing launch's agent is stopped"
+    );
+    assert_eq!(
+        host.persistence.list_sessions().len(),
+        saved_before,
+        "the losing launch's chat is deleted"
+    );
+
+    let second = open_member_chat(&host.acp, &store, "ana", &resolve)
+        .await
+        .expect("the new hire opens its own chat");
+    assert_eq!(
+        store.member_of_chat(&second),
+        Some(MemberId::parse("ana").unwrap())
+    );
+    for agent in host.acp.list_agents() {
+        let _ = host.acp.kill(&agent).await;
+    }
+}

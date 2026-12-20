@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! A crew member's home chat through the shared prompt-turn service: the
 //! agent receives the member's role on a turn a client sends and on one the
-//! host starts (`send_to_chat` and Troupe MCP reach it through
-//! `chat_turn::start_text_turn`), the transcript keeps only what was sent,
-//! and a paused member refuses the host's turns but not the user's.
+//! host starts (`chat_turn::start_text_turn`, which Troupe MCP threads use),
+//! the transcript keeps only what was sent, and a paused member refuses the
+//! host's turns but not the user's. `send_to_chat` never reaches a member
+//! chat: see `worker_chats::crew_loop_tests`.
 //!
 //! The installed Crew store is shared by the test binary, so each test uses
 //! its own member and chat ids.
@@ -57,9 +58,11 @@ async fn member_chat(member: &str, chat: &str, role: &str) -> Env {
     let prompts =
         acp.install_test_agent_capturing_prompts(agent.clone(), HashSet::from([chat.to_string()]));
     let crew = crate::crew::installed_for_test();
-    crew.upsert_member(crate::crew::test_member(member), Some(role.to_string()))
+    let view = crew
+        .upsert_member(crate::crew::test_member(member), Some(role.to_string()))
         .unwrap();
-    crew.set_member_chat(&MemberId::parse(member).unwrap(), Some(chat))
+    let hired_at = view.state.member(member).unwrap().created_at;
+    crew.set_member_chat(&MemberId::parse(member).unwrap(), hired_at, Some(chat))
         .unwrap();
     Env {
         acp,
@@ -108,7 +111,7 @@ impl Env {
             &self.agent,
             &self.chat,
             text.to_string(),
-            "worker-chat",
+            "host",
             "crew-test",
         )
         .await

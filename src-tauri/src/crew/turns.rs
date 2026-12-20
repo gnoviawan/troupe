@@ -8,8 +8,12 @@
 //!
 //! While the member is paused, or the whole crew is paused until a time
 //! still ahead, the host starts no turn on the chat; a person still can.
+//!
+//! Admission decides from the in-memory index; only the ROLE.md read
+//! touches the disk, on a blocking thread.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::model::{CrewState, MemberId};
 use super::store::{now_ms, CrewStore};
@@ -21,6 +25,8 @@ use crate::web::prompt_turn::TurnOrigin;
 #[derive(Debug, Default)]
 pub(super) struct ChatIndex {
     members: HashMap<String, IndexedMember>,
+    /// Let-go members' chats: the member and its parked folder name.
+    retained: HashMap<String, (MemberId, Option<String>)>,
     paused_until: Option<u64>,
 }
 
@@ -47,10 +53,29 @@ impl ChatIndex {
                 ))
             })
             .collect();
+        let retained = state
+            .retained_chats
+            .iter()
+            .filter_map(|kept| {
+                let id = MemberId::parse(&kept.member_id).ok()?;
+                Some((kept.chat_id.clone(), (id, kept.home.clone())))
+            })
+            .collect();
         Self {
             members,
+            retained,
             paused_until: state.paused_until,
         }
+    }
+
+    /// The member whose home chat `chat` is.
+    pub(super) fn member(&self, chat: &str) -> Option<MemberId> {
+        self.members.get(chat).map(|member| member.id.clone())
+    }
+
+    /// The let-go member whose chat `chat` was, and its parked folder name.
+    pub(super) fn retained(&self, chat: &str) -> Option<(MemberId, Option<String>)> {
+        self.retained.get(chat).cloned()
     }
 }
 
@@ -98,27 +123,39 @@ impl CrewStore {
     /// The member whose home chat is `chat`.
     #[must_use]
     pub fn member_of_chat(&self, chat: &str) -> Option<MemberId> {
-        self.chat_index()
-            .members
-            .get(chat)
-            .map(|member| member.id.clone())
+        self.chat_index().member(chat)
     }
 
     /// Admit a turn on `chat`. `Ok(None)`: the chat is no member's, or the
     /// member's ROLE.md is blank, so the turn goes as sent. `Ok(Some)`: the
-    /// role block the turn carries. `Err`: a host turn while the member or
-    /// the crew is paused.
-    pub fn admit_turn(&self, chat: &str, origin: TurnOrigin) -> Result<Option<String>, PausedTurn> {
-        self.admit_turn_at(chat, origin, now_ms())
+    /// role block the turn carries, read fresh from ROLE.md on a blocking
+    /// thread. `Err`: a host turn while the member or the crew is paused.
+    pub async fn admit_turn(
+        self: &Arc<Self>,
+        chat: &str,
+        origin: TurnOrigin,
+    ) -> Result<Option<String>, PausedTurn> {
+        let Some(member) = self.admit_turn_at(chat, origin, now_ms())? else {
+            return Ok(None);
+        };
+        let store = Arc::clone(self);
+        match tokio::task::spawn_blocking(move || store.role_block(&member)).await {
+            Ok(role) => Ok(role),
+            Err(error) => {
+                log::warn!("[crew] the role read of a member turn did not finish: {error}");
+                Ok(None)
+            }
+        }
     }
 
-    /// [`Self::admit_turn`] at `now` (epoch ms).
+    /// The admission decision of [`Self::admit_turn`] at `now` (epoch ms),
+    /// with no disk read: the member whose role the turn carries.
     pub fn admit_turn_at(
         &self,
         chat: &str,
         origin: TurnOrigin,
         now: u64,
-    ) -> Result<Option<String>, PausedTurn> {
+    ) -> Result<Option<MemberId>, PausedTurn> {
         let (member, paused_until) = {
             let index = self.chat_index();
             let Some(member) = index.members.get(chat).cloned() else {
@@ -147,11 +184,18 @@ impl CrewStore {
                 });
             }
         }
-        let role = self.homes().read_role(&member.id);
+        Ok(Some(member.id))
+    }
+
+    /// The role block for `member`'s turn, or `None` when its ROLE.md is
+    /// blank or unreadable. Blocking.
+    #[must_use]
+    pub fn role_block(&self, member: &MemberId) -> Option<String> {
+        let role = self.homes().read_role(member);
         if role.text.trim().is_empty() {
-            return Ok(None);
+            return None;
         }
-        Ok(Some(role_envelope(&member.id, &role.text)))
+        Some(role_envelope(member, &role.text))
     }
 }
 

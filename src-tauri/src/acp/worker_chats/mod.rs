@@ -93,6 +93,9 @@ pub enum WorkerChatError {
     Stopped(String),
     /// A stopped chat could not be restored; includes the recovery reason.
     ReopenFailed(String, String),
+    /// The chat is a crew member's home chat and the member or the crew is
+    /// paused, so the host starts no turn on it.
+    Paused(crate::crew::PausedTurn),
     Failed(String),
 }
 
@@ -112,6 +115,7 @@ impl WorkerChatError {
             Self::Busy(_) => "busy",
             Self::Stopped(_) => "stopped",
             Self::ReopenFailed(..) => "reopen_failed",
+            Self::Paused(_) => crate::crew::PausedTurn::CODE,
             Self::Failed(_) => "failed",
         }
     }
@@ -159,6 +163,10 @@ impl WorkerChatError {
                  start_chat and pass what it needs, or ask the user to reopen chat {id}."
             ),
             Self::ReopenFailed(id, reason) => format!("Chat {id} could not reopen: {reason}"),
+            Self::Paused(paused) => format!(
+                "The message was not sent: {paused}. Ask the user to resume it in Troupe, \
+                 then send again."
+            ),
             Self::Failed(reason) => reason.clone(),
         }
     }
@@ -612,17 +620,20 @@ impl WorkerChats {
             "worker-chats",
         )
         .await
-        .map_err(|error| {
-            if is_busy(&error) {
-                return WorkerChatError::Busy(session_id.0.clone());
-            }
-            match error {
-                PromptTurnError::NotOwned => WorkerChatError::Stopped(session_id.0.clone()),
-                PromptTurnError::Failed(reason) => WorkerChatError::Failed(reason),
-                PromptTurnError::Paused(paused) => WorkerChatError::Failed(paused.to_string()),
-                PromptTurnError::Busy { .. } => WorkerChatError::Busy(session_id.0.clone()),
-            }
-        })
+        .map_err(|error| turn_refusal(session_id, error))
+    }
+}
+
+/// What a caller reads when `session_id` did not take a turn.
+fn turn_refusal(session_id: &SessionId, error: PromptTurnError) -> WorkerChatError {
+    if is_busy(&error) {
+        return WorkerChatError::Busy(session_id.0.clone());
+    }
+    match error {
+        PromptTurnError::NotOwned => WorkerChatError::Stopped(session_id.0.clone()),
+        PromptTurnError::Failed(reason) => WorkerChatError::Failed(reason),
+        PromptTurnError::Paused(paused) => WorkerChatError::Paused(paused),
+        PromptTurnError::Busy { .. } => WorkerChatError::Busy(session_id.0.clone()),
     }
 }
 
@@ -710,6 +721,10 @@ mod real_loop_tests;
 #[cfg(test)]
 #[path = "reopen_loop_tests.rs"]
 mod reopen_loop_tests;
+
+#[cfg(test)]
+#[path = "crew_loop_tests.rs"]
+mod crew_loop_tests;
 
 #[cfg(test)]
 #[path = "tests.rs"]

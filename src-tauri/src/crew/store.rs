@@ -15,7 +15,8 @@ use super::home::{CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroup, CrewMember, CrewState,
-    MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS, MAX_PENDING_MOVES,
+    MemberId, PendingMove, RetainedChat, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
+    MAX_PENDING_MOVES, MAX_RETAINED_CHATS,
 };
 use super::turns::ChatIndex;
 use crate::acp::atomic_file;
@@ -56,6 +57,10 @@ pub struct CrewStore {
     state: Mutex<CrewState>,
     /// Derived from `state` each time it is stored.
     chats: Mutex<ChatIndex>,
+    /// The newest `createdAt` handed out, so a member re-hired in the same
+    /// millisecond it was let go still gets a new one: an open bound to the
+    /// old hire can never commit to the new one.
+    last_hire: Mutex<u64>,
     committed_view: Mutex<CrewView>,
     listeners: Mutex<Vec<Listener>>,
 }
@@ -114,6 +119,14 @@ impl CrewStore {
             read_only,
             writer: Mutex::new(()),
             chats: Mutex::new(ChatIndex::of(&state)),
+            last_hire: Mutex::new(
+                state
+                    .members
+                    .iter()
+                    .map(|member| member.created_at)
+                    .max()
+                    .unwrap_or(0),
+            ),
             state: Mutex::new(state),
             listeners: Mutex::new(Vec::new()),
         }
@@ -236,7 +249,7 @@ impl CrewStore {
         }
         member.created_at = existing
             .as_ref()
-            .map_or_else(now_ms, |stored| stored.created_at);
+            .map_or_else(|| self.next_hire(), |stored| stored.created_at);
         member.chat_id = existing.and_then(|stored| stored.chat_id);
         let new_role = role.as_deref().filter(|role| {
             let current = self.homes.read_role(&id);
@@ -293,8 +306,23 @@ impl CrewStore {
             .homes
             .plan_let_go(&member_id, now_ms())
             .map_err(|error| io_error("planning let-go", &error))?;
+        let chat = next.member(id).and_then(|member| member.chat_id.clone());
         if !next.remove_member(id) {
             return Err(CrewError::UnknownMember(id.to_string()));
+        }
+        if let Some(chat_id) = chat {
+            // The chat stays: it reopens in the parked folder from now on.
+            next.retained_chats.retain(|kept| kept.chat_id != chat_id);
+            next.retained_chats.push(RetainedChat {
+                chat_id,
+                member_id: id.to_string(),
+                home: parked.clone(),
+            });
+            let over = next.retained_chats.len().saturating_sub(MAX_RETAINED_CHATS);
+            if over > 0 {
+                log::warn!("[crew] forgot the {over} oldest let-go chats; they no longer reopen");
+                next.retained_chats.drain(..over);
+            }
         }
         if let Some(name) = &parked {
             next.pending_moves.push(PendingMove {
@@ -326,12 +354,15 @@ impl CrewStore {
         Ok(self.announce())
     }
 
-    /// Record `chat` as the member's home chat, or forget it (`None`). Only
-    /// the host calls this: an upsert keeps the stored chat. A chat already
-    /// another member's is refused.
+    /// Record `chat` as the home chat of the member `id` hired at `hire`
+    /// (its `createdAt`), or forget it (`None`). Only the host calls this:
+    /// an upsert keeps the stored chat. Refused as an unknown member when
+    /// that hire was let go, even if the id was hired again; refused when
+    /// the chat is another member's, or a let-go member's.
     pub fn set_member_chat(
         &self,
         id: &MemberId,
+        hire: u64,
         chat: Option<&str>,
     ) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
@@ -347,14 +378,27 @@ impl CrewStore {
                     holder.id
                 )));
             }
+            if let Some(kept) = next.retained_chats.iter().find(|kept| kept.chat_id == chat) {
+                return Err(CrewError::Invalid(format!(
+                    "that chat is the home chat of {}, who was let go",
+                    kept.member_id
+                )));
+            }
         }
         let member = next
             .members
             .iter_mut()
-            .find(|member| member.id == id.as_str())
+            .find(|member| member.id == id.as_str() && member.created_at == hire)
             .ok_or_else(|| CrewError::UnknownMember(id.to_string()))?;
         member.chat_id = chat.map(str::to_string);
         self.finish(next)
+    }
+
+    /// A `createdAt` for a new hire: now, or one past the newest handed out.
+    fn next_hire(&self) -> u64 {
+        let mut last = self.last_hire.lock();
+        *last = now_ms().max(last.saturating_add(1));
+        *last
     }
 
     /// Add or replace the group with `group.id`.

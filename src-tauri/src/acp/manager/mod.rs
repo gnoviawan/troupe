@@ -236,9 +236,10 @@ pub struct SessionCreationContext {
     /// folder id. The client does not choose it.
     pub quick_chat_id: Option<String>,
     /// Set by the host for a chat it opens in a folder it owns with no
-    /// project (a crew member's home): registered as a quick chat with no
-    /// quick-chat folder.
-    pub home_chat: bool,
+    /// project (a crew member's home), to that folder's checked real path:
+    /// registered as a quick chat with no quick-chat folder, and only when
+    /// the chat's folder still resolves to it.
+    pub home_chat: Option<std::path::PathBuf>,
     /// The chat whose agent started this one (`start_chat`).
     pub started_by: Option<String>,
 }
@@ -283,7 +284,7 @@ enum AcpCommand {
         command_id: Option<String>,
         tool_allowlist: Option<crate::acp::session::ToolAllowlist>,
         quick_chat_id: Option<String>,
-        home_chat: bool,
+        home_chat: Option<std::path::PathBuf>,
         started_by: Option<String>,
         reply: oneshot::Sender<Result<NewSessionOutcome, String>>,
     },

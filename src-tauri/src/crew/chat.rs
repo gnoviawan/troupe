@@ -5,6 +5,12 @@
 //!
 //! The chat is a quick chat with no quick-chat folder, so every chat list
 //! shows it and deleting it never deletes the home folder.
+//!
+//! An open is bound to the hire it started for (the member's `createdAt`):
+//! when that member is let go while the agent starts, even if the same id
+//! is hired again, the chat is not recorded on anyone and is deleted. The
+//! home is checked on disk (a real folder in the crew root) before the
+//! launch, and the chat registers only if its folder still resolves to it.
 
 use agent_client_protocol::schema::v1::SessionConfigOption;
 
@@ -85,6 +91,7 @@ pub async fn open_member_chat(
         return Err(CrewError::ReadOnly { reason }.into());
     }
     let member = view.state.member(member_id).cloned().ok_or_else(unknown)?;
+    let hire = member.created_at;
     if let Some(chat) = member.chat_id.as_deref() {
         if chat_exists(acp, chat).await {
             return Ok(chat.to_string());
@@ -93,17 +100,16 @@ pub async fn open_member_chat(
     }
     let config = resolve(&member.brain.agent_id)
         .ok_or_else(|| OpenMemberChatError::UnknownAgent(member.brain.agent_id.clone()))?;
-    store.homes().ensure(&id, None).map_err(|error| {
-        log::warn!(
-            "[crew] the home of {id} could not be made ready: {}",
-            error.source
-        );
-        CrewError::Io(format!(
-            "the home of {id} could not be made ready: {}",
-            error.source
-        ))
-    })?;
-    let home = store.homes().home_dir(&id).to_string_lossy().into_owned();
+    let home = store
+        .homes()
+        .ensure(&id, None)
+        .map_err(|error| error.source)
+        .and_then(|_| store.homes().checked_home(&id))
+        .map_err(|error| {
+            log::warn!("[crew] the home of {id} could not be made ready: {error}");
+            CrewError::Io(format!("the home of {id} could not be made ready: {error}"))
+        })?;
+    let cwd = crate::path_validation::strip_verbatim_prefix(&home.to_string_lossy()).into_owned();
     let OpenedChat { agent_id, created } = open_host_chat(
         acp,
         config,
@@ -111,11 +117,11 @@ pub async fn open_member_chat(
             project_id: None,
             chat: LaunchChat::None,
         },
-        home,
+        cwd,
         crate::acp::thread_control::host_mcp_servers(UNASSIGNED_PROJECT_ID),
         SessionCreationContext {
             project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
-            home_chat: true,
+            home_chat: Some(home),
             ..SessionCreationContext::default()
         },
         "crew",
@@ -135,12 +141,32 @@ pub async fn open_member_chat(
     )
     .await;
     name_chat(acp, &agent_id, &chat, &member).await;
-    store.set_member_chat(&id, Some(&chat.0))?;
+    if let Err(error) = store.set_member_chat(&id, hire, Some(&chat.0)) {
+        log::warn!(
+            "[crew] the home chat of {id} was not recorded ({error}); deleting chat {}",
+            redact_session_id(&chat.0)
+        );
+        discard(acp, &agent_id, &chat).await;
+        return Err(error.into());
+    }
     log::info!(
         "[crew] opened home chat {} of {id} on agent {agent_id}",
         redact_session_id(&chat.0)
     );
     Ok(chat.0)
+}
+
+/// Stop the agent of a chat no member took and delete the chat.
+async fn discard(acp: &AcpManager, agent_id: &AgentId, chat: &SessionId) {
+    if let Some(persistence) = acp.persistence() {
+        if let Err(error) = acp.delete_persisted_session(&persistence, &chat.0).await {
+            log::warn!(
+                "[crew] chat {} could not be deleted: {error}",
+                redact_session_id(&chat.0)
+            );
+        }
+    }
+    let _ = acp.kill(agent_id).await;
 }
 
 /// Whether `chat` is live on an agent or saved in the history.

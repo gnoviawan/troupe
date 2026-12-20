@@ -282,24 +282,30 @@ pub(super) async fn run_command_loop(
                             };
                             if !ephemeral {
                                 if let Some(persistence) = req_persistence {
-                                    let registered = match quick_chat_id.clone() {
-                                        Some(chat_id) => {
-                                            persistence
-                                                .register_quick_session(
-                                                    registration.clone(),
-                                                    chat_id,
-                                                )
-                                                .await
-                                        }
-                                        None if home_chat => {
-                                            persistence
-                                                .register_home_session(registration.clone())
-                                                .await
-                                        }
-                                        None => {
-                                            persistence.register_session(registration.clone()).await
-                                        }
-                                    };
+                                    let registered =
+                                        match (quick_chat_id.clone(), home_chat.clone()) {
+                                            (Some(chat_id), _) => {
+                                                persistence
+                                                    .register_quick_session(
+                                                        registration.clone(),
+                                                        chat_id,
+                                                    )
+                                                    .await
+                                            }
+                                            (None, Some(home)) => {
+                                                persistence
+                                                    .register_home_session(
+                                                        registration.clone(),
+                                                        home,
+                                                    )
+                                                    .await
+                                            }
+                                            (None, None) => {
+                                                persistence
+                                                    .register_session(registration.clone())
+                                                    .await
+                                            }
+                                        };
                                     if let Err(error) = registered {
                                         let _ = close_cx
                                             .send_request(CloseSessionRequest::new(&session_id))

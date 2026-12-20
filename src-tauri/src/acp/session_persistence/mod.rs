@@ -204,8 +204,9 @@ enum Placement {
     /// The host-minted folder of a quick chat.
     QuickFolder(String),
     /// A folder the host chose and owns, such as a crew member's home: a
-    /// quick chat with no quick-chat folder.
-    HostHome,
+    /// quick chat with no quick-chat folder. Holds the folder's real path
+    /// as the host checked it; the chat's folder must still resolve to it.
+    HostHome(PathBuf),
 }
 
 pub struct SessionPersistence {
@@ -443,13 +444,16 @@ impl SessionPersistence {
     }
 
     /// Register a chat with no project in a folder the host chose and owns
-    /// (a crew member's home). It is listed as a quick chat with no
-    /// quick-chat folder, so deleting it never deletes its folder.
+    /// (a crew member's home), checked by the host as `expected` (a real
+    /// path). It is listed as a quick chat with no quick-chat folder, so
+    /// deleting it never deletes its folder. Refused when the chat's folder
+    /// no longer resolves to `expected`, e.g. it was swapped for a link.
     pub async fn register_home_session(
         &self,
         registration: SessionRegistration,
+        expected: PathBuf,
     ) -> Result<SessionMetadata> {
-        self.register_session_with(registration, Placement::HostHome)
+        self.register_session_with(registration, Placement::HostHome(expected))
             .await
     }
 
@@ -498,7 +502,7 @@ impl SessionPersistence {
                 }
                 (SessionKind::Quick, Some(id))
             }
-            Placement::Project | Placement::HostHome
+            Placement::Project | Placement::HostHome(_)
                 if crate::acp::quick_chat::chat_id_of_canonical(&canonical).is_some() =>
             {
                 return Err(SessionPersistenceError::Io(io::Error::other(
@@ -506,7 +510,14 @@ impl SessionPersistence {
                 )));
             }
             Placement::Project => (SessionKind::Project, None),
-            Placement::HostHome => (SessionKind::Quick, None),
+            Placement::HostHome(expected) => {
+                if canonical != expected {
+                    return Err(SessionPersistenceError::Io(io::Error::other(
+                        "a host home chat's folder is not the folder the host checked",
+                    )));
+                }
+                (SessionKind::Quick, None)
+            }
         };
         let storage_key = Uuid::new_v4().to_string();
         let now = now_millis();

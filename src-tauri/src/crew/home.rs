@@ -4,7 +4,11 @@
 //! never deleted.
 //!
 //! Every path here is built from a [`MemberId`], which only exists for an id
-//! that passed the slug check, so a member folder never escapes the root.
+//! that passed the slug check. A checked name is not enough on disk, where a
+//! folder can be swapped for a link: [`CrewHomes::checked_home`] and
+//! [`CrewHomes::checked_parked`] answer a folder only when it is a real
+//! folder whose real path sits directly in the crew root (or its
+//! `.let-go/`), and every write, launch and reopen goes through them.
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -55,6 +59,29 @@ impl CrewHomes {
         self.root.join(LET_GO_DIR).join(name)
     }
 
+    /// The member's home, made when missing, as its real path. Refused when
+    /// the home is a link or a file, or its real path is not directly in the
+    /// real crew root.
+    pub fn checked_home(&self, id: &MemberId) -> io::Result<PathBuf> {
+        std::fs::create_dir_all(&self.root)?;
+        let home = self.home_dir(id);
+        match std::fs::create_dir(&home) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        contained(&home, &std::fs::canonicalize(&self.root)?)
+    }
+
+    /// The real path of the let-go folder `.let-go/<name>`, refused like
+    /// [`Self::checked_home`] when it is not a real folder in the real
+    /// `.let-go/`, itself a real folder in the crew root.
+    pub fn checked_parked(&self, name: &str) -> io::Result<PathBuf> {
+        let root = std::fs::canonicalize(&self.root)?;
+        let parked_root = contained(&self.root.join(LET_GO_DIR), &root)?;
+        contained(&self.parked_dir(name), &parked_root)
+    }
+
     /// Create the folder and its files when missing, then write `role` to
     /// ROLE.md when given. ROLE.md is replaced through a temp file and a
     /// rename. A pre-rename failure keeps the old role; a sync failure can
@@ -65,8 +92,7 @@ impl CrewHomes {
         id: &MemberId,
         role: Option<&str>,
     ) -> Result<bool, atomic_file::ReplaceError> {
-        let home = self.home_dir(id);
-        std::fs::create_dir_all(&home)?;
+        let home = self.checked_home(id)?;
         let memory_path = home.join(MEMORY_FILE);
         if !memory_path.exists() {
             atomic_file::replace(&memory_path, b"")?;
@@ -81,11 +107,14 @@ impl CrewHomes {
     }
 
     /// The member's ROLE.md, read up to [`MAX_ROLE_BYTES`]; empty when the
-    /// file is missing or unreadable.
+    /// file is missing or unreadable, or is not a regular file (a link, a
+    /// pipe or a device is never opened for reading). Blocking: async
+    /// callers run it on a blocking thread.
     #[must_use]
     pub fn read_role(&self, id: &MemberId) -> RoleText {
-        let path = self.home_dir(id).join(ROLE_FILE);
-        match read_capped(&path) {
+        let home =
+            std::fs::canonicalize(&self.root).and_then(|root| contained(&self.home_dir(id), &root));
+        match home.and_then(|home| read_capped(&home.join(ROLE_FILE))) {
             Ok(role) => role,
             Err(error) if error.kind() == io::ErrorKind::NotFound => RoleText::default(),
             Err(error) => {
@@ -148,8 +177,30 @@ pub fn is_parked_name(id: &MemberId, name: &str) -> bool {
             })
 }
 
+/// `path` as its real path when it is a real folder (not a link) whose
+/// real parent is `parent`, which the caller passes already real.
+fn contained(path: &Path, parent: &Path) -> io::Result<PathBuf> {
+    if !std::fs::symlink_metadata(path)?.is_dir() {
+        return Err(io::Error::other(format!(
+            "{} is a link or a file, not a folder",
+            path.display()
+        )));
+    }
+    let real = std::fs::canonicalize(path)?;
+    if real.parent() != Some(parent) {
+        return Err(io::Error::other(format!(
+            "{} is outside the crew folder",
+            path.display()
+        )));
+    }
+    Ok(real)
+}
+
 fn read_capped(path: &Path) -> io::Result<RoleText> {
-    let file = std::fs::File::open(path)?;
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    let file = open_regular(path)?;
     let mut bytes = Vec::new();
     file.take(MAX_ROLE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
@@ -166,4 +217,22 @@ fn read_capped(path: &Path) -> io::Result<RoleText> {
     let text = String::from_utf8(bytes)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     Ok(RoleText { text, truncated })
+}
+
+/// Open `path` for reading without following a link or waiting on a pipe,
+/// and refuse anything but a regular file: the check before the open can be
+/// raced.
+fn open_regular(path: &Path) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    Ok(file)
 }

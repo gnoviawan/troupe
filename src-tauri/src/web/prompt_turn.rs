@@ -211,6 +211,7 @@ pub async fn accept_prompt_turn(
     if let Some(crew) = crate::crew::installed() {
         if let Some(role) = crew
             .admit_turn(&session_id.0, origin)
+            .await
             .map_err(PromptTurnError::Paused)?
         {
             content.push(ContentBlock::Text(TextContent::new(role)));

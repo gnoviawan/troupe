@@ -10,13 +10,16 @@
 //!
 //! Each member has one home chat, opened in its home folder ([`chat`]).
 //! Every turn of that chat carries the member's role, and host-started
-//! turns wait while the member or the crew is paused ([`turns`]). The
-//! member's MCP server list is stored, not enforced.
+//! turns wait while the member or the crew is paused ([`turns`]). A
+//! stopped crew chat reopens in its member's home, or in the parked folder
+//! of a member who was let go ([`reopen`]). The member's MCP server list is
+//! stored, not enforced.
 
 pub mod chat;
 pub mod home;
 mod load;
 pub mod model;
+pub mod reopen;
 pub mod store;
 pub mod turns;
 
@@ -27,8 +30,9 @@ use serde_json::Value;
 
 pub use model::{
     CrewError, CrewGroup, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
-    PendingMove,
+    PendingMove, RetainedChat,
 };
+pub use reopen::{reopen_cwd, ChatHome};
 pub use store::{CrewStore, CrewView};
 pub use turns::PausedTurn;
 
