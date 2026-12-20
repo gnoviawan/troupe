@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -70,7 +71,6 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.hairlineBottom
 import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.troupeShadow
-import dev.usetroupe.android.core.terminal.ScreenLine
 import dev.usetroupe.android.core.terminal.TerminalKey
 import dev.usetroupe.android.feature.projects.shell.ShellText
 import kotlin.math.roundToInt
@@ -124,7 +124,7 @@ internal fun TerminalSessionContent(
     val canType = !state.readOnly && state.exited == null
     val showKeys = canType && (inputFocused || keysShown)
 
-    fun apply(press: KeyPress) {
+    fun sendPress(press: KeyPress) {
         press.events.forEach { events(it) }
         sticky = press.modifiers
     }
@@ -136,9 +136,9 @@ internal fun TerminalSessionContent(
 
     val sink = remember {
         object : TerminalInputSink {
-            override fun onText(text: String, ctrl: Boolean, alt: Boolean) = apply(TerminalKeys.typed(text, sticky, ctrl, alt))
+            override fun onText(text: String, ctrl: Boolean, alt: Boolean) = sendPress(TerminalKeys.typed(text, sticky, ctrl, alt))
 
-            override fun onKey(key: TerminalKey) = apply(TerminalKeys.named(key))
+            override fun onKey(key: TerminalKey) = sendPress(TerminalKeys.named(key))
 
             override fun onFocus(focused: Boolean) {
                 inputFocused = focused
@@ -232,7 +232,7 @@ internal fun TerminalSessionContent(
                     armed = sticky,
                     onKey = { key ->
                         if (key == ExtraKey.Paste) paste()
-                        apply(TerminalKeys.press(key, sticky))
+                        sendPress(TerminalKeys.press(key, sticky))
                     },
                 )
                 else -> ReadBar(
@@ -311,6 +311,7 @@ private fun BoxScope.TerminalArea(
     val select by rememberUpdatedState(onSelection)
     val send by rememberUpdatedState(onEvent)
     val held by rememberUpdatedState(selection)
+    val current by rememberUpdatedState(renderer)
     var size by remember { mutableStateOf(IntSize.Zero) }
     var heightPx by remember { mutableIntStateOf(0) }
 
@@ -323,11 +324,11 @@ private fun BoxScope.TerminalArea(
     val tracker = remember { ScrollTracker() }
     SideEffect { tracker.sync(scrolledBack = state.scrolledBack, scrollback = state.scrollbackLines) }
     val scrollState = rememberScrollableState { delta ->
-        tracker.consume(delta, renderer.cell.height) { lines -> send(TerminalSessionEvent.Scroll(lines)) }
+        tracker.consume(delta, current.cell.height) { lines -> send(TerminalSessionEvent.Scroll(lines)) }
     }
 
-    fun cellAt(offset: androidx.compose.ui.geometry.Offset): CellPos {
-        val pos = renderer.cellAt(offset)
+    fun cellAt(offset: Offset): CellPos {
+        val pos = current.cellAt(offset)
         return pos.copy(row = pos.row.coerceAtMost((latest.lines.size - 1).coerceAtLeast(0)))
     }
 
@@ -545,7 +546,7 @@ private fun ReadBar(readOnly: Boolean, fontSize: Int, onTapToType: () -> Unit, o
             )
             Text(
                 text = fontSize.toString(),
-                style = ShellText.chipCount.copy(fontSize = TerminalText.keyLabel.fontSize),
+                style = TerminalText.stepper,
                 color = colors.secondaryForeground,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.widthIn(min = 26.dp),
@@ -573,8 +574,8 @@ private fun ExitedPanel(exited: ExitedUi, readOnly: Boolean, onRestart: () -> Un
     Column(
         Modifier
             .fillMaxWidth()
-            .troupeShadow(TroupeTheme.shadows.panel, shape, fill = colors.card)
-            .hairlineTop(colors.border)
+            .background(colors.card, shape)
+            .border(TroupeHairline.Thin, colors.border, shape)
             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
     ) {
         Row(
@@ -636,9 +637,3 @@ private fun ExitedPanel(exited: ExitedUi, readOnly: Boolean, onRestart: () -> Un
         }
     }
 }
-
-/** For previews: the text a selection copies, as the menu's Copy sends it. */
-internal fun TerminalSessionUiState.copied(selection: TerminalSelection): String = selectionText(lines, selection)
-
-/** The drawn rows a state holds, for tests that check what the output node reports. */
-internal fun List<ScreenLine>.reported(): String = outputText(this, size)

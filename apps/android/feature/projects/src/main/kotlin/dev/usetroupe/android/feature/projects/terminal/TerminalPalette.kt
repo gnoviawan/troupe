@@ -16,7 +16,7 @@ private const val BRIGHT_MIX = 0.25f
 private val CUBE_STEPS = intArrayOf(0, 95, 135, 175, 215, 255)
 
 /** An xterm palette entry from 16 to 255 as ARGB: the colour cube, then the 24-step grey ramp. */
-fun xtermArgb(index: Int): Int {
+internal fun xtermArgb(index: Int): Int {
     require(index in 16..255) { "xterm palette index $index is not in 16..255" }
     if (index >= 232) {
         val level = 8 + (index - 232) * 10
@@ -34,7 +34,7 @@ private fun argb(r: Int, g: Int, b: Int): Int = (0xFF shl 24) or (r shl 16) or (
  * cell allocates nothing.
  */
 @Immutable
-class TerminalPalette(
+internal class TerminalPalette(
     /** [CellColor.Default] text. */
     val foreground: Color,
     /** The screen behind the cells: the text colour of an inverse default cell and a block cursor's glyph. */

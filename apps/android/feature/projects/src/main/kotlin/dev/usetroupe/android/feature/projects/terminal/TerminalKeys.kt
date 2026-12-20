@@ -3,7 +3,7 @@ package dev.usetroupe.android.feature.projects.terminal
 import dev.usetroupe.android.core.terminal.TerminalKey
 
 /** The extra-keys row above the keyboard (`e-session`), in its two rows, with the TalkBack labels. */
-enum class ExtraKey(val label: String) {
+internal enum class ExtraKey(val label: String) {
     Escape("Escape"),
     Tab("Tab"),
     Ctrl(TerminalLabels.CTRL),
@@ -26,7 +26,7 @@ enum class ExtraKey(val label: String) {
 }
 
 /** Ctrl and Alt from the extra-keys row: armed until the next key, then released. */
-data class StickyModifiers(val ctrl: Boolean = false, val alt: Boolean = false) {
+internal data class StickyModifiers(val ctrl: Boolean = false, val alt: Boolean = false) {
     val any: Boolean get() = ctrl || alt
 
     companion object {
@@ -35,13 +35,13 @@ data class StickyModifiers(val ctrl: Boolean = false, val alt: Boolean = false) 
 }
 
 /** What one key press sends, and the modifiers left armed after it. */
-data class KeyPress(val events: List<TerminalSessionEvent>, val modifiers: StickyModifiers)
+internal data class KeyPress(val events: List<TerminalSessionEvent>, val modifiers: StickyModifiers)
 
 /**
  * Turns extra keys, typed text and hardware keys into session events. Pure, so the encoding is
  * tested without a keyboard. A modifier applies to the next character only, then releases.
  */
-object TerminalKeys {
+internal object TerminalKeys {
     private const val ESC = "\u001b"
 
     /** An extra key. Ctrl and Alt toggle; Paste sends nothing here (the screen reads the clipboard). */

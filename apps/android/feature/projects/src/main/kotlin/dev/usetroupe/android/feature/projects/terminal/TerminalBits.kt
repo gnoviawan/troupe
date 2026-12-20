@@ -136,6 +136,7 @@ internal object TerminalText {
     val intro: TextStyle = base.body.copy(fontSize = 14.sp, lineHeight = 20.sp)
     val panelBody: TextStyle = base.body.copy(fontSize = 15.sp, lineHeight = 22.sp)
     val menuItem: TextStyle = base.row.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+    val stepper: TextStyle = base.numeric.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
     val whoTitle: TextStyle = base.row.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
 }
 

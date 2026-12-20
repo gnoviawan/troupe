@@ -4,7 +4,7 @@ import dev.usetroupe.android.core.terminal.ScreenLine
 import dev.usetroupe.android.core.terminal.vt.Cell
 
 /** A cell on the drawn rows: [row] indexes `TerminalSessionUiState.lines`, [col] the row's cells. */
-data class CellPos(val row: Int, val col: Int) : Comparable<CellPos> {
+internal data class CellPos(val row: Int, val col: Int) : Comparable<CellPos> {
     override fun compareTo(other: CellPos): Int =
         if (row != other.row) row.compareTo(other.row) else col.compareTo(other.col)
 }
@@ -13,7 +13,7 @@ data class CellPos(val row: Int, val col: Int) : Comparable<CellPos> {
  * A selection on the drawn rows, from where the long-press began ([anchor]) to where the finger
  * is ([focus]); both ends are inclusive, in reading order once sorted.
  */
-data class TerminalSelection(val anchor: CellPos, val focus: CellPos) {
+internal data class TerminalSelection(val anchor: CellPos, val focus: CellPos) {
     val start: CellPos get() = minOf(anchor, focus)
     val end: CellPos get() = maxOf(anchor, focus)
 
@@ -42,7 +42,7 @@ private fun ScreenLine.glyphStart(col: Int): Int {
 }
 
 /** A long-press at [pos]: the word under it, or the one cell when it is not part of a word. */
-fun wordSelection(lines: List<ScreenLine>, pos: CellPos): TerminalSelection? {
+internal fun wordSelection(lines: List<ScreenLine>, pos: CellPos): TerminalSelection? {
     val line = lines.getOrNull(pos.row) ?: return null
     if (line.cells.isEmpty()) return null
     val col = line.glyphStart(pos.col)
@@ -56,7 +56,7 @@ fun wordSelection(lines: List<ScreenLine>, pos: CellPos): TerminalSelection? {
 }
 
 /** Select all: every drawn row, first cell to last. */
-fun selectAll(lines: List<ScreenLine>): TerminalSelection? {
+internal fun selectAll(lines: List<ScreenLine>): TerminalSelection? {
     if (lines.isEmpty()) return null
     val last = lines.lastIndex
     return TerminalSelection(CellPos(0, 0), CellPos(last, (lines[last].cells.size - 1).coerceAtLeast(0)))
@@ -67,7 +67,7 @@ fun selectAll(lines: List<ScreenLine>): TerminalSelection? {
  * and each row loses its trailing blanks. Rows join with a line break, except where the terminal
  * wrapped one line onto the next: that join adds nothing and keeps the row's last cell as is.
  */
-fun selectionText(lines: List<ScreenLine>, selection: TerminalSelection): String {
+internal fun selectionText(lines: List<ScreenLine>, selection: TerminalSelection): String {
     val s = selection.start
     val e = selection.end
     val out = StringBuilder()
@@ -94,5 +94,9 @@ fun selectionText(lines: List<ScreenLine>, selection: TerminalSelection): String
             if (row < e.row) out.append('\n')
         }
     }
+    // Blank rows under the last text (an idle screen's bottom) copy as nothing.
+    var length = out.length
+    while (length > 0 && out[length - 1] == '\n') length--
+    out.setLength(length)
     return out.toString()
 }
