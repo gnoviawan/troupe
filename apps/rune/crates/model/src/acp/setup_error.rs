@@ -543,3 +543,7 @@ mod resolver_props_tests;
 #[cfg(test)]
 #[path = "setup_error_agent_text_props_tests.rs"]
 mod agent_text_props_tests;
+
+#[cfg(test)]
+#[path = "setup_error_category_props_tests.rs"]
+mod category_props_tests;
