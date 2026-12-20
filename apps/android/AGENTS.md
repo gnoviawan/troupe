@@ -9,9 +9,9 @@ The native Android client: Kotlin, Jetpack Compose, one activity, minSdk 26, JDK
 
 ## Parity target
 
-- Screens, layout, copy and design tokens match the PWA's mobile layout (a viewport of about 412x915) in `src/renderer/`. Treat that code as a read-only reference.
+- Screens follow the approved redesign mockup (https://troupe-android-redesign.pages.dev) for every screen it covers; `docs/design` wins where the two disagree. The PWA's mobile layout in `src/renderer/` stays the reference for wire behaviour and for screens the mockup does not cover. Treat that code as a read-only reference.
 - Behavior stays Android-native: system and predictive back, IME insets, TalkBack semantics, 48 dp touch targets and font scaling.
-- UI changes show screenshots of the Android app next to the PWA at the same state.
+- UI changes show screenshots of the Android app next to the matching mockup screen (or the PWA, for an uncovered screen) at 412x915.
 
 ## Wire protocol
 
