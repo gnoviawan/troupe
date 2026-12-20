@@ -20,6 +20,11 @@ pub fn uuid() -> String {
     )
 }
 
+/// 64 random bits, for picks such as a new teammate's face.
+pub fn random_u64() -> u64 {
+    (u64::from(random_u32()) << 32) | u64::from(random_u32())
+}
+
 #[cfg(target_arch = "wasm32")]
 fn random_u32() -> u32 {
     (js_sys::Math::random() * f64::from(u32::MAX)) as u32

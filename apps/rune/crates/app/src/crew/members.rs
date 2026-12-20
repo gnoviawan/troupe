@@ -27,6 +27,8 @@ pub struct Ui {
     /// The Code rail request that may open a tab after its matched reply.
     pub code_open: Option<(String, u64)>,
     pub collapse_pending: bool,
+    /// Taps on the hire preview; each new one plays the loved reaction.
+    pub face_taps: u32,
 }
 
 pub struct Editor {
@@ -40,7 +42,10 @@ pub struct Editor {
     /// The sheet opened with only the start of ROLE.md, so its role is never sent.
     pub role_locked: bool,
     pub agent: String,
-    pub avatar: String,
+    pub face: model::crew_face::Face,
+    /// The face the sheet opened with. An edit saves the face only when it differs, so an
+    /// untouched teammate keeps the avatar value the host has.
+    pub face_opened: model::crew_face::Face,
     pub error: Option<String>,
     pub suggestion: Option<String>,
     pub saving: bool,
@@ -177,6 +182,15 @@ impl State {
             .and_then(|m| m.rest.get("brain"))
             .and_then(|b| b["model"].as_str())
             .unwrap_or_default();
+        // A new hire starts as a random face; an edit starts from the teammate's own.
+        let face = match member {
+            Some(m) => model::crew_face::Face::of_member(
+                &m.id,
+                m.rest.get("avatar").and_then(Value::as_str),
+            ),
+            None => model::crew_face::Face::from_seed(crate::ids::random_u64()),
+        };
+        self.crew_ui.face_taps = 0;
         self.crew_ui.editor = Some(Editor {
             id: id.map(str::to_owned),
             name: TextEdit::new(member.map_or("", |m| m.name.as_str())),
@@ -186,11 +200,8 @@ impl State {
             role_opened: role,
             role_locked: id.is_some_and(|id| self.crew.truncated_roles.iter().any(|x| x == id)),
             agent,
-            avatar: member
-                .and_then(|m| m.rest.get("avatar"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .unwrap_or_else(|| model::crew::next_avatar(&self.crew.members).to_owned()),
+            face,
+            face_opened: face,
             error: None,
             suggestion: None,
             saving: false,
@@ -250,7 +261,9 @@ impl State {
                 .and_then(|id| self.crew.members.iter().find(|m| &m.id == id))
                 .and_then(|m| serde_json::to_value(m).ok())
                 .unwrap_or_else(|| json!({"id": id, "brain": {"agentId": e.agent}}));
-        member["avatar"] = json!(e.avatar);
+        if e.id.is_none() || e.face != e.face_opened {
+            member["avatar"] = json!(e.face.encode());
+        }
         member["name"] = json!(e.name.text.trim());
         member["title"] = json!(e.title.text.trim());
         if member["brain"]["agentId"].as_str() != Some(e.agent.as_str()) {

@@ -325,7 +325,7 @@ fn restoring_a_member_place_preserves_code_mode_in_either_watch_order() {
             crew_page: model::crew::CrewPage::Member { id: "mia".into() },
             last_code_tab: None,
             detailed: false,
-        code_rail_collapsed: false,
+            code_rail_collapsed: false,
         };
         let place = Output::WatchState {
             watch: WsWatchName::Store,
@@ -401,17 +401,20 @@ fn returning_to_crew_after_a_remembered_member_was_removed_opens_today() {
 }
 
 #[test]
-fn hire_job_prefills_role_title_and_portrait_and_sends_avatar() {
+fn hire_job_prefills_role_title_and_face_and_sends_avatar() {
     let mut s = State::default();
     crate::crew::hire_scene(&mut s);
     s.crew_job("Writer");
     let e = s.crew_ui.editor.as_ref().unwrap();
     assert_eq!(e.title.text, "Writer");
-    assert_eq!(e.avatar, "sari");
+    assert_eq!(e.face, model::crew_face::Face::new(1, 3, 0, 0, 4));
     assert!(e.role.text.contains("captions"));
     s.save_crew_member(false);
-    let payload = s
-        .session
+    assert_eq!(last_upsert(&s)["member"]["avatar"], "face2:1.3.0.0.4");
+}
+
+fn last_upsert(s: &State) -> Value {
+    s.session
         .sync
         .sent
         .iter()
@@ -421,11 +424,10 @@ fn hire_job_prefills_role_title_and_portrait_and_sends_avatar() {
                 kind: troupe_protocol::ws::WsRequestType::CrewMemberUpsert,
                 payload,
                 ..
-            } => Some(payload),
+            } => Some(payload.clone()),
             _ => None,
         })
-        .unwrap();
-    assert_eq!(payload["member"]["avatar"], "sari");
+        .expect("an upsert")
 }
 
 #[test]
@@ -484,12 +486,130 @@ fn stopped_member_uses_friendly_copy() {
 }
 
 #[test]
-fn hire_portrait_picker_changes_the_saved_key() {
+fn the_face_pickers_change_the_saved_face() {
     let mut s = State::default();
     crate::crew::hire_scene(&mut s);
     let mut rt = runtime_with(s, (1440.0, 900.0));
-    crate::tests::tap(&mut rt, "crew-avatar-raka");
-    assert_eq!(rt.state.crew_ui.editor.as_ref().unwrap().avatar, "raka");
+    assert!(present(&rt, "crew-face-preview"));
+    crate::tests::tap(&mut rt, "crew-face-character-4");
+    crate::tests::tap(&mut rt, "crew-face-color-6");
+    crate::tests::tap(&mut rt, "crew-face-expression-2");
+    crate::tests::tap(&mut rt, "crew-face-markings-1");
+    crate::tests::tap(&mut rt, "crew-face-accessory-5");
+    assert_eq!(
+        rt.state.crew_ui.editor.as_ref().unwrap().face,
+        model::crew_face::Face::new(4, 6, 2, 1, 5)
+    );
+    crate::tests::tap(&mut rt, "crew-face-preview");
+    assert_eq!(
+        rt.state.crew_ui.face_taps, 1,
+        "a tap plays the loved reaction"
+    );
+    rt.state.save_crew_member(false);
+    assert_eq!(
+        last_upsert(&rt.state)["member"]["avatar"],
+        "face2:4.6.2.1.5"
+    );
+}
+
+#[test]
+fn shuffle_and_a_new_hire_pick_fresh_faces() {
+    let mut s = State::default();
+    crate::crew::hire_scene(&mut s);
+    let before = s.crew_ui.editor.as_ref().unwrap().face;
+    s.shuffle_crew_face();
+    let after = s.crew_ui.editor.as_ref().unwrap().face;
+    assert_ne!(after.kind, before.kind);
+    assert_ne!(after.tone, before.tone);
+    let hires: std::collections::HashSet<_> = (0..12)
+        .map(|_| {
+            s.edit_crew_member(None);
+            s.crew_ui.editor.as_ref().unwrap().face
+        })
+        .collect();
+    assert!(hires.len() > 1, "every new hire starts random");
+}
+
+#[test]
+fn editing_keeps_the_saved_avatar_unless_the_face_changes() {
+    let mut s = State::default();
+    crate::crew::members_scene(&mut s);
+    s.edit_crew_member(Some("leo"));
+    let legacy = model::crew_face::Face::of_member("leo", Some("leo"));
+    assert_eq!(s.crew_ui.editor.as_ref().unwrap().face, legacy);
+    s.save_crew_member(false);
+    assert_eq!(
+        last_upsert(&s)["member"]["avatar"],
+        "leo",
+        "an untouched face keeps the host's value"
+    );
+    s.crew_ui.mutation_pending = false;
+    s.edit_crew_member(Some("leo"));
+    s.set_crew_face(model::crew_face::Part::Gear, (legacy.gear + 1) % 6);
+    s.save_crew_member(false);
+    assert_eq!(
+        last_upsert(&s)["member"]["avatar"],
+        legacy
+            .with(model::crew_face::Part::Gear, u64::from(legacy.gear + 1))
+            .encode()
+    );
+}
+
+#[test]
+fn a_member_face_follows_its_home_chat() {
+    use model::crew_face::FaceState;
+    let mut s = State::default();
+    crate::crew::members_scene(&mut s);
+    s.rail.live.activity.sessions.clear();
+    assert_eq!(s.crew_face_state(Some("crew-mia")), FaceState::Idle);
+    s.chat_activity_watched(None, Some(json!({"sessionId": "crew-mia", "busy": true})));
+    assert_eq!(s.crew_face_state(Some("crew-mia")), FaceState::Working);
+    s.chat_activity_watched(None, Some(json!({"sessionId": "crew-mia", "unread": true})));
+    assert_eq!(s.crew_face_state(Some("crew-mia")), FaceState::Done);
+    let (_, wake) = s.rail_live_tick(10.0);
+    assert_eq!(wake, Some(10.0 + model::crew_face::DONE_SECS));
+    assert_eq!(s.crew_face_state(Some("crew-mia")), FaceState::Done);
+    assert_eq!(s.rail_live_tick(13.9), (false, Some(14.0)));
+    assert_eq!(
+        s.rail_live_tick(14.0),
+        (true, None),
+        "the happy moment ends"
+    );
+    assert_eq!(s.crew_face_state(Some("crew-mia")), FaceState::Idle);
+    assert_eq!(s.crew_face_state(None), FaceState::Idle);
+}
+
+#[test]
+fn face_scenes_draw_six_teammates_in_each_state() {
+    use model::crew_face::FaceState;
+    for (scene, state) in [
+        (
+            crate::crew::faces_idle_scene as fn(&mut State),
+            FaceState::Idle,
+        ),
+        (crate::crew::faces_working_scene, FaceState::Working),
+        (crate::crew::faces_done_scene, FaceState::Done),
+    ] {
+        let mut s = State::default();
+        scene(&mut s);
+        assert_eq!(s.crew.members.len(), 6);
+        let kinds: std::collections::HashSet<_> = s
+            .crew
+            .members
+            .iter()
+            .map(|m| {
+                assert_eq!(s.crew_face_state(m.chat_id.as_deref()), state);
+                model::crew_face::Face::of_member(
+                    &m.id,
+                    m.rest.get("avatar").and_then(Value::as_str),
+                )
+                .kind
+            })
+            .collect();
+        assert_eq!(kinds.len(), 6, "one of each character");
+        let rt = runtime_with(s, (1440.0, 900.0));
+        assert!(present(&rt, "crew-member-nina"));
+    }
 }
 
 #[test]

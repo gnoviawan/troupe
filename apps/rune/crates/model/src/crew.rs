@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use crate::chat_activity::{ChatActivity, chat_needs_you};
+use crate::crew_face::Face;
 
 /// Device-store key for this client's Crew place (`device/<id>/crew/workspace`).
 pub const KEY: &str = "crew/workspace";
@@ -368,57 +369,42 @@ pub fn member_slug(name: &str) -> String {
     }
 }
 
-/// Bundled portrait keys. Unknown host keys keep their initials fallback.
-pub const AVATARS: [&str; 12] = [
-    "nina", "leo", "mia", "raka", "bima", "sari", "oki", "bagas", "dimas", "rani", "tari", "tomo",
-];
-
-pub fn next_avatar(members: &[CrewMemberView]) -> &'static str {
-    AVATARS
-        .into_iter()
-        .find(|key| {
-            !members
-                .iter()
-                .any(|m| m.rest.get("avatar").and_then(Value::as_str) == Some(*key))
-        })
-        .unwrap_or(AVATARS[0])
-}
-
-/// Hiring presets only describe work; the host still owns the hired member.
-pub const JOBS: [(&str, &str, &str); 7] = [
+/// Hiring presets only describe work; the host still owns the hired member. Each job card
+/// shows its own face, which picking the job gives the new teammate.
+pub const JOBS: [(&str, Face, &str); 7] = [
     (
         "Writer",
-        "sari",
+        Face::new(1, 3, 0, 0, 4),
         "Write captions, product pages and the newsletter in our voice. Ask before publishing.",
     ),
     (
         "Scheduler",
-        "oki",
+        Face::new(4, 2, 1, 0, 2),
         "Help with bookings, reminders and the calendar. Ask before changing appointments.",
     ),
     (
         "Orders",
-        "bagas",
+        Face::new(3, 1, 2, 0, 1),
         "Help with orders, stock and couriers. Ask before changing an order.",
     ),
     (
         "Website",
-        "dimas",
+        Face::new(0, 0, 0, 1, 1),
         "Keep the shop site up to date. Ask before publishing changes.",
     ),
     (
         "Designer",
-        "rani",
+        Face::new(2, 6, 0, 0, 3),
         "Create promo images and menu boards. Ask before publishing.",
     ),
     (
         "Researcher",
-        "tomo",
+        Face::new(5, 7, 1, 0, 5),
         "Research prices and suppliers. Cite sources and ask before taking action.",
     ),
     (
         "Custom",
-        "tari",
+        Face::new(0, 4, 3, 2, 0),
         "Describe what this teammate will do. Ask before taking external actions.",
     ),
 ];
