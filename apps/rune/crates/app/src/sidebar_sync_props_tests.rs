@@ -125,10 +125,9 @@ impl Host {
                 payload,
                 ..
             } = c
+                && payload["key"] == KEY
             {
-                if payload["key"] == KEY {
-                    self.outstanding.push((*call, *kind, payload.clone()));
-                }
+                self.outstanding.push((*call, *kind, payload.clone()));
             }
         }
         self.seen = s.session.sync.sent.len();
