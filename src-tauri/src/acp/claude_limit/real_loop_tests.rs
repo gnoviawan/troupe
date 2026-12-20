@@ -259,7 +259,7 @@ impl Host {
     }
 
     /// A turn that ends on its own, run to its end.
-    async fn prompt(&self, agent_id: &AgentId, session_id: &SessionId, text: &str) {
+    pub(crate) async fn prompt(&self, agent_id: &AgentId, session_id: &SessionId, text: &str) {
         run_prompt_turn(
             &self.acp,
             &self.relay,
