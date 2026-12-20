@@ -21,6 +21,7 @@ pub mod base;
 pub mod browser;
 pub mod canvas;
 pub mod chat;
+pub mod crew_face;
 pub mod composer;
 pub mod editor;
 pub mod explorer;
