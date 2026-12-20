@@ -11,7 +11,6 @@ use ui::shell::{self, COLLAPSED_RAIL, TOP_ROW};
 use ui::type_::sans;
 
 use super::SWITCH_MENU;
-use super::today::initials;
 use crate::State;
 
 fn glyph(name: &str) -> &'static rune::Icon {
@@ -298,7 +297,12 @@ fn member_row(
         .radius(8.0)
         .hover(t.colors.row_hover)
         .focusable(true)
-        .child(initials(t, &member.name, 24.0));
+        .child(super::member_view::avatar(
+            s,
+            t,
+            member,
+            ui::AvatarSize::Px24,
+        ));
     if !collapsed {
         e = e.child(
             col()
@@ -323,26 +327,6 @@ fn member_row(
                     .truncate(),
                 ),
         );
-    }
-    if let Some(activity) = member
-        .chat_id
-        .as_ref()
-        .and_then(|id| s.rail.live.activity.sessions.get(id))
-    {
-        let status = if model::chat_activity::chat_needs_you(Some(activity), None) {
-            "Needs you"
-        } else if activity.busy {
-            "Working"
-        } else {
-            ""
-        };
-        if !status.is_empty() && !collapsed {
-            e = e.child(
-                text(format!("• {status}"))
-                    .font(sans(15.0, 400.0, 20.0))
-                    .color(t.colors.primary),
-            );
-        }
     }
     if selected {
         e = e.fill(t.colors.foreground.alpha(0.10));

@@ -110,7 +110,7 @@ fn crew_today_draws_the_zero_member_call_to_action() {
     assert!(present(&rt, "crew-today"), "Today is the Crew main pane");
     assert!(
         present(&rt, "crew-hire-first"),
-        "the inert hire call to action is on screen"
+        "the hire call to action is on screen"
     );
 }
 
@@ -118,6 +118,7 @@ fn crew_today_draws_the_zero_member_call_to_action() {
 fn the_crew_place_watch_does_not_reserve_a_call_id() {
     let s = connected();
     assert!(s.session.sync.pending.keys().all(|id| *id < 100));
+    assert!(s.session.sync.sent.iter().any(|c| matches!(c, client::ws::Command::Watch { watch: WsWatchName::Store, scope } if scope.ends_with("/crew/workspace"))));
     let s = showing_alpha();
     assert!(matches!(
         s.session.sync.pending.get(&8),
@@ -194,4 +195,49 @@ fn member_and_hire_scenes_render_on_desktop_and_phone() {
         let rt = runtime_with(s, size);
         assert!(present(&rt, key), "missing {key}");
     }
+}
+
+#[test]
+fn hire_surfaces_host_suggested_id_and_only_uses_it_on_explicit_retry() {
+    let mut s = State::default();
+    crate::crew::hire_scene(&mut s);
+    s.save_crew_member(false);
+    let call = s.session.sync.last_call();
+    s.apply(Output::Reply {
+        call,
+        result: Err(troupe_protocol::ws::WsError {
+            code: "VALIDATION_ERROR".into(),
+            message: "nina was let go; hire as nina-2".into(),
+            details: None,
+        }),
+    });
+    let editor = s.crew_ui.editor.as_ref().unwrap();
+    assert_eq!(editor.suggestion.as_deref(), Some("nina-2"));
+    assert!(!editor.saving);
+    assert_eq!(s.session.sync.last_call(), call, "retry is never automatic");
+    s.save_crew_member(true);
+    assert!(
+        matches!(s.session.sync.pending.get(&s.session.sync.last_call()), Some(crate::sync::Pending::Crew(crate::crew::members::Call::Save { id, editor:true })) if id == "nina-2")
+    );
+}
+
+#[test]
+fn letting_go_is_a_ledgered_command_and_read_only_blocks_it() {
+    let mut s = connected();
+    crate::crew::members_scene(&mut s);
+    s.crew_ui.let_go = Some("mia".into());
+    s.let_go_crew_member();
+    assert!(s.session.sync.sent.iter().any(|c| matches!(
+        c,
+        client::ws::Command::Call {
+            kind: troupe_protocol::ws::WsRequestType::CrewMemberLetGo,
+            ledgered: true,
+            ..
+        }
+    )));
+    let before = s.session.sync.last_call();
+    s.crew.read_only = true;
+    s.crew_ui.let_go = Some("leo".into());
+    s.let_go_crew_member();
+    assert_eq!(s.session.sync.last_call(), before);
 }

@@ -510,7 +510,7 @@ fn saved_prefs(order: &[&str]) -> Value {
 }
 
 fn last_call_id(s: &State) -> u64 {
-    // Sequential ids only: the Crew place read uses a reserved id above this range.
+    // Sequential ids only; Crew place hydration uses a store watch.
     s.session.sync.last_call()
 }
 

@@ -60,7 +60,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
                 .w_full()
                 .items_center()
                 .gap(8.0)
-                .child(super::today::initials(t, &m.name, 28.0))
+                .child(avatar(s, t, m, ui::AvatarSize::Px32))
                 .child(
                     col()
                         .grow(1.0)
@@ -172,4 +172,26 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
                 .p(16.0),
         ),
     }
+}
+
+/// Shared kit portrait and host chat-activity presence, with an initials fallback.
+pub fn avatar(s: &State, t: &Tokens, m: &model::crew::CrewMemberView, size: ui::AvatarSize) -> El {
+    let activity = m
+        .chat_id
+        .as_ref()
+        .and_then(|id| s.rail.live.activity.sessions.get(id));
+    let status = if m.paused {
+        Some(ui::AvatarStatus::Paused)
+    } else if model::chat_activity::chat_needs_you(activity, None) {
+        Some(ui::AvatarStatus::NeedsYou)
+    } else if activity.is_some_and(|a| a.busy) {
+        Some(ui::AvatarStatus::Working)
+    } else {
+        None
+    };
+    let mut avatar = ui::Avatar::new(&m.name).size(size).paused(m.paused);
+    if let Some(status) = status {
+        avatar = avatar.status(status);
+    }
+    avatar.build(t)
 }
