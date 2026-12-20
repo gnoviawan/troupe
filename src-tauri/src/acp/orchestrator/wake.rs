@@ -835,6 +835,7 @@ fn state_label(state: RunState) -> &'static str {
         RunState::Completed => "completed",
         RunState::Cancelled => "cancelled",
         RunState::Failed => "failed",
+        RunState::Interrupted => "interrupted",
     }
 }
 

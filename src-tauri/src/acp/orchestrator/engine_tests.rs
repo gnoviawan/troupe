@@ -499,6 +499,7 @@ fn seeded_run(engine: &OrchestratorEngine, session: &str, depth: u8) -> RunId {
         waiters: Vec::new(),
         capture: Arc::new(RunCapture::default()),
         queued_prompts: std::collections::VecDeque::new(),
+        durability: Default::default(),
     };
     engine.ledger.lock().insert(entry);
     run
