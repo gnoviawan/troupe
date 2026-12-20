@@ -56,3 +56,9 @@ dependencies {
     // The migration test builds a v1 database from a test-only @Database.
     add("kspAndroidHostTest", libs.androidx.room.compiler)
 }
+
+// The Keychain tests need the booted simulator's securityd. A standalone spawn (the default) has
+// no keychain and every SecItem call returns errSecNotAvailable, so run on the booted device.
+tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
+    standalone.set(false)
+}
