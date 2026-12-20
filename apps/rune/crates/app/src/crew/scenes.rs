@@ -94,3 +94,16 @@ pub fn first_scene(s: &mut State) {
     members_scene(s);
     s.rail.live.activity.sessions.clear();
 }
+
+/// Code with the shared member rows above Projects.
+pub fn code_expanded_scene(s: &mut State) {
+    members_scene(s);
+    s.crew.mode = model::crew::WorkspaceMode::Code;
+    s.crew.code_rail_collapsed = false;
+    s.crew_ui.place_loaded = true;
+}
+
+pub fn code_collapsed_scene(s: &mut State) {
+    code_expanded_scene(s);
+    s.crew.code_rail_collapsed = true;
+}

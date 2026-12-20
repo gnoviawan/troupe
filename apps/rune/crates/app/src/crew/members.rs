@@ -24,6 +24,9 @@ pub struct Ui {
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
     pub mutation_pending: bool,
+    /// The Code rail request that may open a tab after its matched reply.
+    pub code_open: Option<(String, u64)>,
+    pub collapse_pending: bool,
 }
 
 pub struct Editor {
@@ -46,6 +49,7 @@ pub struct Editor {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Call {
     Open(String, u64),
+    Collapse(bool),
     Save { id: String, editor: bool },
     LetGo(String),
 }
@@ -101,7 +105,12 @@ impl State {
             return;
         }
         self.crew_ui.about = false;
+        self.crew_ui.code_open = None;
         self.open_crew_page(CrewPage::Member { id: id.into() });
+        self.request_crew_member_chat(id);
+    }
+
+    pub(crate) fn request_crew_member_chat(&mut self, id: &str) {
         if matches!(&self.crew.member_chat, MemberChat::Opening { member_id, .. } if member_id == id)
         {
             return;
@@ -324,6 +333,20 @@ impl State {
     }
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
+        if let Call::Collapse(previous) = call {
+            self.crew_ui.collapse_pending = false;
+            if let Err(e) = result {
+                self.crew.code_rail_collapsed = previous;
+                log::warn!("[crew] Code section preference save refused: {}", e.code);
+                self.toast_error(
+                    "Could not save Crew section",
+                    "Try collapsing or expanding it again.",
+                );
+            } else {
+                log::info!("[crew] Code section preference saved");
+            }
+            return;
+        }
         if let Call::Open(id, attempt) = call {
             let result = result
                 .map_err(|e| format!("{}: {}", e.code, e.message))
@@ -339,6 +362,20 @@ impl State {
                 log::warn!("[crew] home chat failed to open");
             }
             self.crew.settle_member_chat(&id, attempt, result);
+            if self.crew_ui.code_open.as_ref() == Some(&(id.clone(), attempt)) {
+                self.crew_ui.code_open = None;
+                if self.crew.mode == model::crew::WorkspaceMode::Code
+                    && self.crew.members.iter().any(|m| m.id == id)
+                    && let MemberChat::Open { member_id, chat_id } = &self.crew.member_chat
+                    && member_id == &id
+                {
+                    let chat_id = chat_id.clone();
+                    log::info!("[crew] open home chat in Code tab");
+                    self.route = crate::Route::Workspace;
+                    self.open_chat(&chat_id);
+                    self.close_drawer_raw();
+                }
+            }
             return;
         }
         self.crew_ui.mutation_pending = false;

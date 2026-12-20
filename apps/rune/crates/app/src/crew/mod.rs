@@ -2,6 +2,8 @@
 //! Code stays the existing shell. Crew draws its own rail and Today page, and opens a
 //! chat with a synthetic `Tab::AgentChat` so the Code tabs stay untouched.
 
+mod code_rail;
+pub use code_rail::section as code_rail_section;
 mod editor;
 mod hire;
 mod member_view;
@@ -10,8 +12,9 @@ mod portraits;
 mod rail;
 mod scenes;
 pub use scenes::{
-    detailed_scene, first_scene, hire_scene, let_go_scene, members_scene, pause_scene,
-    paused_scene, phone_scene, simple_scene, stopped_scene, switch_scene,
+    code_collapsed_scene, code_expanded_scene, detailed_scene, first_scene, hire_scene,
+    let_go_scene, members_scene, pause_scene, paused_scene, phone_scene, simple_scene,
+    stopped_scene, switch_scene,
 };
 mod shell;
 mod today;
@@ -56,6 +59,7 @@ impl State {
             self.close(SWITCH_MENU);
             return;
         }
+        self.crew_ui.code_open = None;
         let code_tab = self.active_code_tab_id();
         log::info!("[crew] switch to {mode:?}");
         self.crew.switch(mode, code_tab);

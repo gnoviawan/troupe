@@ -84,6 +84,9 @@ pub struct Record {
     pub last_code_tab: Option<String>,
     #[serde(default)]
     pub detailed: bool,
+    /// Device preference for Code’s Crew section, outside the sidebar layout.
+    #[serde(default)]
+    pub code_rail_collapsed: bool,
 }
 
 /// Live Crew view state. Members and groups stay empty until the host lists them.
@@ -104,6 +107,7 @@ pub struct State {
     /// Why the host gave no Crew view (no Crew support, or a refused watch).
     pub unavailable: Option<String>,
     pub detailed: bool,
+    pub code_rail_collapsed: bool,
     pub member_chat: MemberChat,
     pub open_attempt: u64,
     /// The host this device's place was last linked to.
@@ -127,6 +131,7 @@ impl Default for State {
             loaded: false,
             unavailable: None,
             detailed: false,
+            code_rail_collapsed: false,
             member_chat: MemberChat::Idle,
             open_attempt: 0,
             host: None,
@@ -163,8 +168,15 @@ impl State {
             self.last_crew_page = old.last_crew_page;
             self.last_code_tab = old.last_code_tab;
             self.detailed = old.detailed;
+            self.code_rail_collapsed = old.code_rail_collapsed;
         }
         same_host
+    }
+
+    /// Only a successful Crew watch establishes support on this host.
+    #[must_use]
+    pub fn code_rail_visible(&self) -> bool {
+        self.loaded && self.unavailable.is_none()
     }
 
     /// The saved record of mode and place.
@@ -175,12 +187,14 @@ impl State {
             crew_page: self.crew_page.clone(),
             last_code_tab: self.last_code_tab.clone(),
             detailed: self.detailed,
+            code_rail_collapsed: self.code_rail_collapsed,
         }
     }
 
     /// Apply a saved record. Unknown pages fall back to Today.
     pub fn hydrate(&mut self, record: Record) {
         self.detailed = record.detailed;
+        self.code_rail_collapsed = record.code_rail_collapsed;
         self.mode = record.mode;
         self.crew_page = record.crew_page;
         self.last_crew_page = self.crew_page.clone();

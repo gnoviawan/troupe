@@ -325,6 +325,7 @@ fn restoring_a_member_place_preserves_code_mode_in_either_watch_order() {
             crew_page: model::crew::CrewPage::Member { id: "mia".into() },
             last_code_tab: None,
             detailed: false,
+        code_rail_collapsed: false,
         };
         let place = Output::WatchState {
             watch: WsWatchName::Store,

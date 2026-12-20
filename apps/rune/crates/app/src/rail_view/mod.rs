@@ -141,6 +141,7 @@ pub fn body(
         .grow(1.0)
         .min_h(0.0)
         .child(nav)
+        .children(crate::crew::code_rail_section(s, t, collapsed, false))
         .child(cached);
     if !collapsed {
         body = body.children(crate::ssh_view::rail_section(s, t));

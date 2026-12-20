@@ -67,6 +67,7 @@ fn hydrate_restores_mode_and_place() {
         },
         last_code_tab: Some("edit-1".into()),
         detailed: false,
+        code_rail_collapsed: false,
     });
     assert_eq!(state.mode, WorkspaceMode::Crew);
     assert_eq!(state.open_chat(), Some("mia"));
@@ -284,4 +285,32 @@ fn portrait_defaults_to_the_next_unused_key_and_preserves_unknown_keys() {
     .unwrap();
     assert_eq!(next_avatar(&members), "leo");
     assert_eq!(JOBS.iter().find(|j| j.0 == "Writer").unwrap().1, "sari");
+}
+
+#[test]
+fn code_rail_support_is_established_by_the_host_view() {
+    let mut s = State::default();
+    assert!(!s.code_rail_visible());
+    s.watch_failed("unsupported");
+    assert!(!s.code_rail_visible());
+    s.apply_watch(json!({"members":[]})).unwrap();
+    assert!(s.code_rail_visible());
+}
+
+#[test]
+fn code_rail_collapse_round_trips_and_survives_same_host_relink() {
+    let mut s = State::default();
+    s.relink("host-a");
+    s.code_rail_collapsed = true;
+    let saved = serde_json::to_value(s.record()).unwrap();
+    assert_eq!(saved["codeRailCollapsed"], true);
+    let mut restored = State::default();
+    restored.hydrate(serde_json::from_value(saved).unwrap());
+    assert!(restored.code_rail_collapsed);
+    s.relink("host-a");
+    assert!(s.code_rail_collapsed);
+    s.relink("host-b");
+    assert!(!s.code_rail_collapsed);
+    let legacy: Record = serde_json::from_value(json!({"mode":"code"})).unwrap();
+    assert!(!legacy.code_rail_collapsed);
 }

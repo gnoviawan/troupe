@@ -346,7 +346,7 @@ fn nav_item(
     row.on_press(move |s: &mut State| s.open_crew_page(page.clone()))
 }
 
-fn member_row(
+pub(super) fn member_row(
     s: &State,
     t: &'static Tokens,
     member: &model::crew::CrewMemberView,
