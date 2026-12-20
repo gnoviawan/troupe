@@ -899,3 +899,7 @@ mod plan_props_tests;
 #[cfg(test)]
 #[path = "normalize_skill_title_props_tests.rs"]
 mod skill_title_props_tests;
+
+#[cfg(test)]
+#[path = "normalize_subagent_props_tests.rs"]
+mod subagent_props_tests;
