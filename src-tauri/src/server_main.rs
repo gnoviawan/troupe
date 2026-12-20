@@ -768,6 +768,18 @@ fn main() -> ExitCode {
         if !launch.desktop {
             spawn_periodic_update_loop(&data_paths.state_dir);
         }
+        // Consented telemetry. The sender waits off the startup path and
+        // sends nothing under an off switch (env, CI or the config file).
+        let telemetry = termul_manager_lib::telemetry::start(
+            &data_paths.state_dir,
+            if launch.desktop {
+                termul_manager_lib::telemetry::catalog::Surface::Desktop
+            } else {
+                termul_manager_lib::telemetry::catalog::Surface::Server
+            },
+            server_config_file::telemetry_config(&data_paths.state_dir).map(|config| config.enabled),
+        );
+        tokio::spawn(telemetry.run());
         match serve(
             acp,
             pty,

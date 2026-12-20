@@ -40,6 +40,16 @@ pub struct ServerConfigFile {
     pub allow_remote_writes: bool,
     pub update_channel: Option<UpdateChannel>,
     pub update_interval_secs: u64,
+    /// Operator switch for telemetry. Absent means the host's own consent
+    /// decides; `{"enabled": false}` turns every tier off. Neither wizard
+    /// edits it, so a save without it keeps the block already on disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<TelemetryConfig>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct TelemetryConfig {
+    pub enabled: bool,
 }
 
 impl ServerConfigFile {
@@ -54,6 +64,7 @@ impl ServerConfigFile {
             allow_remote_writes: self.allow_remote_writes,
             update_channel: self.update_channel,
             update_interval_secs: self.update_interval_secs,
+            telemetry: self.telemetry,
         }
     }
 }
@@ -181,6 +192,7 @@ pub fn validate_answers(
         allow_remote_writes: answers.allow_remote_writes && expose,
         update_channel: answers.update_channel,
         update_interval_secs: answers.update_interval_secs,
+        telemetry: answers.telemetry,
     })
 }
 
@@ -199,6 +211,7 @@ impl From<&OnboardAnswers> for ServerConfigFile {
             allow_remote_writes: a.allow_remote_writes && expose,
             update_channel: a.update_channel,
             update_interval_secs: a.update_interval_secs,
+            telemetry: None,
         }
     }
 }
@@ -293,7 +306,11 @@ pub fn save(state_dir: &Path, config: &ServerConfigFile) -> std::io::Result<()> 
     std::fs::create_dir_all(state_dir)?;
     let path = server_config_path(state_dir);
     let tmp = state_dir.join(format!("{SERVER_CONFIG_FILE_NAME}.tmp"));
-    let text = serde_json::to_string_pretty(config)
+    let mut config = config.clone();
+    if config.telemetry.is_none() {
+        config.telemetry = telemetry_config(state_dir);
+    }
+    let text = serde_json::to_string_pretty(&config)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     std::fs::write(&tmp, text)?;
     #[cfg(unix)]
@@ -308,6 +325,18 @@ pub fn save(state_dir: &Path, config: &ServerConfigFile) -> std::io::Result<()> 
         "server config file written"
     );
     Ok(())
+}
+
+/// The `telemetry` block of the config file, read without the semantic
+/// checks [`load`] applies: an operator's off switch holds even in a file
+/// that would send the server back to setup.
+pub fn telemetry_config(state_dir: &Path) -> Option<TelemetryConfig> {
+    #[derive(Deserialize)]
+    struct TelemetryOnly {
+        telemetry: Option<TelemetryConfig>,
+    }
+    let text = std::fs::read_to_string(server_config_path(state_dir)).ok()?;
+    serde_json::from_str::<TelemetryOnly>(&text).ok()?.telemetry
 }
 
 /// Resolved self-update settings. When the config file exists it is
@@ -384,6 +413,7 @@ impl ServerAdminContext {
                 allow_remote_writes: cfg.allow_remote_writes,
                 update_channel: update.channel,
                 update_interval_secs: update.interval_secs,
+                telemetry: telemetry_config(&cfg.service_account_state_dir()),
             },
         }
     }

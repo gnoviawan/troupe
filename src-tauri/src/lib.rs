@@ -94,6 +94,8 @@ pub(crate) mod server_devices_proof;
 mod shell_paths;
 mod skills;
 mod ssh;
+// Consented telemetry: the one outbound path for data about Troupe itself.
+pub mod telemetry;
 mod trackers;
 mod updater_api;
 pub mod web;
@@ -1450,6 +1452,11 @@ pub fn run() {
                     return Ok(());
                 }
             }
+            // Consented telemetry, per host in `<app_data_dir>/telemetry`.
+            // The sender runs off the startup path.
+            tauri::async_runtime::spawn(
+                telemetry::start(&app_data_dir, telemetry::catalog::Surface::Desktop, None).run(),
+            );
             // The ONE desktop web store (AD-14/AD-18), opened inside the
             // locked `app_data_dir`. Shared-live receives this instance on
             // every start and never opens its own, so stop/start cycles reuse
@@ -2345,6 +2352,8 @@ pub fn run() {
             commands::browser_policy_get_app,
             commands::browser_policy_apply_project,
             commands::browser_policy_apply_app,
+            commands::telemetry_get,
+            commands::telemetry_set,
             commands::troupe_mcp_get_status,
             commands::troupe_mcp_update_settings,
             commands::troupe_mcp_forget_client,

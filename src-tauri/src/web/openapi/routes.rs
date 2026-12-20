@@ -38,6 +38,7 @@ use crate::skills::{AgentSkillContent, AgentSkillSummary};
 use crate::trackers::git_tracker::{
     GitCommit, GitCommitContext, GitCommitDetail, GitCommitFileDiff, GitDiffStat, GitStatusDetail,
 };
+use crate::telemetry::{ConsentChange, TelemetryView};
 use crate::web::acp_api::{FactoryKeySave, FactoryKeyStatus};
 use crate::web::agent_reaper::AgentIdleWindowStatus;
 use crate::web::automation_api as automation;
@@ -161,6 +162,13 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::get("/host/release-notes/{version}", Tag::Host, "GitHub release notes for one app version")
         .ipc::<Option<ReleaseNotes>>()
         .describe("Best-effort: `data` is null when the release is missing or GitHub cannot be reached."),
+    ApiRoute::get("/api/telemetry", Tag::Host, "Telemetry consent of this host")
+        .ipc::<TelemetryView>()
+        .describe("`disabled_by` is `env` (`DO_NOT_TRACK` or `TROUPE_TELEMETRY=off`), `ci` (a CI environment) or `config` (`telemetry.enabled: false` in `server-config.json`) when an off switch overrides every choice."),
+    ApiRoute::put("/api/telemetry", Tag::Host, "Change this host's telemetry consent")
+        .json::<ConsentChange>()
+        .ipc::<TelemetryView>()
+        .describe("Absent fields stay as they are. `noticed: true` records the one-time notice; usage stats wait for it. Turning usage off sends one final `telemetry_opted_out` event."),
     ApiRoute::get("/host/browser-policy/app", Tag::BrowserPolicy, "App-wide browser policy")
         .ipc::<AppPolicyView>(),
     ApiRoute::post("/host/browser-policy/app", Tag::BrowserPolicy, "Change the app-wide browser policy")

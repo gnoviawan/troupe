@@ -240,7 +240,7 @@ export function ServerSetupWizard({
     }
   }, [mode, initial, retry])
 
-  const update = <K extends keyof ServerSetupAnswers>(
+  const update = <K extends keyof ServerSetupAnswers & keyof SetupFieldErrors>(
     key: K,
     value: ServerSetupAnswers[K]
   ): void => {

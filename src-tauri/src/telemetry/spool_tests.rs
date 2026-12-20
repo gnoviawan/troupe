@@ -1,0 +1,112 @@
+use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::post;
+use axum::Router;
+
+use super::sender::Transport;
+use super::spool::{self, Drained};
+
+#[derive(Clone)]
+struct Ingest {
+    status: Arc<AtomicU16>,
+    bodies: Arc<parking_lot::Mutex<Vec<Vec<u8>>>>,
+    hits: Arc<AtomicUsize>,
+}
+
+async fn take(State(ingest): State<Ingest>, body: axum::body::Bytes) -> StatusCode {
+    ingest.hits.fetch_add(1, Ordering::SeqCst);
+    let status = StatusCode::from_u16(ingest.status.load(Ordering::SeqCst)).unwrap();
+    if status.is_success() {
+        ingest.bodies.lock().push(body.to_vec());
+    }
+    status
+}
+
+async fn ingest(status: u16) -> (Ingest, Transport) {
+    let ingest = Ingest {
+        status: Arc::new(AtomicU16::new(status)),
+        bodies: Arc::default(),
+        hits: Arc::default(),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/batch", listener.local_addr().unwrap());
+    let app = Router::new()
+        .route("/batch", post(take))
+        .with_state(ingest.clone());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (ingest, Transport::new(url))
+}
+
+const BODY: &[u8] = br#"{"batch":[{"event":"daily_ping","uuid":"6f1c2a52-6f2e-4e43-9d4b-3f1f0e6e2a11"}]}"#;
+
+#[tokio::test]
+async fn a_spooled_batch_is_sent_once_and_deleted_after_a_200() {
+    let dir = tempfile::tempdir().unwrap();
+    spool::write(dir.path(), BODY).unwrap();
+    let (ingest, transport) = ingest(200).await;
+
+    let first = spool::drain(dir.path(), &transport).await;
+    let second = spool::drain(dir.path(), &transport).await;
+
+    assert_eq!(first, Drained { delivered: 1, dropped: 0, stalled: false });
+    assert_eq!(second, Drained::default());
+    assert_eq!(*ingest.bodies.lock(), vec![BODY.to_vec()]);
+    assert!(spool::pending(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn a_spooled_batch_is_kept_after_a_500_and_sent_when_the_ingest_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = spool::write(dir.path(), BODY).unwrap();
+    let (ingest, transport) = ingest(500).await;
+
+    let failed = spool::drain(dir.path(), &transport).await;
+    assert_eq!(failed, Drained { delivered: 0, dropped: 0, stalled: true });
+    assert_eq!(spool::pending(dir.path()), vec![path]);
+    assert_eq!(std::fs::read(&spool::pending(dir.path())[0]).unwrap(), BODY);
+
+    ingest.status.store(200, Ordering::SeqCst);
+    let recovered = spool::drain(dir.path(), &transport).await;
+    assert_eq!(recovered, Drained { delivered: 1, dropped: 0, stalled: false });
+    assert_eq!(*ingest.bodies.lock(), vec![BODY.to_vec()]);
+    assert_eq!(ingest.hits.load(Ordering::SeqCst), 2);
+    assert!(spool::pending(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn a_batch_the_ingest_rejects_is_dropped_not_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    spool::write(dir.path(), BODY).unwrap();
+    let (ingest, transport) = ingest(400).await;
+
+    let drained = spool::drain(dir.path(), &transport).await;
+
+    assert_eq!(drained, Drained { delivered: 0, dropped: 1, stalled: false });
+    assert_eq!(ingest.hits.load(Ordering::SeqCst), 1);
+    assert!(spool::pending(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn an_unreachable_ingest_keeps_every_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    spool::write(dir.path(), BODY).unwrap();
+    spool::write(dir.path(), BODY).unwrap();
+    let transport = Transport::new("http://127.0.0.1:9/batch");
+
+    let drained = spool::drain(dir.path(), &transport).await;
+
+    assert_eq!(drained, Drained { delivered: 0, dropped: 0, stalled: true });
+    assert_eq!(spool::pending(dir.path()).len(), 2);
+}
+
+#[test]
+fn the_spool_keeps_only_the_newest_batches() {
+    let dir = tempfile::tempdir().unwrap();
+    for _ in 0..spool::MAX_FILES + 5 {
+        spool::write(dir.path(), BODY).unwrap();
+    }
+    assert_eq!(spool::pending(dir.path()).len(), spool::MAX_FILES);
+}
