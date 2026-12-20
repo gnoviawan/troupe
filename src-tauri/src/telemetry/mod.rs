@@ -1,13 +1,3 @@
-//! Host telemetry: every byte Troupe sends about itself leaves through this
-//! module, typed by [`catalog`] and allowed by [`policy::allowed`].
-//!
-//! [`start`] runs once per process (the Tauri app or `troupe-server`). It
-//! loads `<state>/telemetry/state.json` and returns the handle whose
-//! [`Telemetry::run`] the caller spawns. The sender never runs on the
-//! startup path, and it waits for the login-shell environment before its
-//! first send, so `DO_NOT_TRACK` set in a shell profile wins even when the
-//! app starts from the Dock.
-
 pub mod catalog;
 pub mod policy;
 pub mod scrub;
@@ -39,20 +29,23 @@ use policy::{DisabledBy, EnvSwitches};
 use sender::{Backoff, Limiter, Queued, SendOutcome, Transport};
 use state::{Choice, TelemetryState};
 
-/// Variables also read from the login shell, for a desktop app started
-/// outside a terminal.
-const LOGIN_SHELL_VARS: &[&str] = &["DO_NOT_TRACK", "TROUPE_TELEMETRY"];
-
 static INSTALLED: OnceLock<Arc<Telemetry>> = OnceLock::new();
 
 pub struct Telemetry {
     dir: PathBuf,
     surface: Surface,
-    config_enabled: Option<bool>,
+    config_off: bool,
     state: Mutex<TelemetryState>,
     env: Mutex<EnvSwitches>,
     pending: Mutex<Pending>,
     wake: Notify,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flushed {
+    Empty,
+    Delivered,
+    Spooled,
 }
 
 #[derive(Default)]
@@ -62,7 +55,6 @@ struct Pending {
     ping_queued_for: Option<i64>,
 }
 
-/// What the consent API reports.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TelemetryView {
     pub anonymous: bool,
@@ -88,16 +80,13 @@ pub struct ConsentChange {
     pub noticed: Option<bool>,
 }
 
-/// Start telemetry for this process, once. `state_dir` is the host state
-/// dir; `config_enabled` is `server-config.json`'s `telemetry.enabled`. A
-/// second call returns the first handle.
-pub fn start(state_dir: &Path, surface: Surface, config_enabled: Option<bool>) -> Arc<Telemetry> {
+pub fn start(state_dir: &Path, surface: Surface, config_off: bool) -> Arc<Telemetry> {
     INSTALLED
         .get_or_init(|| {
             Arc::new(Telemetry::open(
                 state_dir.join("telemetry"),
                 surface,
-                config_enabled,
+                config_off,
             ))
         })
         .clone()
@@ -107,7 +96,6 @@ pub fn installed() -> Option<Arc<Telemetry>> {
     INSTALLED.get().cloned()
 }
 
-/// Record an event through the installed handle, if any.
 pub fn record(event: TelemetryEvent) {
     if let Some(telemetry) = installed() {
         telemetry.record(event);
@@ -125,14 +113,14 @@ fn process_var(name: &str) -> Option<String> {
 }
 
 impl Telemetry {
-    pub fn open(dir: PathBuf, surface: Surface, config_enabled: Option<bool>) -> Self {
+    pub fn open(dir: PathBuf, surface: Surface, config_off: bool) -> Self {
         let state = state::load_or_create(&dir);
         Self {
             dir,
             surface,
-            config_enabled,
+            config_off,
             state: Mutex::new(state),
-            env: Mutex::new(EnvSwitches::resolve(process_var, config_enabled)),
+            env: Mutex::new(EnvSwitches::resolve(process_var, config_off)),
             pending: Mutex::new(Pending::default()),
             wake: Notify::new(),
         }
@@ -153,7 +141,6 @@ impl Telemetry {
         }
     }
 
-    /// Queue `event` if its tier is allowed and the rate controls admit it.
     pub fn record(&self, event: TelemetryEvent) {
         let now = Utc::now();
         let state = self.state.lock();
@@ -173,9 +160,6 @@ impl Telemetry {
         }
     }
 
-    /// Apply and persist a consent change. Turning usage off queues one final
-    /// `telemetry_opted_out`, then drops every queued event the new choices
-    /// no longer allow.
     pub fn update(&self, change: &ConsentChange) -> std::io::Result<TelemetryView> {
         let env = *self.env.lock();
         let mut state = self.state.lock();
@@ -220,24 +204,16 @@ impl Telemetry {
         Ok(self.view())
     }
 
-    /// The sender loop. Spawn it once, off the startup path.
     pub async fn run(self: Arc<Self>) {
-        let config_enabled = self.config_enabled;
+        let config_off = self.config_off;
         let env = tokio::task::spawn_blocking(move || {
             EnvSwitches::resolve(
-                |name| {
-                    process_var(name).or_else(|| {
-                        LOGIN_SHELL_VARS
-                            .contains(&name)
-                            .then(|| crate::pty::env_refresh::login_shell_var(name))
-                            .flatten()
-                    })
-                },
-                config_enabled,
+                |name| process_var(name).or_else(|| crate::pty::env_refresh::login_shell_var(name)),
+                config_off,
             )
         })
         .await
-        .unwrap_or_else(|_| EnvSwitches::resolve(process_var, config_enabled));
+        .unwrap_or_else(|_| EnvSwitches::resolve(process_var, config_off));
         *self.env.lock() = env;
         if let Some(off) = env.off {
             tracing::info!(target: "telemetry", "disabled by {}", off.label());
@@ -252,8 +228,8 @@ impl Telemetry {
             self.queue_daily_ping();
             let now = tokio::time::Instant::now();
             match self.flush(&transport).await {
-                Some(false) => next_spool_try = now + backoff.next_delay(),
-                flushed if flushed == Some(true) || now >= next_spool_try => {
+                Flushed::Spooled => next_spool_try = now + backoff.next_delay(),
+                flushed if flushed == Flushed::Delivered || now >= next_spool_try => {
                     if spool::drain(&self.spool_dir(), &transport).await.stalled {
                         next_spool_try = now + backoff.next_delay();
                     } else {
@@ -269,7 +245,6 @@ impl Telemetry {
         }
     }
 
-    /// Queue today's ping unless it was already delivered, spooled or queued.
     fn queue_daily_ping(&self) {
         let now = Utc::now();
         let today = utc_day(now);
@@ -294,10 +269,8 @@ impl Telemetry {
         tracing::info!(target: "telemetry", "daily_ping queued");
     }
 
-    /// Send what is queued. `None` when the queue was empty, `Some(true)`
-    /// when the ingest took it, `Some(false)` when it was spooled.
-    async fn flush(&self, transport: &Transport) -> Option<bool> {
-        let mut delivered = None;
+    async fn flush(&self, transport: &Transport) -> Flushed {
+        let mut flushed = Flushed::Empty;
         loop {
             let batch: Vec<Queued> = {
                 let mut pending = self.pending.lock();
@@ -305,7 +278,7 @@ impl Telemetry {
                 pending.queue.drain(..take).collect()
             };
             if batch.is_empty() {
-                return delivered;
+                return flushed;
             }
             let body = sender::batch_body(&batch);
             let ok = match transport.post(&body).await {
@@ -328,14 +301,12 @@ impl Telemetry {
             };
             self.mark_pinged(&batch);
             if !ok {
-                return Some(false);
+                return Flushed::Spooled;
             }
-            delivered = Some(true);
+            flushed = Flushed::Delivered;
         }
     }
 
-    /// Record the ping's day once its batch is delivered, spooled or refused,
-    /// so a restart never sends a second ping the same day.
     fn mark_pinged(&self, batch: &[Queued]) {
         let Some(day) = batch
             .iter()

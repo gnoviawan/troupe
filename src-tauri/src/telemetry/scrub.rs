@@ -1,6 +1,3 @@
-//! Redaction for any text that may one day ride an error report. Each match
-//! becomes a fixed placeholder, so the output can never echo the secret.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -22,7 +19,6 @@ static EMAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("email pattern")
 });
 
-/// A whole path under a user home, up to the next space, quote or `:line`.
 static HOME_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?:/(?:Users|home)/[^/\s"'<>:]+|/root\b|[A-Za-z]:\\Users\\[^\\\s"'<>:]+)(?:[/\\][^\s"'<>:]*)*"#,
@@ -30,7 +26,6 @@ static HOME_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("home path pattern")
 });
 
-/// Scrub `text`, also replacing this process's `HOME` wherever it lives.
 pub fn scrub(text: &str) -> String {
     let home = std::env::var("HOME")
         .ok()
@@ -38,7 +33,6 @@ pub fn scrub(text: &str) -> String {
     scrub_with_home(text, home.as_deref())
 }
 
-/// Pure form of [`scrub`]: `home` is the account's home directory, if known.
 pub fn scrub_with_home(text: &str, home: Option<&str>) -> String {
     let text = GITHUB_TOKEN_RE.replace_all(text, GITHUB_TOKEN);
     let text = BEARER_RE.replace_all(&text, BEARER);

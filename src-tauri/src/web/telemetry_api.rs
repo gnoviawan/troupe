@@ -1,10 +1,3 @@
-//! `GET`/`PUT /api/telemetry`: the host's telemetry consent, the HTTP twins
-//! of the `telemetry_get`/`telemetry_set` Tauri commands.
-//!
-//! `/api/telemetry` is bearer-gated whenever the host runs a token gate;
-//! without one only loopback peers are served. `PUT` is a host-state write
-//! and takes the shared remote-write guard (`check_local_only`).
-
 use std::net::SocketAddr;
 
 use axum::extract::rejection::JsonRejection;

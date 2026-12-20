@@ -46,7 +46,6 @@ export interface ServerSetupAnswers {
   allowRemoteWrites: boolean
   updateChannel: ServerUpdateChannel | null
   updateIntervalSecs: number
-  /** Operator telemetry switch; absent keeps the block already in the file. */
   telemetry?: { enabled: boolean }
 }
 

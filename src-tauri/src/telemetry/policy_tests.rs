@@ -2,14 +2,14 @@ use super::catalog::Tier;
 use super::policy::{allowed, DisabledBy, EnvSwitches, OffSwitch, CI_MARKERS};
 use super::state::{Choice, TelemetryState};
 
-fn env(vars: &[(&str, &str)], config_enabled: Option<bool>) -> EnvSwitches {
+fn env(vars: &[(&str, &str)], config_off: bool) -> EnvSwitches {
     EnvSwitches::resolve(
         |name| {
             vars.iter()
                 .find(|(key, _)| *key == name)
                 .map(|(_, value)| (*value).to_string())
         },
-        config_enabled,
+        config_off,
     )
 }
 
@@ -23,31 +23,55 @@ fn consent(usage: Choice, errors: Choice, noticed: bool, anonymous: bool) -> Tel
     }
 }
 
+struct Case {
+    usage: Choice,
+    errors: Choice,
+    noticed: bool,
+    anonymous: bool,
+    sends: &'static [Tier],
+}
+
 #[test]
 fn the_gate_follows_tier_consent_and_notice() {
     use Choice::{Denied, Granted, Undecided};
-    let on = env(&[], None);
-    // (usage, errors, noticed, anonymous) -> (anonymous, usage, errors)
+    use Tier::{Anonymous, Errors, Usage};
+    let case =
+        |usage: Choice, errors: Choice, noticed: bool, anonymous: bool, sends: &'static [Tier]| {
+            Case {
+                usage,
+                errors,
+                noticed,
+                anonymous,
+                sends,
+            }
+        };
+    let on = env(&[], false);
     let table = [
-        ((Granted, Undecided, false, true), (true, false, false)),
-        ((Granted, Undecided, true, true), (true, true, false)),
-        ((Undecided, Undecided, true, true), (true, true, false)),
-        ((Denied, Undecided, true, true), (true, false, false)),
-        ((Granted, Granted, false, true), (true, false, true)),
-        ((Granted, Granted, true, true), (true, true, true)),
-        ((Granted, Denied, true, true), (true, true, false)),
-        ((Denied, Granted, true, false), (false, false, true)),
-        ((Granted, Undecided, true, false), (false, true, false)),
+        case(Granted, Undecided, false, true, &[Anonymous]),
+        case(Granted, Undecided, true, true, &[Anonymous, Usage]),
+        case(Undecided, Undecided, true, true, &[Anonymous, Usage]),
+        case(Denied, Undecided, true, true, &[Anonymous]),
+        case(Granted, Granted, false, true, &[Anonymous, Errors]),
+        case(Granted, Granted, true, true, &[Anonymous, Usage, Errors]),
+        case(Granted, Denied, true, true, &[Anonymous, Usage]),
+        case(Denied, Granted, true, false, &[Errors]),
+        case(Granted, Undecided, true, false, &[Usage]),
     ];
-    for ((usage, errors, noticed, anonymous), expected) in table {
+    for Case {
+        usage,
+        errors,
+        noticed,
+        anonymous,
+        sends,
+    } in table
+    {
         let state = consent(usage, errors, noticed, anonymous);
-        let got = (
-            allowed(Tier::Anonymous, &state, &on),
-            allowed(Tier::Usage, &state, &on),
-            allowed(Tier::Errors, &state, &on),
-        );
+        let got: Vec<Tier> = [Anonymous, Usage, Errors]
+            .into_iter()
+            .filter(|&tier| allowed(tier, &state, &on))
+            .collect();
         assert_eq!(
-            got, expected,
+            got, sends,
             "usage={usage:?} errors={errors:?} noticed={noticed} anonymous={anonymous}"
         );
     }
@@ -56,7 +80,7 @@ fn the_gate_follows_tier_consent_and_notice() {
 #[test]
 fn a_fresh_install_sends_only_the_anonymous_ping() {
     let state = TelemetryState::fresh();
-    let on = env(&[], None);
+    let on = env(&[], false);
     assert!(allowed(Tier::Anonymous, &state, &on));
     assert!(!allowed(Tier::Usage, &state, &on));
     assert!(!allowed(Tier::Errors, &state, &on));
@@ -65,36 +89,32 @@ fn a_fresh_install_sends_only_the_anonymous_ping() {
 #[test]
 fn every_off_switch_beats_every_grant() {
     let everything = consent(Choice::Granted, Choice::Granted, true, true);
-    let mut switches: Vec<(Vec<(&str, &str)>, Option<bool>, OffSwitch)> = vec![
-        (vec![("DO_NOT_TRACK", "1")], None, OffSwitch::DoNotTrack),
-        (
-            vec![("DO_NOT_TRACK", "true")],
-            Some(true),
-            OffSwitch::DoNotTrack,
-        ),
+    let mut switches: Vec<(Vec<(&str, &str)>, bool, OffSwitch)> = vec![
+        (vec![("DO_NOT_TRACK", "1")], false, OffSwitch::DoNotTrack),
+        (vec![("DO_NOT_TRACK", "true")], false, OffSwitch::DoNotTrack),
         (
             vec![("TROUPE_TELEMETRY", "off")],
-            None,
+            false,
             OffSwitch::TroupeTelemetryOff,
         ),
         (
             vec![("TROUPE_TELEMETRY", "OFF")],
-            None,
+            false,
             OffSwitch::TroupeTelemetryOff,
         ),
         (
             vec![("TROUPE_TELEMETRY", "0")],
-            None,
+            false,
             OffSwitch::TroupeTelemetryOff,
         ),
-        (vec![], Some(false), OffSwitch::Config),
+        (vec![], true, OffSwitch::Config),
     ];
     for &marker in CI_MARKERS {
-        switches.push((vec![(marker, "true")], None, OffSwitch::Ci(marker)));
+        switches.push((vec![(marker, "true")], false, OffSwitch::Ci(marker)));
     }
     for (vars, config, expected) in switches {
         let switches = env(&vars, config);
-        assert_eq!(switches.off, Some(expected), "{vars:?} config={config:?}");
+        assert_eq!(switches.off, Some(expected), "{vars:?} config_off={config}");
         for tier in [Tier::Anonymous, Tier::Usage, Tier::Errors] {
             assert!(!allowed(tier, &everything, &switches), "{vars:?} {tier:?}");
         }
@@ -104,15 +124,15 @@ fn every_off_switch_beats_every_grant() {
 #[test]
 fn env_beats_ci_and_ci_beats_the_config_file() {
     assert_eq!(
-        env(&[("DO_NOT_TRACK", "1"), ("CI", "1")], Some(false)).off,
+        env(&[("DO_NOT_TRACK", "1"), ("CI", "1")], true).off,
         Some(OffSwitch::DoNotTrack)
     );
     assert_eq!(
-        env(&[("GITHUB_ACTIONS", "true")], Some(false)).off,
+        env(&[("GITHUB_ACTIONS", "true")], true).off,
         Some(OffSwitch::Ci("GITHUB_ACTIONS"))
     );
     assert_eq!(
-        env(&[("JENKINS_URL", "https://ci.example")], None).off,
+        env(&[("JENKINS_URL", "https://ci.example")], false).off,
         Some(OffSwitch::Ci("JENKINS_URL"))
     );
 }
@@ -129,9 +149,9 @@ fn spelled_out_no_values_do_not_switch_anything_off() {
         vec![("TROUPE_TELEMETRY", "on")],
         vec![("TROUPE_TELEMETRY", "")],
     ] {
-        assert_eq!(env(&vars, Some(true)).off, None, "{vars:?}");
+        assert_eq!(env(&vars, false).off, None, "{vars:?}");
     }
-    assert_eq!(env(&[], None).off, None);
+    assert_eq!(env(&[], false).off, None);
 }
 
 #[test]

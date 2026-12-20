@@ -17,13 +17,10 @@ const PATH_PROBE_MARKER: &str = "__TERMUL_LOGIN_PATH__=";
 /// launch. Matches the `RG_PATH_CACHE` pattern in `commands.rs`.
 static FRESH_PATH_CACHE: OnceLock<Option<String>> = OnceLock::new();
 
-/// Prefix of the extra lines the same probe prints for [`login_shell_var`].
 #[cfg_attr(not(unix), allow(dead_code))]
 const LOGIN_ENV_MARKER: &str = "__TROUPE_LOGIN_ENV__";
 
-/// The telemetry off switches as the login shell sees them, so one set in a
-/// shell profile applies to an app started from the Dock. Same shell syntax
-/// in bash, zsh, fish and POSIX sh.
+/// Same shell syntax in bash, zsh, fish and POSIX sh.
 #[cfg_attr(windows, allow(unused_macros))]
 macro_rules! login_env_probe {
     () => {
@@ -31,7 +28,6 @@ macro_rules! login_env_probe {
     };
 }
 
-/// Variables captured from the login-shell probe ([`login_shell_var`]).
 static LOGIN_ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 #[cfg(target_os = "windows")]
@@ -294,8 +290,6 @@ fn parse_login_path_output(output: &[u8]) -> Option<String> {
     (!path.is_empty()).then(|| path.to_string())
 }
 
-/// `NAME=value` pairs from the probe's [`LOGIN_ENV_MARKER`] lines. Empty
-/// values are left out.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn parse_login_env_output(output: &[u8]) -> HashMap<String, String> {
     String::from_utf8_lossy(output)
@@ -306,10 +300,7 @@ fn parse_login_env_output(output: &[u8]) -> HashMap<String, String> {
         .collect()
 }
 
-/// A variable as the account's login shell sets it, read by the same
-/// one-time probe as [`fresh_path`] (which this runs, blocking, on first
-/// use). Only the variables in `login_env_probe!` are captured. Always
-/// `None` on Windows, where GUI apps inherit the user environment.
+/// Always `None` on Windows, where GUI apps inherit the user environment.
 pub fn login_shell_var(name: &str) -> Option<String> {
     if cfg!(target_os = "windows") {
         return None;

@@ -89,7 +89,6 @@ const GATED_PREFIXES: &[&str] = &[
     "/openapi.json",
     // Automations and their runs, agents and secrets.
     "/api/automation",
-    // Telemetry consent (`telemetry_api`).
     "/api/telemetry",
     // gh-1105: `/server/config` host-administration reconfigure routes —
     // registered only on the standalone `termul-server` (`server_admin`).

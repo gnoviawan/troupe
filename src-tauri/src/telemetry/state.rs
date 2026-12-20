@@ -1,14 +1,8 @@
-//! Per-host consent and identity, kept in `<state>/telemetry/state.json`.
-//! Never in the shared `AppSettings`: settings sync across devices, and
-//! consent belongs to the host that sends.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// A fresh v4 id minted for telemetry only. It is never the host identity
-/// id, which Connect and paired devices can see.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct InstallId(Uuid);
@@ -35,20 +29,14 @@ pub enum Choice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TelemetryState {
     pub install_id: InstallId,
-    /// The anonymous daily ping, on by default.
     #[serde(default = "default_true")]
     pub anonymous: bool,
-    /// Usage stats, on by default but held until the notice was shown.
     #[serde(default = "default_granted")]
     pub usage: Choice,
-    /// When the host showed its one-time notice. Usage waits for it.
     #[serde(default)]
     pub noticed_at_ms: Option<i64>,
-    /// Error reports, opt-in.
     #[serde(default = "default_undecided")]
     pub errors: Choice,
-    /// UTC day number (days since the epoch) of the last delivered or
-    /// spooled daily ping.
     #[serde(default)]
     pub last_ping_day: Option<i64>,
 }
@@ -84,9 +72,6 @@ pub fn state_path(dir: &Path) -> PathBuf {
     dir.join(STATE_FILE)
 }
 
-/// Read the state, or mint and persist a fresh one when the file is absent
-/// or unreadable. A corrupt file is replaced rather than wedging telemetry,
-/// which costs one new install id.
 pub fn load_or_create(dir: &Path) -> TelemetryState {
     let path = state_path(dir);
     match std::fs::read_to_string(&path) {
@@ -112,7 +97,6 @@ pub fn load_or_create(dir: &Path) -> TelemetryState {
     state
 }
 
-/// Atomic write (`tmp` + rename), owner-only on unix.
 pub fn save(dir: &Path, state: &TelemetryState) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!("{STATE_FILE}.tmp"));

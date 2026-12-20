@@ -1,6 +1,3 @@
-//! The wire: PostHog `/batch` bodies posted to our ingest Worker, plus the
-//! rate controls applied before an event is queued.
-
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -15,14 +12,11 @@ pub const DEFAULT_ENDPOINT: &str = "https://t.usetroupe.dev/batch";
 pub const ENDPOINT_ENV: &str = "TROUPE_TELEMETRY_ENDPOINT";
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 pub const BATCH_INTERVAL: Duration = Duration::from_secs(60);
-/// A queue this long flushes before the interval ends.
 pub const BATCH_FLUSH_AT: usize = 20;
-/// The ingest refuses larger batches.
 pub const BATCH_MAX: usize = 50;
 pub const PER_NAME_PER_MINUTE: u32 = 30;
 pub const PER_RUN: u32 = 1_000;
 
-/// One event waiting to be sent, with its stable `uuid`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Queued {
     pub uuid: Uuid,
@@ -32,8 +26,6 @@ pub struct Queued {
 }
 
 impl Queued {
-    /// Anonymous events get a fresh random `distinct_id` per send, so pings
-    /// cannot be joined to each other or to the install id.
     pub fn new(event: TelemetryEvent, install_id: InstallId, now: DateTime<Utc>) -> Self {
         let distinct_id = match event.tier() {
             Tier::Anonymous => Uuid::new_v4().to_string(),
@@ -66,13 +58,10 @@ pub fn batch_body(events: &[Queued]) -> Vec<u8> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SendOutcome {
     Delivered,
-    /// Keep the batch and try again later.
     Retry(String),
-    /// The ingest refused the batch; resending cannot help.
     Drop(String),
 }
 
-/// 2xx delivers; 408, 429 and 5xx retry; any other status drops.
 pub fn classify_status(status: u16) -> SendOutcome {
     match status {
         200..=299 => SendOutcome::Delivered,
@@ -99,7 +88,6 @@ impl Transport {
         }
     }
 
-    /// `TROUPE_TELEMETRY_ENDPOINT`, else the production Worker.
     pub fn from_env() -> Self {
         let endpoint = std::env::var(ENDPOINT_ENV)
             .ok()
@@ -135,8 +123,6 @@ impl Transport {
     }
 }
 
-/// Burst caps: per event name per minute, and per process run. Milestones
-/// bypass both.
 #[derive(Debug, Default)]
 pub struct Limiter {
     per_name: HashMap<&'static str, (u64, u32)>,
@@ -165,7 +151,6 @@ impl Limiter {
     }
 }
 
-/// Keep an event with probability `rate`. Milestones are never sampled.
 pub fn sampled(spec: &EventSpec) -> bool {
     if spec.milestone || spec.sample_rate >= 1.0 {
         return true;
@@ -174,7 +159,6 @@ pub fn sampled(spec: &EventSpec) -> bool {
     roll < spec.sample_rate
 }
 
-/// Spool retry delay: doubles from the batch interval up to an hour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Backoff {
     delay: Duration,
@@ -191,7 +175,6 @@ impl Default for Backoff {
 impl Backoff {
     pub const MAX: Duration = Duration::from_secs(3600);
 
-    /// The delay before the next attempt; each call doubles the next one.
     pub fn next_delay(&mut self) -> Duration {
         let delay = self.delay;
         self.delay = (self.delay * 2).min(Self::MAX);

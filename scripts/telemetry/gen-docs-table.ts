@@ -1,10 +1,3 @@
-// Renders the "What Troupe sends" event table from the blessed catalog
-// (`infra/telemetry/src/catalog.json`, written by the host's catalog test).
-//
-//   bun scripts/telemetry/gen-docs-table.ts                  print the table
-//   bun scripts/telemetry/gen-docs-table.ts --write <doc>    replace it between the markers
-//   bun scripts/telemetry/gen-docs-table.ts --check <doc>    fail when the doc is stale
-
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'

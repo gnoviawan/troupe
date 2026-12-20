@@ -1,10 +1,3 @@
-// A stand-in for the telemetry ingest Worker. Appends every event of every
-// `POST /batch` to a JSONL file and shows them at `GET /view`.
-//
-//   bun scripts/telemetry/mock-ingest.ts --port 8799 --out /tmp/ingest.jsonl [--status 500]
-//
-// Point a host at it with TROUPE_TELEMETRY_ENDPOINT=http://127.0.0.1:8799/batch.
-
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { dirname, resolve } from 'node:path'
@@ -30,7 +23,6 @@ export function parseArgs(argv: string[]): IngestOptions {
   }
 }
 
-/** One JSONL line per event in a PostHog `/batch` body. */
 export function eventLines(body: string): string[] {
   const parsed = JSON.parse(body) as { batch?: unknown }
   if (!Array.isArray(parsed.batch)) throw new Error('body has no batch array')

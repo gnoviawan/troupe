@@ -8,9 +8,8 @@ use super::sender::Queued;
 use super::state::{self, Choice, TelemetryState};
 use super::{utc_day, ConsentChange, Telemetry, TelemetryView};
 
-/// A handle with no off switch, whatever the test runner's environment.
-fn open(dir: &Path) -> Telemetry {
-    let telemetry = Telemetry::open(dir.to_path_buf(), Surface::Server, None);
+fn open_without_off_switch(dir: &Path) -> Telemetry {
+    let telemetry = Telemetry::open(dir.to_path_buf(), Surface::Server, false);
     *telemetry.env.lock() = EnvSwitches::default();
     telemetry
 }
@@ -28,8 +27,8 @@ fn queued_names(telemetry: &Telemetry) -> Vec<&'static str> {
 #[test]
 fn a_fresh_host_mints_and_keeps_one_install_id() {
     let dir = tempfile::tempdir().unwrap();
-    let first = open(dir.path()).state.lock().clone();
-    let second = open(dir.path()).state.lock().clone();
+    let first = open_without_off_switch(dir.path()).state.lock().clone();
+    let second = open_without_off_switch(dir.path()).state.lock().clone();
     assert_eq!(first.install_id, second.install_id);
     assert_eq!(
         (
@@ -45,7 +44,7 @@ fn a_fresh_host_mints_and_keeps_one_install_id() {
 #[test]
 fn a_consent_change_is_persisted_and_survives_a_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let telemetry = open(dir.path());
+    let telemetry = open_without_off_switch(dir.path());
     let view = telemetry
         .update(&ConsentChange {
             usage: Some(Choice::Granted),
@@ -63,7 +62,7 @@ fn a_consent_change_is_persisted_and_survives_a_restart() {
     assert_eq!(on_disk["errors"], "granted");
     assert_eq!(on_disk["noticed_at_ms"], noticed_at);
 
-    let restarted = open(dir.path());
+    let restarted = open_without_off_switch(dir.path());
     assert_eq!(
         restarted.view(),
         TelemetryView {
@@ -79,7 +78,7 @@ fn a_consent_change_is_persisted_and_survives_a_restart() {
 #[test]
 fn a_second_notice_keeps_the_first_timestamp() {
     let dir = tempfile::tempdir().unwrap();
-    let telemetry = open(dir.path());
+    let telemetry = open_without_off_switch(dir.path());
     let noticed = ConsentChange {
         noticed: Some(true),
         ..ConsentChange::default()
@@ -92,7 +91,7 @@ fn a_second_notice_keeps_the_first_timestamp() {
 #[test]
 fn turning_usage_off_sends_one_final_opt_out_then_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let telemetry = open(dir.path());
+    let telemetry = open_without_off_switch(dir.path());
     telemetry
         .update(&ConsentChange {
             noticed: Some(true),
@@ -114,7 +113,7 @@ fn turning_usage_off_sends_one_final_opt_out_then_nothing() {
 #[test]
 fn turning_usage_off_before_the_notice_sends_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let telemetry = open(dir.path());
+    let telemetry = open_without_off_switch(dir.path());
     telemetry
         .update(&ConsentChange {
             usage: Some(Choice::Denied),
@@ -127,7 +126,7 @@ fn turning_usage_off_before_the_notice_sends_nothing() {
 #[test]
 fn turning_the_ping_off_drops_a_queued_ping() {
     let dir = tempfile::tempdir().unwrap();
-    let telemetry = open(dir.path());
+    let telemetry = open_without_off_switch(dir.path());
     telemetry.queue_daily_ping();
     assert_eq!(queued_names(&telemetry), vec!["daily_ping"]);
 
@@ -145,14 +144,14 @@ fn turning_the_ping_off_drops_a_queued_ping() {
 #[test]
 fn the_daily_ping_is_queued_once_and_not_again_after_it_was_sent_today() {
     let dir = tempfile::tempdir().unwrap();
-    let telemetry = open(dir.path());
+    let telemetry = open_without_off_switch(dir.path());
     telemetry.queue_daily_ping();
     telemetry.queue_daily_ping();
     let batch: Vec<Queued> = telemetry.pending.lock().queue.drain(..).collect();
     assert_eq!(batch.len(), 1);
 
     telemetry.mark_pinged(&batch);
-    let restarted = open(dir.path());
+    let restarted = open_without_off_switch(dir.path());
     restarted.queue_daily_ping();
 
     assert_eq!(
@@ -165,8 +164,8 @@ fn the_daily_ping_is_queued_once_and_not_again_after_it_was_sent_today() {
 #[test]
 fn an_unsent_ping_is_queued_again_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
-    open(dir.path()).queue_daily_ping();
-    let restarted = open(dir.path());
+    open_without_off_switch(dir.path()).queue_daily_ping();
+    let restarted = open_without_off_switch(dir.path());
     restarted.queue_daily_ping();
     assert_eq!(queued_names(&restarted), vec!["daily_ping"]);
 }
@@ -174,7 +173,7 @@ fn an_unsent_ping_is_queued_again_after_a_restart() {
 #[test]
 fn an_off_switch_blocks_recording_and_is_reported() {
     let dir = tempfile::tempdir().unwrap();
-    let telemetry = open(dir.path());
+    let telemetry = open_without_off_switch(dir.path());
     *telemetry.env.lock() = EnvSwitches {
         off: Some(OffSwitch::Ci("CI")),
     };

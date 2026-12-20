@@ -41,8 +41,7 @@ pub struct ServerConfigFile {
     pub update_channel: Option<UpdateChannel>,
     pub update_interval_secs: u64,
     /// Operator switch for telemetry. Absent means the host's own consent
-    /// decides; `{"enabled": false}` turns every tier off. Neither wizard
-    /// edits it, so a save without it keeps the block already on disk.
+    /// decides; `{"enabled": false}` turns every tier off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<TelemetryConfig>,
 }
@@ -327,9 +326,6 @@ pub fn save(state_dir: &Path, config: &ServerConfigFile) -> std::io::Result<()> 
     Ok(())
 }
 
-/// The `telemetry` block of the config file, read without the semantic
-/// checks [`load`] applies: an operator's off switch holds even in a file
-/// that would send the server back to setup.
 pub fn telemetry_config(state_dir: &Path) -> Option<TelemetryConfig> {
     #[derive(Deserialize)]
     struct TelemetryOnly {

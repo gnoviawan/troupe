@@ -1,21 +1,11 @@
-//! The closed set of events Troupe may send. Every outbound byte is built
-//! from a [`TelemetryEvent`], and every property value is an enum or a
-//! number: no variant carries a free string, so no path, prompt, repo name,
-//! hostname, email or token can reach the wire. Later PRs add variants and
-//! re-bless `infra/telemetry/src/catalog.json`; they never add a second path.
-
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-/// Consent tier of an event. [`super::policy::allowed`] decides per tier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier {
-    /// The daily ping: no install id, a fresh random `distinct_id` per send.
     Anonymous,
-    /// Pseudonymous feature usage keyed by the install id.
     Usage,
-    /// Crash and error reports. Opt-in only.
     Errors,
 }
 
@@ -23,7 +13,6 @@ pub enum Tier {
 pub enum PropType {
     String,
     Boolean,
-    /// A closed set of wire values; the ingest rejects anything else.
     OneOf(&'static [&'static str]),
 }
 
@@ -37,8 +26,6 @@ impl PropType {
     }
 }
 
-/// A closed property value: the enum, its wire names, and the
-/// [`PropType::OneOf`] list the catalog publishes, from one table.
 macro_rules! wire_enum {
     ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,16 +48,11 @@ macro_rules! wire_enum {
 /// Set on every event so PostHog never creates a person profile.
 pub const NO_PERSON_PROFILE: &str = "$process_person_profile";
 
-/// The catalog row for one event: its wire name, tier, rate controls and
-/// allowed property keys. The blessed `catalog.json` is rendered from
-/// [`CATALOG`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EventSpec {
     pub name: &'static str,
     pub tier: Tier,
-    /// Fraction of events kept, `1.0` keeps all.
     pub sample_rate: f64,
-    /// Milestones bypass the burst cap and sampling.
     pub milestone: bool,
     pub properties: &'static [(&'static str, PropType)],
 }
@@ -102,7 +84,6 @@ pub const CATALOG: &[EventSpec] = &[DAILY_PING, TELEMETRY_OPTED_OUT];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TelemetryEvent {
     DailyPing(DailyPing),
-    /// The last usage event an install sends after turning usage off.
     TelemetryOptedOut,
 }
 
@@ -122,7 +103,6 @@ impl TelemetryEvent {
         self.spec().tier
     }
 
-    /// The event's properties, including [`NO_PERSON_PROFILE`].
     pub fn properties(&self) -> Map<String, Value> {
         let mut props = Map::new();
         match self {
@@ -162,7 +142,6 @@ impl DailyPing {
     }
 }
 
-/// This build's version. Only [`Version::current`] makes one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Version(&'static str);
 
@@ -226,8 +205,6 @@ wire_enum!(Surface {
     Server => "server",
 });
 
-/// The blessed catalog: event name to its allowed property keys and types,
-/// sorted so the file is byte-stable.
 pub fn catalog_json() -> Value {
     let events: BTreeMap<&str, BTreeMap<&str, Value>> = CATALOG
         .iter()

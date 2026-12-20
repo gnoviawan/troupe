@@ -15,8 +15,7 @@ fn catalog_file() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../infra/telemetry/src/catalog.json")
 }
 
-/// `TROUPE_TELEMETRY_BLESS=1` rewrites the file from the enum. The check
-/// compares parsed JSON, since Biome owns the file's formatting.
+/// Compares parsed JSON, since Biome owns the file's formatting.
 #[test]
 fn the_blessed_catalog_matches_the_event_enum() {
     let expected = catalog_json();
