@@ -1212,7 +1212,11 @@ fn antigravity_gets_a_longer_initialize_budget_than_other_agents() {
     assert!(budget >= Duration::from_secs(90), "antigravity budget {budget:?}");
 
     let codex = sample_config("acp-registry:codex-acp", "codex", &[]);
-    assert_eq!(AgentRuntimeProfile::resolve(&codex).init_timeout, INIT_TIMEOUT);
+    let codex_budget = AgentRuntimeProfile::resolve(&codex).init_timeout;
+    assert!(codex_budget >= Duration::from_secs(60), "codex budget {codex_budget:?}");
+
+    let other = sample_config("acp-registry:gemini", "gemini", &[]);
+    assert_eq!(AgentRuntimeProfile::resolve(&other).init_timeout, INIT_TIMEOUT);
 }
 
 /// Antigravity's launcher removes its `%TEMP%\_MEI*` unpack folder 2.6-3.6s
@@ -1255,9 +1259,9 @@ fn initialize_timeout_env_var_overrides_every_agent() {
     assert_eq!(initialize_timeout(&codex), Duration::from_secs(45));
     assert_eq!(initialize_timeout(&antigravity), Duration::from_secs(45));
     std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", "0");
-    assert_eq!(initialize_timeout(&codex), INIT_TIMEOUT);
+    assert_eq!(initialize_timeout(&codex), CODEX_INIT_TIMEOUT);
     std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", "soon");
-    assert_eq!(initialize_timeout(&codex), INIT_TIMEOUT);
+    assert_eq!(initialize_timeout(&codex), CODEX_INIT_TIMEOUT);
 
     match preexisting {
         Some(v) => std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", v),

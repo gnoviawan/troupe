@@ -2,7 +2,8 @@
 //! (`healChainEdges`): a payload with switch markers or a continuation runs
 //! the switch redirect and re-splice (`reopen_switch.rs`, `splice.rs`), which
 //! the vectors do not record. An arm on a chat with no folder: the TypeScript
-//! fails with the engine's `TypeError` text. The live-switch links
+//! fails with the engine's `TypeError` text; a quick chat arms without a
+//! warm-up. The live-switch links
 //! (`liveSwitchSources`), which no vector state shows.
 
 use serde_json::{Value, json};
@@ -111,6 +112,50 @@ fn an_arm_on_a_chat_with_no_folder_arms_and_then_fails() {
         Some(&json!({ "toConfigId": "codex", "status": "pending" }))
     );
     assert!(state.preparing_chat_keys.is_empty());
+}
+
+/// A quick chat with no recorded folder (as one restored from the rail can
+/// be) still arms: it is not warmed, because the host refuses a temporary
+/// session in the quick-chat folder. Before, the arm failed with the
+/// `has no cwd to warm` TypeError the user saw on send.
+#[test]
+fn a_quick_chat_arms_without_a_warm_up() {
+    let mut state: State = serde_json::from_value(json!({
+        "sessions": { "s1": {
+            "id": "s1", "agentId": "agent-1", "status": "active", "title": null,
+            "activeTurn": false, "openTurnId": null, "createdAt": 1,
+            "projectId": "__unassigned__", "kind": "quick"
+        } },
+        "messages": { "s1": [] }, "toolCalls": {}, "plans": {}, "commands": {},
+        "commandsSeq": {}, "sessionUsage": {}, "sessionIndex": [],
+        "pendingPermissions": {}, "pendingQuestions": {}, "pendingElicitations": {},
+        "pendingBrowserConsents": {}, "agentStatus": {}, "turnEndNotices": {},
+        "promptQueues": {}, "suppressQueueFlush": {}, "agentOptionsCache": {},
+        "configToLiveAgent": {}, "activeSessionId": "s1", "preparedSessions": {},
+        "agentSwitches": {}, "agents": {}, "pendingSignIn": {}, "autoOpenBrowserUrl": {},
+        "launchingSessionIds": {}, "discoveredSessions": {},
+        "agentConfigs": [{ "id": "codex", "name": "Codex", "command": "codex-acp" }],
+        "book": { "seq": 0, "historyWatermarks": {} }
+    }))
+    .expect("a state");
+    let mut env = Env {
+        now: 1_000.0,
+        ids: &mut NoIds,
+        server_history: false,
+    };
+    let event = Event::ArmAgentSwitch("s1".into(), "codex".into(), 4);
+    let effects = step(&mut state, event, &mut env);
+    assert_eq!(
+        effects,
+        vec![Effect::ActionResolved {
+            request: 4,
+            value: json!(true)
+        }]
+    );
+    assert!(
+        state.preparing_chat_keys.is_empty(),
+        "a quick chat is not warmed"
+    );
 }
 
 #[test]
