@@ -203,6 +203,7 @@ private data class DiffKey(val oldText: String?, val newText: String)
 internal object DiffMemo {
     val lines = ContentMemo<Any, List<DiffLine>>(64)
     val counts = ContentMemo<Any, LineStat>(512)
+    val hunks = ContentMemo<Any, List<DiffHunk>>(16)
 }
 
 private fun computeDiffLines(oldText: String?, newText: String): List<DiffLine> {
@@ -248,6 +249,86 @@ fun firstChange(lines: List<DiffLine>): DiffChange? {
         if (row.type == DiffLineType.Removed) return DiffChange(index, lastNewLine + 1)
         val newLine = row.newLine
         if (newLine != null && newLine != 0) lastNewLine = newLine
+    }
+    return null
+}
+
+/**
+ * One `@@` block of an edit, numbered as git numbers it: an empty range starts at the line before
+ * it. [hidden] is the unchanged run folded away between the previous hunk (or the top) and this
+ * one; [section] is git's default hunk context, the nearest line above that starts a declaration.
+ */
+data class DiffHunk(
+    val oldStart: Int,
+    val oldCount: Int,
+    val newStart: Int,
+    val newCount: Int,
+    val lines: List<DiffLine>,
+    val hidden: List<DiffLine> = emptyList(),
+    val section: String? = null,
+) {
+    val header: String
+        get() = "@@ -${hunkRange(oldStart, oldCount)} +${hunkRange(newStart, newCount)} @@" + section?.let { " $it" }.orEmpty()
+}
+
+private fun hunkRange(start: Int, count: Int) = if (count == 1) "$start" else "$start,$count"
+
+/** The edit as git hunks with 3 lines of context; the same rows [diffLines] shows, split at its folds. */
+fun diffHunks(oldText: String?, newText: String): List<DiffHunk> =
+    DiffMemo.hunks.getOrPut(DiffKey(oldText, newText)) { computeDiffHunks(oldText, newText) }
+
+private fun computeDiffHunks(oldText: String?, newText: String): List<DiffHunk> {
+    val oldLines = splitLines(oldText ?: "")
+    val ops = diffOps(oldLines, splitLines(newText))
+    val near = BooleanArray(ops.size)
+    for (k in ops.indices) {
+        if (ops[k].type == OpType.Keep) continue
+        for (c in maxOf(0, k - CONTEXT_LINES)..minOf(ops.size - 1, k + CONTEXT_LINES)) near[c] = true
+    }
+    val hunks = ArrayList<DiffHunk>()
+    var hiddenFrom = 0
+    var k = 0
+    while (k < ops.size) {
+        if (!near[k]) {
+            k++
+            continue
+        }
+        val start = k
+        while (k < ops.size && near[k]) k++
+        hunks += hunkOf(ops.subList(start, k), ops.subList(hiddenFrom, start), oldLines)
+        hiddenFrom = k
+    }
+    return hunks
+}
+
+private fun hunkOf(ops: List<EditOp>, hidden: List<EditOp>, oldLines: List<String>): DiffHunk {
+    val olds = ops.filter { it.type != OpType.Insert }
+    val news = ops.filter { it.type != OpType.Remove }
+    // An insert carries the count of old lines before it, a removal the count of new lines before it.
+    val oldStart = olds.firstOrNull()?.oldIdx ?: ops.first().oldIdx
+    val newStart = news.firstOrNull()?.newIdx ?: ops.first().newIdx
+    return DiffHunk(
+        oldStart = oldStart,
+        oldCount = olds.size,
+        newStart = newStart,
+        newCount = news.size,
+        lines = ops.map { it.toDiffLine() },
+        hidden = hidden.map { it.toDiffLine() },
+        section = sectionAbove(oldLines, if (olds.isEmpty()) oldStart else oldStart - 1),
+    )
+}
+
+private fun EditOp.toDiffLine(): DiffLine = when (type) {
+    OpType.Keep -> DiffLine(DiffLineType.Context, text, oldLine = oldIdx, newLine = newIdx)
+    OpType.Remove -> DiffLine(DiffLineType.Removed, text, oldLine = oldIdx)
+    OpType.Insert -> DiffLine(DiffLineType.Added, text, newLine = newIdx)
+}
+
+/** Git's default `funcname` rule: the last of the first [count] old lines that starts with a letter, `_` or `$`. */
+private fun sectionAbove(oldLines: List<String>, count: Int): String? {
+    for (i in count - 1 downTo 0) {
+        val first = oldLines[i].firstOrNull() ?: continue
+        if (first.isLetter() || first == '_' || first == '$') return oldLines[i].trimEnd()
     }
     return null
 }

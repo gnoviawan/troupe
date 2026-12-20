@@ -5,56 +5,48 @@ import androidx.compose.runtime.compositionLocalOf
 import dev.usetroupe.android.core.model.BackgroundCommand
 
 /**
- * Everything the chat's work chrome draws: the plan bar at the top of the chat column, the status
- * rail floating under it, and the rail's phone sheets. Plain immutable data; the wiring unit maps
- * the session store onto it (`useAcpStore` plans, `useCurrentTurnSubagents`,
- * `sessionBackgroundCommands`, `useChatChangedFiles`, `useGitStatusStore`, `useChangesSeen`).
+ * Everything the chat's work surface draws: the live strip above the composer and the Work sheet
+ * it opens. Plain immutable data; the wiring unit maps the session store onto it (the plan,
+ * `useCurrentTurnSubagents`, `sessionBackgroundCommands`, `useChatChangedFiles`, `useChangesSeen`).
  *
- * Ephemeral view state stays inside the composables: which sheet is open, the plan's collapse,
- * which disclosures are open, the discard confirm.
+ * Ephemeral view state stays with the screen: the sheet's [WorkSheet], which disclosures are open.
  */
 @Immutable
 data class ChatWorkUiState(
-    val plan: PlanUiState = PlanUiState(),
-    val rail: StatusRailUiState = StatusRailUiState(),
+    /** The chat's plan (`plan_update`, newest wins). */
+    val plan: List<PlanItem> = emptyList(),
+    /** What the strip says about the turn. */
+    val status: StripStatus = StripStatus.Idle,
+    /** The current turn's subagents, in launch order (`useCurrentTurnSubagents`). */
+    val subagents: List<SubagentRowState> = emptyList(),
+    /** Background subagents the agent waits on (`useBackgroundWait`). */
+    val waitingBackground: Int = 0,
+    val background: List<BackgroundRow> = emptyList(),
+    val changes: ChangesUiState = ChangesUiState(),
+    /** On a subagent's screen: the parent chat's title, for the strip's Parent segment. */
+    val parent: String? = null,
+    /** The chat agent's name: "Ask Claude Code to fix", "Claude Code gets each result". */
+    val agentName: String? = null,
+    /** The keyboard is open or the reconnect pill shows: the strip steps aside. */
+    val stripHidden: Boolean = false,
     /** Clock for live elapsed times; the wiring unit ticks it every second while something runs. */
     val nowMs: Long = 0,
     /** The chat's agent process is live: only then can a subagent still run. */
     val agentLive: Boolean = true,
     /** The chat has a working directory: file rows offer "Open file". */
     val canOpenFiles: Boolean = true,
-    /** A Background row asked the transcript to show one tool call card. */
-    val reveal: ToolReveal? = null,
-)
+) {
+    /** The strip, without the clock: equal while nothing it shows changed, so it skips ticks. */
+    val strip: LiveStrip
+        get() = liveStrip(status, plan, changes, subagents, background.map { it.command }, parent)
+}
 
-/** `useToolCallRevealStore.reveal(sessionId, toolCallId)`: a new [nonce] reveals again. */
+/**
+ * One background command with what its tool call shows: its terminal output and, once it ended,
+ * its exit code (`tool_call_update` `_meta.terminal_output` / `terminal_exit`).
+ */
 @Immutable
-data class ToolReveal(val toolCallId: String, val nonce: Long)
-
-/** The plan bar (`PlanPanel.tsx`); no entries renders nothing. */
-@Immutable
-data class PlanUiState(
-    val entries: List<PlanItem> = emptyList(),
-    /** The phone starts the bar collapsed (`defaultCollapsed={isMobileShell}`). */
-    val defaultCollapsed: Boolean = true,
-    /** Keyboard up with an approval pending (`compactDock`): forced collapsed, a tap still toggles. */
-    val forceCollapsed: Boolean = false,
-)
-
-/** The three rail segments, top to bottom (`KIND_ORDER`, `ChatStatusChips.tsx:37`). */
-enum class StatusKind(val title: String) { Subagents("Subagents"), Background("Background"), Changes("Changed files") }
-
-@Immutable
-data class StatusRailUiState(
-    /** The phone keyboard is open or the reconnect overlay shows: the rail fades out. */
-    val hidden: Boolean = false,
-    /** The current turn's subagents, in launch order (`useCurrentTurnSubagents`). */
-    val subagents: List<SubagentRowState> = emptyList(),
-    /** Background subagents the agent waits on (`useBackgroundWait`). */
-    val waitingBackground: Int = 0,
-    val backgroundCommands: List<BackgroundCommand> = emptyList(),
-    val changes: ChangesUiState = ChangesUiState(),
-)
+data class BackgroundRow(val command: BackgroundCommand, val output: String = "", val exitCode: Int? = null)
 
 /** One subagent row: what `SubagentRow` reads, resolved (`SubagentRow.tsx:244-328`). */
 @Immutable
@@ -90,6 +82,8 @@ data class ChangedFile(
     val added: Int = 0,
     val removed: Int = 0,
     val status: ChangedFileStatus? = null,
+    /** Changed since the user last opened its diff: the blue dot. */
+    val unseen: Boolean = false,
 )
 
 /** What the Changed files panel shows (`ChangesPanel.tsx:197-202,280-284`). */
@@ -112,11 +106,7 @@ data class ChangesUiState(
     /** The agent turn runs: "Discard all" is disabled. */
     val turnActive: Boolean = false,
     val discarding: Boolean = false,
-    /** Git status failed after it had read once: the rail's failed mark. */
-    val gitFailed: Boolean = false,
-    /** Unseen changes: the rail's new mark, cleared when the sheet opens. */
-    val hasNew: Boolean = false,
-    /** Quick chats hide the Changes segment. */
+    /** Quick chats have no Changes tab. */
     val hidden: Boolean = false,
 )
 
@@ -137,11 +127,14 @@ sealed interface WorkEvent {
     /** "Try again" on the Git status alert. */
     data object RetryGitStatus : WorkEvent
 
-    /** The Changes sheet opened: mark the files seen (`useChangesSeen.markSeen`). */
-    data object ChangesSeen : WorkEvent
+    /** "Retry" on a failed step: send the turn's prompt again. */
+    data object RetryTurn : WorkEvent
 
-    /** A Background row: the sheet closed, reveal its tool call card. */
-    data class RevealToolCall(val toolCallId: String) : WorkEvent
+    /** "Ask <agent> to fix" on a failed step: send [text] as a follow-up. */
+    data class AskToFix(val text: String) : WorkEvent
+
+    /** The strip's Parent segment on a subagent's screen. */
+    data object OpenParent : WorkEvent
 
     /** A subagent row: open its panel (the full-screen subagent sheet). */
     data class OpenSubagent(val toolCallId: String, val siblings: List<String>) : WorkEvent
@@ -161,7 +154,7 @@ data class WorkEnvironment(
     val agentLive: Boolean = true,
     val canOpenFiles: Boolean = true,
     val backgroundByToolCall: Map<String, BackgroundCommand> = emptyMap(),
-    val reveal: ToolReveal? = null,
+    val agentName: String? = null,
     val onEvent: (WorkEvent) -> Unit = {},
 )
 
@@ -177,8 +170,8 @@ fun ChatWorkUiState.environment(onEvent: (WorkEvent) -> Unit): WorkEnvironment =
     nowMs = nowMs,
     agentLive = agentLive,
     canOpenFiles = canOpenFiles,
-    backgroundByToolCall = rail.backgroundCommands.associateBy { it.toolCallId },
-    reveal = reveal,
+    backgroundByToolCall = background.associate { it.command.toolCallId to it.command },
+    agentName = agentName,
     onEvent = onEvent,
 )
 

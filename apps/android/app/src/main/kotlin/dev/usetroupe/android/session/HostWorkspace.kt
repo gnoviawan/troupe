@@ -5,6 +5,7 @@ import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.NewChatResult
@@ -61,6 +62,9 @@ interface HostWorkspace {
 
     /** The live agent that owns [chatId], if any. */
     fun agentFor(chatId: SessionId): AgentId?
+
+    /** [chatId]'s background commands from the owning agent's `list_agents` entry. */
+    fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = null
 
     fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult
 
@@ -141,6 +145,8 @@ class DomainWorkspace(
     override fun controls(chatId: SessionId): StateFlow<SessionControls> = domain.picker.controlsFor(chatId)
 
     override fun agentFor(chatId: SessionId): AgentId? = domain.agents.agentFor(chatId)?.id
+
+    override fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = domain.agents.agentFor(chatId)?.backgroundIn(chatId)
 
     override fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult =
         domain.actions.submit(chatId, agentId, text)

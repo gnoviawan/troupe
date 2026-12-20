@@ -51,6 +51,7 @@ import dev.usetroupe.android.core.model.ToolCallStatus
 /** Hugeicons per tool icon name (`ICONS`, `ToolCallCard.tsx:63-79`). */
 internal fun ToolIconName.vector(): ImageVector = when (this) {
     ToolIconName.Read -> TroupeIcons.FileText
+    ToolIconName.Create -> TroupeIcons.FilePlus
     ToolIconName.Edit -> TroupeIcons.FilePen
     ToolIconName.Delete -> TroupeIcons.Trash2
     ToolIconName.Move -> TroupeIcons.FolderInput
