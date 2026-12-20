@@ -325,9 +325,17 @@ fn leaving_a_hire_that_is_saving_keeps_the_form_for_the_reply() {
     let mut s = State::default();
     crew::hire_scene(&mut s);
     s.save_crew_member(false);
+    let save = s.session.sync.last_call();
     s.open_crew_page(model::crew::CrewPage::Today);
     assert!(s.crew_ui.editor.is_some(), "a saving form stays");
-    refuse_last_call(&mut s);
+    s.apply(Output::Reply {
+        call: save,
+        result: Err(WsError {
+            code: "CONFLICT".into(),
+            message: "The crew record changed".into(),
+            details: None,
+        }),
+    });
     assert_eq!(
         s.crew_ui.editor.as_ref().unwrap().error.as_deref(),
         Some("CONFLICT: The crew record changed")
