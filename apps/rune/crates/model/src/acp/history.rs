@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 
 use super::create::select_mcp_servers;
 use super::effect::error_text;
-use super::ensure::{Caller, EnsureOptions, Holder};
 use super::history_install::{Installed, resume_misses_session};
 use super::host_error::{HostError, SIGNED_OUT};
 use super::import::RequestId;
@@ -73,28 +72,29 @@ pub(crate) enum OpenWaiter {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Open {
     pub(crate) session_id: String,
-    generation: u64,
-    options: OpenHistoryOptions,
-    waiters: Vec<OpenWaiter>,
+    pub(super) generation: u64,
+    pub(super) options: OpenHistoryOptions,
+    pub(super) waiters: Vec<OpenWaiter>,
     /// The index held the chat when the open began, so its row going away
     /// meanwhile is a delete.
-    was_indexed: bool,
+    pub(super) was_indexed: bool,
     pub(crate) payload: Value,
-    turn_live: bool,
-    keep_error: bool,
-    owner_connected: bool,
-    live_agent: String,
+    pub(super) turn_live: bool,
+    pub(super) keep_error: bool,
+    pub(super) owner_connected: bool,
+    pub(super) live_agent: String,
     /// `hostReportSeq()` when the agent was looked for.
-    report_seq: u64,
-    capabilities: Value,
+    pub(super) report_seq: u64,
+    pub(super) capabilities: Value,
     /// The session's controls before the reopen call.
-    baseline: Option<[Value; 3]>,
+    pub(super) baseline: Option<[Value; 3]>,
+    pub(super) disconnected: std::collections::BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct HistoryBook {
     seq: OpenId,
-    opens: BTreeMap<OpenId, Open>,
+    pub(super) opens: BTreeMap<OpenId, Open>,
     /// The open in flight per session.
     by_session: BTreeMap<String, OpenId>,
     /// Per session, the reopen generation (`sessionReopenGenerations`): a
@@ -259,6 +259,7 @@ impl State {
                 report_seq: 0,
                 capabilities: Value::Null,
                 baseline: None,
+                disconnected: Default::default(),
             },
         );
         fx.push(Effect::ReadSessionPayload {
@@ -367,71 +368,6 @@ impl State {
         self.redirect_switched_reopen(id, band, fx);
     }
 
-    /// Resolve the agent the chat reopens on: the persisted one when it
-    /// still runs the turn, else whatever `ensureLiveAgent` gives.
-    pub(crate) fn find_history_agent(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
-        let Some(open) = self.open_of(id).cloned() else {
-            return;
-        };
-        if !self.open_current(&open) {
-            return self.finish_open(id, None, fx);
-        }
-        let meta = open.payload.get("metadata").cloned().unwrap_or(Value::Null);
-        let agent_id = js::string_of(meta.get("agentId"));
-        let force = open.options.force_new_agent;
-        let connected =
-            |state: &Self, agent: &str| state.agent_status.get(agent) == Some(&json!("connected"));
-        // The host's owner listing is not ported, so it never vouches; the
-        // persisted agent, still connected, may still run the turn.
-        let owner_connected = !force && open.turn_live && connected(self, &agent_id);
-        if open.turn_live && !owner_connected {
-            fx.push(Effect::warn(
-                SOURCE,
-                format!(
-                    "Session {} persisted a live turn but no owning agent is connected; clearing the dead turn and reopening normally",
-                    open.session_id
-                ),
-            ));
-            self.clear_dead_turn(&open.session_id);
-        }
-        if force
-            && self
-                .sessions
-                .get(&open.session_id)
-                .is_some_and(|session| session.active_turn || session.open_turn_id.is_some())
-        {
-            self.clear_dead_turn(&open.session_id);
-        }
-        let report_seq = self.book.report_seq;
-        if let Some(open) = self.book.history.opens.get_mut(&id) {
-            open.owner_connected = owner_connected;
-            open.live_agent = agent_id;
-            open.report_seq = report_seq;
-        }
-        let config_id = text(&meta, "agentConfigId");
-        let cwd = text(&meta, "cwd");
-        match (owner_connected, config_id, cwd) {
-            (false, Some(config_id), Some(cwd)) => {
-                // `readReuseScope`: a chat with its own Account gets an agent keyed to it.
-                let scope = self
-                    .book
-                    .own_account_chats
-                    .contains(&open.session_id)
-                    .then(|| open.session_id.clone());
-                let options = EnsureOptions {
-                    silent: true,
-                    surface_definite: true,
-                    project_id: text(&meta, "projectId"),
-                    session_id: scope,
-                    holder: Some(Holder::Chat),
-                    ..EnsureOptions::default()
-                };
-                self.ensure_live_agent(&config_id, &cwd, options, Caller::HistoryOpen(id), fx);
-            }
-            _ => self.reopen_history(id, fx),
-        }
-    }
-
     /// `ensureLiveAgent` answered the open.
     pub(crate) fn on_history_agent(
         &mut self,
@@ -463,7 +399,7 @@ impl State {
     }
 
     /// Attach to the running turn, or bring the session back on the agent.
-    fn reopen_history(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
+    pub(super) fn reopen_history(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
         let Some(open) = self.open_of(id).cloned() else {
             return;
         };
@@ -473,9 +409,16 @@ impl State {
         let session_id = open.session_id.clone();
         let live = open.live_agent.clone();
         let connected = self.agent_status.get(&live) == Some(&json!("connected"));
-        if !open.options.force_new_agent && open.turn_live && open.owner_connected {
+        if !open.options.force_new_agent && open.owner_connected {
             if connected {
-                return self.attach_live_turn(id, fx);
+                if open.turn_live {
+                    return self.attach_live_turn(id, fx);
+                }
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.agent_id = live;
+                    session.replaying = Some(None);
+                }
+                return self.end_reopen(id, open.keep_error, fx);
             }
             fx.push(Effect::warn(
                 SOURCE,
@@ -600,7 +543,7 @@ impl State {
 
     /// `attachLiveTurn`: the host still runs the turn, so the chat takes its
     /// events as they come instead of reopening.
-    fn attach_live_turn(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
+    pub(super) fn attach_live_turn(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
         let Some(open) = self.open_of(id).cloned() else {
             return;
         };
@@ -649,7 +592,7 @@ impl State {
 
     /// `withSessionActive`, then the replay window ends after the events
     /// already queued.
-    fn end_reopen(&mut self, id: OpenId, keep_error: bool, fx: &mut Vec<Effect>) {
+    pub(super) fn end_reopen(&mut self, id: OpenId, keep_error: bool, fx: &mut Vec<Effect>) {
         let Some(open) = self.open_of(id) else {
             return;
         };
