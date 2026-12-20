@@ -168,7 +168,41 @@ pub fn body(
                 .w_full()
                 .px(if collapsed && !phone { 0.0 } else { 8.0 })
                 .pb(10.0)
-                .child(footer),
+                .child(if collapsed && !phone {
+                    footer
+                } else {
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(4.0)
+                        .child(
+                            ui::Button::new("⚙")
+                                .variant(ui::ButtonVariant::Ghost)
+                                .build(t)
+                                .min_h(44.0)
+                                .label("Settings")
+                                .on_press(|s: &mut State| s.open_crew_page(CrewPage::Settings)),
+                        )
+                        .child(
+                            ui::Button::new("?")
+                                .variant(ui::ButtonVariant::Ghost)
+                                .disabled(true)
+                                .build(t)
+                                .min_h(44.0)
+                                .label("Help")
+                                .help("Help is coming soon"),
+                        )
+                        .child(
+                            text(
+                                s.active_project()
+                                    .map_or("Workspace", |p| p.name.as_str())
+                                    .to_owned(),
+                            )
+                            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
+                            .color(t.colors.foreground)
+                            .grow(1.0),
+                        )
+                }),
         )
 }
 

@@ -115,6 +115,24 @@ impl State {
         );
     }
 
+    pub(crate) fn crew_agents_loaded(&mut self) {
+        let preferred = self
+            .session
+            .composer
+            .agents
+            .iter()
+            .find(|a| {
+                a.id.to_lowercase().contains("claude") || a.name.to_lowercase().contains("claude")
+            })
+            .or_else(|| self.session.composer.agents.first())
+            .map(|a| a.id.clone());
+        if let Some(e) = &mut self.crew_ui.editor {
+            if e.agent.is_empty() && !e.saving && e.id.is_none() {
+                e.agent = preferred.unwrap_or_default();
+            }
+        }
+    }
+
     pub fn edit_crew_member(&mut self, id: Option<&str>) {
         if self.crew.read_only || !self.crew.loaded || self.crew_ui.mutation_pending {
             return;

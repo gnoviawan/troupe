@@ -99,23 +99,27 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
                 .gap(8.0)
                 .child(avatar(s, t, m, ui::AvatarSize::Px32))
                 .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(
-                            text(m.name.clone())
-                                .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, 20.0))
-                                .color(t.colors.foreground),
-                        )
-                        .child(
-                            text(format!(
-                                "{}{}",
-                                m.job,
-                                if m.paused { " · Paused" } else { "" }
-                            ))
-                            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                            .color(t.colors.muted_foreground),
-                        ),
+                    (if phone {
+                        col()
+                    } else {
+                        row().items_center().gap(8.0)
+                    })
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(
+                        text(m.name.clone())
+                            .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, 20.0))
+                            .color(t.colors.foreground),
+                    )
+                    .child(
+                        text(format!(
+                            "{}{}",
+                            m.job,
+                            if m.paused { " · Paused" } else { "" }
+                        ))
+                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
+                        .color(t.colors.muted_foreground),
+                    ),
                 )
                 .child(
                     button("Back")
@@ -203,7 +207,10 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
                 },
             ))
         }
-        MemberChat::Error { member_id, message } if member_id == id => {
+        MemberChat::Error {
+            member_id,
+            message: _,
+        } if member_id == id => {
             let id = id.to_owned();
             out.child(
                 col()
@@ -211,7 +218,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
                     .py(16.0)
                     .gap(12.0)
                     .child(
-                        text(message.clone())
+                        text("Your teammate’s conversation couldn’t open. Try again when the host is connected.")
                             .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
                             .color(t.colors.destructive)
                             .wrap(),

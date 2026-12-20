@@ -55,7 +55,7 @@ pub fn view(
             .filter_map(|b| b.get("text").and_then(serde_json::Value::as_str))
             .collect::<Vec<_>>()
             .join("\n");
-        let prose = ui::markdown::reply_prose(
+        let prose = ui::markdown::prose(
             t,
             &format!("md-{}", message.id),
             &words,
@@ -71,7 +71,20 @@ pub fn view(
             hooks.chat_media.as_ref().map(|m| &m.open),
             hooks.chat_media.as_ref().and_then(|m| m.clips.as_ref()),
         );
-        let prose = col().w_full().child(prose).children(media);
+        let mut prose = col().w_full().child(prose).children(media);
+        if let Some(copy) = hooks.on_copy.clone() {
+            let copied = words.clone();
+            let key = format!("copy:message:{session}:{}", message.id);
+            prose = prose.child(
+                ui::Button::new("Copy")
+                    .variant(ui::ButtonVariant::Ghost)
+                    .build(t)
+                    .min_h(if phone { 44.0 } else { 28.0 })
+                    .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                        copy(s, &key, copied.clone(), tx)
+                    }),
+            );
+        }
         if message.role == Role::User {
             content = content.child(
                 row().w_full().justify_end().child(
