@@ -110,6 +110,8 @@ class TroupeKmpAndroidLibraryPlugin : Plugin<Project> {
         pluginManager.apply("org.jetbrains.kotlin.multiplatform")
         pluginManager.apply("com.android.kotlin.multiplatform.library")
         pluginManager.apply("org.jetbrains.kotlin.plugin.serialization")
+        // Room's processor.
+        pluginManager.apply("com.google.devtools.ksp")
         extensions.configure<KotlinMultiplatformExtension> {
             jvmToolchain(TroupeBuild.JDK)
             targets.withType(KotlinMultiplatformAndroidLibraryTarget::class.java).configureEach {
@@ -132,7 +134,7 @@ class TroupeKmpAndroidLibraryPlugin : Plugin<Project> {
         // CI runs one task name per check across every module; the Android host tests and
         // Android lint answer to them too.
         tasks.register("testDebugUnitTest") { dependsOn("testAndroidHostTest") }
-        tasks.register("lintDebug") { dependsOn("lint") }
+        tasks.register("lintDebug") { dependsOn("lintAndroidMain") }
     }
 }
 

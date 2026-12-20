@@ -96,6 +96,7 @@ android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 compose-compiler-gradle-plugin = { module = "org.jetbrains.kotlin:compose-compiler-gradle-plugin", version.ref = "kotlin" }
 kotlin-serialization-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-serialization", version.ref = "kotlin" }
+ksp-gradle-plugin = { module = "com.google.devtools.ksp:symbol-processing-gradle-plugin", version.ref = "ksp" }
 roborazzi-gradle-plugin = { module = "io.github.takahirom.roborazzi:roborazzi-gradle-plugin", version.ref = "roborazzi" }
 baselineprofile-gradle-plugin = { module = "androidx.benchmark:benchmark-baseline-profile-gradle-plugin", version.ref = "benchmark" }
 
@@ -108,4 +109,3 @@ troupe-android-screenshots = { id = "troupe.android.screenshots" }
 troupe-kmp-library = { id = "troupe.kmp.library" }
 troupe-kmp-android-library = { id = "troupe.kmp.android.library" }
 troupe-android-benchmark = { id = "troupe.android.benchmark" }
-ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }

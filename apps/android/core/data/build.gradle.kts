@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.troupe.kmp.android.library)
-    alias(libs.plugins.ksp)
 }
 
 kotlin {
