@@ -535,3 +535,15 @@ mod props_tests;
 #[cfg(test)]
 #[path = "setup_error_bin_props_tests.rs"]
 mod bin_props_tests;
+
+#[cfg(test)]
+#[path = "setup_error_resolver_props_tests.rs"]
+mod resolver_props_tests;
+
+#[cfg(test)]
+#[path = "setup_error_agent_text_props_tests.rs"]
+mod agent_text_props_tests;
+
+#[cfg(test)]
+#[path = "setup_error_category_props_tests.rs"]
+mod category_props_tests;

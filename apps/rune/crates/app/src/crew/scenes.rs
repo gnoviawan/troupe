@@ -1,14 +1,16 @@
 //! Deterministic member and hire scenes for the snapshot runner.
 use crate::State;
 use model::crew::{CrewPage, MemberChat};
+use model::crew_face::{Face, FaceState};
 use serde_json::json;
 
 pub fn members_scene(s: &mut State) {
     super::shell_scene(s);
+    s.layout.record.rail_width = 248.0;
     s.crew.apply_watch(json!({
         "members": [
-            {"id":"mia","name":"Mia","title":"Customer care","brain":{"agentId":"assistant"},"chatId":"crew-mia"},
-            {"id":"leo","name":"Leo","title":"Writing","brain":{"agentId":"assistant"},"paused":true}
+            {"id":"mia","name":"Mia","avatar":"face2:1.3.0.0.4","title":"Customer chat","brain":{"agentId":"assistant"},"chatId":"crew-mia"},
+            {"id":"leo","name":"Leo","avatar":"leo","title":"Inbox","brain":{"agentId":"assistant"},"paused":true}
         ],
         "roles":{"mia":"Help customers. Ask before sending replies."}
     })).expect("scene crew");
@@ -21,6 +23,7 @@ pub fn members_scene(s: &mut State) {
 
 pub fn simple_scene(s: &mut State) {
     members_scene(s);
+    s.session.chat.acp.tool_calls.insert("crew-mia".into(), vec![serde_json::from_value(json!({"id":"search","title":"Search customer orders","status":"completed","timestamp":0.5,"durationMs":1200})).expect("scene tool")]);
     s.crew.open_page(CrewPage::Member { id: "mia".into() });
     s.crew.member_chat = MemberChat::Open {
         member_id: "mia".into(),
@@ -55,5 +58,110 @@ pub fn hire_scene(s: &mut State) {
     if let Some(e) = &mut s.crew_ui.editor {
         e.name = rune::TextEdit::new("Nina");
         e.title = rune::TextEdit::new("Operations");
+        e.face = Face::new(0, 0, 1, 0, 1);
     }
+}
+
+/// Six teammates, one of each character, all acting out `state` in the rail and on Today.
+fn faces_scene(s: &mut State, state: FaceState) {
+    super::shell_scene(s);
+    s.layout.record.rail_width = 248.0;
+    let faces = [
+        ("Nina", "0.0.1.1.1"),
+        ("Sari", "1.3.0.0.4"),
+        ("Rani", "2.6.0.0.3"),
+        ("Bagas", "3.1.0.2.0"),
+        ("Oki", "4.2.1.0.2"),
+        ("Tomo", "5.5.0.0.5"),
+    ];
+    let members: Vec<_> = faces
+        .iter()
+        .map(|(name, face)| {
+            let id = name.to_lowercase();
+            json!({"id": id, "name": name, "avatar": format!("face2:{face}"), "title": "Teammate", "brain": {"agentId": "assistant"}, "chatId": format!("crew-{id}")})
+        })
+        .collect();
+    s.crew
+        .apply_watch(json!({ "members": members }))
+        .expect("scene crew");
+    for (name, _) in faces {
+        let chat = format!("crew-{}", name.to_lowercase());
+        match state {
+            FaceState::Idle => {}
+            FaceState::Working => {
+                s.rail
+                    .live
+                    .activity
+                    .apply(json!({"sessionId": chat, "busy": true}))
+                    .expect("scene activity");
+            }
+            // Far enough ahead that the happy moment outlasts the snapshot.
+            FaceState::Done => {
+                s.rail.live.turn_ended.insert(chat, Some(1e9));
+            }
+        }
+    }
+}
+
+/// `--scene crew-faces-idle`.
+pub fn faces_idle_scene(s: &mut State) {
+    faces_scene(s, FaceState::Idle);
+}
+
+/// `--scene crew-faces-working`.
+pub fn faces_working_scene(s: &mut State) {
+    faces_scene(s, FaceState::Working);
+}
+
+/// `--scene crew-faces-done`.
+pub fn faces_done_scene(s: &mut State) {
+    faces_scene(s, FaceState::Done);
+}
+
+pub fn stopped_scene(s: &mut State) {
+    simple_scene(s);
+    let mut session = serde_json::from_value::<model::acp::types::Session>(json!({"id":"crew-mia","agentId":"assistant","status":"closed","title":null,"activeTurn":false,"openTurnId":null})).expect("scene session");
+    session.status = model::acp::types::SessionStatus::Closed;
+    session.last_error = Some(Some(
+        "Resume failed: AcpTransportError: Resource not found".into(),
+    ));
+    s.session
+        .chat
+        .acp
+        .sessions
+        .insert("crew-mia".into(), session);
+}
+pub fn pause_scene(s: &mut State) {
+    members_scene(s);
+    s.crew_ui.pause_all = true;
+}
+pub fn paused_scene(s: &mut State) {
+    members_scene(s);
+    s.crew.paused_until = Some(u64::MAX);
+}
+pub fn let_go_scene(s: &mut State) {
+    simple_scene(s);
+    s.crew_ui.about = true;
+    s.crew_ui.let_go = Some("mia".into());
+}
+pub fn switch_scene(s: &mut State) {
+    members_scene(s);
+    s.overlays.open(super::SWITCH_MENU);
+}
+pub fn first_scene(s: &mut State) {
+    members_scene(s);
+    s.rail.live.activity.sessions.clear();
+}
+
+/// Code with the shared member rows above Projects.
+pub fn code_expanded_scene(s: &mut State) {
+    members_scene(s);
+    s.crew.mode = model::crew::WorkspaceMode::Code;
+    s.crew.code_rail_collapsed = false;
+    s.crew_ui.place_loaded = true;
+}
+
+pub fn code_collapsed_scene(s: &mut State) {
+    code_expanded_scene(s);
+    s.crew.code_rail_collapsed = true;
 }

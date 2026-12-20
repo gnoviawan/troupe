@@ -1212,7 +1212,11 @@ fn antigravity_gets_a_longer_initialize_budget_than_other_agents() {
     assert!(budget >= Duration::from_secs(90), "antigravity budget {budget:?}");
 
     let codex = sample_config("acp-registry:codex-acp", "codex", &[]);
-    assert_eq!(AgentRuntimeProfile::resolve(&codex).init_timeout, INIT_TIMEOUT);
+    let codex_budget = AgentRuntimeProfile::resolve(&codex).init_timeout;
+    assert!(codex_budget >= Duration::from_secs(60), "codex budget {codex_budget:?}");
+
+    let other = sample_config("acp-registry:gemini", "gemini", &[]);
+    assert_eq!(AgentRuntimeProfile::resolve(&other).init_timeout, INIT_TIMEOUT);
 }
 
 /// Antigravity's launcher removes its `%TEMP%\_MEI*` unpack folder 2.6-3.6s
@@ -1255,9 +1259,9 @@ fn initialize_timeout_env_var_overrides_every_agent() {
     assert_eq!(initialize_timeout(&codex), Duration::from_secs(45));
     assert_eq!(initialize_timeout(&antigravity), Duration::from_secs(45));
     std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", "0");
-    assert_eq!(initialize_timeout(&codex), INIT_TIMEOUT);
+    assert_eq!(initialize_timeout(&codex), CODEX_INIT_TIMEOUT);
     std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", "soon");
-    assert_eq!(initialize_timeout(&codex), INIT_TIMEOUT);
+    assert_eq!(initialize_timeout(&codex), CODEX_INIT_TIMEOUT);
 
     match preexisting {
         Some(v) => std::env::set_var("TERMUL_ACP_INIT_TIMEOUT_SECS", v),
@@ -3293,8 +3297,10 @@ async fn a_failed_resume_keeps_the_old_token_and_evicts_the_new_one() {
     assert!(manager.host_plan_server.plan_cached_for_test("sess-own"));
 }
 
+/// `agent-live` may still run the session it held, so a resume on another
+/// agent adds that agent's token and leaves `agent-live`'s alone.
 #[tokio::test]
-async fn a_successful_resume_replaces_the_old_token_with_the_new_one() {
+async fn a_successful_resume_on_another_agent_keeps_the_live_agents_token() {
     let (manager, old_token) = manager_with_live_plan_token("sess-ok");
     let agent = AgentId("agent-ok".to_string());
     manager.install_test_agent_with_resume(agent.clone(), [].into_iter().collect());
@@ -3310,9 +3316,16 @@ async fn a_successful_resume_replaces_the_old_token_with_the_new_one() {
         .await
         .expect("the fixture accepts session/resume");
 
-    let bound = manager.host_plan_server.tokens_bound_to("sess-ok");
-    assert_eq!(bound.len(), 1, "exactly the new token remains: {bound:?}");
-    assert_ne!(bound[0], old_token, "the old token is dropped");
+    let (_, new_token, _) = manager
+        .host_plan_server
+        .bound_credentials("agent-ok", "sess-ok")
+        .expect("the resuming agent holds a settled token");
+    assert_ne!(new_token, old_token);
+    let mut bound = manager.host_plan_server.tokens_bound_to("sess-ok");
+    bound.sort();
+    let mut expected = vec![old_token, new_token];
+    expected.sort();
+    assert_eq!(bound, expected);
 }
 
 /// The driver answered the reopen without the agent (it already holds the
@@ -3475,12 +3488,19 @@ async fn a_reopen_after_a_successful_reopen_on_the_same_agent_sends_the_same_lis
     resume_with_empty_user_list(&manager, &agent, "sess-moved").await;
 
     assert_eq!(next_mcp_list(&mut sent).await, first);
-    let bound = manager.host_plan_server.tokens_bound_to("sess-moved");
-    assert_eq!(bound.len(), 1, "{bound:?}");
+    let (_, fresh_token, _) = manager
+        .host_plan_server
+        .bound_credentials("agent-fresh", "sess-moved")
+        .expect("the reopening agent holds a settled token");
     assert_ne!(
-        bound[0], other_agents_token,
+        fresh_token, other_agents_token,
         "another agent's token is never reused"
     );
+    let mut bound = manager.host_plan_server.tokens_bound_to("sess-moved");
+    bound.sort();
+    let mut expected = vec![other_agents_token, fresh_token];
+    expected.sort();
+    assert_eq!(bound, expected, "one token per agent");
 }
 
 #[tokio::test]

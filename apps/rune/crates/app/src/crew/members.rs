@@ -17,10 +17,18 @@ pub(crate) const ROLE_TOO_LONG: &str =
 #[derive(Default)]
 pub struct Ui {
     pub editor: Option<Editor>,
+    pub about: bool,
+    pub pause_all: bool,
+    pub runs_open: bool,
     pub place_loaded: bool,
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
     pub mutation_pending: bool,
+    /// The Code rail request that may open a tab after its matched reply.
+    pub code_open: Option<(String, u64)>,
+    pub collapse_pending: bool,
+    /// Taps on the hire preview; each new one plays the loved reaction.
+    pub face_taps: u32,
 }
 
 pub struct Editor {
@@ -34,6 +42,10 @@ pub struct Editor {
     /// The sheet opened with only the start of ROLE.md, so its role is never sent.
     pub role_locked: bool,
     pub agent: String,
+    pub face: model::crew_face::Face,
+    /// The face the sheet opened with. An edit saves the face only when it differs, so an
+    /// untouched teammate keeps the avatar value the host has.
+    pub face_opened: model::crew_face::Face,
     pub error: Option<String>,
     pub suggestion: Option<String>,
     pub saving: bool,
@@ -42,6 +54,7 @@ pub struct Editor {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Call {
     Open(String, u64),
+    Collapse(bool),
     Save { id: String, editor: bool },
     LetGo(String),
 }
@@ -96,7 +109,13 @@ impl State {
             self.open_crew_page(CrewPage::Today);
             return;
         }
+        self.crew_ui.about = false;
+        self.crew_ui.code_open = None;
         self.open_crew_page(CrewPage::Member { id: id.into() });
+        self.request_crew_member_chat(id);
+    }
+
+    pub(crate) fn request_crew_member_chat(&mut self, id: &str) {
         if matches!(&self.crew.member_chat, MemberChat::Opening { member_id, .. } if member_id == id)
         {
             return;
@@ -108,6 +127,24 @@ impl State {
             json!({"memberId": id}),
             Pending::Crew(Call::Open(id.into(), attempt)),
         );
+    }
+
+    pub(crate) fn crew_agents_loaded(&mut self) {
+        let preferred = self
+            .session
+            .composer
+            .agents
+            .iter()
+            .find(|a| {
+                a.id.to_lowercase().contains("claude") || a.name.to_lowercase().contains("claude")
+            })
+            .or_else(|| self.session.composer.agents.first())
+            .map(|a| a.id.clone());
+        if let Some(e) = &mut self.crew_ui.editor {
+            if e.agent.is_empty() && !e.saving && e.id.is_none() {
+                e.agent = preferred.unwrap_or_default();
+            }
+        }
     }
 
     pub fn edit_crew_member(&mut self, id: Option<&str>) {
@@ -125,7 +162,12 @@ impl State {
             self.session
                 .composer
                 .agents
-                .first()
+                .iter()
+                .find(|a| {
+                    a.id.to_lowercase().contains("claude")
+                        || a.name.to_lowercase().contains("claude")
+                })
+                .or_else(|| self.session.composer.agents.first())
                 .map(|a| a.id.clone())
                 .unwrap_or_default()
         } else {
@@ -140,6 +182,15 @@ impl State {
             .and_then(|m| m.rest.get("brain"))
             .and_then(|b| b["model"].as_str())
             .unwrap_or_default();
+        // A new hire starts as a random face; an edit starts from the teammate's own.
+        let face = match member {
+            Some(m) => model::crew_face::Face::of_member(
+                &m.id,
+                m.rest.get("avatar").and_then(Value::as_str),
+            ),
+            None => model::crew_face::Face::from_seed(crate::ids::random_u64()),
+        };
+        self.crew_ui.face_taps = 0;
         self.crew_ui.editor = Some(Editor {
             id: id.map(str::to_owned),
             name: TextEdit::new(member.map_or("", |m| m.name.as_str())),
@@ -149,6 +200,8 @@ impl State {
             role_opened: role,
             role_locked: id.is_some_and(|id| self.crew.truncated_roles.iter().any(|x| x == id)),
             agent,
+            face,
+            face_opened: face,
             error: None,
             suggestion: None,
             saving: false,
@@ -208,6 +261,9 @@ impl State {
                 .and_then(|id| self.crew.members.iter().find(|m| &m.id == id))
                 .and_then(|m| serde_json::to_value(m).ok())
                 .unwrap_or_else(|| json!({"id": id, "brain": {"agentId": e.agent}}));
+        if e.id.is_none() || e.face != e.face_opened {
+            member["avatar"] = json!(e.face.encode());
+        }
         member["name"] = json!(e.name.text.trim());
         member["title"] = json!(e.title.text.trim());
         if member["brain"]["agentId"].as_str() != Some(e.agent.as_str()) {
@@ -240,6 +296,16 @@ impl State {
             payload,
             Pending::Crew(Call::Save { id, editor: true }),
         );
+    }
+
+    pub fn set_crew_paused(&mut self, paused: bool) {
+        if self.crew.read_only || self.crew_ui.mutation_pending {
+            return;
+        }
+        self.crew_ui.mutation_pending = true;
+        self.crew_ui.pause_all = false;
+        log::info!("[crew] changing whole crew pause");
+        self.call(WsRequestType::CrewSetPaused,json!({"pausedUntil": if paused {Some(crate::ids::now_ms() as u64 + 86_400_000)} else {None}}),Pending::Crew(Call::Save {id:String::new(),editor:false}));
     }
 
     pub fn pause_crew_member(&mut self, id: &str) {
@@ -280,6 +346,20 @@ impl State {
     }
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
+        if let Call::Collapse(previous) = call {
+            self.crew_ui.collapse_pending = false;
+            if let Err(e) = result {
+                self.crew.code_rail_collapsed = previous;
+                log::warn!("[crew] Code section preference save refused: {}", e.code);
+                self.toast_error(
+                    "Could not save Crew section",
+                    "Try collapsing or expanding it again.",
+                );
+            } else {
+                log::info!("[crew] Code section preference saved");
+            }
+            return;
+        }
         if let Call::Open(id, attempt) = call {
             let result = result
                 .map_err(|e| format!("{}: {}", e.code, e.message))
@@ -295,6 +375,20 @@ impl State {
                 log::warn!("[crew] home chat failed to open");
             }
             self.crew.settle_member_chat(&id, attempt, result);
+            if self.crew_ui.code_open.as_ref() == Some(&(id.clone(), attempt)) {
+                self.crew_ui.code_open = None;
+                if self.crew.mode == model::crew::WorkspaceMode::Code
+                    && self.crew.members.iter().any(|m| m.id == id)
+                    && let MemberChat::Open { member_id, chat_id } = &self.crew.member_chat
+                    && member_id == &id
+                {
+                    let chat_id = chat_id.clone();
+                    log::info!("[crew] open home chat in Code tab");
+                    self.route = crate::Route::Workspace;
+                    self.open_chat(&chat_id);
+                    self.close_drawer_raw();
+                }
+            }
             return;
         }
         self.crew_ui.mutation_pending = false;

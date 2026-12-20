@@ -185,6 +185,12 @@ pub enum Effect {
         #[serde(skip_serializing)]
         run: RunId,
     },
+    /// Read live host ownership before reopening history; answered through
+    /// `AgentCommandDone` / `AgentCommandFailed`. This is a read, not a command.
+    ListHostAgents {
+        #[serde(skip_serializing)]
+        open: OpenId,
+    },
     /// Start an agent process for the config; then `Event::AgentCommandDone`
     /// with the spawn reply, or `AgentCommandFailed`.
     SpawnAgent {

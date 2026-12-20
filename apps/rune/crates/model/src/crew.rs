@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use crate::chat_activity::{ChatActivity, chat_needs_you};
+use crate::crew_face::Face;
 
 /// Device-store key for this client's Crew place (`device/<id>/crew/workspace`).
 pub const KEY: &str = "crew/workspace";
@@ -33,6 +34,8 @@ pub enum WorkspaceMode {
 pub enum CrewPage {
     #[default]
     Today,
+    Schedule,
+    Activity,
     Chat {
         session_id: String,
     },
@@ -82,6 +85,9 @@ pub struct Record {
     pub last_code_tab: Option<String>,
     #[serde(default)]
     pub detailed: bool,
+    /// Device preference for Code’s Crew section, outside the sidebar layout.
+    #[serde(default)]
+    pub code_rail_collapsed: bool,
 }
 
 /// Live Crew view state. Members and groups stay empty until the host lists them.
@@ -102,6 +108,7 @@ pub struct State {
     /// Why the host gave no Crew view (no Crew support, or a refused watch).
     pub unavailable: Option<String>,
     pub detailed: bool,
+    pub code_rail_collapsed: bool,
     pub member_chat: MemberChat,
     pub open_attempt: u64,
     /// The host this device's place was last linked to.
@@ -125,6 +132,7 @@ impl Default for State {
             loaded: false,
             unavailable: None,
             detailed: false,
+            code_rail_collapsed: false,
             member_chat: MemberChat::Idle,
             open_attempt: 0,
             host: None,
@@ -161,8 +169,15 @@ impl State {
             self.last_crew_page = old.last_crew_page;
             self.last_code_tab = old.last_code_tab;
             self.detailed = old.detailed;
+            self.code_rail_collapsed = old.code_rail_collapsed;
         }
         same_host
+    }
+
+    /// Only a successful Crew watch establishes support on this host.
+    #[must_use]
+    pub fn code_rail_visible(&self) -> bool {
+        self.loaded && self.unavailable.is_none()
     }
 
     /// The saved record of mode and place.
@@ -173,12 +188,14 @@ impl State {
             crew_page: self.crew_page.clone(),
             last_code_tab: self.last_code_tab.clone(),
             detailed: self.detailed,
+            code_rail_collapsed: self.code_rail_collapsed,
         }
     }
 
     /// Apply a saved record. Unknown pages fall back to Today.
     pub fn hydrate(&mut self, record: Record) {
         self.detailed = record.detailed;
+        self.code_rail_collapsed = record.code_rail_collapsed;
         self.mode = record.mode;
         self.crew_page = record.crew_page;
         self.last_crew_page = self.crew_page.clone();
@@ -351,6 +368,46 @@ pub fn member_slug(name: &str) -> String {
         slug.into()
     }
 }
+
+/// Hiring presets only describe work; the host still owns the hired member. Each job card
+/// shows its own face, which picking the job gives the new teammate.
+pub const JOBS: [(&str, Face, &str); 7] = [
+    (
+        "Writer",
+        Face::new(1, 3, 0, 0, 4),
+        "Write captions, product pages and the newsletter in our voice. Ask before publishing.",
+    ),
+    (
+        "Scheduler",
+        Face::new(4, 2, 1, 0, 2),
+        "Help with bookings, reminders and the calendar. Ask before changing appointments.",
+    ),
+    (
+        "Orders",
+        Face::new(3, 1, 2, 0, 1),
+        "Help with orders, stock and couriers. Ask before changing an order.",
+    ),
+    (
+        "Website",
+        Face::new(0, 0, 0, 1, 1),
+        "Keep the shop site up to date. Ask before publishing changes.",
+    ),
+    (
+        "Designer",
+        Face::new(2, 6, 0, 0, 3),
+        "Create promo images and menu boards. Ask before publishing.",
+    ),
+    (
+        "Researcher",
+        Face::new(5, 7, 1, 0, 5),
+        "Research prices and suppliers. Cite sources and ask before taking action.",
+    ),
+    (
+        "Custom",
+        Face::new(0, 4, 3, 2, 0),
+        "Describe what this teammate will do. Ask before taking external actions.",
+    ),
+];
 
 /// Only accept a bounded slug from the host's explicit retry suggestion.
 pub fn suggested_id(message: &str) -> Option<String> {

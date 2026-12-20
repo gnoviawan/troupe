@@ -2,14 +2,24 @@
 //! Code stays the existing shell. Crew draws its own rail and Today page, and opens a
 //! chat with a synthetic `Tab::AgentChat` so the Code tabs stay untouched.
 
+mod code_rail;
+pub use code_rail::section as code_rail_section;
 mod editor;
+mod face_picker;
+mod hire;
 mod member_view;
 pub(crate) mod members;
 mod rail;
 mod scenes;
-pub use scenes::{detailed_scene, hire_scene, members_scene, phone_scene, simple_scene};
+pub use scenes::{
+    code_collapsed_scene, code_expanded_scene, detailed_scene, faces_done_scene, faces_idle_scene,
+    faces_working_scene, first_scene, hire_scene, let_go_scene, members_scene, pause_scene,
+    paused_scene, phone_scene, simple_scene, stopped_scene, switch_scene,
+};
 mod shell;
 mod today;
+mod transcript;
+pub(crate) use transcript::view as member_transcript;
 
 use model::crew::{self, CrewPage, Record, WorkspaceMode};
 use serde_json::Value;
@@ -30,12 +40,26 @@ impl State {
         self.crew.mode == WorkspaceMode::Crew && self.route == crate::Route::Workspace
     }
 
+    pub(crate) fn crew_member_for_chat(
+        &self,
+        session: &str,
+    ) -> Option<&model::crew::CrewMemberView> {
+        if !self.in_crew() || self.crew.open_chat() != Some(session) {
+            return None;
+        }
+        let CrewPage::Member { id } = &self.crew.crew_page else {
+            return None;
+        };
+        self.crew.members.iter().find(|m| &m.id == id)
+    }
+
     /// Switch to Code or Crew and restore that workspace's last place.
     pub fn switch_workspace(&mut self, mode: WorkspaceMode) {
         if self.crew.mode == mode {
             self.close(SWITCH_MENU);
             return;
         }
+        self.crew_ui.code_open = None;
         let code_tab = self.active_code_tab_id();
         log::info!("[crew] switch to {mode:?}");
         self.crew.switch(mode, code_tab);

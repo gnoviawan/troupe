@@ -67,6 +67,7 @@ fn hydrate_restores_mode_and_place() {
         },
         last_code_tab: Some("edit-1".into()),
         detailed: false,
+        code_rail_collapsed: false,
     });
     assert_eq!(state.mode, WorkspaceMode::Crew);
     assert_eq!(state.open_chat(), Some("mia"));
@@ -274,4 +275,45 @@ fn a_failed_watch_makes_crew_unavailable_until_a_view_arrives() {
     assert_eq!(state.hire_blocked(), None);
     state.watch_failed("rate_limited");
     assert_eq!(state.unavailable, None, "a view already shown stays");
+}
+
+#[test]
+fn every_job_card_has_its_own_face() {
+    let faces: Vec<_> = JOBS.iter().map(|j| j.1).collect();
+    for (n, face) in faces.iter().enumerate() {
+        assert!(!faces[..n].contains(face), "{face:?}");
+        assert_eq!(crate::crew_face::Face::parse(&face.encode()), Some(*face));
+    }
+    assert_eq!(
+        JOBS.iter().find(|j| j.0 == "Writer").unwrap().1.label(),
+        "Blush Bunny"
+    );
+}
+
+#[test]
+fn code_rail_support_is_established_by_the_host_view() {
+    let mut s = State::default();
+    assert!(!s.code_rail_visible());
+    s.watch_failed("unsupported");
+    assert!(!s.code_rail_visible());
+    s.apply_watch(json!({"members":[]})).unwrap();
+    assert!(s.code_rail_visible());
+}
+
+#[test]
+fn code_rail_collapse_round_trips_and_survives_same_host_relink() {
+    let mut s = State::default();
+    s.relink("host-a");
+    s.code_rail_collapsed = true;
+    let saved = serde_json::to_value(s.record()).unwrap();
+    assert_eq!(saved["codeRailCollapsed"], true);
+    let mut restored = State::default();
+    restored.hydrate(serde_json::from_value(saved).unwrap());
+    assert!(restored.code_rail_collapsed);
+    s.relink("host-a");
+    assert!(s.code_rail_collapsed);
+    s.relink("host-b");
+    assert!(!s.code_rail_collapsed);
+    let legacy: Record = serde_json::from_value(json!({"mode":"code"})).unwrap();
+    assert!(!legacy.code_rail_collapsed);
 }

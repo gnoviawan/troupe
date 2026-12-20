@@ -28,6 +28,9 @@ pub struct Live {
     pub activity: ChatActivity,
     /// When each terminal last printed, on the frame clock.
     pub output_at: BTreeMap<String, f64>,
+    /// Chats whose turn just ended, and when the frame clock first saw it (none until the next
+    /// tick). A Crew face stays happy for `model::crew_face::DONE_SECS` after.
+    pub turn_ended: BTreeMap<String, Option<f64>>,
 }
 
 /// `ProjectRowStatus`, plus the first needs-you chat the count opens.
@@ -53,10 +56,16 @@ impl State {
                 Err(e) => log::warn!("[rail] unreadable chat_activity state: {e}"),
             }
         }
-        if let Some(delta) = delta
-            && let Err(e) = activity.apply(delta)
-        {
-            log::warn!("[rail] unreadable chat_activity delta: {e}");
+        if let Some(delta) = delta {
+            let id = delta.get("sessionId").and_then(Value::as_str).map(str::to_owned);
+            let before = id.as_deref().and_then(|id| activity.get(id)).cloned();
+            if let Err(e) = activity.apply(delta) {
+                log::warn!("[rail] unreadable chat_activity delta: {e}");
+            } else if let Some(id) = id
+                && model::crew_face::turn_ended(before.as_ref(), activity.get(&id))
+            {
+                self.rail.live.turn_ended.insert(id, None);
+            }
         }
     }
 
@@ -71,7 +80,29 @@ impl State {
         let before = self.rail.live.output_at.len();
         self.rail.live.output_at.retain(|_, at| now < *at + OUTPUT_QUIET);
         let next = self.rail.live.output_at.values().copied().reduce(f64::min).map(|at| at + OUTPUT_QUIET);
-        (self.rail.live.output_at.len() != before, next)
+        let (ended, next_ended) = self.turn_ended_tick(now);
+        let next = [next, next_ended].into_iter().flatten().reduce(f64::min);
+        (self.rail.live.output_at.len() != before || ended, next)
+    }
+
+    /// Stamps newly ended turns and drops those past their happy moment: true when one went.
+    fn turn_ended_tick(&mut self, now: f64) -> (bool, Option<f64>) {
+        let ended = &mut self.rail.live.turn_ended;
+        for at in ended.values_mut() {
+            at.get_or_insert(now);
+        }
+        let before = ended.len();
+        ended.retain(|_, at| at.is_some_and(|at| now < at + model::crew_face::DONE_SECS));
+        let next = ended.values().flatten().copied().reduce(f64::min).map(|at| at + model::crew_face::DONE_SECS);
+        (ended.len() != before, next)
+    }
+
+    /// What a Crew member's home chat shows on its face.
+    pub(crate) fn crew_face_state(&self, chat_id: Option<&str>) -> model::crew_face::FaceState {
+        let Some(id) = chat_id else {
+            return model::crew_face::FaceState::Idle;
+        };
+        model::crew_face::FaceState::of_chat(self.rail.live.activity.get(id), self.rail.live.turn_ended.contains_key(id))
     }
 
     /// This client's own turn on a live chat, before the host echoes it back.
