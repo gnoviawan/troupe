@@ -23,6 +23,7 @@ pub struct Ui {
     pub mutation_pending: bool,
     /// The Code rail request that may open a tab after its matched reply.
     pub code_open: Option<(String, u64)>,
+    pub collapse_pending: bool,
 }
 
 pub struct Editor {
@@ -44,6 +45,7 @@ pub struct Editor {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Call {
     Open(String, u64),
+    Collapse(bool),
     Save { id: String, editor: bool },
     LetGo(String),
 }
@@ -287,6 +289,20 @@ impl State {
     }
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
+        if let Call::Collapse(previous) = call {
+            self.crew_ui.collapse_pending = false;
+            if let Err(e) = result {
+                self.crew.code_rail_collapsed = previous;
+                log::warn!("[crew] Code section preference save refused: {}", e.code);
+                self.toast_error(
+                    "Could not save Crew section",
+                    "Try collapsing or expanding it again.",
+                );
+            } else {
+                log::info!("[crew] Code section preference saved");
+            }
+            return;
+        }
         if let Call::Open(id, attempt) = call {
             let result = result
                 .map_err(|e| format!("{}: {}", e.code, e.message))

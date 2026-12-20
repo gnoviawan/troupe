@@ -7,12 +7,23 @@ use ui::type_::sans;
 
 impl State {
     pub fn toggle_code_crew(&mut self) {
-        self.crew.code_rail_collapsed = !self.crew.code_rail_collapsed;
+        // The Crew watch can arrive before this device's place. Never replace that
+        // unseen record with defaults for a collapse-only interaction.
+        if !self.crew_ui.place_loaded || self.crew_ui.collapse_pending {
+            return;
+        }
+        let previous = self.crew.code_rail_collapsed;
+        self.crew.code_rail_collapsed = !previous;
         log::info!(
             "[crew] Code section collapsed={}",
             self.crew.code_rail_collapsed
         );
-        self.persist_crew();
+        self.crew_ui.collapse_pending = true;
+        self.write(
+            model::crew::KEY,
+            serde_json::to_value(self.crew.record()).expect("crew record"),
+            crate::sync::Pending::Crew(super::members::Call::Collapse(previous)),
+        );
     }
 
     /// Use the same host home-chat request as Crew, then the normal Code rail tab path.
@@ -44,6 +55,7 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
             "Collapse Crew"
         })
         .focusable(true)
+        .disabled(!s.crew_ui.place_loaded || s.crew_ui.collapse_pending)
         .grow(1.0)
         .min_h(size)
         .items_center()

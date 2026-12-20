@@ -57,6 +57,13 @@ fn code_crew_collapses_and_persists_in_the_device_crew_record() {
     let mut restored = model::crew::State::default();
     restored.hydrate(serde_json::from_value(saved).unwrap());
     assert!(restored.code_rail_collapsed);
+    let call = rt.state.session.sync.last_call();
+    set(&mut rt, |s| {
+        s.apply(Output::Reply {
+            call,
+            result: Ok(None),
+        })
+    });
     tap(&mut rt, "code-crew-toggle");
     assert!(present(&rt, "crew-member-mia"));
 }
@@ -149,4 +156,81 @@ fn code_crew_snapshot_scenes_render_expanded_and_collapsed() {
         assert!(present(&rt, "code-crew-section"));
         assert_eq!(present(&rt, "crew-member-mia"), expanded);
     }
+}
+
+#[test]
+fn collapse_waits_for_the_device_place_and_keeps_its_other_fields() {
+    let mut s = connected();
+    s.crew_watched(json!({"members":[]}));
+    let before = s.session.sync.last_call();
+    s.toggle_code_crew();
+    assert_eq!(s.session.sync.last_call(), before);
+    assert!(!s.crew_ui.place_loaded);
+    s.apply(Output::WatchState {
+        watch: WsWatchName::Store,
+        scope: s.device_key(model::crew::KEY),
+        state: json!({"exists":true,"value":model::persistence::stored(json!({
+            "mode":"code", "crewPage":{"member":{"id":"mia"}},
+            "lastCodeTab":"chat-old", "detailed":true
+        }))}),
+    });
+    assert!(s.crew_ui.place_loaded);
+    let before = s.crew.record();
+    s.toggle_code_crew();
+    let mut expected = before;
+    expected.code_rail_collapsed = true;
+    assert_eq!(s.crew.record(), expected);
+    let payload = s
+        .session
+        .sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Call {
+                kind: troupe_protocol::ws::WsRequestType::StoreWrite,
+                payload,
+                ..
+            } => Some(payload),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        model::persistence::unwrap_stored(payload["value"].clone()),
+        serde_json::to_value(expected).unwrap()
+    );
+}
+
+#[test]
+fn collapse_write_waits_for_acknowledgement_and_rolls_back_on_refusal() {
+    let mut s = code();
+    s.toggle_code_crew();
+    let call = s.session.sync.last_call();
+    assert!(s.crew_ui.collapse_pending);
+    s.toggle_code_crew();
+    assert_eq!(s.session.sync.last_call(), call);
+    s.apply(Output::Reply {
+        call,
+        result: Err(WsError {
+            code: "denied".into(),
+            message: "Read only".into(),
+            details: None,
+        }),
+    });
+    assert!(!s.crew_ui.collapse_pending);
+    assert!(!s.crew.code_rail_collapsed);
+    assert!(
+        s.toasts
+            .visible()
+            .iter()
+            .any(|t| t.title == "Could not save Crew section")
+    );
+    s.toggle_code_crew();
+    let call = s.session.sync.last_call();
+    s.apply(Output::Reply {
+        call,
+        result: Ok(None),
+    });
+    assert!(!s.crew_ui.collapse_pending);
+    assert!(s.crew.code_rail_collapsed);
 }
