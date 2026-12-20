@@ -10,7 +10,7 @@ use model::chat_activity::LiveState;
 use model::projects::Project;
 use model::sidebar_layout::Op;
 use model::sidebar_layout::ops::FoldTarget;
-use rune::{El, KeyEvent, Tx, row, text};
+use rune::{El, KeyEvent, Tx, el, row, text};
 use theme::Tokens;
 use ui::shell;
 use ui::type_::sans;
@@ -84,41 +84,84 @@ pub(crate) fn project_marks(ix: &RailIndex, projects: &[&Project]) -> Marks {
     marks
 }
 
-/// A chat section's marks (`ChatsSectionMarks`): a working chat, and the chats waiting.
+/// A chat section's marks (`ChatsSectionMarks`): a working chat, and the chats waiting. Read
+/// apart, as React reads them: a chat waiting on a permission is mid-turn too, so it shows the
+/// spinner as well as its request.
 pub(crate) fn chat_marks<'a>(ix: &RailIndex, ids: impl IntoIterator<Item = &'a str>) -> Marks {
     let mut marks = Marks::default();
     for id in ids {
-        match ix.live_state(id) {
-            LiveState::NeedsYou => {
-                marks.attention += 1;
-                if marks.first.is_none() {
-                    marks.first = Some((None, Some(id.to_owned())));
-                }
+        if ix.live_state(id) == LiveState::NeedsYou {
+            marks.attention += 1;
+            if marks.first.is_none() {
+                marks.first = Some((None, Some(id.to_owned())));
             }
-            LiveState::Running => marks.activity = true,
-            LiveState::Done | LiveState::Idle => {}
         }
+        marks.activity |= ix.chat_busy(id);
     }
     marks
 }
 
-fn marks_view(t: &'static Tokens, id: &str, marks: Marks) -> Option<El> {
-    if !marks.activity && marks.attention == 0 {
-        return None;
-    }
-    let mut out = row().key(format!("rail-section-marks-{id}")).gap(8.0).shrink().items_center();
-    if marks.activity {
-        out = out.child(shell::running_mark(t, "Section activity", "Activity"));
+/// A folded header's marks after its title (`RailSectionMarks`): the row count, the spinner,
+/// then the needs-you pill. The title never shrinks: on a narrow header the marks give way, each
+/// whole, the count and the spinner first, then the pill. Each group sits in a one-line box that
+/// wraps and clips its second line, after a 0 px spacer, so a mark that does not fit drops out
+/// instead of showing cut; the count and spinner box's 999 shrink empties it before the pill's
+/// box shrinks.
+fn marks_view(t: &'static Tokens, id: &str, count: usize, marks: Marks) -> Vec<El> {
+    let mut out = Vec::new();
+    if count > 0 || marks.activity {
+        let mut soft = row()
+            .key(format!("rail-section-soft-marks-{id}"))
+            .h(20.0)
+            .min_w(0.0)
+            .shrink_by(999.0)
+            .flex_wrap()
+            .items_center()
+            .clip_y()
+            .child(el().w(0.0).h(20.0));
+        if count > 0 {
+            soft = soft.child(
+                row().h(20.0).items_center().child(
+                    text(count.to_string())
+                        .key(format!("rail-section-count-{id}"))
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(t.colors.muted_foreground)
+                        .single_line(),
+                ),
+            );
+        }
+        if marks.activity {
+            let pad = if count > 0 { 6.0 } else { 0.0 };
+            soft = soft.child(row().h(20.0).pl(pad).items_center().child(shell::running_mark(t, "Section activity", "Activity")));
+        }
+        out.push(soft);
     }
     if let Some(pill) = shell::needs_you_pill(t, marks.attention) {
         let first = marks.first;
-        out = out.child(pill.key(format!("rail-section-needs-you-{id}")).on_press(move |s: &mut State| match &first {
+        let pill = pill.key(format!("rail-section-needs-you-{id}")).on_press(move |s: &mut State| match &first {
             Some((Some(project), chat)) => s.open_needs_you(project, chat.as_deref()),
             Some((None, Some(chat))) => s.open_chat(chat),
             _ => {}
-        }));
+        });
+        // 2 px above and below the 20 px line keep the pill's focus ring inside the clip; the
+        // 4 px gap puts a wrapped pill wholly below it.
+        out.push(
+            row()
+                .key(format!("rail-section-marks-{id}"))
+                .my(-2.0)
+                .h(24.0)
+                .py(2.0)
+                .min_w(0.0)
+                .shrink()
+                .gap(4.0)
+                .flex_wrap()
+                .items_center()
+                .clip_y()
+                .child(el().w(0.0).h(20.0))
+                .child(pill),
+        );
     }
-    Some(out)
+    out
 }
 
 /// A folding section's header on the expanded rail: the title as a disclosure button (press,
@@ -149,16 +192,7 @@ pub(crate) fn header(
         .on_press(move |s: &mut State| s.set_rail_section_open(id, !open));
     let mut lead = row().gap(6.0).items_center().min_w(0.0).child(toggle);
     if !open {
-        if count > 0 {
-            lead = lead.child(
-                text(count.to_string())
-                    .key(format!("rail-section-count-{id}"))
-                    .font(sans(12.0, 400.0, 16.0))
-                    .color(t.colors.muted_foreground)
-                    .single_line(),
-            );
-        }
-        lead = lead.children(marks_view(t, id, marks()));
+        lead = lead.children(marks_view(t, id, count, marks()));
     }
     shell::section_fold_header(lead, action).key(format!("rail-section-{id}"))
 }

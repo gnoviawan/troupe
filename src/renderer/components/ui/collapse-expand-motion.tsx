@@ -124,9 +124,13 @@ function CollapseExpandBody({
       transition={reduced ? { duration: 0 } : transition}
       onAnimationStart={clipOnlyWhileMoving ? () => setMoving(true) : undefined}
       onAnimationComplete={clipOnlyWhileMoving ? () => setMoving(false) : undefined}
-      className={cn('grid', clip && 'overflow-hidden', className)}
+      // One `minmax(0,1fr)` column and a `min-w-0` child: the body is as wide as
+      // its parent, never its content's min-content width. Unclipped at rest
+      // (`clipOnlyWhileMoving`), an auto column grew to the widest row (a long
+      // project name) and pushed every row's trailing controls off the Rail.
+      className={cn('grid grid-cols-[minmax(0,1fr)]', clip && 'overflow-hidden', className)}
     >
-      <div className={cn('min-h-0', clip && 'overflow-hidden')}>
+      <div className={cn('min-h-0 min-w-0', clip && 'overflow-hidden')}>
         {/* `initial={false}` must stop at this shell; inherited, it blocks every child entrance. */}
         <PresenceContext.Provider value={null}>{children}</PresenceContext.Provider>
       </div>

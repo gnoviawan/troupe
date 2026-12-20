@@ -416,7 +416,8 @@ pub fn section_fold_header(lead: El, action: Option<El>) -> El {
 
 /// The title of a folding section as its disclosure button: the 12 px medium muted title, then
 /// a 12 px chevron that shows while the header is hovered or focused, and always while folded;
-/// it points right folded and turns down open. The caller adds the press and keys.
+/// it points right folded and turns down open. The caller adds the press and keys. It never
+/// shrinks: a folded section's marks after it give way first.
 pub fn section_toggle(t: &Tokens, key: &str, title: &str, open: bool) -> El {
     let c = &t.colors;
     row()
@@ -424,8 +425,6 @@ pub fn section_toggle(t: &Tokens, key: &str, title: &str, open: bool) -> El {
         .role("button")
         .label(title.to_owned())
         .expanded(open)
-        .shrink()
-        .min_w(0.0)
         .h(20.0)
         .mx(-4.0)
         .px(4.0)

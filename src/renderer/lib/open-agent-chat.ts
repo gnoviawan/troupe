@@ -127,6 +127,28 @@ export function openAgentChatInOwnProject(
 }
 
 /**
+ * Open `sessionId`, a chat of `projectId` (not the active project), in one
+ * press: the Rail's needs-you pills know the owner from the chat signals, not
+ * from the session index. The chat is retained and focused for the owner, and
+ * an explicit open switch adds its tab once the owner's tree is on screen.
+ * Focus alone was not enough: a project with no retained copy of the chat
+ * showed its launcher, and only a second press opened the chat.
+ */
+export function openChatInOtherProject(projectId: string, sessionId: string, source: string): void {
+  leaveSshWorkspaceIfOpen()
+  leaveQuickChatView(source)
+  const lifetime = useAgentChatLifetimeStore.getState()
+  lifetime.retainProjectChats(projectId, [sessionId])
+  lifetime.requestFocus(projectId, sessionId)
+  void logFrontendError({
+    level: 'info',
+    source,
+    message: `Opening needs-you chat ${sessionId} switches to project ${projectId}`
+  })
+  openProjectThen(projectId, () => useWorkspaceStore.getState().addAgentChatTab(sessionId))
+}
+
+/**
  * Switch to `projectId` the way the sidebar's project select does
  * (client-only on every surface), then run `afterCommit` once that project's
  * tree is the one on screen, so whatever it opens lands in that tree. It is

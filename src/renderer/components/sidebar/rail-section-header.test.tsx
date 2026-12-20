@@ -182,6 +182,37 @@ describe('RailSectionHeader fold', () => {
     expect(toggle()).toHaveAttribute('aria-expanded', 'false')
   })
 
+  // QA 2026-12-20: folded with count, spinner and pill, "Projects" truncated to
+  // "Proj…" while the three header buttons sat spread across the row. jsdom
+  // does no layout, so this pins the rules: the buttons sit together, the
+  // label never shrinks, and the marks drop out whole (wrapping, clipped
+  // boxes), the count and spinner before the pill.
+  it('gives the folded label the room: the marks give way, the buttons sit together', () => {
+    const status = (id: string): ProjectRowStatus =>
+      id === 'b' ? { live: 'activity', attentionCount: 1, crashed: false } : quiet
+    renderSection({ status })
+    fireEvent.click(toggle())
+    const header = screen.getByTestId('rail-section-projects')
+    const actions = header.querySelector('[data-rail-section-actions]')
+    expect(actions).toHaveClass('flex', 'shrink-0', 'gap-0.5')
+    expect(actions).toContainElement(screen.getByRole('button', { name: 'Add' }))
+
+    const soft = header.querySelector('[data-rail-section-soft-marks]')
+    expect(soft).toHaveClass('h-5', 'min-w-0', 'shrink-[999]', 'flex-wrap', 'overflow-hidden')
+    // A 0px spacer leads, so the count wraps off the line too instead of showing cut.
+    expect(soft?.firstElementChild).toHaveClass('w-0', 'h-5')
+    expect(soft).toContainElement(screen.getByTestId('rail-section-count-projects'))
+    expect(soft).toContainElement(screen.getByRole('status', { name: 'Section activity' }))
+
+    expect(toggle().closest('h3')).toHaveClass('shrink-0')
+    const pill = screen.getByRole('button', { name: '1 needs you' })
+    expect(soft).not.toContainElement(pill)
+    const pillBox = pill.closest('[data-rail-section-marks]')
+    expect(pillBox).toHaveClass('min-w-0', 'flex-wrap', 'overflow-hidden')
+    expect(pillBox).not.toHaveClass('shrink-0')
+    expect(pillBox?.firstElementChild).toHaveClass('w-0', 'h-5')
+  })
+
   it('shows every section on the collapsed Rail, whose header is a divider', () => {
     useLocalSectionFolds.setState({ folded: { projects: true } })
     renderSection({}, 'collapsed')

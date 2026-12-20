@@ -791,3 +791,41 @@ fn a_hidden_page_keeps_the_background_ceiling_after_every_frame_it_sends() {
     host.step(Event::Tick);
     assert_eq!(sent_types(&host, mark), ["ping"]);
 }
+
+/// The React client's `shared/cas` write (`web-persistence-api.ts`): `store_write` with
+/// `{ key, value, expected, commandId }` in the payload. The host's store reads the id only
+/// from there, so an envelope id alone is refused with `VALIDATION_ERROR`.
+#[test]
+fn a_shared_cas_write_carries_its_command_id_in_the_payload_as_react_sends_it() {
+    let mut host = Host::new();
+    host.connect();
+    let value = json!({ "_version": 1, "data": { "v": 2 } });
+    let expected = json!({ "_version": 1, "data": { "v": 1 } });
+    host.command(Command::Call {
+        call: 4,
+        kind: troupe_protocol::ws::WsRequestType::StoreWrite,
+        payload: json!({ "key": "shared/cas/sidebar/layout", "value": value, "expected": expected }),
+        ledgered: true,
+    });
+    let first = host.request("store_write");
+    let id = first["command_id"].as_str().expect("ledgered").to_owned();
+    assert_eq!(
+        first["payload"],
+        json!({ "key": "shared/cas/sidebar/layout", "value": value, "expected": expected, "commandId": id })
+    );
+
+    // A resend after a dropped socket is the same write: the same id, in the payload too.
+    host.reconnect();
+    let again = host.request("store_write");
+    assert_ne!(again["id"], first["id"]);
+    assert_eq!(again["payload"], first["payload"]);
+
+    // A device key carries none, as React sends it.
+    host.command(Command::Call {
+        call: 5,
+        kind: troupe_protocol::ws::WsRequestType::StoreWrite,
+        payload: json!({ "key": "device/dev-1/x", "value": value }),
+        ledgered: true,
+    });
+    assert_eq!(host.request("store_write")["payload"], json!({ "key": "device/dev-1/x", "value": value }));
+}

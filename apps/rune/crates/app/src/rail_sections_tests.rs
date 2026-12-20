@@ -160,3 +160,117 @@ fn a_folded_section_drops_its_rows_from_up_and_down() {
     let rows = &rt.state.rail.rows;
     assert!(rows.keys().iter().all(|k| !k.starts_with("project-item-") && !k.starts_with("rail-chat-")), "{:?}", rows.keys());
 }
+
+/// The app's real poll, as a frame runs it after input (the test runtime has none of its own).
+fn poll(rt: &mut Runtime<State>) {
+    let now = rt.state.now + 0.1;
+    rt.update_if(|s, tx| {
+        crate::poll(s, now, tx);
+        true
+    });
+    rt.frame(now);
+}
+
+/// Every call about `project` sent from `from` on (its workspace record and terminals),
+/// answered empty, then the app's poll.
+fn answer_project_reads(rt: &mut Runtime<State>, from: usize, project: &str) {
+    let calls: Vec<u64> = rt.state.session.sync.sent[from..]
+        .iter()
+        .filter_map(|c| match c {
+            client::ws::Command::Call { call, payload, .. } if payload.to_string().contains(project) => Some(*call),
+            _ => None,
+        })
+        .collect();
+    for call in calls {
+        rt.update(move |s, _| s.apply(crate::tests::read_reply(call, Value::Null)));
+    }
+    poll(rt);
+    settle(rt);
+}
+
+fn chat_tab_open(s: &State, id: &str) -> bool {
+    model::workspace::leaves(s.session.workspace.root())
+        .iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .any(|tab| matches!(tab, model::workspace::Tab::AgentChat { session_id, .. } if session_id == id))
+}
+
+/// QA 2026-12-20: a press on a folded header's pill for a chat in another project opened only
+/// that project; a second press opened the chat. One press opens it.
+#[test]
+fn a_folded_headers_pill_opens_another_projects_waiting_chat_in_one_press() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    let chats = json!([
+        { "sessionId": "chat-a", "projectId": "p-a", "title": "Alpha", "lastActivityAt": 2.0 },
+        { "sessionId": "chat-b", "projectId": "p-b", "title": "Beta waits", "lastActivityAt": 1.0 }
+    ]);
+    s.apply(Output::Reply { call: 6, result: Ok(Some(chats)) });
+    activity(&mut s, json!({ "chat-b": record(true, true, Some("p-b")) }));
+    assert_eq!(s.session.workspace.project(), Some("p-a"));
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, "rail-section-toggle-projects");
+    settle(&mut rt);
+
+    let from = rt.state.session.sync.sent.len();
+    tap(&mut rt, "rail-section-needs-you-projects");
+    poll(&mut rt);
+    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-b"));
+    let next = rt.state.session.sync.sent.len();
+    answer_project_reads(&mut rt, from, "p-b");
+    // A read the first answers started (the record, then its terminals).
+    answer_project_reads(&mut rt, next, "p-b");
+    assert_eq!(rt.state.session.workspace.project(), Some("p-b"));
+    assert!(chat_tab_open(&rt.state, "chat-b"), "the waiting chat opened with its project");
+}
+
+/// A needs-you quick chat is mid-turn too: the folded header shows the spinner with its pill,
+/// as React's does.
+#[test]
+fn a_folded_quick_chats_header_spins_for_a_chat_waiting_mid_turn() {
+    let mut s = chats_state_with(1, vec![quick_chat("q1")]);
+    activity(&mut s, json!({ "q1": record(true, true, None) }));
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, "rail-section-toggle-quick-chats");
+    settle(&mut rt);
+    assert!(present(&rt, "rail-section-needs-you-quick-chats"));
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.label.as_deref() == Some("Section activity")), "the spinner shows");
+}
+
+/// The folded Projects header at a rail width: the toggle, count, pill and the first header
+/// button (the filter).
+fn folded_header_at(width: f64) -> (rune::ElementInfo, rune::ElementInfo, rune::ElementInfo, rune::ElementInfo) {
+    let mut s = shared_layout_state(2);
+    activity(&mut s, json!({ "chat-1": record(false, true, Some("p-a")), "chat-0": record(true, false, Some("p-a")) }));
+    s.layout.record.rail_width = width;
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, "rail-section-toggle-projects");
+    settle(&mut rt);
+    (
+        element(&rt, "rail-section-toggle-projects"),
+        element(&rt, "rail-section-count-projects"),
+        element(&rt, "rail-section-needs-you-projects"),
+        element(&rt, crate::rail_filter::FILTER_TOGGLE),
+    )
+}
+
+/// QA 2026-12-20 (React): folded with count, spinner and pill, the title truncated. The title
+/// never shrinks; the marks give way whole, the count and spinner before the pill.
+#[test]
+fn a_folded_headers_title_keeps_its_width_and_the_marks_give_way() {
+    let (toggle, count, pill, add) = folded_header_at(248.0);
+    let line = |e: &rune::ElementInfo| e.rect[1] + e.rect[3] / 2.0;
+    let on_line = |e: &rune::ElementInfo| (line(e) - line(&toggle)).abs() < 4.0;
+    // The default rail shows them all, clear of the header's buttons.
+    assert!(on_line(&count) && on_line(&pill), "count {:?} pill {:?} toggle {:?}", count.rect, pill.rect, toggle.rect);
+    assert!(pill.rect[0] + pill.rect[2] <= add.rect[0], "pill {:?} add {:?}", pill.rect, add.rect);
+
+    let (narrow, count, pill, add) = folded_header_at(180.0);
+    assert_eq!(narrow.rect[2], toggle.rect[2], "the title keeps its width");
+    // The marks that do not fit wrap below the clipped line instead of showing cut.
+    for e in [&count, &pill] {
+        assert!(!on_line(e) || e.rect[0] + e.rect[2] <= add.rect[0], "{:?} {:?}", e.key, e.rect);
+    }
+    assert!(narrow.rect[0] + narrow.rect[2] <= add.rect[0], "the title stays clear of the header's buttons");
+}
