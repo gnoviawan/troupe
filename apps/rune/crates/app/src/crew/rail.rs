@@ -47,20 +47,26 @@ pub fn body(
     } else {
         header_with_mark(s, t, collapsed, toggle, lights, layer, "Crew")
     };
+    let side = if phone { 44.0 } else { 28.0 };
     let mut nav = col()
         .w_full()
         .pt(8.0)
         .px(if collapsed && !phone { 0.0 } else { 8.0 })
         .gap(1.0);
-    nav = nav.child(nav_item(
+    let mut today = nav_item(
         s,
         t,
-        glyph("Calendar"),
+        glyph("Home"),
         "Today",
         matches!(s.crew.crew_page, CrewPage::Today),
         collapsed && !phone,
         CrewPage::Today,
-    ));
+    );
+    let waiting = model::crew::needs_you(&s.rail.live.activity, |_| true);
+    if waiting > 0 && !(collapsed && !phone) {
+        today = today.child(count_pill(t, waiting, "crew-nav-Today-count"));
+    }
+    nav = nav.child(today);
     for (label, page, glyph_name) in [
         ("Schedule", CrewPage::Schedule, "Calendar"),
         ("Activity", CrewPage::Activity, "History"),
@@ -82,12 +88,11 @@ pub fn body(
             .pt(20.0)
             .child(shell::section_header(t, "Groups", None).grow(1.0))
             .child(
-                ui::Button::new("+")
-                    .variant(ui::ButtonVariant::Ghost)
+                shell::rail_button(t, &i::PLUS, "New group", side, 14.0, false)
                     .disabled(true)
-                    .build(t)
-                    .help("Group creation is coming soon")
-                    .min_h(44.0),
+                    .focusable(false)
+                    .opacity(0.4)
+                    .help("Group creation is coming soon"),
             ),
     );
     if s.crew.groups.is_empty() {
@@ -113,18 +118,17 @@ pub fn body(
             .w_full()
             .items_center()
             .child(shell::section_header(t, "Crew", None).grow(1.0))
-            .child(hire_help(
-                s,
-                ui::Button::new("+")
-                    .variant(ui::ButtonVariant::Ghost)
-                    .disabled(s.crew.hire_blocked().is_some())
-                    .build(t)
-                    .min_w(44.0)
-                    .min_h(44.0)
-                    .label("Hire a teammate")
+            .child(hire_help(s, {
+                let blocked = s.crew.hire_blocked().is_some();
+                let add = shell::rail_button(t, &i::PLUS, "Hire a teammate", side, 14.0, false)
                     .key("crew-hire-add")
-                    .on_press(|s: &mut State| s.edit_crew_member(None)),
-            )),
+                    .disabled(blocked);
+                if blocked {
+                    add.focusable(false).opacity(0.4)
+                } else {
+                    add.on_press(|s: &mut State| s.edit_crew_member(None))
+                }
+            })),
     );
     if s.crew.members.is_empty() {
         nav = nav.child(hire_row(s, t, collapsed && !phone, phone));
@@ -176,20 +180,15 @@ pub fn body(
                         .items_center()
                         .gap(4.0)
                         .child(
-                            ui::Button::new("⚙")
-                                .variant(ui::ButtonVariant::Ghost)
-                                .build(t)
-                                .min_h(44.0)
-                                .label("Settings")
+                            shell::rail_button(t, &i::SLIDERS, "Settings", side, 14.0, settings_on)
+                                .key("crew-settings")
                                 .on_press(|s: &mut State| s.open_crew_page(CrewPage::Settings)),
                         )
                         .child(
-                            ui::Button::new("?")
-                                .variant(ui::ButtonVariant::Ghost)
+                            shell::rail_button(t, &i::HELP_CIRCLE, "Help", side, 14.0, false)
                                 .disabled(true)
-                                .build(t)
-                                .min_h(44.0)
-                                .label("Help")
+                                .focusable(false)
+                                .opacity(0.4)
                                 .help("Help is coming soon"),
                         )
                         .child(
@@ -200,7 +199,9 @@ pub fn body(
                             )
                             .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
                             .color(t.colors.foreground)
-                            .grow(1.0),
+                            .grow(1.0)
+                            .align(rune::Align::End)
+                            .pr(4.0),
                         )
                 }),
         )
@@ -259,12 +260,23 @@ fn header_with_mark(
     );
     if !collapsed {
         header = header.child(
-            text(format!("{workspace} ⌄"))
-                .font(sans(12.0, 500.0, 16.0))
-                .color(t.colors.foreground)
+            row()
+                .key("workspace-switch-name")
                 .role("button")
                 .label("Switch workspace")
                 .focusable(true)
+                .h(28.0)
+                .px(4.0)
+                .gap(4.0)
+                .items_center()
+                .radius(6.0)
+                .hover(t.colors.row_hover)
+                .child(
+                    text(workspace.to_owned())
+                        .font(sans(12.0, 500.0, 16.0))
+                        .color(t.colors.foreground),
+                )
+                .child(icon(&i::CHEVRON_DOWN, 12.0).color(t.colors.muted_foreground))
                 .on_press(|s: &mut State| s.overlays.open(SWITCH_MENU)),
         );
     }
@@ -402,30 +414,70 @@ pub(super) fn member_row(
         );
     }
     if !collapsed {
-        let paused = member.paused || s.crew.paused_at(crate::ids::now_ms() as u64);
-        let activity = member
-            .chat_id
-            .as_ref()
-            .and_then(|id| s.rail.live.activity.sessions.get(id));
-        let (badge, ink) = if paused {
-            ("Paused", t.colors.muted_foreground)
-        } else if model::chat_activity::chat_needs_you(activity, None) {
-            ("● 1", t.colors.warning)
-        } else if activity.is_some_and(|a| a.busy) {
-            ("◌", t.colors.muted_foreground)
-        } else {
-            ("", t.colors.muted_foreground)
-        };
-        e = e.child(
-            text(badge)
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                .color(ink),
-        );
+        e = e.children(member_badge(s, t, member, phone));
     }
     if selected {
         e = e.fill(t.colors.foreground.alpha(0.10));
     }
     e.on_press(on_press)
+}
+
+/// The right side of a member row: Paused, how many things need you, or a busy spinner.
+fn member_badge(
+    s: &State,
+    t: &'static Tokens,
+    member: &model::crew::CrewMemberView,
+    phone: bool,
+) -> Option<El> {
+    if member.paused || s.crew.paused_at(crate::ids::now_ms() as u64) {
+        return Some(
+            text("Paused")
+                .key(format!("crew-member-{}-paused", member.id))
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
+                .color(t.colors.muted_foreground),
+        );
+    }
+    let chat = member.chat_id.as_deref()?;
+    let waiting = model::crew::needs_you(&s.rail.live.activity, |id| id == chat);
+    if waiting > 0 {
+        return Some(count_pill(
+            t,
+            waiting,
+            &format!("crew-member-{}-count", member.id),
+        ));
+    }
+    s.rail
+        .live
+        .activity
+        .sessions
+        .get(chat)
+        .is_some_and(|a| a.busy)
+        .then(|| {
+            ui::Spinner::new()
+                .size(12.0)
+                .label(format!("{} is working", member.name))
+                .build(t.colors.muted_foreground, false)
+                .key(format!("crew-member-{}-busy", member.id))
+        })
+}
+
+/// The amber "● n" pill the design puts beside Today and a member who needs you.
+fn count_pill(t: &Tokens, count: usize, key: &str) -> El {
+    row()
+        .key(key.to_owned())
+        .label(model::crew::needs_you_title(count))
+        .h(18.0)
+        .px(6.0)
+        .gap(4.0)
+        .items_center()
+        .radius(9.0)
+        .fill(t.colors.warning.alpha(0.16))
+        .child(el().size(5.0, 5.0).radius(2.5).fill(t.colors.warning))
+        .child(
+            text(count.to_string())
+                .font(sans(11.0, 600.0, 14.0))
+                .color(t.colors.warning),
+        )
 }
 
 /// Hover help naming why Hire is off.

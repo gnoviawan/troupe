@@ -2,19 +2,20 @@
 //! Code stays the existing shell. Crew draws its own rail and Today page, and opens a
 //! chat with a synthetic `Tab::AgentChat` so the Code tabs stay untouched.
 
+mod about;
 mod code_rail;
 pub use code_rail::section as code_rail_section;
 mod editor;
 mod hire;
 mod member_view;
 pub(crate) mod members;
-mod portraits;
+pub(crate) mod portraits;
 mod rail;
 mod scenes;
 pub use scenes::{
-    code_collapsed_scene, code_expanded_scene, detailed_scene, first_scene, hire_scene,
-    let_go_scene, members_scene, pause_scene, paused_scene, phone_scene, simple_scene,
-    stopped_scene, switch_scene,
+    about_scene, code_collapsed_scene, code_expanded_scene, detailed_scene, first_scene,
+    hire_scene, let_go_scene, members_scene, pause_scene, paused_scene, phone_scene, simple_scene,
+    stopped_scene, switch_scene, working_scene,
 };
 mod shell;
 mod today;
@@ -77,8 +78,18 @@ impl State {
         }
     }
 
-    /// Open a Crew page (Today, a chat, Settings).
+    /// The user opens a Crew page (Today, a chat, Settings): an open hire page closes.
     pub fn open_crew_page(&mut self, page: CrewPage) {
+        if self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none()) {
+            log::info!("[crew] left the hire page");
+            self.crew_ui.editor = None;
+            self.close(editor::RUNS_MENU);
+        }
+        self.show_crew_page(page);
+    }
+
+    /// Put a Crew page on screen without closing what the user has open.
+    pub(crate) fn show_crew_page(&mut self, page: CrewPage) {
         log::info!("[crew] open page {page:?}");
         if let CrewPage::Settings = page {
             self.crew.open_page(CrewPage::Settings);

@@ -1,43 +1,191 @@
 //! Member header and home chat, shared by desktop and phone.
 use crate::State;
 use model::crew::{CrewPage, MemberChat};
-use rune::{El, col, row, text};
+use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
+use theme::icons as i;
 use ui::type_::sans;
 use ui::{Button, ButtonVariant};
 
 pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
-    if !s.crew.read_only && !s.crew.paused_at(crate::ids::now_ms() as u64) {
-        return col();
-    }
-    let message = if s.crew.read_only {
-        s.crew
+    let now = crate::ids::now_ms() as u64;
+    if s.crew.read_only {
+        let message = s
+            .crew
             .read_only_reason
             .as_deref()
-            .unwrap_or("This crew record is read-only.")
-    } else {
-        "Your crew is paused. You can still chat with anyone."
-    };
+            .unwrap_or("This crew record is read-only.");
+        return text(message.to_owned())
+            .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+            .color(t.colors.warning)
+            .wrap()
+            .px(16.0)
+            .py(8.0)
+            .key("crew-record-banner");
+    }
+    if !s.crew.paused_at(now) {
+        return col();
+    }
+    let title = s
+        .crew
+        .paused_until
+        .and_then(|until| until_label(until, now))
+        .map_or_else(
+            || "Your crew is paused".to_owned(),
+            |until| format!("Your crew is paused until {until}"),
+        );
     row()
         .w_full()
-        .items_center()
-        .gap(12.0)
+        .px(if phone { 12.0 } else { 24.0 })
+        .pt(16.0)
         .child(
-            text(message.to_owned())
-                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-                .color(t.colors.warning)
-                .wrap()
-                .px(16.0)
-                .py(8.0)
+            row()
                 .key("crew-record-banner")
-                .grow(1.0),
+                .role("status")
+                .w_full()
+                .max_w(680.0)
+                .px(16.0)
+                .py(12.0)
+                .gap(12.0)
+                .items_center()
+                .radius(12.0)
+                .fill(t.colors.card)
+                .border(1.0, t.colors.border)
+                .child(icon(&i::PAUSE, 16.0).color(t.colors.muted_foreground))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(
+                            text(title)
+                                .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
+                                .color(t.colors.foreground)
+                                .wrap(),
+                        )
+                        .child(
+                            text("You can still chat with anyone.")
+                                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+                                .color(t.colors.muted_foreground)
+                                .wrap(),
+                        ),
+                )
+                .child(
+                    Button::new("Resume now")
+                        .disabled(s.crew_ui.mutation_pending)
+                        .build(t)
+                        .min_h(if phone { 44.0 } else { 36.0 })
+                        .key("crew-resume-now")
+                        .on_press(|s: &mut State| s.set_crew_paused(false)),
+                ),
         )
-        .children((!s.crew.read_only).then(|| {
-            Button::new("Resume now")
+}
+
+/// "08:00", or "Monday 08:00" when the deadline is not today. None for a time the
+/// platform cannot read.
+fn until_label(until: u64, now: u64) -> Option<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use chrono::{Local, TimeZone};
+        let at = Local
+            .timestamp_millis_opt(i64::try_from(until).ok()?)
+            .single()?;
+        let today = Local
+            .timestamp_millis_opt(i64::try_from(now).ok()?)
+            .single()?;
+        Some(if at.date_naive() == today.date_naive() {
+            at.format("%H:%M").to_string()
+        } else {
+            at.format("%A %H:%M").to_string()
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        const DAYS: [&str; 7] = [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+        ];
+        let at = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(until as f64));
+        let today = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(now as f64));
+        if at.get_time().is_nan() {
+            return None;
+        }
+        let time = format!("{:02}:{:02}", at.get_hours(), at.get_minutes());
+        let day = |d: &js_sys::Date| (d.get_full_year(), d.get_month(), d.get_date());
+        Some(if day(&at) == day(&today) {
+            time
+        } else {
+            format!("{} {time}", DAYS.get(at.get_day() as usize)?)
+        })
+    }
+}
+
+/// Avatar plus "Name  Title" on the left; Simple | Detailed and About on the right.
+/// Back is a phone-only control: the desktop rail is always beside the chat.
+fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone: bool) -> El {
+    let small = if phone { 15.0 } else { 12.0 };
+    let mut head = row()
+        .key("crew-member-head")
+        .w_full()
+        .min_h(if phone { 52.0 } else { ui::shell::TOP_ROW })
+        .px(if phone { 8.0 } else { 16.0 })
+        .gap(8.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border);
+    if phone {
+        head = head.child(
+            Button::icon_only(&i::CHEVRON_LEFT, "Back to Today", ui::ButtonSize::IconXs)
+                .variant(ButtonVariant::Ghost)
                 .build(t)
+                .min_w(44.0)
                 .min_h(44.0)
-                .on_press(|s: &mut State| s.set_crew_paused(false))
-        }))
+                .key("crew-member-back")
+                .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today)),
+        );
+    }
+    head = head.child(avatar(s, t, m, ui::AvatarSize::Px20)).child(
+        text(m.name.clone())
+            .font(sans(small, 500.0, 16.0))
+            .color(t.colors.foreground)
+            .single_line(),
+    );
+    if !phone {
+        head = head.child(
+            text(format!(
+                "{}{}",
+                m.job,
+                if m.paused { " · Paused" } else { "" }
+            ))
+            .font(sans(small, 400.0, 16.0))
+            .color(t.colors.muted_foreground)
+            .single_line()
+            .truncate()
+            .min_w(0.0),
+        );
+    }
+    head = head.child(el().grow(1.0).h_full().window_drag());
+    let modes = ui::Segmented::new(
+        "Transcript detail",
+        &["Simple", "Detailed"],
+        usize::from(s.crew.detailed),
+    )
+    .build(t, "crew-mode", false, |s: &mut State, i| {
+        s.crew.detailed = i == 1;
+        s.persist_crew();
+    });
+    head.child(modes).child(
+        Button::new(format!("About {}", m.name))
+            .variant(ButtonVariant::Ghost)
+            .size(ui::ButtonSize::Xs)
+            .build(t)
+            .min_h(if phone { 44.0 } else { 28.0 })
+            .key("crew-member-about")
+            .on_press(|s: &mut State| s.crew_ui.about = true),
+    )
 }
 
 /// The host gave no Crew view, with its reason.
@@ -75,124 +223,16 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
             .color(t.colors.muted_foreground),
         );
     };
-    let locked = s.crew.read_only || s.crew_ui.mutation_pending;
+    if s.crew_ui.about {
+        return out.child(super::about::page(s, t, m, phone));
+    }
     let button = |label: &str| {
         Button::new(label)
             .variant(ButtonVariant::Ghost)
             .build(t)
             .min_h(if phone { 44.0 } else { 32.0 })
     };
-    let pause_id = id.to_owned();
-    let edit_id = id.to_owned();
-    let go_id = id.to_owned();
-    let mut head = (if phone { col() } else { row().items_center() })
-        .w_full()
-        .px(16.0)
-        .py(8.0)
-        .gap(4.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .items_center()
-                .gap(8.0)
-                .child(avatar(s, t, m, ui::AvatarSize::Px32))
-                .child(
-                    (if phone {
-                        col()
-                    } else {
-                        row().items_center().gap(8.0)
-                    })
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .child(
-                        text(m.name.clone())
-                            .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, 20.0))
-                            .color(t.colors.foreground),
-                    )
-                    .child(
-                        text(format!(
-                            "{}{}",
-                            m.job,
-                            if m.paused { " · Paused" } else { "" }
-                        ))
-                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                        .color(t.colors.muted_foreground),
-                    ),
-                )
-                .child(
-                    button("Back")
-                        .key("crew-member-back")
-                        .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today)),
-                ),
-        );
-    // Two rows on narrow screens keep every action reachable without horizontal clipping.
-    let mut modes = row().gap(4.0);
-    for (label, detailed) in [("Simple", false), ("Detailed", true)] {
-        let mut b = button(label).key(format!("crew-mode-{label}"));
-        if s.crew.detailed == detailed {
-            b = b.fill(t.colors.foreground.alpha(0.10));
-        }
-        modes = modes.child(b.on_press(move |s: &mut State| {
-            s.crew.detailed = detailed;
-            s.persist_crew();
-        }));
-    }
-    head = head.child(modes.radius(8.0).fill(t.colors.muted)).child(
-        button(&format!("About {}", m.name))
-            .key("crew-member-about")
-            .on_press(|s: &mut State| s.crew_ui.about = !s.crew_ui.about),
-    );
-    out = out.child(head);
-    if s.crew_ui.about {
-        out = out
-            .child(
-                text(
-                    s.crew
-                        .roles
-                        .get(id)
-                        .cloned()
-                        .unwrap_or_else(|| m.job.clone()),
-                )
-                .font(sans(16.0, 400.0, 24.0))
-                .color(t.colors.foreground)
-                .wrap()
-                .px(24.0)
-                .py(16.0),
-            )
-            .child(
-                row()
-                    .gap(4.0)
-                    .child(
-                        Button::new(if m.paused { "Resume" } else { "Pause" })
-                            .variant(ButtonVariant::Ghost)
-                            .disabled(locked)
-                            .build(t)
-                            .min_h(if phone { 44.0 } else { 32.0 })
-                            .key("crew-member-pause")
-                            .on_press(move |s: &mut State| s.pause_crew_member(&pause_id)),
-                    )
-                    .child(
-                        Button::new("Edit role")
-                            .variant(ButtonVariant::Ghost)
-                            .disabled(locked)
-                            .build(t)
-                            .min_h(if phone { 44.0 } else { 32.0 })
-                            .key("crew-member-edit")
-                            .on_press(move |s: &mut State| s.edit_crew_member(Some(&edit_id))),
-                    )
-                    .child(
-                        Button::new("Let go")
-                            .variant(ButtonVariant::Ghost)
-                            .disabled(locked)
-                            .build(t)
-                            .min_h(if phone { 44.0 } else { 32.0 })
-                            .key("crew-member-let-go")
-                            .on_press(move |s: &mut State| s.crew_ui.let_go = Some(go_id.clone())),
-                    ),
-            );
-    }
+    out = out.child(header(s, t, m, phone));
     match &s.crew.member_chat {
         MemberChat::Open { member_id, chat_id } if member_id == id => {
             let tab = super::today::chat_tab(chat_id);

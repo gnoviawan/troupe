@@ -182,11 +182,7 @@ fn member_and_hire_scenes_render_on_desktop_and_phone() {
             "crew-member-chat",
             (1280.0, 800.0),
         ),
-        (
-            crate::crew::detailed_scene,
-            "crew-mode-Detailed",
-            (1280.0, 800.0),
-        ),
+        (crate::crew::detailed_scene, "crew-mode/1", (1280.0, 800.0)),
         (crate::crew::hire_scene, "crew-hire-dialog", (1280.0, 800.0)),
         (crate::crew::phone_scene, "crew-member-back", (390.0, 844.0)),
     ] {
@@ -325,7 +321,7 @@ fn restoring_a_member_place_preserves_code_mode_in_either_watch_order() {
             crew_page: model::crew::CrewPage::Member { id: "mia".into() },
             last_code_tab: None,
             detailed: false,
-        code_rail_collapsed: false,
+            code_rail_collapsed: false,
         };
         let place = Output::WatchState {
             watch: WsWatchName::Store,
@@ -488,7 +484,13 @@ fn hire_portrait_picker_changes_the_saved_key() {
     let mut s = State::default();
     crate::crew::hire_scene(&mut s);
     let mut rt = runtime_with(s, (1440.0, 900.0));
+    assert!(!present(&rt, "crew-avatar-raka"), "one avatar, not a strip");
+    crate::tests::tap(&mut rt, "crew-hire-avatar");
     crate::tests::tap(&mut rt, "crew-avatar-raka");
+    assert!(
+        !present(&rt, "crew-hire-portraits"),
+        "picking closes the grid"
+    );
     assert_eq!(rt.state.crew_ui.editor.as_ref().unwrap().avatar, "raka");
 }
 

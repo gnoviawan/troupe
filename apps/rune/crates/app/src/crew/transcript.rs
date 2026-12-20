@@ -2,8 +2,9 @@
 //! the shared chat dock. Never expose raw transport errors as conversation text.
 use crate::State;
 use model::acp::types::Role;
-use rune::{El, col, row, text};
+use rune::{El, col, icon, row, text};
 use theme::Tokens;
+use theme::icons as i;
 use ui::type_::sans;
 
 pub fn view(
@@ -72,7 +73,8 @@ pub fn view(
             hooks.chat_media.as_ref().and_then(|m| m.clips.as_ref()),
         );
         let mut prose = col().w_full().child(prose).children(media);
-        if let Some(copy) = hooks.on_copy.clone() {
+        // Simple reads like a conversation; Copy rows are a Detailed tool.
+        if let Some(copy) = hooks.on_copy.clone().filter(|_| s.crew.detailed) {
             let copied = words.clone();
             let key = format!("copy:message:{session}:{}", message.id);
             prose = prose.child(
@@ -140,6 +142,15 @@ pub fn view(
         session,
         &tools[next_tool..].iter().collect::<Vec<_>>(),
     ));
+    if s.session
+        .chat
+        .acp
+        .sessions
+        .get(session)
+        .is_some_and(model::acp::types::Session::turn_busy)
+    {
+        content = content.child(working(s, t, member, session, phone));
+    }
     if messages.is_empty() {
         content = content.child(
             text(format!("Message {} to get started.", member.name))
@@ -176,57 +187,103 @@ fn clock(ms: f64) -> String {
     }
 }
 
+/// The design's typing row: who is working, under the last message.
+fn working(
+    s: &State,
+    t: &'static Tokens,
+    member: &model::crew::CrewMemberView,
+    session: &str,
+    phone: bool,
+) -> El {
+    let words = format!("{} is working…", member.name);
+    row()
+        .key(format!("crew-working-{session}"))
+        .role("status")
+        .label(words.clone())
+        .w_full()
+        .gap(12.0)
+        .items_center()
+        .child(super::member_view::avatar(
+            s,
+            t,
+            member,
+            ui::AvatarSize::Px32,
+        ))
+        .child(
+            ui::Spinner::new()
+                .size(14.0)
+                .decorative()
+                .build(t.colors.muted_foreground, false),
+        )
+        .child(
+            text(words)
+                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+                .color(t.colors.muted_foreground),
+        )
+}
+
 fn tool_steps(
     s: &State,
     t: &'static Tokens,
     session: &str,
     tools: &[&model::acp::types::Object],
 ) -> Option<El> {
-    if tools.is_empty() {
-        return None;
-    }
+    let first = tools.first()?;
     let key = format!(
         "crew-steps-{session}-{}",
-        tools[0]
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("step")
+        ui::chat::timeline::tool_id(first)
     );
     let open = s.crew.detailed || s.session.chat.reader.is_tool_open(&key);
     let mut list = col().w_full().pl(44.0).gap(4.0);
     if !s.crew.detailed {
         list = list.child(
-            ui::Button::new(format!(
-                "{} What I did · {} steps",
-                if open { "⌄" } else { "›" },
-                tools.len()
-            ))
-            .variant(ui::ButtonVariant::Ghost)
-            .build(t)
-            .min_h(44.0)
-            .key(key.clone())
-            .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&key)),
+            row()
+                .key(key.clone())
+                .role("button")
+                .label(format!("What I did, {} steps", tools.len()))
+                .expanded(open)
+                .focusable(true)
+                .min_h(32.0)
+                .gap(6.0)
+                .items_center()
+                .radius(6.0)
+                .hover(t.colors.row_hover)
+                .child(
+                    icon(
+                        if open {
+                            &i::CHEVRON_DOWN
+                        } else {
+                            &i::CHEVRON_RIGHT
+                        },
+                        14.0,
+                    )
+                    .color(t.colors.muted_foreground),
+                )
+                .child(
+                    text(format!("What I did · {} steps", tools.len()))
+                        .font(sans(13.0, 400.0, 18.0))
+                        .color(t.colors.muted_foreground),
+                )
+                .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&key)),
         );
     }
+    // Every call is watched, open or not, so one that settles while folded still has a time.
+    let now = ui::chat::subagents::now_ms();
+    let times: Vec<_> = tools
+        .iter()
+        .map(|tool| step_time(s, session, tool, now))
+        .collect();
     if open {
-        for tool in tools {
+        for (tool, time) in tools.iter().zip(times) {
+            let id = ui::chat::timeline::tool_id(tool);
             let title = tool
                 .get("title")
                 .or_else(|| tool.get("name"))
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("Tool call");
-            let elapsed = tool
-                .get("durationMs")
-                .and_then(serde_json::Value::as_f64)
-                .map(|ms| format!("{:.1}s", ms / 1000.0))
-                .unwrap_or_else(|| {
-                    tool.get("status")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("Working")
-                        .to_owned()
-                });
             list = list.child(
                 row()
+                    .key(format!("crew-step-{session}-{id}"))
                     .w_full()
                     .items_center()
                     .gap(12.0)
@@ -238,13 +295,36 @@ fn tool_steps(
                             .grow(1.0)
                             .wrap(),
                     )
-                    .child(
-                        text(elapsed)
+                    .children(time.map(|time| {
+                        text(time)
+                            .key(format!("crew-step-time-{session}-{id}"))
                             .font(sans(12.0, 400.0, 20.0))
-                            .color(t.colors.muted_foreground),
-                    ),
+                            .color(t.colors.muted_foreground)
+                    })),
             );
         }
     }
     Some(list)
+}
+
+/// How long a call took, timed as the Code transcript times it: from its host timestamp
+/// to the frame that saw it settle. A call loaded already settled has no time to show.
+fn step_time(
+    s: &State,
+    session: &str,
+    tool: &model::acp::types::Object,
+    now: f64,
+) -> Option<String> {
+    let settled = matches!(
+        tool.get("status").and_then(serde_json::Value::as_str),
+        Some("completed" | "failed")
+    );
+    let key = format!("{session}/crew-step-{}", ui::chat::timeline::tool_id(tool));
+    let seen = s.session.chat.reader.tool_settled_at(&key, settled, now);
+    if !settled {
+        return Some("Working".to_owned());
+    }
+    let settled = seen?;
+    let started = tool.get("timestamp").and_then(serde_json::Value::as_f64)?;
+    Some(ui::chat::tool_call::format_duration(settled - started))
 }
