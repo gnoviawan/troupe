@@ -342,6 +342,16 @@ async function run() {
   driver = session(await connect(sock, { timeoutMs: 60_000 }))
   await poll('the first painted window', {}, 30_000)
 
+  await step('grow the window so the whole hire form is on screen', async () => {
+    // The hire form is tall (face picker, then the fields) and a scroll-clipped
+    // element's centre hits whatever is painted there instead: input injection
+    // is positional. 1200×1050 keeps every field inside the viewport. The phone
+    // pass resizes again at the end.
+    await resizeWindow(1200, 1050)
+    await sleep(400)
+    return await snap('window-desktop')
+  })
+
   await step('switch to Crew and land on the zero-member Today page', async () => {
     await keyPress('2', ['ctrl', 'shift'])
     if (!(await appears({ key: 'crew-rail' }, 8_000))) {
