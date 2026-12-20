@@ -26,6 +26,7 @@ import kotlin.random.Random
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -238,7 +239,13 @@ internal class MemoryCredentialStore(initial: HostCredential? = HostCredential(D
 internal class FakeDirectory : HostDirectory {
     val hosts: MutableMap<String, SavedHost> = synchronizedMap(mutableMapOf())
 
-    override suspend fun host(hostId: String): SavedHost? = hosts[hostId]
+    /** A real read suspends; a test that races two starts sets this above zero. */
+    var readDelayMs = 0L
+
+    override suspend fun host(hostId: String): SavedHost? {
+        if (readDelayMs > 0) delay(readDelayMs)
+        return hosts[hostId]
+    }
 
     override suspend fun recordLastGoodRoute(hostId: String, networkKey: String, routeUrl: String) {
         val host = hosts[hostId] ?: return
@@ -308,7 +315,11 @@ internal class SessionWorld(val test: TestScope) {
     private val dispatcher = StandardTestDispatcher(test.testScheduler)
     private val signer = SoftwareDeviceSigner.generate()
 
+    /** How many connections the manager built. */
+    @Volatile var connectionsMade = 0
+
     val factory = HostConnectionFactory { pin, route, credentials, enrollment ->
+        connectionsMade++
         HostConnection(
             pin = pin,
             route = route,

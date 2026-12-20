@@ -48,6 +48,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
@@ -117,6 +119,13 @@ class HostSessionManager(
     private val scope = CoroutineScope(SupervisorJob() + confined)
 
     private val hosts = LinkedHashMap<String, Host>()
+
+    /**
+     * [startHost] suspends (the directory read, the plan) before a host is in [hosts], and
+     * pairing starts a host twice in a row (`start` with the link's route, then `selectHost`).
+     * Without this, both calls create a host and the first one's socket is left running.
+     */
+    private val starting = Mutex()
     private val liveConnections = ConcurrentMap<String, HostConnection>()
 
     private val _states = MutableStateFlow<Map<String, HostSessionState>>(emptyMap())
@@ -304,6 +313,10 @@ class HostSessionManager(
     }
 
     private suspend fun startHost(hostId: String, preferredRouteUrl: String?) {
+        starting.withLock { startHostLocked(hostId, preferredRouteUrl) }
+    }
+
+    private suspend fun startHostLocked(hostId: String, preferredRouteUrl: String?) {
         val host = hosts[hostId] ?: createHost(hostId) ?: return
         if (host.running) {
             host.connection.expedite()
