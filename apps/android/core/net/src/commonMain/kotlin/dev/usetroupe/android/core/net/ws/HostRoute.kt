@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.net.ws
 
 import dev.usetroupe.android.core.net.WebUrl
+import dev.usetroupe.android.core.net.crypto.AuthCarrier
 import dev.usetroupe.android.core.net.crypto.RelayBearer
 import dev.usetroupe.android.core.net.parseWebUrl
 
@@ -35,6 +36,16 @@ sealed interface HostRoute {
     }
 }
 
+/**
+ * The host's two WebSocket endpoints and the challenge carrier each signs. Both are served on a
+ * direct route and through the relay (`/v1/relay/{hostId}/ws` and `/v1/relay/{hostId}/terminal/ws`:
+ * Connect `worker.ts:347,464`; host `connect_relay.rs:526-529`).
+ */
+enum class SocketChannel(internal val segments: List<String>, val carrier: AuthCarrier) {
+    Ws(listOf("ws"), AuthCarrier.Ws),
+    TerminalWs(listOf("terminal", "ws"), AuthCarrier.TerminalWs),
+}
+
 /** The socket URL and upgrade headers for a route, or why the route cannot be used. */
 sealed interface RouteTarget {
     data class Socket(val url: String, val headers: Map<String, String>, val relay: Boolean) : RouteTarget
@@ -44,27 +55,28 @@ sealed interface RouteTarget {
 
 object RouteTargets {
     /**
-     * Resolves [route]. A direct URL becomes `ws(s)://<authority>/ws` with query and fragment
-     * dropped (React `ws-transport.ts:235-240`). A relay URL is built from the Connect origin;
-     * `http` is accepted only for loopback, as [RelayBearer] does for its issuer gate.
+     * Resolves [route] for [channel]. A direct URL becomes `ws(s)://<authority>/ws` (or
+     * `/terminal/ws`) with query and fragment dropped (React `ws-transport.ts:235-240`). A relay
+     * URL is built from the Connect origin; `http` is accepted only for loopback, as
+     * [RelayBearer] does for its issuer gate.
      */
-    fun resolve(route: HostRoute): RouteTarget = when (route) {
-        is HostRoute.Direct -> direct(route)
-        is HostRoute.Relay -> relay(route)
+    fun resolve(route: HostRoute, channel: SocketChannel = SocketChannel.Ws): RouteTarget = when (route) {
+        is HostRoute.Direct -> direct(route, channel)
+        is HostRoute.Relay -> relay(route, channel)
     }
 
-    private fun direct(route: HostRoute.Direct): RouteTarget {
+    private fun direct(route: HostRoute.Direct, channel: SocketChannel): RouteTarget {
         val url = parse(route.url) ?: return RouteTarget.Refused(RefusalReason.InvalidRoute(route.url))
         if (!url.isHttps && !route.allowInsecureLan) return RouteTarget.Refused(RefusalReason.InsecureRoute)
-        val socket = url.withPath(listOf("ws"))
+        val socket = url.withPath(channel.segments)
         return RouteTarget.Socket(toWs(socket), emptyMap(), relay = false)
     }
 
-    private fun relay(route: HostRoute.Relay): RouteTarget {
+    private fun relay(route: HostRoute.Relay, channel: SocketChannel): RouteTarget {
         val base = parse(route.connectUrl) ?: return RouteTarget.Refused(RefusalReason.InvalidRoute(route.connectUrl))
         if (route.hostId.isEmpty()) return RouteTarget.Refused(RefusalReason.InvalidRoute(route.connectUrl))
         if (!base.isHttps && base.host !in LOOPBACK) return RouteTarget.Refused(RefusalReason.InsecureRoute)
-        val socket = base.withPath(listOf("v1", "relay", route.hostId, "ws"))
+        val socket = base.withPath(listOf("v1", "relay", route.hostId) + channel.segments)
         val url = toWs(socket)
         val headers = RelayBearer.authorizationHeader(url, route.bearer)
             ?.let { mapOf(RelayBearer.AUTHORIZATION_HEADER to it) }

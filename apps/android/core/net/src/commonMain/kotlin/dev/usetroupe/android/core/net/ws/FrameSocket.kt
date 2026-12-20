@@ -42,6 +42,23 @@ fun interface SocketFactory {
 }
 
 /**
+ * Opens [target] through [factory]: a relay target inside the E2EE channel pinned to [pin], a
+ * direct target as is. [listener] sees `onOpen` only once the channel can carry frames.
+ */
+fun openRouteSocket(
+    factory: SocketFactory,
+    target: RouteTarget.Socket,
+    pin: HostPin,
+    listener: SocketListener,
+    relayEphemeral: () -> P256KeyPair? = { null },
+): FrameSocket =
+    if (target.relay) {
+        RelayChannel.open(factory, target.url, target.headers, pin, listener, relayEphemeral)
+    } else {
+        factory.open(target.url, target.headers, listener)
+    }
+
+/**
  * Why a socket ended without a close frame: an upgrade the server answered with a status other
  * than 101 (and its `Retry-After` seconds), or a transport error described by [message].
  */

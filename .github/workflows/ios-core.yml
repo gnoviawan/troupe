@@ -2,7 +2,7 @@ name: iOS core
 
 # Runs the shared tests of the Kotlin Multiplatform core modules on the JVM and on an iOS
 # simulator: :core:model's protocol goldens and :core:net's crypto golden vectors, URL and
-# socket adapter tests. The test XMLs land in the `ios-core-tests` artifact. Simulator only:
+# socket adapter tests, and :core:terminal's emulator tests (commonTest). The test XMLs land in the `ios-core-tests` artifact. Simulator only:
 # no signing, no Apple secrets.
 
 on:
@@ -13,6 +13,7 @@ on:
       - '.github/workflows/ios-core.yml'
       - 'apps/android/core/model/**'
       - 'apps/android/core/net/**'
+      - 'apps/android/core/terminal/**'
       - 'apps/android/build-logic/**'
       - 'apps/android/gradle/**'
       - 'crates/troupe-protocol/fixtures/**'
@@ -22,6 +23,7 @@ on:
       - '.github/workflows/ios-core.yml'
       - 'apps/android/core/model/**'
       - 'apps/android/core/net/**'
+      - 'apps/android/core/terminal/**'
       - 'apps/android/build-logic/**'
       - 'apps/android/gradle/**'
       - 'crates/troupe-protocol/fixtures/**'
@@ -114,12 +116,13 @@ jobs:
           done
           exit 1
 
-      - name: ':core:model and :core:net tests on the JVM and the iOS simulator'
+      - name: ':core:model, :core:net and :core:terminal tests on the JVM and the iOS simulator'
         run: |
           ./gradlew --continue \
             :core:model:jvmTest :core:net:jvmTest \
             :core:model:iosSimulatorArm64Test --device "$UDID" \
-            :core:net:iosSimulatorArm64Test --device "$UDID"
+            :core:net:iosSimulatorArm64Test --device "$UDID" \
+            :core:terminal:iosSimulatorArm64Test --device "$UDID"
 
       - name: Upload test results
         if: ${{ !cancelled() }}
@@ -130,4 +133,5 @@ jobs:
             apps/android/core/model/build/test-results/
             apps/android/core/net/build/test-results/
             apps/android/core/net/build/reports/tests/
+            apps/android/core/terminal/build/test-results/
           if-no-files-found: error
