@@ -6,7 +6,7 @@ import dev.usetroupe.android.core.model.WsMethods
 import kotlin.io.encoding.Base64
 
 /**
- * The host's workspace HTTP routes (`/fs/*`, `/git/*`, `/search/*`, ...) for this phone, sent as
+ * The host's workspace HTTP routes (files, git and search under `/fs/`, `/git/` and `/search/`) for this phone, sent as
  * `http.invoke` inside the `/ws` connection the app already holds (`ws/http_bridge.rs`).
  *
  * The same path serves every route the phone uses. On the encrypted Connect relay a plaintext
