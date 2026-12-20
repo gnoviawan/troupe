@@ -7,7 +7,10 @@
 //! `requires_action` or `unknown`) ends `unexplained`, and every tool call
 //! without a terminal status is marked `failed`. The ends are appended to
 //! `tool-calls.jsonl`, so a reload and every other device read the same end.
-//! Nothing is retried or relaunched.
+//! Nothing is relaunched here. An orchestrated run is resumed later by the
+//! orchestrator from its durable run ledger (`orchestrator/ledger.rs`,
+//! at boot): its resume card moves this `unexplained` end back to running, and a
+//! run that cannot resume gets a `failed` card and wakes its parent chat.
 //!
 //! The log is streamed line by line. A verdict with nothing open is memoized
 //! as the session's `open_work_checkpoint` (the log length): an unchanged log

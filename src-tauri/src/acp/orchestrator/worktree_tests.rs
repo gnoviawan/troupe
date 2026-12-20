@@ -166,10 +166,33 @@ async fn the_sweep_removes_aged_sub_worktrees_and_their_branches() {
     let path = prepared.workspace.path.expect("the worktree path");
     let branch = prepared.workspace.branch.expect("the branch");
     age_tree(Path::new(&path));
-    sweep_roots(vec![dir.path().to_path_buf()]).await;
+    sweep_roots(vec![dir.path().to_path_buf()], Vec::new()).await;
     assert!(!Path::new(&path).exists(), "the aged worktree is removed");
     let branches = git(dir.path(), &["branch", "--list", &branch]);
     assert!(branches.is_empty(), "the branch is deleted: {branches}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_sweep_keeps_an_aged_worktree_a_resumable_run_still_uses() {
+    let dir = repo_with_commit();
+    let root = dir.path().to_string_lossy().into_owned();
+    let kept = prepare(&root, &RunId::mint()).await.expect("the worktree prepares");
+    let kept_path = kept.workspace.path.expect("the worktree path");
+    let swept = prepare(&root, &RunId::mint()).await.expect("the worktree prepares");
+    let swept_path = swept.workspace.path.expect("the worktree path");
+    age_tree(Path::new(&kept_path));
+    age_tree(Path::new(&swept_path));
+    sweep_roots(
+        vec![dir.path().to_path_buf()],
+        vec![std::path::PathBuf::from(&kept_path)],
+    )
+    .await;
+    assert!(
+        Path::new(&kept_path).exists(),
+        "an interrupted run's worktree survives, however old"
+    );
+    assert!(!Path::new(&swept_path).exists(), "an unreferenced one is removed");
 }
 
 #[cfg(unix)]
@@ -180,7 +203,7 @@ async fn the_sweep_keeps_fresh_sub_worktrees() {
     let run = RunId::mint();
     let prepared = prepare(&root, &run).await.expect("the worktree prepares");
     let path = prepared.workspace.path.expect("the worktree path");
-    sweep_roots(vec![dir.path().to_path_buf()]).await;
+    sweep_roots(vec![dir.path().to_path_buf()], Vec::new()).await;
     assert!(Path::new(&path).exists(), "a fresh worktree survives the sweep");
 }
 
@@ -226,7 +249,7 @@ async fn the_sweep_keeps_an_old_worktree_with_a_recent_edit_deep_inside() {
     age_tree(worktree);
     // Editing a file deep in the tree leaves every directory's mtime old.
     write(worktree, "src/deep/edited.txt", "the child's recent edit\n");
-    sweep_roots(vec![dir.path().to_path_buf()]).await;
+    sweep_roots(vec![dir.path().to_path_buf()], Vec::new()).await;
     assert!(worktree.exists(), "a worktree edited recently survives the sweep");
 }
 
@@ -246,7 +269,7 @@ async fn the_sweep_keeps_a_sub_worktree_outside_the_managed_directory() {
         &["worktree", "add", "-b", "troupe/sub/x", "--", path_text.as_str(), "HEAD"],
     );
     age_tree(&path);
-    sweep_roots(vec![dir.path().to_path_buf()]).await;
+    sweep_roots(vec![dir.path().to_path_buf()], Vec::new()).await;
     assert!(path.exists(), "a worktree outside .termul/worktrees survives the sweep");
     assert!(!git(dir.path(), &["branch", "--list", "troupe/sub/x"]).is_empty());
 }

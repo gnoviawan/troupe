@@ -251,7 +251,9 @@ subagent_send to resume it with a follow-up.";
 pub const STATUS_DESCRIPTION: &str = "Report this chat's subagents without waiting: every run, \
 or the ones named in `subagentIds`. Returns JSON {runs: [{subagentId, state, title, endedAt?, \
 result?, resultTruncated?, error?, workspace?, usage?}]}. A result longer than 1000 characters \
-is cut, with resultTruncated true; subagent_wait on that run returns the whole result.";
+is cut, with resultTruncated true; subagent_wait on that run returns the whole result. State \
+interrupted means the host restarted while it worked; Troupe resumes it on its own and its result \
+arrives as usual.";
 
 pub const STOP_DESCRIPTION: &str = "Stop a running subagent. Returns JSON {outcome: \"sent\"} \
 or {outcome: \"already_ended\"} when it had already finished. Its partial work stays in its \

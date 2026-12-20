@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 31, tested 19, todo 811.
+Progress on rows that aren't skipped: no property 2, partial 32, tested 19, todo 810.
 
 ## Rows
 
@@ -427,7 +427,7 @@ Progress on rows that aren't skipped: no property 2, partial 31, tested 19, todo
 | `bd44499d3` | 2026-10-24 | #1488 | acp | needs Rune check | todo |  |  | fix(acp): re-apply persisted composer picks when a session's options drift to defaults (#1488) |
 | `47a26931d` | 2026-10-24 | #1505 | server | in scope | todo |  |  | fix(server): stop linking GTK/WebKit into termul-server (#1505) |
 | `3aab5a0e0` | 2026-10-24 | #1506 | acp | needs Rune check | todo |  |  | fix(acp): stop a deleted server's MCP probe leaking into the next test (#1506) |
-| `5b3b0ac50` | 2026-10-23 | #1494 | chat | in scope | todo |  |  | fix(chat): keep background subagents running after launch, and fix the reload divider (#1494) |
+| `5b3b0ac50` | 2026-10-23 | #1494 | chat | in scope | partial | a sub-agent's message chunk (non-empty parentToolCallId, any role or content) inserted anywhere never opens a bubble or changes the message fold, nor does any other transparent record; an empty parent id is the main reply's (tested). Keeping background sub-agents running after launch and the reload divider: P1.4 | `a_subagent_chunk_never_changes_the_fold`, `a_transparent_record_never_changes_the_fold`, `an_empty_parent_id_is_not_a_subagents` in `src-tauri/src/acp/session_persistence/normalize_fold_props_tests.rs` | fix(chat): keep background subagents running after launch, and fix the reload divider (#1494) |
 | `57e7ab649` | 2026-10-22 | #1491 | chat | needs Rune check | todo |  |  | fix(chat): move the Claude limit warning into the composer card so it is clickable (#1491) |
 | `10d342d83` | 2026-10-22 | #1489 | acp | needs Rune check | todo |  |  | fix(acp): disable agent-rejected option values in the selector (#1489) |
 | `b15af5454` | 2026-10-20 | #1454 | acp | needs Rune check | todo |  |  | fix(acp): clarify npx package executable not found errors (#1454) |

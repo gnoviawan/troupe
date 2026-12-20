@@ -20,7 +20,7 @@ use crate::acp::orchestrator::settings::OrchestratorSettings;
 use crate::acp::subagents::SubagentWorkspaceMode;
 use crate::web::EventSink;
 
-const CHAT: &str = "chat-send-1";
+pub(crate) const CHAT: &str = "chat-send-1";
 
 /// Scripted ACP child supporting `session/new`, `session/load` (with optional
 /// capability/failure env toggles), history replay during load, gate-file
@@ -124,16 +124,16 @@ fn find_python() -> Option<&'static str> {
     crate::acp::manager::real_loop_tests::find_python()
 }
 
-struct SendHarness {
-    engine: Arc<OrchestratorEngine>,
-    caller: CallerRef,
+pub(crate) struct SendHarness {
+    pub(crate) engine: Arc<OrchestratorEngine>,
+    pub(crate) caller: CallerRef,
     events: Arc<EventLog>,
     gate_path: std::path::PathBuf,
-    _data: tempfile::TempDir,
+    pub(crate) _data: tempfile::TempDir,
     _cwd: tempfile::TempDir,
 }
 
-fn harness(load_cap: bool, fail_load: bool) -> Option<SendHarness> {
+pub(crate) fn harness(load_cap: bool, fail_load: bool) -> Option<SendHarness> {
     let python = find_python()?;
     Some(harness_with_command(python, load_cap, fail_load))
 }
@@ -201,7 +201,7 @@ fn harness_with_command(command: &str, load_cap: bool, fail_load: bool) -> SendH
     }
 }
 
-fn start_req(task: &str) -> StartRequest {
+pub(crate) fn start_req(task: &str) -> StartRequest {
     StartRequest {
         agent: "mock-sub".to_string(),
         task: task.to_string(),
@@ -211,7 +211,7 @@ fn start_req(task: &str) -> StartRequest {
     }
 }
 
-async fn wait_settled(
+pub(crate) async fn wait_settled(
     engine: &Arc<OrchestratorEngine>,
     caller: &CallerRef,
     run: &RunId,
@@ -380,6 +380,7 @@ async fn resume_after_complete_loads_kept_session_and_returns_to_running() {
             workspace_mode: entry.workspace.mode,
             session_id: entry.session_id.clone().unwrap(),
             capture: entry.capture.clone(),
+            recovery_epoch: None,
         };
         drop(ledger);
         let mut current = profile.clone();
@@ -613,6 +614,7 @@ async fn ownership_failed_run_and_input_limits_are_enforced() {
         waiters: Vec::new(),
         capture: Arc::new(RunCapture::default()),
         queued_prompts: std::collections::VecDeque::new(),
+        durability: Default::default(),
     };
     {
         let mut ledger = engine.ledger.lock();
