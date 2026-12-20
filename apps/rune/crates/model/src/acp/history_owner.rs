@@ -139,8 +139,8 @@ impl State {
             .and_then(|r| r.background_commands.as_ref())
             .map(|(value, _)| value)
             .filter(|value| {
-                value["revision"].as_u64().unwrap_or(0)
-                    >= listed_commands["revision"].as_u64().unwrap_or(0)
+                value["revision"].as_f64().unwrap_or(0.0)
+                    >= listed_commands["revision"].as_f64().unwrap_or(0.0)
             })
             .map(|value| {
                 let mut value = value.clone();

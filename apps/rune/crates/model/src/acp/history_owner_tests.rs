@@ -201,3 +201,41 @@ fn listing_failure_keeps_normal_resume_path() {
     );
     finish_spawn_and_expect_resume(&mut state, fx);
 }
+
+#[test]
+fn host_reports_during_listing_win_over_its_snapshot() {
+    let (mut state, id) = opening(false);
+    run(
+        &mut state,
+        Event::AgentWorking(super::turn::AgentWorkingEvent {
+            agent_id: "host".into(),
+            session_id: "s1".into(),
+            working: false,
+        }),
+    );
+    run(
+        &mut state,
+        Event::BackgroundCommands(super::turn::BackgroundCommandsEvent {
+            agent_id: "host".into(),
+            session_id: "s1".into(),
+            revision: 4.0,
+            commands: json!([{ "toolCallId": "cmd", "status": "running" }]),
+        }),
+    );
+    let fx = listed(&mut state, id, owners("config"));
+    assert_attached(&state, &fx);
+    assert_eq!(state.sessions["s1"].agent_working, Some(false));
+    let commands = state.sessions["s1"].background_commands.as_ref().unwrap();
+    assert_eq!(commands["revision"].as_f64(), Some(4.0));
+    assert_eq!(commands["commands"][0]["toolCallId"], json!("cmd"));
+}
+
+#[test]
+fn authoritative_empty_listing_does_not_attach_a_connected_non_owner() {
+    let (mut state, id) = opening(true);
+    state.agents.insert("old".into(), json!({ "id": "old" }));
+    state.agent_status.insert("old".into(), json!("connected"));
+    let fx = listed(&mut state, id, json!([]));
+    assert!(!state.sessions["s1"].active_turn);
+    finish_spawn_and_expect_resume(&mut state, fx);
+}
