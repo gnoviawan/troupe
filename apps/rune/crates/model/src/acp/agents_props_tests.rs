@@ -131,4 +131,21 @@ proptest! {
         prop_assert_eq!(&got["kind"], &kind);
         prop_assert_eq!(&got["status"], &json!("rejected"));
     }
+
+    /// The same reset rule on the one branch that sets it: an Antigravity plan limit with a
+    /// positive `resetsAt`, as an integer or a float, always resets at its whole second.
+    /// The mixed property above reaches this branch only about once in 240 cases.
+    #[test]
+    fn an_antigravity_limit_resets_at_its_whole_second(
+        ms in prop_oneof![
+            (1u64..4_000_000_000_000).prop_map(|ms| json!(ms)),
+            (0.5f64..4.0e12).prop_map(|ms| json!(ms)),
+        ],
+        message in select(&["You hit the 5-HOUR limit", "weekly limit reached", "Rate limited"][..]),
+    ) {
+        let data = json!({ "agent": "antigravity", "errorKind": "quota_exhausted", "resetsAt": ms });
+        let got = rejected_rate_limit(message, Some(&data));
+        let seconds = (ms.as_f64().expect("a number") / 1000.0).floor();
+        prop_assert_eq!(&got["resetsAt"], &json!(seconds), "{}", ms);
+    }
 }
