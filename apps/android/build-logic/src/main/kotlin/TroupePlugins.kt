@@ -128,8 +128,6 @@ class TroupeKmpAndroidLibraryPlugin : Plugin<Project> {
             add("commonTestImplementation", lib("kotlin-test"))
             add("commonTestImplementation", lib("kotlinx-coroutines-test"))
             add("androidMainImplementation", lib("kotlinx-coroutines-android"))
-            add("androidHostTestImplementation", lib("kotlin-test-junit"))
-            add("androidHostTestImplementation", lib("junit"))
         }
         // CI runs one task name per check across every module; the Android host tests and
         // Android lint answer to them too.

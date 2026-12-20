@@ -32,7 +32,10 @@ kotlin {
             implementation(libs.androidx.sqlite.bundled)
             implementation(libs.okio)
         }
+        // Created by withHostTest above, so it is configured here rather than in the convention.
         getByName("androidHostTest").dependencies {
+            implementation(libs.kotlin.test.junit)
+            implementation(libs.junit)
             implementation(libs.robolectric)
         }
         // The Keychain, CoreFoundation and Foundation bindings take C pointers.
