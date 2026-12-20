@@ -64,9 +64,9 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Rename chat"
     timeout: 5000
-- assertVisible:
-    text: "Save"
-    enabled: false
+# Save is off: a tap leaves the edit open (UiAutomator reads the label, not the button's state).
+- tapOn: "Save"
+- assertVisible: "Rename chat"
 - runScript:
     file: scripts/chats.js
     env:

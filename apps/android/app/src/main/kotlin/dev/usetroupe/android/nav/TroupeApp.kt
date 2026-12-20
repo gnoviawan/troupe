@@ -230,7 +230,13 @@ fun TroupeApp(
         }
     }
 
-    val visible: List<Route> = if (gate == Gate.Shell) tabs.visible else outer
+    // Until the gate's effect has filled the stack, the first frame is blank, as it always was:
+    // the shell composes a frame later instead of inside the cold start's first frame.
+    val visible: List<Route> = when {
+        outer.isEmpty() -> outer
+        gate == Gate.Shell -> tabs.visible
+        else -> outer
+    }
 
     // The chat on screen follows the top of the stack; a subagent or diff keeps its chat open.
     val top = visible.lastOrNull()
