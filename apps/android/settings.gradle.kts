@@ -24,6 +24,8 @@ include(
     ":app",
     ":core:model",
     ":core:net",
+    // The terminal emulator and `/terminal/ws` client (U07a); KMP so the iOS app shares it.
+    ":core:terminal",
     ":core:data",
     ":core:design",
     ":feature:hosts",
