@@ -223,3 +223,27 @@ fn clicking_a_read_only_surface_never_takes_text_focus() {
     assert_eq!(read_only.inputs, 0);
     assert_eq!(read_only.focus_calls, 1, "the pane is still selected");
 }
+
+#[test]
+fn hovering_the_surface_forwards_moves_without_rebuilding_the_view() {
+    let mut rt = rune::Runtime::new(
+        SurfaceState::default(),
+        surface_view,
+        (400.0, 300.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.check_live_only(false);
+    rt.frame(0.0);
+    rt.pointer_move(100.0, 150.0);
+    rt.frame(0.016);
+    let (commits, live_only) = (rt.stats.commits, rt.live_only_events());
+    for x in [110.0, 120.0, 130.0] {
+        rt.pointer_move(x, 150.0);
+        rt.frame(0.016);
+    }
+    assert_eq!(rt.state.inputs, 4);
+    assert_eq!(
+        (rt.stats.commits - commits, rt.live_only_events() - live_only),
+        (0, 3)
+    );
+}
