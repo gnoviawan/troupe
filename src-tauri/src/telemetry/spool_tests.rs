@@ -49,8 +49,8 @@ async fn a_spooled_batch_is_sent_once_and_deleted_after_a_200() {
     spool::write(dir.path(), BODY).unwrap();
     let (ingest, transport) = ingest(200).await;
 
-    let first = spool::drain(dir.path(), &transport).await;
-    let second = spool::drain(dir.path(), &transport).await;
+    let first = spool::drain(dir.path(), &transport, |_| true).await;
+    let second = spool::drain(dir.path(), &transport, |_| true).await;
 
     assert_eq!(
         first,
@@ -71,7 +71,7 @@ async fn a_spooled_batch_is_kept_after_a_500_and_sent_when_the_ingest_recovers()
     let path = spool::write(dir.path(), BODY).unwrap();
     let (ingest, transport) = ingest(500).await;
 
-    let failed = spool::drain(dir.path(), &transport).await;
+    let failed = spool::drain(dir.path(), &transport, |_| true).await;
     assert_eq!(
         failed,
         Drained {
@@ -84,7 +84,7 @@ async fn a_spooled_batch_is_kept_after_a_500_and_sent_when_the_ingest_recovers()
     assert_eq!(std::fs::read(&spool::pending(dir.path())[0]).unwrap(), BODY);
 
     ingest.status.store(200, Ordering::SeqCst);
-    let recovered = spool::drain(dir.path(), &transport).await;
+    let recovered = spool::drain(dir.path(), &transport, |_| true).await;
     assert_eq!(
         recovered,
         Drained {
@@ -104,7 +104,7 @@ async fn a_batch_the_ingest_rejects_is_dropped_not_retried() {
     spool::write(dir.path(), BODY).unwrap();
     let (ingest, transport) = ingest(400).await;
 
-    let drained = spool::drain(dir.path(), &transport).await;
+    let drained = spool::drain(dir.path(), &transport, |_| true).await;
 
     assert_eq!(
         drained,
@@ -125,7 +125,7 @@ async fn an_unreachable_ingest_keeps_every_batch() {
     spool::write(dir.path(), BODY).unwrap();
     let transport = Transport::new("http://127.0.0.1:9/batch");
 
-    let drained = spool::drain(dir.path(), &transport).await;
+    let drained = spool::drain(dir.path(), &transport, |_| true).await;
 
     assert_eq!(
         drained,
@@ -145,4 +145,48 @@ fn the_spool_keeps_only_the_newest_batches() {
         spool::write(dir.path(), BODY).unwrap();
     }
     assert_eq!(spool::pending(dir.path()).len(), spool::MAX_FILES);
+}
+
+#[tokio::test]
+async fn a_spooled_event_whose_tier_was_turned_off_is_removed_before_the_resend() {
+    let dir = tempfile::tempdir().unwrap();
+    let mixed = br#"{"batch":[{"event":"daily_ping","uuid":"6f1c2a52-6f2e-4e43-9d4b-3f1f0e6e2a11"},{"event":"telemetry_opted_out","uuid":"0d6b1e1c-1b55-4a4e-9a83-7c0f1f2b3c44"}]}"#;
+    spool::write(dir.path(), mixed).unwrap();
+    let (ingest, transport) = ingest(200).await;
+
+    let drained = spool::drain(dir.path(), &transport, |name| name != "daily_ping").await;
+
+    assert_eq!(
+        drained,
+        Drained {
+            delivered: 1,
+            dropped: 0,
+            stalled: false
+        }
+    );
+    assert_eq!(
+        *ingest.bodies.lock(),
+        vec![br#"{"batch":[{"event":"telemetry_opted_out","uuid":"0d6b1e1c-1b55-4a4e-9a83-7c0f1f2b3c44"}]}"#.to_vec()]
+    );
+    assert!(spool::pending(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn a_spooled_batch_with_nothing_left_to_send_is_deleted_unsent() {
+    let dir = tempfile::tempdir().unwrap();
+    spool::write(dir.path(), BODY).unwrap();
+    let (ingest, transport) = ingest(200).await;
+
+    let drained = spool::drain(dir.path(), &transport, |_| false).await;
+
+    assert_eq!(
+        drained,
+        Drained {
+            delivered: 0,
+            dropped: 1,
+            stalled: false
+        }
+    );
+    assert_eq!(ingest.hits.load(Ordering::SeqCst), 0);
+    assert!(spool::pending(dir.path()).is_empty());
 }

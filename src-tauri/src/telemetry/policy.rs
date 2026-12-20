@@ -38,6 +38,15 @@ impl OffSwitch {
         }
     }
 
+    pub fn variable(self) -> Option<&'static str> {
+        match self {
+            Self::DoNotTrack => Some("DO_NOT_TRACK"),
+            Self::TroupeTelemetryOff => Some("TROUPE_TELEMETRY"),
+            Self::Ci(marker) => Some(marker),
+            Self::Config => None,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::DoNotTrack => "DO_NOT_TRACK",

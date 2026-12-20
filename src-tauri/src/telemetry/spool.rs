@@ -57,10 +57,34 @@ pub struct Drained {
     pub stalled: bool,
 }
 
-pub async fn drain(dir: &Path, transport: &Transport) -> Drained {
+/// The batch with only the events `keep` admits, `None` when none is left
+/// or the file is not a batch.
+fn consented(body: &[u8], keep: &impl Fn(&str) -> bool) -> Option<Vec<u8>> {
+    let mut parsed: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let batch = parsed.get_mut("batch")?.as_array_mut()?;
+    batch.retain(|event| {
+        event
+            .get("event")
+            .and_then(|name| name.as_str())
+            .is_some_and(keep)
+    });
+    if batch.is_empty() {
+        return None;
+    }
+    serde_json::to_vec(&parsed).ok()
+}
+
+/// `keep` decides per event name under the consent in force now, so a
+/// batch spooled before a tier was turned off never sends that tier.
+pub async fn drain(dir: &Path, transport: &Transport, keep: impl Fn(&str) -> bool) -> Drained {
     let mut drained = Drained::default();
     for path in pending(dir) {
         let Ok(body) = std::fs::read(&path) else {
+            continue;
+        };
+        let Some(body) = consented(&body, &keep) else {
+            drained.dropped += 1;
+            let _ = std::fs::remove_file(&path);
             continue;
         };
         match transport.post(&body).await {

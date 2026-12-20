@@ -70,6 +70,7 @@ fn a_consent_change_is_persisted_and_survives_a_restart() {
             errors: Choice::Granted,
             noticed_at_ms: Some(noticed_at),
             disabled_by: None,
+            disabled_by_var: None,
         }
     );
 }
@@ -179,6 +180,7 @@ fn an_off_switch_blocks_recording_and_is_reported() {
     telemetry.queue_daily_ping();
     assert!(queued_names(&telemetry).is_empty());
     assert_eq!(telemetry.view().disabled_by, Some(DisabledBy::Ci));
+    assert_eq!(telemetry.view().disabled_by_var.as_deref(), Some("CI"));
 }
 
 #[test]
@@ -207,4 +209,23 @@ fn unknown_consent_fields_are_refused() {
             ..ConsentChange::default()
         }
     );
+}
+
+#[test]
+fn spooled_events_follow_the_consent_in_force_but_the_opt_out_always_leaves() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    assert!(telemetry.spooled_event_allowed("daily_ping"));
+
+    telemetry
+        .update(&ConsentChange {
+            anonymous: Some(false),
+            usage: Some(Choice::Denied),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+
+    assert!(!telemetry.spooled_event_allowed("daily_ping"));
+    assert!(telemetry.spooled_event_allowed("telemetry_opted_out"));
+    assert!(!telemetry.spooled_event_allowed("an_event_no_catalog_lists"));
 }

@@ -63,6 +63,9 @@ pub struct TelemetryView {
     pub noticed_at_ms: Option<i64>,
     /// Set when an off switch overrides every choice.
     pub disabled_by: Option<DisabledBy>,
+    /// The variable that switched telemetry off, such as `DO_NOT_TRACK`,
+    /// `TROUPE_TELEMETRY` or `GITHUB_ACTIONS`. Absent for the config file.
+    pub disabled_by_var: Option<String>,
 }
 
 /// A consent change. Absent fields stay as they are.
@@ -132,13 +135,29 @@ impl Telemetry {
 
     pub fn view(&self) -> TelemetryView {
         let state = self.state.lock();
+        let off = self.env.lock().off;
         TelemetryView {
             anonymous: state.anonymous,
             usage: state.usage,
             errors: state.errors,
             noticed_at_ms: state.noticed_at_ms,
-            disabled_by: self.env.lock().off.map(policy::OffSwitch::disabled_by),
+            disabled_by: off.map(policy::OffSwitch::disabled_by),
+            disabled_by_var: off
+                .and_then(policy::OffSwitch::variable)
+                .map(str::to_string),
         }
+    }
+
+    /// Whether a spooled event may still leave. The final
+    /// `telemetry_opted_out` always may; it is sent because a tier went off.
+    fn spooled_event_allowed(&self, name: &str) -> bool {
+        if name == TelemetryEvent::TelemetryOptedOut.name() {
+            return true;
+        }
+        let Some(spec) = catalog::CATALOG.iter().find(|spec| spec.name == name) else {
+            return false;
+        };
+        policy::allowed(spec.tier, &self.state.lock(), &self.env.lock())
     }
 
     pub fn record(&self, event: TelemetryEvent) {
@@ -230,7 +249,11 @@ impl Telemetry {
             match self.flush(&transport).await {
                 Flushed::Spooled => next_spool_try = now + backoff.next_delay(),
                 flushed if flushed == Flushed::Delivered || now >= next_spool_try => {
-                    if spool::drain(&self.spool_dir(), &transport).await.stalled {
+                    let keep = |name: &str| self.spooled_event_allowed(name);
+                    if spool::drain(&self.spool_dir(), &transport, keep)
+                        .await
+                        .stalled
+                    {
                         next_spool_try = now + backoff.next_delay();
                     } else {
                         backoff.reset();
