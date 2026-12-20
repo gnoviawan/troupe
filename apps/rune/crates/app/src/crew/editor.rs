@@ -9,6 +9,10 @@ use ui::{Button, ButtonVariant, Input, Textarea};
 pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     if let Some(e) = &s.crew_ui.editor {
         let locked = e.saving || s.crew.read_only;
+        let role_locked = e.role_locked
+            || e.id
+                .as_ref()
+                .is_some_and(|id| s.crew.truncated_roles.contains(id));
         let label = |title: &str| {
             text(title.to_owned())
                 .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
@@ -111,26 +115,35 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                         }
                     }),
             )
-            .child(label("Role"))
-            .child(
-                Textarea::new(&e.role)
-                    .label("Role")
-                    .rows(6)
-                    .coarse(phone)
-                    .disabled(locked)
-                    .build(t)
-                    .key("crew-hire-role")
-                    .on_edit_menu(|s: &mut State| {
-                        &mut s.crew_ui.editor.as_mut().expect("open editor").role
-                    })
-                    .on_input_key(|s: &mut State, key, _| {
-                        if key.key == rune::Key::Enter && (key.mods.ctrl || key.mods.cmd) {
-                            s.save_crew_member(false);
-                            return true;
-                        }
-                        false
-                    }),
+            .child(label("Role"));
+        if role_locked {
+            body = body.child(
+                text(super::members::ROLE_TOO_LONG)
+                    .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+                    .color(t.colors.muted_foreground)
+                    .wrap()
+                    .key("crew-hire-role-locked"),
             );
+        }
+        body = body.child(
+            Textarea::new(&e.role)
+                .label("Role")
+                .rows(6)
+                .coarse(phone)
+                .disabled(locked || role_locked)
+                .build(t)
+                .key("crew-hire-role")
+                .on_edit_menu(|s: &mut State| {
+                    &mut s.crew_ui.editor.as_mut().expect("open editor").role
+                })
+                .on_input_key(|s: &mut State, key, _| {
+                    if key.key == rune::Key::Enter && (key.mods.ctrl || key.mods.cmd) {
+                        s.save_crew_member(false);
+                        return true;
+                    }
+                    false
+                }),
+        );
         if let Some(error) = &e.error {
             body = body.child(
                 text(error.clone())

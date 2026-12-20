@@ -66,20 +66,21 @@ pub fn body(
             .w_full()
             .items_center()
             .child(shell::section_header(t, "Members", None).grow(1.0))
-            .child(
+            .child(hire_help(
+                s,
                 ui::Button::new("+")
                     .variant(ui::ButtonVariant::Ghost)
-                    .disabled(s.crew.read_only || !s.crew.loaded)
+                    .disabled(s.crew.hire_blocked().is_some())
                     .build(t)
                     .min_w(44.0)
                     .min_h(44.0)
                     .label("Hire a teammate")
                     .key("crew-hire-add")
                     .on_press(|s: &mut State| s.edit_crew_member(None)),
-            ),
+            )),
     );
     if s.crew.members.is_empty() {
-        nav = nav.child(zero_row(t, "Hire someone", collapsed && !phone));
+        nav = nav.child(hire_row(s, t, collapsed && !phone, phone));
     } else {
         for member in &s.crew.members {
             let id = member.id.clone();
@@ -342,6 +343,33 @@ fn member_row(
         e = e.fill(t.colors.foreground.alpha(0.10));
     }
     e.on_press(on_press)
+}
+
+/// Hover help naming why Hire is off.
+pub(super) fn hire_help(s: &State, hire: El) -> El {
+    match s.crew.hire_blocked() {
+        Some(reason) => hire.help(reason),
+        None => hire,
+    }
+}
+
+/// The empty Members row opens the hire sheet, as "+" does.
+fn hire_row(s: &State, t: &Tokens, collapsed: bool, phone: bool) -> El {
+    let row = zero_row(t, "Hire someone", collapsed);
+    if collapsed {
+        return row;
+    }
+    let row = row
+        .h(if phone { 44.0 } else { 32.0 })
+        .role("button")
+        .label("Hire a teammate")
+        .radius(8.0);
+    if s.crew.hire_blocked().is_some() {
+        return hire_help(s, row);
+    }
+    row.hover(t.colors.row_hover)
+        .focusable(true)
+        .on_press(|s: &mut State| s.edit_crew_member(None))
 }
 
 fn zero_row(t: &Tokens, label: &str, collapsed: bool) -> El {

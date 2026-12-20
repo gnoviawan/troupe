@@ -424,9 +424,13 @@ impl State {
     /// shared reads (calls 1 to 5) and the chat list (call 6).
     pub(crate) fn begin(&mut self) {
         self.session.status = Status::Connecting;
-        // Crew records and pending edits belong to this host, never the previous one.
-        self.crew = model::crew::State::default();
-        self.crew_ui = crate::crew::members::Ui::default();
+        // The host's Crew view and pending edits are read again on every link. This
+        // device's place survives a reconnect to the same host, so the screen keeps it.
+        let kept = self.crew.relink(&self.host_switcher.active_host_id);
+        self.crew_ui = crate::crew::members::Ui {
+            place_loaded: kept && self.crew_ui.place_loaded,
+            ..Default::default()
+        };
         self.session.sync.pre_auth_device = Some(Vec::new());
         // The held requests belong to the link that dropped: their calls fail as it closes.
         self.session.sync.legacy_migration = None;
@@ -972,6 +976,9 @@ impl State {
                 );
                 if watch == WsWatchName::Fs {
                     self.fs_ended(&scope);
+                }
+                if watch == WsWatchName::Crew {
+                    self.crew_watch_failed(&error);
                 }
             }
             Output::Authenticated(reply) => {

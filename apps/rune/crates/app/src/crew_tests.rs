@@ -294,10 +294,11 @@ fn reselecting_a_member_while_opening_navigates_without_a_duplicate_request() {
 }
 
 #[test]
-fn a_role_that_becomes_truncated_while_editing_cannot_be_saved() {
+fn a_role_edit_cannot_be_saved_once_the_role_becomes_truncated() {
     let mut s = State::default();
     crate::crew::members_scene(&mut s);
     s.edit_crew_member(Some("mia"));
+    s.crew_ui.editor.as_mut().unwrap().role = rune::TextEdit::new("Help everyone.");
     s.crew.truncated_roles.push("mia".into());
     let before = s.session.sync.last_call();
     s.save_crew_member(false);

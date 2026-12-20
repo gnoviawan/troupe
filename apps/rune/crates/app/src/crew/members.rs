@@ -1,9 +1,18 @@
 //! Host-backed member lifecycle; all record mutations wait for the host reply/watch.
-use crate::{State, sync::Pending};
+use crate::{
+    State,
+    sync::{CLOSED, Pending},
+};
 use model::crew::{CrewPage, MemberChat, member_slug, suggested_id};
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
+
+const NEW_ROLE: &str = "You are a helpful teammate.\n\nResponsibilities:\n- Help with the work described in your title.\n- Ask before saving learned memory or taking external actions.";
+const UNFINISHED: &str = "The change may not have finished";
+const UNFINISHED_DETAIL: &str = "It will show when the crew reloads.";
+pub(crate) const ROLE_TOO_LONG: &str =
+    "Role is too long to edit here. The host only sent the start of ROLE.md.";
 
 #[derive(Default)]
 pub struct Ui {
@@ -20,6 +29,10 @@ pub struct Editor {
     pub title: TextEdit,
     pub model: TextEdit,
     pub role: TextEdit,
+    /// The role text the sheet opened with. An edit sends `role` only when it differs.
+    pub role_opened: String,
+    /// The sheet opened with only the start of ROLE.md, so its role is never sent.
+    pub role_locked: bool,
     pub agent: String,
     pub error: Option<String>,
     pub suggestion: Option<String>,
@@ -48,6 +61,8 @@ impl State {
     pub(crate) fn crew_watched(&mut self, value: Value) {
         if let Err(e) = self.crew.apply_watch(value) {
             log::warn!("[crew] invalid host view: {e}");
+            self.crew
+                .watch_failed("The host sent a crew this app cannot read.");
             self.toast_error("Could not read the crew", "Reconnect to try again.");
             return;
         }
@@ -63,6 +78,16 @@ impl State {
                 self.open_crew_member(&id);
             }
         }
+    }
+
+    pub(crate) fn crew_watch_failed(&mut self, error: &WsError) {
+        log::warn!("[crew] crew watch refused: {}", error.code);
+        let reason = if error.message.is_empty() {
+            &error.code
+        } else {
+            &error.message
+        };
+        self.crew.watch_failed(reason);
     }
 
     pub fn open_crew_member(&mut self, id: &str) {
@@ -91,13 +116,6 @@ impl State {
         }
         self.read_agents();
         let member = id.and_then(|id| self.crew.members.iter().find(|m| m.id == id));
-        if id.is_some_and(|id| self.crew.truncated_roles.iter().any(|x| x == id)) {
-            self.toast_error(
-                "Role is too long to edit here",
-                "The host only sent the start of ROLE.md.",
-            );
-            return;
-        }
         let agent = member
             .and_then(|m| m.rest.get("brain"))
             .and_then(|b| b["agentId"].as_str())
@@ -113,13 +131,27 @@ impl State {
         } else {
             agent
         };
+        // A hire starts from the template; an edit only ever shows the host's text.
+        let role = match id {
+            Some(id) => self.crew.roles.get(id).cloned().unwrap_or_default(),
+            None => NEW_ROLE.to_owned(),
+        };
+        let model = member
+            .and_then(|m| m.rest.get("brain"))
+            .and_then(|b| b["model"].as_str())
+            .unwrap_or_default();
         self.crew_ui.editor = Some(Editor {
             id: id.map(str::to_owned),
             name: TextEdit::new(member.map_or("", |m| m.name.as_str())),
             title: TextEdit::new(member.map_or("", |m| m.job.as_str())),
-            model: TextEdit::new(member.and_then(|m| m.rest.get("brain")).and_then(|b| b["model"].as_str()).unwrap_or_default()),
-            role: TextEdit::new(id.and_then(|id| self.crew.roles.get(id)).map(String::as_str).unwrap_or("You are a helpful teammate.\n\nResponsibilities:\n- Help with the work described in your title.\n- Ask before saving learned memory or taking external actions.")),
-            agent, error: None, suggestion: None, saving: false,
+            model: TextEdit::new(model),
+            role: TextEdit::new(&role),
+            role_opened: role,
+            role_locked: id.is_some_and(|id| self.crew.truncated_roles.iter().any(|x| x == id)),
+            agent,
+            error: None,
+            suggestion: None,
+            saving: false,
         });
         log::info!("[crew] opened member editor");
     }
@@ -134,13 +166,14 @@ impl State {
         if e.saving {
             return;
         }
-        if e.id
-            .as_ref()
-            .is_some_and(|id| self.crew.truncated_roles.contains(id))
-        {
-            e.error = Some(
-                "Role is too long to edit here. The host only sent the start of ROLE.md.".into(),
-            );
+        // An edit sends `role` only when the user changed it, so a title-only edit never
+        // overwrites a newer ROLE.md, and a truncated one is never replaced by its start.
+        let role_changed = !e.role_locked && e.role.text != e.role_opened;
+        let truncated =
+            e.id.as_ref()
+                .is_some_and(|id| self.crew.truncated_roles.contains(id));
+        if truncated && role_changed {
+            e.error = Some(ROLE_TOO_LONG.into());
             return;
         }
         if e.id
@@ -187,14 +220,24 @@ impl State {
         } else {
             json!(e.model.text.trim())
         };
-        let role = e.role.text.clone();
+        let mut payload = json!({ "member": member });
+        if e.id.is_none() || role_changed {
+            payload["role"] = json!(e.role.text);
+        }
         e.saving = true;
         e.error = None;
         self.crew_ui.mutation_pending = true;
-        log::info!("[crew] saving member and role");
+        log::info!(
+            "[crew] saving member{}",
+            if payload.get("role").is_some() {
+                " and role"
+            } else {
+                ""
+            }
+        );
         self.call(
             WsRequestType::CrewMemberUpsert,
-            json!({"member": member, "role": role}),
+            payload,
             Pending::Crew(Call::Save { id, editor: true }),
         );
     }
@@ -272,6 +315,21 @@ impl State {
                     _ => {}
                 }
                 log::info!("[crew] member change saved");
+            }
+            // The link closed before the host answered: the change may have landed.
+            Err(e) if e.code == CLOSED => {
+                log::warn!("[crew] member change unanswered: the link closed");
+                if let Some(editor) = &mut self.crew_ui.editor {
+                    editor.saving = false;
+                    editor.error = Some(format!("{UNFINISHED}. {UNFINISHED_DETAIL}"));
+                } else {
+                    self.toasts.push(
+                        self.now,
+                        ui::overlay::ToastKind::Warning,
+                        UNFINISHED,
+                        Some(UNFINISHED_DETAIL),
+                    );
+                }
             }
             Err(e) => {
                 log::warn!("[crew] member change refused: {}", e.code);

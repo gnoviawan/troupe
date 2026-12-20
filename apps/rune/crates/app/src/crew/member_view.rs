@@ -27,9 +27,32 @@ pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
         .key("crew-record-banner")
 }
 
+/// The host gave no Crew view, with its reason.
+pub fn unavailable(t: &Tokens, reason: &str, phone: bool) -> El {
+    col()
+        .key("crew-unavailable")
+        .w_full()
+        .gap(8.0)
+        .child(
+            text(model::crew::UNAVAILABLE)
+                .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, 20.0))
+                .color(t.colors.foreground)
+                .role("heading"),
+        )
+        .child(
+            text(reason.to_owned())
+                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+                .color(t.colors.muted_foreground)
+                .wrap(),
+        )
+}
+
 pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
     let mut out = col().key("crew-member-chat").grow(1.0).w_full().min_h(0.0);
     let Some(m) = s.crew.members.iter().find(|m| m.id == id) else {
+        if let Some(reason) = &s.crew.unavailable {
+            return out.child(unavailable(t, reason, phone).px(16.0).py(16.0));
+        }
         return out.child(
             text(if s.crew.loaded {
                 "This teammate is no longer on the crew."

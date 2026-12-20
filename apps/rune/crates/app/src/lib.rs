@@ -179,6 +179,8 @@ mod controls_tests;
 mod crew;
 #[cfg(test)]
 mod crew_tests;
+#[cfg(test)]
+mod crew_members_tests;
 mod device_trust;
 mod device_trust_access;
 mod device_trust_allow;
