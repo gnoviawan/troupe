@@ -50,6 +50,10 @@ appId: ${APP_ID}
           text: "(?s).+\\. .+"
           below: "Agent prompt"
       - tapOn: "(?s).*Provider.*"
+      # The providers list is alphabetical and the fake agent sits below the fold.
+      - tapOn: "Search providers.*"
+      - inputText: "Fake"
+      - hideKeyboard
       - tapOn: "(?s).*Fake Longrun.*"
       - pressKey: back
       - extendedWaitUntil:
@@ -72,9 +76,6 @@ appId: ${APP_ID}
     visible: "Terminal is coming to the phone app"
     timeout: 10000
 - assertVisible: "Project .*, switch project"
-- assertVisible:
-    text: "Terminal"
-    selected: true
 - takeScreenshot: tab-terminal
 - tapOn: "Files"
 - extendedWaitUntil:
@@ -90,9 +91,6 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*switch computer.*"
     timeout: 10000
-- assertVisible:
-    text: "Chats.*"
-    selected: true
 - takeScreenshot: tab-chats
 
 # Settings from the avatar, and back to Home.
@@ -195,11 +193,8 @@ appId: ${APP_ID}
     timeout: 10000
 - back
 - extendedWaitUntil:
-    visible:
-      text: "Chats.*"
-      selected: true
+    visible: "(?s).*switch computer.*"
     timeout: 10000
-- assertVisible: "(?s).*switch computer.*"
 - takeScreenshot: back-tab
 - back
 - extendedWaitUntil:

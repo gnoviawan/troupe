@@ -14,10 +14,10 @@ appId: ${APP_ID}
 - tapOn:
     text: "beta-service.*"
     below: "Projects"
+# The chip's pick shows in the composer's target (UiAutomator does not report a Compose
+# chip's selected state).
 - extendedWaitUntil:
-    visible:
-      text: "beta-service, \\d+ chats?"
-      selected: true
+    visible: "Start a task in beta-service.*"
     timeout: 15000
 - assertNotVisible: "(?s).*Seeded chat from the fixture.*"
 - takeScreenshot: switch-project-beta
@@ -28,10 +28,10 @@ appId: ${APP_ID}
 - tapOn:
     text: "alpha-app.*"
     below: "Projects"
+# The chip's pick shows in the composer's target (UiAutomator does not report a Compose
+# chip's selected state).
 - extendedWaitUntil:
-    visible:
-      text: "alpha-app, \\d+ chats?"
-      selected: true
+    visible: "Start a task in alpha-app.*"
     timeout: 15000
 - extendedWaitUntil:
     visible: "(?s).*Seeded chat from the fixture, .*"

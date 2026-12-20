@@ -8,10 +8,15 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -66,6 +71,8 @@ fun ChatActionsSheet(
         visible = true,
         onDismissRequest = { onEvent(ShellEvent.CloseSheet) },
         title = if (sheet.renaming) "Rename chat" else sheet.title,
+        // Rename brings the keyboard up: the sheet sits on it (the sheet pads the nav bar itself).
+        modifier = Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)),
         bodySpacing = 10.dp,
     ) {
         if (chat != null) ChatIdentity(chat)
