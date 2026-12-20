@@ -25,8 +25,13 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*Both reviewers finished.*"
     timeout: 60000
-# The status rail hides while the keyboard is up (`ChatStatusChips.tsx`), and Send keeps it up.
-- hideKeyboard
+# The status rail hides while the keyboard is up (`ChatStatusChips.tsx`), and Send can keep it
+# up. Only then hide it: with no keyboard, Maestro's hideKeyboard presses Back and leaves the chat.
+- runFlow:
+    when:
+      notVisible: "Changes: .*"
+    commands:
+      - hideKeyboard
 
 # Changed files: the rail segment opens the list, a row opens the full-screen diff.
 - tapOn: "Changes: .*"

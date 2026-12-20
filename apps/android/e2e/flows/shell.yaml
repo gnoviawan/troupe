@@ -13,7 +13,8 @@
 # - composer-agent (the composer's agent), composer-typed, composer-reply (Start chat opens
 #   the chat and the fake agent replies);
 # - back-chat (back from a chat returns to Home), back-tab (back on a stub tab returns to
-#   Chats), back-exit (back on Home leaves the app), back-relaunch (the app comes back on Home).
+#   Chats), back-exit (back on Home leaves the app), back-relaunch (a relaunch comes back on the shell;
+#   a reopened last chat is left with Back).
 # The review video (U02-review.mp4, in the logs artifact) covers the tabs, Settings from the
 # avatar, the needs-you chat, the chips and the composer send.
 # The fixture makes a chat in beta-service and one left waiting on a permission. The flow
@@ -198,13 +199,12 @@ appId: ${APP_ID}
     notVisible: "(?s).*switch computer.*"
     timeout: 10000
 - takeScreenshot: back-exit
+# A relaunch comes back on the shell. The app reopens the last chat it showed (the restored
+# flow covers that), so a chat on top is left with its Back to reach Home.
 - launchApp:
     appId: ${APP_ID}
     stopApp: false
-- extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
-    timeout: 30000
-- assertNotVisible: "More options"
+- runFlow: common/home.yaml
 - takeScreenshot: back-relaunch
 
 # The chats this flow made go again.
