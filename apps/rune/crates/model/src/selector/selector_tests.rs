@@ -251,6 +251,83 @@ fn project_panel_search_and_more() {
     }
 }
 
+
+#[test]
+fn the_other_agent_hint_names_a_viewed_non_effective_agent_never_the_effective_one() {
+    let c_claude = stored("acp-registry:claude-acp", "Claude Agent");
+    let c_codex = stored("acp-registry:codex-acp", "Codex");
+    let configs = vec![c_claude.clone(), c_codex.clone()];
+    let entries = vec![
+        entry("claude-acp", "Claude Agent", AgentStatus::Ready, Some(c_claude)),
+        entry("codex-acp", "Codex", AgentStatus::Ready, Some(c_codex)),
+    ];
+    let codex_model = json!({
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "gpt-5",
+        "options": [{ "value": "gpt-5", "name": "GPT-5" }]
+    });
+    let claude_catalog = ModelCatalog {
+        id: "model".into(),
+        source: CatalogSource::Config,
+        options: vec![CatalogModel { value: "sonnet".into(), name: "Claude Sonnet".into(), description: None }],
+        current_value: Some("sonnet".into()),
+    };
+    let live_values = BTreeMap::new();
+    let updates = BTreeSet::new();
+    let project = |ui: &PanelUiState, other_catalog: Option<ModelCatalog>| {
+        project_panel(&PanelInputs {
+            ui,
+            is_draft: false,
+            current_config_id: Some("acp-registry:codex-acp"),
+            armed_config_id: None,
+            blocked: false,
+            installing_config_id: None,
+            entries: &entries,
+            agent_configs: &configs,
+            model_option: Some(&codex_model),
+            model_value: Some("gpt-5"),
+            live_catalog: None,
+            live_values: &live_values,
+            effective_options: &[],
+            model_status: None,
+            other_catalog,
+            other_error: None,
+            favorites: &[],
+            stable_tab_capacity: Some(8),
+            reserve_more_tab: false,
+            update_agent_ids: &updates,
+            known_catalog: &|_| None,
+            cached_options_of: &|_| Vec::new(),
+        })
+    };
+
+    // Codex is the composer's effective agent and the panel opens on it: even a stale other-agent
+    // catalog must not put a footer hint naming another agent under Codex's own models.
+    let ui = PanelUiState::default();
+    let own = project(&ui, Some(claude_catalog.clone()));
+    assert_eq!(own.effective_id.as_deref(), Some("acp-registry:codex-acp"));
+    assert_eq!(own.view_id.as_deref(), Some("acp-registry:codex-acp"));
+    assert!(own.own_footer);
+    assert!(own.other_hint_tab.is_none());
+
+    // Clicking Claude Agent's tab is the case the hint exists for: it names the agent whose
+    // models are on screen, because picking one arms that agent before its options can be set.
+    let mut ui = PanelUiState::default();
+    let claude_tab = own
+        .all_tabs
+        .iter()
+        .find(|t| t.config_id == "acp-registry:claude-acp")
+        .expect("Claude tab")
+        .clone();
+    ui.open_agent_view(&claude_tab, Some("acp-registry:codex-acp"));
+    let other = project(&ui, Some(claude_catalog));
+    assert!(!other.own_footer);
+    assert_eq!(other.other_hint_tab.map(|t| t.name), Some("Claude Agent".to_owned()));
+}
+
 #[test]
 fn base_sort_key_matches_locale_compare_base() {
     // Input order and expected order measured with bun:

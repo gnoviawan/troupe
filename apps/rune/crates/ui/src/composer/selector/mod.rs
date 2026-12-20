@@ -12,6 +12,9 @@ pub mod rows;
 pub mod setup;
 pub mod sheet;
 
+#[cfg(test)]
+mod panel_tests;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
