@@ -164,7 +164,6 @@ async fn an_omitted_list_is_refused_and_null_or_empty_are_kept_apart() {
 async fn unknown_chats_are_not_found() {
     let root = temp_dir("unknown");
     let (acp, persistence) = host(&root).await;
-    assert_eq!(code(&reply), "VALIDATION_ERROR");
 
     let reply = handle_get_chat_mcp_servers("r5".into(), &json!({ "sessionId": "gone" }), &acp);
     assert_eq!(code(&reply), "not_found");
