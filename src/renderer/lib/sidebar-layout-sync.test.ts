@@ -562,6 +562,34 @@ describe('createSidebarLayoutSync: ops from the Rail', () => {
     await refusing.idle()
     expect(shownFocus.at(-1)).toBe(true)
   })
+
+  it('logs a write that loses every race and hands only the last loss to the error bus', async () => {
+    // A host whose compare never matches (the `archivedAt: …787.0` record Rune once wrote).
+    const record = applySidebarOp(emptySidebarLayout(), { op: 'placeProjects', ids: ['a'] })
+    const retrying: (boolean | undefined)[] = []
+    const logs: string[] = []
+    const shown: unknown[] = []
+    const sync = createSidebarLayoutSync({
+      persistence: {
+        read: async () => ({ success: true, data: structuredClone(record) }) as never,
+        write: async (_key, _data, opts) => {
+          retrying.push(opts?.retrying)
+          return { success: false, error: 'value changed concurrently', code: 'STORE_CAS_FAILED' }
+        }
+      },
+      readStore: () => null,
+      applyToStore: () => {},
+      log: (level, message) => logs.push(`${level}: ${message}`),
+      onLayout: (layout) => shown.push(layout?.focusMode)
+    })
+    await sync.start()
+    sync.apply({ op: 'setFocusMode', on: false })
+    await sync.idle()
+    expect(retrying).toEqual([true, true, false])
+    expect(logs).toContain('warn: gave up writing setFocusMode after 3 lost races')
+    expect(shown.at(-1)).toBe(true)
+    sync.stop()
+  })
 })
 
 describe('createSidebarLayoutSync: a view-only connection', () => {

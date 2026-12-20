@@ -114,8 +114,10 @@ pub struct ChatEntry {
     /// The manual place inside the folder (`folderKey`), apart from `order_key`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_key: Option<String>,
-    /// Epoch ms.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Epoch ms. Written as `JSON.stringify` writes the number (`…787`, not `…787.0`): the host
+    /// compares a `shared/cas` write's `expected` with the record, and React sends back what it
+    /// parsed.
+    #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "js_number")]
     pub archived_at: Option<f64>,
 }
 
@@ -138,6 +140,18 @@ pub struct SectionEntry {
     pub collapsed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_all: Option<bool>,
+}
+
+/// `value` as `JSON.stringify` prints a number: a whole one as an integer.
+#[allow(clippy::ref_option, clippy::trivially_copy_pass_by_ref)] // serde's `serialize_with` shape
+fn js_number<S: serde::Serializer>(value: &Option<f64>, serializer: S) -> Result<S::Ok, S::Error> {
+    const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+    match *value {
+        #[allow(clippy::cast_possible_truncation)] // whole and within ±2^53: exact
+        Some(at) if at.fract() == 0.0 && at.abs() <= MAX_SAFE => serializer.serialize_i64(at as i64),
+        Some(at) => serializer.serialize_f64(at),
+        None => serializer.serialize_none(),
+    }
 }
 
 /// An entry with an order key.

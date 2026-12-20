@@ -530,7 +530,8 @@ impl State {
 
     fn sidebar_write(&mut self, next: Layout, write: Write) {
         self.session.sidebar.writing = true;
-        let value = persistence::stored(json!(next));
+        // Numbers as `JSON.stringify` writes them: the host compares React's `expected` with this.
+        let value = persistence::js_numbers(persistence::stored(json!(next)));
         let payload = json!({ "key": KEY, "value": value, "expected": self.session.sidebar.expected });
         // A `shared/cas` write needs a `commandId`: the ledgered path mints one, and a resend
         // after a dropped socket reuses it.
@@ -549,7 +550,7 @@ impl State {
         self.session.sidebar.writing = false;
         match (result, write) {
             (Ok(reply), write) => {
-                let stored = reply.as_ref().and_then(|r| r.get("value")).cloned().unwrap_or_else(|| persistence::stored(json!(next)));
+                let stored = reply.as_ref().and_then(|r| r.get("value")).cloned().unwrap_or_else(|| persistence::js_numbers(persistence::stored(json!(next))));
                 let sync = &mut self.session.sidebar;
                 sync.layout = Some(next);
                 sync.expected = stored;
