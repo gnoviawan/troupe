@@ -187,6 +187,52 @@ async fn a_delta_dropped_for_a_full_queue_leaves_a_revision_gap_and_a_resync_mar
 }
 
 #[tokio::test]
+async fn a_tracked_delta_that_cannot_be_queued_signals_at_once() {
+    let hub = WatchHub::new();
+    assert!(
+        hub.publish_tracked(WatchKind::BrowserScreencast, "tab", || json!(1))
+            .is_empty(),
+        "with no subscriber there is nothing to wait for"
+    );
+    let (full, _full_rx) = connection(1);
+    let (closed, closed_rx) = connection(16);
+    hub.subscribe(WatchKind::BrowserScreencast, "tab", &full, || json!(0))
+        .expect("the state frame fills the queue");
+    hub.subscribe(WatchKind::BrowserScreencast, "tab", &closed, || json!(0))
+        .expect("subscribe");
+    drop(closed_rx);
+
+    let written = hub.publish_tracked(WatchKind::BrowserScreencast, "tab", || json!(1));
+    let outcomes: Vec<bool> = written
+        .into_iter()
+        .map(|mut signal| {
+            matches!(
+                signal.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+            )
+        })
+        .collect();
+    assert_eq!(outcomes, vec![true, true], "a full queue and a closed one");
+}
+
+#[tokio::test]
+async fn an_untracked_delta_carries_no_signal_and_a_tracked_one_does() {
+    let hub = WatchHub::new();
+    let (out, mut rx) = connection(16);
+    hub.subscribe(WatchKind::BrowserScreencast, "tab", &out, || json!(0))
+        .expect("subscribe");
+    hub.publish(WatchKind::BrowserScreencast, "tab", || json!(1));
+    let mut written = hub.publish_tracked(WatchKind::BrowserScreencast, "tab", || json!(2));
+
+    assert!(next_frame(&mut rx).take_written().is_none(), "state frame");
+    assert!(next_frame(&mut rx).take_written().is_none(), "plain delta");
+    let mut tracked = next_frame(&mut rx);
+    assert_eq!(tracked.revision().n, 3);
+    tracked.take_written().expect("tracked delta").send(()).unwrap();
+    assert_eq!(written.pop().unwrap().try_recv(), Ok(()));
+}
+
+#[tokio::test]
 async fn a_renewed_host_epoch_shows_in_the_next_frame() {
     let hub = WatchHub::new();
     let (out, mut rx) = connection(16);
