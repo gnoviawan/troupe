@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 37, tested 20, todo 804.
+Progress on rows that aren't skipped: no property 2, partial 39, tested 20, todo 802.
 
 ## Rows
 
@@ -435,7 +435,7 @@ Progress on rows that aren't skipped: no property 2, partial 37, tested 20, todo
 | `cd474ae85` | 2026-10-20 | #1462 | canvas | needs Rune check | todo |  |  | fix(canvas): name the canvas document after its file with host.file (#1462) |
 | `e056bf3cc` | 2026-10-20 | #1466 | canvas | in scope | todo |  |  | fix(canvas): size export waits by output pixels and deliver late exports (#1466) |
 | `2b4f0a4cf` | 2026-10-19 | #1418 | canvas | in scope | todo |  |  | fix(canvas): close the data-loss and agent issues found in the canvas stack reviews (#1418) |
-| `44ee38497` | 2026-10-19 | #530 | acp | needs Rune check | todo |  |  | fix(acp): humanize stream and rate-limit agent errors (#530) |
+| `44ee38497` | 2026-10-19 | #530 | acp | needs Rune check | partial | Rune's agent_error_text shows the same text as React's formatAcpAgentError (rate-limit copy, stream-interrupt copy, or the message) on every alternative of RATE_LIMIT_PATTERN and STREAM_INTERRUPT_PATTERN and their near-misses, and connection...timed out holds within one line only (tested in Rune, against React's regexes). React's own code: covered by its vitest suite | `rune_and_react_show_the_same_agent_error_text`, `a_connection_timeout_counts_only_on_one_line` in `apps/rune/crates/model/src/acp/setup_error_agent_text_props_tests.rs` | fix(acp): humanize stream and rate-limit agent errors (#530) |
 | `1469bee6c` | 2026-10-19 | #1419 | agents | needs Rune check | todo |  |  | fix(agents): keep the sign-in dialog's url row inside the dialog width (#1419) |
 | `d292ceb8e` | 2026-10-19 | #1366 | web | needs Rune check | todo |  |  | fix(web): bound fs writes and reads so a blackholed save settles (#1366) |
 | `c0ac0429e` | 2026-10-19 | #1387 | chat | needs Rune check | todo |  |  | fix(chat): move agent capabilities into the model tooltip (#1387) |
@@ -484,7 +484,7 @@ Progress on rows that aren't skipped: no property 2, partial 37, tested 20, todo
 | `ff6da6fa4` | 2026-10-17 | #1241 | search | in scope | todo |  |  | fix(search): return root-relative file-name hits on desktop and open them in the explorer (#1241) |
 | `df527b900` | 2026-10-17 | #1249 | acp | in scope | todo |  |  | fix(acp): check the agent registry on every surface and warn when the check fell back to the cache (#1249) |
 | `36f477e5e` | 2026-10-17 | #1188 | chat | needs Rune check | todo |  |  | fix(chat): show agent error code and data in the error notice (#1188) |
-| `bb25216f6` | 2026-10-17 | #1291 | acp | needs Rune check | todo |  |  | fix(acp): keep only resolver-worded spawn errors verbatim (#1291) |
+| `bb25216f6` | 2026-10-17 | #1291 | acp | needs Rune check | partial | Rune names the same resolver path as React's RESOLVER_FAILURE_PATTERN for a one-line failure (case, or-not-executable / on-PATH, separators, spacing, a pair of quotes, Windows paths) (tested); a failure followed by more lines and doubled quotes differ (#3188) | `rune_and_react_name_the_same_path_on_one_line` in `apps/rune/crates/model/src/acp/setup_error_resolver_props_tests.rs` | fix(acp): keep only resolver-worded spawn errors verbatim (#1291) |
 | `55fbfbef7` | 2026-10-17 | #1292 | projects | needs Rune check | todo |  |  | fix(projects): keep a newer failed prefs save's retry when an older save succeeds (#1292) |
 | `ec57b4559` | 2026-10-17 | #1252 | chat | in scope | todo |  |  | fix(chat): keep installed skills and list them in Settings (#1252) |
 | `83e7cb974` | 2026-10-17 | #1191 | chat | in scope | todo |  |  | fix(chat): keep a chat on its live agent after a turn-scoped agent\_error (#1191) |
