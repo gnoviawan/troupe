@@ -27,7 +27,7 @@ fn code_crew_requires_a_successful_host_watch_including_on_phone() {
         });
         let mut rt = runtime_with(s, size);
         if size.0 < 400.0 {
-            rt.update(|s, _| s.open(crate::DRAWER));
+            rt.update(|s, _| s.open_drawer());
         }
         assert!(!present(&rt, "code-crew-section"));
         rt.update(|s, _| s.crew_watched(json!({"members":[]})));
@@ -115,7 +115,7 @@ fn code_open_error_can_retry_and_a_late_reply_cannot_switch_workspaces() {
 #[test]
 fn code_crew_header_opens_crew_and_phone_member_closes_the_drawer_on_success() {
     let mut rt = runtime_with(code(), (390.0, 844.0));
-    rt.update(|s, _| s.open(crate::DRAWER));
+    rt.update(|s, _| s.open_drawer());
     assert!(present(&rt, "code-crew-section"));
     tap(&mut rt, "crew-member-mia");
     let call = rt.state.session.sync.last_call();
@@ -127,7 +127,7 @@ fn code_crew_header_opens_crew_and_phone_member_closes_the_drawer_on_success() {
     });
     assert!(!rt.state.overlays.is_open(crate::DRAWER));
     assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
-    rt.update(|s, _| s.open(crate::DRAWER));
+    rt.update(|s, _| s.open_drawer());
     tap(&mut rt, "code-crew-workspace");
     assert!(rt.state.in_crew());
 }
