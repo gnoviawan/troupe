@@ -45,9 +45,16 @@ onFlowComplete:
     visible: "Offline - showing saved chats"
     timeout: 45000
 - tapOn: "(?s).*Seeded chat from the fixture.*"
+# The reader opens oldest first; the long reply under the prompt can carry the prompt past
+# the top on the way down, so the second pass comes back up to it.
 - scrollUntilVisible:
     element: "(?s).*review turn.*"
     direction: DOWN
+    timeout: 20000
+    optional: true
+- scrollUntilVisible:
+    element: "(?s).*review turn.*"
+    direction: UP
     timeout: 20000
 - waitForAnimationToEnd
 - stopRecording
