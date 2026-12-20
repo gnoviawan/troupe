@@ -2,18 +2,21 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.ChatActivity
 import dev.usetroupe.android.core.data.domain.ChatSummary
+import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.host.SavedHost
+import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.feature.hosts.HostRowUi
 import dev.usetroupe.android.feature.hosts.HostStatusWord
 import dev.usetroupe.android.feature.hosts.HostsLogic
-import dev.usetroupe.android.feature.projects.shell.ChatEntry
-import dev.usetroupe.android.feature.projects.shell.ChatStatus
+import dev.usetroupe.android.feature.projects.shell.ChatFilter
+import dev.usetroupe.android.feature.projects.shell.ComposerTarget
+import dev.usetroupe.android.feature.projects.shell.HomeChat
 import dev.usetroupe.android.feature.projects.shell.HostEntry
-import dev.usetroupe.android.feature.projects.shell.HostKind
 import dev.usetroupe.android.feature.projects.shell.ProjectColor
 import dev.usetroupe.android.feature.projects.shell.ProjectEntry
+import dev.usetroupe.android.feature.projects.shell.RowStatus
 import dev.usetroupe.android.feature.projects.shell.ShellTitles
 import dev.usetroupe.android.hosts.FleetSnapshot
 import dev.usetroupe.android.session.LinkState
@@ -29,56 +32,74 @@ object ShellMapping {
     fun color(token: String): ProjectColor =
         ProjectColor.entries.firstOrNull { it.name.equals(token.trim(), ignoreCase = true) } ?: ProjectColor.Blue
 
-    fun project(project: Project, activeId: String?): ProjectEntry = ProjectEntry(
-        id = project.id.value,
-        name = project.name,
-        detail = null,
-        color = color(project.color),
-        isCurrent = project.id.value == activeId,
-        isDefault = project.isDefault,
-        archived = project.archived,
-        hasPath = project.path != null,
-    )
+    fun project(project: Project, activeId: String?, chats: List<ChatSummary> = emptyList()): ProjectEntry {
+        val own = chats.filter { !it.quick && !it.legacy && it.projectId == project.id }
+        return ProjectEntry(
+            id = project.id.value,
+            name = project.name,
+            color = color(project.color),
+            isCurrent = project.id.value == activeId,
+            isDefault = project.isDefault,
+            archived = project.archived,
+            hasPath = project.path != null,
+            chatCount = own.size,
+            workingCount = own.count { status(it) == RowStatus.Working },
+            needsYouCount = own.count { it.needsYou },
+        )
+    }
 
-    fun projects(state: ProjectsState): List<ProjectEntry> =
-        state.projects.map { project(it, state.activeProjectId?.value) }
+    fun projects(state: ProjectsState, chats: List<ChatSummary> = emptyList()): List<ProjectEntry> =
+        state.projects.map { project(it, state.activeProjectId?.value, chats) }
 
-    fun status(activity: ChatActivity): ChatStatus = when (activity) {
-        ChatActivity.Idle -> ChatStatus.Idle
-        ChatActivity.Running -> ChatStatus.Running
-        ChatActivity.NeedsYou -> ChatStatus.NeedsYou
-        ChatActivity.Unread -> ChatStatus.Unread
-        ChatActivity.Failed -> ChatStatus.Failed
+    /**
+     * A row's one status (`chat_activity`, `watch.rs` `ChatActivityRecord`): needs you beats busy,
+     * and a chat the host closed with an error is failed. Unread is a separate dot.
+     */
+    fun status(chat: ChatSummary): RowStatus = when (chat.activity) {
+        ChatActivity.NeedsYou -> RowStatus.NeedsYou
+        ChatActivity.Running -> RowStatus.Working
+        ChatActivity.Failed -> RowStatus.Failed
+        ChatActivity.Idle, ChatActivity.Unread ->
+            if (chat.status == PersistedSessionStatus.Error) RowStatus.Failed else RowStatus.Idle
     }
 
     /**
-     * The drawer list for the active project: its chats, every quick chat and every chat with no
-     * project ("Older chats"). Project and quick chats take a rename; an older chat is read-only
-     * and can only be deleted (`MobileRecentsList.tsx` `renamableIds`). A view-only device
-     * ([canWrite] false) gets neither row, since the host refuses both.
+     * Every chat on the host, for Home and search. Fields: title, project, quick and legacy from
+     * the `chat_history` index (`PersistedSessionSummary`); status and unread from `chat_activity`;
+     * the last activity time from `lastActivityAt`; the agent from `stableAgentNamespace`
+     * (`config:<configId>`) matched to the agent catalog. Project and quick chats take a rename; a
+     * legacy chat only a delete (`MobileRecentsList.tsx` `renamableIds`). A view-only device
+     * ([canWrite] false) gets neither.
      */
-    fun chats(
+    fun homeChats(
         all: List<ChatSummary>,
-        activeProjectId: String?,
+        projects: ProjectsState,
+        entries: List<ComposerAgentEntry>,
         onScreenChatId: String?,
         canWrite: Boolean,
-    ): List<ChatEntry> =
-        all.filter { chat -> chat.quick || chat.legacy || chat.projectId?.value == activeProjectId }
-            .map { chat ->
-                val onScreen = chat.id.value == onScreenChatId
-                ChatEntry(
-                    id = chat.id.value,
-                    title = chat.displayTitle,
-                    createdAt = chat.createdAt,
-                    status = status(chat.activity),
-                    open = onScreen,
-                    quick = chat.quick,
-                    legacy = chat.legacy,
-                    active = onScreen,
-                    canRename = canWrite && !chat.legacy,
-                    canDelete = canWrite,
-                )
-            }
+    ): List<HomeChat> {
+        val names = projects.projects.associate { it.id to it.name }
+        val agents = entries.associateBy { it.configId }
+        return all.map { chat ->
+            val agent = chat.agentConfigId?.let(agents::get)
+            HomeChat(
+                id = chat.id.value,
+                title = chat.displayTitle,
+                projectId = chat.projectId?.value,
+                projectName = chat.projectId?.let(names::get),
+                quick = chat.quick,
+                legacy = chat.legacy,
+                status = status(chat),
+                unread = chat.unread,
+                updatedAt = chat.updatedAt.takeIf { it > 0L } ?: chat.createdAt,
+                agentName = agent?.name,
+                agentLogo = agent?.let(ChatMapping::logo),
+                open = chat.id.value == onScreenChatId,
+                canRename = canWrite && !chat.legacy,
+                canDelete = canWrite,
+            )
+        }
+    }
 
     /**
      * Whether the shown host takes this device's writes: false only once a connection said
@@ -86,9 +107,9 @@ object ShellMapping {
      */
     fun canWrite(link: LinkState?): Boolean = (link as? LinkState.Connected)?.write != false
 
-    /** Chats of the project that need the user, other than the one on screen (the ☰ dot). */
-    fun attention(all: List<ChatSummary>, activeProjectId: String?, onScreenChatId: String?): Int =
-        all.count { it.needsYou && it.id.value != onScreenChatId && (it.projectId?.value == activeProjectId || it.quick) }
+    /** Chats on the host that need the user, other than the one on screen: the amber count on Chats. */
+    fun attention(all: List<ChatSummary>, onScreenChatId: String?): Int =
+        all.count { it.needsYou && it.id.value != onScreenChatId }
 
     fun title(onScreen: ChatSummary?): String = when {
         onScreen == null -> ShellTitles.NO_TAB
@@ -96,9 +117,26 @@ object ShellMapping {
         else -> onScreen.displayTitle
     }
 
-    fun subtitle(state: ProjectsState, onScreen: ChatSummary?): String = when {
-        onScreen?.quick == true -> ShellTitles.QUICK_CHAT
-        else -> state.activeProject?.name ?: "No project"
+    /** The chat top bar's second line: `agent · project`, `agent · Quick chat`, or the place alone. */
+    fun subtitle(state: ProjectsState, onScreen: ChatSummary?, entries: List<ComposerAgentEntry>): String {
+        val place = when {
+            onScreen == null -> state.activeProject?.name ?: HomeChat.NO_PROJECT
+            onScreen.quick -> ShellTitles.QUICK_CHAT
+            else -> state.projects.firstOrNull { it.id == onScreen.projectId }?.name ?: HomeChat.NO_PROJECT
+        }
+        val agent = onScreen?.agentConfigId?.let { id -> entries.firstOrNull { it.configId == id }?.name }
+        return listOfNotNull(agent, place).joinToString(" \u00B7 ")
+    }
+
+    /** Where Home's composer starts a chat: the picked project, a quick chat, or the active project. */
+    fun composerTarget(filter: ChatFilter, state: ProjectsState): ComposerTarget {
+        val startable = state.projects.filter { it.canStartChats }
+        val project = when (filter) {
+            ChatFilter.Quick -> null
+            is ChatFilter.Project -> startable.firstOrNull { it.id.value == filter.id }
+            ChatFilter.All -> state.activeProject?.takeIf { it.canStartChats }
+        }
+        return ComposerTarget(project?.id?.value, project?.name)
     }
 
     /** The picker's one status word for a host (`status.ts:55-59`). */
@@ -154,11 +192,16 @@ object ShellMapping {
         else -> null
     }
 
+    /** The sheet row's words after the status: how the phone reaches it, or when it was last seen. */
     fun hostEntry(row: HostRowUi): HostEntry = HostEntry(
         id = row.id,
         name = row.name,
-        kind = HostKind.Remote,
         status = shellStatus(row.status),
+        detail = when (row.status) {
+            HostStatusWord.Online -> row.routeLabel?.let { "via $it" }
+            HostStatusWord.Offline -> row.lastSeenLabel?.let { "last seen $it" }
+            else -> row.statusDetail
+        },
         e2eeOnly = row.e2eeOnly,
         isActive = row.isActive,
     )

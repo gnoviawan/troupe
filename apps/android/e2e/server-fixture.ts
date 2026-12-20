@@ -11,7 +11,9 @@
  *   POST /pair?access=view-only   a fresh pairing link for the emulator: {link, code, hostId, key}
  *                          (access is full-control unless the query says view-only)
  *   GET  /chats            the host's chat list: {chats: [{sessionId, title, projectId, ...}]}
- *   POST /chats/create?prompt=   one more finished chat in alpha-app, made as the seeded one: {sessionId, title}
+ *   POST /chats/create?prompt=&project=   one more chat, made as the seeded one, in the project with
+ *                          that id (alpha-app without one): {sessionId, title}. A turn that
+ *                          does not end within 5 s (a pending permission) keeps running.
  *   POST /chats/rename?sessionId=&title=   rename a chat as another device would
  *   POST /server/stop      kill the server (SIGTERM, then SIGKILL)
  *   POST /server/start     start it again on the same port and state
@@ -338,11 +340,17 @@ class Fixture {
       ws.close()
     }
   }
-  /** One more finished chat in the first project, made the way `seed` makes the seeded one. */
-  async createChat(prompt: string): Promise<{ sessionId: string; title: string }> {
+  /**
+   * One more chat, made the way `seed` makes the seeded one, in [projectId] (the first project
+   * when absent or unknown). `send_prompt` answers only when the turn ends, so a turn still
+   * running after 5 s (an unanswered permission, a `[DURATION:n]`) is left running: the socket
+   * stays open until it ends and the chat is returned at once.
+   */
+  async createChat(prompt: string, projectId?: string): Promise<{ sessionId: string; title: string }> {
+    const project = SEED.projects.find((p) => p.id === projectId) ?? SEED.projects[0]
     const ws = await Ws.open()
+    let turn: Promise<unknown> | null = null
     try {
-      const project = SEED.projects[0]
       const spawned = await ws.request<{ agentId: string }>('spawn_agent', { config: SEED.agent, projectId: project.id }, 60_000)
       const created = await ws.request<{ sessionId: string }>('create_session', {
         agentId: spawned.agentId,
@@ -352,11 +360,13 @@ class Fixture {
         projectId: project.id
       })
       const turnId = randomUUID()
-      await ws.request('send_prompt', { agentId: spawned.agentId, sessionId: created.sessionId, text: prompt, turnId }, 60_000, turnId)
+      turn = ws.request('send_prompt', { agentId: spawned.agentId, sessionId: created.sessionId, text: prompt, turnId }, 30 * 60_000, turnId)
+      await Promise.race([turn, sleep(5_000)])
       note(`created chat ${created.sessionId} in ${project.id}`)
       return { sessionId: created.sessionId, title: prompt }
     } finally {
-      ws.close()
+      if (turn) turn.catch(() => undefined).finally(() => ws.close())
+      else ws.close()
     }
   }
 
@@ -439,7 +449,7 @@ async function main(): Promise<void> {
           case 'POST /chats/create': {
             const prompt = url.searchParams.get('prompt') ?? ''
             if (!prompt) return json({ error: 'prompt is required' }, 400)
-            return json(await fixture.createChat(prompt))
+            return json(await fixture.createChat(prompt, url.searchParams.get('project') ?? undefined))
           }
           case 'GET /chats':
             return json({ chats: await fixture.chats() })

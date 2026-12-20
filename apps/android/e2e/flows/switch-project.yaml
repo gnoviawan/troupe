@@ -1,33 +1,39 @@
-# Lane 7: switch project from the drawer. Pass: the chat list changes and logcat shows no
-# reconnect (switch-project.logcheck; switch-project.png).
+# Lane 7: switch project from the Projects sheet (a long press on a project chip, then the
+# project's row). Pass: Home lists only that project's chats, and logcat shows no reconnect
+# (switch-project.logcheck; switch-project.png).
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
-- tapOn: "Open menu.*"
-- tapOn: "(?s)(alpha-app|beta-service).*"
 - extendedWaitUntil:
-    visible: "(?s)beta-service.*"
+    visible: "alpha-app, \\d+ chats?"
+    timeout: 30000
+- longPressOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "Projects"
     timeout: 10000
-- tapOn: "(?s)beta-service.*"
+- tapOn:
+    text: "beta-service.*"
+    below: "Projects"
+# The chip's pick shows in the composer's target (UiAutomator does not report a Compose
+# chip's selected state).
 - extendedWaitUntil:
-    visible: "(?s)beta-service, switch project"
+    visible: "Start a task in beta-service.*"
     timeout: 15000
-- tapOn: "Open menu.*"
-- extendedWaitUntil:
-    visible: "(?s)beta-service.*"
-    timeout: 10000
 - assertNotVisible: "(?s).*Seeded chat from the fixture.*"
 - takeScreenshot: switch-project-beta
-- tapOn: "(?s)beta-service.*"
+- longPressOn: "beta-service, \\d+ chats?"
 - extendedWaitUntil:
-    visible: "(?s)alpha-app.*"
+    visible: "Projects"
     timeout: 10000
-- tapOn: "(?s)alpha-app.*"
+- tapOn:
+    text: "alpha-app.*"
+    below: "Projects"
+# The chip's pick shows in the composer's target (UiAutomator does not report a Compose
+# chip's selected state).
 - extendedWaitUntil:
-    visible: "(?s)alpha-app, switch project"
+    visible: "Start a task in alpha-app.*"
     timeout: 15000
-- tapOn: "Open menu.*"
 - extendedWaitUntil:
-    visible: "(?s).*Seeded chat from the fixture.*|Agent Chat"
+    visible: "(?s).*Seeded chat from the fixture, .*"
     timeout: 15000
 - takeScreenshot: switch-project

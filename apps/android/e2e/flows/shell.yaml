@@ -1,0 +1,222 @@
+# U02: the shell. The app opens on Home (the Chats tab): the computer chip, search, the
+# avatar, the project chips, one chat list across projects, the one-line composer and the tab
+# bar (Chats, Terminal, Files, GitHub). A chat opens full screen under its own top bar.
+# Pass screenshots:
+# - shell-home; tab-terminal, tab-files, tab-github (each stub tab says "<Tab> is coming to
+#   the phone app"); tab-chats (the Chats tab is Home again);
+# - settings-avatar (the avatar opens Settings);
+# - needs-you (a chat waiting on a permission heads Home under "Needs you" and the Chats tab
+#   counts it), needs-you-open (its row opens the chat), needs-you-answered (its turn ended,
+#   it leaves the section);
+# - chip-beta (the beta-service chip hides the alpha-app chats), chip-alpha (and the other way
+#   round), chip-all;
+# - composer-agent (the composer's agent), composer-typed, composer-reply (Start chat opens
+#   the chat and the fake agent replies);
+# - back-chat (back from a chat returns to Home), back-tab (back on a stub tab returns to
+#   Chats), back-exit (back on Home leaves the app), back-relaunch (a relaunch comes back on the shell;
+#   a reopened last chat is left with Back).
+# The review video (U02-review.mp4, in the logs artifact) covers the tabs, Settings from the
+# avatar, the needs-you chat, the chips and the composer send.
+# The fixture makes a chat in beta-service and one left waiting on a permission. The flow
+# deletes them and its composer chat at the end, so the flows after it find Home as before.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?project=e2e-beta&prompt=%5BREPLY%3A40%5D%20U02%20beta%20chat
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BASK%3Apermission%5D%20U02%20needs%20you
+
+# Home's composer starts a chat on the launcher's agent, and the first ready agent is a
+# registry one. So New chat (the agent chip) picks the fake agent first; Home's composer keeps
+# the pick.
+- extendedWaitUntil:
+    visible: "Agent .*, change agent"
+    timeout: 30000
+- runFlow:
+    when:
+      notVisible: "Agent Fake Longrun, change agent"
+    commands:
+      - tapOn: "Agent .*, change agent"
+      - extendedWaitUntil:
+          visible: "Agent prompt"
+          timeout: 10000
+      # The agent pill reads "<agent>. <agent>", with the effort and mode between when the
+      # agent has them: the only label under the prompt with a ". " in it.
+      - tapOn:
+          text: "(?s).+\\. .+"
+          below: "Agent prompt"
+      - tapOn: "(?s).*Provider.*"
+      # The providers list is alphabetical and the fake agent sits below the fold.
+      - tapOn: "Search providers.*"
+      - inputText: "Fake"
+      - hideKeyboard
+      - tapOn: "(?s).*Fake Longrun.*"
+      - pressKey: back
+      - extendedWaitUntil:
+          notVisible: "Select model"
+          timeout: 5000
+      - pressKey: back
+      - extendedWaitUntil:
+          visible: "(?s).*switch computer.*"
+          timeout: 10000
+- assertVisible: "Agent Fake Longrun, change agent"
+- takeScreenshot: composer-agent
+
+- startRecording: U02-review
+- takeScreenshot: shell-home
+
+# Tabs: Terminal, Files and GitHub are stubs that name what they will show, under the active
+# project's chip. Chats is Home again.
+- tapOn: "Terminal"
+- extendedWaitUntil:
+    visible: "Terminal is coming to the phone app"
+    timeout: 10000
+- assertVisible: "Project .*, switch project"
+- takeScreenshot: tab-terminal
+- tapOn: "Files"
+- extendedWaitUntil:
+    visible: "Files is coming to the phone app"
+    timeout: 10000
+- takeScreenshot: tab-files
+- tapOn: "GitHub"
+- extendedWaitUntil:
+    visible: "GitHub is coming to the phone app"
+    timeout: 10000
+- takeScreenshot: tab-github
+- tapOn: "Chats.*"
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 10000
+- takeScreenshot: tab-chats
+
+# Settings from the avatar, and back to Home.
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "Preferences"
+    timeout: 10000
+- takeScreenshot: settings-avatar
+- back
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 10000
+
+# Needs you: the fixture's chat waits on a permission. Its row heads Home and the Chats tab
+# counts it, and the row opens the chat. Ending its turn releases the request, and the chat
+# leaves the section. (The chat does not yet draw a permission card that was pending before it
+# opened, though the host restores it on subscribe: a follow-up for the chat screen.)
+- extendedWaitUntil:
+    visible: "Needs you"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "(?s).*U02 needs you, Needs you, .*"
+    timeout: 10000
+- assertVisible: "Chats, \\d+ needs? you"
+- takeScreenshot: needs-you
+- tapOn: "(?s).*U02 needs you, Needs you, .*"
+- extendedWaitUntil:
+    visible: "More options"
+    timeout: 30000
+- assertNotVisible: "(?s).*switch computer.*"
+- takeScreenshot: needs-you-open
+- extendedWaitUntil:
+    visible: "Cancel turn"
+    timeout: 30000
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "(?s).*U02 needs you, .*"
+    timeout: 10000
+- extendedWaitUntil:
+    notVisible: "Needs you"
+    timeout: 15000
+- takeScreenshot: needs-you-answered
+
+# Chips: a project chip lists only that project's chats (and makes it the active project),
+# All lists every chat. alpha-app goes last, so it stays the active project.
+- tapOn: "beta-service, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "(?s).*U02 beta chat, .*"
+    timeout: 10000
+- assertNotVisible: "(?s).*Seeded chat from the fixture, .*"
+- takeScreenshot: chip-beta
+- tapOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "(?s).*Seeded chat from the fixture, .*"
+    timeout: 10000
+- assertNotVisible: "(?s).*U02 beta chat, .*"
+- takeScreenshot: chip-alpha
+- tapOn: "All"
+- extendedWaitUntil:
+    visible: "(?s).*U02 beta chat, .*"
+    timeout: 10000
+- assertVisible: "(?s).*Seeded chat from the fixture, .*"
+- takeScreenshot: chip-all
+
+# The one-line composer: Start chat opens the new chat full screen and the agent replies.
+- tapOn: "Start a task"
+- inputText: "[REPLY:40] U02 composer send"
+- takeScreenshot: composer-typed
+- tapOn: "Start chat"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*U02 composer send.*"
+    timeout: 60000
+- assertVisible: "More options"
+- takeScreenshot: composer-reply
+- stopRecording
+
+# Back: from a chat to Home (a second back when the first only closed the keyboard), from a
+# stub tab to Chats, and from Home out of the app, which comes back on Home.
+- back
+- runFlow:
+    when:
+      visible: "More options"
+    commands:
+      - back
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 10000
+- assertNotVisible: "More options"
+- takeScreenshot: back-chat
+- tapOn: "Files"
+- extendedWaitUntil:
+    visible: "Files is coming to the phone app"
+    timeout: 10000
+- back
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 10000
+- takeScreenshot: back-tab
+- back
+- extendedWaitUntil:
+    notVisible: "(?s).*switch computer.*"
+    timeout: 10000
+- takeScreenshot: back-exit
+# A relaunch comes back on the shell. The app reopens the last chat it showed (the restored
+# flow covers that), so a chat on top is left with its Back to reach Home.
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: false
+- runFlow: common/home.yaml
+- takeScreenshot: back-relaunch
+
+# The chats this flow made go again.
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: U02 composer send
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: U02 beta chat
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: U02 needs you

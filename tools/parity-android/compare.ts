@@ -1,12 +1,15 @@
 /**
- * Pairs the PWA and Android captures by screen name and compares them: tag
- * bounds within a tolerance (dp), and a perceptual pixel score.
+ * Scores each Android capture against its screen's reference. A PWA screen is
+ * paired with the PWA capture by name: tag bounds within a tolerance (dp) and
+ * a perceptual pixel score. A mockup screen is scored against its vendored
+ * mockup image at 412x915, with no bounds, and the PWA capture rides along as
+ * the before picture.
  *
  *   bun tools/parity-android/compare.ts --pwa <dir> --android <dir> --out <dir>
  *
  * Each side's directory holds `<screen>.png` and `<screen>.bounds.json`. The
  * output directory gets the report (`index.html`, `summary.md`,
- * `results.json`) and, per screen, the two captures and the diff image.
+ * `results.json`) and, per screen, the captures, the mockup and the diff image.
  */
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -16,7 +19,7 @@ import { PERCEPTUAL_THRESHOLD } from '../parity/diff'
 import { perceptualMask } from '../parity/perceptual'
 import { type Image, readPng, writePng } from '../parity/png'
 import { renderReport, renderSummary } from './report.html'
-import { SCREENS } from './screens'
+import { mockupImage, SCREENS } from './screens'
 
 export interface Box {
   tag: string
@@ -58,9 +61,15 @@ export interface ScreenResult {
   name: string
   title: string
   theme: string
+  /**
+   * The redesign mockup screen the Android capture is scored against, or null
+   * when the PWA capture is the reference. Only PWA screens can fail the job.
+   */
+  mockup: string | null
   pwa: boolean
   android: boolean
   pixel: PixelScore | null
+  /** Empty for a mockup screen: the mockup has no tagged elements. */
   bounds: BoundsRow[]
   boundsFailures: number
 }
@@ -140,7 +149,7 @@ export function pixelScore(a: Image, b: Image): { score: PixelScore; diff: Image
       differing++
       diff.data.set([230, 40, 40, 255], o)
     } else {
-      // The PWA frame, faded, so the red marks read against it.
+      // The reference frame, faded, so the red marks read against it.
       const y = left.data[o] * 0.3 + left.data[o + 1] * 0.59 + left.data[o + 2] * 0.11
       const v = 255 - (255 - y) * 0.25
       diff.data.set([v, v, v, 255], o)
@@ -150,7 +159,7 @@ export function pixelScore(a: Image, b: Image): { score: PixelScore; diff: Image
   const sizeNote =
     a.width === b.width && a.height === b.height
       ? null
-      : `PWA ${a.width}x${a.height} px, Android ${b.width}x${b.height} px; compared the shared ${width}x${height}`
+      : `reference ${a.width}x${a.height} px, Android ${b.width}x${b.height} px; compared the shared ${width}x${height}`
   return {
     score: {
       score: compared ? (100 * (compared - differing)) / compared : 0,
@@ -160,6 +169,38 @@ export function pixelScore(a: Image, b: Image): { score: PixelScore; diff: Image
     },
     diff
   }
+}
+
+/**
+ * Averages each `factor`x`factor` block into one pixel. The Android capture is
+ * drawn at scale 3, and the mockup images are 1x, so this brings it to their size.
+ */
+export function downscale(img: Image, factor: number): Image {
+  const width = Math.floor(img.width / factor)
+  const height = Math.floor(img.height / factor)
+  const data = new Uint8Array(width * height * 4)
+  const area = factor * factor
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      for (let c = 0; c < 4; c++) {
+        let sum = 0
+        for (let dy = 0; dy < factor; dy++) {
+          const row = (y * factor + dy) * img.width
+          for (let dx = 0; dx < factor; dx++) sum += img.data[(row + x * factor + dx) * 4 + c]
+        }
+        data[(y * width + x) * 4 + c] = Math.round(sum / area)
+      }
+    }
+  }
+  return { width, height, data }
+}
+
+/** The Android capture at the mockup's size when it is a whole multiple of it, else as is. */
+export function toMockupSize(android: Image, mockup: Image): Image {
+  const factor = android.width / mockup.width
+  return Number.isInteger(factor) && factor > 1 && android.height === mockup.height * factor
+    ? downscale(android, factor)
+    : android
 }
 
 /** The boxes of `tags` in `file`, renumbered per tag from the top so both sides count alike. */
@@ -174,7 +215,11 @@ export function readBounds(file: string, tags: readonly string[]): Box[] {
   )
 }
 
-/** Compares every listed screen; copies the captures and writes the diff into `out`. */
+/**
+ * Compares every listed screen against its reference; copies the captures and
+ * the mockup and writes the diff into `out`. A missing capture is reported in
+ * the result, never thrown.
+ */
 export function compareDirs(pwaDir: string, androidDir: string, out: string): ScreenResult[] {
   mkdirSync(out, { recursive: true })
   return SCREENS.map((screen) => {
@@ -184,10 +229,27 @@ export function compareDirs(pwaDir: string, androidDir: string, out: string): Sc
     const android = existsSync(androidPng)
     if (pwa) copyFileSync(pwaPng, join(out, `${screen.name}.pwa.png`))
     if (android) copyFileSync(androidPng, join(out, `${screen.name}.android.png`))
+    const base = { name: screen.name, title: screen.title, theme: screen.theme, pwa, android }
+    const diffPng = join(out, `${screen.name}.diff.png`)
+
+    const mockupPng = mockupImage(screen)
+    if (mockupPng) {
+      const hasMockup = existsSync(mockupPng)
+      if (hasMockup) copyFileSync(mockupPng, join(out, `${screen.name}.mockup.png`))
+      let pixel: PixelScore | null = null
+      if (hasMockup && android) {
+        const mockup = readPng(mockupPng)
+        const { score, diff } = pixelScore(mockup, toMockupSize(readPng(androidPng), mockup))
+        writePng(diffPng, diff)
+        pixel = score
+      }
+      return { ...base, mockup: screen.mockup, pixel, bounds: [], boundsFailures: 0 }
+    }
+
     let pixel: PixelScore | null = null
     if (pwa && android) {
       const { score, diff } = pixelScore(readPng(pwaPng), readPng(androidPng))
-      writePng(join(out, `${screen.name}.diff.png`), diff)
+      writePng(diffPng, diff)
       pixel = score
     }
     const bounds = compareBounds(
@@ -195,11 +257,8 @@ export function compareDirs(pwaDir: string, androidDir: string, out: string): Sc
       readBounds(join(androidDir, `${screen.name}.bounds.json`), screen.tags)
     )
     return {
-      name: screen.name,
-      title: screen.title,
-      theme: screen.theme,
-      pwa,
-      android,
+      ...base,
+      mockup: null,
       pixel,
       bounds,
       boundsFailures: bounds.filter((row) => row.status === 'fail').length

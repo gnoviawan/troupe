@@ -22,9 +22,8 @@ appId: ${APP_ID}
 - launchApp:
     appId: ${APP_ID}
     stopApp: true
-- extendedWaitUntil:
-    visible: "(?s).*switch project.*"
-    timeout: 30000
+# The cold start puts the chat back on screen; open-seeded-chat leaves it for Home and opens
+# it from its row.
 - runFlow: common/open-seeded-chat.yaml
 - extendedWaitUntil:
     visible: "(?s).*Worked for (8|9|1[01])s.*"

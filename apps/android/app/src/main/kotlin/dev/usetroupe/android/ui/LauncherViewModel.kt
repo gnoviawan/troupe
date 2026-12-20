@@ -15,6 +15,8 @@ import dev.usetroupe.android.feature.chat.composer.LauncherUiState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.reduce
+import dev.usetroupe.android.feature.projects.shell.ComposerTarget
+import dev.usetroupe.android.feature.projects.shell.QuickComposerUi
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
@@ -37,6 +39,9 @@ sealed interface LauncherNav {
 
     /** The chat exists and its first prompt is on its way: show it in place of the launcher. */
     data class Started(val chatId: String) : LauncherNav
+
+    /** Send failed; the launcher's banner says why, so Home's composer hands over to it. */
+    data object Failed : LauncherNav
 }
 
 private data class LauncherLocal(
@@ -74,11 +79,16 @@ class LauncherViewModel(private val sessions: SessionPort) : ViewModel() {
         stateOf(projects, entries, l, connected = ws != null)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LauncherUiState(projectName = null, picker = ChatViewModel.emptyPicker()))
 
-    /** Opens the launcher on [projectId], or a quick chat when null. The same target keeps its draft. */
-    fun open(projectId: String?) {
-        if (opened && local.value.projectId == projectId) return
+    /**
+     * Opens the launcher on [projectId], or a quick chat when null. The draft follows a new target
+     * (Home's composer types before it picks where); [draft] replaces it, as a starter does.
+     */
+    fun open(projectId: String?, draft: String? = null) {
+        if (opened && local.value.projectId == projectId && draft == null) return
         opened = true
-        local.update { LauncherLocal(projectId = projectId, agentKey = it.agentKey) }
+        local.update {
+            LauncherLocal(projectId = projectId, agentKey = it.agentKey, draft = draft?.let(::ComposerDraft) ?: it.draft)
+        }
     }
 
     private var opened = false
@@ -122,8 +132,9 @@ class LauncherViewModel(private val sessions: SessionPort) : ViewModel() {
                     local.update { it.copy(launching = false, draft = ComposerDraft()) }
                     _nav.emit(LauncherNav.Started(result.chatId.value))
                 }
-                is NewChatResult.Failed -> local.update {
-                    it.copy(launching = false, error = result.message ?: "The agent did not start.")
+                is NewChatResult.Failed -> {
+                    local.update { it.copy(launching = false, error = result.message ?: "The agent did not start.") }
+                    _nav.emit(LauncherNav.Failed)
                 }
             }
         }
@@ -164,6 +175,20 @@ class LauncherViewModel(private val sessions: SessionPort) : ViewModel() {
     }
 
     companion object {
+        /**
+         * Home's one-line composer over the launcher's state. Send stays on with text, so a send
+         * the launcher cannot make (agent not ready) opens New chat, where the banner says why.
+         */
+        fun quick(state: LauncherUiState, target: ComposerTarget): QuickComposerUi = QuickComposerUi(
+            text = state.draft.text,
+            placeholder = if (state.enabled) target.placeholder else state.placeholder,
+            agentName = state.picker.agentName,
+            agentLogo = state.picker.agents.firstOrNull { it.id == state.picker.agentId }?.logo,
+            enabled = state.enabled,
+            canSend = state.enabled && !state.draft.isBlank && !state.launching,
+            sending = state.launching,
+        )
+
         /** The picked agent, else the first ready one, else the first listed. */
         fun selectedEntry(entries: List<ComposerAgentEntry>, key: String?): ComposerAgentEntry? =
             entries.firstOrNull { it.configId == key } ?: entries.firstOrNull { it.ready } ?: entries.firstOrNull()

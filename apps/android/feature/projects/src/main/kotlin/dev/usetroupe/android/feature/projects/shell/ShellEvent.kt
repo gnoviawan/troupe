@@ -1,42 +1,57 @@
 package dev.usetroupe.android.feature.projects.shell
 
 /**
- * What the shell's controls report. The screen is stateless: every tap becomes one of these and a
- * caller decides what happens to the data (open the chat, switch the project, store a rename).
- * Presentation state (which overlay is open, the search text, the rename draft) is applied by
- * [ShellReducer] so the module is runnable and testable on its own.
+ * What the shell's controls report. The screens are stateless: every tap becomes one of these and
+ * a caller decides what happens to the data (open the chat, pick the project, store a rename).
+ * Presentation state (which sheet is open, the search text, the rename draft) is applied by
+ * [ShellReducer] so the module is testable on its own. Tab switching and back belong to the app's
+ * navigation, not to these events.
  */
 sealed interface ShellEvent {
-    /** ☰, the attention pill, or TalkBack's "Open menu". */
-    data object OpenDrawer : ShellEvent
+    /** A chip, or a row of the projects sheet. A project also becomes the active project. */
+    data class SetFilter(val filter: ChatFilter) : ShellEvent
 
-    data object CloseDrawer : ShellEvent
+    /** A long press on a project chip, or the project chip on Terminal, Files and GitHub. */
+    data object OpenProjects : ShellEvent
 
-    data object NewChat : ShellEvent
+    /** A long press on a row of the projects sheet: its actions view. */
+    data class OpenProjectActions(val projectId: String) : ShellEvent
 
-    /** The Quick chats heading's +. */
-    data object NewQuickChat : ShellEvent
+    /** The Add project row: a note, since the phone cannot browse the computer's folders. */
+    data object OpenAddProjectNote : ShellEvent
 
-    data object OpenMoreSheet : ShellEvent
+    /** The actions view's back, or the note's. */
+    data object ProjectsBack : ShellEvent
 
-    /** The header title/subtitle block or the drawer's project row. */
-    data object OpenProjectSwitcher : ShellEvent
+    data class SetProjectDefault(val projectId: String) : ShellEvent
 
-    /** The drawer's host row. */
-    data object OpenHostSwitcher : ShellEvent
+    /** The computer chip. */
+    data object OpenComputers : ShellEvent
 
-    /** Scrim, drag, handle, system back or a chosen row. */
-    data object CloseSheet : ShellEvent
-
-    data class SetSearch(val query: String) : ShellEvent
-
-    data class SelectChat(val chatId: String) : ShellEvent
-
-    data class SelectProject(val projectId: String) : ShellEvent
+    data object OpenManageComputers : ShellEvent
 
     data class SelectHost(val hostId: String) : ShellEvent
 
+    data object AddHost : ShellEvent
+
+    /** The avatar. */
+    data object OpenSettings : ShellEvent
+
+    /** The search icon. */
+    data object OpenSearch : ShellEvent
+
+    data class SetSearch(val query: String) : ShellEvent
+
+    /** Scrim, drag, handle or system back on a sheet. */
+    data object CloseSheet : ShellEvent
+
+    data class SelectChat(val chatId: String) : ShellEvent
+
+    /** A long press on a chat row. */
     data class OpenChatActions(val chatId: String) : ShellEvent
+
+    /** The chat top bar's ⋮: the actions of the chat on screen. */
+    data object OpenChatMenu : ShellEvent
 
     data object StartRenameChat : ShellEvent
 
@@ -58,13 +73,8 @@ sealed interface ShellEvent {
 
     data object ReloadChat : ShellEvent
 
-    data object LoadMoreChats : ShellEvent
-
-    data class SetProjectDefault(val projectId: String) : ShellEvent
-
-    data object AddHost : ShellEvent
-
-    data object OpenSettings : ShellEvent
+    /** A first-day starter: New chat with [text] filled in, nothing sent. */
+    data class StartFromStarter(val text: String) : ShellEvent
 
     /** The toast's close button, or its timer. */
     data object DismissToast : ShellEvent
@@ -73,45 +83,31 @@ sealed interface ShellEvent {
 /**
  * Applies the shell's own presentation to [state]. Data changes (the active project, the chat list,
  * a stored rename) belong to whoever owns [ShellUiState]: they receive the same event and update
- * those fields. Back is handled by each overlay's own handler, innermost first, so this reducer
- * never needs to know the overlay order.
+ * those fields. Back is handled by each sheet's own handler, innermost first.
  */
 object ShellReducer {
     fun reduce(state: ShellUiState, event: ShellEvent): ShellUiState {
         val actions = state.sheet as? ShellSheet.ChatActions
+        val projects = state.sheet as? ShellSheet.Projects
         return when (event) {
-            ShellEvent.OpenDrawer -> state.copy(drawerOpen = true, search = "")
-            ShellEvent.CloseDrawer ->
-                state.copy(drawerOpen = false, sheet = null, confirm = null, search = "")
-            ShellEvent.NewChat, ShellEvent.NewQuickChat ->
-                state.copy(drawerOpen = false, sheet = null, search = "")
-            ShellEvent.OpenMoreSheet -> state.copy(sheet = ShellSheet.More)
-            ShellEvent.OpenProjectSwitcher ->
-                state.copy(drawerOpen = false, sheet = ShellSheet.Projects)
-            // The picker is a popover under the drawer's host row, so it needs the drawer.
-            ShellEvent.OpenHostSwitcher -> state.copy(drawerOpen = true, sheet = ShellSheet.Hosts)
-            ShellEvent.CloseSheet -> state.copy(sheet = null)
+            is ShellEvent.SetFilter -> state.copy(filter = event.filter, sheet = null)
+            ShellEvent.OpenProjects -> state.copy(sheet = ShellSheet.Projects())
+            is ShellEvent.OpenProjectActions -> state.copy(sheet = ShellSheet.Projects(actionsFor = event.projectId))
+            ShellEvent.OpenAddProjectNote -> state.copy(sheet = ShellSheet.Projects(addNote = true))
+            ShellEvent.ProjectsBack -> if (projects == null) state else state.copy(sheet = ShellSheet.Projects())
+            is ShellEvent.SetProjectDefault -> state
+            ShellEvent.OpenComputers -> state.copy(sheet = ShellSheet.Computers)
+            ShellEvent.OpenManageComputers -> state.copy(sheet = ShellSheet.ManageComputers)
+            is ShellEvent.SelectHost, ShellEvent.AddHost, ShellEvent.OpenSettings -> state.copy(sheet = null)
+            ShellEvent.OpenSearch -> state.copy(sheet = null, search = "")
             is ShellEvent.SetSearch -> state.copy(search = event.query)
+            ShellEvent.CloseSheet -> state.copy(sheet = null)
             is ShellEvent.SelectChat -> state.copy(
-                drawerOpen = false,
                 sheet = null,
-                search = "",
                 announcement = state.chats.firstOrNull { it.id == event.chatId }?.titleOrFallback,
             )
-            is ShellEvent.SelectProject, is ShellEvent.SelectHost ->
-                state.copy(drawerOpen = false, sheet = null, search = "")
-            is ShellEvent.OpenChatActions -> {
-                val chat = state.chats.firstOrNull { it.id == event.chatId }
-                state.copy(
-                    sheet = ShellSheet.ChatActions(
-                        chatId = event.chatId,
-                        title = chat?.titleOrFallback ?: state.title,
-                        canRename = chat?.canRename ?: true,
-                        canDelete = chat?.canDelete ?: true,
-                        isOpen = chat?.open ?: false,
-                    ),
-                )
-            }
+            is ShellEvent.OpenChatActions -> state.copy(sheet = chatActions(state, event.chatId, onScreen = false))
+            ShellEvent.OpenChatMenu -> state.chatOnScreen?.let { state.copy(sheet = chatActions(state, it, onScreen = true)) } ?: state
             ShellEvent.StartRenameChat -> if (actions == null) {
                 state
             } else {
@@ -134,24 +130,28 @@ object ShellReducer {
                     confirm = ShellConfirm(
                         chatId = event.chatId,
                         title = "Delete chat",
-                        message = "Delete \u201C${chat?.titleOrFallback ?: state.title}\u201D? " +
+                        message = "Delete “${chat?.titleOrFallback ?: state.title}”? " +
                             "This action cannot be undone.",
                     ),
                 )
             }
             ShellEvent.ConfirmDeleteChat, ShellEvent.CancelDeleteChat -> state.copy(confirm = null)
-            ShellEvent.CopyChatReference -> state.copy(sheet = null)
-            ShellEvent.ReloadChat -> state.copy(sheet = null)
-            ShellEvent.CloseChat -> state.copy(
-                drawerOpen = false,
-                sheet = null,
-                announcement = "Chat closed",
-            )
-            ShellEvent.LoadMoreChats -> state
-            ShellEvent.AddHost, ShellEvent.OpenSettings ->
-                state.copy(drawerOpen = false, sheet = null)
-            is ShellEvent.SetProjectDefault -> state
+            ShellEvent.CopyChatReference, ShellEvent.ReloadChat -> state.copy(sheet = null)
+            ShellEvent.CloseChat -> state.copy(sheet = null, announcement = "Chat closed")
+            is ShellEvent.StartFromStarter -> state.copy(sheet = null)
             ShellEvent.DismissToast -> state.copy(toast = null)
         }
+    }
+
+    private fun chatActions(state: ShellUiState, chatId: String, onScreen: Boolean): ShellSheet.ChatActions {
+        val chat = state.chats.firstOrNull { it.id == chatId }
+        return ShellSheet.ChatActions(
+            chatId = chatId,
+            title = chat?.titleOrFallback ?: state.title,
+            canRename = chat?.canRename ?: true,
+            canDelete = chat?.canDelete ?: true,
+            isOpen = chat?.open ?: onScreen,
+            onScreen = onScreen,
+        )
     }
 }

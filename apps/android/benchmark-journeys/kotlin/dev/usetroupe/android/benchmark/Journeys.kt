@@ -35,8 +35,18 @@ object Bench {
     const val OLDER_PAGES = 3
 }
 
-/** The shell's menu button; its label gains a count when other chats need attention. */
+/**
+ * The shell is drawn: Home's computer chip ("Computer <name>, <status>, switch computer"). The
+ * perf gate runs this harness against the base commit's app too, which may still have the drawer
+ * shell and its menu button, so either one counts until the base has Home.
+ */
+private val HOME = Pattern.compile(".*switch computer")
 private val MENU = Pattern.compile("Open menu.*")
+
+/** A chat on screen: a cold start puts the last chat back, and Home is one Back below it. */
+private const val CHAT_MORE = "More options"
+private const val CHAT_BACK = "Back"
+private val DRAWN = Pattern.compile(".*switch computer|Open menu.*|$CHAT_MORE")
 
 /** A fresh process on the shell: home first, so the launch is a new task like a tap on the icon. */
 fun MacrobenchmarkScope.startFresh() {
@@ -46,17 +56,25 @@ fun MacrobenchmarkScope.startFresh() {
     waitForShell()
 }
 
-/** Cold or warm start has drawn the shell (the menu button is there). */
+/**
+ * Cold or warm start has drawn the shell, and the chat list is reachable: Home, the drawer's menu
+ * button, or a chat whose Back leads to Home.
+ */
 fun MacrobenchmarkScope.waitForShell() {
-    ensure(device.wait(Until.hasObject(By.desc(MENU)), 20_000L)) { "The shell never drew." }
+    ensure(device.wait(Until.hasObject(By.desc(DRAWN)), 20_000L)) { "The shell never drew." }
+    if (device.hasObject(By.desc(HOME)) || device.hasObject(By.desc(MENU))) return
+    device.findObject(By.desc(CHAT_BACK))?.click()
+    ensure(device.wait(Until.hasObject(By.desc(HOME)), 10_000L)) { "Back from the chat never reached Home." }
 }
 
-/** Opens [title] from the drawer and waits until [readyText] shows in the transcript. */
+/** Opens [title] from Home (or the drawer on an older base) and waits until [readyText] shows in the transcript. */
 fun MacrobenchmarkScope.openChat(title: String, readyText: String) {
     waitForShell()
-    device.findObject(By.desc(MENU)).click()
-    ensure(device.wait(Until.hasObject(By.text(title)), 10_000L)) { "\"$title\" is not in the drawer." }
-    device.findObject(By.text(title)).click()
+    device.findObject(By.desc(MENU))?.click()
+    val row = By.desc(Pattern.compile(Pattern.quote(title) + ".*"))
+    val listed = device.wait(Until.hasObject(row), 10_000L) || device.wait(Until.hasObject(By.text(title)), 2_000L)
+    ensure(listed) { "\"$title\" is not in the chat list." }
+    (device.findObject(row) ?: device.findObject(By.text(title))).click()
     ensure(device.wait(Until.hasObject(By.textContains(readyText)), 20_000L)) { "\"$title\" never drew its transcript." }
 }
 

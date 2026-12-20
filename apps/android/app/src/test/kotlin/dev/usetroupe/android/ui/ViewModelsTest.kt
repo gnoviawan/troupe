@@ -25,8 +25,12 @@ import dev.usetroupe.android.feature.hosts.ConnectSignInEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostChatsEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostEvent
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
+import dev.usetroupe.android.feature.projects.shell.ChatFilter
+import dev.usetroupe.android.feature.projects.shell.ComposerTarget
+import dev.usetroupe.android.feature.projects.shell.HomeSectionKind
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellSheet
+import dev.usetroupe.android.feature.projects.shell.ShellTitles
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.session.LinkState
@@ -232,42 +236,114 @@ class ViewModelsTest {
     // ---- shell -----------------------------------------------------------------------------
 
     @Test
-    fun theShellListsTheActiveProjectsChats() = runTest(main.dispatcher) {
-        val ws = FakeWorkspace()
-        val vm = ShellViewModel(FakeSessions(ws), FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
-        backgroundScope.launch { vm.state.collect {} }
-        runCurrent()
-        val state = vm.state.value
-        assertEquals("troupe-web", state.project?.name)
-        assertEquals(listOf("c1", "c2", "c4"), state.chats.map { it.id }.sorted())
-        assertEquals("Studio", state.host?.name)
+    fun homeListsEveryProjectsChatsWithNeedsYouFirstThenWorkingThenRecent() = runTest(main.dispatcher) {
+        val chats = listOf(
+            Fixtures.chat("c1", "Fix the flaky login test", busy = true),
+            Fixtures.chat("c2", "Add dark mode to settings", ageMs = 3_600_000).copy(needsYou = true),
+            Fixtures.chat("c3", "Billing webhook retries", project = "p-api", ageMs = 7_200_000),
+            Fixtures.chat("c4", "Quick question about regex", project = null, ageMs = 600_000),
+            Fixtures.chat("c5", "Older approval", ageMs = 9_000_000).copy(needsYou = true),
+        )
+        val vm = shell(FakeWorkspace(chats = chats))
+        val home = vm.state.value.home
+        assertEquals(
+            listOf(HomeSectionKind.NeedsYou, HomeSectionKind.Working, HomeSectionKind.Today),
+            home.sections.map { it.kind },
+        )
+        assertEquals("newest waiting first", listOf("c2", "c5"), home.sections[0].rows.map { it.id })
+        assertEquals(listOf("c1"), home.sections[1].rows.map { it.id })
+        assertEquals("recent, newest first", listOf("c4", "c3"), home.sections[2].rows.map { it.id })
+        assertEquals(listOf("Billing webhook retries", "billing-api"), home.sections[2].rows[1].let { listOf(it.title) + it.meta })
+        assertEquals(ShellTitles.QUICK_CHAT, home.sections[2].rows[0].meta.single())
+        assertEquals("the amber count covers every project", 2, vm.state.value.attentionCount)
+        assertEquals("Studio", vm.state.value.host?.name)
+        assertFalse(home.firstDay)
     }
 
     @Test
-    fun switchingProjectChangesTheChatsButNotTheConnection() = runTest(main.dispatcher) {
+    fun aProjectChipFiltersHomeAndPicksTheProjectWithoutTouchingTheConnection() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")))
         val places = InMemoryLastPlaceStore()
         val vm = ShellViewModel(FakeSessions(ws), hosts, places, clock = { Fixtures.NOW })
         backgroundScope.launch { vm.state.collect {} }
         runCurrent()
-        vm.onEvent(ShellEvent.SelectProject("p-api"))
-        runCurrent()
+        assertEquals(
+            listOf("All", "troupe-web, 2 chats", "billing-api, 1 chat", "Quick"),
+            vm.state.value.home.chips.map { it.a11yLabel },
+        )
+        send(vm, ShellEvent.SetFilter(ChatFilter.Project("p-api")))
         assertEquals(listOf(ProjectId("p-api")), ws.selected)
-        assertEquals(listOf("c3", "c4"), vm.state.value.chats.map { it.id }.sorted())
+        assertEquals(listOf("c3"), vm.state.value.home.sections.flatMap { it.rows }.map { it.id })
+        assertTrue("a picked project needs no place label", vm.state.value.home.sections.flatMap { it.rows }.all { it.meta.isEmpty() })
+        assertEquals("billing-api", vm.state.value.composerTarget.projectName)
         assertTrue(hosts.opened.isEmpty())
         assertEquals("p-api", places.load().projectId)
+
+        send(vm, ShellEvent.SetFilter(ChatFilter.Quick))
+        assertEquals(listOf("c4"), vm.state.value.home.sections.flatMap { it.rows }.map { it.id })
+        assertNull("Quick starts a quick chat", vm.state.value.composerTarget.projectId)
+
+        send(vm, ShellEvent.SetFilter(ChatFilter.All))
+        assertEquals(4, vm.state.value.home.sections.sumOf { it.rows.size })
+        assertEquals("All starts in the active project", "billing-api", vm.state.value.composerTarget.projectName)
     }
 
     @Test
-    fun tappingAChatAsksToOpenIt() = runTest(main.dispatcher) {
-        val vm = ShellViewModel(FakeSessions(FakeWorkspace()), FakeHostsPort(), InMemoryLastPlaceStore())
+    fun anEmptyComputerIsTheFirstDayOnlyOnceTheChatIndexArrived() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace(chats = emptyList())
+        ws.chatsLoaded.value = false
+        val vm = shell(ws)
+        assertFalse(vm.state.value.home.firstDay)
+        ws.chatsLoaded.value = true
+        runCurrent()
+        assertTrue(vm.state.value.home.firstDay)
+        assertTrue(vm.state.value.home.chips.isEmpty())
+    }
+
+    @Test
+    fun theChatOnScreenLeavesTheCountAndTitlesItsTopBar() = runTest(main.dispatcher) {
+        val chats = Fixtures.chats.map { if (it.id.value == "c2") it.copy(needsYou = true) else it }
+        val vm = shell(FakeWorkspace(chats = chats))
+        assertEquals(1, vm.state.value.attentionCount)
+        vm.setChatOnScreen("c2")
+        runCurrent()
+        assertEquals(0, vm.state.value.attentionCount)
+        assertEquals("Add dark mode to settings", vm.state.value.title)
+        assertEquals("Claude Code \u00B7 troupe-web", vm.state.value.subtitle)
+    }
+
+    @Test
+    fun tappingAChatOrAStarterAsksToOpenIt() = runTest(main.dispatcher) {
+        val vm = shell(FakeWorkspace())
         val navs = mutableListOf<ShellNav>()
         backgroundScope.launch { vm.nav.collect { navs += it } }
-        vm.onEvent(ShellEvent.SelectChat("c2"))
-        vm.onEvent(ShellEvent.NewQuickChat)
+        send(vm, ShellEvent.SelectChat("c2"))
+        send(vm, ShellEvent.StartFromStarter("Find a failing test and fix it"))
+        send(vm, ShellEvent.OpenSearch)
+        vm.newChat(null)
         runCurrent()
-        assertEquals(listOf(ShellNav.OpenChat("c2"), ShellNav.NewChat(null)), navs)
+        assertEquals(
+            listOf(
+                ShellNav.OpenChat("c2"),
+                ShellNav.NewChat("p-web", "Find a failing test and fix it"),
+                ShellNav.OpenSearch,
+                ShellNav.NewChat(null),
+            ),
+            navs,
+        )
+    }
+
+    @Test
+    fun searchFindsTitlesInEveryProjectGroupedByPlace() = runTest(main.dispatcher) {
+        val vm = shell(FakeWorkspace())
+        send(vm, ShellEvent.SetSearch("e"))
+        assertEquals(
+            listOf("troupe-web", "billing-api", "Quick chats"),
+            vm.state.value.searchResults.groups.map { it.label },
+        )
+        send(vm, ShellEvent.SetSearch("nothing like this"))
+        assertEquals("No chats on Studio match \u201Cnothing like this\u201D", vm.state.value.searchResults.emptyMessage)
     }
 
     @Test
@@ -380,8 +456,10 @@ class ViewModelsTest {
         backgroundScope.launch { vm.nav.collect { navs += it } }
         vm.setChatOnScreen("c1")
         runCurrent()
-        send(vm, ShellEvent.OpenChatActions("c1"))
-        assertTrue((vm.state.value.sheet as ShellSheet.ChatActions).isOpen)
+        send(vm, ShellEvent.OpenChatMenu)
+        val sheet = vm.state.value.sheet as ShellSheet.ChatActions
+        assertTrue(sheet.isOpen)
+        assertTrue("the chat's own menu offers Reload", sheet.onScreen)
         send(vm, ShellEvent.CloseChat)
         runCurrent()
         assertEquals(listOf("c1"), ws.closes)
@@ -818,5 +896,32 @@ class ViewModelsTest {
         assertEquals("npx not found", vm.state.value.banner?.body)
         assertEquals("hello", vm.state.value.draft.text)
         assertNull(vm.state.value.projectName)
+    }
+
+    @Test
+    fun homesComposerKeepsItsDraftAcrossTargetsAndHandsAFailureToNewChat() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { newChatResult = NewChatResult.Failed("spawn_failed", "npx not found") }
+        val vm = LauncherViewModel(FakeSessions(ws))
+        val navs = mutableListOf<LauncherNav>()
+        backgroundScope.launch { vm.state.collect {} }
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        vm.open("p-web")
+        vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Fix the login test")))
+        vm.open("p-api")
+        runCurrent()
+        assertEquals("the draft follows the chip", "Fix the login test", vm.state.value.draft.text)
+        assertEquals("billing-api", vm.state.value.projectName)
+        val quick = LauncherViewModel.quick(vm.state.value, ComposerTarget("p-api", "billing-api"))
+        assertEquals("Start a task in billing-api\u2026", quick.placeholder)
+        assertEquals("Claude Code", quick.agentName)
+        assertTrue(quick.canSend)
+
+        vm.open("p-api", "Explain how billing-api is laid out")
+        runCurrent()
+        assertEquals("a starter replaces the draft", "Explain how billing-api is laid out", vm.state.value.draft.text)
+
+        vm.onEvent(LauncherEvent.Launch)
+        runCurrent()
+        assertEquals(listOf<LauncherNav>(LauncherNav.Failed), navs)
     }
 }

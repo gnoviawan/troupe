@@ -131,30 +131,71 @@ class AppRoutesScreenshotTest {
     }
 
     @Test
-    fun workspaceHome() {
+    fun home() {
         val (hosts, sessions) = connected()
-        show(App(hosts, sessions), "04_workspace_launcher_dark")
+        show(App(hosts, sessions), "04_home_dark")
     }
 
     @Test
-    fun workspaceDrawer() {
+    fun homeLight() {
+        val (hosts, sessions) = connected()
+        show(App(hosts, sessions), "04_home_light", dark = false)
+    }
+
+    @Test
+    fun homeFirstDay() {
+        val ws = FakeWorkspace(chats = emptyList())
+        show(App(FakeHostsPort(saved = savedHosts(), signedIn = true), FakeSessions(ws)), "04b_home_first_day_dark")
+    }
+
+    @Test
+    fun projectsSheet() {
         val (hosts, sessions) = connected()
         val app = App(hosts, sessions)
-        show(app, "05_workspace_drawer_dark") { app.vms.shell.onEvent(ShellEvent.OpenDrawer) }
+        show(app, "05_projects_sheet_dark") { app.vms.shell.onEvent(ShellEvent.OpenProjects) }
     }
 
     @Test
-    fun hostPicker() {
+    fun computersSheet() {
         val (hosts, sessions) = connected()
         val app = App(hosts, sessions)
-        show(app, "06_host_picker_dark") { app.vms.shell.onEvent(ShellEvent.OpenHostSwitcher) }
+        show(app, "06_computers_sheet_dark") { app.vms.shell.onEvent(ShellEvent.OpenComputers) }
     }
 
     @Test
-    fun hostPickerRetrying() {
+    fun computersSheetRetrying() {
         val (hosts, sessions) = connected(LinkState.Reconnecting(3, detail = "Relay refused (503 computer offline)"))
         val app = App(hosts, sessions)
-        show(app, "06b_host_picker_retrying_dark") { app.vms.shell.onEvent(ShellEvent.OpenHostSwitcher) }
+        show(app, "06b_computers_sheet_retrying_dark") { app.vms.shell.onEvent(ShellEvent.OpenComputers) }
+    }
+
+    @Test
+    fun manageComputers() {
+        val (hosts, sessions) = connected()
+        val app = App(hosts, sessions)
+        show(app, "06c_manage_computers_dark") {
+            app.vms.shell.onEvent(ShellEvent.OpenComputers)
+            app.vms.shell.onEvent(ShellEvent.OpenManageComputers)
+        }
+    }
+
+    @Test
+    fun search() {
+        val (hosts, sessions) = connected()
+        val app = App(hosts, sessions)
+        show(app, "17_search_dark") {
+            app.vms.shell.onEvent(ShellEvent.OpenSearch)
+            composeRule.waitForIdle()
+            app.vms.shell.onEvent(ShellEvent.SetSearch("e"))
+        }
+    }
+
+    @Test
+    fun terminalTab() {
+        val (hosts, sessions) = connected()
+        show(App(hosts, sessions), "18_terminal_tab_dark") {
+            composeRule.onNode(hasContentDescription("Terminal") and hasClickAction()).performClick()
+        }
     }
 
     @Test
@@ -215,7 +256,7 @@ class AppRoutesScreenshotTest {
     fun launcherOverChat() {
         val (hosts, sessions) = connected()
         val app = App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1"))
-        show(app, "09_launcher_quick_chat_dark") { app.vms.shell.onEvent(ShellEvent.NewQuickChat) }
+        show(app, "09_launcher_quick_chat_dark") { app.vms.shell.newChat(null) }
     }
 
     @Test

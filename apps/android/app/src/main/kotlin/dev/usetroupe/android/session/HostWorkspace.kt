@@ -39,6 +39,9 @@ interface HostWorkspace {
     val hostId: String
     val projects: StateFlow<ProjectsState>
     val chats: StateFlow<List<ChatSummary>>
+
+    /** The chat index arrived once; until then an empty [chats] is not a first day. */
+    val chatsLoaded: StateFlow<Boolean>
     val agentEntries: StateFlow<List<ComposerAgentEntry>>
 
     fun selectProject(projectId: ProjectId?)
@@ -115,6 +118,7 @@ class DomainWorkspace(
 ) : HostWorkspace {
     override val projects: StateFlow<ProjectsState> get() = domain.projects.state
     override val chats: StateFlow<List<ChatSummary>> get() = domain.chats.chats
+    override val chatsLoaded: StateFlow<Boolean> get() = domain.chats.loaded
     override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
 
     override fun selectProject(projectId: ProjectId?) = domain.projects.select(projectId)

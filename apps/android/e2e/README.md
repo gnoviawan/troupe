@@ -24,6 +24,8 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | ------------------------------------- | ----------------------------------------------------------------- |
      | `GET /state`                          | Host id and name, the projects and the seeded chat                |
      | `POST /pair`                          | Gets a fresh pairing link on `http://10.0.2.2:8188`               |
+     | `POST /chats/create?prompt=P&project=ID` | Makes a chat in project ID (alpha-app without one) whose first prompt is P. A turn still running after 5 s, such as one waiting on a permission, keeps running |
+     | `GET /chats`, `POST /chats/rename`    | Lists the host's chats, or renames one as another device would    |
      | `POST /server/restart?downMs=N`       | Kills the server, waits N ms, then starts it on the same state    |
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
      | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
@@ -72,6 +74,14 @@ Each lane screenshot in `android-e2e-screenshots`:
 
 Every flow that pairs also saves `<flow>/settings-cleartext-on.png`.
 
+The `shell` flow runs right after `pair`. It covers the U02 shell: the tab bar, Settings
+from the avatar, a chat that needs you, the project chips, the one-line composer and back.
+Its screenshots are `shell-home`, `composer-agent`, `tab-terminal`, `tab-files`,
+`tab-github`, `tab-chats`, `settings-avatar`, `needs-you`, `needs-you-open`,
+`needs-you-answered`, `chip-beta`, `chip-alpha`, `chip-all`, `composer-typed`,
+`composer-reply`, `back-chat`, `back-tab`, `back-exit` and `back-relaunch`. Its review video
+is `shell/U02-review.mp4` in the logs artifact.
+
 Flows after the lanes:
 
 | Flow           | Covers                                                    | Screenshots                                                                                     |
@@ -82,9 +92,11 @@ Flows after the lanes:
 ## Add a flow
 
 1. Create `flows/<name>.yaml` with `appId: ${APP_ID}`. Start it with
-   `- runFlow: common/paired.yaml` to get a paired workspace. Add
+   `- runFlow: common/workspace.yaml` to reach Home on a paired app, or with
+   `- runFlow: common/paired.yaml` to pair a fresh install. Add
    `- runFlow: common/open-seeded-chat.yaml` to open the seeded chat with an idle
-   composer.
+   composer. `common/home.yaml` returns to Home from a chat (a cold start reopens the last
+   chat), and `common/delete-chat.yaml` deletes a chat by its row.
 2. To drive the agent, send a prompt through `common/send.yaml` with a `PROMPT` env. The
    fake agent reads markers in the prompt:
    - `[REPLY:n]` replies with about n characters ending in `Replied to: <prompt>`.
@@ -96,13 +108,23 @@ Flows after the lanes:
    `<name>/<step>.png` in the screenshots artifact.
 4. Optional: list forbidden logcat lines in `flows/<name>.logcheck`, one extended regex
    per line. The flow fails if its `TroupeConn` log matches one.
-5. Any flow in `flows/` runs by default, after the ten lanes. To run only the new
-   flow, use `-f flows=<name>`.
+5. Any flow in `flows/` runs by default, after the ten lanes and `shell`. To run only the
+   new flow, use `-f flows=<name>`.
 
 Selector notes:
 - Maestro text selectors are regular expressions. They match an element's whole text
   or content description, so use `(?s).*word.*` for "contains".
-- Use the accessibility labels from the Compose screens: "Open menu", "Message",
-  "Send message", "Cancel turn", "<project>, switch project", "Back" and "Settings".
+- Use the accessibility labels from the Compose screens. Home: the computer chip
+  "Computer <name>, <status>, switch computer" (the ready marker, matched as
+  `(?s).*switch computer.*`), "Search chats", "Settings" (the avatar), the chips "All" and
+  "<project>, <n> chats", the tabs "Chats", "Terminal", "Files" and "GitHub", and the
+  composer's "Start a task", "Agent <name>, change agent" and "Start chat". A chat row
+  reads "<title>, <status>, <project>, <time>": a tap opens it, a long press
+  (`longPressOn`) opens its actions. A long press on a project chip opens the Projects
+  sheet. In a chat: "Back", "More options" (the chat's actions), "Message",
+  "Send message" and "Cancel turn".
+- Sheets draw in the app's window, so the screen under a sheet stays in the hierarchy.
+  Pick a sheet row with `below: "<sheet title>"` when the screen behind shows the same
+  label (a project chip and its Projects row both read "<project>, <n> chats").
 - A `runScript` path is relative to the flow file. That is `scripts/…` in a lane flow
   and `../scripts/…` in a file under `common/`.

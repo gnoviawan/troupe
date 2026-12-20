@@ -1,14 +1,22 @@
-# Lane 1: pair a fresh install by code over http://10.0.2.2 and reach the workspace.
-# Pass: the project list shows the seeded projects (pair.png). Then a cold start of the
-# paired app is timed to the workspace (marks cold-start -> workspace).
+# Lane 1: pair a fresh install by code over http://10.0.2.2 and reach Home.
+# Pass: the Projects sheet (a long press on a project chip) lists the seeded projects
+# (pair.png). Then a cold start of the paired app is timed to Home (marks cold-start ->
+# workspace).
 appId: ${APP_ID}
 ---
 - runFlow: common/paired.yaml
-- tapOn: "(?s).*switch project.*"
 - extendedWaitUntil:
-    visible: "(?s)alpha-app.*"
+    visible: "alpha-app, \\d+ chats?"
+    timeout: 30000
+- longPressOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible:
+      text: "(?s)alpha-app.*"
+      below: "Projects"
     timeout: 15000
-- assertVisible: "(?s)beta-service.*"
+- assertVisible:
+    text: "(?s)beta-service.*"
+    below: "Projects"
 - takeScreenshot: pair
 - back
 - stopApp: ${APP_ID}
@@ -20,7 +28,7 @@ appId: ${APP_ID}
     appId: ${APP_ID}
     stopApp: true
 - extendedWaitUntil:
-    visible: "(?s).*switch project.*"
+    visible: "(?s).*switch computer.*"
     timeout: 30000
 - runScript:
     file: scripts/mark.js
