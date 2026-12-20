@@ -266,12 +266,15 @@ impl State {
             | BrowserWsPending::AnnotationCmd { .. }
             | BrowserWsPending::AnnotationOutbox { .. }
             | BrowserWsPending::Screenshot { .. } => {}
-            BrowserWsPending::Input { tab_id, is_move } => {
+            BrowserWsPending::Input {
+                tab_id,
+                tracked_move,
+            } => {
                 if let Err(e) = result {
                     log::warn!("[browser] browser_tab_input failed: {}", e.code);
                 }
-                if is_move {
-                    self.browser_move_settled(&tab_id);
+                if let Some(call) = tracked_move {
+                    self.browser_move_settled(&tab_id, call);
                 }
             }
             BrowserWsPending::Close { .. } | BrowserWsPending::Resize { .. } => {

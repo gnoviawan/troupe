@@ -401,47 +401,54 @@ impl State {
         let Some(rt) = self.browser.panes.get_mut(tab_id) else {
             return;
         };
-        let is_move = is_move(&event);
-        if is_move {
-            if rt.move_in_flight {
+        if is_move(&event) {
+            if rt.in_flight_move.is_some() {
                 rt.queued_move = Some(event);
                 return;
             }
-            rt.move_in_flight = true;
-        } else {
-            rt.queued_move = None;
+            self.browser_send_tab_input(tab_id, &host_tab_id, event, true);
+            return;
         }
-        self.browser_send_tab_input(tab_id, &host_tab_id, event, is_move);
+        // A touch end carries no points and a key no position, so the queued
+        // move goes first or the page never sees where the gesture ended.
+        if let Some(queued) = rt.queued_move.take() {
+            self.browser_send_tab_input(tab_id, &host_tab_id, queued, false);
+        }
+        self.browser_send_tab_input(tab_id, &host_tab_id, event, false);
     }
 
+    /// Sends one input. A `tracked` move holds the pane's move slot until its reply.
     fn browser_send_tab_input(
         &mut self,
         tab_id: &str,
         host_tab_id: &str,
         event: Value,
-        is_move: bool,
+        tracked: bool,
     ) {
         let payload = self.browser_tab_payload(tab_id, host_tab_id, json!({ "event": event }));
-        self.raw_call(
-            "browser_tab_input",
-            payload,
+        let call = self.raw_call_with("browser_tab_input", payload, |call| {
             Pending::Browser(BrowserWsPending::Input {
                 tab_id: tab_id.to_owned(),
-                is_move,
-            }),
-        );
+                tracked_move: tracked.then_some(call),
+            })
+        });
+        if tracked && let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            rt.in_flight_move = Some(call);
+        }
     }
 
-    /// A move's reply (or its failure) frees the slot for the move queued behind it.
-    pub(crate) fn browser_move_settled(&mut self, tab_id: &str) {
+    /// The reply (or failure) of the pane's tracked move frees the slot for the
+    /// move queued behind it. A reply for any other call settles nothing.
+    pub(crate) fn browser_move_settled(&mut self, tab_id: &str, call: u64) {
         let Some(rt) = self.browser.panes.get_mut(tab_id) else {
             return;
         };
-        match (rt.queued_move.take(), rt.host_tab_id.clone()) {
-            (Some(event), Some(host_tab_id)) => {
-                self.browser_send_tab_input(tab_id, &host_tab_id, event, true);
-            }
-            _ => rt.move_in_flight = false,
+        if rt.in_flight_move != Some(call) {
+            return;
+        }
+        rt.in_flight_move = None;
+        if let (Some(event), Some(host_tab_id)) = (rt.queued_move.take(), rt.host_tab_id.clone()) {
+            self.browser_send_tab_input(tab_id, &host_tab_id, event, true);
         }
     }
 
