@@ -5,10 +5,11 @@
 
 use client::link::Status;
 use model::projects::{Group, Project};
-use rune::{El, col, el, row};
+use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::shell;
+use ui::type_::sans;
 
 use crate::rail::{Paint, Rename};
 use crate::rail_live::RailIndex;
@@ -19,7 +20,7 @@ mod project_row;
 
 pub(crate) use chat_row::{chat_list, hidden_count, open_row, row_shown};
 pub(crate) use project_row::fold_motion;
-use project_row::{group_row, project_rows};
+use project_row::{fold_transition, group_row, project_rows};
 
 /// How many chats a list shows before its "Show N more" row (`RAIL_CHAT_LIMIT`).
 const CHAT_LIMIT: usize = 5;
@@ -33,6 +34,50 @@ const FOLD_LIFT: f32 = 4.0;
 
 fn glyph(name: &str) -> &'static rune::Icon {
     theme::icons::named(name).unwrap_or(&i::X)
+}
+
+/// The Quick chats header's actions: `+`, then the fold count and chevron a section with
+/// chats gets, as a project row's chat fold shows them.
+fn quick_action(t: &'static Tokens, open: bool, count: usize) -> El {
+    let plus = shell::rail_button(t, &i::PLUS, "New quick chat", 20.0, 12.0, false)
+        .key("rail-new-quick-chat")
+        .on_press(|s: &mut State| s.open_new_quick_chat("quick-chats-header"));
+    if count == 0 {
+        return plus;
+    }
+    let c = &t.colors;
+    let mut toggle = row().gap(4.0).items_center().shrink();
+    if !open {
+        toggle = toggle.child(
+            text(count.to_string())
+                .key("quick-chats-count")
+                .font(sans(11.0, 400.0, 14.0))
+                .color(c.muted_foreground)
+                .single_line(),
+        );
+    }
+    let toggle = toggle.child(
+        row()
+            .key("quick-chats-toggle")
+            .role("button")
+            .label(format!("{} Quick chats", if open { "Hide" } else { "Show" }))
+            .expanded(open)
+            .size(20.0, 20.0)
+            .center()
+            .radius(4.0)
+            .hover(c.row_hover)
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.focus_ring)
+            .child(
+                icon(glyph("ChevronRight"), 12.0)
+                    .color(c.muted_foreground)
+                    .key("quick-chats-chevron")
+                    .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                    .a11y_hidden(),
+            )
+            .on_press(|s: &mut State| s.toggle_quick_chats()),
+    );
+    row().gap(4.0).items_center().shrink().child(plus).child(toggle)
 }
 
 /// The rail's body. `toggle` is false in the phone drawer, which has its own close button;
@@ -309,13 +354,20 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
         if let Some(edit) = s.rail.filter.as_ref().filter(|_| !s.session.projects.store.projects.is_empty()) {
             body = body.child(crate::rail_filter::field(t, edit, hits.as_ref().map(std::collections::BTreeMap::len)));
         }
+        let quick_rows: Vec<_> = s.session.chats.quick().map(crate::rail_arrange::ListRow::Chat).collect();
+        let quick_count = quick_rows.len();
+        let quick_open = !s.layout.record.quick_chats_collapsed;
         let quick = col()
+            .key("quick-chats-collapse")
             .w_full()
             .px(8.0)
             .gap(1.0)
             .role("list")
             .label("Quick chats")
-            .children(chat_list(ix, t, QUICK_LIST, s.session.chats.quick().map(crate::rail_arrange::ListRow::Chat).collect(), false, false, true, false));
+            // The chat list's `pb-1` under its last row, as a project's list has.
+            .pb(4.0)
+            .children(chat_list(ix, t, QUICK_LIST, quick_rows, false, false, true, false))
+            .transition(fold_transition(still));
         // With more than one computer, the shown computer's groups go in its own
         // section, as a parked computer's projects do, so folding it hides them and
         // switching computers does not move them. New folder group stays in the
@@ -348,16 +400,10 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             .child(el().h(2.0))
             .child(crate::rail_hosts_view::sections(s, t, shown_rows, false))
             .child(el().h(12.0))
-            .child(shell::section_header(
-                t,
-                "Quick chats",
-                Some(
-                    shell::rail_button(t, &i::PLUS, "New quick chat", 20.0, 12.0, false)
-                        .key("rail-new-quick-chat")
-                        .on_press(|s: &mut State| s.open_new_quick_chat("quick-chats-header")),
-                ),
-            ))
-            .child(quick);
+            .child(shell::section_header(t, "Quick chats", Some(quick_action(t, quick_open, quick_count))));
+        if quick_open && quick_count > 0 {
+            body = body.child(quick);
+        }
     }
     body
 }

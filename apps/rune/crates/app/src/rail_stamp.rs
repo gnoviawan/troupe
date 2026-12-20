@@ -121,7 +121,7 @@ pub(crate) fn parts(s: &State, t: &'static Tokens, collapsed: bool, still: bool,
         ("projects", r.stamps.projects(&s.session.projects.store)),
         (
             "layout",
-            part(|h| (&s.layout.record.chats_hidden_by_project, &s.layout.record.worktree_pick_by_project, s.session.status == Status::Live, s.session.sidebar.generation).hash(h)),
+            part(|h| (&s.layout.record.chats_hidden_by_project, &s.layout.record.worktree_pick_by_project, s.layout.record.quick_chats_collapsed, s.session.status == Status::Live, s.session.sidebar.generation).hash(h)),
         ),
         ("chats", s.session.chats.rev()),
         ("ages", part(|h| s.session.chats.list().iter().for_each(|chat| crate::ids::age_parts(now, chat.last_activity_at).hash(h)))),

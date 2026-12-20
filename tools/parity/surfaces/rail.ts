@@ -313,6 +313,19 @@ export const RAIL: Surface[] = [
     ]
   },
   {
+    id: 'rail.quick-chats-fold',
+    area: 'rail',
+    title: 'Fold quick chats',
+    source: { journey: 'starter' },
+    roi: '[data-testid="shell-rail"]',
+    prepare: seedQuickChat,
+    steps: [
+      DASHBOARD,
+      step('b-fold', [click(label('Hide Quick chats'))]),
+      step('c-expand', [click(label('Show Quick chats'))])
+    ]
+  },
+  {
     id: 'rail.quick-chats-peek',
     area: 'rail',
     title: 'Quick chats peek',

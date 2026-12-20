@@ -169,6 +169,14 @@ impl State {
         self.layout_step(model::shell_layout::Event::SetProjectChatsHidden(project.to_owned(), serde_json::Value::Bool(expanded)));
     }
 
+    /// Folds or unfolds the Quick chats section on this device (`setQuickChatsCollapsed`).
+    /// Quick chats are deliberately not written to the shared sidebar layout.
+    pub fn toggle_quick_chats(&mut self) {
+        let collapsed = !self.layout.record.quick_chats_collapsed;
+        log::info!("[rail] {} quick chats", if collapsed { "collapse" } else { "expand" });
+        self.layout_step(model::shell_layout::Event::SetQuickChatsCollapsed(serde_json::Value::Bool(collapsed)));
+    }
+
     /// Collapse all (`true`) or Expand all (`false`) of the projects' chats (`foldAllProjects`).
     pub(crate) fn fold_all_projects(&mut self, collapsed: bool) {
         let ids: Vec<String> = self.session.projects.store.projects.iter().map(|p| p.id.clone()).collect();

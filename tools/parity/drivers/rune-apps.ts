@@ -272,6 +272,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'settings.auto-switch-risk',
   'rail.quick-chats-peek',
   'rail.quick-chat-delete',
+  'rail.quick-chats-fold',
   'notes.panel',
   // One Remote button and popover (build contract 2026-12-18 slice A): remote_access_popover*.rs.
   'remote.access',

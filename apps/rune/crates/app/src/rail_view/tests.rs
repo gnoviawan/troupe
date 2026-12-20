@@ -59,6 +59,107 @@ fn a_project_without_chats_has_no_chevron() {
     assert!(!present(&rt, "project-chats-toggle-p-b"));
 }
 
+/// A rail whose only chats are `n` quick chats, `q0` the newest.
+fn with_quick_chats(n: usize) -> Runtime<State> {
+    let chats = (0..n)
+        .map(|i| {
+            json!({
+                "sessionId": format!("q{i}"),
+                "projectId": "__unassigned__",
+                "kind": "quick",
+                "title": format!("Quick {i}"),
+                "createdAt": 1000.0 - i as f64,
+                "lastActivityAt": 1000.0 - i as f64,
+            })
+        })
+        .collect();
+    runtime_with(chats_state_with(0, chats), (1280.0, 800.0))
+}
+
+fn quick_listed(rt: &Runtime<State>) -> usize {
+    (0..20).filter(|i| present(rt, &format!("rail-chat-q{i}"))).count()
+}
+
+/// The newest write of this device's shell layout: the stored envelope.
+fn shell_layout_write(s: &State) -> Option<serde_json::Value> {
+    use client::ws::Command;
+    use troupe_protocol::ws::WsRequestType;
+    let key = s.device_key(model::shell_layout::KEY);
+    s.session.sync.sent.iter().rev().find_map(|command| match command {
+        Command::Call { kind: WsRequestType::StoreWrite, payload, .. }
+            if payload["key"].as_str() == Some(key.as_str()) =>
+        {
+            Some(payload["value"].clone())
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn the_quick_chats_chevron_folds_the_section_and_this_device_keeps_it() {
+    let mut rt = with_quick_chats(2);
+    assert_eq!(quick_listed(&rt), 2);
+    assert_eq!(label(&rt, "quick-chats-toggle").as_deref(), Some("Hide Quick chats"));
+    tap(&mut rt, "quick-chats-toggle");
+
+    assert_eq!(quick_listed(&rt), 0);
+    assert!(rt.state.layout.record.quick_chats_collapsed);
+    let written = shell_layout_write(&rt.state).expect("the fold is written to this device's shell layout");
+    assert_eq!(written["data"]["quickChatsCollapsed"], json!(true));
+    assert_eq!(label(&rt, "quick-chats-toggle").as_deref(), Some("Show Quick chats"));
+    assert!(present(&rt, "quick-chats-count"));
+
+    tap(&mut rt, "quick-chats-toggle");
+    assert_eq!(quick_listed(&rt), 2);
+    assert!(!rt.state.layout.record.quick_chats_collapsed);
+    let written = shell_layout_write(&rt.state).expect("the unfold is written to this device's shell layout");
+    assert_eq!(written["data"]["quickChatsCollapsed"], json!(false));
+    assert!(!present(&rt, "quick-chats-count"));
+}
+
+#[test]
+fn quick_chats_open_folded_when_this_device_already_folded_them() {
+    let mut state = chats_state_with(
+        0,
+        vec![json!({
+            "sessionId": "q0",
+            "projectId": "__unassigned__",
+            "kind": "quick",
+            "title": "Quick 0",
+            "lastActivityAt": 1000.0,
+        })],
+    );
+    state.layout.record.quick_chats_collapsed = true;
+    let rt = runtime_with(state, (1280.0, 800.0));
+    assert_eq!(quick_listed(&rt), 0);
+    assert_eq!(label(&rt, "quick-chats-toggle").as_deref(), Some("Show Quick chats"));
+    assert!(present(&rt, "quick-chats-count"));
+}
+
+#[test]
+fn an_empty_quick_chats_section_has_no_chevron_but_keeps_its_plus() {
+    let rt = with_quick_chats(0);
+    assert!(present(&rt, "rail-new-quick-chat"));
+    assert!(!present(&rt, "quick-chats-toggle"));
+}
+
+#[test]
+fn folding_quick_chats_uses_the_project_chat_fold_motion() {
+    let exiting = |rt: &Runtime<State>| {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some("quick-chats-collapse") && e.exiting)
+    };
+    let mut rt = with_quick_chats(2);
+    tap(&mut rt, "quick-chats-toggle");
+    assert!(exiting(&rt), "the quick chats fade out over the close");
+
+    let mut still = with_quick_chats(2);
+    still.set_system_reduced_motion(true);
+    still.frame(0.05);
+    tap(&mut still, "quick-chats-toggle");
+    assert!(!present(&still, "quick-chats-collapse"));
+    assert!(!exiting(&still), "nothing moves with reduced motion");
+}
+
 #[test]
 fn the_open_chat_past_the_limit_stays_listed_and_leaves_the_count() {
     assert!(row_shown(7, Some(7), false));
