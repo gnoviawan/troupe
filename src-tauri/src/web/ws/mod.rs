@@ -721,6 +721,8 @@ mod host_ticket_route_tests;
 #[cfg(test)]
 mod mcp_install_route_tests;
 #[cfg(test)]
+mod secret_route_tests;
+#[cfg(test)]
 mod list_sessions_tests;
 #[cfg(test)]
 mod pairing_peer_tests;

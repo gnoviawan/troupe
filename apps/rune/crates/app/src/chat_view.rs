@@ -645,6 +645,7 @@ fn pending_question<'s>(s: &'s State, session_id: &str) -> Option<&'s model::acp
 /// transcript's column, 12 points above and 24 below.
 fn question_dock(s: &State, t: &'static Tokens, q: &model::acp::approvals::PendingQuestion, place: ui::composer::view::Place) -> El {
     let phone = place == ui::composer::view::Place::Phone;
+    if q.question_id.starts_with("secret:") { return crate::secret_card::card(s, t, q, phone); }
     let picked = s.session.chat.reader.picks.of(&q.question_id);
     col()
         .key(format!("question-dock-{}", q.session_id))

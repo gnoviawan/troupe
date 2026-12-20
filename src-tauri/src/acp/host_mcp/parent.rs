@@ -37,6 +37,7 @@ mod comu;
 mod mcp_install;
 mod read_chat;
 mod routes;
+mod secrets;
 mod subagents;
 mod worker_chats;
 pub use ask::IdleSignal;
@@ -106,6 +107,7 @@ pub struct HostPlanServer {
     /// `ask_user` calls waiting for the user, keyed by their `q-` question id
     /// (the id the renderer answers with). Removed on answer, cancel or drop.
     pending_asks: Mutex<HashMap<String, PendingAsk>>,
+    pending_secrets: Mutex<HashMap<String, secrets::PendingSecret>>,
     /// The sub-agent orchestrator, wired by `orchestrator::install` (or a
     /// test). An orchestrated child's `ask_user` enqueues its question wake
     /// here; absent, no question wake is raised. Weak: the engine owns the
@@ -168,6 +170,7 @@ impl HostPlanServer {
             sessions: Mutex::new(HashMap::new()),
             active_turns: routes::TurnRoutes::default(),
             pending_asks: Mutex::new(HashMap::new()),
+            pending_secrets: Mutex::new(HashMap::new()),
             orchestrator: Mutex::new(None),
             pending_installs: Mutex::new(HashMap::new()),
             finished_installs: Mutex::new(VecDeque::new()),
@@ -868,6 +871,19 @@ impl HostPlanServer {
                     hung_up,
                 )
                 .await
+            }
+            FrameKind::SecretRequest => {
+                self.secret_request(
+                    &auth.agent_id,
+                    &real_session_id,
+                    &card_session_id,
+                    req.secret_request,
+                    hung_up,
+                )
+                .await
+            }
+            FrameKind::SecretExec | FrameKind::SecretList => {
+                self.secret_operation(&card_session_id, req, hung_up).await
             }
             FrameKind::AskUser => {
                 let Some(input) = req.ask else {

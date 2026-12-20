@@ -61,6 +61,7 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
             | "answer_question"
             | "respond_elicitation"
             | "answer_mcp_install"
+            | "answer_secret"
     ) {
         return None;
     }

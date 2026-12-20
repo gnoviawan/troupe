@@ -330,6 +330,7 @@ mod limits;
 #[cfg(test)]
 mod limits_tests;
 mod mcp_card;
+mod secret_card;
 #[cfg(test)]
 mod mcp_card_tests;
 mod mcp_catalog;

@@ -782,6 +782,8 @@ export interface AcpTransport {
     values?: string[],
     options?: CommandCallOptions
   ): Promise<void>
+  /** Credential card answer. The value goes to the host keychain and is never journaled. */
+  answerSecret(questionId: string, sessionId: string, value: string | null): Promise<void>
   /** Chat MCP install decision. `secretValues` stay off the command journal. */
   answerMcpInstall(request: {
     requestId: string

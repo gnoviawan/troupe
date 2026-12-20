@@ -40,6 +40,7 @@ use crate::acp::host_mcp::{
 
 mod automation;
 mod mcp_install;
+mod secrets;
 mod read_chat;
 mod subagents;
 mod worker_chats;
@@ -143,6 +144,7 @@ impl TermulPlanServer {
             + Self::read_chat_tool_router()
             + Self::worker_chats_tool_router()
             + Self::mcp_install_tool_router()
+            + Self::secrets_tool_router()
             + Self::subagent_tool_router();
         for tool in canvas_tools::tools() {
             tool_router.add_route(canvas_route(tool));

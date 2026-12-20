@@ -56,6 +56,7 @@ impl Shared {
 /// What a pending call's reply is for.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Pending {
+    SecretAnswer(String),
     ReadLayout,
     /// The shared sidebar layout (`sidebar_sync`).
     ReadSidebarLayout,
@@ -1370,6 +1371,7 @@ impl State {
                         .map_err(|e| format!("{}: {}", e.code, e.message)),
                 );
             }
+            Pending::SecretAnswer(id) => self.credential_card_replied(&id, result),
             Pending::Host(what) => {
                 if let Err(e) = result {
                     log::warn!("[app] {what} failed: {}: {}", e.code, e.message);

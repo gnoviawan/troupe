@@ -243,6 +243,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   respond_permission: ['command', 'payload'],
   answer_question: ['command', 'payload'],
   answer_mcp_install: ['command', 'never'],
+  answer_secret: ['command', 'never'],
   browser_stop: ['idempotent', null],
   create_session: ['create', 'entity'],
   load_session: ['command', 'payload'],

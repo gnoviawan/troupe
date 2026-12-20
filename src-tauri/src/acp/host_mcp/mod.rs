@@ -34,6 +34,7 @@ pub mod mcp_install;
 pub mod parent;
 pub mod presence;
 pub mod read_chat;
+pub mod secrets;
 pub mod subagent_tools;
 pub mod worker_chats;
 
@@ -47,6 +48,8 @@ mod gateway_harness;
 mod mcp_install_tests;
 #[cfg(test)]
 mod read_chat_tests;
+#[cfg(test)]
+mod secrets_tests;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -214,6 +217,9 @@ pub enum FrameKind {
     /// `ask_user` tool call (issue #784): the parent shows the question panel
     /// and holds the reply until the user answers or the call is cancelled.
     AskUser,
+    SecretRequest,
+    SecretExec,
+    SecretList,
     /// A figcraft control-protocol call from the canvas `Bridge` backend,
     /// routed to the renderer that holds the session's project canvas.
     Canvas,
@@ -423,6 +429,10 @@ pub struct FrameRequest {
     /// The question of an `AskUser` frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<TermulAskUserInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_request: Option<secrets::RequestInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_exec: Option<secrets::ExecInput>,
     /// figcraft method of a `Canvas` frame (`engine.execute`, `node.get`, …).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canvas_method: Option<String>,

@@ -584,3 +584,40 @@ fn string_map(value: Option<&Value>) -> std::collections::BTreeMap<String, Strin
         .filter_map(|(key, item)| item.as_str().map(|text| (key.clone(), text.to_string())))
         .collect()
 }
+
+/// Sensitive answers bypass the command ledger and all agent responders.
+pub(super) fn handle_answer_secret(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
+    let Some(request) = payload.get("questionId").and_then(Value::as_str) else {
+        return WsReply::err(id, WsErrorCode::Unsupported, "questionId required");
+    };
+    let Some(session) = payload.get("sessionId").and_then(Value::as_str) else {
+        return WsReply::err(id, WsErrorCode::Unsupported, "sessionId required");
+    };
+    if !(remote_approver(env, Some(session)).qualifies()
+        || (env.carrier == Carrier::Ipc && !env.subscriptions.clients_for(session).is_empty()))
+    {
+        return WsReply::err(
+            id,
+            WsErrorCode::PermissionDenied,
+            "authenticated session approver required",
+        );
+    }
+    let value = match payload.get("value") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => Some(value.as_str()),
+        _ => {
+            return WsReply::err(
+                id,
+                WsErrorCode::Unsupported,
+                "value must be a string or null",
+            )
+        }
+    };
+    match env.acp.answer_secret(request, session, value) {
+        Ok(()) => WsReply::ok(id, Some(json!({}))),
+        Err(error) => {
+            log::warn!("[agent-secrets] answer rejected");
+            WsReply::err(id, WsErrorCode::Unsupported, error)
+        }
+    }
+}

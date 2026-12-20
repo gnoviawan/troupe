@@ -19,6 +19,7 @@ wire_enum! {
         // Chat approval of an MCP install. The payload may carry secret field
         // values, so the host does not ledger it.
         AnswerMcpInstall = "answer_mcp_install",
+        AnswerSecret = "answer_secret",
         // Stop agent browsing for a session (desktop parity with the
         // `browser_stop` Tauri command); only an authenticated client of the
         // session may send it.

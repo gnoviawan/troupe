@@ -291,6 +291,7 @@ impl HostPlanServer {
             let _ = ask.responder.send(AskOutcome::Cancelled);
         }
         self.cancel_mcp_installs_for_session(real_session_id);
+        self.cancel_secrets(real_session_id);
     }
 
     /// Register how to reset the idle deadline of `agent_id`'s sessions.
