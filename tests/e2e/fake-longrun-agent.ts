@@ -94,6 +94,8 @@
  * - With it (Claude 0.78 native form): `subagent_spawned` on the chat, the
  *   subagents' traffic under their own session ids, and a
  *   `subagent_state_update` when each one ends (the first at about 45 %).
+ * With `[DOCK]` too, the dock content goes out first (the Android dead-ui flow
+ * opens a changed file's diff and a subagent from the same turn).
  *
  * `[BG_TAIL:<seconds>]` with `[SUBAGENTS]`: the RFD subagent form (Claude
  * 0.90+), sent whether or not the host advertised the capability (the host
@@ -1302,6 +1304,7 @@ function handle(msg: JsonRpcMessage): void {
       }
       const subagentSec = subagentSeconds(p.prompt)
       if (subagentSec !== null && id !== undefined) {
+        if (promptText(p.prompt).includes('[DOCK]')) pushDock(sessionId)
         runSubagentTurn(id, sessionId, subagentSec, backgroundTailSeconds(p.prompt))
         return
       }

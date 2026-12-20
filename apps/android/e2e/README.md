@@ -72,6 +72,13 @@ Each lane screenshot in `android-e2e-screenshots`:
 
 Every flow that pairs also saves `<flow>/settings-cleartext-on.png`.
 
+Flows after the lanes:
+
+| Flow           | Covers                                                    | Screenshots                                                                                     |
+| -------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `chat-actions` | A chat row's Rename, Close and Delete; host default (M4)  | see the flow's header comment                                                                   |
+| `dead-ui`      | U01: a changed file opens its diff, a subagent opens as a chat, no row that does nothing | `diff`, `diff-next`, `subagent`, `subagent-back`, `more-sheet`, `switcher`, `drawer`; video `U01-review.mp4` in the logs artifact |
+
 ## Add a flow
 
 1. Create `flows/<name>.yaml` with `appId: ${APP_ID}`. Start it with
