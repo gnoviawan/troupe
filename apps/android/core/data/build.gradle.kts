@@ -57,8 +57,15 @@ dependencies {
     add("kspAndroidHostTest", libs.androidx.room.compiler)
 }
 
-// The Keychain tests need the booted simulator's securityd. A standalone spawn (the default) has
-// no keychain and every SecItem call returns errSecNotAvailable, so run on the booted device.
+// The Keychain tests need the booted simulator's securityd: a standalone spawn (the default) has
+// no keychain (errSecNotAvailable). The simulator reads a binary's entitlements from its
+// `__TEXT,__entitlements` section, as Xcode writes for simulator builds; without a keychain
+// access group every SecItem call returns errSecMissingEntitlement.
 tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
     standalone.set(false)
+}
+kotlin.iosSimulatorArm64 {
+    binaries.withType<org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable>().configureEach {
+        linkerOpts("-sectcreate", "__TEXT", "__entitlements", file("src/iosTest/test.entitlements").absolutePath)
+    }
 }
