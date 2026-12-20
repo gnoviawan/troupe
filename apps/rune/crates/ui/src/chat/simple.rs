@@ -17,7 +17,9 @@ pub(super) fn rows(messages: &[ChatMessage]) -> Vec<Row> {
                 key: m.id.clone(),
                 kind: RowKind::User(index),
             });
-        } else if timeline::has_visible_message(std::slice::from_ref(m)) {
+        } else if timeline::has_visible_message(std::slice::from_ref(m))
+            || (m.streaming && index + 1 == messages.len())
+        {
             replies.push((rows.len(), index));
             rows.push(Row {
                 key: m.id.clone(),

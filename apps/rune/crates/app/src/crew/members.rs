@@ -66,6 +66,11 @@ impl State {
     }
 
     pub fn open_crew_member(&mut self, id: &str) {
+        if self.crew.loaded && !self.crew.members.iter().any(|m| m.id == id) {
+            self.crew.member_chat = MemberChat::Idle;
+            self.open_crew_page(CrewPage::Today);
+            return;
+        }
         self.open_crew_page(CrewPage::Member { id: id.into() });
         if matches!(&self.crew.member_chat, MemberChat::Opening { member_id, .. } if member_id == id)
         {

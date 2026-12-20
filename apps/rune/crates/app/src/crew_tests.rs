@@ -351,3 +351,49 @@ fn restoring_a_member_place_preserves_code_mode_in_either_watch_order() {
         ));
     }
 }
+
+#[test]
+fn returning_to_crew_after_a_remembered_member_was_removed_opens_today() {
+    let mut s = State::default();
+    crate::crew::members_scene(&mut s);
+    s.open_crew_member("mia");
+    s.switch_workspace(model::crew::WorkspaceMode::Code);
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Crew,
+        scope: String::new(),
+        delta: json!({"members":[]}),
+    });
+    assert_eq!(s.crew.mode, model::crew::WorkspaceMode::Code);
+    let before = s
+        .session
+        .sync
+        .sent
+        .iter()
+        .filter(|c| {
+            matches!(
+                c,
+                client::ws::Command::Call {
+                    kind: troupe_protocol::ws::WsRequestType::CrewMemberOpenChat,
+                    ..
+                }
+            )
+        })
+        .count();
+    s.switch_workspace(model::crew::WorkspaceMode::Crew);
+    assert_eq!(s.crew.crew_page, model::crew::CrewPage::Today);
+    assert_eq!(
+        s.session
+            .sync
+            .sent
+            .iter()
+            .filter(|c| matches!(
+                c,
+                client::ws::Command::Call {
+                    kind: troupe_protocol::ws::WsRequestType::CrewMemberOpenChat,
+                    ..
+                }
+            ))
+            .count(),
+        before
+    );
+}

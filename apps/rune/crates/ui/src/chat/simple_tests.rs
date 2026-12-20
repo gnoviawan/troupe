@@ -40,3 +40,19 @@ fn plan_only_rows_are_hidden_and_final_copy_keeps_the_whole_turn() {
         Some("Checking files\n\nDone")
     );
 }
+
+#[test]
+fn the_last_empty_streaming_reply_keeps_its_caret_until_it_finishes() {
+    let mut messages: Vec<model::acp::types::ChatMessage> = vec![
+        serde_json::from_value(
+            json!({"id":"a","role":"agent","blocks":[],"streaming":true,"timestamp":0.0}),
+        )
+        .unwrap(),
+    ];
+    assert!(matches!(
+        simple::rows(&messages)[0].kind,
+        RowKind::Reply { index: 0, .. }
+    ));
+    messages[0].streaming = false;
+    assert!(simple::rows(&messages).is_empty());
+}
