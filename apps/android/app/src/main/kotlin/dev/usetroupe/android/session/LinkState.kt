@@ -79,7 +79,7 @@ sealed interface LinkState {
             is RefusalReason.HostIdMismatch -> Refused("This address answered as a different computer.")
             is RefusalReason.ProtocolMismatch -> Refused("This computer runs a Troupe version this app cannot talk to.")
             RefusalReason.InsecureRoute ->
-                Refused("This computer is only reachable over plain http, which this app does not use.")
+                Refused("This computer is only reachable over plain http. Turn on Allow plain LAN connections in Settings to use it.")
             is RefusalReason.InvalidRoute -> Refused("This computer has no address this phone can reach.")
             is RefusalReason.Unauthorized -> Refused(reason.message.ifBlank { "This computer refused the sign-in." })
         }

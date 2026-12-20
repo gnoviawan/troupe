@@ -1,9 +1,10 @@
 package dev.usetroupe.android
 
-import dev.usetroupe.android.connect.SignInPort
 import android.os.Build
+import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.core.data.domain.OfflineChats
 import dev.usetroupe.android.core.data.session.AppearanceSettings
+import dev.usetroupe.android.core.data.session.ConnectionSettings
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.nav.LastPlaceStore
@@ -19,6 +20,7 @@ interface AppGraph {
     val hosts: HostsPort
     val sessions: SessionPort
     val signIn: SignInPort
+    val settings: ConnectionSettings
 
     /** Connect sign-in pages to open in a Custom Tab. */
     val signInUrls: Flow<String>

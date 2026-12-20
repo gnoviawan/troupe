@@ -23,6 +23,7 @@ import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellViewModel
 import kotlinx.coroutines.launch
 
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
                     shell = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState) },
                     chat = viewModel { ChatViewModel(c.sessions, c.appState) },
                     launcher = viewModel { LauncherViewModel(c.sessions) },
+                    settings = viewModel { SettingsViewModel(c.settings) },
                 )
                 LaunchedEffect(hostsVm) {
                     hosts = hostsVm

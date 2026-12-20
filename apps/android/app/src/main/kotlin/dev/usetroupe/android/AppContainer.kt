@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.data.identity.InstallIdStore
 import dev.usetroupe.android.core.data.session.ConnectSessionStore
 import dev.usetroupe.android.core.data.session.ConnectivityNetworkMonitor
 import dev.usetroupe.android.core.data.session.DataStoreAppearanceSettings
+import dev.usetroupe.android.core.data.session.DataStoreConnectionSettings
 import dev.usetroupe.android.core.data.session.HostConnectionFactory
 import dev.usetroupe.android.core.data.session.HostSessionManager
 import dev.usetroupe.android.core.data.session.ProcessForegroundSignal
@@ -71,6 +72,9 @@ class AppContainer(context: Context) : AppGraph {
     /** Read before the first frame, so the app opens in the chosen theme. */
     override val appearance = runBlocking(Dispatchers.IO) { DataStoreAppearanceSettings.create(app) }
 
+    /** Read before the manager starts, so the first socket already follows the user's choice. */
+    override val settings = runBlocking(Dispatchers.IO) { DataStoreConnectionSettings.create(app) }
+
     private val credentials = RepositoryHostCredentialStore(hostRepository, db, hostKeys, installId)
     val enrollments = PendingEnrollments()
 
@@ -106,6 +110,7 @@ class AppContainer(context: Context) : AppGraph {
                 ?.takeUnless { it.isExpiredAt(System.currentTimeMillis()) }
                 ?.let { RelayBearer(it.sessionToken, it.connectUrl) }
         },
+        allowCleartextDirect = settings.allowCleartextDirect,
     )
 
     private val gateway = ClientConnectGateway(ConnectClient(httpClient = http))
