@@ -165,6 +165,7 @@ class Fixture {
     )
     await this.start()
     await this.seedAgent()
+    await this.seedOnboardingDone()
   }
 
   private async start(): Promise<void> {
@@ -216,6 +217,30 @@ class Fixture {
         baseRevision: current.revision ?? 0
       })
       console.log(`[fixture] registered ${SEED.agent.configId}`)
+    } finally {
+      ws.close()
+    }
+  }
+
+  /**
+   * Onboarding already done, so the app opens straight into the workspace: the
+   * first-run gate shows whenever a fresh host has no projects and no
+   * `onboardingCompletedAt`, and the Crew drive is not a test of the wizard.
+   */
+  private async seedOnboardingDone(): Promise<void> {
+    const ws = await Ws.open()
+    try {
+      const key = 'shared/lww/settings/app'
+      const current = await ws.request<{ revision?: number }>('store_read', { key })
+      await ws.request('store_write', {
+        key,
+        value: {
+          _version: 1,
+          data: { onboardingCompletedAt: '2026-01-01T00:00:00Z' }
+        },
+        baseRevision: current.revision ?? 0
+      })
+      console.log('[fixture] onboarding marked complete')
     } finally {
       ws.close()
     }

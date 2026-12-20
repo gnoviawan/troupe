@@ -218,6 +218,15 @@ jobs:
             rune-bin/troupe-rune \
             "$RUNNER_TEMP/rune-crew-e2e-artifacts"
 
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/rune-crew-e2e-artifacts/summary.md" ]; then
+            cat "$RUNNER_TEMP/rune-crew-e2e-artifacts/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'The drive did not produce summary.md; the artifact logs carry the failure.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Upload Crew live E2E artifacts
         if: always()
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0

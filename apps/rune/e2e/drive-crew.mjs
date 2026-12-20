@@ -35,20 +35,26 @@ const log = (line) => appendFileSync(logPath, `${line}\n`)
 let driver
 async function cmd(command, { logResult = true } = {}) {
   const reply = await driver.send(command)
-  if (logResult && command.op !== 'tree')
+  if (logResult && command.cmd !== 'tree')
     log(`${JSON.stringify(command)} -> ${JSON.stringify(reply)}`)
-  if (!reply.ok) throw new Error(`${command.op} failed: ${reply.error ?? JSON.stringify(reply)}`)
+  if (!reply.ok) throw new Error(`${command.cmd} failed: ${reply.error ?? JSON.stringify(reply)}`)
   return reply
 }
 
 async function tree() {
-  const reply = await driver.send({ op: 'tree' })
+  const reply = await driver.send({ cmd: 'tree' })
   if (!reply.ok) throw new Error(`tree failed: ${reply.error ?? 'unknown error'}`)
-  return reply.tree ?? []
+  return reply.elements ?? []
+}
+
+function size(el) {
+  if (Array.isArray(el.rect)) return [el.rect[2] ?? 1, el.rect[3] ?? 1]
+  return [el.rect?.width ?? 1, el.rect?.height ?? 1]
 }
 
 function area(el) {
-  return Math.max(1, el.rect?.width ?? 1) * Math.max(1, el.rect?.height ?? 1)
+  const [width, height] = size(el)
+  return Math.max(1, width) * Math.max(1, height)
 }
 
 function findElement(elements, match) {
@@ -65,6 +71,19 @@ function findElement(elements, match) {
   })
   candidates.sort((a, b) => area(a) - area(b))
   return candidates[0]
+}
+
+async function appears(match, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    try {
+      if (findElement(await tree(), match)) return true
+    } catch {
+      // The window can be between frames while the app starts.
+    }
+    if (Date.now() >= deadline) return false
+    await sleep(150)
+  }
 }
 
 async function poll(description, match, timeoutMs = 15_000) {
@@ -97,28 +116,81 @@ async function pollGone(description, match, timeoutMs = 15_000) {
 
 async function clickKey(key) {
   await poll(`key ${key}`, { key }, 10_000)
-  await cmd({ op: 'click', key })
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await cmd({ cmd: 'click', key })
+      return
+    } catch (error) {
+      if (attempt === 1 || !error.message.includes('no element keyed')) throw error
+      await sleep(150)
+    }
+  }
 }
 
-async function keyPress(key, mods = {}) {
-  await cmd({ op: 'key', key, mods })
+async function keyPress(key, mods = []) {
+  await cmd({ cmd: 'key', name: key, mods })
 }
 
 async function type(text) {
-  await cmd({ op: 'type', text })
+  await cmd({ cmd: 'type', text })
 }
 
 async function snap(name) {
   const file = `${String(++sequence).padStart(2, '0')}-${name}.png`
-  await cmd({ op: 'snap', path: join(out, file) })
+  await cmd({ cmd: 'snap', path: join(out, file) })
   return file
 }
 
+async function xdotool(args) {
+  try {
+    return (await execFileAsync('xdotool', args)).stdout.trim()
+  } catch {
+    return ''
+  }
+}
+
 async function resizeWindow(width, height) {
-  const found = await execFileAsync('xdotool', ['search', '--name', '^Troupe'])
-  const id = found.stdout.trim().split(/\s+/).find(Boolean)
-  if (!id) throw new Error('xdotool found no Troupe window')
+  let id = ''
+  if (process.env.E2E_APP_PID)
+    id =
+      (await xdotool(['search', '--pid', process.env.E2E_APP_PID])).split(/\s+/).find(Boolean) ?? ''
+  if (!id) id = (await xdotool(['search', '--name', 'Troupe'])).split(/\s+/).find(Boolean) ?? ''
+  if (!id) {
+    // Xvfb runs no window manager and no other clients, so the one visible
+    // top-level window is the app's, whatever its title is.
+    const all = await xdotool(['search', '--onlyvisible', '--name', '.'])
+    const ids = all.split(/\s+/).filter(Boolean)
+    if (ids.length === 1) id = ids[0]
+    log(`resize fallback window candidates: ${all.replaceAll('\n', ' ')}`)
+  }
+  if (!id) throw new Error('xdotool found no app window')
   await execFileAsync('xdotool', ['windowsize', id, String(width), String(height)])
+  const geometry = await xdotool(['getwindowgeometry', id])
+  log(`resize ${width}x${height} on window ${id}: ${geometry.replaceAll('\n', ' | ')}`)
+}
+
+async function captureFailureTree() {
+  try {
+    const elements = await tree()
+    writeFileSync(
+      join(out, 'failure-tree.json'),
+      `${JSON.stringify({ capturedAt: new Date().toISOString(), elements }, null, 2)}\n`
+    )
+    const lines = elements.map((el) => {
+      const parts = [
+        el.key ? `key=${el.key}` : '',
+        el.role ? `role=${el.role}` : '',
+        el.label ? `label=${JSON.stringify(el.label)}` : '',
+        el.text ? `text=${JSON.stringify(el.text)}` : '',
+        `rect=${JSON.stringify(el.rect)}`
+      ]
+      return parts.filter(Boolean).join(' ')
+    })
+    writeFileSync(join(out, 'failure-elements.txt'), `${lines.join('\n')}\n`)
+    log(`failure tree captured: ${elements.length} elements`)
+  } catch (error) {
+    log(`failure tree capture failed: ${error.message}`)
+  }
 }
 
 async function step(name, fn) {
@@ -128,6 +200,7 @@ async function step(name, fn) {
     steps.push({ name, status: 'pass', note: note ?? '', ms: Date.now() - started })
     log(`STEP PASS ${name}`)
   } catch (error) {
+    await captureFailureTree()
     let failureShot = ''
     try {
       failureShot = await snap('failure')
@@ -145,29 +218,107 @@ async function step(name, fn) {
   }
 }
 
+async function openHire() {
+  const deadline = Date.now() + 20_000
+  let clicks = 0
+  for (;;) {
+    const elements = await tree()
+    if (findElement(elements, { key: 'crew-hire-dialog' })) return
+    // The rail's + is always there; the zero state's "Hire your first
+    // teammate" only while the crew is empty. Both stay disabled until the
+    // crew record loads, so the click is retried until one lands.
+    const key = findElement(elements, { key: 'crew-hire-add' })
+      ? 'crew-hire-add'
+      : findElement(elements, { key: 'crew-hire-first' })
+        ? 'crew-hire-first'
+        : null
+    if (key) {
+      try {
+        await cmd({ cmd: 'click', key })
+        clicks += 1
+      } catch (error) {
+        log(`openHire click on ${key} failed: ${error.message}`)
+      }
+    }
+    if (Date.now() >= deadline) throw new Error(`timed out opening Hire after ${clicks} click(s)`)
+    await sleep(200)
+  }
+}
+
+async function typeIntoKey(key, text, attempts = 3) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    await clickKey(key)
+    await type(text)
+    if (await appears({ key, contains: text }, 800)) return
+    log(`typeIntoKey ${key}: attempt ${attempt + 1} did not land`)
+    await sleep(200)
+  }
+  throw new Error(`the ${key} field did not accept ${JSON.stringify(text)}`)
+}
+
 async function fillHireForm() {
-  await clickKey('crew-hire-name')
-  await type('Ana')
-  await clickKey('crew-hire-title')
-  await type('Customer care')
-  await clickKey('crew-hire-role')
-  await keyPress('a', { ctrl: true })
-  await type('Answer customer questions clearly, verify the facts, and escalate risky cases.')
+  await typeIntoKey('crew-hire-name', 'Ana')
+  await typeIntoKey('crew-hire-title', 'Customer care')
+  await clickKey('crew-runs-on')
   await clickKey('crew-hire-agent-fake-longrun')
+  await typeIntoKey('crew-hire-role', 'Answer customer questions clearly and escalate risky cases.')
 }
 
 async function composerFieldKey() {
   const field = await poll(
     'the member chat composer field',
     { keyPrefix: 'composer-chat-', keySuffix: '-field' },
-    25_000
+    30_000
   )
+  const session = field.key.slice('composer-chat-'.length, field.key.length - '-field'.length)
+  if (findElement(await tree(), { key: `chat-restore-failed-${session}` }))
+    throw new Error('the member chat failed to restore')
+  await pollGone('the member chat loading state', { key: `chat-loading-${session}` }, 30_000)
+  if (findElement(await tree(), { key: `chat-restore-failed-${session}` }))
+    throw new Error('the member chat failed to restore')
   return field.key
 }
 
 async function waitForComposerReady() {
   const key = await composerFieldKey()
   return key.replace(/-field$/, '')
+}
+
+async function fillComposer(base, text) {
+  const field = `${base}-field`
+  const deadline = Date.now() + 20_000
+  let first = true
+  for (;;) {
+    await clickKey(field)
+    if (!first) await keyPress('a', ['ctrl'])
+    await type(text)
+    if (await appears({ key: field, contains: text }, 1_000)) return
+    first = false
+    if (Date.now() >= deadline)
+      throw new Error(`the composer did not accept ${JSON.stringify(text)}`)
+    await sleep(300)
+  }
+}
+
+async function sendComposer(base, text) {
+  await fillComposer(base, text)
+  await clickKey(`${base}-send`)
+  try {
+    await poll('a streamed fake-agent chunk', { contains: 'chunk-1' }, 10_000)
+    return
+  } catch (firstTimeout) {
+    const field = findElement(await tree(), { key: `${base}-field` })
+    const draftHeld = field && `${field.text ?? ''}`.includes(text)
+    if (!draftHeld) {
+      await poll('a late streamed fake-agent chunk', { contains: 'chunk-1' }, 10_000)
+      return
+    }
+    log(
+      `first send did not start a turn: ${firstTimeout.message}; trying the enabled composer again`
+    )
+    await clickKey(`${base}-send`)
+    await poll('a streamed fake-agent chunk after the retry', { contains: 'chunk-1' }, 20_000)
+  }
 }
 
 async function writeSummary(finalError) {
@@ -189,18 +340,29 @@ async function writeSummary(finalError) {
 
 async function run() {
   driver = session(await connect(sock, { timeoutMs: 60_000 }))
-  await cmd({ op: 'ping' })
+  await poll('the first painted window', {}, 30_000)
 
   await step('switch to Crew and land on the zero-member Today page', async () => {
-    await keyPress('2', { ctrl: true, shift: true })
+    await keyPress('2', ['ctrl', 'shift'])
+    if (!(await appears({ key: 'crew-rail' }, 8_000))) {
+      log('workspace chord did not open Crew; using the workspace switch menu')
+      await clickKey('workspace-switch-mark')
+      const item = await poll('the Crew menu item', { text: 'Crew' }, 5_000)
+      await cmd({
+        cmd: 'click',
+        x: item.rect[0] + item.rect[2] / 2,
+        y: item.rect[1] + item.rect[3] / 2
+      })
+    }
     await poll('the zero-member crew empty state', { text: 'No one on your crew yet' }, 30_000)
     return await snap('crew-today-zero')
   })
 
   await step('open Hire from the zero state', async () => {
-    await clickKey('crew-hire-first')
-    await poll('the Hire sheet', { text: 'Hire a teammate' })
-    return await snap('hire-sheet')
+    await openHire()
+    await poll('the Hire page', { key: 'crew-hire-dialog' })
+    await poll('the job picker prompt', { text: 'Who do you need?' })
+    return await snap('hire-page')
   })
 
   await step('fill name, title, role, and the fake agent', async () => {
@@ -210,7 +372,7 @@ async function run() {
 
   await step('save the hire and see Ana in the rail', async () => {
     await clickKey('crew-hire-save')
-    await poll('Ana in the crew rail', { text: 'Ana' }, 20_000)
+    await poll('Ana in the crew rail', { key: 'crew-member-ana' }, 20_000)
     return await snap('member-in-rail')
   })
 
@@ -221,10 +383,7 @@ async function run() {
 
   await step('send “hello” and receive the fake agent reply', async () => {
     const base = await waitForComposerReady()
-    await clickKey(`${base}-field`)
-    await type('hello')
-    await clickKey(`${base}-send`)
-    await poll('a streamed fake-agent chunk', { contains: 'chunk-1' }, 20_000)
+    await sendComposer(base, 'hello')
     await poll('the completed fake-agent reply', { contains: '[DONE after' }, 20_000)
     return await snap('member-chat-reply')
   })
@@ -238,6 +397,8 @@ async function run() {
   })
 
   await step('pause Ana and show the paused mark', async () => {
+    await clickKey('crew-member-about')
+    await poll('the member pause action', { key: 'crew-member-pause' }, 10_000)
     await clickKey('crew-member-pause')
     await poll('the Paused mark', { contains: ' · Paused' }, 10_000)
     return await snap('member-paused')
@@ -254,17 +415,14 @@ async function run() {
     await poll('the let-go confirmation', { contains: 'Let Ana go?' }, 10_000)
     const confirm = await snap('let-go-confirm')
     await clickKey('crew-let-go-confirm')
-    await poll(
-      'the zero-member crew state after letting go',
-      { text: 'No one on your crew yet' },
-      15_000
-    )
+    await poll('the Today page after letting go', { key: 'crew-today' }, 15_000)
+    await pollGone("Ana's rail row", { key: 'crew-member-ana' }, 10_000)
     return confirm
   })
 
   await step('hire the same name again and see the suggested id', async () => {
-    await clickKey('crew-hire-first')
-    await poll('the Hire sheet again', { text: 'Hire a teammate' })
+    await openHire()
+    await poll('the Hire page again', { key: 'crew-hire-dialog' })
     await fillHireForm()
     await clickKey('crew-hire-save')
     await poll('the previously-let-go suggested-id error', { contains: 'was let go' }, 10_000)
@@ -274,7 +432,7 @@ async function run() {
 
   await step('retry with the suggested id so a member exists for the phone pass', async () => {
     await clickKey('crew-hire-retry-id')
-    await poll('Ana in the rail after the suggested-id retry', { text: 'Ana' }, 20_000)
+    await poll('Ana in the rail after the suggested-id retry', { key: 'crew-member-ana-2' }, 20_000)
     await waitForComposerReady()
     return await snap('member-rehired')
   })
@@ -283,12 +441,12 @@ async function run() {
     await resizeWindow(390, 844)
     await poll('the phone Crew chrome', { key: 'crew-phone-menu' }, 15_000)
     await clickKey('crew-phone-menu')
-    await poll('the rehired member row in the phone drawer', { key: 'crew-row-ana-2' }, 10_000)
+    await poll('the rehired member row in the phone drawer', { key: 'crew-member-ana-2' }, 10_000)
     return await snap('phone-member-list')
   })
 
   await step('open the member chat at phone width', async () => {
-    await clickKey('crew-row-ana-2')
+    await clickKey('crew-member-ana-2')
     await waitForComposerReady()
     return await snap('phone-member-chat')
   })

@@ -35,3 +35,13 @@ VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x900x24
 ```
 
 `workflow_dispatch` runs the same workflow without opening a PR and accepts a `reason` input so the run records why it was started.
+
+## How to add a flow
+
+Every step lives in `drive-crew.mjs`, one file, as a `step('name', async () => { ... })` block in run order:
+
+1. Drive with the helpers: `clickKey` for a keyed control, `typeIntoKey` for a keyed field (it verifies the text landed), `keyPress` for a chord, `poll`/`pollGone` for an assertion, `snap` for the screenshot. The wire protocol is serde-tagged `cmd`: `tree`, `click` (by `key` or `x`/`y`), `type`, `key` (`name` + `mods`), `snap`. `tree` answers `{ elements: [...] }` where each element is `{ key, role, label, text, rect: [x, y, w, h], focused }`.
+2. Assert on stable keys and labels, never pixel positions. Crew keys are in `apps/rune/crates/app/src/crew/` (`crew-member-{id}`, `crew-hire-save`, `crew-mode-Simple`, ...); a chat composer's field and send are `composer-chat-{sessionId}-field`/`-send`.
+3. End the block with `return await snap('short-name')` so the artifact keeps `NN-short-name.png` in step order. Steps that can only be captured, not asserted, still snap; they fail only on a crash or a timeout.
+
+When the Crew UI changes, update the keys and labels in `drive-crew.mjs`; nothing else in the lane depends on them.

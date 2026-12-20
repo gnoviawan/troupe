@@ -73,7 +73,7 @@ RUST_LOG=info \
 "$(realpath "$APP_BIN")" >"$OUT/app-stdout.log" 2>&1 &
 app_pid=$!
 
-node "$REPO_ROOT/apps/rune/e2e/drive-crew.mjs" "$OUT/driver.sock" "$OUT"
+E2E_APP_PID="$app_pid" node "$REPO_ROOT/apps/rune/e2e/drive-crew.mjs" "$OUT/driver.sock" "$OUT"
 status=$?
 if [[ $status -ne 0 ]] && ! kill -0 "$app_pid" 2>/dev/null; then
   echo "troupe-rune exited during the drive" >&2
