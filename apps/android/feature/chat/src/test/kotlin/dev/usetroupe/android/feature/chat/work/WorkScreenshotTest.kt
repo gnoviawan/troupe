@@ -126,7 +126,7 @@ class WorkScreenshotTest {
     @Test fun longTurnEdits() = chat("d-long-turn_edits", WorkFakes.longTurn, busy = false, title = "Add dark mode to settings") {
         composeRule.onNodeWithText("Worked for 4m 10s").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Edited 3 files").performClick()
+        composeRule.onNodeWithText("Edited 3 files", substring = true).performClick()
     }
 
     @Test fun subagentDetail() = chat(
