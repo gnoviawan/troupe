@@ -7,13 +7,69 @@
 //! and Space pick (Rune's `focus_group` on a `menu`). Right on a row with a submenu opens it,
 //! as Radix's `SubTrigger` does. Escape and a press outside close the top menu only; focus
 //! returns to the trigger.
+//!
+//! A submenu also opens when the pointer rests on its row for [`SUBMENU_HOVER_DELAY`], as
+//! Radix's `SubTrigger` opens on pointer move. One submenu is open at a time: a submenu that has
+//! an [`Menu::on_close`] closes when the pointer rests on another row of its parent, or that row
+//! is pressed, or Right opens a sibling. A pass across a row shorter than the delay does nothing,
+//! so the pointer can cross rows on its way into the open submenu; inside the submenu, or
+//! outside the menu, the submenu stays open until another parent row is hovered.
 
-use rune::{El, PointerPress, col, el, icon, row, text};
+use std::time::Duration;
+
+use rune::{BoolHandler, El, KeyHandler, PointerPress, TxHandler, col, el, icon, row, text};
 use theme::Tokens;
 
 use super::floating::{Placement, anchor};
 use super::{Close, popover_surface};
 use crate::type_::sans;
+
+/// How long the pointer rests on a row before its submenu opens, or before a sibling's open
+/// submenu closes. Short enough to feel immediate, long enough that crossing a row on the way
+/// into an open submenu does not swap it.
+pub const SUBMENU_HOVER_DELAY: Duration = Duration::from_millis(100);
+
+/// How a parent menu closes one of its open submenus from a sibling row: the pointer resting on
+/// it, a press on it, or Right on it (which opens the sibling's own submenu).
+#[derive(Clone)]
+struct Dismiss {
+    hover: BoolHandler,
+    press: TxHandler,
+    right: KeyHandler,
+}
+
+impl Dismiss {
+    fn new<S: 'static>(f: impl Fn(&mut S) + Clone + 'static) -> Dismiss {
+        let (hover, press, right) = (f.clone(), f.clone(), f);
+        Dismiss {
+            hover: BoolHandler::new(move |s: &mut S, inside: bool, _: &mut rune::Tx| {
+                if inside {
+                    hover(s);
+                }
+            }),
+            press: TxHandler::new(move |s: &mut S, _: &mut rune::Tx| press(s)),
+            right: KeyHandler::new(move |s: &mut S, k: &rune::KeyEvent, _: &mut rune::Tx| {
+                if k.key == rune::Key::Right && plain(k) {
+                    right(s);
+                }
+                false
+            }),
+        }
+    }
+}
+
+/// Runs `f` once the pointer has rested on the row (`build` gives it the wait).
+fn on_enter<S: 'static, F: Fn(&mut S, &mut rune::Tx) + 'static>(f: std::rc::Rc<F>) -> BoolHandler {
+    BoolHandler::new(move |s: &mut S, inside: bool, tx: &mut rune::Tx| {
+        if inside {
+            f(s, tx);
+        }
+    })
+}
+
+fn plain(k: &rune::KeyEvent) -> bool {
+    !k.mods.shift && !k.mods.cmd && !k.mods.ctrl && !k.mods.alt
+}
 
 pub enum MenuEntry {
     Label(String),
@@ -36,8 +92,11 @@ pub struct MenuItem {
     destructive: bool,
     disabled: bool,
     submenu: Option<Box<Menu>>,
-    /// Binds the row's pick; `true` when the row opens a submenu, so Right picks it too.
-    select: Option<Box<dyn FnOnce(El, bool) -> El>>,
+    /// Binds the row's pick. The flags: the row opens a submenu, so Right picks it too; and
+    /// resting the pointer on it picks it too (no [`MenuItem::on_hover_open`] of its own).
+    select: Option<Box<dyn FnOnce(El, bool, bool) -> El>>,
+    /// Opens the submenu when the pointer rests on the row, in place of `select`.
+    hover_open: Option<BoolHandler>,
     help: Option<String>,
     description: Option<String>,
 }
@@ -56,6 +115,7 @@ impl MenuItem {
             disabled: false,
             submenu: None,
             select: None,
+            hover_open: None,
             help: None,
             description: None,
         }
@@ -110,7 +170,9 @@ impl MenuItem {
         self.disabled = d;
         self
     }
-    /// Opens `menu` beside this row; this row's `on_select` opens it.
+    /// Opens `menu` beside this row; this row's `on_select` opens it, on a press, on Right and
+    /// when the pointer rests on the row. Give `menu` an [`Menu::on_close`] so hovering another
+    /// row of this menu closes it.
     pub fn submenu(mut self, menu: Menu) -> Self {
         self.submenu = Some(Box::new(menu));
         self
@@ -121,12 +183,11 @@ impl MenuItem {
     /// `on_select` with the frame's `Tx`, for a row that copies or moves focus.
     pub fn on_select_tx<S: 'static>(mut self, f: impl Fn(&mut S, &mut rune::Tx) + 'static) -> Self {
         let f = std::rc::Rc::new(f);
-        self.select = Some(Box::new(move |e: El, opens: bool| {
+        self.select = Some(Box::new(move |e: El, opens: bool, hovers: bool| {
             let e = if opens {
                 let open = f.clone();
                 e.chain_on_key(move |s: &mut S, k: &rune::KeyEvent, tx: &mut rune::Tx| {
-                    let plain = !k.mods.shift && !k.mods.cmd && !k.mods.ctrl && !k.mods.alt;
-                    if k.key == rune::Key::Right && plain {
+                    if k.key == rune::Key::Right && plain(k) {
                         open(s, tx);
                         return true;
                     }
@@ -135,12 +196,22 @@ impl MenuItem {
             } else {
                 e
             };
-            e.on_press(move |s: &mut S, tx: &mut rune::Tx| f(s, tx))
+            let e = if hovers { e.chain_on_hover_change_handler(on_enter(f.clone())) } else { e };
+            // Chained: a sibling's open submenu closes first (`build`).
+            e.chain_on_press(TxHandler::new(move |s: &mut S, tx: &mut rune::Tx| f(s, tx)))
         }));
         self
     }
 
-    fn build(self, t: &Tokens, key: String, layer: &mut Vec<El>) -> El {
+    /// What resting the pointer on a submenu row does, when it differs from a pick: a pick that
+    /// moves focus into the submenu (Radix does that from the keyboard, not the pointer).
+    pub fn on_hover_open<S: 'static>(mut self, f: impl Fn(&mut S, &mut rune::Tx) + 'static) -> Self {
+        self.hover_open = Some(on_enter(std::rc::Rc::new(f)));
+        self
+    }
+
+    /// `siblings`: how to close the parent's other open submenus.
+    fn build(self, t: &Tokens, key: String, layer: &mut Vec<El>, siblings: &[Dismiss]) -> El {
         let c = &t.colors;
         let ink = if self.destructive { c.destructive } else { c.foreground };
         let role = if self.checked.is_some() || self.switch.is_some() { "menuitemcheckbox" } else { "menuitem" };
@@ -219,7 +290,7 @@ impl MenuItem {
             if sub.open {
                 e = e.fill(c.foreground.alpha(0.06));
                 let mut deeper = Vec::new();
-                let surface = sub.surface(t, &mut deeper);
+                let surface = sub.surface(t, &mut deeper, true);
                 layer.push(anchor(surface, &key, Placement::RightStart, 4.0));
                 layer.extend(deeper);
             }
@@ -227,11 +298,26 @@ impl MenuItem {
         if let Some(h) = self.help {
             e = e.help(h);
         }
+        // Resting on this row closes a sibling's open submenu, and opens this row's own.
+        let hover_opens = opens && (self.select.is_some() || self.hover_open.is_some()) && !self.disabled;
+        if hover_opens || !siblings.is_empty() {
+            e = e.hover_delays(SUBMENU_HOVER_DELAY, Duration::ZERO);
+        }
+        for sibling in siblings {
+            e = e.chain_on_hover_change_handler(sibling.hover.clone()).chain_on_press(sibling.press.clone());
+            if opens {
+                e = e.chain_on_key_handler(sibling.right.clone());
+            }
+        }
         if self.disabled {
             return e.opacity(0.5);
         }
+        let own_hover = self.hover_open.is_some();
+        if let (true, Some(hover)) = (opens, self.hover_open) {
+            e = e.chain_on_hover_change_handler(hover);
+        }
         match self.select {
-            Some(select) => select(e, opens),
+            Some(select) => select(e, opens, opens && !own_hover),
             None => e,
         }
     }
@@ -250,6 +336,8 @@ pub struct Menu {
     at: Option<PointerPress>,
     name: Option<String>,
     close: Option<Close>,
+    /// The same close request, for the parent menu of a submenu (a sibling row closes it).
+    dismiss: Option<Dismiss>,
 }
 
 impl Menu {
@@ -264,6 +352,7 @@ impl Menu {
             at: None,
             name: None,
             close: None,
+            dismiss: None,
         }
     }
     /// The menu's accessible name: its trigger's text, as `aria-labelledby` gives it.
@@ -313,12 +402,18 @@ impl Menu {
         self.at = p;
         self
     }
+    /// Closes the menu: Escape and a press outside. On a submenu it is what closes it when the
+    /// pointer rests on another row of its parent (a submenu is not modal: Escape there closes
+    /// the whole menu, as in Radix).
     pub fn on_close<S: 'static>(mut self, f: impl Fn(&mut S) + Clone + 'static) -> Self {
+        self.dismiss = Some(Dismiss::new(f.clone()));
         self.close = Some(Close::new(f));
         self
     }
 
-    fn surface(self, t: &Tokens, layer: &mut Vec<El>) -> El {
+    /// The menu's surface; a `nested` one (a submenu) is not modal, so its parent's rows keep
+    /// taking the pointer while it is open.
+    fn surface(self, t: &Tokens, layer: &mut Vec<El>, nested: bool) -> El {
         let c = &t.colors;
         let key = self.key;
         let mut frame = col()
@@ -334,20 +429,33 @@ impl Menu {
         if let Some(n) = self.name {
             frame = frame.label(n);
         }
+        // The open submenus' close requests, by entry, for their siblings' rows.
+        let open_subs: Vec<(usize, Dismiss)> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, entry)| match entry {
+                MenuEntry::Item(item) => item.submenu.as_ref().filter(|sub| sub.open).and_then(|sub| sub.dismiss.clone()).map(|d| (i, d)),
+                _ => None,
+            })
+            .collect();
         for (i, entry) in self.entries.into_iter().enumerate() {
             frame = frame.child(match entry {
                 MenuEntry::Label(l) => crate::paint::pad(row(), [8.0, 8.0, 4.0, 8.0])
                     .key(format!("label{i}"))
                     .child(text(l).font(sans(12.0, 500.0, 16.8)).color(c.muted_foreground)),
                 MenuEntry::Separator => el().key(format!("sep{i}")).h(0.5).mt(4.0).mb(4.0).ml(-4.0).mr(-4.0).fill(c.border).role("separator"),
-                MenuEntry::Item(item) => item.build(t, format!("{key}-item{i}"), layer),
+                MenuEntry::Item(item) => {
+                    let siblings: Vec<Dismiss> = open_subs.iter().filter(|(at, _)| *at != i).map(|(_, d)| d.clone()).collect();
+                    item.build(t, format!("{key}-item{i}"), layer, &siblings)
+                }
                 MenuEntry::Custom(e) => e,
             });
         }
         let frame = popover_surface(t, frame, 12.0);
         match self.close {
-            Some(close) => close.surface(frame),
-            None => frame,
+            Some(close) if !nested => close.surface(frame),
+            _ => frame,
         }
     }
 
@@ -369,7 +477,7 @@ impl Menu {
         let placement = if context { Placement::BottomStart } else { self.placement };
         // Submenus anchor to rows inside this surface, so they mount after it.
         let mut subs = Vec::new();
-        let surface = self.surface(t, &mut subs).focus_return(&anchor_key);
+        let surface = self.surface(t, &mut subs, false).focus_return(&anchor_key);
         layer.push(anchor(surface, &anchor_to, placement, gap));
         layer.extend(subs);
         trigger
@@ -383,7 +491,7 @@ impl Menu {
         }
         let placement = self.placement;
         let mut subs = Vec::new();
-        let surface = self.surface(t, &mut subs).focus_return(anchor_to);
+        let surface = self.surface(t, &mut subs, false).focus_return(anchor_to);
         layer.push(anchor(surface, anchor_to, placement, 4.0));
         layer.extend(subs);
     }

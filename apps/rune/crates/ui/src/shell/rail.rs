@@ -152,10 +152,21 @@ pub fn project_badge(t: &Tokens, name: &str, color: &str, size: f32) -> El {
         )
 }
 
+/// How far before the name box's end the hover actions start (`fade-before-row-actions`):
+/// two 20 px buttons and a 4 px gap, plus 4 px of air.
+pub const ROW_ACTIONS_CLEAR: f32 = 48.0;
+/// The fade's length before [`ROW_ACTIONS_CLEAR`].
+const ROW_ACTIONS_FADE: f32 = 20.0;
+
 /// A project row: `lead` (the 16 px project icon, or its chats chevron) and name, then
 /// `trailing` (the row's actions). The collapsed rail shows the lead alone, plain whether or
 /// not it is `active`. A press on the picked worktree's branch runs `on_branch` (the
 /// worktree switcher).
+///
+/// `actions`: the row draws hover actions over the name box's end (`Some`, with whether they
+/// show at rest: keyboard focus or an open menu). The name then fades out
+/// [`ROW_ACTIONS_CLEAR`] points before the box's end while they show, as React's
+/// `group-hover:fade-before-row-actions`, so the actions need no backdrop of their own.
 #[allow(clippy::too_many_arguments)]
 pub fn project_row<S: 'static>(
     t: &Tokens,
@@ -165,6 +176,7 @@ pub fn project_row<S: 'static>(
     collapsed: bool,
     trailing: Option<El>,
     worktree: Option<&str>,
+    actions: Option<bool>,
     on_branch: impl Fn(&mut S) + 'static,
 ) -> El {
     let c = &t.colors;
@@ -188,45 +200,91 @@ pub fn project_row<S: 'static>(
         // `ProjectIconItem`: the open project is plain on the collapsed rail too (Paper 1BU1).
         return e;
     }
-    let e = match worktree {
-        // `RailWorktreeBranch`: the name keeps its own width (it shrinks only when the two
-        // together overflow), and the branch takes what is left. `label_text` grows from a
-        // zero basis, so the name needs a plain, content-sized text here or it collapses to 0.
-        Some(branch) => e
-            .child(
-                text(name.to_owned())
-                    .font(sans(12.0, 500.0, 16.0))
-                    .color(c.secondary_foreground)
-                    .single_line()
-                    .truncate()
-                    .min_w(0.0),
-            )
-            .child(
+    let e = match actions {
+        None => e.children(name_parts(t, name, worktree, Some(on_branch), true, false)),
+        Some(shown) => {
+            // The name as it rests (cut with "…"), and the same name faded out before the
+            // actions, crossfaded by the row's hover. The faded copy is drawn only.
+            let rest = row().key("rail-project-name").grow(1.0).min_w(0.0).gap(8.0).items_center();
+            let faded = row()
+                .key("rail-project-name-faded")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .items_center()
+                .a11y_hidden()
+                .group_opacity(if shown { 1.0 } else { 0.0 }, 1.0)
+                .child(
+                    row()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h_full()
+                        .mr(ROW_ACTIONS_CLEAR)
+                        .gap(8.0)
+                        .items_center()
+                        .clip_fade_x_edges(0.0, ROW_ACTIONS_FADE)
+                        .children(name_parts(t, name, worktree, None::<fn(&mut S)>, false, true)),
+                );
+            e.child(
                 row()
-                    .key("worktree-branch")
-                    .role("button")
+                    .key("rail-project-name-box")
                     .grow(1.0)
                     .min_w(0.0)
-                    .gap(4.0)
+                    .h_full()
                     .items_center()
-                    .label(format!("Worktree: {branch}. Switch worktree"))
-                    .on_press(on_branch)
-                    .child(icon(&theme::icons::GIT_BRANCH, 10.0).color(c.muted_foreground).a11y_hidden())
                     .child(
-                        text(branch.to_owned())
-                            .font(sans(12.0, 400.0, 16.0))
-                            .color(c.muted_foreground)
-                            .single_line()
-                            .truncate()
-                            .min_w(0.0),
-                    ),
-            ),
-        None => e.child(label_text(t, name, 500.0)),
+                        rest.group_opacity(if shown { 0.0 } else { 1.0 }, 0.0)
+                            .children(name_parts(t, name, worktree, Some(on_branch), true, true)),
+                    )
+                    .child(faded),
+            )
+        }
     };
     match trailing {
         Some(trailing) => e.child(trailing),
         None => e,
     }
+}
+
+/// The project name, and after it the picked worktree's branch (`RailWorktreeBranch`): the
+/// name keeps its own width (it shrinks only when the two together overflow), and the branch
+/// takes what is left. `label_text` grows from a zero basis, so beside a branch the name is a
+/// plain, content-sized text or it collapses to 0. `cut`: end a long text with "…"; otherwise
+/// it runs on for a fade to clip. A branch with no `on_branch` is drawn only. `lit`: the name
+/// turns to the foreground ink while the row is hovered (`group-hover:text-foreground`).
+fn name_parts<S: 'static, F: Fn(&mut S) + 'static>(
+    t: &Tokens,
+    name: &str,
+    worktree: Option<&str>,
+    on_branch: Option<F>,
+    cut: bool,
+    lit: bool,
+) -> Vec<El> {
+    let c = &t.colors;
+    let ink = |e: El| if lit { e.group_color(c.foreground) } else { e };
+    let line = |e: El| {
+        let e = e.single_line().min_w(0.0);
+        if cut { e.truncate() } else { e }
+    };
+    let Some(branch) = worktree else {
+        let name = ink(text(name.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground));
+        return vec![line(name).grow(1.0)];
+    };
+    let mut pick = row()
+        .key(if on_branch.is_some() { "worktree-branch" } else { "worktree-branch-faded" })
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(4.0)
+        .items_center()
+        .child(icon(&theme::icons::GIT_BRANCH, 10.0).color(c.muted_foreground).a11y_hidden())
+        .child(line(text(branch.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)));
+    if let Some(on_branch) = on_branch {
+        pick = pick.role("button").label(format!("Worktree: {branch}. Switch worktree")).on_press(on_branch);
+    }
+    vec![
+        line(ink(text(name.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground))),
+        pick,
+    ]
 }
 
 /// A square rail action: `side` 28 (`sm`) or 32 (`base`) with a 14 px glyph, or 20 for a

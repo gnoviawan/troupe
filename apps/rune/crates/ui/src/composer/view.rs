@@ -20,6 +20,11 @@ use super::foot::{phone_strip, worktree};
 use super::menu::{Item, Row, Section};
 use super::{Attachment, Pill};
 use crate::overlay::{HoverCard, Menu, MenuItem, Placement};
+
+/// The add hook's word for the pointer resting on "Troupe tools": open its submenu, focus stays.
+pub const TOOLS_HOVER: &str = "tools-hover";
+/// The add hook's word for closing the Troupe tools submenu (another add-menu row was hovered).
+pub const TOOLS_CLOSE: &str = "tools-close";
 use crate::paint::{pad, shadows};
 use crate::type_::sans;
 use crate::{Button, ButtonSize, ButtonVariant};
@@ -82,7 +87,9 @@ pub struct Hooks<S> {
     pub add_menu: OnFlag<S>,
     /// The phone's + opens the host's Add to chat sheet instead of the menu.
     pub add_sheet: Act<S>,
-    /// An add-menu row: `@`, `/`, a tool id, or `attach`.
+    /// An add-menu row: `@`, `/`, a tool id, or `attach`; `tools` opens the Troupe tools
+    /// submenu with focus in it, [`TOOLS_HOVER`] opens it under the pointer, [`TOOLS_CLOSE`]
+    /// closes it.
     pub add: OnAdd<S>,
     /// The agent chip: open its menu (true) or close it.
     pub agent: OnFlag<S>,
@@ -431,7 +438,12 @@ fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, lay
     let mut tools = Menu::new(format!("{}-tools", spec.key))
         .label("Ask the agent to use")
         .width(256.0)
-        .open(spec.tools_open);
+        .open(spec.tools_open)
+        // Resting on another row of the add menu closes it.
+        .on_close({
+            let add = hooks.add.clone();
+            move |s: &mut S| add(s, TOOLS_CLOSE, &mut Tx::default())
+        });
     for tool in super::wire::TOOLS {
         tools = tools.item(
             MenuItem::new(tool.label)
@@ -458,7 +470,9 @@ fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, lay
                 .icon(&i::WRENCH)
                 .disabled(spec.disabled)
                 .submenu(tools)
-                .on_select_tx(pick("tools")),
+                .on_select_tx(pick("tools"))
+                // The pointer opens it without taking focus into it, as Radix's `SubTrigger`.
+                .on_hover_open(pick(TOOLS_HOVER)),
         )
         .open(spec.add_open)
         .on_close(move |s: &mut S| close(s, false))

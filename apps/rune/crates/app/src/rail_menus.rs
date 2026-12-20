@@ -81,6 +81,8 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let mut moves = Menu::new(MOVE_MENU)
         .width(192.0)
         .open(s.overlays.is_open(MOVE_MENU))
+        // Resting on another row of the project menu closes it (one submenu at a time).
+        .on_close(|s: &mut State| s.close(MOVE_MENU))
         .item({
             let id = id.clone();
             MenuItem::new("No group (root)")
@@ -149,7 +151,8 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let shell_item = (!shells.is_empty()).then(|| {
         let mut detected = Menu::new(SHELL_MENU)
             .width(192.0)
-            .open(s.overlays.is_open(SHELL_MENU));
+            .open(s.overlays.is_open(SHELL_MENU))
+            .on_close(|s: &mut State| s.close(SHELL_MENU));
         for shell in shells {
             let path = shell.path.clone();
             let project_id = id.clone();
@@ -271,7 +274,8 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     // checkbox, and Import project picks a folder straight away.
     let mut add = Menu::new(GROUP_ADD_MENU)
         .width(192.0)
-        .open(s.overlays.is_open(GROUP_ADD_MENU));
+        .open(s.overlays.is_open(GROUP_ADD_MENU))
+        .on_close(|s: &mut State| s.close(GROUP_ADD_MENU));
     for project in s.session.projects.store.projects.iter().filter(|p| p.is_archived != Some(true)) {
         let project_id = project.id.clone();
         let target = gid.clone();
@@ -571,7 +575,8 @@ fn move_to_folder(
 ) -> MenuItem {
     let mut moves = Menu::new(CHAT_FOLDER_MOVE_MENU)
         .width(192.0)
-        .open(s.overlays.is_open(CHAT_FOLDER_MOVE_MENU));
+        .open(s.overlays.is_open(CHAT_FOLDER_MOVE_MENU))
+        .on_close(|s: &mut State| s.close(CHAT_FOLDER_MOVE_MENU));
     if !arrange.folders.is_empty() {
         let none = chat_id.to_owned();
         moves = moves.item(
@@ -970,6 +975,10 @@ impl State {
 #[cfg(test)]
 #[path = "rail_menus_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "rail_submenus_tests.rs"]
+mod submenu_tests;
 
 impl State {
     /// A group's projects, in its order (empty when the group is gone).
