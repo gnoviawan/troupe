@@ -314,6 +314,40 @@ describe('switchAgent (story 3)', () => {
     })
   }
 
+  it('QUICK_CHAT: a quick chat switches in its own folder, as a quick chat, with no warm-up', async () => {
+    mockHappyPathInvoke()
+    const folder = '/home/u/.troupe/quick-chats/q1'
+    useAcpStore.setState((s) => ({
+      sessions: {
+        ...s.sessions,
+        's-old': { ...s.sessions['s-old'], cwd: folder, projectId: '__unassigned__', kind: 'quick' }
+      }
+    }))
+
+    const armed = await useAcpStore.getState().armAgentSwitch('s-old', 'cfg-new')
+    expect(armed).toBe(true)
+    // No temporary session in the quick-chat folder: the host refuses one.
+    expect(Object.keys(useAcpStore.getState().preparedSessions)).toEqual([])
+
+    await useAcpStore.getState().sendPrompt('s-old', 'carry on')
+    await flushTurnEnd()
+
+    const creates = vi
+      .mocked(invoke)
+      .mock.calls.filter((c) => c[0] === 'acp_new_session')
+      .map((c) => c[1] as Record<string, unknown>)
+    expect(creates).toHaveLength(1)
+    expect(creates[0]).toMatchObject({ agentId: 'agent-new', cwd: folder, kind: 'quick' })
+    expect(creates[0]).not.toHaveProperty('projectId')
+    expect(creates[0]).not.toHaveProperty('ephemeral')
+    const spawn = vi.mocked(invoke).mock.calls.find((c) => c[0] === 'acp_spawn_agent')?.[1] as {
+      projectId: string | null
+    }
+    expect(spawn.projectId).toBeNull()
+    const next = useAcpStore.getState().sessions['s-new']
+    expect(next).toMatchObject({ kind: 'quick', projectId: '__unassigned__' })
+  })
+
   it('HAPPY_PATH: arms, sends, and lands the conversation on the new agent/session', async () => {
     mockHappyPathInvoke()
     // A pre-existing transcript so the handoff summary is non-trivial.

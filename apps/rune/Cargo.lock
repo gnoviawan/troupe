@@ -6601,6 +6601,7 @@ dependencies = [
  "js-sys",
  "log",
  "model",
+ "proptest",
  "regex-lite",
  "rune",
  "rune-kit",
