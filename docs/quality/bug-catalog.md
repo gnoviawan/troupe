@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 43, tested 20, todo 798.
+Progress on rows that aren't skipped: no property 2, partial 45, tested 20, todo 796.
 
 ## Rows
 
@@ -123,7 +123,7 @@ Progress on rows that aren't skipped: no property 2, partial 43, tested 20, todo
 | `983f776b4` | 2026-12-12 | #2748 | rune | in scope | todo |  |  | fix(rune): close ME4 follow-ups for downloads and chips (#2748) |
 | `f8321d4dd` | 2026-12-12 | #2780 | rune | in scope | partial | reopening a project opens exactly its saved folders under the root, in the root's spelling, each listed once, closing others; prefix siblings, the root and folders elsewhere stay closed; saved folders reopen the same set (tested). Canvas disk reload, Alt+comma and media tab restore: P1.2 | `exactly_the_saved_folders_under_the_root_open`, `saved_open_folders_reopen_the_same_folders` in `apps/rune/crates/model/src/explorer/restore_props_tests.rs` | fix(rune): canvas disk reload, Alt+comma settings and media tab restore (#2780) |
 | `3b8609859` | 2026-12-12 | #2781 | rune | in scope | todo |  |  | fix(rune): markdown document view mermaid controls, stats and heading sizes (#2781) |
-| `eab693c11` | 2026-12-12 | #2772 | rune | in scope | todo |  |  | fix(rune): notification titles, thread notes, sub-agent models and custom agent dialog (#2699) (#2772) |
+| `eab693c11` | 2026-12-12 | #2772 | rune | in scope | partial | Rune's ports of encodeURIComponent, encodeURI and decodeURIComponent (used by the context token and file links) follow ECMAScript: exactly the unreserved (and for encodeURI the reserved) characters kept, every other UTF-8 byte as upper-case %XX, decoding undoes either encoder, escapes decode in either hex case where JavaScript decodes them and fail where it throws (cut-off, overlong, surrogate, over U+10FFFF, bad escapes; measured with Bun), + stays + (tested). Notification titles, thread notes, sub-agent models and the custom agent dialog: not covered | `encode_uri_component_follows_the_spec`, `encode_uri_follows_the_spec`, `decoding_undoes_encoding`, `escapes_decode_where_javascript_decodes_them`, `a_bad_escape_does_not_decode` in `apps/rune/crates/model/src/composer/uri_props_tests.rs` | fix(rune): notification titles, thread notes, sub-agent models and custom agent dialog (#2699) (#2772) |
 | `6e81d5424` | 2026-12-12 | #2768 | rune | in scope | partial | an Overwrite drops the precondition for the next write, and Saved.wrote says whether a write landed (tested). Held saves across projects, discarded and deleted files, toasts in the app crate: P1.2 | `saves_reach_the_disk_one_write_at_a_time` in `apps/rune/crates/model/src/editor/save_props_tests.rs` | fix(rune): editor save follow-ups and held-save edge cases (#2768) |
 | `78d5813bb` | 2026-12-12 | #2774 | rune | in scope | todo |  |  | fix(rune): composer focus, narrow composer and phone sheet gaps (#2699) (#2774) |
 | `82c3c280d` | 2026-12-12 | #2769 | rune | in scope | todo |  |  | fix(rune): open the Connect fleet from the token screen and save web device keys only after IndexedDB commits (#2769) |
