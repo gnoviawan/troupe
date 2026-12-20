@@ -129,6 +129,34 @@ jobs:
             :core:terminal:iosSimulatorArm64Test --device "$UDID" \
             :core:data:iosSimulatorArm64Test --device "$UDID"
 
+      - name: Crashed test binaries
+        # A simulator test binary that dies on a signal leaves only "exited unexpectedly" in the
+        # XML; the host's crash report has the faulting thread's frames.
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, json, os
+          reports = sorted(glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/*.ips")), key=os.path.getmtime)
+          for path in [p for p in reports if "test" in os.path.basename(p)][-3:]:
+              print("==", path)
+              text = open(path).read()
+              _, _, body = text.partition("\n")
+              try:
+                  report = json.loads(body)
+              except ValueError:
+                  print(text[:6000])
+                  continue
+              images = report.get("usedImages", [])
+              print(report.get("procName"), report.get("exception"))
+              for thread in report.get("threads", []):
+                  if not thread.get("triggered"):
+                      continue
+                  for frame in thread.get("frames", [])[:80]:
+                      index = frame.get("imageIndex")
+                      image = images[index].get("name", "?") if index is not None and index < len(images) else "?"
+                      print(f"  {image}  {frame.get('symbol', hex(frame.get('imageOffset', 0)))}")
+          PY
+
       - name: The iOS Room processor wrote the committed schema
         # Both platforms' processors read the same common entities; the committed JSON is the
         # Android export, so a difference means iOS and Android disagree on the schema.

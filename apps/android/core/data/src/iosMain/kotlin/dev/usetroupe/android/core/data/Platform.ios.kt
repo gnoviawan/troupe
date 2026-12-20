@@ -21,9 +21,11 @@ internal actual fun parseUriParts(raw: String): UriParts? {
     return UriParts(components.scheme, userInfo, host, components.port?.intValue ?: -1)
 }
 
+// Not NSLog: Kotlin strings passed through its C varargs are not NSString objects, and the
+// `%@` formatter crashed the process on the first warning.
 internal actual fun platformWarn(tag: String, message: String, throwable: Throwable?) {
     val line = if (throwable == null) message else "$message: $throwable"
-    NSLog("%@: %@", tag, line)
+    println("W/$tag: $line")
 }
 
 internal actual class ConcurrentMap<K : Any, V : Any> actual constructor() {
