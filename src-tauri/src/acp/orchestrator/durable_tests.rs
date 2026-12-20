@@ -6,14 +6,15 @@ use std::sync::Arc;
 
 use tokio::runtime::Handle;
 
-use super::continue_prompt;
+use super::{continue_prompt, PendingEnd};
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::orchestrator::engine::OrchestratorEngine;
 use crate::acp::orchestrator::ledger::{LedgerEntry, LedgerState, RunLedgerStore, FILE_NAME};
-use crate::acp::orchestrator::run::{CallerRef, RunId, RunState, WaitOutcome};
+use crate::acp::orchestrator::run::{CallerRef, RunEnd, RunId, RunState, SendRequest, WaitOutcome};
 use crate::acp::orchestrator::send::send_tests::{
     harness, start_req, wait_settled, SendHarness, CHAT,
 };
+use crate::acp::orchestrator::TaskState;
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspace, SubagentWorkspaceMode};
 
 /// A second engine on the first one's data dir and manager: the host after
@@ -377,8 +378,13 @@ async fn an_unsaved_continue_claim_fails_the_run_without_sending() {
         .status(restored_caller(), Some(vec![run.clone()]))
         .unwrap();
     assert_eq!(status[0].state, RunState::Failed);
+    // The failure and the failed save, both.
     let error = status[0].error.clone().unwrap_or_default();
-    assert!(error.contains("could not be saved"), "{error}");
+    assert!(
+        error.contains("could not resume after the host restart"),
+        "{error}"
+    );
+    assert!(error.contains("this outcome could not be saved"), "{error}");
 }
 
 #[tokio::test]
@@ -406,54 +412,6 @@ fn break_ledger(data: &std::path::Path) {
     std::fs::create_dir_all(path.join("blocker")).unwrap();
 }
 
-fn mark_completed_unsaved(engine: &OrchestratorEngine, run: &RunId) {
-    let mut ledger = engine.ledger.lock();
-    let entry = ledger.runs.get_mut(run).unwrap();
-    entry.durability.pending_from = Some(RunState::Running);
-    entry.body = crate::acp::orchestrator::run::RunBody::Settled {
-        end: crate::acp::orchestrator::run::RunEnd::Completed,
-        at_ms: crate::acp::session_persistence::now_millis(),
-    };
-    entry.result = Some("the answer".to_string());
-}
-
-#[tokio::test]
-async fn an_end_is_not_observable_until_its_write_is_acknowledged() {
-    let data = tempfile::tempdir().unwrap();
-    let run = RunId("sub-000000000009".to_string());
-    let engine = restored_engine(data.path(), running_entry(run.as_str(), "chat-restored"));
-    mark_completed_unsaved(&engine, &run);
-
-    let status = engine
-        .status(restored_caller(), Some(vec![run.clone()]))
-        .unwrap();
-    assert_eq!(status[0].state, RunState::Running, "not on disk yet");
-    assert_eq!(status[0].result, None);
-
-    let waiting = {
-        let engine = Arc::clone(&engine);
-        let run = run.clone();
-        tokio::spawn(async move {
-            engine
-                .wait(restored_caller(), run, std::time::Duration::from_secs(10))
-                .await
-        })
-    };
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    assert!(
-        !waiting.is_finished(),
-        "a fresh wait does not see the end yet"
-    );
-
-    engine.publish_settled(std::slice::from_ref(&run), &Ok(()));
-    let WaitOutcome::Settled(summary) = waiting.await.unwrap().unwrap() else {
-        panic!("the acknowledged end resolves the wait");
-    };
-    assert_eq!(summary.state, RunState::Completed);
-    assert_eq!(summary.result.as_deref(), Some("the answer"));
-    assert_eq!(summary.error, None);
-}
-
 #[tokio::test]
 async fn an_end_the_disk_refuses_reaches_waiters_marked_not_saved() {
     let data = tempfile::tempdir().unwrap();
@@ -478,13 +436,19 @@ async fn an_end_the_disk_refuses_reaches_waiters_marked_not_saved() {
     let error = status[0].error.clone().unwrap_or_default();
     assert!(error.contains("could not be saved"), "{error}");
 
-    // The disk recovers: the next write carries the cancel.
+    // The disk recovers: the next write carries the cancel, and the run
+    // no longer says it was not saved.
     std::fs::remove_dir_all(data.path().join(FILE_NAME)).unwrap();
     engine
         .durable
         .commit(engine.durable.snapshot_now())
         .expect("the retry lands");
     assert_eq!(stored(data.path(), &run).state, LedgerState::Cancelled);
+    let status = engine
+        .status(restored_caller(), Some(vec![run.clone()]))
+        .unwrap();
+    assert_eq!(status[0].state, RunState::Cancelled);
+    assert_eq!(status[0].error, None);
 }
 
 #[tokio::test]
@@ -544,4 +508,164 @@ async fn closing_the_parent_chat_cancels_its_interrupted_runs() {
             .await,
         "a reopened chat does not resume it"
     );
+}
+
+/// Poll until `run` has an end whose write is out (held by the save gate).
+async fn until_ending(engine: &OrchestratorEngine, run: &RunId) {
+    for _ in 0..400 {
+        if engine
+            .ledger
+            .lock()
+            .runs
+            .get(run)
+            .is_some_and(|entry| entry.durability.ending.is_some())
+        {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the run never reached its end");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_graph_task_does_not_succeed_before_its_end_is_saved() {
+    let Some(test) = harness(true, false) else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let paused = test.engine.durable.save_gate.write().await;
+    let created = test
+        .engine
+        .create_tasks(
+            test.caller.clone(),
+            vec![crate::acp::orchestrator::TaskSpec {
+                key: "a".to_string(),
+                title: "Task a".to_string(),
+                task: "finish".to_string(),
+                agent: "mock-sub".to_string(),
+                workspace: SubagentWorkspaceMode::Shared,
+                model: None,
+                depends_on: Vec::new(),
+            }],
+        )
+        .await
+        .expect("the graph is valid");
+    let run = created[0].subagent_id.clone().expect("the task started");
+    until_ending(&test.engine, &run).await;
+
+    // The child finished; its end is not on disk. Neither read shows it.
+    let tasks = test.engine.list_tasks(&test.caller);
+    let status = test
+        .engine
+        .status(test.caller.clone(), Some(vec![run.clone()]))
+        .unwrap();
+    assert_eq!(tasks[0].state, TaskState::Running);
+    assert_eq!(tasks[0].ended_at, None);
+    assert_eq!(status[0].state, RunState::Running);
+    assert_eq!(status[0].result, None);
+    assert_eq!(stored(test._data.path(), &run).state, LedgerState::Running);
+
+    drop(paused);
+    let done = wait_settled(&test.engine, &test.caller, &run).await;
+    assert_eq!(done.state, RunState::Completed);
+    assert_eq!(
+        stored(test._data.path(), &run).state,
+        LedgerState::Completed
+    );
+    assert_eq!(
+        test.engine.list_tasks(&test.caller)[0].state,
+        TaskState::Succeeded
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_follow_up_during_a_delayed_save_waits_and_each_waiter_gets_its_own_turn() {
+    let Some(test) = harness(true, false) else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let paused = test.engine.durable.save_gate.write().await;
+    let run = test
+        .engine
+        .start(test.caller.clone(), start_req("finish"))
+        .await
+        .expect("run starts")
+        .run;
+    until_ending(&test.engine, &run).await;
+
+    let first_wait = {
+        let engine = Arc::clone(&test.engine);
+        let (caller, run) = (test.caller.clone(), run.clone());
+        tokio::spawn(async move {
+            engine
+                .wait(caller, run, std::time::Duration::from_secs(30))
+                .await
+        })
+    };
+    let follow_up = {
+        let engine = Arc::clone(&test.engine);
+        let caller = test.caller.clone();
+        let request = SendRequest {
+            subagent_id: run.0.clone(),
+            message: "second".to_string(),
+            interrupt: false,
+        };
+        tokio::spawn(async move { engine.send(caller, request).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        !follow_up.is_finished(),
+        "no new turn starts on an unsaved end"
+    );
+    assert!(!first_wait.is_finished(), "the end is not out yet");
+    assert_eq!(stored(test._data.path(), &run).state, LedgerState::Running);
+
+    drop(paused);
+    let WaitOutcome::Settled(first) = first_wait.await.unwrap().unwrap() else {
+        panic!("the saved end resolves the first wait");
+    };
+    assert_eq!(first.state, RunState::Completed);
+    assert_eq!(first.result.as_deref(), Some("turn1-done"));
+    let sent = follow_up
+        .await
+        .unwrap()
+        .expect("the follow-up resumes the saved run");
+    assert!(!sent.queued);
+
+    let second = wait_settled(&test.engine, &test.caller, &run).await;
+    assert_eq!(second.state, RunState::Completed);
+    assert_eq!(
+        second.result.as_deref(),
+        Some("reply:second loaded=true turns=2")
+    );
+    assert_eq!(
+        stored(test._data.path(), &run).state,
+        LedgerState::Completed
+    );
+}
+
+#[tokio::test]
+async fn an_end_for_a_transition_that_moved_on_changes_nothing() {
+    let data = tempfile::tempdir().unwrap();
+    let run = RunId("sub-000000000013".to_string());
+    let engine = restored_engine(data.path(), running_entry(run.as_str(), "chat-restored"));
+    let (pending, _) = {
+        let mut ledger = engine.ledger.lock();
+        let entry = ledger.runs.get_mut(&run).unwrap();
+        let begun = PendingEnd::begin(entry, RunEnd::Cancelled, 1, None).unwrap();
+        assert!(
+            PendingEnd::begin(entry, RunEnd::Completed, 2, None).is_none(),
+            "one end at a time"
+        );
+        // A later transition owns the run now.
+        entry.durability.ending = entry.durability.ending.map(|ending| ending + 1);
+        begun
+    };
+    let applied = engine.apply_end(&mut engine.ledger.lock(), &pending, None);
+    assert!(applied.is_none(), "the stale end is dropped");
+    assert!(engine.ledger.lock().runs[&run].is_interrupted());
 }

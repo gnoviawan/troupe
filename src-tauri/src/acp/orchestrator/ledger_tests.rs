@@ -81,7 +81,7 @@ fn a_run_round_trips_through_its_entry() {
 fn a_restored_running_entry_is_an_interrupted_run() {
     let run = entry("sub-a", LedgerState::Running, 100).to_run();
     assert!(run.is_interrupted());
-    let summary = run.summary();
+    let summary = run.summary(0);
     assert_eq!(
         summary.state,
         crate::acp::orchestrator::run::RunState::Interrupted
@@ -163,6 +163,25 @@ fn a_snapshot_keeps_the_store_owned_resume_fields() {
     assert_eq!(stored.state, LedgerState::Running);
     assert_eq!(stored.continued_boot.as_deref(), Some("boot-1"));
     assert_eq!(stored.resumes, 1);
+}
+
+#[test]
+fn a_deleted_chat_is_not_written_again() {
+    let store = RunLedgerStore::in_memory();
+    store.upsert(entry("sub-a", LedgerState::Running, 100), 1_000);
+    let mut other = entry("sub-b", LedgerState::Running, 100);
+    other.root_chat_id = "chat-2".to_string();
+    store.upsert(other, 1_000);
+    let write = store
+        .stage_remove_root("chat-1")
+        .expect("the chat had a run");
+    store.commit_logged(write);
+    assert!(store.get("sub-a").is_none());
+
+    // A run still live at the delete settles later: nothing of it comes back.
+    store.upsert(entry("sub-a", LedgerState::Completed, 100), 2_000);
+    assert!(store.get("sub-a").is_none());
+    assert_eq!(store.get("sub-b").unwrap().state, LedgerState::Running);
 }
 
 #[test]

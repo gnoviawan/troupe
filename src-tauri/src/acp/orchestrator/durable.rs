@@ -10,6 +10,11 @@
 //! [`continue_prompt`], once per boot (claimed on disk before it goes out).
 //! A run that cannot be resumed is failed with the reason, and its parent
 //! chat is woken through the usual wake path so it learns the outcome.
+//!
+//! Every end is persisted, then applied ([`PendingEnd`]): its ledger entry
+//! is written while the run in memory keeps its earlier state, and only
+//! then do readers, waiters, the task graph, cards and wakes see it. So no
+//! caller learns an outcome a crash could undo.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,9 +26,13 @@ use crate::acp::orchestrator::engine::OrchestratorEngine;
 use crate::acp::orchestrator::ledger::{ContinueClaim, LedgerEntry, LedgerState, LedgerWrite};
 use crate::acp::orchestrator::lifecycle::now_millis;
 use crate::acp::orchestrator::profiles::SubagentProfile;
-use crate::acp::orchestrator::run::{bounded, CallerRef, RunBody, RunEnd, RunId, SendRequest};
+use crate::acp::orchestrator::run::{
+    bounded, CallerRef, ChildRun, RunEnd, RunId, RunLedger, RunSummary, SaveWarning, SendRequest,
+};
 use crate::acp::orchestrator::send::HostResume;
+use crate::acp::orchestrator::tasks::TaskRunOutcome;
 use crate::acp::orchestrator::wake::{WakeNotice, WakeRun};
+use crate::acp::subagents::Subagent;
 
 /// The prompt an interrupted run is resumed with. It repeats the task: a
 /// host that died between creating the child's session and sending it the
@@ -262,49 +271,44 @@ impl OrchestratorEngine {
         Ok((config, profile, model))
     }
 
-    /// End a still-interrupted run `failed` with `reason`: resolve its
-    /// waiters, write the ledger, update its card when the parent chat has
-    /// an owner, and wake a depth-1 run's parent chat with the outcome.
+    /// End a still-interrupted run `failed` with `reason`: write the
+    /// ledger, then resolve its waiters, update its card when the parent
+    /// chat has an owner, and wake a depth-1 run's parent chat.
     pub(crate) async fn fail_interrupted(
         self: &Arc<Self>,
         run: &RunId,
         owner: Option<&AgentId>,
         reason: &str,
     ) {
-        let reason = bounded(reason, 512);
-        // Waiters and readers see the failure only once it is on disk.
-        let write;
+        let end = RunEnd::Failed(bounded(reason, 512));
+        let begun = {
+            let mut ledger = self.ledger.lock();
+            let entry = ledger.runs.get_mut(run).filter(|e| e.is_interrupted());
+            entry.and_then(|entry| {
+                let result = entry.result.clone();
+                PendingEnd::begin(entry, end, now_millis(), result)
+            })
+        };
+        let Some((pending, record)) = begun else {
+            return;
+        };
+        let warning = self.save_ends(vec![record]).await;
         let (root, record, notice) = {
             let mut ledger = self.ledger.lock();
-            let Some(entry) = ledger.runs.get_mut(run).filter(|e| e.is_interrupted()) else {
+            let Some(applied) = self.apply_end(&mut ledger, &pending, warning) else {
                 return;
             };
-            entry.durability.pending_from = Some(entry.summary().state);
-            entry.body = RunBody::Settled {
-                end: RunEnd::Failed(reason.clone()),
-                at_ms: now_millis(),
+            let Some(entry) = ledger.runs.get(run) else {
+                return;
             };
-            write = self
-                .durable
-                .stage_upsert(LedgerEntry::from_run(entry), now_millis());
-            let summary = entry.final_summary();
-            let notice = entry.parent_run.is_none().then(|| WakeNotice::Settled {
-                run: WakeRun {
-                    run_id: entry.run.clone(),
-                    title: entry.title.clone(),
-                    agent_name: entry.identity.name.clone(),
-                    agent_id: entry.identity.agent_id.clone(),
-                    config_id: entry.identity.config_id.clone(),
-                },
-                state: summary.state,
-                result: summary.result,
-                error: summary.error,
-                workspace: summary.workspace,
-                graph_line: None,
-            });
-            (entry.root.clone(), entry.record(), notice)
+            let notice = entry
+                .parent_run
+                .is_none()
+                .then(|| settled_notice(entry, applied.summary.clone()));
+            let staged = (entry.root.clone(), entry.record(), notice);
+            applied.wake();
+            staged
         };
-        let _ = self.persist_settled(std::slice::from_ref(run), write).await;
         log::warn!(
             "[orchestrator] run {} failed after the host restart",
             crate::logging::redact_session_id(run.as_str())
@@ -321,6 +325,74 @@ impl OrchestratorEngine {
         if let Some(notice) = notice {
             self.enqueue_and_deliver(root, notice);
         }
+    }
+}
+
+/// The wake notice of a run that just ended.
+pub(super) fn settled_notice(entry: &ChildRun, summary: RunSummary) -> WakeNotice {
+    WakeNotice::Settled {
+        run: WakeRun {
+            run_id: entry.run.clone(),
+            title: entry.title.clone(),
+            agent_name: entry.identity.name.clone(),
+            agent_id: entry.identity.agent_id.clone(),
+            config_id: entry.identity.config_id.clone(),
+        },
+        state: summary.state,
+        result: summary.result,
+        error: summary.error,
+        workspace: summary.workspace,
+        graph_line: None,
+    }
+}
+
+/// An end whose ledger entry is built but not applied: step 1 of persist,
+/// then apply. The run keeps its earlier state until `apply_end` runs with
+/// this end's transition.
+pub(super) struct PendingEnd {
+    pub(super) run: RunId,
+    transition: u64,
+    pub(super) end: RunEnd,
+    pub(super) at_ms: u64,
+    result: Option<String>,
+}
+
+/// An applied end's outcome and the waiters it resolves.
+#[must_use = "wake the waiters once the end is fully applied"]
+pub(super) struct Applied {
+    pub(super) summary: RunSummary,
+    waiters: Vec<tokio::sync::oneshot::Sender<RunSummary>>,
+}
+
+impl Applied {
+    /// Resolve every waiter with this end's outcome.
+    pub(super) fn wake(self) {
+        for waiter in self.waiters {
+            let _ = waiter.send(self.summary.clone());
+        }
+    }
+}
+
+impl PendingEnd {
+    /// Under the run lock: claim the run's next end and build its ledger
+    /// entry from the run as it is now. `None` when another end's write is
+    /// already out (the first end wins).
+    pub(super) fn begin(
+        entry: &mut ChildRun,
+        end: RunEnd,
+        at_ms: u64,
+        result: Option<String>,
+    ) -> Option<(Self, LedgerEntry)> {
+        let transition = entry.durability.begin_end()?;
+        let record = LedgerEntry::ended(entry, &end, at_ms, result.as_deref());
+        let pending = Self {
+            run: entry.run.clone(),
+            transition,
+            end,
+            at_ms,
+            result,
+        };
+        Some((pending, record))
     }
 }
 
@@ -365,98 +437,151 @@ impl OrchestratorEngine {
         saved
     }
 
-    /// Write staged terminal transitions of `runs`, then publish them:
-    /// clear their pending mark and wake their waiters. If the write still
-    /// failed after the retries, waiters are not left hanging: they get
-    /// the outcome with an error saying it was not saved and that a host
-    /// restart may run the subagent again.
-    pub(super) async fn persist_settled(
-        &self,
-        runs: &[RunId],
-        write: LedgerWrite,
-    ) -> Result<(), String> {
-        let saved = self.persist(write).await;
-        self.publish_settled(runs, &saved);
-        saved
+    /// Step 2 of an end, outside the run lock: write `records` with the
+    /// retries of [`Self::persist`]. Returns the warning to apply with when
+    /// the write still failed: waiters are not left hanging, they get the
+    /// outcome marked not saved.
+    pub(super) async fn save_ends(&self, records: Vec<LedgerEntry>) -> Option<SaveWarning> {
+        #[cfg(test)]
+        let _paused = self.durable.save_gate.read().await;
+        let write = self.durable.stage_upserts(records, now_millis());
+        let generation = write.generation();
+        let error = self.persist(write).await.err()?;
+        Some(save_warning(generation, &error))
     }
 
-    /// [`Self::persist_settled`] from a sync teardown: one attempt here; a
-    /// refused write is retried, and its runs published, on a task. The
-    /// dying driver gets its cards either way: its parent agent is gone.
-    pub(super) fn persist_teardown(self: &Arc<Self>, write: LedgerWrite, settled: Vec<RunId>) {
+    /// Step 3 of an end, under the run lock: settle the run. The caller
+    /// updates the task graph and stages cards and wakes from the same lock,
+    /// then resolves the waiters with [`Applied::wake`]. `None` when the run
+    /// is no longer at this end's transition: the stale apply changes nothing.
+    pub(super) fn apply_end(
+        &self,
+        ledger: &mut RunLedger,
+        pending: &PendingEnd,
+        warning: Option<SaveWarning>,
+    ) -> Option<Applied> {
+        let Some(entry) = ledger
+            .runs
+            .get_mut(&pending.run)
+            .filter(|entry| entry.durability.ending == Some(pending.transition))
+        else {
+            log::info!(
+                "[orchestrator] run {} moved on; a stale end was dropped",
+                crate::logging::redact_session_id(pending.run.as_str())
+            );
+            return None;
+        };
+        entry.durability.ending = None;
+        entry.settle(pending.end.clone(), pending.at_ms);
+        entry.result = pending.result.clone();
+        entry.durability.save_warning = warning;
+        Some(Applied {
+            summary: entry.summary(self.durable.on_disk()),
+            waiters: std::mem::take(&mut entry.waiters),
+        })
+    }
+
+    /// Steps 2 and 3 for a sync teardown (`on_agent_gone`): one write here.
+    /// When it lands, the ends apply now and their cards go back to the
+    /// dying driver. A refused write is retried on a task and its ends apply
+    /// after it; their cards are not sent, as the parent agent is gone.
+    pub(super) fn end_at_teardown(
+        self: &Arc<Self>,
+        pending: Vec<PendingEnd>,
+        records: Vec<LedgerEntry>,
+    ) -> Vec<(Subagent, Option<String>)> {
+        if pending.is_empty() {
+            return Vec::new();
+        }
+        let write = self.durable.stage_upserts(records, now_millis());
+        let generation = write.generation();
         match self.durable.commit(write) {
-            Ok(()) => self.publish_settled(&settled, &Ok(())),
+            Ok(()) => self.apply_teardown(&pending, None),
             Err(error) => {
                 log::warn!("[orchestrator] run ledger write failed at agent teardown: {error}");
                 let engine = Arc::clone(self);
                 self.handle.spawn(async move {
-                    let saved = engine.persist(engine.durable.snapshot_now()).await;
-                    engine.publish_settled(&settled, &saved);
+                    let warning = engine
+                        .persist(engine.durable.snapshot_now())
+                        .await
+                        .err()
+                        .map(|error| save_warning(generation, &error));
+                    let late = engine.apply_teardown(&pending, warning).len();
+                    log::info!(
+                        "[orchestrator] {late} run end(s) applied after the teardown; \
+                         their parent agent is gone, so no card was sent"
+                    );
                 });
+                Vec::new()
             }
         }
     }
 
-    /// See [`Self::persist_settled`]. A run a `subagent_send` resumed in
-    /// the meantime only loses its mark: its waiters wait for the new end.
-    pub(super) fn publish_settled(&self, runs: &[RunId], saved: &Result<(), String>) {
-        let mut waiters = Vec::new();
-        {
-            let mut ledger = self.ledger.lock();
-            for run in runs {
-                let Some(entry) = ledger.runs.get_mut(run) else {
-                    continue;
-                };
-                if entry.durability.pending_from.take().is_none() || entry.is_live() {
-                    continue;
-                }
-                entry.durability.save_error = saved.as_ref().err().map(|error| {
-                    bounded(
-                        &format!(
-                            "this outcome could not be saved ({error}); after a host \
-                             restart the subagent may run again"
-                        ),
-                        512,
-                    )
-                });
-                waiters.append(&mut entry.waiters);
-            }
+    fn apply_teardown(
+        &self,
+        pending: &[PendingEnd],
+        warning: Option<SaveWarning>,
+    ) -> Vec<(Subagent, Option<String>)> {
+        let mut ledger = self.ledger.lock();
+        let mut cards = Vec::new();
+        let mut roots = std::collections::BTreeSet::new();
+        for end in pending {
+            let Some(applied) = self.apply_end(&mut ledger, end, warning.clone()) else {
+                continue;
+            };
+            let Some(entry) = ledger.runs.get(&end.run) else {
+                continue;
+            };
+            let (_, record, content) = crate::acp::orchestrator::lifecycle::settle_card(entry);
+            cards.push((record, content));
+            let root = entry.root.clone();
+            self.note_task_graph_settle(
+                &root,
+                &end.run,
+                TaskRunOutcome::Cancelled { at_ms: end.at_ms },
+            );
+            roots.insert(root);
+            applied.wake();
         }
-        for waiter in waiters {
-            let _ = waiter.send(());
+        for root in roots {
+            ledger.evict_settled(&root);
         }
+        cards
     }
 
     /// End a still-interrupted run `cancelled`: fence off any host recovery
     /// already under way, write the ledger, then resolve its waiters. Its
     /// recovery task sees it is no longer interrupted and stops. Returns the
     /// card to send, when the run knows its parent agent; `None` when the
-    /// run is not interrupted.
+    /// run is not interrupted, or another end of it is being saved.
     pub(crate) async fn cancel_interrupted(
         &self,
         run: &RunId,
-    ) -> Option<Option<(AgentId, crate::acp::subagents::Subagent)>> {
-        let (card, write) = {
+    ) -> Option<Option<(AgentId, Subagent)>> {
+        let (pending, record) = {
             let mut ledger = self.ledger.lock();
             // A recovery that already reserved the run is cancelled with it.
             if let Some(start) = ledger.starting.get(run) {
                 start.cancel.cancel();
             }
             let entry = ledger.runs.get_mut(run).filter(|e| e.is_interrupted())?;
+            // The fence goes up before the write.
             entry.durability.recovery_epoch += 1;
-            entry.durability.pending_from = Some(entry.summary().state);
-            entry.body = RunBody::Settled {
-                end: RunEnd::Cancelled,
-                at_ms: now_millis(),
-            };
-            let write = self
-                .durable
-                .stage_upsert(LedgerEntry::from_run(entry), now_millis());
-            let card = (!entry.parent_agent.0.is_empty())
-                .then(|| (entry.parent_agent.clone(), entry.record()));
-            (card, write)
+            let result = entry.result.clone();
+            PendingEnd::begin(entry, RunEnd::Cancelled, now_millis(), result)?
         };
-        let _ = self.persist_settled(std::slice::from_ref(run), write).await;
+        let warning = self.save_ends(vec![record]).await;
+        let card = {
+            let mut ledger = self.ledger.lock();
+            let applied = self.apply_end(&mut ledger, &pending, warning)?;
+            let card = ledger
+                .runs
+                .get(run)
+                .filter(|entry| !entry.parent_agent.0.is_empty())
+                .map(|entry| (entry.parent_agent.clone(), entry.record()));
+            applied.wake();
+            card
+        };
         log::info!(
             "[orchestrator] interrupted run {} cancelled",
             crate::logging::redact_session_id(run.as_str())
@@ -510,7 +635,8 @@ impl OrchestratorEngine {
 
     /// A parent chat was deleted: cancel its interrupted runs, then forget
     /// its finished runs, here and in the ledger file, so no task or result
-    /// of a deleted chat stays behind.
+    /// of a deleted chat stays behind. A run of it still live or ending is
+    /// not written again when it settles (the ledger remembers the chat).
     pub(crate) async fn chat_deleted(&self, root: &str) {
         let cancelled = self.cancel_interrupted_of_root(root).await;
         let forgotten = {
@@ -519,9 +645,7 @@ impl OrchestratorEngine {
                 .runs
                 .values()
                 .filter(|entry| {
-                    entry.root == root
-                        && !entry.is_live()
-                        && entry.durability.pending_from.is_none()
+                    entry.root == root && !entry.is_live() && entry.durability.ending.is_none()
                 })
                 .map(|entry| entry.run.clone())
                 .collect();
@@ -540,6 +664,19 @@ impl OrchestratorEngine {
                 crate::logging::redact_session_id(root)
             );
         }
+    }
+}
+
+fn save_warning(generation: u64, error: &str) -> SaveWarning {
+    SaveWarning {
+        generation,
+        message: bounded(
+            &format!(
+                "this outcome could not be saved ({error}); after a host restart the \
+                 subagent may run again"
+            ),
+            512,
+        ),
     }
 }
 

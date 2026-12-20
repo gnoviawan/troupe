@@ -172,18 +172,51 @@ impl RunCapture {
     }
 }
 
-/// What the durable ledger holds of a run's last transition.
+/// What the durable ledger holds of a run's transitions. An end is
+/// persisted, then applied: while its write is out, the run keeps its
+/// earlier state and nothing starts a new turn on it.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct RunDurability {
-    /// A terminal transition is staged but its write is not acknowledged
-    /// yet: reads (`subagent_status`, `subagent_wait`) still show this
-    /// earlier state, so no caller learns an outcome a crash could undo.
-    pub(crate) pending_from: Option<RunState>,
-    /// The terminal transition could not be saved, even after retries.
-    pub(crate) save_error: Option<String>,
+    /// Numbers the run's ends; an apply goes ahead only for the number its
+    /// write was staged with.
+    pub(crate) transition: u64,
+    /// The number of the end whose write is out, if any.
+    pub(crate) ending: Option<u64>,
+    /// The last end could not be saved, even after retries.
+    pub(crate) save_warning: Option<SaveWarning>,
     /// Bumped when an interrupted run is cancelled: a host recovery that
     /// read an older value must not resume it.
     pub(crate) recovery_epoch: u64,
+}
+
+impl RunDurability {
+    /// Claim the next end. `None` while another end's write is out: the
+    /// first end wins.
+    pub(crate) fn begin_end(&mut self) -> Option<u64> {
+        if self.ending.is_some() {
+            return None;
+        }
+        self.transition += 1;
+        self.ending = Some(self.transition);
+        self.ending
+    }
+
+    /// The warning, unless a ledger write of generation `on_disk` or newer
+    /// has landed since: every write is the whole store, so it carried the end.
+    fn save_warning(&self, on_disk: u64) -> Option<String> {
+        self.save_warning
+            .as_ref()
+            .filter(|warning| warning.generation > on_disk)
+            .map(|warning| warning.message.clone())
+    }
+}
+
+/// An end whose ledger write failed for good.
+#[derive(Debug, Clone)]
+pub(crate) struct SaveWarning {
+    /// The ledger generation that staged the end.
+    pub(crate) generation: u64,
+    pub(crate) message: String,
 }
 
 /// One orchestrated child run. The record is derived ([`ChildRun::record`]),
@@ -224,7 +257,8 @@ pub(crate) struct ChildRun {
     pub(crate) body: RunBody,
     pub(crate) stop_origin: Option<StopOrigin>,
     pub(crate) result: Option<String>,
-    pub(crate) waiters: Vec<oneshot::Sender<()>>,
+    /// Resolved with the outcome of the end that wakes them.
+    pub(crate) waiters: Vec<oneshot::Sender<RunSummary>>,
     pub(crate) capture: Arc<RunCapture>,
     /// Follow-up prompts queued while the run is live, delivered FIFO when the
     /// current turn ends.
@@ -292,10 +326,10 @@ impl ChildRun {
         )
     }
 
-    /// Settle: the first caller wins, so a repeated end report changes
-    /// nothing.
+    /// Settle a live or interrupted run: the first caller wins, so a
+    /// repeated end report changes nothing.
     pub(crate) fn settle(&mut self, end: RunEnd, now_ms: u64) -> bool {
-        if !self.is_live() {
+        if !self.is_live() && !self.is_interrupted() {
             return false;
         }
         self.queued_prompts.clear();
@@ -305,8 +339,12 @@ impl ChildRun {
 
     /// Move a live run into `Stopping` (the cancel is going out). Returns
     /// the cancel target, or `None` when the run is already stopping,
-    /// settling, spawning (the lease drop stops it) or settled.
+    /// settling, spawning (the lease drop stops it), settled, or its end is
+    /// being saved.
     pub(crate) fn begin_stop(&mut self, now_ms: u64) -> Option<(AgentId, SessionId)> {
+        if self.durability.ending.is_some() {
+            return None;
+        }
         match std::mem::replace(
             &mut self.body,
             RunBody::Settled {
@@ -426,48 +464,33 @@ impl ChildRun {
         }
     }
 
-    /// The engine-facing summary of the run, as callers may see it: a
-    /// terminal transition whose write is not acknowledged reads as the
-    /// state before it.
-    pub(crate) fn summary(&self) -> RunSummary {
-        let mut summary = self.final_summary();
-        if let Some(before) = self.durability.pending_from {
-            summary.state = before;
-            summary.ended_at = None;
-            summary.result = None;
-            summary.error =
-                (before == RunState::Interrupted).then(|| INTERRUPTED_ERROR.to_string());
-        }
-        summary
-    }
-
-    /// The summary of the run's latest transition, saved or not: the wake
-    /// notice and the task graph are built from it before they go out.
-    pub(crate) fn final_summary(&self) -> RunSummary {
+    /// The engine-facing summary of the run. `on_disk` is the newest ledger
+    /// generation written, which clears a stale save warning.
+    pub(crate) fn summary(&self, on_disk: u64) -> RunSummary {
+        let (ended_at, end_error) = match &self.body {
+            RunBody::Settled {
+                end: RunEnd::Interrupted,
+                ..
+            } => (None, Some(INTERRUPTED_ERROR.to_string())),
+            RunBody::Settled {
+                end: RunEnd::Failed(error),
+                at_ms,
+            } => (Some(*at_ms), Some(bounded(error, MAX_TEXT_CHARS))),
+            RunBody::Settled { at_ms, .. } => (Some(*at_ms), None),
+            _ => (None, None),
+        };
+        // A failed run whose failure was not saved reports both.
+        let error = match (end_error, self.durability.save_warning(on_disk)) {
+            (Some(end), Some(save)) => Some(format!("{end}; {save}")),
+            (end, save) => end.or(save),
+        };
         RunSummary {
             run: self.run.clone(),
             state: self.state(),
             title: self.title.clone(),
-            ended_at: match &self.body {
-                RunBody::Settled {
-                    end: RunEnd::Interrupted,
-                    ..
-                } => None,
-                RunBody::Settled { at_ms, .. } => Some(*at_ms),
-                _ => None,
-            },
+            ended_at,
             result: self.result.clone(),
-            error: match &self.body {
-                RunBody::Settled {
-                    end: RunEnd::Failed(error),
-                    ..
-                } => Some(bounded(error, MAX_TEXT_CHARS)),
-                RunBody::Settled {
-                    end: RunEnd::Interrupted,
-                    ..
-                } => Some(INTERRUPTED_ERROR.to_string()),
-                _ => self.durability.save_error.clone(),
-            },
+            error,
             workspace: Some(self.workspace.clone()),
             usage: self.usage(),
         }
@@ -679,7 +702,6 @@ impl RunLedger {
                         let run = self.runs.get(id).filter(|run| {
                             !run.is_live()
                                 && !run.is_interrupted()
-                                && run.durability.pending_from.is_none()
                                 && !self.starting.contains_key(id)
                         })?;
                         Some(((run.ended_at_ms(), order), id))

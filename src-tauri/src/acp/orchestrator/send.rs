@@ -15,7 +15,7 @@ use crate::acp::orchestrator::lifecycle::{ChildLease, Reservation};
 use crate::acp::orchestrator::profiles::{self, SubagentApprovals, SubagentProfile};
 use crate::acp::orchestrator::run::{
     bounded, CallerRef, ChildRun, QueuedPrompt, RunBody, RunCapture, RunEnd, RunId, RunState,
-    SendError, SendOutcome, SendRequest, Starting, MAX_QUEUED_PROMPTS,
+    RunSummary, SendError, SendOutcome, SendRequest, Starting, MAX_QUEUED_PROMPTS,
 };
 use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspaceMode};
@@ -79,7 +79,7 @@ impl OrchestratorEngine {
                 cancel: Option<(AgentId, SessionId)>,
                 cleared_permission: bool,
             },
-            WaitSettling(tokio::sync::oneshot::Receiver<()>),
+            WaitSettling(tokio::sync::oneshot::Receiver<RunSummary>),
             Resume(Box<ResumeMeta>),
         }
 
@@ -107,7 +107,11 @@ impl OrchestratorEngine {
                 {
                     return Err(SendError::InvalidInput("subagentId"));
                 }
+                let ending = entry.durability.ending.is_some();
                 match &mut entry.body {
+                    // Its end is being saved: wait for it to apply, as for a
+                    // settling turn. No new turn starts on an unsaved end.
+                    _ if ending => Decision::WaitSettling(wait_for_end(&mut entry.waiters)),
                     RunBody::Spawning { .. } => {
                         return Err(SendError::Busy("the subagent is still starting"));
                     }
@@ -115,10 +119,7 @@ impl OrchestratorEngine {
                         return Err(SendError::Busy("the subagent is stopping"));
                     }
                     RunBody::Settling { .. } => {
-                        entry.waiters.retain(|waiter| !waiter.is_closed());
-                        let (tx, rx) = tokio::sync::oneshot::channel();
-                        entry.waiters.push(tx);
-                        Decision::WaitSettling(rx)
+                        Decision::WaitSettling(wait_for_end(&mut entry.waiters))
                     }
                     RunBody::Live {
                         child_agent,
@@ -376,6 +377,11 @@ impl OrchestratorEngine {
                 "the subagent was stopped before it resumed",
             ));
         }
+        if entry.durability.ending.is_some() {
+            return Err(SendError::Busy(
+                "the subagent is still saving its last turn",
+            ));
+        }
         match &entry.body {
             RunBody::Settled {
                 end: RunEnd::Completed | RunEnd::Cancelled | RunEnd::Interrupted,
@@ -506,7 +512,10 @@ impl OrchestratorEngine {
             };
             // Checked under the lock a cancel takes too: a stop that landed
             // after the check above still keeps the run from going live.
-            if cancel.is_cancelled() || !recovery_matches(entry, meta.recovery_epoch) {
+            if cancel.is_cancelled()
+                || !recovery_matches(entry, meta.recovery_epoch)
+                || entry.durability.ending.is_some()
+            {
                 return Err(SendError::SpawnFailed(
                     "the subagent was stopped while resuming".to_string(),
                 ));
@@ -526,6 +535,7 @@ impl OrchestratorEngine {
             entry.model = model;
             entry.result = None;
             entry.stop_origin = None;
+            entry.durability.save_warning = None;
             entry.capture.clear_text();
             let write = self.durable.stage_upsert(
                 crate::acp::orchestrator::ledger::LedgerEntry::from_run(entry),
@@ -648,6 +658,16 @@ pub(crate) struct HostResume {
     /// a stop or chat close/delete in between cancels it and bumps the
     /// epoch, so an authorized recovery cannot resurrect a cancelled run.
     pub(crate) epoch: u64,
+}
+
+/// A waiter for the run's next end, dropping waiters whose caller left.
+fn wait_for_end(
+    waiters: &mut Vec<tokio::sync::oneshot::Sender<RunSummary>>,
+) -> tokio::sync::oneshot::Receiver<RunSummary> {
+    waiters.retain(|waiter| !waiter.is_closed());
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    waiters.push(tx);
+    rx
 }
 
 /// Whether `entry` may be resumed by this send: always for a caller's own

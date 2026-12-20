@@ -3,16 +3,18 @@
 //!
 //! The engine writes an entry on every state transition (live, settled,
 //! interrupted, failed resume); this store is the file's one writer. A
-//! transition is staged under the run lock and the file replaced after the
-//! lock is released, newest snapshot wins. At boot every entry still
+//! transition is staged and the file replaced after the run lock is
+//! released, newest snapshot wins. An end is written before the run in
+//! memory changes (persist, then apply; see `durable.rs`). At boot every entry still
 //! `running` turns `interrupted` (see [`RunLedgerStore::interrupt_running`])
 //! and the engine resumes it (`durable.rs`).
 //!
 //! Finished runs are kept for [`KEEP_FINISHED_MS`] or the newest
 //! [`KEEP_FINISHED_MIN`], whichever keeps more.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -101,16 +103,7 @@ impl LedgerEntry {
     /// (`continued_boot`, `resumes`) are merged in by [`RunLedgerStore::upsert`].
     pub(crate) fn from_run(run: &ChildRun) -> Self {
         let (state, ended_at, error) = match &run.body {
-            RunBody::Settled { end, at_ms } => {
-                let (state, error) = match end {
-                    RunEnd::Completed => (LedgerState::Completed, None),
-                    RunEnd::Cancelled => (LedgerState::Cancelled, None),
-                    RunEnd::Failed(error) => (LedgerState::Failed, Some(error.clone())),
-                    RunEnd::Interrupted => (LedgerState::Interrupted, None),
-                };
-                let ended = (state != LedgerState::Interrupted).then_some(*at_ms);
-                (state, ended, error)
-            }
+            RunBody::Settled { end, at_ms } => end_fields(end, *at_ms),
             _ => (LedgerState::Running, None, None),
         };
         Self {
@@ -138,6 +131,19 @@ impl LedgerEntry {
             error,
             continued_boot: None,
             resumes: 0,
+        }
+    }
+
+    /// The entry of `run` once `end` applies, built while the run in memory
+    /// still holds its earlier state.
+    pub(crate) fn ended(run: &ChildRun, end: &RunEnd, at_ms: u64, result: Option<&str>) -> Self {
+        let (state, ended_at, error) = end_fields(end, at_ms);
+        Self {
+            state,
+            ended_at,
+            error,
+            result: result.map(|text| tail(text, MAX_LEDGER_RESULT_CHARS)),
+            ..Self::from_run(run)
         }
     }
 
@@ -185,6 +191,18 @@ impl LedgerEntry {
     }
 }
 
+/// The persisted state, end time and error of a run that ended with `end`.
+fn end_fields(end: &RunEnd, at_ms: u64) -> (LedgerState, Option<u64>, Option<String>) {
+    let (state, error) = match end {
+        RunEnd::Completed => (LedgerState::Completed, None),
+        RunEnd::Cancelled => (LedgerState::Cancelled, None),
+        RunEnd::Failed(error) => (LedgerState::Failed, Some(error.clone())),
+        RunEnd::Interrupted => (LedgerState::Interrupted, None),
+    };
+    let ended = (state != LedgerState::Interrupted).then_some(at_ms);
+    (state, ended, error)
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LedgerFile {
@@ -217,10 +235,18 @@ pub(crate) struct LedgerWrite {
     bytes: Result<Option<Vec<u8>>, String>,
 }
 
+impl LedgerWrite {
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+
 struct Runs {
     entries: BTreeMap<String, LedgerEntry>,
     /// Bumped on every change; numbers the snapshots.
     generation: u64,
+    /// Chats deleted in this boot: no entry of theirs is written again.
+    deleted_roots: BTreeSet<String>,
 }
 
 /// The ledger file and its one writer.
@@ -234,6 +260,11 @@ pub(crate) struct RunLedgerStore {
     runs: Mutex<Runs>,
     /// The generation of the newest snapshot on disk; serializes writes.
     written: Mutex<u64>,
+    /// `written`, readable without waiting for a write in progress.
+    on_disk: AtomicU64,
+    /// Tests hold this to pause terminal writes (`save_ends`).
+    #[cfg(test)]
+    pub(crate) save_gate: tokio::sync::RwLock<()>,
 }
 
 impl RunLedgerStore {
@@ -300,8 +331,12 @@ impl RunLedgerStore {
                     .map(|entry| (entry.run_id.clone(), entry))
                     .collect(),
                 generation: 0,
+                deleted_roots: BTreeSet::new(),
             }),
             written: Mutex::new(0),
+            on_disk: AtomicU64::new(0),
+            #[cfg(test)]
+            save_gate: tokio::sync::RwLock::new(()),
         }
     }
 
@@ -313,8 +348,11 @@ impl RunLedgerStore {
             runs: Mutex::new(Runs {
                 entries: BTreeMap::new(),
                 generation: 0,
+                deleted_roots: BTreeSet::new(),
             }),
             written: Mutex::new(0),
+            on_disk: AtomicU64::new(0),
+            save_gate: tokio::sync::RwLock::new(()),
         }
     }
 
@@ -337,28 +375,45 @@ impl RunLedgerStore {
         self.commit_logged(write);
     }
 
-    /// Put `entry` in the store, keeping the store-owned resume fields of
-    /// the entry it replaces, prune, and snapshot. The caller commits the
-    /// snapshot after releasing its run lock.
-    pub(crate) fn stage_upsert(&self, mut entry: LedgerEntry, now_ms: u64) -> LedgerWrite {
+    /// Put `entry` in the store and snapshot; see [`Self::stage_upserts`].
+    pub(crate) fn stage_upsert(&self, entry: LedgerEntry, now_ms: u64) -> LedgerWrite {
+        self.stage_upserts(vec![entry], now_ms)
+    }
+
+    /// Put `entries` in the store, keeping the store-owned resume fields of
+    /// the entries they replace, prune, and snapshot. An entry of a deleted
+    /// chat is dropped instead. The caller commits the snapshot after
+    /// releasing its run lock.
+    pub(crate) fn stage_upserts(&self, entries: Vec<LedgerEntry>, now_ms: u64) -> LedgerWrite {
         let mut runs = self.runs.lock();
-        if let Some(previous) = runs.entries.get(&entry.run_id) {
-            entry.continued_boot = previous.continued_boot.clone();
-            entry.resumes = previous.resumes;
+        for mut entry in entries {
+            if runs.deleted_roots.contains(&entry.root_chat_id) {
+                runs.entries.remove(&entry.run_id);
+                continue;
+            }
+            if let Some(previous) = runs.entries.get(&entry.run_id) {
+                entry.continued_boot = previous.continued_boot.clone();
+                entry.resumes = previous.resumes;
+            }
+            runs.entries.insert(entry.run_id.clone(), entry);
         }
-        runs.entries.insert(entry.run_id.clone(), entry);
         prune(&mut runs.entries, now_ms);
         self.snapshot(&mut runs)
     }
 
-    /// Forget every run of a deleted chat except live ones (their settle
-    /// writes them again; the chat close stopped them).
+    /// Forget every run of a deleted chat, and keep forgetting them: a run
+    /// still live or ending writes nothing when it settles later.
     pub(crate) fn stage_remove_root(&self, root: &str) -> Option<LedgerWrite> {
         let mut runs = self.runs.lock();
+        runs.deleted_roots.insert(root.to_string());
         let before = runs.entries.len();
-        runs.entries
-            .retain(|_, entry| entry.root_chat_id != root || entry.state == LedgerState::Running);
+        runs.entries.retain(|_, entry| entry.root_chat_id != root);
         (runs.entries.len() != before).then(|| self.snapshot(&mut runs))
+    }
+
+    /// The generation of the newest snapshot on disk.
+    pub(crate) fn on_disk(&self) -> u64 {
+        self.on_disk.load(Ordering::Acquire)
     }
 
     /// A snapshot of the store as it is, to retry a failed write with.
@@ -467,23 +522,22 @@ impl RunLedgerStore {
         if write.generation <= *written {
             return Ok(());
         }
-        let Some(bytes) = write.bytes? else {
-            *written = write.generation;
-            return Ok(());
-        };
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
-        atomic_file::replace_private(path, &bytes)
-            .map_err(|error| format!("the run ledger could not be saved: {error}"))?;
+        if let Some(bytes) = write.bytes? {
+            let Some(path) = &self.path else {
+                return Ok(());
+            };
+            atomic_file::replace_private(path, &bytes)
+                .map_err(|error| format!("the run ledger could not be saved: {error}"))?;
+        }
         *written = write.generation;
+        self.on_disk.store(write.generation, Ordering::Release);
         Ok(())
     }
 
     /// [`Self::commit`] for a non-terminal transition, logging a failure.
     /// Nothing is lost by not retrying here: the change stays in memory and
     /// the next write (each one is the whole store) carries it. Terminal
-    /// transitions go through the engine's retrying `persist_settled`.
+    /// transitions go through the engine's retrying `save_ends`.
     pub(crate) fn commit_logged(&self, write: LedgerWrite) {
         if let Err(error) = self.commit(write) {
             log::error!("[orchestrator] {error}; the next ledger write retries it");

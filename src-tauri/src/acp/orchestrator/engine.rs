@@ -616,7 +616,7 @@ impl OrchestratorEngine {
             .lock()
             .runs
             .get(&run)
-            .map(|entry| entry.summary())
+            .map(|entry| entry.summary(self.durable.on_disk()))
             .ok_or_else(|| StartError::SpawnFailed("the run vanished during startup".to_string()))
     }
 
@@ -646,11 +646,8 @@ impl OrchestratorEngine {
                 return Err(RunLookupError);
             }
             // An interrupted run resumes on its own: wait for its real end.
-            // An end not yet on disk is not an end yet either.
-            if !entry.is_live()
-                && !entry.is_interrupted()
-                && entry.durability.pending_from.is_none()
-            {
+            // An end still being saved keeps the run live or interrupted.
+            if !entry.is_live() && !entry.is_interrupted() {
                 None
             } else {
                 // A waiter whose caller timed out or hung up is dropped here,
@@ -665,14 +662,17 @@ impl OrchestratorEngine {
             return self.settled_summary(&root, &run);
         };
         match tokio::time::timeout(budget, waiter).await {
-            Ok(Ok(())) | Ok(Err(_)) => self.settled_summary(&root, &run),
+            // The outcome of the end that woke this waiter, not of whatever
+            // turn the run is on by the time this task reads it.
+            Ok(Ok(summary)) => Ok(self.settled(&root, summary)),
+            Ok(Err(_)) => self.settled_summary(&root, &run),
             Err(_) => {
                 let state = self
                     .ledger
                     .lock()
                     .runs
                     .get(&run)
-                    .map(|entry| entry.summary().state)
+                    .map(|entry| entry.state())
                     .ok_or(RunLookupError)?;
                 Ok(WaitOutcome::TimedOut { state })
             }
@@ -685,12 +685,16 @@ impl OrchestratorEngine {
             .lock()
             .runs
             .get(run)
-            .map(|entry| entry.summary())
+            .map(|entry| entry.summary(self.durable.on_disk()))
             .ok_or(RunLookupError)?;
+        Ok(self.settled(root, summary))
+    }
+
+    fn settled(&self, root: &str, summary: RunSummary) -> WaitOutcome {
         if summary.state.is_terminal() {
             self.wake.acknowledge(root, &summary.run);
         }
-        Ok(WaitOutcome::Settled(Box::new(summary)))
+        WaitOutcome::Settled(Box::new(summary))
     }
 
     /// The caller's runs: every live one plus the settled ones the ledger
@@ -701,6 +705,7 @@ impl OrchestratorEngine {
         runs: Option<Vec<RunId>>,
     ) -> Result<Vec<RunSummary>, RunLookupError> {
         let root = self.caller_root(&caller);
+        let on_disk = self.durable.on_disk();
         let summaries = {
             let ledger = self.ledger.lock();
             match runs {
@@ -713,7 +718,7 @@ impl OrchestratorEngine {
                         if entry.parent_session_id != caller.session.0 {
                             return Err(RunLookupError);
                         }
-                        summaries.push(entry.summary());
+                        summaries.push(entry.summary(on_disk));
                     }
                     summaries
                 }
@@ -721,7 +726,7 @@ impl OrchestratorEngine {
                     .runs_of_root(&root)
                     .into_iter()
                     .filter(|entry| entry.parent_session_id == caller.session.0)
-                    .map(|entry| entry.summary())
+                    .map(|entry| entry.summary(on_disk))
                     .collect(),
             }
         };

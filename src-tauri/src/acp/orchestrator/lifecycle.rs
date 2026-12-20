@@ -10,13 +10,14 @@ use parking_lot::Mutex;
 
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::{AcpManager, StartedPrompt};
+use crate::acp::orchestrator::durable::{settled_notice, PendingEnd};
 use crate::acp::orchestrator::engine::OrchestratorEngine;
 use crate::acp::orchestrator::ledger::LedgerEntry;
 use crate::acp::orchestrator::run::{
     bounded, ChildRun, QueuedPrompt, RunBody, RunEnd, RunId, StopError, StopOrigin, StopOutcome,
 };
 use crate::acp::orchestrator::tasks::TaskRunOutcome;
-use crate::acp::orchestrator::wake::{WakeNotice, WakeRun};
+use crate::acp::orchestrator::wake::WakeNotice;
 use crate::acp::subagents::{Subagent, SubagentWorkspaceMode};
 
 /// After a stop, how long the cancel has to settle before the child is
@@ -159,6 +160,9 @@ impl OrchestratorEngine {
                     return;
                 };
                 match (&entry.body, &turn_end) {
+                    // Another end (a stop backstop, a dying parent) is
+                    // being saved: it settles the run.
+                    _ if entry.durability.ending.is_some() => Step::AlreadySettled,
                     (
                         RunBody::Live {
                             child_agent,
@@ -303,79 +307,64 @@ impl OrchestratorEngine {
         );
     }
 
-    /// Settle the run (first wins), resolve its waiters, compute the diff
-    /// stat, send the settle card with the result the watcher captured, and
-    /// enqueue a wake notice for the root chat when applicable.
+    /// Settle the run (first wins): persist the end, then apply it (resolve
+    /// its waiters, update the task graph), compute the diff stat, send the
+    /// settle card with the result the watcher captured, and enqueue a wake
+    /// notice for the root chat when applicable.
     pub(super) async fn finish(self: &Arc<Self>, run: &RunId, end: RunEnd) {
-        let graph_end = end.clone();
-        // Readers, waiters, the card and the wake see the settle only once
-        // it is on disk (`persist_settled`).
-        let write;
-        let (parent_agent, mut record, content, base_commit, root, mut wake_draft, graph_effects) = {
+        let begun = {
             let mut ledger = self.ledger.lock();
-            let Some(entry) = ledger.runs.get_mut(run) else {
+            let entry = ledger.runs.get_mut(run).filter(|entry| entry.is_live());
+            entry.and_then(|entry| {
+                let result = entry.result.clone().or_else(|| {
+                    let text = entry.capture.result_text();
+                    (!text.is_empty()).then_some(text)
+                });
+                PendingEnd::begin(entry, end, now_millis(), result)
+            })
+        };
+        let Some((pending, record)) = begun else {
+            return;
+        };
+        let warning = self.save_ends(vec![record]).await;
+        let (parent_agent, mut record, content, base_commit, root, wake_draft, graph_effects) = {
+            let mut ledger = self.ledger.lock();
+            let Some(applied) = self.apply_end(&mut ledger, &pending, warning) else {
                 return;
             };
-            let should_wake = match (&end, entry.stop_origin) {
+            let Some(entry) = ledger.runs.get(run) else {
+                return;
+            };
+            let should_wake = match (&pending.end, entry.stop_origin) {
                 (_, Some(StopOrigin::ChatClosed)) => false,
                 (RunEnd::Completed | RunEnd::Failed(_) | RunEnd::Interrupted, _) => true,
                 (RunEnd::Cancelled, None) => true,
                 (RunEnd::Cancelled, Some(StopOrigin::Parent | StopOrigin::User)) => false,
             };
-            let settled_at = now_millis();
-            let before = entry.summary().state;
-            if !entry.settle(end, settled_at) {
-                return;
-            }
-            entry.durability.pending_from = Some(before);
-            if entry.result.is_none() {
-                let text = entry.capture.result_text();
-                entry.result = (!text.is_empty()).then_some(text);
-            }
             let (parent_agent, record, content) = settle_card(entry);
             let base_commit = entry
                 .base_commit
                 .clone()
                 .filter(|_| entry.workspace.mode == SubagentWorkspaceMode::Worktree);
             let root = entry.root.clone();
-            let summary = entry.final_summary();
-            let graph_outcome = match graph_end {
+            let summary = applied.summary.clone();
+            let at_ms = pending.at_ms;
+            let graph_outcome = match &pending.end {
                 RunEnd::Completed => TaskRunOutcome::Completed {
                     result: summary.result.clone(),
-                    at_ms: settled_at,
+                    at_ms,
                 },
-                RunEnd::Cancelled => TaskRunOutcome::Cancelled { at_ms: settled_at },
-                RunEnd::Failed(_) | RunEnd::Interrupted => {
-                    TaskRunOutcome::Failed { at_ms: settled_at }
-                }
+                RunEnd::Cancelled => TaskRunOutcome::Cancelled { at_ms },
+                RunEnd::Failed(_) | RunEnd::Interrupted => TaskRunOutcome::Failed { at_ms },
             };
+            let wake_draft = (should_wake && entry.parent_run.is_none())
+                .then(|| (root.clone(), settled_notice(entry, summary)));
             let graph_effects = self.note_task_graph_settle(&root, run, graph_outcome);
-            let wake_draft = (should_wake && entry.parent_run.is_none()).then(|| {
-                (
-                    root.clone(),
-                    WakeNotice::Settled {
-                        run: WakeRun {
-                            run_id: entry.run.clone(),
-                            title: entry.title.clone(),
-                            agent_name: entry.identity.name.clone(),
-                            agent_id: entry.identity.agent_id.clone(),
-                            config_id: entry.identity.config_id.clone(),
-                        },
-                        state: summary.state,
-                        result: summary.result,
-                        error: summary.error,
-                        workspace: summary.workspace,
-                        graph_line: None,
-                    },
-                )
-            });
-            write = self
-                .durable
-                .stage_upsert(LedgerEntry::from_run(entry), settled_at);
             ledger.evict_settled(&root);
             // A full idle window starts at the settle, not at the parent's
             // last own turn.
             ledger.touch_parent(&parent_agent);
+            applied.wake();
             (
                 parent_agent,
                 record,
@@ -386,22 +375,6 @@ impl OrchestratorEngine {
                 graph_effects,
             )
         };
-        if self
-            .persist_settled(std::slice::from_ref(run), write)
-            .await
-            .is_err()
-        {
-            if let Some((_, WakeNotice::Settled { error, .. })) = wake_draft.as_mut() {
-                if error.is_none() {
-                    *error = self
-                        .ledger
-                        .lock()
-                        .runs
-                        .get(run)
-                        .and_then(|entry| entry.durability.save_error.clone());
-                }
-            }
-        }
         let graph_line = graph_effects.wake_line();
         {
             let engine = self.clone();
@@ -662,67 +635,43 @@ impl OrchestratorEngine {
     /// and cancel their starts. Returns each settled run's card for the
     /// dying driver to deliver itself, before its session writers close:
     /// its command channel is already gone, so the usual card path cannot
-    /// reach it. Sync, for the driver thread's teardown.
+    /// reach it. Sync, for the driver thread's teardown; the cards come back
+    /// only once the ends are on disk (`end_at_teardown`).
     pub(crate) fn on_agent_gone(
         self: &Arc<Self>,
         agent: &AgentId,
     ) -> Vec<(Subagent, Option<String>)> {
-        // One write for the whole teardown: the newest snapshot holds every
-        // run settled here.
-        let mut write = None;
-        let mut settled = Vec::new();
-        let (cards, children) = {
+        let mut pending = Vec::new();
+        let mut records = Vec::new();
+        let children = {
             let mut ledger = self.ledger.lock();
             ledger.cancel_starts(|start| &start.parent_agent == agent);
             ledger.parent_touched.remove(agent);
-            let runs = ledger.live_runs_of_agent(agent);
-            let mut cards = Vec::new();
             let mut children = Vec::new();
-            for run in &runs {
-                let Some(entry) = ledger.runs.get_mut(run) else {
+            for run in ledger.live_runs_of_agent(agent) {
+                let Some(entry) = ledger.runs.get_mut(&run) else {
                     continue;
                 };
                 children.extend(entry.child_agent().cloned());
-                let before = entry.summary().state;
-                if !entry.settle(RunEnd::Cancelled, now_millis()) {
-                    continue;
+                let result = entry.result.clone();
+                // A run whose end is already being saved settles through it.
+                if let Some((end, record)) =
+                    PendingEnd::begin(entry, RunEnd::Cancelled, now_millis(), result)
+                {
+                    pending.push(end);
+                    records.push(record);
                 }
-                entry.durability.pending_from = Some(before);
-                settled.push(run.clone());
-                let root = entry.root.clone();
-                write = Some(
-                    self.durable
-                        .stage_upsert(LedgerEntry::from_run(entry), now_millis()),
-                );
-                let (_, record, content) = settle_card(entry);
-                self.note_task_graph_settle(
-                    &root,
-                    run,
-                    TaskRunOutcome::Cancelled {
-                        at_ms: now_millis(),
-                    },
-                );
-                cards.push((record, content));
             }
-            let roots: std::collections::BTreeSet<String> = runs
-                .iter()
-                .filter_map(|run| ledger.runs.get(run).map(|entry| entry.root.clone()))
-                .collect();
-            for root in roots {
-                ledger.evict_settled(&root);
-            }
-            (cards, children)
+            children
         };
-        if let Some(write) = write {
-            self.persist_teardown(write, settled);
-        }
-        if !cards.is_empty() {
+        if !pending.is_empty() {
             log::info!(
-                "[orchestrator] agent {} gone: stopped {} run(s)",
+                "[orchestrator] agent {} gone: stopping {} run(s)",
                 agent.0,
-                cards.len()
+                pending.len()
             );
         }
+        let cards = self.end_at_teardown(pending, records);
         for child in children {
             self.manager.kill_detached(&child);
         }
@@ -774,7 +723,7 @@ impl OrchestratorEngine {
 
 /// The settle card of a settled run: the parent agent that receives it, the
 /// record, and the result as the card's content when the run completed.
-fn settle_card(entry: &ChildRun) -> (AgentId, Subagent, Option<String>) {
+pub(super) fn settle_card(entry: &ChildRun) -> (AgentId, Subagent, Option<String>) {
     let content = entry.result.clone().filter(|_| {
         matches!(
             entry.body,
