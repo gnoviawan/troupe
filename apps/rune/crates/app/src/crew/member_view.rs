@@ -151,7 +151,9 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
         text(m.name.clone())
             .font(sans(small, 500.0, 16.0))
             .color(t.colors.foreground)
-            .single_line(),
+            .single_line()
+            .truncate()
+            .min_w(0.0),
     );
     if !phone {
         head = head.child(
@@ -177,11 +179,24 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
         s.crew.detailed = i == 1;
         s.persist_crew();
     });
-    head.child(modes).child(
+    // A phone has no room for "About <name>" beside the modes, so it gets the icon.
+    let about = if phone {
+        Button::icon_only(
+            &i::INFO,
+            format!("About {}", m.name),
+            ui::ButtonSize::IconXs,
+        )
+        .variant(ButtonVariant::Ghost)
+        .build(t)
+        .min_w(44.0)
+    } else {
         Button::new(format!("About {}", m.name))
             .variant(ButtonVariant::Ghost)
             .size(ui::ButtonSize::Xs)
             .build(t)
+    };
+    head.child(modes).child(
+        about
             .min_h(if phone { 44.0 } else { 28.0 })
             .key("crew-member-about")
             .on_press(|s: &mut State| s.crew_ui.about = true),

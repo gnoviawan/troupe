@@ -411,11 +411,9 @@ impl State {
                     self.crew_watched(value);
                 }
                 match call {
-                    // The user may have left the form while it saved; never pull them back.
                     Call::Save { id, editor: true } => {
-                        if self.crew_ui.editor.take().is_some() {
-                            self.open_crew_member(&id);
-                        }
+                        self.crew_ui.editor = None;
+                        self.open_crew_member(&id);
                     }
                     Call::LetGo(_) => {
                         self.crew.member_chat = MemberChat::Idle;

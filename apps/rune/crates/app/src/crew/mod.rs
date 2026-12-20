@@ -78,9 +78,15 @@ impl State {
         }
     }
 
-    /// The user opens a Crew page (Today, a chat, Settings): an open hire page closes.
+    /// The user opens a Crew page (Today, a chat, Settings): an open hire page closes,
+    /// unless it is saving, so a refusal still lands in the form with its retry.
     pub fn open_crew_page(&mut self, page: CrewPage) {
-        if self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none()) {
+        if self
+            .crew_ui
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.id.is_none() && !e.saving)
+        {
             log::info!("[crew] left the hire page");
             self.crew_ui.editor = None;
             self.close(editor::RUNS_MENU);

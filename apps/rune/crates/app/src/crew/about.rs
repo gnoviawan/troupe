@@ -130,7 +130,10 @@ pub fn page(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> E
             t,
             phone,
             "Working",
-            &format!("Pause stops {}'s work until you turn it back on.", m.name),
+            &format!(
+                "Pause holds {}'s new work until you turn it back on.",
+                m.name
+            ),
             row()
                 .w_full()
                 .items_center()
@@ -295,7 +298,10 @@ pub fn let_go_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .key("crew-let-go-list")
                 .w_full()
                 .gap(8.0)
-                .child(line(&i::PAUSE, format!("{name} stops working right away.")))
+                .child(line(
+                    &i::PAUSE,
+                    format!("{name} leaves your crew and takes no new work."),
+                ))
                 .child(line(&i::CHAT, format!("Your chat with {name} is kept.")))
                 .child(line(
                     &i::ARCHIVE,
@@ -329,7 +335,7 @@ pub fn let_go_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                                     .color(t.colors.foreground),
                             )
                             .child(
-                                text("Pausing keeps everything and stops the work.")
+                                text("Pausing keeps everything and holds new work.")
                                     .font(sans(12.0, 400.0, 18.0))
                                     .color(t.colors.muted_foreground)
                                     .wrap(),

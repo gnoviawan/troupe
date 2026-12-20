@@ -319,3 +319,19 @@ fn a_long_crew_scrolls_inside_the_code_rail_band() {
     assert!(band <= 5.0 * 44.0 + 0.5, "band is {band} tall");
     assert!(present(&rt, "project-item-p-a"), "Projects keeps its rows");
 }
+
+#[test]
+fn leaving_a_hire_that_is_saving_keeps_the_form_for_the_reply() {
+    let mut s = State::default();
+    crew::hire_scene(&mut s);
+    s.save_crew_member(false);
+    s.open_crew_page(model::crew::CrewPage::Today);
+    assert!(s.crew_ui.editor.is_some(), "a saving form stays");
+    refuse_last_call(&mut s);
+    assert_eq!(
+        s.crew_ui.editor.as_ref().unwrap().error.as_deref(),
+        Some("CONFLICT: The crew record changed")
+    );
+    s.open_crew_page(model::crew::CrewPage::Today);
+    assert!(s.crew_ui.editor.is_none(), "an idle form closes");
+}
