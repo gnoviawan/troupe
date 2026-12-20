@@ -33,6 +33,53 @@ fn ssh_session_requests_never_share_a_key_with_an_acp_session() {
 }
 
 #[test]
+fn browser_tab_requests_key_by_tab_with_input_on_its_own_queue() {
+    let key = |type_, payload| entity_key(&request(type_, payload));
+    let ids = json!({"tabId": "t1", "projectId": "p", "sessionId": "s"});
+    assert_eq!(
+        key("browser_tab_input", ids.clone()).as_deref(),
+        Some("browser-input:t1"),
+        "pointer input never queues behind the chat it belongs to"
+    );
+    for type_ in [
+        "browser_tab_annotation_outbox",
+        "browser_tab_navigate",
+        "browser_tab_resize",
+        "browser_tab_close",
+        "browser_tab_attach",
+    ] {
+        assert_eq!(
+            key(type_, ids.clone()).as_deref(),
+            Some("browser-tab:t1"),
+            "{type_}"
+        );
+    }
+    assert_eq!(
+        key(
+            "browser_tab_input",
+            json!({"tabId": "t2", "sessionId": "s"})
+        )
+        .as_deref(),
+        Some("browser-input:t2"),
+        "each tab has its own input queue"
+    );
+    assert_eq!(
+        key(
+            "browser_tab_open",
+            json!({"projectId": "p", "sessionId": "s", "url": "u"})
+        )
+        .as_deref(),
+        Some("session:s"),
+        "a tab not yet open keeps its chat's key"
+    );
+    assert_eq!(
+        key("browser_tab_input", json!({"tabId": "", "sessionId": "s"})).as_deref(),
+        Some("session:s"),
+        "an empty tab id names no tab"
+    );
+}
+
+#[test]
 fn entity_keys_name_the_first_entity_and_never_collide_across_kinds() {
     let key = |type_, payload| entity_key(&request(type_, payload));
     assert_eq!(

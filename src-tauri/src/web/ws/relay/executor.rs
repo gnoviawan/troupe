@@ -2,11 +2,11 @@
 //!
 //! The read loop never awaits a handler: it hands each validated request to a
 //! [`KeyedExecutor`]. Requests that name the same entity (one session, agent,
-//! terminal, project, store key or Claude sign-in) run one at a time in
-//! arrival order through that entity's serial queue; requests on different
-//! entities, and requests that name none, run concurrently. So `send_prompt`
-//! then `cancel_prompt` on one session cannot reorder, while a slow install on
-//! another entity cannot block a prompt.
+//! terminal, project, browser tab, store key or Claude sign-in) run one at a
+//! time in arrival order through that entity's serial queue; requests on
+//! different entities, and requests that name none, run concurrently. So
+//! `send_prompt` then `cancel_prompt` on one session cannot reorder, while a
+//! slow install on another entity cannot block a prompt.
 //!
 //! The executor owns its tasks: dropping it aborts every running handler, and
 //! [`KeyedExecutor::shutdown`] additionally waits for them to unwind (the
@@ -41,8 +41,9 @@ pub(super) type EntityKey = String;
 
 /// The serial-queue key for `request`: the first entity it names, in the order
 /// session, terminal, agent, project, store key, or the Claude sign-in of an
-/// Account. The sub-agent settings are one entity. `None` for requests that
-/// name no entity (they run concurrently with everything).
+/// Account. The sub-agent settings are one entity. A browser tab request keys
+/// by its tab, with pointer input on a second queue of that tab. `None` for
+/// requests that name no entity (they run concurrently with everything).
 ///
 /// Ticket answers (`respond_permission`, `answer_question`,
 /// `respond_elicitation`) are keyless on purpose: they carry only the ticket
@@ -118,6 +119,18 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
     // two from queueing behind each other when they happen to match.
     if crate::web::ws::SSH_WS_REQUESTS.contains(&request.type_.as_str()) {
         return text("sessionId").map(|id| format!("ssh-session:{id}"));
+    }
+    // A browser tab is its own entity, not its chat's, and its pointer input
+    // has a second queue: a click must not wait behind the pane's 120 ms
+    // annotation polls, a navigation or a chat request.
+    if request.type_.starts_with("browser_tab_") {
+        if let Some(tab) = text("tabId") {
+            return Some(if request.type_ == "browser_tab_input" {
+                format!("browser-input:{tab}")
+            } else {
+                format!("browser-tab:{tab}")
+            });
+        }
     }
     [
         ("sessionId", "session"),
