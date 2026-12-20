@@ -1,4 +1,4 @@
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 
 use super::*;
 use crate::Button;
@@ -524,4 +524,56 @@ fn right_opens_the_focused_rows_submenu_and_does_nothing_on_a_plain_row() {
     assert!(rt.state.tools, "Right on Troupe tools opens its submenu, as Radix's SubTrigger does");
     let line = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tools-item0")).expect("the submenu row");
     assert_eq!(line.label.as_deref(), Some("Computer Use"));
+}
+
+/// A context menu of 14 items, open at the press point `C.at` (`Menu::at`).
+struct C {
+    at: rune::PointerPress,
+}
+
+fn context_view(s: &C, _cx: &mut Cx<C>) -> El {
+    let t = theme::tokens("termul", true);
+    let mut layer = Vec::new();
+    let mut menu = Menu::new("ctx").at(Some(s.at)).open(true).on_close(|_: &mut C| {});
+    for i in 0..14 {
+        menu = menu.item(MenuItem::new(format!("Item {i}")));
+    }
+    let menu = menu.build(t, &mut layer, el().key("row").w(200.0).h(28.0));
+    root(col().padding(20.0).child(menu), layer)
+}
+
+/// The menu's rect and its last item's.
+fn menu_rects(at: rune::PointerPress) -> ([f32; 4], [f32; 4]) {
+    let mut rt = Runtime::new(C { at }, context_view, (800.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.5);
+    let shown = rt.elements().into_iter().filter(|e| !e.exiting).collect::<Vec<_>>();
+    let menu = shown.iter().find(|e| e.key.as_deref() == Some("ctx-menu")).expect("the menu").rect;
+    let last = shown.iter().find(|e| e.label.as_deref() == Some("Item 13")).expect("the last item").rect;
+    (menu, last)
+}
+
+fn menu_rect(at: rune::PointerPress) -> [f32; 4] {
+    menu_rects(at).0
+}
+
+/// QA 2026-12-20: a chat row's context menu opened under the press and ran past the window's
+/// bottom edge (taller than the room under the press and over it). As Radix's ContextMenu, it
+/// sits right of the press and shifts to stay inside the window.
+#[test]
+fn a_context_menu_taller_than_the_room_on_either_side_stays_inside_the_window() {
+    let ([x, y, w, h], last) = menu_rects(rune::PointerPress { x: 100.0, y: 300.0 });
+    // The last item is in the window: reachable.
+    assert!(last[1] + last[3] <= 600.0 - 8.0, "the last item {last:?}");
+    assert!(h > 300.0, "taller than the room on either side of the press: {h}");
+    assert!(y >= 8.0 && y + h <= 600.0 - 8.0 + 0.5, "inside the window: y {y}, h {h}");
+    assert!((x - 100.0).abs() < 1.0, "starts at the press: x {x}, w {w}");
+
+    // Room under the press: it opens there, its top on the press.
+    let [x, y, ..] = menu_rect(rune::PointerPress { x: 100.0, y: 20.0 });
+    assert!((x - 100.0).abs() < 1.0 && (y - 20.0).abs() < 1.0, "at the press: {x}, {y}");
+
+    // At the right edge it flips to the press's left.
+    let [x, _, w, _] = menu_rect(rune::PointerPress { x: 780.0, y: 20.0 });
+    assert!(x + w <= 780.0 + 0.5, "left of the press: x {x}, w {w}");
 }
