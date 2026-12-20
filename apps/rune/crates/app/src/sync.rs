@@ -424,6 +424,9 @@ impl State {
     /// shared reads (calls 1 to 5) and the chat list (call 6).
     pub(crate) fn begin(&mut self) {
         self.session.status = Status::Connecting;
+        // Crew records and pending edits belong to this host, never the previous one.
+        self.crew = model::crew::State::default();
+        self.crew_ui = crate::crew::members::Ui::default();
         self.session.sync.pre_auth_device = Some(Vec::new());
         // The held requests belong to the link that dropped: their calls fail as it closes.
         self.session.sync.legacy_migration = None;
@@ -487,7 +490,6 @@ impl State {
         self.palette_link_reset();
         // Last, so the boot reads keep their call numbers.
         self.sidebar_begin();
-        self.read_crew_place();
     }
 
     /// A watched store key changed (`StoreWatchState`: `exists` and the stored `value`). While
@@ -872,6 +874,11 @@ impl State {
                     self.explorer_retry_root();
                     self.unread_reconnected();
                     self.sidebar_reconnected();
+                    // Authentication has established the device partition. A legacy copy
+                    // finishes before its first snapshot is read.
+                    if self.session.sync.legacy_migration.is_none() {
+                        self.read_crew_place();
+                    }
                 }
             }
             Output::WatchState { watch: WsWatchName::Crew, state, .. }

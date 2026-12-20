@@ -132,7 +132,12 @@ fn phone_title(s: &State) -> String {
             crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Chat".to_owned())
         }
         model::crew::CrewPage::Settings => "Settings".to_owned(),
-        model::crew::CrewPage::Member { id } => id.clone(),
+        model::crew::CrewPage::Member { id } => s
+            .crew
+            .members
+            .iter()
+            .find(|m| &m.id == id)
+            .map_or_else(|| "Teammate".to_owned(), |m| m.name.clone()),
         model::crew::CrewPage::Group { id } => id.clone(),
         model::crew::CrewPage::Today => "Today".to_owned(),
     }
