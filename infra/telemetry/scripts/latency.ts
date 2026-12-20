@@ -4,6 +4,7 @@ const base = process.argv[2]
 const apiKey = process.env.POSTHOG_PROJECT_KEY
 if (!base || !apiKey) throw new Error(usage)
 const rounds = Number(process.argv[3] ?? 100)
+if (!Number.isSafeInteger(rounds) || rounds < 1) throw new Error(usage)
 const BUDGET_MS = 150
 
 function batch(extra: Record<string, unknown> = {}) {

@@ -41,7 +41,8 @@ const SCALAR_TYPES = new Set(['string', 'semver', 'integer', 'number', 'boolean'
 const EVENT_FIELDS = new Set(['event', 'distinct_id', 'uuid', 'timestamp', 'properties'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SEMVER = /^\d{1,5}\.\d{1,5}\.\d{1,8}(?:-(?:alpha|beta|rc|nightly|dev)(?:\.\d{1,8})?)?$/
-const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
+const ISO_TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -88,8 +89,12 @@ function matchesType(type: PropertyType, value: unknown): value is PropertyValue
 }
 
 function normalizeTimestamp(raw: unknown): string | null {
-  if (typeof raw !== 'string' || !ISO_TIMESTAMP.test(raw)) return null
-  const ms = Date.parse(raw)
+  const match = typeof raw === 'string' ? ISO_TIMESTAMP.exec(raw) : null
+  if (!match) return null
+  const [year, month, day] = match.slice(1, 4).map(Number) as [number, number, number]
+  const calendar = new Date(Date.UTC(year, month - 1, day))
+  if (calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return null
+  const ms = Date.parse(match[0])
   return Number.isNaN(ms) ? null : new Date(ms).toISOString()
 }
 

@@ -45,6 +45,7 @@ describe('parseBatch', () => {
     }
     expect(timestampOf('2026-12-20T10:00:00Z')).toBe('2026-12-20T10:00:00.000Z')
     expect(timestampOf('2026-12-20T17:00:00.123456789+07:00')).toBe('2026-12-20T10:00:00.123Z')
+    expect(timestampOf('2028-02-29T23:30:00-01:00')).toBe('2028-03-01T00:30:00.000Z')
   })
 
   test('rejects a timestamp that is not strict ISO 8601', () => {
@@ -56,6 +57,8 @@ describe('parseBatch', () => {
     expect(reasonFor('Sun Dec 20 2026 10:00:00 (me@example.com)')).toBe('invalid_shape')
     expect(reasonFor('2026-12-20')).toBe('invalid_shape')
     expect(reasonFor('2026-13-40T10:00:00Z')).toBe('invalid_shape')
+    expect(reasonFor('2026-02-30T12:00:00Z')).toBe('invalid_shape')
+    expect(reasonFor('2026-04-31T12:00:00+07:00')).toBe('invalid_shape')
     expect(reasonFor(1766224800000)).toBe('invalid_shape')
   })
 
