@@ -257,3 +257,7 @@ fn apply_changes(mut out: Map<String, Value>, held: &Unread) -> Value {
     }
     Value::Object(out)
 }
+
+#[cfg(test)]
+#[path = "sync_unread_props_tests.rs"]
+mod props_tests;

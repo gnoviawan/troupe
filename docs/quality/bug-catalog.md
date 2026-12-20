@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 48, tested 20, todo 793.
+Progress on rows that aren't skipped: no property 2, partial 50, tested 20, todo 791.
 
 ## Rows
 
@@ -80,7 +80,7 @@ Progress on rows that aren't skipped: no property 2, partial 48, tested 20, todo
 | `7c03cd4d3` | 2026-12-15 | #2313 | landing | skipped | landing (out of scope) |  |  | fix(landing): list features, pricing, FAQ and compare in llms.txt (#2313) |
 | `d83ccf68d` | 2026-12-15 | #2906 | rune | in scope | todo |  |  | fix(rune): editor, viewer, canvas and notes copy and a local Show in File Manager (#2906) |
 | `568ce19df` | 2026-12-14 | #2902 | rune | in scope | partial | In Rune's model, a display prompt the host records (display_record_blocks) reads back as typed through the recorded-prompt reverse (wire_blocks_to_display), for typed [Context N] markers with and without escaping backslashes, the selection label and its suffix, quote lines, fences and a skill chip; other blocks pass through the record unchanged (tested). The echo's chips and the wireSkills kept for a Retry: example tests only | `a_recorded_display_prompt_reads_back_as_typed`, `other_blocks_pass_through` in `apps/rune/crates/model/src/acp/wire_display_props_tests.rs` | fix(rune): show the user's text and chips for resumed and echoed prompts (#2902) |
-| `d6dd3b8ff` | 2026-12-14 | #2900 | rune | in scope | todo |  |  | fix(rune): hold a settings write until its key is read instead of dropping it (#2900) |
+| `d6dd3b8ff` | 2026-12-14 | #2900 | rune | in scope | partial | Rune's held write to an unread settings key, checked against a reference rule: when the read lands, the host's record (the defaults when it has none or it is not an object, the reset's record after a Reset all with its kept fields from the host) takes every field the user changed with its value on the last screen, and loses every field the user removed (tested over random write and reset sequences). The toast, the re-read and the link handling: example tests only; the parked-host part of this merge commit: not covered | `the_held_write_is_the_hosts_record_with_the_users_changes` in `apps/rune/crates/app/src/sync_unread_props_tests.rs` | fix(rune): hold a settings write until its key is read instead of dropping it (#2900) |
 | `9ad9445f3` | 2026-12-14 | #2899 | rune | in scope | todo |  |  | fix(rune): links in the Markdown preview and notes ask before opening (#2899) |
 | `e16635539` | 2026-12-14 | #2923 | auth | in scope | todo |  |  | fix(auth): the direct desktop skips compat device enrollment (#2923) |
 | `586cf6205` | 2026-12-14 | #2898 | rune | in scope | todo |  |  | fix(rune): send attachments as bytes and hide local openers on a remote host (#2898) |
