@@ -62,6 +62,7 @@ function findElement(elements, match) {
     if (match.key && el.key !== match.key) return false
     if (match.keyPrefix && !el.key?.startsWith(match.keyPrefix)) return false
     if (match.keySuffix && !el.key?.endsWith(match.keySuffix)) return false
+    if (match.role && el.role !== match.role) return false
     if (match.text !== undefined && el.text !== match.text && el.label !== match.text) return false
     if (match.contains) {
       const haystack = `${el.text ?? ''}\n${el.label ?? ''}`
@@ -256,12 +257,32 @@ async function typeIntoKey(key, text, attempts = 3) {
   throw new Error(`the ${key} field did not accept ${JSON.stringify(text)}`)
 }
 
+async function clickElement(el) {
+  await cmd({
+    cmd: 'click',
+    x: el.rect[0] + el.rect[2] / 2,
+    y: el.rect[1] + el.rect[3] / 2
+  })
+}
+
 async function fillHireForm() {
   await typeIntoKey('crew-hire-name', 'Ana')
-  await typeIntoKey('crew-hire-title', 'Customer care')
+  // The job card is how the page is meant to be filled: one press writes the
+  // title and the role template (and the face). Title and role inputs accept
+  // free text too, but they sit behind "More options" and the role carries a
+  // template; the card is the staffed path and exercises the same validation.
+  await clickKey('crew-job-Writer')
   await clickKey('crew-runs-on')
-  await clickKey('crew-hire-agent-fake-longrun')
-  await typeIntoKey('crew-hire-role', 'Answer customer questions clearly and escalate risky cases.')
+  // The agent rows are a menu overlay without keys; the one installed agent
+  // is the fixture's fake. Its menuitem row reads "Fake Longrun · Agent
+  // default" — the same words the closed Runs-on button shows, so the role
+  // keeps the menu row from the button's inner text.
+  const item = await poll(
+    'the fake agent menu item',
+    { text: 'Fake Longrun · Agent default', role: 'menuitemcheckbox' },
+    10_000
+  )
+  await clickElement(item)
 }
 
 async function composerFieldKey() {
@@ -399,24 +420,25 @@ async function run() {
   })
 
   await step('toggle Detailed and Simple', async () => {
-    await clickKey('crew-mode-Detailed')
+    await clickKey('crew-mode/1')
     const detailed = await snap('member-detailed')
-    await clickKey('crew-mode-Simple')
+    await clickKey('crew-mode/0')
     const simple = await snap('member-simple')
     return `${detailed}, ${simple}`
   })
 
   await step('pause Ana and show the paused mark', async () => {
+    // Pause lives on the About page, behind the member header's About button.
     await clickKey('crew-member-about')
-    await poll('the member pause action', { key: 'crew-member-pause' }, 10_000)
+    await poll('the About page', { key: 'crew-about-page' }, 10_000)
     await clickKey('crew-member-pause')
-    await poll('the Paused mark', { contains: ' · Paused' }, 10_000)
+    await poll('the paused mark in the rail', { key: 'crew-member-ana-paused' }, 10_000)
     return await snap('member-paused')
   })
 
   await step('resume Ana', async () => {
     await clickKey('crew-member-pause')
-    await pollGone('the Paused mark', { contains: ' · Paused' }, 10_000)
+    await pollGone('the paused mark in the rail', { key: 'crew-member-ana-paused' }, 10_000)
     return await snap('member-resumed')
   })
 
