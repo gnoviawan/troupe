@@ -531,3 +531,7 @@ pub(crate) fn classify_setup_error(error: &HostError, command: Option<&str>) -> 
 #[cfg(test)]
 #[path = "setup_error_props_tests.rs"]
 mod props_tests;
+
+#[cfg(test)]
+#[path = "setup_error_bin_props_tests.rs"]
+mod bin_props_tests;
