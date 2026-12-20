@@ -1,4 +1,10 @@
-import { type IngestEvent, MAX_BODY_BYTES, parseBatch, type RejectReason } from './validate'
+import {
+  type Catalog,
+  type IngestEvent,
+  MAX_BODY_BYTES,
+  parseBatch,
+  type RejectReason
+} from './validate'
 
 const POSTHOG_BATCH_URL = 'https://eu.i.posthog.com/batch/'
 
@@ -11,6 +17,7 @@ export interface RateLimiter {
 
 export interface Deps {
   postHogKey: string | undefined
+  catalog: Catalog
   installLimiter: RateLimiter
   ipLimiter: RateLimiter
   now: () => number
@@ -133,6 +140,16 @@ function realCountry(code: string | undefined): string | undefined {
   return code && !NOT_A_COUNTRY.has(code) ? code : undefined
 }
 
+function ipLimitKey(ip: string): string {
+  if (!ip.includes(':') || ip.includes('.')) return ip
+  const [head = '', tail] = ip.split('::')
+  const left = head ? head.split(':') : []
+  const right = tail ? tail.split(':') : []
+  const zeros = tail === undefined ? [] : Array(8 - left.length - right.length).fill('0')
+  const groups = [...left, ...zeros, ...right].slice(0, 4)
+  return `${groups.map((g) => g.toLowerCase().replace(/^0+(?=.)/, '')).join(':')}::/64`
+}
+
 async function withinRateLimit(
   events: IngestEvent[],
   clientIp: string,
@@ -157,9 +174,9 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
 
   const body = await readCappedBody(request)
   if (body === null) return reject(request, deps, 'body_too_large')
-  const parsed = parseBatch(body, deps.now())
+  const parsed = parseBatch(body, deps.now(), deps.catalog)
   if (!parsed.ok) return reject(request, deps, parsed.reason, parsed.index)
-  const clientIp = request.headers.get('CF-Connecting-IP') ?? 'unknown'
+  const clientIp = ipLimitKey(request.headers.get('CF-Connecting-IP') ?? 'unknown')
   if (!(await withinRateLimit(parsed.events, clientIp, deps))) {
     return reject(request, deps, 'rate_limited')
   }

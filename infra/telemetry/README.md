@@ -20,7 +20,7 @@
 }
 ```
 
-A batch holds 1 to 50 events. Each `distinct_id` gets 120 events per minute, and each client IP gets 600. The Worker reads the IP from `CF-Connecting-IP` only as the limiter key and never logs or forwards it. Success returns `200 {"status":1}`. A rejection returns `{"error":"<code>"}`, plus `"index"` for the first bad event. A 429 also carries `Retry-After: 60`.
+A batch holds 1 to 50 events. Each `distinct_id` gets 120 events per minute, and each client IP gets 600. An IPv6 client counts by its /64 prefix, since one host usually holds a whole /64. The Worker reads the IP from `CF-Connecting-IP` only as the limiter key and never logs or forwards it. Success returns `200 {"status":1}`. A rejection returns `{"error":"<code>"}`, plus `"index"` for the first bad event. A 429 also carries `Retry-After: 60`.
 
 | Status | Code |
 | --- | --- |
@@ -32,7 +32,7 @@ A batch holds 1 to 50 events. Each `distinct_id` gets 120 events per minute, and
 | 502 | `upstream_error` |
 | 503 | `posthog_key_missing` |
 
-A batch is all or nothing. One bad event rejects the whole batch, and the response names that event's `index`. Nothing from a rejected batch reaches PostHog. Hosts drop a batch on any 4xx except 429 and never retry it, because resending the same bytes gets the same answer. They retry a 429 after `Retry-After`, and a 5xx later. Since a newer host can emit an event this Worker does not know yet, deploy the Worker with the new catalog before any host release that emits the event. Otherwise every batch holding the new event, daily pings included, is dropped.
+A batch is all or nothing. One bad event rejects the whole batch, and the response names that event's `index`. Nothing from a rejected batch reaches PostHog. Hosts drop a batch on any 4xx, 429 included, and never retry it. They retry a 5xx later. Since a newer host can emit an event this Worker does not know yet, deploy the Worker with the new catalog before any host release that emits the event. Otherwise every batch holding the new event, daily pings included, is dropped.
 
 CORS is not access control. It only lets the landing site read responses in a browser. Any client can post to the endpoint, so the catalog, the limits and the PostHog billing cap are what bound abuse.
 

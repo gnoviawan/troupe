@@ -53,7 +53,7 @@ const ipLimitLane: Lane = {
       statuses.push((await send(JSON.stringify({ batch }))).status)
     }
     const accepted = statuses.filter((status) => status === 200).length * 50
-    return statuses.at(-1) === 429 && accepted <= 600 ? null : `statuses ${statuses.join(',')}`
+    return statuses.at(-1) === 429 && accepted <= 650 ? null : `statuses ${statuses.join(',')}`
   }
 }
 

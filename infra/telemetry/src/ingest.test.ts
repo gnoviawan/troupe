@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import fixture from '../fixtures/daily_ping.json'
 import { type Deps, handle, type RateLimiter } from './ingest'
+import { CATALOG, parseCatalog } from './validate'
 
 const ID_A = '0b7c6a52-3f1e-4c8a-9d2b-5e4f3a2b1c0d'
 const ID_B = '1c8d7b63-4a2f-4d9b-8e3c-6f5a4b3c2d1e'
@@ -28,6 +29,7 @@ function harness(overrides: Partial<Deps> = {}) {
   const logs: Record<string, unknown>[] = []
   const deps: Deps = {
     postHogKey: 'phc_test',
+    catalog: CATALOG,
     installLimiter: windowLimiter(120),
     ipLimiter: windowLimiter(600),
     now: () => NOW,
@@ -123,6 +125,23 @@ describe('POST /batch', () => {
     ])
   })
 
+  test('forces the person-profile and geoip flags even when the catalog lets a client send them', async () => {
+    const catalog = parseCatalog({
+      daily_ping: { os: ['linux'], $process_person_profile: 'boolean', $geoip_disable: 'boolean' }
+    })
+    const { deps, sent } = harness({ catalog })
+    const optIn = pingsFor(ID_A, 1).replace(
+      '"os":"linux"',
+      '"os":"linux","$process_person_profile":true,"$geoip_disable":false'
+    )
+    expect((await handle(post(optIn), deps)).status).toBe(200)
+    expect((sent[0]?.body as { batch: { properties: unknown }[] }).batch[0]?.properties).toEqual({
+      os: 'linux',
+      $geoip_disable: true,
+      $process_person_profile: false
+    })
+  })
+
   test('drops Cloudflare codes that are not countries', async () => {
     const { deps, sent } = harness()
     for (const country of ['XX', 'T1']) {
@@ -204,6 +223,20 @@ describe('POST /batch', () => {
     expect((await fromIp('198.51.100.9')).status).toBe(200)
     expect(sent).toHaveLength(13)
     expect(JSON.stringify(logs)).not.toContain('203.0.113.7')
+  })
+
+  test('counts an IPv6 client by its /64 prefix, however the address is written', async () => {
+    const { deps } = harness({ ipLimiter: windowLimiter(1) })
+    const statusFrom = async (ip: string) =>
+      (await handle(post(pingsFor(crypto.randomUUID(), 1), { 'CF-Connecting-IP': ip }), deps))
+        .status
+    expect(await statusFrom('2001:db8:0:1::1')).toBe(200)
+    expect(await statusFrom('2001:0DB8:0000:0001:ffff:ffff:ffff:fffe')).toBe(429)
+    expect(await statusFrom('2001:db8:0:2::1')).toBe(200)
+    expect(await statusFrom('2001:db8::1')).toBe(200)
+    expect(await statusFrom('2001:db8:0:0:9::')).toBe(429)
+    expect(await statusFrom('192.0.2.1')).toBe(200)
+    expect(await statusFrom('192.0.2.2')).toBe(200)
   })
 
   test('returns 502 when PostHog refuses the batch', async () => {
