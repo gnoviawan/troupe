@@ -4,7 +4,6 @@ use chrono::Utc;
 
 use super::catalog::{Surface, TelemetryEvent};
 use super::policy::{DisabledBy, EnvSwitches, OffSwitch};
-use super::sender::Queued;
 use super::state::{self, Choice, TelemetryState};
 use super::{utc_day, ConsentChange, Telemetry, TelemetryView};
 
@@ -147,7 +146,7 @@ fn the_daily_ping_is_queued_once_and_not_again_after_it_was_sent_today() {
     let telemetry = open_without_off_switch(dir.path());
     telemetry.queue_daily_ping();
     telemetry.queue_daily_ping();
-    let batch: Vec<Queued> = telemetry.pending.lock().queue.drain(..).collect();
+    let batch = std::mem::take(&mut telemetry.pending.lock().queue);
     assert_eq!(batch.len(), 1);
 
     telemetry.mark_pinged(&batch);

@@ -89,7 +89,7 @@ fn a_fresh_install_sends_only_the_anonymous_ping() {
 #[test]
 fn every_off_switch_beats_every_grant() {
     let everything = consent(Choice::Granted, Choice::Granted, true, true);
-    let mut switches: Vec<(Vec<(&str, &str)>, bool, OffSwitch)> = vec![
+    let mut switches = vec![
         (vec![("DO_NOT_TRACK", "1")], false, OffSwitch::DoNotTrack),
         (vec![("DO_NOT_TRACK", "true")], false, OffSwitch::DoNotTrack),
         (
