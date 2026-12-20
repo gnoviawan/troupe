@@ -224,6 +224,9 @@ async fn reopen_on_new_agent(
                     .clone()
                     .unwrap_or(metadata.cwd.clone()),
                 additional_directories: Vec::new(),
+                // The list of a chat with no saved MCP selection (`reopen`
+                // launches a saved one instead); `Some` so the session still
+                // gets the host's own server.
                 mcp_servers: Some(Vec::new()),
             },
         };

@@ -2648,5 +2648,62 @@
         "readOnly": false
       }
     }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "get_chat_mcp_servers",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/chat_mcp.rs handle_get_chat_mcp_servers",
+    "frame": {
+      "id": "req-chat-mcp-1",
+      "type": "get_chat_mcp_servers",
+      "payload": {
+        "sessionId": "sess-fixture"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "set_chat_mcp_servers",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/chat_mcp.rs handle_set_chat_mcp_servers",
+    "frame": {
+      "id": "req-chat-mcp-2",
+      "type": "set_chat_mcp_servers",
+      "payload": {
+        "sessionId": "sess-fixture",
+        "serverIds": ["mcp-github", "mcp-linear"]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "get_chat_mcp_servers",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/chat_mcp.rs view",
+    "frame": {
+      "id": "req-chat-mcp-1",
+      "ok": true,
+      "payload": {
+        "sessionId": "sess-fixture",
+        "serverIds": null,
+        "maxServers": 64
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "set_chat_mcp_servers",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/chat_mcp.rs view",
+    "frame": {
+      "id": "req-chat-mcp-2",
+      "ok": true,
+      "payload": {
+        "sessionId": "sess-fixture",
+        "serverIds": ["mcp-github", "mcp-linear"],
+        "maxServers": 64
+      }
+    }
   }
 ]

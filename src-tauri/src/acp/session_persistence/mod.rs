@@ -67,6 +67,7 @@ mod cwd;
 mod diff_stat;
 mod imported;
 mod jsonl;
+mod mcp_list;
 mod model;
 mod normalize;
 mod open_work;
@@ -82,6 +83,7 @@ use jsonl::*;
 use tail_scan::BoundedTail;
 use writer::*;
 
+pub use mcp_list::{checked_ids as checked_mcp_server_ids, MAX_CHAT_MCP_SERVER_IDS};
 pub(crate) use model::snapshot_from_model_state;
 pub(crate) use worktree_branch::AutoRenameRefusal;
 
@@ -525,6 +527,7 @@ impl SessionPersistence {
             kind,
             quick_chat_id,
             started_by: registration.started_by,
+            mcp_server_ids: None,
         };
         self.persist_metadata(&metadata)?;
         if let Err(error) = self.install_runtime(metadata.clone()) {
@@ -639,6 +642,7 @@ impl SessionPersistence {
             kind: SessionKind::Project,
             quick_chat_id: None,
             started_by: None,
+            mcp_server_ids: None,
         };
         if let Err(error) = self.persist_metadata(&metadata) {
             let _ = fs::remove_dir_all(self.session_dir(&metadata.storage_key)?);
@@ -718,6 +722,7 @@ impl SessionPersistence {
             kind: SessionKind::Project,
             quick_chat_id: None,
             started_by: None,
+            mcp_server_ids: None,
         };
         self.persist_metadata(&metadata)?;
         if let Err(error) = self.install_runtime(metadata.clone()) {
@@ -2876,6 +2881,8 @@ mod jsonl_tests;
 mod last_line_props_tests;
 #[cfg(test)]
 mod log_scan_tests;
+#[cfg(test)]
+mod mcp_list_tests;
 #[cfg(test)]
 mod model_tests;
 #[cfg(test)]
