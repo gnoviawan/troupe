@@ -66,7 +66,7 @@ jobs:
           if-no-files-found: error
 
       - name: Assemble staging APK and Compose reports
-        # Staging is the R8-minified, debug-signed build to test on a phone. The same compile
+        # Staging is the R8-minified build to test on a phone, signed with the fixed staging key (debug key on PRs). The same compile
         # writes Compose stability reports; no build cache so every compile task runs and
         # writes them. A push or manual run numbers the APK (see app/build.gradle.kts): versionCode
         # 1000 + run number, versionName 0.1.0-staging.<run number>+<short commit>. A pull request
@@ -218,7 +218,7 @@ jobs:
             exit 1
           fi
           # Fixed asset names so the download URL is stable across commits.
-          # The APK is the R8-minified, debug-signed staging build.
+          # The APK is the R8-minified staging build, signed with the fixed staging key.
           install -m 0644 "$apk" troupe-staging.apk
           sha256sum troupe-staging.apk > troupe-staging.apk.sha256
           date_utc="$(date -u +%Y-%m-%d)"
@@ -249,13 +249,14 @@ jobs:
           ${whats_new}
 
           How to test: install \`troupe-staging.apk\` over the previous nightly, then check that
-          Android's App info for Troupe Staging shows version \`${VERSION_NAME}\`. Each CI run
-          signs with its own debug key, so if Android reports a signature conflict, uninstall the
-          previous staging app first; that removes its paired hosts.
+          Android's App info for Troupe Staging shows version \`${VERSION_NAME}\`. Every nightly
+          from build 179 on is signed with the same staging key. If Android reports a signature
+          conflict, the installed app predates build 179: uninstall it once (that removes its
+          paired hosts), and later nightlies install over it.
 
           Assets:
 
-          - \`troupe-staging.apk\` — R8-minified, debug-signed staging build.
+          - \`troupe-staging.apk\` — R8-minified staging build, signed with the fixed staging key.
           - \`troupe-staging.apk.sha256\` — SHA-256 of the APK, in \`sha256sum\` format.
 
           This release is a pre-release that is never marked latest. It does not

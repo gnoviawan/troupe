@@ -71,7 +71,7 @@ private fun Project.configureKotlinAndroid() {
 }
 
 /**
- * `troupe.kmp.library`: Kotlin Multiplatform with kotlinx.serialization (`:core:model`). The Android
+ * `troupe.kmp.library`: Kotlin Multiplatform with kotlinx.serialization (`:core:model`, `:core:net`). The Android
  * modules consume its `jvm` target; `iosSimulatorArm64` builds only on a macOS host, so on Linux CI
  * its tasks are skipped. Shared tests live in `commonTest` (kotlin.test), JVM-only ones in `jvmTest`.
  */
@@ -83,6 +83,8 @@ class TroupeKmpLibraryPlugin : Plugin<Project> {
             jvmToolchain(TroupeBuild.JDK)
             jvm { compilerOptions.jvmTarget.set(JvmTarget.JVM_17) }
             iosSimulatorArm64()
+            // Platform primitives (security exceptions) are expect classes with JVM typealiases.
+            compilerOptions.freeCompilerArgs.add("-Xexpect-actual-classes")
         }
         dependencies {
             add("commonMainImplementation", lib("kotlinx-serialization-json"))
@@ -94,7 +96,7 @@ class TroupeKmpLibraryPlugin : Plugin<Project> {
     }
 }
 
-/** `troupe.android.library`: an Android library without Compose (`:core:net`, `:core:data`). */
+/** `troupe.android.library`: an Android library without Compose (`:core:data`). */
 class TroupeAndroidLibraryPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("com.android.library")

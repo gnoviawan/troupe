@@ -1,10 +1,23 @@
 plugins {
-    alias(libs.plugins.troupe.android.library)
+    alias(libs.plugins.troupe.kmp.library)
 }
 
-dependencies {
-    api(project(":core:model"))
-    implementation(libs.kotlinx.serialization.json)
-    implementation(libs.okhttp)
-    testImplementation(libs.mockwebserver3)
+kotlin {
+    sourceSets {
+        commonMain.dependencies {
+            api(project(":core:model"))
+            implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.atomicfu)
+        }
+        jvmMain.dependencies {
+            implementation(libs.okhttp)
+        }
+        jvmTest.dependencies {
+            implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.mockwebserver3)
+        }
+        iosMain.dependencies {
+            implementation(libs.cryptography.provider.cryptokit)
+        }
+    }
 }

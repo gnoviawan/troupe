@@ -1,0 +1,133 @@
+name: iOS core
+
+# Runs the shared tests of the Kotlin Multiplatform core modules on the JVM and on an iOS
+# simulator: :core:model's protocol goldens and :core:net's crypto golden vectors, URL and
+# socket adapter tests. The test XMLs land in the `ios-core-tests` artifact. Simulator only:
+# no signing, no Apple secrets.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [feat/android]
+    paths:
+      - '.github/workflows/ios-core.yml'
+      - 'apps/android/core/model/**'
+      - 'apps/android/core/net/**'
+      - 'apps/android/build-logic/**'
+      - 'apps/android/gradle/**'
+      - 'crates/troupe-protocol/fixtures/**'
+  push:
+    branches: [feat/android]
+    paths:
+      - '.github/workflows/ios-core.yml'
+      - 'apps/android/core/model/**'
+      - 'apps/android/core/net/**'
+      - 'apps/android/build-logic/**'
+      - 'apps/android/gradle/**'
+      - 'crates/troupe-protocol/fixtures/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Shared core tests on the JVM and the iOS simulator
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/feat/android' }}
+
+      - name: Select the newest stable Xcode
+        run: |
+          version=$(ls -d /Applications/Xcode_*.app | grep -iv beta | sed -E 's#.*/Xcode_([0-9.]+)\.app#\1#' \
+            | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+          sudo xcode-select -s "/Applications/Xcode_${version}.app"
+          # The CryptoKit provider's klib links the Swift runtime from /Applications/Xcode.app.
+          sudo ln -sfn "/Applications/Xcode_${version}.app" /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Boot a simulator
+        run: |
+          cat > "$RUNNER_TEMP/boot_simulator.py" <<'PY'
+          """Creates and boots a fresh iPhone simulator on the newest iOS runtime; prints its UDID."""
+          import json
+          import subprocess
+          import sys
+
+
+          def simctl(*args):
+              return subprocess.run(["xcrun", "simctl", *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+          def version(runtime):
+              return tuple(int(part) for part in runtime["version"].split("."))
+
+
+          runtimes = [
+              r for r in json.loads(simctl("list", "runtimes", "-j"))["runtimes"]
+              if r.get("isAvailable") and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS")
+          ]
+          runtime = max(runtimes, key=version)
+          iphones = [t for t in runtime.get("supportedDeviceTypes", []) if t.get("productFamily") == "iPhone"]
+          preferred = (
+              [t for t in iphones if t["name"] == "iPhone 16 Pro"]
+              or [t for t in iphones if t["name"].endswith(" Pro")]
+              or iphones
+          )
+          device = preferred[-1]
+          udid = simctl("create", "Troupe core", device["identifier"], runtime["identifier"])
+          simctl("boot", udid)
+          simctl("bootstatus", udid, "-b")
+          print(f"{device['name']} on iOS {runtime['version']} ({udid})", file=sys.stderr)
+          print(udid)
+          PY
+          echo "UDID=$(python3 "$RUNNER_TEMP/boot_simulator.py")" >> "$GITHUB_ENV"
+
+      # The wrapper download from the macOS runners drops now and then; retry it on its own.
+      - name: Fetch the Gradle distribution
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew --version && exit 0
+            sleep 30
+          done
+          exit 1
+
+      - name: ':core:model and :core:net tests on the JVM and the iOS simulator'
+        run: |
+          ./gradlew --continue \
+            :core:model:jvmTest :core:net:jvmTest \
+            :core:model:iosSimulatorArm64Test --device "$UDID" \
+            :core:net:iosSimulatorArm64Test --device "$UDID"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: ios-core-tests
+          path: |
+            apps/android/core/model/build/test-results/
+            apps/android/core/net/build/test-results/
+            apps/android/core/net/build/reports/tests/
+          if-no-files-found: error
