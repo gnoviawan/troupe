@@ -107,14 +107,33 @@ fn a_reorder_is_written_against_what_the_host_holds_and_retried_after_a_lost_rac
     assert_eq!(last_call(&s, WsRequestType::StoreWrite).0, write, "no second write");
 }
 
+/// The host's `is_valid_command_id`: 1 to 128 ASCII letters, digits, `_` or `-`.
+fn host_accepts_command_id(id: &str) -> bool {
+    (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 #[test]
-fn writes_carry_a_command_id_through_the_ledgered_path() {
+fn writes_carry_the_command_id_the_host_reads_from_the_payload() {
     let mut s = loaded();
-    s.apply(first_frame(None));
-    let ledgered = s.session.sync.sent.iter().any(|c| {
-        matches!(c, Command::Call { kind: WsRequestType::StoreWrite, payload, ledgered: true, .. } if payload["key"] == KEY)
+    let layout = shared(Arrangement { groups: vec![], ungrouped: vec!["p-a".into(), "p-b".into(), "p-c".into()] });
+    s.apply(first_frame(Some(&layout)));
+    assert!(layout_calls(&s).iter().all(|(_, k, _)| *k != WsRequestType::StoreWrite), "nothing written yet");
+    s.sidebar_apply(Op::FoldProjects { ids: vec!["p-a".into()], collapsed: Some(true) });
+    // The host's `store_write` reads `commandId` from the payload, not the frame: without it a
+    // shared/cas write is a VALIDATION_ERROR and the fold springs back open.
+    let first = s.session.sync.sent.iter().rev().find_map(|c| match c {
+        Command::Call { kind: WsRequestType::StoreWrite, payload, ledgered: true, .. } if payload["key"] == KEY => {
+            Some(payload["commandId"].as_str().map(str::to_owned))
+        }
+        _ => None,
     });
-    assert!(ledgered, "a shared/cas write without a commandId is refused by the host");
+    let first = first.expect("a ledgered fold write").expect("a commandId in the payload");
+    assert!(host_accepts_command_id(&first), "{first}");
+    // Each write is its own intent, with its own id.
+    s.apply(written(last_call(&s, WsRequestType::StoreWrite).0, &json!(null)));
+    s.sidebar_apply(Op::FoldProjects { ids: vec!["p-a".into()], collapsed: Some(false) });
+    let (_, second) = last_call(&s, WsRequestType::StoreWrite);
+    assert_ne!(second["commandId"].as_str(), Some(first.as_str()));
 }
 
 #[test]
