@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Regenerates the `CryptoVectors.Fixed` literals in
-core/net/src/test/kotlin/dev/usetroupe/android/core/net/crypto/CryptoVectors.kt.
+core/net/src/commonTest/kotlin/dev/usetroupe/android/core/net/crypto/CryptoVectors.kt.
 
 The relay E2EE tests on the host and in Rune use random keys, so the Android
 vectors pin a deterministic session instead: fixed private scalars, OpenSSL (via
@@ -32,7 +32,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 VECTORS_KT = (
     Path(__file__).resolve().parents[2]
-    / "core/net/src/test/kotlin/dev/usetroupe/android/core/net/crypto/CryptoVectors.kt"
+    / "core/net/src/commonTest/kotlin/dev/usetroupe/android/core/net/crypto/CryptoVectors.kt"
 )
 
 # P-256 group order.

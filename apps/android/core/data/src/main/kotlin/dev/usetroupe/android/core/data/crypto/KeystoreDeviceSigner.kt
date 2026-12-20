@@ -2,7 +2,7 @@ package dev.usetroupe.android.core.data.crypto
 
 import dev.usetroupe.android.core.net.crypto.DeviceSigner
 import dev.usetroupe.android.core.net.crypto.EcdsaP1363
-import dev.usetroupe.android.core.net.crypto.P256
+import dev.usetroupe.android.core.net.crypto.JcaP256
 import java.security.KeyPair
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
@@ -36,11 +36,11 @@ class KeystoreDeviceSigner(
 
     /** Unpadded base64url of the 91-byte SPKI DER, the same string pairing links pin. */
     override val publicSpki: String
-        get() = P256.encodeSpki(keyPair.public as ECPublicKey)
+        get() = JcaP256.encodeSpki(keyPair.public as ECPublicKey)
 
     override fun sign(message: ByteArray): ByteArray {
         val der =
-            Signature.getInstance(EcdsaP1363.ALGORITHM).run {
+            Signature.getInstance(JcaP256.ECDSA_ALGORITHM).run {
                 initSign(keyPair.private)
                 update(message)
                 sign()
