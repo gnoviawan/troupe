@@ -11,7 +11,7 @@ use proptest::prelude::*;
 use proptest::sample::select;
 use serde_json::{Map, Value};
 
-use super::{Unread, merge_held};
+use crate::sync_unread::{Unread, merge_held};
 
 const FIELDS: [&str; 4] = ["a", "b", "c", "k"];
 /// The fields a Reset all keeps from the host's record.
