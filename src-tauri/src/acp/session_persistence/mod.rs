@@ -1508,7 +1508,21 @@ impl SessionPersistence {
     pub async fn delete_session(&self, session_id: &str) -> Result<()> {
         let metadata = self.metadata(session_id)?;
         if metadata.kind == SessionKind::Quick {
-            if let Some(chat_id) = metadata.quick_chat_id.as_deref() {
+            // An agent switch keeps the chat's folder for the new session, so
+            // the folder goes only with the last session that uses it.
+            let shared = metadata.quick_chat_id.as_deref().is_some_and(|chat_id| {
+                self.list_sessions().iter().any(|entry| {
+                    entry.session_id != session_id
+                        && entry.quick_chat_id.as_deref() == Some(chat_id)
+                })
+            });
+            if shared {
+                log::info!(
+                    "[quick-chat] folder kept: another session of the chat uses it session_id={}",
+                    crate::logging::redact_session_id(session_id)
+                );
+            }
+            if let Some(chat_id) = metadata.quick_chat_id.as_deref().filter(|_| !shared) {
                 crate::acp::quick_chat::remove_chat_dir(chat_id).map_err(|message| {
                     log::warn!(
                         "[quick-chat] folder delete failed session_id={}: {message}",
