@@ -1,7 +1,5 @@
 name: Infra Telemetry
 
-# Tests, typechecks and bundles the telemetry ingest Worker in infra/telemetry.
-
 on:
   pull_request:
     types: [opened, synchronize, reopened]
