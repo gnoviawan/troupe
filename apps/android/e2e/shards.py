@@ -24,12 +24,16 @@ NOT_FLOWS = {"terminal-live"}
 # gone once its turn ends ("stopped" subagents), which holds only after chat-actions ran on the
 # same fixture; first on a fresh fixture its subagents still read working.
 RUNS_AFTER = {"dead-ui": "chat-actions"}
+# Flows that run first on their shard: chat-open reads the seeded chat's own reply, which a
+# flow that sends into that chat (send, stop, review, ...) replaces.
+RUNS_FIRST = {"chat-open"}
 
 HEADER = """\
 # Which emulator job of android-e2e.yml runs each Maestro flow: <flow> <shard> <seconds>.
 # Seconds are the flow's last measured CI time. A shard runs its flows in this order.
 # A flow missing here still runs, on the shard with the fewest listed seconds.
-# Keep dead-ui right after chat-actions on one shard (RUNS_AFTER in shards.py says why).
+# Keep dead-ui right after chat-actions on one shard, and chat-open first on its shard
+# (RUNS_AFTER and RUNS_FIRST in shards.py say why).
 # Rebalance from the results.tsv of a green run (the logs artifacts):
 #   python3 -I apps/android/e2e/shards.py balance results.tsv... > apps/android/e2e/shards.txt
 """
@@ -108,6 +112,8 @@ def balance(paths: list[str], count: int) -> str:
         n = min(load, key=lambda s: (load[s], s))
         placed[n] += units[lead]
         load[n] += cost[lead]
+    for n in placed:
+        placed[n].sort(key=lambda f: f not in RUNS_FIRST)
     lines = [HEADER]
     for n, flows in placed.items():
         lines.append(f"# shard {n}: {load[n]} s")

@@ -62,8 +62,9 @@ The flows run on three emulators at once, so each job stays under its 20 minute 
 `shards.txt` says which job runs each flow, one line per flow: `<flow> <shard> <seconds>`.
 The `plan` job turns it into the job matrix (`shards.py plan`). Each shard has its own
 emulator, server fixture and fresh app install, so a flow should not depend on another
-flow having run first. The one exception is `RUNS_AFTER` in `shards.py`: dead-ui runs right
-after chat-actions on the same fixture, and `balance` keeps the two together. The
+flow having run first. Two exceptions live in `shards.py`, and `balance` keeps them:
+dead-ui runs right after chat-actions on the same fixture (`RUNS_AFTER`), and chat-open runs
+first on its shard, before any flow sends into the seeded chat (`RUNS_FIRST`). The
 `Maestro flows summary` job merges every shard into one table and fails when any shard
 failed or left no results.
 
