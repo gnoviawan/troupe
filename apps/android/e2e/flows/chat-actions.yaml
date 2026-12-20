@@ -128,7 +128,12 @@ appId: ${APP_ID}
 - tapOn: "Open menu.*"
 
 # Lane 6: rename while the host is down. The toast says it failed and the old title stays.
-# The server comes back on its own after 30 s.
+# The server stops once the new title is typed (typing can take 25 s on CI), so Enter always
+# lands inside the outage. It comes back on its own after 30 s.
+- tapOn: "More actions for .*Seeded chat from the fixture.*"
+- tapOn: "Rename chat"
+- eraseText: 80
+- inputText: "M4 offline title"
 - runScript:
     file: scripts/control.js
     env:
@@ -137,10 +142,6 @@ appId: ${APP_ID}
     file: scripts/wait.js
     env:
       SECONDS: 3
-- tapOn: "More actions for .*Seeded chat from the fixture.*"
-- tapOn: "Rename chat"
-- eraseText: 80
-- inputText: "M4 offline title"
 - pressKey: Enter
 - extendedWaitUntil:
     visible: "Could not rename the chat. Try again."
