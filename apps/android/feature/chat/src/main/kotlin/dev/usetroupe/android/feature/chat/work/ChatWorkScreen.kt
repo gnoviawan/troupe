@@ -51,9 +51,10 @@ fun ChatWorkScreen(
         mutableStateOf(WorkSheet(open = initialSheet != null, tab = initialSheet ?: WorkTab.Plan))
     }
     val environment = remember(state, onEvent) { state.environment(onEvent) }
-    // Keyed on what the strip shows, not on the clock: one strip instance per change, so the
-    // per-second tick of a running turn does not recompose it.
-    val strip = remember(state.status, state.plan, state.changes, state.subagents, state.background, state.parent) { state.strip }
+    // One strip instance while what it shows holds still: a running subagent's row changes on every
+    // clock tick, but the strip only counts rows, so equal strips keep the instance and skip.
+    val computed = state.strip
+    val strip = remember(computed) { computed }
     val tabs = remember(state.changes.hidden) { workTabs(state.changes.hidden) }
     LaunchedEffect(tabs) { if (sheet.tab !in tabs) sheet = sheet.select(tabs.first()) }
 
