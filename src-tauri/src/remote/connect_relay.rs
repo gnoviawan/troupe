@@ -424,11 +424,26 @@ async fn run_daemon_loop(
                 outcome = &mut session_fut => break Some(outcome),
             }
         };
-        rt.relay_connected.store(false, Ordering::Relaxed);
+        let was_connected = rt.relay_connected.swap(false, Ordering::Relaxed);
         match outcome {
             None => break,
-            Some(Ok(RelayExit::ConfigChanged)) => continue,
-            Some(Ok(RelayExit::Closed)) => {}
+            Some(Ok(RelayExit::ConfigChanged)) => {
+                log::info!("Troupe Connect link changed; reconnecting the relay");
+                continue;
+            }
+            Some(Ok(RelayExit::Closed)) => {
+                log::warn!(
+                    "Troupe Connect closed the relay; reconnecting in {}s",
+                    RECONNECT_BACKOFF.as_secs()
+                );
+            }
+            Some(Err(err)) if was_connected => {
+                log::warn!(
+                    "Troupe Connect relay lost: {err}; reconnecting in {}s",
+                    RECONNECT_BACKOFF.as_secs()
+                );
+                *rt.last_error.lock() = Some(err);
+            }
             Some(Err(err)) => record_relay_error(&state_dir, err),
         }
         tokio::select! {
@@ -472,7 +487,7 @@ async fn run_relay_session(
     cfg: &ConnectConfigFile,
     local_port: u16,
     registry: &Arc<ProjectRegistry>,
-    _keepalive: RelayKeepalive,
+    keepalive: RelayKeepalive,
 ) -> Result<RelayExit, String> {
     let initial_fp = LinkFingerprint::from_cfg(cfg);
     let host = HostIdentity::load_or_create(
@@ -493,7 +508,7 @@ async fn run_relay_session(
     let rt = runtime_for_dir(state_dir);
     rt.relay_connected.store(true, Ordering::Relaxed);
     *rt.last_error.lock() = None;
-    log::info!("Troupe Connect outbound E2EE relay connected");
+    log::info!("Troupe Connect relay connected");
 
     let (mut relay_sink, mut relay_stream) = ws.split();
     let (outbox, mut out_rx) = RelayOutbox::new(RELAY_OUT_BUDGET_BYTES, OUT_ENQUEUE_TIMEOUT);
@@ -514,8 +529,29 @@ async fn run_relay_session(
     let mut cli_poll = tokio::time::interval_at(start_poll, CLI_POLL_INTERVAL);
     cli_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
+    let mut ping = tokio::time::interval_at(
+        tokio::time::Instant::now() + keepalive.ping_every,
+        keepalive.ping_every,
+    );
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let silence = tokio::time::sleep(keepalive.idle_timeout);
+    tokio::pin!(silence);
+
     loop {
         tokio::select! {
+            () = &mut silence => {
+                return Err(format!(
+                    "no frame from Troupe Connect for {:?}; relay socket presumed dead",
+                    keepalive.idle_timeout
+                ));
+            }
+            _ = ping.tick() => {
+                let payload = crate::web::keepalive::PING_PAYLOAD.to_vec();
+                let sent = tokio::time::timeout(RELAY_WRITE_TIMEOUT, relay_sink.send(WsMessage::Ping(payload.into()))).await;
+                if !matches!(sent, Ok(Ok(()))) {
+                    return Err("relay socket ping failed or timed out".into());
+                }
+            }
             _ = hb_ticker.tick() => {
                 if hb_task.0.as_ref().is_none_or(JoinHandle::is_finished) {
                     let (dir_hb, reg_hb) = (state_dir.to_path_buf(), Arc::clone(registry));
@@ -544,6 +580,7 @@ async fn run_relay_session(
                 let Some(Ok(msg)) = incoming else {
                     return Err("relay socket closed".into());
                 };
+                silence.as_mut().reset(tokio::time::Instant::now() + keepalive.idle_timeout);
                 match msg {
                     WsMessage::Text(text) => {
                         let Ok(frame) = serde_json::from_str::<ControlFrame>(&text) else { continue };
