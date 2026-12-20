@@ -744,7 +744,7 @@ pub fn transcript_mode_on<S: 'static>(
     let tools = acp_state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
     let switches = acp_state.agent_switches.get(session_id).map_or(&[][..], Vec::as_slice);
     let active = turn_active(acp_state, session_id);
-    let worktree = (lenses.worktree_card)(state, t, session_id).is_some();
+    let worktree = !simple && (lenses.worktree_card)(state, t, session_id).is_some();
     let listed = cache::listed(
         acp_state,
         session_id,

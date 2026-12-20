@@ -139,6 +139,10 @@ impl State {
                 .unwrap_or_else(|| json!({"id": id, "brain": {"agentId": e.agent}}));
         member["name"] = json!(e.name.text.trim());
         member["title"] = json!(e.title.text.trim());
+        if member["brain"]["agentId"].as_str() != Some(e.agent.as_str()) {
+            member["brain"]["mode"] = Value::Null;
+            member["brain"]["configOptions"] = json!({});
+        }
         member["brain"]["agentId"] = json!(e.agent);
         member["brain"]["model"] = if e.model.text.trim().is_empty() {
             Value::Null

@@ -49,7 +49,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
     let pause_id = id.to_owned();
     let edit_id = id.to_owned();
     let go_id = id.to_owned();
-    let mut head = col()
+    let mut head = (if phone { col() } else { row().items_center() })
         .w_full()
         .px(16.0)
         .py(8.0)
@@ -57,7 +57,8 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
         .child(
             row()
-                .w_full()
+                .grow(1.0)
+                .min_w(0.0)
                 .items_center()
                 .gap(8.0)
                 .child(avatar(s, t, m, ui::AvatarSize::Px32))
@@ -87,7 +88,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
                 ),
         );
     // Two rows on narrow screens keep every action reachable without horizontal clipping.
-    let mut modes = row().w_full().gap(4.0);
+    let mut modes = row().gap(4.0);
     for (label, detailed) in [("Simple", false), ("Detailed", true)] {
         let mut b = button(label).key(format!("crew-mode-{label}"));
         if s.crew.detailed == detailed {
@@ -100,7 +101,6 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
     }
     head = head.child(modes).child(
         row()
-            .w_full()
             .gap(4.0)
             .child(
                 Button::new(if m.paused { "Resume" } else { "Pause" })
@@ -180,12 +180,12 @@ pub fn avatar(s: &State, t: &Tokens, m: &model::crew::CrewMemberView, size: ui::
         .chat_id
         .as_ref()
         .and_then(|id| s.rail.live.activity.sessions.get(id));
-    let status = if m.paused {
-        Some(ui::AvatarStatus::Paused)
-    } else if model::chat_activity::chat_needs_you(activity, None) {
+    let status = if model::chat_activity::chat_needs_you(activity, None) {
         Some(ui::AvatarStatus::NeedsYou)
     } else if activity.is_some_and(|a| a.busy) {
         Some(ui::AvatarStatus::Working)
+    } else if m.paused {
+        Some(ui::AvatarStatus::Paused)
     } else {
         None
     };

@@ -341,7 +341,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     // The desktop start block holds the composer itself.
     let chat = if start && !phone { chat } else { chat.child(composer) };
     let frame = row().key(format!("tab-body-{}", tab.id())).w_full().grow(1.0).min_h(0.0);
-    Some(match crate::subagent_panel_view::subagent_panel(s, t, session_id, phone) {
+    Some(match (!simple).then(|| crate::subagent_panel_view::subagent_panel(s, t, session_id, phone)).flatten() {
         Some(panel) if phone => frame.child(panel.w_full()),
         Some(panel) => frame
             .child(chat.min_w(0.0))

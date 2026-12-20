@@ -296,6 +296,7 @@ pub fn suggested_id(message: &str) -> Option<String> {
         && !id.is_empty()
         && !id.starts_with('-')
         && !id.ends_with('-')
+        && !id.contains("--")
         && id
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'))
