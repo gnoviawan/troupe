@@ -431,6 +431,26 @@ pub fn simple_message(role: &crate::acp::types::Role) -> bool {
     )
 }
 
+/// How many of the chats `chat` accepts need the user (Today: every chat; a member row:
+/// that member's home chat).
+#[must_use]
+pub fn needs_you(activity: &ChatActivity, mut chat: impl FnMut(&str) -> bool) -> usize {
+    activity
+        .sessions
+        .iter()
+        .filter(|&(id, record)| chat(id.as_str()) && chat_needs_you(Some(record), None))
+        .count()
+}
+
+/// Today's heading for `count` chats that need the user.
+#[must_use]
+pub fn needs_you_title(count: usize) -> String {
+    match count {
+        1 => "1 thing needs you".to_owned(),
+        n => format!("{n} things need you"),
+    }
+}
+
 /// Today's rows from the host's per-chat activity. `title` names a session.
 #[must_use]
 pub fn today_board(activity: &ChatActivity, mut title: impl FnMut(&str) -> String) -> TodayBoard {

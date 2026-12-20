@@ -182,11 +182,7 @@ fn member_and_hire_scenes_render_on_desktop_and_phone() {
             "crew-member-chat",
             (1280.0, 800.0),
         ),
-        (
-            crate::crew::detailed_scene,
-            "crew-mode-Detailed",
-            (1280.0, 800.0),
-        ),
+        (crate::crew::detailed_scene, "crew-mode/1", (1280.0, 800.0)),
         (crate::crew::hire_scene, "crew-hire-dialog", (1280.0, 800.0)),
         (crate::crew::phone_scene, "crew-member-back", (390.0, 844.0)),
     ] {

@@ -317,3 +317,21 @@ fn code_rail_collapse_round_trips_and_survives_same_host_relink() {
     let legacy: Record = serde_json::from_value(json!({"mode":"code"})).unwrap();
     assert!(!legacy.code_rail_collapsed);
 }
+
+#[test]
+fn needs_you_counts_only_the_chats_asked_about() {
+    let activity = activity(json!({
+        "home-mia": {"needsYou": true},
+        "home-leo": {"busy": true},
+        "code-chat": {"needsYou": true}
+    }));
+    assert_eq!(needs_you(&activity, |_| true), 2);
+    assert_eq!(needs_you(&activity, |id| id == "home-mia"), 1);
+    assert_eq!(needs_you(&activity, |id| id == "home-leo"), 0);
+}
+
+#[test]
+fn the_today_heading_agrees_with_its_count() {
+    assert_eq!(needs_you_title(1), "1 thing needs you");
+    assert_eq!(needs_you_title(3), "3 things need you");
+}

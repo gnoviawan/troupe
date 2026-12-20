@@ -39,6 +39,9 @@ impl State {
     }
 }
 
+/// Member rows the Code rail shows before its Crew band scrolls.
+const MAX_ROWS: f32 = 5.0;
+
 /// The phone drawer and desktop rail share the same controls and states.
 pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Option<El> {
     if !s.crew.code_rail_visible() {
@@ -104,12 +107,24 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
                 .px(8.0),
         );
     }
+    // A long crew scrolls inside its own band, so Projects below always keeps its room.
+    let mut rows = col()
+        .key("code-crew-rows")
+        .w_full()
+        .max_h(if phone {
+            MAX_ROWS * 64.0
+        } else {
+            MAX_ROWS * 44.0
+        })
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
     for member in &s.crew.members {
         let id = member.id.clone();
         let selected = member.chat_id.as_ref().is_some_and(|chat| {
             s.active_code_tab_id().as_deref() == Some(format!("chat-{chat}").as_str())
         });
-        section = section.child(super::rail::member_row(
+        rows = rows.child(super::rail::member_row(
             s,
             t,
             member,
@@ -119,6 +134,7 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
             move |s: &mut State| s.open_code_crew_member(&id),
         ));
     }
+    section = section.child(rows);
     match &s.crew.member_chat {
         MemberChat::Opening { .. } => {
             section = section.child(

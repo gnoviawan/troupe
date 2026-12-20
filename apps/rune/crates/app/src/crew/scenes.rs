@@ -23,7 +23,23 @@ pub fn members_scene(s: &mut State) {
 
 pub fn simple_scene(s: &mut State) {
     members_scene(s);
-    s.session.chat.acp.tool_calls.insert("crew-mia".into(), vec![serde_json::from_value(json!({"id":"search","title":"Search customer orders","status":"completed","timestamp":0.5,"durationMs":1200})).expect("scene tool")]);
+    // Host tool calls carry `toolCallId` and no duration; the view times what it sees settle.
+    s.session.chat.acp.tool_calls.insert(
+        "crew-mia".into(),
+        [
+            ("search", "Search customer orders", 0.5),
+            ("label", "Label 3 emails as Customers", 0.6),
+            ("draft", "Draft a reply to Pak Budi", 3.5),
+        ]
+        .into_iter()
+        .map(|(id, title, at)| {
+            serde_json::from_value(
+                json!({"toolCallId":id,"title":title,"status":"completed","timestamp":at}),
+            )
+            .expect("scene tool")
+        })
+        .collect(),
+    );
     s.crew.open_page(CrewPage::Member { id: "mia".into() });
     s.crew.member_chat = MemberChat::Open {
         member_id: "mia".into(),
@@ -33,7 +49,9 @@ pub fn simple_scene(s: &mut State) {
     s.session.chat.acp.messages.insert("crew-mia".into(), [
         ("u", "user", "Please draft a reply to this customer."),
         ("t", "thought", "I should check the order details first."),
-        ("a", "agent", "Here is a draft. Would you like me to adjust the tone before you send it?")
+        ("a", "agent", "I checked the order: it shipped yesterday."),
+        ("u2", "user", "Say sorry, and tell him his next order ships free."),
+        ("a2", "agent", "Here is a draft. Would you like me to adjust the tone before you send it?")
     ].into_iter().enumerate().map(|(n,(id,role,words))| serde_json::from_value(json!({"id":id,"role":role,"blocks":[{"type":"text","text":words}],"streaming":false,"timestamp":n as f64})).expect("scene message")).collect());
 }
 
@@ -55,9 +73,9 @@ pub fn hire_scene(s: &mut State) {
             raw: json!({"id":"assistant","name":"Assistant"}),
         });
     s.edit_crew_member(None);
+    s.crew_job("Writer");
     if let Some(e) = &mut s.crew_ui.editor {
-        e.name = rune::TextEdit::new("Nina");
-        e.title = rune::TextEdit::new("Operations");
+        e.name = rune::TextEdit::new("Sari");
         e.face = Face::new(0, 0, 1, 0, 1);
     }
 }
@@ -137,12 +155,25 @@ pub fn pause_scene(s: &mut State) {
 }
 pub fn paused_scene(s: &mut State) {
     members_scene(s);
-    s.crew.paused_until = Some(u64::MAX);
+    s.crew.paused_until = Some(crate::ids::now_ms() as u64 + 86_400_000);
 }
-pub fn let_go_scene(s: &mut State) {
+pub fn about_scene(s: &mut State) {
     simple_scene(s);
     s.crew_ui.about = true;
+}
+pub fn let_go_scene(s: &mut State) {
+    about_scene(s);
     s.crew_ui.let_go = Some("mia".into());
+}
+/// The member is replying: the transcript ends in the working row.
+pub fn working_scene(s: &mut State) {
+    simple_scene(s);
+    let session = serde_json::from_value::<model::acp::types::Session>(json!({"id":"crew-mia","agentId":"assistant","status":"active","title":null,"activeTurn":true,"openTurnId":"turn-1"})).expect("scene session");
+    s.session
+        .chat
+        .acp
+        .sessions
+        .insert("crew-mia".into(), session);
 }
 pub fn switch_scene(s: &mut State) {
     members_scene(s);
