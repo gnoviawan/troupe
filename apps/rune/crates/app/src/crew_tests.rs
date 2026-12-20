@@ -241,3 +241,30 @@ fn letting_go_is_a_ledgered_command_and_read_only_blocks_it() {
     s.let_go_crew_member();
     assert_eq!(s.session.sync.last_call(), before);
 }
+
+#[test]
+fn device_place_watch_uses_authenticated_partition_and_restores_detail_choice() {
+    let mut s = State::default();
+    s.begin();
+    assert!(!s.session.sync.sent.iter().any(|c| matches!(c, client::ws::Command::Watch { watch:WsWatchName::Store, scope } if scope.ends_with("/crew/workspace"))));
+    s.apply(Output::Authenticated(client::ws::AuthenticatedReply {
+        device: Some(troupe_protocol::ws::AuthDevice {
+            id: "signed-device".into(),
+            approval: troupe_protocol::ws::DeviceApproval::Approved,
+            access: troupe_protocol::ws::DeviceAccess::FullControl,
+        }),
+        ..Default::default()
+    }));
+    s.apply(Output::Status(client::link::Status::Live));
+    assert!(s.session.sync.sent.iter().any(|c| matches!(c, client::ws::Command::Watch { watch:WsWatchName::Store, scope } if scope == "device/signed-device/crew/workspace")));
+    s.apply(Output::WatchState { watch:WsWatchName::Store, scope:"device/signed-device/crew/workspace".into(), state:json!({"exists":true,"value":{"_version":1,"data":{"mode":"crew","crewPage":"today","detailed":true}}}) });
+    assert!(s.in_crew());
+    assert!(s.crew.detailed);
+    s.open_crew_chat("another");
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Store,
+        scope: "device/signed-device/crew/workspace".into(),
+        delta: json!({"exists":true,"value":{"data":{"mode":"code"},"_version":1}}),
+    });
+    assert_eq!(s.crew.open_chat(), Some("another"));
+}
