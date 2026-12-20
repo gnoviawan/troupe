@@ -18,6 +18,8 @@ serde_json = { workspace = true }
 roxmltree = "0.20"
 log = "0.4"
 base64 = "0.22"
+# `ProjectIcon`'s monogram: the first grapheme of the name (`Intl.Segmenter` in the renderer).
+unicode-segmentation = "1"
 # The ASCII glow's two WGSL passes. The version matches Rune's wgpu so `Frame` types are the same.
 wgpu = { version = "~30.0.1", default-features = false }
 fontdue = "0.9"

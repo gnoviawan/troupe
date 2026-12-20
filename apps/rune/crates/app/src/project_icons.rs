@@ -6,7 +6,12 @@
 //!
 //! Two clocks bound re-resolution, as in the renderer: an icon fresher than [`STALE_MS`] is
 //! kept, and a project tried in the last [`STALE_MS`] for the same path is not tried again,
-//! so a miss cannot loop.
+//! so a miss cannot loop. A custom icon (`source: "custom"`, uploaded in Project settings and
+//! shared through `project_custom_icons`) is never resolved over.
+//!
+//! The tile is `.project-avatar`: a fixed square with 4 px corners. An image covers it on the
+//! project-avatar fill with the 0.5 px inset ring drawn over it, all clipped once by the
+//! rounded tile; without one, `ui::shell::project_badge` draws the monogram.
 
 use std::collections::HashMap;
 
@@ -18,6 +23,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 
 use crate::host::Fetch;
+use crate::project_custom_icons::CustomIcons;
 use crate::{State, ids};
 
 /// How long an icon, or a failed try, stands before the project is resolved again.
@@ -26,6 +32,14 @@ const STALE_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 /// The last resolve sent per project id: when, and for which path.
 #[derive(Default)]
 pub struct Attempts(HashMap<String, (f64, String)>);
+
+impl Attempts {
+    /// Forget the project's last try, so it is resolved on the next tick (a custom icon was
+    /// removed).
+    pub fn forget(&mut self, project_id: &str) {
+        self.0.remove(project_id);
+    }
+}
 
 /// The stored icon's `data:` URI, when there is one.
 pub fn data_uri(project: &Project) -> Option<&str> {
@@ -36,13 +50,17 @@ fn fetched_at(project: &Project) -> Option<f64> {
     project.client.icon.as_ref()?.get("fetchedAt")?.as_f64()
 }
 
-/// The projects to resolve now, with their paths; records each as tried at `now`.
-pub fn due(projects: &[Project], attempts: &mut Attempts, now: f64) -> Vec<(String, String)> {
+/// The projects to resolve now, with their paths; records each as tried at `now`. A project
+/// with a custom icon, stored or on its shared key (`custom`), is never resolved.
+pub fn due(projects: &[Project], attempts: &mut Attempts, custom: &CustomIcons, now: f64) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for project in projects {
         let Some(path) = project.path.as_deref().filter(|p| !p.is_empty()) else {
             continue;
         };
+        if crate::project_custom_icons::is_custom(project) || custom.has(&project.id) {
+            continue;
+        }
         let tried = attempts.0.get(&project.id).is_some_and(|(at, p)| p == path && now - at < STALE_MS);
         let fresh = fetched_at(project).is_some_and(|at| now - at < STALE_MS);
         if tried || fresh {
@@ -72,17 +90,31 @@ pub fn stored(reply: &Value, now: f64) -> Option<Value> {
     }
 }
 
-/// `ProjectIcon`: the resolved logo, `size` px with 4 px corners, else the letter badge.
+/// `ProjectIcon`: the project's icon (resolved or custom) on the avatar tile, `size` px with
+/// 4 px corners, else the monogram tile.
 pub fn view(s: &State, t: &Tokens, project: &Project, size: f32) -> El {
-    let picture = data_uri(project).and_then(|src| s.session.chat.images.as_ref()?.get(src));
+    tile(s, t, data_uri(project), &project.name, &project.color, size)
+}
+
+/// The tile for an icon `src` (a `data:` URI), else the monogram of `name` on `color`: the
+/// Project settings preview passes the draft name and colour.
+pub fn tile(s: &State, t: &Tokens, src: Option<&str>, name: &str, color: &str, size: f32) -> El {
+    let picture = src.and_then(|src| s.session.chat.images.as_ref()?.get(src));
     match picture.filter(|image| image.is_ready() && image.error().is_none()) {
-        Some(image) => el()
-            .size(size, size)
-            .shrink()
-            .radius(4.0)
-            .a11y_hidden()
-            .pixels_fit(image.pixels(), SurfaceFit::Fill),
-        None => ui::shell::project_badge(t, &project.name, &project.color).size(size, size),
+        Some(image) => {
+            let (fill, ring) = ui::shell::project_avatar_colors(t, color);
+            // The backing, the image and the ring are one group the rounded tile clips once.
+            el()
+                .size(size, size)
+                .shrink()
+                .radius(4.0)
+                .clip_rounded(4.0)
+                .fill(fill)
+                .a11y_hidden()
+                .child(el().absolute(0.0, 0.0).size(size, size).pixels_fit(image.pixels(), SurfaceFit::Fill))
+                .child(el().absolute(0.0, 0.0).size(size, size).radius(4.0).box_shadow(ui::shell::project_avatar_ring(ring)))
+        }
+        None => ui::shell::project_badge(t, name, color, size),
     }
 }
 
@@ -93,7 +125,7 @@ impl State {
         if self.session.host.is_none() || !self.session.projects.store.is_loaded {
             return;
         }
-        let due = due(&self.session.projects.store.projects, &mut self.rail.icon_attempts, ids::now_ms());
+        let due = due(&self.session.projects.store.projects, &mut self.rail.icon_attempts, &self.rail.custom_icons, ids::now_ms());
         let Some(host) = &mut self.session.host else {
             return;
         };
@@ -113,6 +145,11 @@ impl State {
     pub(crate) fn project_icon_fetched(&mut self, project: String, path: String, result: Result<Value, HttpError>) {
         let current = self.session.projects.store.projects.iter().any(|p| p.id == project && p.path.as_deref() == Some(path.as_str()));
         if !current {
+            return;
+        }
+        // A custom icon set while the resolve was out wins.
+        let custom = self.session.projects.store.projects.iter().any(|p| p.id == project && crate::project_custom_icons::is_custom(p));
+        if custom || self.rail.custom_icons.has(&project) {
             return;
         }
         let reply = match result {

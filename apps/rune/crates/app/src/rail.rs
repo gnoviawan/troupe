@@ -121,6 +121,8 @@ pub struct RailUi {
     pub show_archived: bool,
     /// The project logos asked for this session (`project_icons`).
     pub icon_attempts: crate::project_icons::Attempts,
+    /// The shared custom-icon keys of the listed projects (`project_custom_icons`).
+    pub custom_icons: crate::project_custom_icons::CustomIcons,
     /// Live work: the host's chat activity and recent terminal output (`rail_live`).
     pub live: crate::rail_live::Live,
     /// The read markers this client sent (`chat-read-sync.ts`).

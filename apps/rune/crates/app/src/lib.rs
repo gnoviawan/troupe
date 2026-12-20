@@ -365,6 +365,10 @@ mod project_accounts;
 #[cfg(test)]
 mod project_accounts_tests;
 mod project_busy;
+mod project_custom_icons;
+mod project_icon_upload;
+#[cfg(target_arch = "wasm32")]
+mod project_icon_upload_web;
 mod project_icons;
 mod project_settings;
 mod project_settings_view;
@@ -1121,6 +1125,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.launcher_warm();
     state.selector_rejected_tick();
     state.link_previews_tick();
+    state.custom_icons_tick();
+    state.project_icon_inbox_tick();
     state.project_icons_tick();
     state.mcp_icons_tick();
     state.read_agents();
