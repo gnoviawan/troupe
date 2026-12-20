@@ -126,6 +126,26 @@ describe('parseBatch', () => {
     })
   })
 
+  test('checks boolean, integer and number values by type', () => {
+    expect(parseBatch(body(ping({}, { $process_person_profile: 'yes' })))).toEqual({
+      ok: false,
+      reason: 'invalid_property',
+      index: 0
+    })
+    const catalog = parseCatalog({ daily_ping: { count: 'integer', ratio: 'number' } })
+    const reasonFor = (properties: Record<string, unknown>) => {
+      const result = parseBatch(
+        body({ event: 'daily_ping', distinct_id: ID, uuid: UUID, properties }),
+        catalog
+      )
+      return result.ok ? 'ok' : result.reason
+    }
+    expect(reasonFor({ count: 3, ratio: 0.5 })).toBe('ok')
+    expect(reasonFor({ count: 1.5 })).toBe('invalid_property')
+    expect(reasonFor({ count: '3' })).toBe('invalid_property')
+    expect(reasonFor({ ratio: '0.5' })).toBe('invalid_property')
+  })
+
   test('names the index of the first bad event', () => {
     expect(parseBatch(body(ping(), ping({ event: 'evil' })))).toEqual({
       ok: false,

@@ -6,16 +6,18 @@ if (!base || !apiKey) throw new Error(usage)
 const rounds = Number(process.argv[3] ?? 100)
 const BUDGET_MS = 150
 
-function batch() {
+function batch(extra: Record<string, unknown> = {}) {
   return [
     {
       event: 'daily_ping',
       distinct_id: crypto.randomUUID(),
       uuid: crypto.randomUUID(),
-      properties: { version: '0.0.0-latency', os: 'linux' }
+      properties: { version: '0.0.0-dev', os: 'linux', ...extra }
     }
   ]
 }
+
+const AS_THE_WORKER_FORWARDS = { $geoip_disable: true, $process_person_profile: false }
 
 async function timed(url: string, body: unknown): Promise<number> {
   const start = performance.now()
@@ -33,7 +35,12 @@ function p95(samples: number[]): number {
 const worker: number[] = []
 const direct: number[] = []
 for (let i = 0; i < rounds; i++) {
-  direct.push(await timed('https://eu.i.posthog.com/batch/', { api_key: apiKey, batch: batch() }))
+  direct.push(
+    await timed('https://eu.i.posthog.com/batch/', {
+      api_key: apiKey,
+      batch: batch(AS_THE_WORKER_FORWARDS)
+    })
+  )
   worker.push(await timed(`${base.replace(/\/$/, '')}/batch`, { batch: batch() }))
 }
 const added = p95(worker) - p95(direct)
