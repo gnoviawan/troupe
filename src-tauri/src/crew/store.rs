@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use super::home::{is_parked_name, CrewHomes, LET_GO_DIR};
+use super::home::{parked_name_blocks, CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroup, CrewMember, CrewState,
@@ -391,6 +391,36 @@ impl CrewStore {
         self.finish(next)
     }
 
+    /// Remove an empty home a losing chat open left for an id no member owns.
+    /// The writer lock makes the ownership check and the removal one step as
+    /// far as Crew writes are concerned; `remove_dir` only takes an empty
+    /// folder and never deletes contents.
+    pub(super) fn remove_unowned_empty_home(&self, id: &MemberId) {
+        let _writer = self.writer.lock();
+        if self.state.lock().member(id.as_str()).is_some() {
+            return;
+        }
+        let home = match self.homes.removable_home(id) {
+            Ok(home) => home,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                log::warn!("[crew] left the home of {id} in place: {error}");
+                return;
+            }
+        };
+        match std::fs::remove_dir(&home) {
+            Ok(()) => log::info!("[crew] removed the empty home of {id} after its open lost"),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+                ) => {}
+            Err(error) => {
+                log::warn!("[crew] could not remove the empty home of {id}: {error}");
+            }
+        }
+    }
+
     /// Refuse to hire `id` while anything an earlier hire with that id left
     /// can still name it: a let-go chat, a home folder move in progress or a
     /// parked folder. A chat, a saved launch or a role read of that hire
@@ -398,10 +428,24 @@ impl CrewStore {
     /// path is the parked folder or nothing, never a later hire's home. The
     /// refusal names a free id to hire instead.
     fn refuse_a_let_go_id(&self, id: &MemberId, state: &CrewState) -> Result<(), CrewError> {
-        let parked = self
+        let mut parked = self
             .homes
             .parked_names()
             .map_err(|error| io_error("listing the let-go folders", &error))?;
+        parked.extend(
+            state
+                .retained_chats
+                .iter()
+                .filter_map(|kept| kept.home.clone()),
+        );
+        parked.extend(state.pending_moves.iter().map(|moving| {
+            moving
+                .to
+                .strip_prefix(LET_GO_DIR)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .unwrap_or(&moving.to)
+                .to_string()
+        }));
         let left_by_a_let_go = |id: &MemberId| {
             state
                 .retained_chats
@@ -411,7 +455,7 @@ impl CrewStore {
                     .pending_moves
                     .iter()
                     .any(|moving| moving.id == id.as_str())
-                || parked.iter().any(|name| is_parked_name(id, name))
+                || parked.iter().any(|name| parked_name_blocks(id, name))
         };
         if !left_by_a_let_go(id) {
             return Ok(());

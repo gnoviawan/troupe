@@ -47,7 +47,7 @@ fn reconciliation_retains_landed_move_until_both_directory_syncs_succeed() {
         let mut moves = vec![PendingMove {
             id: "ana".into(),
             from: "ana".into(),
-            to: ".let-go/ana-1".into(),
+            to: ".let-go/ana-1700000000000".into(),
         }];
         let failing = if fail_destination {
             homes.root().join(LET_GO_DIR)
@@ -56,7 +56,10 @@ fn reconciliation_retains_landed_move_until_both_directory_syncs_succeed() {
         };
         sync_fault::during(&failing, || {
             assert!(!settle_moves(&mut moves, &homes));
-            assert!(homes.parked_dir("ana-1").exists(), "rename landed");
+            assert!(
+                homes.parked_dir("ana-1700000000000").exists(),
+                "rename landed"
+            );
             assert_eq!(moves.len(), 1);
             assert!(
                 !settle_moves(&mut moves, &homes),
@@ -83,7 +86,7 @@ fn probe_errors_refuse_initial_removal_and_retain_pending_recovery() {
     let mut moves = vec![PendingMove {
         id: "ana".into(),
         from: "ana".into(),
-        to: ".let-go/ana-1".into(),
+        to: ".let-go/ana-1700000000000".into(),
     }];
     assert!(!settle_moves(&mut moves, store.homes()));
     assert_eq!(moves.len(), 1);
@@ -129,7 +132,7 @@ fn full_pending_journal_refuses_removal_before_changing_member() {
         .map(|n| PendingMove {
             id: format!("m{n}"),
             from: format!("m{n}"),
-            to: format!(".let-go/m{n}-1"),
+            to: format!(".let-go/m{n}-1700000000000"),
         })
         .collect();
     for pending in &state.pending_moves {
@@ -193,7 +196,7 @@ fn absent_folders_do_not_clear_intent_without_directory_syncs() {
     let mut moves = vec![PendingMove {
         id: "ana".into(),
         from: "ana".into(),
-        to: ".let-go/ana-1".into(),
+        to: ".let-go/ana-1700000000000".into(),
     }];
     sync_fault::during(homes.root(), || {
         assert!(!settle_moves(&mut moves, &homes));
