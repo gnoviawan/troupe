@@ -181,6 +181,8 @@ mod crew;
 mod crew_tests;
 #[cfg(test)]
 mod crew_members_tests;
+#[cfg(test)]
+mod crew_code_rail_tests;
 mod device_trust;
 mod device_trust_access;
 mod device_trust_allow;
@@ -1399,6 +1401,8 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-shell", crew::shell_scene),
             ("crew-shell-phone", crew::shell_phone_scene),
             ("crew-members", crew::members_scene),
+            ("code-crew-expanded", crew::code_expanded_scene),
+            ("code-crew-collapsed", crew::code_collapsed_scene),
             ("crew-member-simple", crew::simple_scene),
             ("crew-member-detailed", crew::detailed_scene),
             ("crew-hire", crew::hire_scene),

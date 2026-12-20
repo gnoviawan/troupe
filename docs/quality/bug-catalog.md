@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 37, tested 20, todo 804.
+Progress on rows that aren't skipped: no property 2, partial 41, tested 20, todo 800.
 
 ## Rows
 
@@ -402,7 +402,7 @@ Progress on rows that aren't skipped: no property 2, partial 37, tested 20, todo
 | `2f1645c82` | 2026-11-01 | #1620 | mobile | needs review | todo |  |  | fix(mobile): hide the Connected text in the drawer footer (#1620) |
 | `eb4337f16` | 2026-11-01 | #1619 | model-picker | needs Rune check | todo |  |  | fix(model-picker): focus the mobile sheet, not its search field (#1619) |
 | `e1460c012` | 2026-11-01 | #1614 | browser | needs Rune check | todo |  |  | fix(browser): skip replayed agent tab opens after restart (#1614) |
-| `dcf1245f3` | 2026-10-31 | #1615 | acp | needs Rune check | todo |  |  | fix(acp): classify npx cache damage as spawn failure (#1615) |
+| `dcf1245f3` | 2026-10-31 | #1615 | acp | needs Rune check | partial | Rune's setup_category reads npx cache damage (a missing cached bin, a damaged entry manifest, a missing module) as spawn only for an npx command, in the same category as React's classifySetupError (tested in Rune, against React's regexes); a command ending in a separator differs (#3191). React's own code: covered by its vitest suite | `rune_and_react_put_a_setup_error_in_the_same_category`, `rune_and_react_agree_on_one_signal_among_decoys` in `apps/rune/crates/model/src/acp/setup_error_category_props_tests.rs` | fix(acp): classify npx cache damage as spawn failure (#1615) |
 | `5304212cf` | 2026-10-31 | #1599 | web | in scope | todo |  |  | fix(web): restore pending tool approvals after reconnect (#1599) |
 | `2e14cacae` | 2026-10-31 | #1600 | automation | in scope | todo |  |  | fix(automation): address review findings on the automation stack (#1600) |
 | `48cd5975c` | 2026-10-31 | #1608 | automations | needs Rune check | todo |  |  | fix(automations): drop in-flight loads after unmount in useAutomationQuery (#1608) |
@@ -435,7 +435,7 @@ Progress on rows that aren't skipped: no property 2, partial 37, tested 20, todo
 | `cd474ae85` | 2026-10-20 | #1462 | canvas | needs Rune check | todo |  |  | fix(canvas): name the canvas document after its file with host.file (#1462) |
 | `e056bf3cc` | 2026-10-20 | #1466 | canvas | in scope | todo |  |  | fix(canvas): size export waits by output pixels and deliver late exports (#1466) |
 | `2b4f0a4cf` | 2026-10-19 | #1418 | canvas | in scope | todo |  |  | fix(canvas): close the data-loss and agent issues found in the canvas stack reviews (#1418) |
-| `44ee38497` | 2026-10-19 | #530 | acp | needs Rune check | todo |  |  | fix(acp): humanize stream and rate-limit agent errors (#530) |
+| `44ee38497` | 2026-10-19 | #530 | acp | needs Rune check | partial | Rune's agent_error_text shows the same text as React's formatAcpAgentError (rate-limit copy, stream-interrupt copy, or the message) on every alternative of RATE_LIMIT_PATTERN and STREAM_INTERRUPT_PATTERN and their near-misses, and connection...timed out holds within one line only (tested in Rune, against React's regexes). React's own code: covered by its vitest suite | `rune_and_react_show_the_same_agent_error_text`, `a_connection_timeout_counts_only_on_one_line` in `apps/rune/crates/model/src/acp/setup_error_agent_text_props_tests.rs` | fix(acp): humanize stream and rate-limit agent errors (#530) |
 | `1469bee6c` | 2026-10-19 | #1419 | agents | needs Rune check | todo |  |  | fix(agents): keep the sign-in dialog's url row inside the dialog width (#1419) |
 | `d292ceb8e` | 2026-10-19 | #1366 | web | needs Rune check | todo |  |  | fix(web): bound fs writes and reads so a blackholed save settles (#1366) |
 | `c0ac0429e` | 2026-10-19 | #1387 | chat | needs Rune check | todo |  |  | fix(chat): move agent capabilities into the model tooltip (#1387) |
@@ -484,7 +484,7 @@ Progress on rows that aren't skipped: no property 2, partial 37, tested 20, todo
 | `ff6da6fa4` | 2026-10-17 | #1241 | search | in scope | todo |  |  | fix(search): return root-relative file-name hits on desktop and open them in the explorer (#1241) |
 | `df527b900` | 2026-10-17 | #1249 | acp | in scope | todo |  |  | fix(acp): check the agent registry on every surface and warn when the check fell back to the cache (#1249) |
 | `36f477e5e` | 2026-10-17 | #1188 | chat | needs Rune check | todo |  |  | fix(chat): show agent error code and data in the error notice (#1188) |
-| `bb25216f6` | 2026-10-17 | #1291 | acp | needs Rune check | todo |  |  | fix(acp): keep only resolver-worded spawn errors verbatim (#1291) |
+| `bb25216f6` | 2026-10-17 | #1291 | acp | needs Rune check | partial | Rune names the same resolver path as React's RESOLVER_FAILURE_PATTERN for a one-line failure (case, or-not-executable / on-PATH, separators, spacing, a pair of quotes, Windows paths) (tested); a failure followed by more lines and doubled quotes differ (#3188) | `rune_and_react_name_the_same_path_on_one_line` in `apps/rune/crates/model/src/acp/setup_error_resolver_props_tests.rs` | fix(acp): keep only resolver-worded spawn errors verbatim (#1291) |
 | `55fbfbef7` | 2026-10-17 | #1292 | projects | needs Rune check | todo |  |  | fix(projects): keep a newer failed prefs save's retry when an older save succeeds (#1292) |
 | `ec57b4559` | 2026-10-17 | #1252 | chat | in scope | todo |  |  | fix(chat): keep installed skills and list them in Settings (#1252) |
 | `83e7cb974` | 2026-10-17 | #1191 | chat | in scope | todo |  |  | fix(chat): keep a chat on its live agent after a turn-scoped agent\_error (#1191) |
@@ -778,7 +778,7 @@ Progress on rows that aren't skipped: no property 2, partial 37, tested 20, todo
 | `30f57fc2f` | 2026-07-31 | #484 | acp | needs Rune check | todo |  |  | fix(acp): accept items-only attachment drops (#484) |
 | `846ecfffc` | 2026-07-31 | #481 | acp | needs Rune check | todo |  |  | fix(acp): improve PlanPanel details (#481) |
 | `7b2c45a63` | 2026-07-31 | #478 | acp | in scope | todo |  |  | fix(acp): keep web/remote ACP alive through proxies + dedup user\_prompt echo (#478) |
-| `76b15dac4` | 2026-07-31 | #476 | acp | in scope | todo |  |  | fix(acp): recover Cursor/Pi provider setup with authenticate-before-session + sign-in banner (#476) |
+| `76b15dac4` | 2026-07-31 | #476 | acp | in scope | partial | Rune puts a plain setup error in the same category as React's ENOENT_PATTERN, TRANSPORT_PATTERN, AUTH_PATTERN and TIMEOUT_PATTERN, in React's order, so a missing API key or credential isn't a spawn failure (tested in Rune, against React's regexes). React's own code: covered by its vitest suite | `rune_and_react_put_a_setup_error_in_the_same_category`, `rune_and_react_agree_on_one_signal_among_decoys` in `apps/rune/crates/model/src/acp/setup_error_category_props_tests.rs` | fix(acp): recover Cursor/Pi provider setup with authenticate-before-session + sign-in banner (#476) |
 | `145173d1f` | 2026-07-31 | #475 | acp | needs review | todo |  |  | fix(acp): bound live chat memory + render cost for long multi-session runs (#475) |
 | `6bc7c70d0` | 2026-07-30 | #473 | acp | needs Rune check | todo |  |  | fix(acp): persist web/remote session across mobile idle/background (#473) |
 | `cd68f9389` | 2026-07-30 | #472 | remote | in scope | todo |  |  | fix(remote): make tunnel reachability probe best-effort (non-blocking) (#472) |
