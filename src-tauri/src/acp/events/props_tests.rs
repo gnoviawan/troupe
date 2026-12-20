@@ -24,8 +24,11 @@ fn plain(len: std::ops::Range<usize>) -> impl Strategy<Value = String> {
         .prop_map(|chars| chars.into_iter().collect())
 }
 
+/// A unique secret: `Q` and 15 to 30 digits and capitals. It leaves out lower case and the
+/// capitals of `[REDACTED]`, `Authorization` and the other text around a secret, so no 8 of
+/// its characters in a row can appear in what is sent unless the secret leaked.
 fn secret() -> impl Strategy<Value = String> {
-    "[A-Za-z0-9]{15,30}".prop_map(|s| format!("Q{s}"))
+    "[0-9BFGHJKLMNPQSUVWXYZ]{15,30}".prop_map(|s| format!("Q{s}"))
 }
 
 /// `secret` in a shape the mask covers.
