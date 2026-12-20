@@ -531,9 +531,10 @@ impl State {
     fn sidebar_write(&mut self, next: Layout, write: Write) {
         self.session.sidebar.writing = true;
         let value = persistence::stored(json!(next));
-        let payload = json!({ "key": KEY, "value": value, "expected": self.session.sidebar.expected });
-        // A `shared/cas` write needs a `commandId`: the ledgered path mints one, and a resend
-        // after a dropped socket reuses it.
+        // A `shared/cas` write needs a `commandId` in its payload: the host's `store_write` does
+        // not read the frame's. A resend after a dropped socket sends this payload again, id and all.
+        let payload =
+            json!({ "key": KEY, "value": value, "expected": self.session.sidebar.expected, "commandId": crate::ids::uuid() });
         self.command(WsRequestType::StoreWrite, payload, Pending::WriteSidebarLayout(Box::new((next, write))));
     }
 
@@ -577,7 +578,7 @@ impl State {
             (Err(e), Write::Import) => {
                 // Not settled: the next watch frame or store change tries the import again, and
                 // so does a timer (`sidebar_import_tick`).
-                log::warn!("[sidebar-layout] importing the shared layout failed: {}; trying again", e.code);
+                log::warn!("[sidebar-layout] importing the shared layout failed: {} ({}); trying again", e.code, e.message);
                 self.session.sidebar.settled = false;
                 self.session.sidebar.import_failed = true;
                 return;
@@ -609,7 +610,7 @@ impl State {
                 if e.code == CAS_FAILED {
                     log::warn!("[sidebar-layout] gave up an op after {WRITE_ATTEMPTS} lost races");
                 } else {
-                    log::warn!("[sidebar-layout] writing the shared layout failed: {}", e.code);
+                    log::warn!("[sidebar-layout] writing the shared layout failed: {} ({})", e.code, e.message);
                 }
                 let arrangement = matches!(self.session.sidebar.pending.front(), Some(Op::ArrangeProjects { .. }));
                 self.sidebar_drop_front();
