@@ -23,7 +23,7 @@ import kotlinx.serialization.json.longOrNull
 /**
  * Folds one chat's log into a [TranscriptModel]. Pure: no connection, no clock, no storage, so a
  * recorded event sequence always produces the same model (the golden tests feed the contract
- * fixtures through here).
+ * fixtures through here). A live caller passes the arrival time it read from its own clock.
  *
  * The rules, and where they come from:
  * - `user_prompt` starts a turn; its bubble id is `turn:<turnId>` (`src-tauri/src/web/prompt_turn.rs:298`).
@@ -50,8 +50,11 @@ object TranscriptFold {
      * Applies one event at log [seq] (`0` for non-log events). A replayed event folds to the
      * same model it produced the first time: user bubbles are deduped by key, chunks append to
      * the open bubble, cards merge, and a `prompt_complete` for a finished turn is a no-op.
+     *
+     * [atMs] is when a live event arrived, in epoch ms, or `0` for a replay. A new item takes it
+     * as its stamp; an item the event only extends keeps the stamp it has.
      */
-    fun apply(model: TranscriptModel, seq: Long, event: SessionEvent): TranscriptModel {
+    fun apply(model: TranscriptModel, seq: Long, event: SessionEvent, atMs: Long = 0): TranscriptModel {
         val items = model.items.toMutableList()
         var next = model
         when (event) {
@@ -66,6 +69,7 @@ object TranscriptFold {
                             turnId = event.turnId,
                             blocks = event.content,
                             text = event.content.blockText(),
+                            atMs = atMs,
                         ),
                     )
                 }
@@ -77,11 +81,11 @@ object TranscriptFold {
                 )
             }
 
-            is SessionEvent.MessageChunk -> next = applyChunk(next, items, seq, event)
+            is SessionEvent.MessageChunk -> next = applyChunk(next, items, seq, event, atMs)
 
             is SessionEvent.ToolCallStarted -> {
                 closeStreams(items)
-                upsertTool(items, toolItem(seq, event.toolCall))
+                upsertTool(items, toolItem(seq, event.toolCall, atMs), atMs)
             }
 
             is SessionEvent.ToolCallUpdated -> {
@@ -90,9 +94,9 @@ object TranscriptFold {
                 val index = items.indexOfFirst { it is TranscriptItem.ToolCall && it.toolCallId == id }
                 if (index >= 0) {
                     val current = items[index] as TranscriptItem.ToolCall
-                    items[index] = mergeTool(current, event.update)
+                    items[index] = mergeTool(current, event.update, atMs)
                 } else {
-                    items.add(placeholderTool(seq, id, event.update))
+                    items.add(placeholderTool(seq, id, event.update, atMs))
                 }
             }
 
@@ -209,7 +213,27 @@ object TranscriptFold {
             fromCache = false,
         )
         val folded = applyAll(fresh, events)
-        return folded.copy(lastSeq = maxOf(watermark, folded.lastSeq))
+        return folded.copy(items = keepStamps(model.items, folded.items), lastSeq = maxOf(watermark, folded.lastSeq))
+    }
+
+    /** A replay rebuilds items the model already stamped: they keep their stamps, matched by key. */
+    private fun keepStamps(before: List<TranscriptItem>, after: List<TranscriptItem>): List<TranscriptItem> {
+        val known = before.associateBy { it.key }
+        if (known.isEmpty()) return after
+        return after.map { item ->
+            when (val old = known[item.key]) {
+                null -> item
+                else -> item.withStampsOf(old)
+            }
+        }
+    }
+
+    private fun TranscriptItem.withStampsOf(old: TranscriptItem): TranscriptItem = when {
+        this is TranscriptItem.UserMessage && old is TranscriptItem.UserMessage -> copy(atMs = old.atMs)
+        this is TranscriptItem.AssistantText && old is TranscriptItem.AssistantText -> copy(atMs = old.atMs)
+        this is TranscriptItem.Thought && old is TranscriptItem.Thought -> copy(atMs = old.atMs)
+        this is TranscriptItem.ToolCall && old is TranscriptItem.ToolCall -> copy(atMs = old.atMs, endedAtMs = old.endedAtMs)
+        else -> this
     }
 
     /**
@@ -235,6 +259,7 @@ object TranscriptFold {
                     turnId = message.id.removePrefix("turn:").takeIf { message.id.startsWith("turn:") }?.let(::TurnId),
                     blocks = message.blocks,
                     text = message.blocks.blockText(),
+                    atMs = message.timestamp,
                 )
                 ChunkRole.Thought -> TranscriptItem.Thought(
                     key = key,
@@ -242,6 +267,7 @@ object TranscriptFold {
                     messageId = key,
                     text = message.blocks.blockText(),
                     streaming = false,
+                    atMs = message.timestamp,
                 )
                 else -> TranscriptItem.AssistantText(
                     key = key,
@@ -249,6 +275,7 @@ object TranscriptFold {
                     messageId = key,
                     text = message.blocks.blockText(),
                     streaming = false,
+                    atMs = message.timestamp,
                 )
             }
             rows.add(message.seq to items.size)
@@ -271,6 +298,7 @@ object TranscriptFold {
                     removed = summary.diffStat?.removed ?: 0,
                     restored = summary.restoredSummary,
                     meta = summary.meta,
+                    atMs = summary.timestamp,
                 ),
             )
         }
@@ -302,6 +330,7 @@ object TranscriptFold {
         items: MutableList<TranscriptItem>,
         seq: Long,
         event: SessionEvent.MessageChunk,
+        atMs: Long,
     ): TranscriptModel {
         val text = listOf(event.content).blockText()
         val parent = event.parentToolCallId?.takeIf { it.isNotBlank() }
@@ -318,6 +347,7 @@ object TranscriptFold {
                         messageId = event.messageId,
                         text = text,
                         streaming = true,
+                        atMs = atMs,
                     ),
                 )
             }
@@ -335,6 +365,7 @@ object TranscriptFold {
                         turnId = null,
                         blocks = listOf(event.content),
                         text = text,
+                        atMs = atMs,
                     ),
                 )
             }
@@ -370,9 +401,9 @@ object TranscriptFold {
             closeStreams(items)
             items.add(
                 if (thought) {
-                    TranscriptItem.Thought(key, seq, messageId, text, streaming = true)
+                    TranscriptItem.Thought(key, seq, messageId, text, streaming = true, atMs = atMs)
                 } else {
-                    TranscriptItem.AssistantText(key, seq, messageId, text, streaming = true)
+                    TranscriptItem.AssistantText(key, seq, messageId, text, streaming = true, atMs = atMs)
                 },
             )
         } else {
@@ -400,7 +431,7 @@ object TranscriptFold {
         }
     }
 
-    private fun toolItem(seq: Long, tool: ToolCall): TranscriptItem.ToolCall {
+    private fun toolItem(seq: Long, tool: ToolCall, atMs: Long): TranscriptItem.ToolCall {
         val diffs = tool.content.orEmpty().mapNotNull(::fileDiff)
         return TranscriptItem.ToolCall(
             key = "tool:${tool.toolCallId}",
@@ -417,10 +448,11 @@ object TranscriptFold {
             rawInput = tool.rawInput,
             rawOutput = tool.rawOutput,
             meta = tool.meta,
+            atMs = atMs,
         )
     }
 
-    private fun placeholderTool(seq: Long, id: String, update: ToolCallUpdate): TranscriptItem.ToolCall {
+    private fun placeholderTool(seq: Long, id: String, update: ToolCallUpdate, atMs: Long): TranscriptItem.ToolCall {
         val diffs = update.content.orEmpty().mapNotNull(::fileDiff)
         return TranscriptItem.ToolCall(
             key = "tool:$id",
@@ -437,16 +469,19 @@ object TranscriptFold {
             rawInput = update.rawInput,
             rawOutput = update.rawOutput,
             meta = update.meta,
+            atMs = atMs,
         )
     }
 
-    private fun mergeTool(card: TranscriptItem.ToolCall, update: ToolCallUpdate): TranscriptItem.ToolCall {
+    private fun mergeTool(card: TranscriptItem.ToolCall, update: ToolCallUpdate, atMs: Long): TranscriptItem.ToolCall {
         val content = update.content
         val diffs = content?.mapNotNull(::fileDiff)
+        val status = update.status ?: card.status
         return card.copy(
             title = update.title ?: card.title,
             kind = update.kind ?: card.kind,
-            status = update.status ?: card.status,
+            status = status,
+            endedAtMs = settledAt(card, status, atMs),
             locations = update.locations ?: card.locations,
             diffs = diffs ?: card.diffs,
             added = diffs?.sumOf { it.addedLines } ?: card.added,
@@ -465,15 +500,33 @@ object TranscriptFold {
         else -> update
     }
 
-    private fun upsertTool(items: MutableList<TranscriptItem>, tool: TranscriptItem.ToolCall) {
+    private fun upsertTool(items: MutableList<TranscriptItem>, tool: TranscriptItem.ToolCall, atMs: Long) {
         val index = items.indexOfFirst { it is TranscriptItem.ToolCall && it.toolCallId == tool.toolCallId }
         if (index >= 0) {
             val current = items[index] as TranscriptItem.ToolCall
-            items[index] = tool.copy(seq = current.seq, subagentText = current.subagentText ?: tool.subagentText)
+            items[index] = tool.copy(
+                seq = current.seq,
+                subagentText = current.subagentText ?: tool.subagentText,
+                atMs = current.atMs,
+                endedAtMs = settledAt(current, tool.status, atMs),
+            )
         } else {
             items.add(tool)
         }
     }
+
+    /**
+     * The settle stamp after an update: kept once set, else [atMs] when a live update moves a
+     * stamped, running card to completed or failed.
+     */
+    private fun settledAt(card: TranscriptItem.ToolCall, status: ToolCallStatus, atMs: Long): Long? = when {
+        card.endedAtMs != null -> card.endedAtMs
+        atMs > 0 && card.atMs > 0 && card.status in RUNNING && status in SETTLED -> atMs
+        else -> null
+    }
+
+    private val RUNNING = setOf(ToolCallStatus.Pending, ToolCallStatus.InProgress)
+    private val SETTLED = setOf(ToolCallStatus.Completed, ToolCallStatus.Failed)
 
     private fun fileDiff(content: ToolCallContent): FileDiff? = when (content) {
         is ToolCallContent.Diff -> FileDiff(content.path, content.oldText, content.newText)

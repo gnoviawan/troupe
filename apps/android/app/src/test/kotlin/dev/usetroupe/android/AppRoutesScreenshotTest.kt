@@ -1,12 +1,14 @@
 package dev.usetroupe.android
 
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.fakes.FakeHostsPort
@@ -16,12 +18,14 @@ import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.fakes.WorkFixtures
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
+import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.nav.AppCopy
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.session.LinkState
+import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
@@ -57,7 +61,12 @@ class AppRoutesScreenshotTest {
             shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW }),
             chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             launcher = LauncherViewModel(sessions),
-            settings = SettingsViewModel(InMemoryConnectionSettings()),
+            settings = SettingsViewModel(
+                InMemoryConnectionSettings(),
+                hosts,
+                InMemoryAppearanceSettings(),
+                AboutThisPhone("Pixel 9", "0.1.0-staging"),
+            ) { "" },
         )
     }
 
@@ -78,6 +87,32 @@ class AppRoutesScreenshotTest {
     private fun connected(link: LinkState = LinkState.Connected(write = true)): Pair<FakeHostsPort, FakeSessions> {
         val ws = FakeWorkspace().apply { live("c1") }
         return FakeHostsPort(saved = savedHosts(), signedIn = true) to FakeSessions(ws, link)
+    }
+
+    /** A rotation or a dark-mode switch: the saved stack and the open theme picker come back. */
+    @Test
+    fun settingsWithTheThemePickerSurvivesRecreation() {
+        val (hosts, sessions) = connected()
+        val app = App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1"))
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                TroupeApp(vms = app.vms, lastChat = { app.places.load().chatId }, onOpenUrl = {}, onExit = {})
+            }
+        }
+        composeRule.waitForIdle()
+        app.vms.shell.onEvent(ShellEvent.OpenSettings)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(SettingsCopy.CHANGE_THEME).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(SettingsCopy.THEME_PICKER_TITLE).assertExists()
+
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(SettingsCopy.TITLE).assertExists()
+        composeRule.onNodeWithText(SettingsCopy.THEME_PICKER_TITLE).assertExists()
+        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/app_08_settings_picker_restored_dark.png")
     }
 
     @Test

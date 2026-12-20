@@ -117,7 +117,15 @@ data class Turn(
 
 enum class TurnState { Running, Complete, Failed }
 
-/** Everything the chat timeline draws, in log order. */
+/**
+ * Everything the chat timeline draws, in log order.
+ *
+ * The `atMs` stamps feed the turn and tool durations. A restored history page carries the host's
+ * `timestamp` (the first record of the run, `session_payload.rs`); a live event carries none, so
+ * the stamp is this device's arrival time, as the web client stamps `Date.now()` on receipt
+ * (`acp-store/slices/transcript.ts`). Cached and snapshot replays are not live, so their items
+ * stay `0`, which the UI reads as "no duration".
+ */
 sealed interface TranscriptItem {
     /** Identity used to fold a repeated event and to key the Compose list. */
     val key: String
@@ -130,6 +138,8 @@ sealed interface TranscriptItem {
         val turnId: TurnId?,
         val blocks: List<ContentBlock>,
         val text: String,
+        /** When the prompt arrived, in epoch ms; `0` when unknown (see [TranscriptItem]). */
+        val atMs: Long = 0,
     ) : TranscriptItem
 
     /** Streamed visible reply text (`message_chunk` role `agent`); chunks with one [messageId] are one bubble. */
@@ -139,6 +149,8 @@ sealed interface TranscriptItem {
         val messageId: String?,
         val text: String,
         val streaming: Boolean,
+        /** When the first chunk arrived, in epoch ms; later chunks keep it. `0` when unknown. */
+        val atMs: Long = 0,
     ) : TranscriptItem
 
     /** Streamed reasoning (`message_chunk` role `thought`). Collapsed by default in the UI. */
@@ -148,6 +160,8 @@ sealed interface TranscriptItem {
         val messageId: String?,
         val text: String,
         val streaming: Boolean,
+        /** When the first chunk arrived, in epoch ms; later chunks keep it. `0` when unknown. */
+        val atMs: Long = 0,
     ) : TranscriptItem
 
     /**
@@ -175,6 +189,14 @@ sealed interface TranscriptItem {
         val rawOutput: JsonElement? = null,
         /** ACP `_meta`: the host's subagent record (`termul/subagent`), Claude's tool name and parent. */
         val meta: JsonElement? = null,
+        /** When the card first arrived, in epoch ms; updates keep it. `0` when unknown. */
+        val atMs: Long = 0,
+        /**
+         * When this device saw the card settle, in epoch ms. Set only by a live update that moves a
+         * running card to completed or failed, so a restored or replayed card shows no duration
+         * (`ToolCallCard.tsx:329-342`).
+         */
+        val endedAtMs: Long? = null,
     ) : TranscriptItem
 
     /** The agent's plan; newest wins, an empty plan removes the card (`plan_update`). */

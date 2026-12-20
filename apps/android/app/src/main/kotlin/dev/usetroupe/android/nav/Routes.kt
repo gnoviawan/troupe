@@ -101,4 +101,15 @@ object BackStack {
     fun pop(stack: List<Route>): List<Route> = if (stack.size > 1) stack.dropLast(1) else stack
 
     fun toRoot(stack: List<Route>): List<Route> = stack.take(1)
+
+    /**
+     * Puts [next] in place of [stack]'s contents. The edits above hand back their input when
+     * nothing changes, so [next] can be [stack] itself; it is copied before the stack is cleared.
+     */
+    fun replace(stack: MutableList<Route>, next: List<Route>) {
+        val target = next.toList()
+        if (target == stack.toList()) return
+        stack.clear()
+        stack.addAll(target)
+    }
 }

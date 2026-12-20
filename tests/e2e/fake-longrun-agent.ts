@@ -190,6 +190,8 @@ interface InFlight {
   awaitingElicitation?: boolean
   /** `[SUBAGENTS]` turns run on their own timers, not the chunk clock. */
   scripted?: boolean
+  /** `[TOOL_AT_END]`: the tool call that runs over the turn's last seconds. */
+  toolAtEnd?: { callId: string; started: boolean }
 }
 
 function promptText(prompt: JsonValue | undefined): string {
@@ -221,6 +223,19 @@ function durationSeconds(prompt: JsonValue | undefined): number | undefined {
   const match = /\[DURATION:(\d+(?:\.\d+)?)\]/.exec(promptText(prompt))
   return match ? Number(match[1]) : undefined
 }
+
+/**
+ * `[TOOL_AT_END]` marker (Android turn-duration lane, additive): a streamed turn
+ * starts an `execute` tool call TOOL_AT_END_LEAD_SEC before its end, completes
+ * it at the end, and its `[DONE …]` chunk opens a new reply bubble after the
+ * card. The turn's last item then starts at its end, so a client that measures
+ * "Worked for" from the prompt to the last item reads the whole turn.
+ */
+function toolAtEndRequested(prompt: JsonValue | undefined): boolean {
+  return /\[TOOL_AT_END\]/.test(promptText(prompt))
+}
+
+const TOOL_AT_END_LEAD_SEC = 2
 
 /** `[ELICIT]` marker: issue an `elicitation/create` request mid-turn. */
 function elicitationRequested(prompt: JsonValue | undefined): boolean {
@@ -1154,7 +1169,29 @@ function tick(): void {
       continue
     }
     const elapsed = (Date.now() - inFlight.startedAt) / 1000
-    if (elapsed >= (inFlight.durationSec ?? DURATION_SEC)) {
+    const turnSec = inFlight.durationSec ?? DURATION_SEC
+    const tool = inFlight.toolAtEnd
+    if (tool && !tool.started && elapsed >= turnSec - TOOL_AT_END_LEAD_SEC) {
+      tool.started = true
+      notify('session/update', {
+        sessionId: inFlight.sessionId,
+        update: {
+          sessionUpdate: 'tool_call',
+          toolCallId: tool.callId,
+          title: 'Run the e2e check',
+          kind: 'execute',
+          status: 'in_progress',
+          rawInput: { command: 'true', description: 'Run the e2e check' }
+        }
+      })
+    }
+    if (elapsed >= turnSec) {
+      if (tool?.started) {
+        notify('session/update', {
+          sessionId: inFlight.sessionId,
+          update: { sessionUpdate: 'tool_call_update', toolCallId: tool.callId, status: 'completed' }
+        })
+      }
       notify('session/update', {
         sessionId: inFlight.sessionId,
         update: {
@@ -1169,6 +1206,8 @@ function tick(): void {
       inFlightBySession.delete(inFlight.sessionId)
       continue
     }
+    // The tool call holds the turn's last seconds: the next text is the `[DONE …]` reply.
+    if (tool?.started) continue
     inFlight.chunks++
     const idx = inFlight.chunks
     notify('session/update', {
@@ -1316,7 +1355,10 @@ function handle(msg: JsonRpcMessage): void {
         startedAt: Date.now(),
         chunks: 0,
         durationSec: durationSeconds(p.prompt),
-        awaitingElicitation: elicit
+        awaitingElicitation: elicit,
+        ...(toolAtEndRequested(p.prompt)
+          ? { toolAtEnd: { callId: `tool-at-end-${randomUUID().slice(0, 6)}`, started: false } }
+          : {})
       })
       if (elicit) {
         // Session-scoped form elicitation on the Devin wire: `sessionId`

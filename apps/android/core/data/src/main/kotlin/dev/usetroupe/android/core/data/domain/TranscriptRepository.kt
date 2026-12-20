@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.model.SessionEvents
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionIdPayload
 import dev.usetroupe.android.core.model.SessionPayloadBeforeRequest
+import dev.usetroupe.android.core.model.SessionPayloadMetadata
 import dev.usetroupe.android.core.model.SessionPayloadTailRequest
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsCodec
@@ -201,7 +202,7 @@ class TranscriptRepository(
             history.copy(agentId = agentId ?: history.agentId, fromCache = false)
         }
         entry.state.value = merged
-        persistRow(chatId, merged)
+        rememberChat(chatId, page.metadata, merged)
         return merged
     }
 
@@ -292,7 +293,7 @@ class TranscriptRepository(
     }
 
     private suspend fun applyEvent(chatId: SessionId, entry: OpenChat, seq: Long, event: SessionEvent) {
-        val next = TranscriptFold.apply(entry.state.value, seq, event)
+        val next = TranscriptFold.apply(entry.state.value, seq, event, atMs = clock())
         if (next === entry.state.value) return
         entry.state.value = next
         _liveEvents.emit(ChatEvent(chatId, seq, event))
@@ -342,6 +343,30 @@ class TranscriptRepository(
         entry.cachedCount = (entry.cachedCount + rendered.size).coerceAtMost(CACHE_WINDOW)
     }
 
+    /**
+     * Saves the chat's cached row from a tail page, creating it on the first open, so the offline
+     * host screen can list the chat. It carries the cursor, as [persistRow] does.
+     */
+    private suspend fun rememberChat(chatId: SessionId, meta: SessionPayloadMetadata, model: TranscriptModel) {
+        val store = cache ?: return
+        val row = store.findChat(chatId.value)
+        store.saveChat(
+            CachedChat(
+                hostId = hostId,
+                sessionId = chatId.value,
+                projectId = meta.projectId?.ifBlank { null } ?: row?.projectId,
+                title = model.title ?: row?.title ?: TranscriptFold.UNTITLED,
+                agentId = (model.agentId ?: meta.agentId)?.value ?: row?.agentId,
+                updatedAt = clock(),
+                lastSeq = model.lastSeq,
+                epoch = model.logEpoch,
+                unread = row?.unread ?: 0,
+                status = row?.status ?: IDLE,
+            ),
+        )
+        opened[chatId.value]?.lastCachedSeq = model.lastSeq
+    }
+
     /** Persists `(lastSeq, logEpoch)` on the cached row, so a cold start resumes from here. */
     private suspend fun persistRow(chatId: SessionId, model: TranscriptModel) {
         val store = cache ?: return
@@ -371,6 +396,9 @@ class TranscriptRepository(
 
         /** Persist the cursor at least every this many events, besides at every turn end. */
         const val PERSIST_EVERY: Long = 20
+
+        /** A new cached row's status word (`ChatCacheEntity.status`). */
+        private const val IDLE = "idle"
     }
 }
 

@@ -1,5 +1,6 @@
 package dev.usetroupe.android.nav
 
+import androidx.compose.runtime.mutableStateListOf
 import dev.usetroupe.android.ui.Gate
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -31,6 +32,18 @@ class RoutesTest {
             BackStack.openChat(listOf(Route.Shell, Route.Chat("c1"), Route.Launcher("p1")), "c-new"),
         )
         assertEquals(listOf(Route.Shell, Route.Chat("c1")), BackStack.openChat(listOf(Route.Shell), "c1"))
+    }
+
+    /** A rotation: the gate effect runs again over the restored stack and must keep it. */
+    @Test
+    fun replacingTheStackWithItselfKeepsIt() {
+        val stack = mutableStateListOf(Route.Shell, Route.Chat("c1"), Route.Settings)
+        BackStack.replace(stack, BackStack.forGate(stack, Gate.Shell))
+        assertEquals(listOf(Route.Shell, Route.Chat("c1"), Route.Settings), stack.toList())
+        BackStack.replace(stack, BackStack.push(stack, Route.Settings))
+        assertEquals(listOf(Route.Shell, Route.Chat("c1"), Route.Settings), stack.toList())
+        BackStack.replace(stack, BackStack.pop(stack))
+        assertEquals(listOf(Route.Shell, Route.Chat("c1")), stack.toList())
     }
 
     @Test

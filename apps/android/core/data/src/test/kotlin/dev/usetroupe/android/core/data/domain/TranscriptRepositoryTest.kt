@@ -180,6 +180,38 @@ class TranscriptRepositoryTest {
     }
 
     @Test
+    fun `opening a chat saves its cached row and live events carry the clock`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+        val cache = FakeTranscriptCache()
+        val repo = TranscriptRepository(
+            link,
+            "host-fixture",
+            backgroundScope,
+            cache,
+            clock = { 5_000L },
+            compute = UnconfinedTestDispatcher(testScheduler),
+        )
+        repo.open(chat)
+        runCurrent()
+
+        val row = cache.chats[chat.value]
+        assertEquals("host-fixture", row?.hostId)
+        assertEquals(62L, row?.lastSeq)
+        assertEquals(5_000L, row?.updatedAt)
+
+        link.stream(chat.value).event(
+            Fixtures.at(
+                """{"sid":"sess-b9ac9edb","seq":63,"type":"message_chunk","payload":{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}","role":"agent","content":{"type":"text","text":"after the tail"},"messageId":"m9"}}""",
+            ),
+        )
+        runCurrent()
+
+        val live = repo.observe(chat)!!.value.items.last() as TranscriptItem.AssistantText
+        assertEquals(5_000L, live.atMs)
+    }
+
+    @Test
     fun `opening the same chat twice does not subscribe twice`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))

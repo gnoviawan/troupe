@@ -2,21 +2,27 @@ package dev.usetroupe.android
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.usetroupe.android.core.data.session.AppearanceMode
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.TroupeApp
+import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.ConnectionReport
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
@@ -42,14 +48,24 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            TroupeTheme {
-                val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState) }
+            val dark = c.appearance.mode.collectAsStateWithLifecycle().value == AppearanceMode.Dark
+            LaunchedEffect(dark) { followTheme(dark) }
+            TroupeTheme(dark = dark) {
+                val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats) }
                 val vms = AppViewModels(
                     hosts = hostsVm,
                     shell = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState) },
                     chat = viewModel { ChatViewModel(c.sessions, c.appState) },
                     launcher = viewModel { LauncherViewModel(c.sessions) },
-                    settings = viewModel { SettingsViewModel(c.settings) },
+                    settings = viewModel {
+                        SettingsViewModel(
+                            settings = c.settings,
+                            hosts = c.hosts,
+                            appearance = c.appearance,
+                            about = AboutThisPhone(c.deviceName, BuildConfig.VERSION_NAME),
+                            connectionReport = { ConnectionReport.build(c.hosts, c.sessions) },
+                        )
+                    },
                 )
                 LaunchedEffect(hostsVm) {
                     hosts = hostsVm
@@ -64,6 +80,16 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /** Status and navigation bar icons that read on the theme's background. */
+    private fun followTheme(dark: Boolean) {
+        val bars = if (dark) {
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        }
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
     }
 
     override fun onNewIntent(intent: Intent) {

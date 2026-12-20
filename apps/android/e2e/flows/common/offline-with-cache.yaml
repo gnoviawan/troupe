@@ -1,0 +1,22 @@
+# The seeded chat answers one prompt (its frames land in the device cache), then the
+# server stops and the offline host screen lists the cached chats. The server stays down:
+# the calling flow starts it again.
+appId: ${APP_ID}
+---
+- runFlow: workspace.yaml
+- runFlow: open-seeded-chat.yaml
+- runFlow:
+    file: send.yaml
+    env:
+      PROMPT: "[REPLY:40] cached before the server stops"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*cached before the server stops.*"
+    timeout: 60000
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/stop
+# The offline screen covers the shell after 10 s of retrying (the web client's budget).
+- extendedWaitUntil:
+    visible: "Offline - showing saved chats"
+    timeout: 45000
