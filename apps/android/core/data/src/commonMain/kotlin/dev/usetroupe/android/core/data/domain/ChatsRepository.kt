@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.DataLog
+import dev.usetroupe.android.core.data.simpleNameOf
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatActivityRecord
 import dev.usetroupe.android.core.model.ChatReadMark
@@ -126,7 +127,7 @@ class ChatsRepository(
     init {
         scope.launch {
             link.watch(WsWatchName.ChatHistory)
-                .catch { failure -> DataLog.warn("chat_history watch ended: ${failure.javaClass.simpleName}") }
+                .catch { failure -> DataLog.warn("chat_history watch ended: ${simpleNameOf(failure)}") }
                 .collect { update ->
                     when (update) {
                         is WatchUpdate.ChatHistoryState -> sessions.value = update.sessions.associateBy { it.sessionId.value }
@@ -139,7 +140,7 @@ class ChatsRepository(
         }
         scope.launch {
             link.watch(WsWatchName.ChatActivity)
-                .catch { failure -> DataLog.warn("chat_activity watch ended: ${failure.javaClass.simpleName}") }
+                .catch { failure -> DataLog.warn("chat_activity watch ended: ${simpleNameOf(failure)}") }
                 .collect { update ->
                     when (update) {
                         is WatchUpdate.ChatActivity -> activity.value = update.state.sessions

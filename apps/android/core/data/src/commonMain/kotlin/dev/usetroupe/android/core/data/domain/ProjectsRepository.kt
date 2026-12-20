@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.DataLog
+import dev.usetroupe.android.core.data.simpleNameOf
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.ProjectList
 import dev.usetroupe.android.core.model.ProjectSummary
@@ -73,7 +74,7 @@ class ProjectsRepository(
         scope.launch {
             link.watch(WsWatchName.Projects)
                 .catch { failure ->
-                    DataLog.warn("projects watch ended: ${failure.javaClass.simpleName}")
+                    DataLog.warn("projects watch ended: ${simpleNameOf(failure)}")
                 }
                 .collect { update ->
                     when (update) {

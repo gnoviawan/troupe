@@ -1,6 +1,8 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.ConcurrentMap
 import dev.usetroupe.android.core.data.DataLog
+import dev.usetroupe.android.core.data.simpleNameOf
 import dev.usetroupe.android.core.model.AcpCatalog
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentOverride
@@ -9,11 +11,11 @@ import dev.usetroupe.android.core.model.ListAcpCatalogPayload
 import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
-import dev.usetroupe.android.core.model.SessionModelState
 import dev.usetroupe.android.core.model.SessionModeState
+import dev.usetroupe.android.core.model.SessionModelState
 import dev.usetroupe.android.core.model.SetConfigOptionPayload
-import dev.usetroupe.android.core.model.SetModelPayload
 import dev.usetroupe.android.core.model.SetModePayload
+import dev.usetroupe.android.core.model.SetModelPayload
 import dev.usetroupe.android.core.model.StoreReadPayload
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsMethods
@@ -119,13 +121,13 @@ class PickerRepository(
     /** Every agent row, in catalog order, then the custom configs the catalog does not name. */
     val entries: StateFlow<List<ComposerAgentEntry>> = _entries.asStateFlow()
 
-    private val controls = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<SessionControls>>()
+    private val controls = ConcurrentMap<String, MutableStateFlow<SessionControls>>()
 
     init {
         scope.launch {
             link.watch(WsWatchName.Store, ACP_AGENTS_STORE_KEY)
                 .catch { failure ->
-                    DataLog.warn("agents store watch ended: ${failure.javaClass.simpleName}")
+                    DataLog.warn("agents store watch ended: ${simpleNameOf(failure)}")
                 }
                 .collect { update ->
                     if (update is WatchUpdate.Store) {

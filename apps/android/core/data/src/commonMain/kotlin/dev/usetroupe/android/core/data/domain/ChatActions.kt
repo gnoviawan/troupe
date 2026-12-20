@@ -1,6 +1,9 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.ConcurrentMap
 import dev.usetroupe.android.core.data.DataLog
+import dev.usetroupe.android.core.data.epochMillis
+import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentSessionPayload
 import dev.usetroupe.android.core.model.CommandId
@@ -20,9 +23,7 @@ import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.RequestFailure
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -173,19 +174,19 @@ class ChatActions(
     private val agents: AgentsRepository,
     private val picker: PickerRepository,
     private val scope: CoroutineScope,
-    private val clock: () -> Long = System::currentTimeMillis,
-    private val idFactory: () -> String = { UUID.randomUUID().toString() },
+    private val clock: () -> Long = ::epochMillis,
+    private val idFactory: () -> String = ::randomUuid,
     turnEnds: Flow<TurnEnded>? = null,
     /** The host's busy flag for a chat (`chat_activity.busy`); a busy chat queues instead of sending. */
     private val hostBusy: (SessionId) -> Boolean = { false },
     /** The chat list a rename or delete shows at once; null leaves the list to the host's watch. */
     private val chats: ChatsRepository? = null,
 ) {
-    private val prompts = ConcurrentHashMap<String, MutableStateFlow<PromptState>>()
+    private val prompts = ConcurrentMap<String, MutableStateFlow<PromptState>>()
 
     /** The newest rename per chat and the title the host last stored before it, for a rollback. */
-    private val renames = ConcurrentHashMap<String, PendingRename>()
-    private val renameSeq = AtomicLong()
+    private val renames = ConcurrentMap<String, PendingRename>()
+    private val renameSeq = atomic(0L)
 
     private data class PendingRename(val seq: Long, val confirmed: String, val confirmedSource: TitleSource?)
 

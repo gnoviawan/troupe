@@ -4,6 +4,8 @@ import dev.usetroupe.android.core.data.DataLog
 import dev.usetroupe.android.core.data.cache.CachedChat
 import dev.usetroupe.android.core.data.cache.CachedEvent
 import dev.usetroupe.android.core.data.cache.ChatCache
+import dev.usetroupe.android.core.data.epochMillis
+import dev.usetroupe.android.core.data.simpleNameOf
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.MaterializedSessionPayload
 import dev.usetroupe.android.core.model.SessionEvent
@@ -19,6 +21,7 @@ import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.SessionUpdate
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,7 +33,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.CoroutineContext
 
 /**
  * The slice of the offline cache the transcript needs: the rendered events of a chat, so it
@@ -103,7 +105,7 @@ class TranscriptRepository(
     private val hostId: String,
     private val scope: CoroutineScope,
     private val cache: TranscriptCache? = null,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
     private val pageSize: Int = DEFAULT_PAGE_SIZE,
     private val compute: CoroutineContext = Dispatchers.Default,
 ) {
@@ -254,7 +256,7 @@ class TranscriptRepository(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            DataLog.warn("subscribe ${chatId.value} failed: ${failure.javaClass.simpleName}")
+            DataLog.warn("subscribe ${chatId.value} failed: ${simpleNameOf(failure)}")
             return
         }
         entry.stream = stream
@@ -264,7 +266,7 @@ class TranscriptRepository(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                DataLog.warn("session stream ${chatId.value} ended: ${failure.javaClass.simpleName}")
+                DataLog.warn("session stream ${chatId.value} ended: ${simpleNameOf(failure)}")
             }
         }
     }
@@ -330,7 +332,7 @@ class TranscriptRepository(
         } catch (failure: Exception) {
             entry.unsaved.clear()
             entry.cursorDue = null
-            DataLog.warn("caching ${chatId.value} failed: ${failure.javaClass.simpleName}")
+            DataLog.warn("caching ${chatId.value} failed: ${simpleNameOf(failure)}")
         }
     }
 

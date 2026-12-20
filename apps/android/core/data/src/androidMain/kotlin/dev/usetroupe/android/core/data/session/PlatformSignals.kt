@@ -13,16 +13,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Whether the app is visible. The session manager sends `background`/`foreground` on changes. */
-interface ForegroundSignal {
-    val foreground: StateFlow<Boolean>
-}
-
-/** The default network's key, `null` with no network. A change re-races every started host. */
-interface NetworkMonitor {
-    val network: StateFlow<String?>
-}
-
 /**
  * [ForegroundSignal] over [ProcessLifecycleOwner]: started = foreground (`ON_START`/`ON_STOP`,
  * which the owner already debounces across configuration changes). Construct on the main thread.

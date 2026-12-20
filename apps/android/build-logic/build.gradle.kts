@@ -18,6 +18,10 @@ gradlePlugin {
             id = "troupe.kmp.library"
             implementationClass = "TroupeKmpLibraryPlugin"
         }
+        register("kmpAndroidLibrary") {
+            id = "troupe.kmp.android.library"
+            implementationClass = "TroupeKmpAndroidLibraryPlugin"
+        }
         register("androidLibrary") {
             id = "troupe.android.library"
             implementationClass = "TroupeAndroidLibraryPlugin"

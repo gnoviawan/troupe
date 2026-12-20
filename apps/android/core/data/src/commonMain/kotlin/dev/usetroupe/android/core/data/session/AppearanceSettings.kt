@@ -1,6 +1,5 @@
 package dev.usetroupe.android.core.data.session
 
-import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -57,8 +56,5 @@ class DataStoreAppearanceSettings private constructor(
         /** Reads the stored mode once, so the first frame already draws in it. */
         suspend fun load(dataStore: DataStore<Preferences>): DataStoreAppearanceSettings =
             DataStoreAppearanceSettings(dataStore, AppearanceMode.of(dataStore.data.first()[KEY_APPEARANCE_MODE]))
-
-        suspend fun create(context: Context): DataStoreAppearanceSettings =
-            load(TroupeDataStores.preferences(context, TroupeDataStores.SETTINGS))
     }
 }

@@ -1,10 +1,10 @@
 package dev.usetroupe.android.core.data.session
 
 import dev.usetroupe.android.core.data.host.StoredRoute
+import dev.usetroupe.android.core.data.parseUriParts
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.crypto.RelayBearer
 import dev.usetroupe.android.core.net.ws.HostRoute
-import java.net.URI
 
 /** One route in a race, and whether it waits for the fallback delay. */
 data class RouteCandidate(val route: StoredRoute, val delayed: Boolean)
@@ -43,11 +43,7 @@ object RoutePlanner {
      * a non-default port. `null` for anything that is not `http(s)`/`ws(s)` or carries userinfo.
      */
     fun normalizeUrl(raw: String): String? {
-        val uri = try {
-            URI(raw.trim())
-        } catch (_: Exception) {
-            return null
-        }
+        val uri = parseUriParts(raw.trim()) ?: return null
         val scheme = when (uri.scheme?.lowercase()) {
             "http", "ws" -> "http"
             "https", "wss" -> "https"

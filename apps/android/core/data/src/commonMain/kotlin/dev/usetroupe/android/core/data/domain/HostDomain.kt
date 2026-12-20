@@ -1,7 +1,8 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.epochMillis
+import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.model.SessionId
-import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -27,8 +28,8 @@ class HostDomain(
     hostId: String,
     cache: TranscriptCache? = null,
     pageSize: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
-    clock: () -> Long = System::currentTimeMillis,
-    idFactory: () -> String = { UUID.randomUUID().toString() },
+    clock: () -> Long = ::epochMillis,
+    idFactory: () -> String = ::randomUuid,
 ) {
     val projects: ProjectsRepository = ProjectsRepository(link, scope)
 

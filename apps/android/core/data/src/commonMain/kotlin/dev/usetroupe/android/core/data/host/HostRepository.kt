@@ -1,12 +1,13 @@
 package dev.usetroupe.android.core.data.host
 
-import androidx.room.withTransaction
 import dev.usetroupe.android.core.data.DataLog
 import dev.usetroupe.android.core.data.crypto.HostKeyManager
 import dev.usetroupe.android.core.data.crypto.SecretCipher
 import dev.usetroupe.android.core.data.db.HostCredentialEntity
 import dev.usetroupe.android.core.data.db.HostEntity
 import dev.usetroupe.android.core.data.db.TroupeDb
+import dev.usetroupe.android.core.data.db.withTransaction
+import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.net.connect.ConnectRoute
 import dev.usetroupe.android.core.net.connect.FleetHost
 import dev.usetroupe.android.core.net.crypto.HostFingerprint
@@ -36,7 +37,7 @@ class HostRepository(
     private val db: TroupeDb,
     private val secrets: SecretCipher,
     private val hostKeys: HostKeyManager,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
     private val json: Json = DefaultJson,
 ) {
     /** Every saved host, archived ones included. */

@@ -1,9 +1,10 @@
 package dev.usetroupe.android.core.data.session
 
-import androidx.room.withTransaction
 import dev.usetroupe.android.core.data.db.CommandJournalEntity
 import dev.usetroupe.android.core.data.db.SessionCursorEntity
 import dev.usetroupe.android.core.data.db.TroupeDb
+import dev.usetroupe.android.core.data.db.withTransaction
+import dev.usetroupe.android.core.data.epochMillis
 
 /** A persisted session cursor: `(logEpoch, lastSeq)` per chat (protocol.md §4.6). */
 data class StoredCursor(val hostId: String, val sessionId: String, val logEpoch: String?, val lastSeq: Long)
@@ -41,7 +42,7 @@ interface SessionStore {
 }
 
 /** [SessionStore] on [TroupeDb] (`session_cursors`, `command_journal`). */
-class RoomSessionStore(private val db: TroupeDb, private val wallClock: () -> Long = System::currentTimeMillis) :
+class RoomSessionStore(private val db: TroupeDb, private val wallClock: () -> Long = ::epochMillis) :
     SessionStore {
     override suspend fun cursor(hostId: String, sessionId: String): StoredCursor? =
         db.sessionCursorDao().find(hostId, sessionId)?.let { StoredCursor(it.hostId, it.sessionId, it.logEpoch, it.lastSeq) }

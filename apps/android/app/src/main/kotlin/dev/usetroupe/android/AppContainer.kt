@@ -8,10 +8,12 @@ import dev.usetroupe.android.core.data.crypto.AesGcmSecretCipher
 import dev.usetroupe.android.core.data.crypto.AndroidKeystoreSecretKeys
 import dev.usetroupe.android.core.data.crypto.KeystoreHostKeys
 import dev.usetroupe.android.core.data.db.TroupeDb
+import dev.usetroupe.android.core.data.db.open
 import dev.usetroupe.android.core.data.domain.CachedOfflineChats
 import dev.usetroupe.android.core.data.domain.ChatCacheTranscriptCache
 import dev.usetroupe.android.core.data.host.HostRepository
 import dev.usetroupe.android.core.data.identity.InstallIdStore
+import dev.usetroupe.android.core.data.identity.create
 import dev.usetroupe.android.core.data.session.ConnectSessionStore
 import dev.usetroupe.android.core.data.session.ConnectivityNetworkMonitor
 import dev.usetroupe.android.core.data.session.DataStoreAppearanceSettings
@@ -22,6 +24,7 @@ import dev.usetroupe.android.core.data.session.ProcessForegroundSignal
 import dev.usetroupe.android.core.data.session.RepositoryHostCredentialStore
 import dev.usetroupe.android.core.data.session.RoomSessionStore
 import dev.usetroupe.android.core.data.session.asHostDirectory
+import dev.usetroupe.android.core.data.session.create
 import dev.usetroupe.android.core.model.DeviceId
 import dev.usetroupe.android.core.net.connect.ConnectClient
 import dev.usetroupe.android.core.net.connect.OkHttpTransport

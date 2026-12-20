@@ -1,9 +1,10 @@
 package dev.usetroupe.android.core.data.cache
 
-import androidx.room.withTransaction
 import dev.usetroupe.android.core.data.db.ChatCacheEntity
-import dev.usetroupe.android.core.data.db.TroupeDb
 import dev.usetroupe.android.core.data.db.TranscriptCacheEntity
+import dev.usetroupe.android.core.data.db.TroupeDb
+import dev.usetroupe.android.core.data.db.withTransaction
+import dev.usetroupe.android.core.data.epochMillis
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -35,7 +36,7 @@ data class CachedEvent(val seq: Long, val eventJson: String)
  */
 class ChatCache(
     private val db: TroupeDb,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::epochMillis,
 ) {
     /** Cached chats of one host, newest first. */
     fun observeChats(hostId: String): Flow<List<CachedChat>> =

@@ -1,5 +1,6 @@
 import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.dsl.CommonExtension
+import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 import com.android.build.api.dsl.LibraryExtension
 import com.android.build.api.dsl.TestExtension
 import com.android.build.api.variant.TestAndroidComponentsExtension
@@ -96,7 +97,48 @@ class TroupeKmpLibraryPlugin : Plugin<Project> {
     }
 }
 
-/** `troupe.android.library`: an Android library without Compose (`:core:data`). */
+/**
+ * `troupe.kmp.android.library`: Kotlin Multiplatform with an Android target and
+ * `iosSimulatorArm64` (`:core:data`). The Android target comes from AGP's KMP library plugin
+ * (`com.android.kotlin.multiplatform.library`) rather than `jvm()`, because the module ships
+ * Android resources and Room's Android runtime; the module's build file creates it with
+ * `kotlin { android { ... } }` and this plugin fills in the SDK levels and namespace. Shared
+ * tests live in `commonTest` (kotlin.test), Android-only ones in `androidHostTest`.
+ */
+class TroupeKmpAndroidLibraryPlugin : Plugin<Project> {
+    override fun apply(target: Project): Unit = with(target) {
+        pluginManager.apply("org.jetbrains.kotlin.multiplatform")
+        pluginManager.apply("com.android.kotlin.multiplatform.library")
+        pluginManager.apply("org.jetbrains.kotlin.plugin.serialization")
+        extensions.configure<KotlinMultiplatformExtension> {
+            jvmToolchain(TroupeBuild.JDK)
+            targets.withType(KotlinMultiplatformAndroidLibraryTarget::class.java).configureEach {
+                namespace = troupeNamespace()
+                compileSdk {
+                    version = release(TroupeBuild.COMPILE_SDK) { minorApiLevel = TroupeBuild.COMPILE_SDK_MINOR }
+                }
+                minSdk = TroupeBuild.MIN_SDK
+            }
+            iosSimulatorArm64()
+            compilerOptions.freeCompilerArgs.add("-Xexpect-actual-classes")
+        }
+        dependencies {
+            add("commonMainImplementation", lib("kotlinx-serialization-json"))
+            add("commonMainImplementation", lib("kotlinx-coroutines-core"))
+            add("commonTestImplementation", lib("kotlin-test"))
+            add("commonTestImplementation", lib("kotlinx-coroutines-test"))
+            add("androidMainImplementation", lib("kotlinx-coroutines-android"))
+            add("androidHostTestImplementation", lib("kotlin-test-junit"))
+            add("androidHostTestImplementation", lib("junit"))
+        }
+        // CI runs one task name per check across every module; the Android host tests and
+        // Android lint answer to them too.
+        tasks.register("testDebugUnitTest") { dependsOn("testAndroidHostTest") }
+        tasks.register("lintDebug") { dependsOn("lint") }
+    }
+}
+
+/** `troupe.android.library`: an Android library without Compose, the base of `troupe.android.feature`. */
 class TroupeAndroidLibraryPlugin : Plugin<Project> {
     override fun apply(target: Project): Unit = with(target) {
         pluginManager.apply("com.android.library")

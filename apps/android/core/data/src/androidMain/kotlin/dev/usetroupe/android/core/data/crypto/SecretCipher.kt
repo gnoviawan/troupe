@@ -8,9 +8,13 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/** The key source behind [AesGcmSecretCipher]: the Android Keystore in the app, a plain key in tests. */
+fun interface SecretKeyProvider {
+    fun secretKey(): SecretKey
+}
+
 /**
- * AES-256-GCM at-rest encryption for the two secrets this module persists: the Connect
- * session token (DataStore) and one device `credential` per host (Room).
+ * [SecretCipher] over AES-256-GCM: the Android implementation.
  *
  * Decision (recorded in the unit report): DataStore + a Keystore AES key rather than Jetpack
  * Security. Jetpack Security's `EncryptedSharedPreferences`/`MasterKey` path is in
@@ -19,21 +23,9 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * The sealed blob is `version(1) ‖ iv(12) ‖ ciphertext+tag`, single key, no AAD. IVs come
  * from the cipher, which is the only supported way to get a random IV out of the Android
- * Keystore.
+ * Keystore. [open] throws `javax.crypto.AEADBadTagException` and friends on a wrong key or a
+ * tampered blob.
  */
-interface SecretCipher {
-    fun seal(plaintext: ByteArray): ByteArray
-
-    /** Throws [javax.crypto.AEADBadTagException] and friends on a wrong key or tampered blob. */
-    fun open(sealed: ByteArray): ByteArray
-}
-
-/** The key source behind [AesGcmSecretCipher]: the Android Keystore in the app, a plain key in tests. */
-fun interface SecretKeyProvider {
-    fun secretKey(): SecretKey
-}
-
-/** [SecretCipher] over AES-256-GCM. */
 class AesGcmSecretCipher(private val keys: SecretKeyProvider) : SecretCipher {
     override fun seal(plaintext: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)

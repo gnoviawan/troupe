@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.session
 
 import dev.usetroupe.android.core.data.host.StoredRoute
+import dev.usetroupe.android.core.data.simpleNameOf
 import dev.usetroupe.android.core.net.ws.DisconnectReason
 import dev.usetroupe.android.core.net.ws.HostPin
 import dev.usetroupe.android.core.net.ws.RefusalReason
@@ -125,7 +126,7 @@ class RouteRacer<C>(
                         throw e
                     } catch (e: Exception) {
                         ProbeOutcome.Failed(
-                            RouteFailure.Reason.Dropped(DisconnectReason.Transport(e.message ?: e.javaClass.simpleName)),
+                            RouteFailure.Reason.Dropped(DisconnectReason.Transport(e.message ?: simpleNameOf(e))),
                         )
                     }
                     // After the decision the channel is closed: a late winner closes itself.

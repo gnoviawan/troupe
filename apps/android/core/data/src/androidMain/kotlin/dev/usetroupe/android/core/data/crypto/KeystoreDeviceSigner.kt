@@ -7,16 +7,6 @@ import java.security.KeyPair
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 
-/** The Android Keystore alias prefix for a device key (spec §6.2: `troupe.device.<hostId>`). */
-const val DEVICE_KEY_ALIAS_PREFIX = "troupe.device."
-
-/** One device key per host; a host id with control characters or blank is refused. */
-fun deviceKeyAlias(hostId: String): String {
-    require(hostId.isNotBlank()) { "host id must not be blank" }
-    require(hostId.none { it.isISOControl() }) { "host id must not carry control characters" }
-    return DEVICE_KEY_ALIAS_PREFIX + hostId
-}
-
 /**
  * A host's device signing key, held in the Android Keystore ([KeyPairProvider]).
  *
@@ -55,17 +45,6 @@ class KeystoreDeviceSigner(
 
     /** Safe to print: the public key is public, the private key never leaves the Keystore. */
     override fun toString(): String = "KeystoreDeviceSigner(hostId=$hostId, publicSpki=$publicSpki)"
-}
-
-/**
- * The per-host device keys, as the storage layer needs them: one signer per host for the
- * socket layer, and a delete for host removal (spec §8.1 item 8, `chats → credential → key →
- * row`).
- */
-interface HostKeyManager {
-    fun signer(hostId: String): DeviceSigner
-    fun delete(hostId: String)
-    fun contains(hostId: String): Boolean
 }
 
 /** [HostKeyManager] over the Android Keystore. */

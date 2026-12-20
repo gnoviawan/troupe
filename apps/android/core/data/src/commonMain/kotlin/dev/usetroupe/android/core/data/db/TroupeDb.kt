@@ -1,9 +1,9 @@
 package dev.usetroupe.android.core.data.db
 
-import android.content.Context
+import androidx.room.ConstructedBy
 import androidx.room.Database
-import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.RoomDatabaseConstructor
 
 /**
  * The local store: saved hosts, their device credentials, the cached chat/transcript rows
@@ -12,9 +12,12 @@ import androidx.room.RoomDatabase
  * earlier version forward.
  *
  * Every secret column holds AES-256-GCM ciphertext, never plaintext, and the device signing
- * keys are in the Android Keystore rather than here. The whole file is excluded from backup
- * (`res/xml/data_extraction_rules.xml`): a restored credential without its Keystore key is
- * useless anyway.
+ * keys are in the Android Keystore (the iOS Keychain) rather than here. The whole file is
+ * excluded from backup (`res/xml/data_extraction_rules.xml`; on iOS the directory is marked
+ * excluded): a restored credential without its key is useless anyway.
+ *
+ * Each platform opens it in its own source set (`TroupeDb.open`): Android through Room's
+ * framework SQLite helper with [TroupeMigrations], iOS on the bundled SQLite driver.
  */
 @Database(
     entities = [
@@ -28,6 +31,7 @@ import androidx.room.RoomDatabase
     version = 2,
     exportSchema = true,
 )
+@ConstructedBy(TroupeDbConstructor::class)
 abstract class TroupeDb : RoomDatabase() {
     abstract fun hostDao(): HostDao
 
@@ -45,17 +49,11 @@ abstract class TroupeDb : RoomDatabase() {
         /** Keep in step with the `@Database(version = …)` literal above. */
         const val VERSION = 2
         const val NAME = "troupe.db"
-
-        /** The app's database, at `databases/troupe.db`. */
-        fun open(context: Context): TroupeDb =
-            Room.databaseBuilder(context.applicationContext, TroupeDb::class.java, NAME)
-                .addMigrations(*TroupeMigrations.ALL)
-                .build()
-
-        /** A database that lives only as long as the process, for tests and previews. */
-        fun inMemory(context: Context): TroupeDb =
-            Room.inMemoryDatabaseBuilder(context.applicationContext, TroupeDb::class.java)
-                .allowMainThreadQueries()
-                .build()
     }
+}
+
+/** Room generates the `actual` for every target. */
+@Suppress("KotlinNoActualForExpect")
+expect object TroupeDbConstructor : RoomDatabaseConstructor<TroupeDb> {
+    override fun initialize(): TroupeDb
 }

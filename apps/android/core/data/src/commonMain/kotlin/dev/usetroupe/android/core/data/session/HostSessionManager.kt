@@ -1,7 +1,10 @@
 package dev.usetroupe.android.core.data.session
 
+import dev.usetroupe.android.core.data.ConcurrentMap
 import dev.usetroupe.android.core.data.DataLog
+import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.data.host.StoredRoute
+import dev.usetroupe.android.core.data.monotonicMillis
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
@@ -25,7 +28,6 @@ import dev.usetroupe.android.core.net.ws.RefusalReason
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.WsResult
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,14 +110,14 @@ class HostSessionManager(
     private val allowCleartextDirect: StateFlow<Boolean> = MutableStateFlow(false),
     private val config: SessionManagerConfig = SessionManagerConfig(),
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
-    private val wallClock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::monotonicMillis,
+    private val wallClock: () -> Long = ::epochMillis,
 ) {
     private val confined = dispatcher.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + confined)
 
     private val hosts = LinkedHashMap<String, Host>()
-    private val liveConnections = ConcurrentHashMap<String, HostConnection>()
+    private val liveConnections = ConcurrentMap<String, HostConnection>()
 
     private val _states = MutableStateFlow<Map<String, HostSessionState>>(emptyMap())
 

@@ -1,6 +1,5 @@
 package dev.usetroupe.android.core.data.session
 
-import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -31,7 +30,7 @@ class InMemoryConnectionSettings(allowCleartextDirect: Boolean = false) : Connec
     }
 }
 
-/** [ConnectionSettings] in `files/datastore/settings.preferences_pb`. */
+/** [ConnectionSettings] in the settings preferences file (`settings.preferences_pb`). */
 class DataStoreConnectionSettings private constructor(
     private val dataStore: DataStore<Preferences>,
     initial: Boolean,
@@ -50,8 +49,5 @@ class DataStoreConnectionSettings private constructor(
         /** Reads the stored values once, so the first socket already sees the user's choice. */
         suspend fun load(dataStore: DataStore<Preferences>): DataStoreConnectionSettings =
             DataStoreConnectionSettings(dataStore, dataStore.data.first()[KEY_ALLOW_CLEARTEXT_DIRECT] ?: false)
-
-        suspend fun create(context: Context): DataStoreConnectionSettings =
-            load(TroupeDataStores.preferences(context, TroupeDataStores.SETTINGS))
     }
 }

@@ -1,15 +1,13 @@
 package dev.usetroupe.android.core.data.session
 
-import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import dev.usetroupe.android.core.data.DataLog
-import dev.usetroupe.android.core.data.crypto.AesGcmSecretCipher
-import dev.usetroupe.android.core.data.crypto.AndroidKeystoreSecretKeys
 import dev.usetroupe.android.core.data.crypto.SecretCipher
+import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.net.connect.ConnectEntitlement
 import dev.usetroupe.android.core.net.connect.ConnectUser
 import dev.usetroupe.android.core.net.crypto.Base64Url
@@ -23,16 +21,17 @@ import kotlinx.serialization.json.Json
  * origin, the issuer key and the account summary).
  *
  * The token never reaches the file unsealed: this store seals it with [cipher] (AES-256-GCM
- * under an Android Keystore key) and stores the base64url blob. The account summary is not
- * secret and is stored as JSON so a restored session can render before its first `/v1/me`.
+ * under an Android Keystore key, ECIES under a Keychain key on iOS) and stores the base64url
+ * blob. The account summary is not secret and is stored as JSON so a restored session can
+ * render before its first `/v1/me`.
  *
  * DataStore is used instead of SharedPreferences because it is transactional, exposes the
  * contents as a cold [Flow], and has no global mutable state.
  */
 class ConnectSessionStore(
     private val dataStore: DataStore<Preferences>,
-    private val cipher: SecretCipher = AesGcmSecretCipher(AndroidKeystoreSecretKeys()),
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val cipher: SecretCipher,
+    private val clock: () -> Long = ::epochMillis,
     private val json: Json = DefaultJson,
 ) {
     /** The stored session, or null before sign-in and after sign-out. */
@@ -133,11 +132,5 @@ class ConnectSessionStore(
         private val KEY_EXPIRES_AT = longPreferencesKey("expires_at_ms")
 
         private val DefaultJson = Json { ignoreUnknownKeys = true; explicitNulls = false }
-
-        /** The app's store: `files/datastore/connect_session.preferences_pb`, Keystore-sealed. */
-        fun create(context: Context): ConnectSessionStore =
-            ConnectSessionStore(
-                dataStore = TroupeDataStores.preferences(context, TroupeDataStores.CONNECT_SESSION),
-            )
     }
 }

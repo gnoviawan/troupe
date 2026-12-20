@@ -1,12 +1,10 @@
 package dev.usetroupe.android.core.data.identity
 
-import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import dev.usetroupe.android.core.data.session.TroupeDataStores
-import java.util.UUID
+import dev.usetroupe.android.core.data.randomUuid
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -23,7 +21,7 @@ import kotlinx.coroutines.sync.withLock
  */
 class InstallIdStore(
     private val dataStore: DataStore<Preferences>,
-    private val mint: () -> String = { UUID.randomUUID().toString() },
+    private val mint: () -> String = ::randomUuid,
 ) {
     private val mutex = Mutex()
 
@@ -46,8 +44,5 @@ class InstallIdStore(
 
     companion object {
         private val KEY_INSTALL_ID = stringPreferencesKey("install_id")
-
-        fun create(context: Context): InstallIdStore =
-            InstallIdStore(TroupeDataStores.preferences(context, TroupeDataStores.IDENTITY))
     }
 }

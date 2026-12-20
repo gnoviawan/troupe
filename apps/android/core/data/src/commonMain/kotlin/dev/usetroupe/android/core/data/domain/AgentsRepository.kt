@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.DataLog
+import dev.usetroupe.android.core.data.simpleNameOf
 import dev.usetroupe.android.core.model.AgentCapabilities
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.Empty
@@ -58,7 +59,7 @@ class AgentsRepository(
     init {
         scope.launch {
             link.watch(WsWatchName.Agents)
-                .catch { failure -> DataLog.warn("agents watch ended: ${failure.javaClass.simpleName}") }
+                .catch { failure -> DataLog.warn("agents watch ended: ${simpleNameOf(failure)}") }
                 .collect { update ->
                     when (update) {
                         is WatchUpdate.AgentsState -> _agents.value = update.agents.map(::toLiveAgent)
