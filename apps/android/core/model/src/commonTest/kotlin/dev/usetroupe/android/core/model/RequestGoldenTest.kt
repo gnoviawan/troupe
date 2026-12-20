@@ -253,6 +253,7 @@ object V1 {
         "models_update" to SessionEvent.ModelsUpdated::class,
         "mode_update" to SessionEvent.ModeUpdated::class,
         "config_options_update" to SessionEvent.ConfigOptionsUpdated::class,
+        "background_commands" to SessionEvent.BackgroundCommandsUpdated::class,
     )
 
     /** ws-watch labels this model types. */

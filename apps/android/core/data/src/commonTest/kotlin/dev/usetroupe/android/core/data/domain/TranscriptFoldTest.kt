@@ -2,6 +2,8 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.BackgroundCommand
+import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.ChunkRole
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.MaterializedChatMessage
@@ -460,6 +462,26 @@ class TranscriptFoldTest : PlatformTest() {
         assertEquals(3_000L, card.atMs)
         assertEquals(4_500L, card.endedAtMs)
         assertEquals(0L, model.items.filterIsInstance<TranscriptItem.AssistantText>().single().atMs)
+    }
+
+    @Test
+    fun `background commands keep the newest list from one agent and take another agent's at once`() {
+        fun update(agent: String, revision: Long, vararg ids: String) = SessionEvent.BackgroundCommandsUpdated(
+            agentId = AgentId(agent),
+            sessionId = chat,
+            revision = revision,
+            commands = ids.map { BackgroundCommand(it, it, null, 0, BackgroundCommandState.Running) },
+        )
+        var model = TranscriptFold.apply(empty(), 1, update("a1", 3, "dev"))
+        assertEquals(listOf("dev"), model.backgroundCommands?.commands?.map { it.toolCallId })
+        model = TranscriptFold.apply(model, 2, update("a1", 2, "stale"))
+        assertEquals(listOf("dev"), model.backgroundCommands?.commands?.map { it.toolCallId })
+        model = TranscriptFold.apply(model, 3, update("a1", 4))
+        assertEquals(emptyList(), model.backgroundCommands?.commands?.map { it.toolCallId })
+        // A respawned agent starts its revisions again.
+        model = TranscriptFold.apply(model, 4, update("a2", 1, "watch"))
+        assertEquals(AgentId("a2"), model.backgroundCommands?.agentId)
+        assertEquals(listOf("watch"), model.backgroundCommands?.commands?.map { it.toolCallId })
     }
 
     private fun TranscriptItem.stamp(): Long = when (this) {
