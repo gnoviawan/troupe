@@ -15,7 +15,8 @@ import {
   see,
   step,
   txt,
-  type
+  type,
+  wait
 } from './dsl'
 
 const betaMenu = rclick(id('project-item-matrix-beta'))
@@ -321,8 +322,8 @@ export const RAIL: Surface[] = [
     prepare: seedQuickChat,
     steps: [
       DASHBOARD,
-      step('b-fold', [click(label('Hide Quick chats'))]),
-      step('c-expand', [click(label('Show Quick chats'))])
+      step('b-fold', [click(label('Hide Quick chats')), wait(1000)]),
+      step('c-expand', [click(label('Show Quick chats')), wait(1000)])
     ]
   },
   {
