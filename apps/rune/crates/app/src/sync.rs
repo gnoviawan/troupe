@@ -646,14 +646,25 @@ impl State {
 
     /// Sends a raw `/ws` request type outside `WsRequestType` (e.g. `browser_tab_*`).
     pub(crate) fn raw_call(&mut self, kind: impl Into<String>, payload: Value, pending: Pending) {
+        self.raw_call_with(kind, payload, |_| pending);
+    }
+
+    /// A `raw_call` whose pending entry names its own call id.
+    pub(crate) fn raw_call_with(
+        &mut self,
+        kind: impl Into<String>,
+        payload: Value,
+        pending: impl FnOnce(CallId) -> Pending,
+    ) -> CallId {
         self.session.sync.next_call += 1;
         let call = self.session.sync.next_call;
-        self.session.sync.pending.insert(call, pending);
+        self.session.sync.pending.insert(call, pending(call));
         self.send(Command::RawCall {
             call,
             kind: kind.into(),
             payload,
         });
+        call
     }
 
     /// A mutating request the host ledgers: it carries a command id and survives a reconnect.

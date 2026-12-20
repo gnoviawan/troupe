@@ -60,8 +60,8 @@ pub enum BrowserWsPending {
     Clipboard { tab_id: String, action: String },
     Close { host_tab_id: String },
     Resize { tab_id: String },
-    /// `is_move` marks the pane's one pointer or touch move in flight.
-    Input { tab_id: String, is_move: bool },
+    /// `tracked_move` is this call's id when it holds the pane's move slot.
+    Input { tab_id: String, tracked_move: Option<u64> },
     Console { tab_id: String, generation: u64 },
     Zoom { tab_id: String },
     Find { tab_id: String, query: String },
@@ -201,11 +201,12 @@ pub struct PaneRuntime {
     /// A later view of that same address is stale. Any other address is a
     /// real navigation (Back, a redirect, an agent) and replaces the page.
     pub stale_host_url: Option<String>,
-    /// A pointer or touch move to this tab awaits its reply. Moves go one at a
-    /// time so a press never queues behind a backlog of hover moves.
-    pub move_in_flight: bool,
+    /// The call id of the pointer or touch move to this tab that awaits its
+    /// reply. Moves go one at a time so a press never queues behind a backlog
+    /// of hover moves, and only this call's reply frees the slot.
+    pub in_flight_move: Option<u64>,
     /// The newest move made while one was in flight, sent when it settles.
-    /// Any other input drops it: that event carries its own position.
+    /// Any other input sends it first, untracked, so the page sees the final position.
     pub queued_move: Option<Value>,
     /// The newest screencast frame of this pump, still encoded: a newer frame
     /// replaces it, so only the one that gets shown is decoded.
@@ -257,7 +258,7 @@ impl PaneRuntime {
             probe_inflight: false,
             next_probe_at: 0.0,
             stale_host_url: None,
-            move_in_flight: false,
+            in_flight_move: None,
             queued_move: None,
             pending_frame: None,
         }
@@ -266,7 +267,7 @@ impl PaneRuntime {
     /// Forgets the moves sent to a host tab that is gone or unreachable: their
     /// replies may never come, and a queued one must not reach the next page.
     pub fn forget_moves(&mut self) {
-        self.move_in_flight = false;
+        self.in_flight_move = None;
         self.queued_move = None;
     }
 }

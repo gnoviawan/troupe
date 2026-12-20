@@ -50,6 +50,15 @@ fn pointer(action: &str, x: f64) -> Value {
     })
 }
 
+fn touch(action: &str, x: f64) -> Value {
+    let points = if action == "end" {
+        json!([])
+    } else {
+        json!([{ "x": x, "y": 10.0, "id": 0 }])
+    };
+    json!({ "kind": "touch", "action": action, "points": points, "modifiers": 0 })
+}
+
 fn wheel(x: f64) -> Value {
     json!({ "kind": "wheel", "x": x, "y": 10.0, "deltaX": 0.0, "deltaY": 40.0, "modifiers": 0 })
 }
@@ -71,7 +80,10 @@ fn inputs(s: &State) -> Vec<(u64, String)> {
                     .as_str()
                     .or(event["kind"].as_str())
                     .unwrap_or_default();
-                let x = event["x"].as_f64().unwrap_or_default();
+                let x = event["x"]
+                    .as_f64()
+                    .or(event["points"][0]["x"].as_f64())
+                    .unwrap_or_default();
                 Some((*call, format!("{action}@{x}")))
             }
             _ => None,
@@ -119,22 +131,54 @@ fn moves_made_while_one_is_in_flight_collapse_to_the_newest() {
 }
 
 #[test]
-fn a_press_drops_the_queued_move_because_it_carries_its_own_position() {
+fn a_press_sends_the_queued_move_first() {
     let (mut s, tab) = state_with_open_tab();
     s.browser_send_input(&tab, pointer("move", 1.0));
     s.browser_send_input(&tab, pointer("move", 2.0));
     s.browser_send_input(&tab, pointer("move", 3.0));
     s.browser_send_input(&tab, pointer("down", 3.0));
     s.browser_send_input(&tab, pointer("up", 3.0));
-    assert_eq!(sent(&s), ["move@1", "down@3", "up@3"]);
+    assert_eq!(sent(&s), ["move@1", "move@3", "down@3", "up@3"]);
 
     let first = inputs(&s)[0].0;
     answer(&mut s, first, true);
     assert_eq!(
         sent(&s),
-        ["move@1", "down@3", "up@3"],
+        ["move@1", "move@3", "down@3", "up@3"],
         "nothing was left queued"
     );
+}
+
+#[test]
+fn a_swipe_released_while_its_last_move_waits_still_reaches_the_final_point() {
+    let (mut s, tab) = state_with_open_tab();
+    s.browser_send_input(&tab, touch("start", 10.0));
+    s.browser_send_input(&tab, touch("move", 20.0));
+    s.browser_send_input(&tab, touch("move", 200.0));
+    s.browser_send_input(&tab, touch("end", 0.0));
+    assert_eq!(sent(&s), ["start@10", "move@20", "move@200", "end@0"]);
+}
+
+#[test]
+fn a_flushed_moves_reply_does_not_free_the_slot() {
+    let (mut s, tab) = state_with_open_tab();
+    s.browser_send_input(&tab, pointer("move", 1.0));
+    s.browser_send_input(&tab, pointer("move", 2.0));
+    s.browser_send_input(&tab, wheel(2.0));
+    s.browser_send_input(&tab, pointer("move", 3.0));
+    assert_eq!(sent(&s), ["move@1", "move@2", "wheel@2"]);
+
+    let flushed = inputs(&s)[1].0;
+    answer(&mut s, flushed, true);
+    assert_eq!(
+        sent(&s),
+        ["move@1", "move@2", "wheel@2"],
+        "move@1 still holds the slot"
+    );
+
+    let first = inputs(&s)[0].0;
+    answer(&mut s, first, true);
+    assert_eq!(sent(&s), ["move@1", "move@2", "wheel@2", "move@3"]);
 }
 
 #[test]
@@ -186,12 +230,26 @@ fn moves_and_wheels_on_a_stalled_link_keep_one_move_outstanding() {
         .iter()
         .filter(|input| input.starts_with("wheel@"))
         .count();
-    assert_eq!((moves, wheels), (1, 300));
-    assert_eq!(sent(&s)[..3], ["move@0", "wheel@0", "wheel@1"]);
+    assert_eq!(
+        (moves, wheels),
+        (300, 300),
+        "each wheel sends at most the one move queued before it"
+    );
+    assert_eq!(sent(&s)[..4], ["move@0", "wheel@0", "move@1", "wheel@1"]);
+
+    s.browser_send_input(&tab, pointer("move", 400.0));
+    let flushed: Vec<u64> = inputs(&s)[1..].iter().map(|(call, _)| *call).collect();
+    for call in flushed {
+        answer(&mut s, call, true);
+    }
+    assert_eq!(
+        sent(&s).len(),
+        600,
+        "move@0 is the one tracked move, so move@400 still waits"
+    );
 
     let first = inputs(&s)[0].0;
     answer(&mut s, first, true);
-    s.browser_send_input(&tab, pointer("move", 400.0));
     assert_eq!(sent(&s).last().map(String::as_str), Some("move@400"));
 }
 
@@ -318,10 +376,15 @@ fn a_frame_batched_with_a_failed_reattach_is_not_shown() {
         ["move@3"],
         "the reopened tab is not wedged behind the lost move"
     );
+    s.browser_send_input("agent-tab-9", pointer("move", 4.0));
     answer(&mut s, stale_move, true);
     assert_eq!(
         sent(&s),
         ["move@3"],
-        "the move queued for the failed page never goes out"
+        "the failed page's move reply leaves move@3 holding the slot"
     );
+
+    let current = inputs(&s)[0].0;
+    answer(&mut s, current, true);
+    assert_eq!(sent(&s), ["move@3", "move@4"]);
 }
