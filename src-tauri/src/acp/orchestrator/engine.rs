@@ -12,7 +12,6 @@ use tokio::runtime::Handle;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::install::AcpInstallService;
 use crate::acp::manager::{AcpManager, ChildOrigin, SessionCreationContext};
-use crate::acp::orchestrator::ledger::LedgerEntry;
 use crate::acp::orchestrator::lifecycle::{now_millis, ChildLease, Reservation, StartProgress};
 use crate::acp::orchestrator::profiles::{self, SubagentApprovals, SubagentProfile};
 use crate::acp::orchestrator::run::{
@@ -49,6 +48,10 @@ pub struct OrchestratorEngine {
     pub(super) task_graphs: Mutex<std::collections::HashMap<String, TaskGraph>>,
     pub(super) wake: WakeRegistry,
     pub(super) handle: Handle,
+    /// Test seam: holding its write lock pauses a wait that found its run
+    /// settled, after the read and before the answer.
+    #[cfg(test)]
+    pub(super) wait_gate: tokio::sync::RwLock<()>,
 }
 
 impl OrchestratorEngine {
@@ -71,6 +74,8 @@ impl OrchestratorEngine {
             relay: None,
             manager,
             handle,
+            #[cfg(test)]
+            wait_gate: tokio::sync::RwLock::new(()),
         };
         engine.migrate_bare_switches();
         engine
@@ -537,21 +542,11 @@ impl OrchestratorEngine {
                 return Err(StartError::SpawnFailed(error));
             }
         };
-        let write = {
-            let mut ledger = self.ledger.lock();
-            ledger.runs.get_mut(&run).map(|entry| {
-                entry.session_id = Some(session.clone());
-                entry.body = RunBody::Live {
-                    child_agent: child_agent.clone(),
-                    session: session.clone(),
-                    awaiting_permission: false,
-                };
-                self.durable
-                    .stage_upsert(LedgerEntry::from_run(entry), now_millis())
-            })
-        };
-        if let Some(write) = write {
-            self.durable.commit_logged(write);
+        if !self.promote_started(&run, &session) {
+            log::info!("[orchestrator] run {run_log} was stopped while its session was created");
+            return Err(StartError::SpawnFailed(
+                "the subagent was stopped while it was starting".to_string(),
+            ));
         }
         // A refused model switch keeps the agent's own model, and the record
         // then names none.
@@ -636,8 +631,12 @@ impl OrchestratorEngine {
         run: RunId,
         budget: Duration,
     ) -> Result<WaitOutcome, RunLookupError> {
+        enum Waiting {
+            Settled(RunSummary),
+            Waiter(tokio::sync::oneshot::Receiver<RunSummary>),
+        }
         let root = self.caller_root(&caller);
-        let waiter = {
+        let waiting = {
             let mut ledger = self.ledger.lock();
             let Some(entry) = ledger.runs.get_mut(&run) else {
                 return Err(RunLookupError);
@@ -648,18 +647,25 @@ impl OrchestratorEngine {
             // An interrupted run resumes on its own: wait for its real end.
             // An end still being saved keeps the run live or interrupted.
             if !entry.is_live() && !entry.is_interrupted() {
-                None
+                // Read in the lock hold that saw the run settled: a resume
+                // right after it cannot swap in its own turn.
+                Waiting::Settled(entry.summary(self.durable.on_disk()))
             } else {
                 // A waiter whose caller timed out or hung up is dropped here,
                 // so a wait-and-retry loop cannot grow the list.
                 entry.waiters.retain(|waiter| !waiter.is_closed());
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 entry.waiters.push(tx);
-                Some(rx)
+                Waiting::Waiter(rx)
             }
         };
-        let Some(waiter) = waiter else {
-            return self.settled_summary(&root, &run);
+        let waiter = match waiting {
+            Waiting::Settled(summary) => {
+                #[cfg(test)]
+                let _paused = self.wait_gate.read().await;
+                return Ok(self.settled(&root, summary));
+            }
+            Waiting::Waiter(waiter) => waiter,
         };
         match tokio::time::timeout(budget, waiter).await {
             // The outcome of the end that woke this waiter, not of whatever

@@ -351,7 +351,7 @@ pub(super) fn settled_notice(entry: &ChildRun, summary: RunSummary) -> WakeNotic
 /// this end's transition.
 pub(super) struct PendingEnd {
     pub(super) run: RunId,
-    transition: u64,
+    pub(super) transition: u64,
     pub(super) end: RunEnd,
     pub(super) at_ms: u64,
     result: Option<String>,

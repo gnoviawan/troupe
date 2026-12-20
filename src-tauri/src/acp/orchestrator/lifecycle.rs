@@ -52,6 +52,40 @@ impl Drop for Reservation {
 }
 
 impl OrchestratorEngine {
+    /// The child's session exists: make the starting run live and save it
+    /// `running`. Refused when the start was cancelled meanwhile, or a
+    /// teardown claimed or applied the run's end: the cancel stands, and no
+    /// newer `running` entry can overwrite it on disk.
+    pub(super) fn promote_started(&self, run: &RunId, session: &SessionId) -> bool {
+        let write = {
+            let mut ledger = self.ledger.lock();
+            let starting = ledger
+                .starting
+                .get(run)
+                .is_some_and(|start| !start.cancel.is_cancelled());
+            let Some(entry) = ledger
+                .runs
+                .get_mut(run)
+                .filter(|entry| starting && entry.durability.ending.is_none())
+            else {
+                return false;
+            };
+            let RunBody::Spawning { child_agent } = &entry.body else {
+                return false;
+            };
+            entry.body = RunBody::Live {
+                child_agent: child_agent.clone(),
+                session: session.clone(),
+                awaiting_permission: false,
+            };
+            entry.session_id = Some(session.clone());
+            self.durable
+                .stage_upsert(LedgerEntry::from_run(entry), now_millis())
+        };
+        self.durable.commit_logged(write);
+        true
+    }
+
     /// Clean up a start that failed, timed out or was cancelled. Nothing
     /// ran yet: no prompt was accepted. An announced run (its card went
     /// out, or may have) settles with `end`; an unannounced one is
@@ -75,13 +109,20 @@ impl OrchestratorEngine {
             )
         };
         let mut write = None;
-        let root = {
+        let (root, announced) = {
             let mut ledger = self.ledger.lock();
             let root = ledger
                 .runs
                 .get(run)
                 .map(|entry| entry.root.clone())
                 .or_else(|| ledger.starting.get(run).map(|start| start.root.clone()));
+            // A teardown that claimed or applied this run's end owns it: its
+            // card went out, and its `cancelled` entry stays on disk.
+            let ended_elsewhere = ledger
+                .runs
+                .get(run)
+                .is_some_and(|entry| !entry.is_live() || entry.durability.ending.is_some());
+            let announced = announced || ended_elsewhere;
             if !announced {
                 ledger.remove(run);
                 write = self.durable.stage_remove(run.as_str());
@@ -91,7 +132,7 @@ impl OrchestratorEngine {
                     entry.workspace.branch = None;
                 }
             }
-            root
+            (root, announced)
         };
         if let Some(write) = write {
             self.durable.commit_logged(write);
@@ -410,16 +451,25 @@ impl OrchestratorEngine {
                 self.durable.commit_logged(write);
             }
         }
-        if self
+        // A later turn ended the run while this end's card was built: its
+        // card and wake are the current ones.
+        let later_end = || {
+            self.ledger
+                .lock()
+                .runs
+                .get(run)
+                .is_some_and(|entry| entry.durability.transition != pending.transition)
+        };
+        // A `subagent_send` already resumed the run while `diff_stat` was
+        // running; do not clobber the resumed Running card with an old
+        // Idle settle card.
+        let resumed = self
             .ledger
             .lock()
             .runs
             .get(run)
-            .is_some_and(|entry| entry.is_live())
-        {
-            // A `subagent_send` already resumed the run while `diff_stat` was
-            // running; do not clobber the resumed Running card with an old
-            // Idle settle card.
+            .is_some_and(|entry| entry.is_live());
+        if resumed || later_end() {
             return;
         }
         if let Err(error) = self
@@ -443,7 +493,7 @@ impl OrchestratorEngine {
                 .runs
                 .get(run)
                 .is_some_and(|entry| entry.stop_origin == Some(StopOrigin::ChatClosed));
-            if !closed_meanwhile {
+            if !closed_meanwhile && !later_end() {
                 if let WakeNotice::Settled {
                     workspace,
                     graph_line: notice_graph_line,

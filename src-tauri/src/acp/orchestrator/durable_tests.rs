@@ -4,13 +4,17 @@
 
 use std::sync::Arc;
 
+use parking_lot::Mutex;
 use tokio::runtime::Handle;
 
 use super::{continue_prompt, PendingEnd};
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::orchestrator::engine::OrchestratorEngine;
 use crate::acp::orchestrator::ledger::{LedgerEntry, LedgerState, RunLedgerStore, FILE_NAME};
-use crate::acp::orchestrator::run::{CallerRef, RunEnd, RunId, RunState, SendRequest, WaitOutcome};
+use crate::acp::orchestrator::lifecycle::StartProgress;
+use crate::acp::orchestrator::run::{
+    CallerRef, RunBody, RunEnd, RunId, RunState, SendRequest, Starting, WaitOutcome,
+};
 use crate::acp::orchestrator::send::send_tests::{
     harness, start_req, wait_settled, SendHarness, CHAT,
 };
@@ -668,4 +672,178 @@ async fn an_end_for_a_transition_that_moved_on_changes_nothing() {
     let applied = engine.apply_end(&mut engine.ledger.lock(), &pending, None);
     assert!(applied.is_none(), "the stale end is dropped");
     assert!(engine.ledger.lock().runs[&run].is_interrupted());
+}
+
+/// Leave `run` as `start_inner` does while its child's session is being
+/// created: `Spawning` under `parent`, with its start reservation held.
+fn spawning_child(
+    engine: &OrchestratorEngine,
+    run: &RunId,
+    parent: &AgentId,
+) -> tokio_util::sync::CancellationToken {
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let mut ledger = engine.ledger.lock();
+    let entry = ledger.runs.get_mut(run).expect("restored");
+    entry.parent_agent = parent.clone();
+    entry.body = RunBody::Spawning {
+        child_agent: AgentId("agent-child".to_string()),
+    };
+    ledger.starting.insert(
+        run.clone(),
+        Starting {
+            root: "chat-restored".to_string(),
+            parent_agent: parent.clone(),
+            cancel: cancel.clone(),
+        },
+    );
+    cancel
+}
+
+/// The session finished after the teardown: the start is refused and
+/// cleaned up as `start_with_id_until` does, the run settles `cancelled`,
+/// and the host after a restart does not resume it.
+async fn session_created_after_teardown(
+    engine: &Arc<OrchestratorEngine>,
+    data: &std::path::Path,
+    run: &RunId,
+) {
+    assert!(
+        !engine.promote_started(run, &SessionId("child-late".to_string())),
+        "a cancelled start is not made live"
+    );
+    assert!(
+        !matches!(engine.ledger.lock().runs[run].body, RunBody::Live { .. }),
+        "the run never went live"
+    );
+    engine
+        .abort_start(
+            run,
+            &Mutex::new(StartProgress::default()),
+            RunEnd::Cancelled,
+        )
+        .await;
+    for _ in 0..400 {
+        if !engine.ledger.lock().runs[run].is_live() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(engine.ledger.lock().runs[run].state(), RunState::Cancelled);
+    assert_eq!(stored(data, run).state, LedgerState::Cancelled);
+
+    let rebooted = Arc::new(OrchestratorEngine::new(
+        Arc::new(crate::acp::manager::AcpManager::new(Vec::new())),
+        data.to_path_buf(),
+        None,
+        Handle::current(),
+    ));
+    assert!(rebooted.restore_runs().is_empty(), "nothing to resume");
+    assert!(
+        !rebooted
+            .resume_interrupted(run, AgentId("agent-after-restart".to_string()))
+            .await
+    );
+    assert_eq!(stored(data, run).state, LedgerState::Cancelled);
+}
+
+#[tokio::test]
+async fn a_session_created_while_a_teardown_saves_its_cancel_does_not_start_the_run() {
+    let data = tempfile::tempdir().unwrap();
+    let run = RunId("sub-000000000014".to_string());
+    let engine = restored_engine(data.path(), running_entry(run.as_str(), "chat-restored"));
+    let parent = AgentId("agent-parent".to_string());
+    let cancel = spawning_child(&engine, &run, &parent);
+    break_ledger(data.path());
+
+    // The parent agent dies: the teardown cancels the start and claims the
+    // run's `cancelled` end, and its write is still being retried.
+    assert!(engine.on_agent_gone(&parent).is_empty());
+    assert!(cancel.is_cancelled());
+    assert!(engine.ledger.lock().runs[&run].durability.ending.is_some());
+    std::fs::remove_dir_all(data.path().join(FILE_NAME)).unwrap();
+
+    session_created_after_teardown(&engine, data.path(), &run).await;
+}
+
+#[tokio::test]
+async fn a_session_created_after_a_teardown_cancelled_the_run_does_not_start_it() {
+    let data = tempfile::tempdir().unwrap();
+    let run = RunId("sub-000000000015".to_string());
+    let engine = restored_engine(data.path(), running_entry(run.as_str(), "chat-restored"));
+    let parent = AgentId("agent-parent".to_string());
+    spawning_child(&engine, &run, &parent);
+
+    assert_eq!(
+        engine.on_agent_gone(&parent).len(),
+        1,
+        "the cancel is saved"
+    );
+    assert_eq!(stored(data.path(), &run).state, LedgerState::Cancelled);
+
+    session_created_after_teardown(&engine, data.path(), &run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wait_that_found_its_run_settled_answers_with_that_turn_despite_a_resume() {
+    use std::future::Future;
+
+    let Some(test) = harness(true, false) else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let run = test
+        .engine
+        .start(test.caller.clone(), start_req("finish"))
+        .await
+        .expect("run starts")
+        .run;
+    let first = wait_settled(&test.engine, &test.caller, &run).await;
+    assert_eq!(first.result.as_deref(), Some("turn1-done"));
+
+    // The wait reads turn A settled, then pauses before it answers.
+    let paused = test.engine.wait_gate.write().await;
+    let wait = test.engine.wait(
+        test.caller.clone(),
+        run.clone(),
+        std::time::Duration::from_secs(30),
+    );
+    tokio::pin!(wait);
+    let pending =
+        std::future::poll_fn(|cx| std::task::Poll::Ready(wait.as_mut().poll(cx).is_pending()))
+            .await;
+    assert!(pending, "the wait is paused after its read");
+
+    // Turn B resumes the run before the wait answers.
+    let sent = test
+        .engine
+        .send(
+            test.caller.clone(),
+            SendRequest {
+                subagent_id: run.0.clone(),
+                message: "second".to_string(),
+                interrupt: false,
+            },
+        )
+        .await
+        .expect("the follow-up resumes the run");
+    assert!(!sent.queued);
+
+    drop(paused);
+    let WaitOutcome::Settled(answer) = wait.await.expect("the run exists") else {
+        panic!("a settled run answers at once");
+    };
+    assert_eq!(answer.state, RunState::Completed);
+    assert_eq!(
+        answer.result.as_deref(),
+        Some("turn1-done"),
+        "turn A's outcome"
+    );
+
+    let second = wait_settled(&test.engine, &test.caller, &run).await;
+    assert_eq!(
+        second.result.as_deref(),
+        Some("reply:second loaded=true turns=2")
+    );
 }
