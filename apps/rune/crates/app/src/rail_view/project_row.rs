@@ -17,6 +17,9 @@ use crate::State;
 use super::chat_row::chat_list;
 use super::{FOLD_CLOSE, FOLD_LIFT, FOLD_OPEN, glyph, renaming};
 
+/// The rail row's gap between the name box and its trailing actions (`gap-2`).
+const ROW_GAP: f32 = 8.0;
+
 /// A group row (`RailGroupRow`): the folder in the group's colour (or the chevron when open),
 /// the name, and a press that folds it. `forced`: the filter holds it open, so a press folds
 /// nothing (and saves no fold to find once the filter clears).
@@ -192,6 +195,7 @@ pub(super) fn project_rows(
                 collapsed,
                 trailing,
                 worktree,
+                (!collapsed).then_some(shown),
                 move |s: &mut State| s.open_worktree_switcher(&switch),
             )
             .key(key)
@@ -304,25 +308,18 @@ fn menu_open_on(s: &State, project: &str) -> bool {
 fn fold_toggle(t: &'static Tokens, project: &Project, open: bool, count: usize, forced: bool) -> El {
     let c = &t.colors;
     let id = project.id.clone();
-    let chevron = row()
-        .key(format!("project-chats-toggle-{}", project.id))
-        .role("button")
-        .label(format!("{} chats in {}", if open { "Hide" } else { "Show" }, project.name))
-        .expanded(open)
-        .size(20.0, 20.0)
-        .center()
-        .radius(4.0)
-        .hover(c.row_hover)
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .child(
-            icon(glyph("ChevronRight"), 12.0)
-                .color(c.muted_foreground)
-                .key(format!("project-chats-chevron-{}", project.id))
-                .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
-                .a11y_hidden(),
-        )
-        .disabled(forced);
+    let chevron = action_hit(
+        t,
+        icon(glyph("ChevronRight"), 12.0)
+            .color(c.muted_foreground)
+            .key(format!("project-chats-chevron-{}", project.id))
+            .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 }),
+        !forced,
+    )
+    .key(format!("project-chats-toggle-{}", project.id))
+    .label(format!("{} chats in {}", if open { "Hide" } else { "Show" }, project.name))
+    .expanded(open)
+    .disabled(forced);
     let chevron = if forced { chevron } else { chevron.on_press(move |s: &mut State| s.toggle_project_chats(&id)) };
     let mut out = row().gap(4.0).items_center().shrink();
     if !open && count > 0 {
@@ -337,31 +334,55 @@ fn fold_toggle(t: &'static Tokens, project: &Project, open: bool, count: usize, 
     out.child(chevron)
 }
 
+/// How far a row action's hit area reaches past its 20 px face: 2 points to each side, which
+/// meets the next action across their 4 px gap without overlapping it, and 4 above and below,
+/// 28 points in all inside the 30 px row. Negative margins keep the layout at 20 px.
+const HIT_X: f32 = 2.0;
+const HIT_Y: f32 = 4.0;
+
+/// A row action's button: a 24 x 28 hit area around its 20 px face (`ROW_ACTION_CLASS` and
+/// its `after:` hit area), which lights while the pointer is anywhere in it. The glyph turns
+/// from muted to foreground ink on hover (`hover:text-foreground`).
+fn action_hit(t: &'static Tokens, glyph: El, enabled: bool) -> El {
+    let c = &t.colors;
+    let glyph = if enabled { glyph.group_color(c.foreground) } else { glyph };
+    let face = row()
+        .size(20.0, 20.0)
+        .center()
+        .radius(4.0)
+        .group_fill(c.row_hover)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(glyph.a11y_hidden());
+    let hit = row()
+        .role("button")
+        .size(20.0 + 2.0 * HIT_X, 20.0 + 2.0 * HIT_Y)
+        .mx(-HIT_X)
+        .my(-HIT_Y)
+        .shrink()
+        .center()
+        .focusable(enabled)
+        .child(face);
+    if enabled { hit.hover_group() } else { hit }
+}
+
 /// A 20 px icon action at the end of a project row.
 /// It shows at `rest` and fully while the row's hover group is lit.
 fn row_action(t: &'static Tokens, key: String, glyph_name: &str, label: String, rest: f32) -> El {
-    let c = &t.colors;
+    // The wrapper follows the row's hover; the button inside is a hover group of its own.
     row()
-        .key(key)
-        .role("button")
-        .label(label.clone())
-        .help(label)
-        .size(20.0, 20.0)
+        .key(format!("{key}-slot"))
         .shrink()
-        .center()
-        .radius(4.0)
-        .hover(c.row_hover)
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
         .group_opacity(rest, 1.0)
-        .child(icon(glyph(glyph_name), 12.0).color(c.muted_foreground).a11y_hidden())
+        .child(action_hit(t, icon(glyph(glyph_name), 12.0).color(t.colors.muted_foreground), true).key(key).label(label.clone()).help(label))
 }
 
 /// A project row's trailing actions (`ProjectItem`): "More actions" and "Project settings"
 /// while hovered, the status marks (always shown), then the new-chat `+`, which the open
-/// project keeps at rest. As in React, the hover actions sit over the name's end (`absolute
-/// inset-y-0 right-0` on the name box) on a wash the name fades into, so nothing reflows and
-/// the pointer's hover needs no commit: they hang from a zero-size anchor at the marks' left.
+/// project keeps at rest (the others keep its room, so nothing moves on hover). As in React,
+/// the hover actions sit over the name box's end (`absolute inset-y-0 right-0`) with no
+/// backdrop: the name fades out before them (`shell::project_row`), so nothing reflows, a
+/// translucent rail shows no patch, and the pointer's hover needs no commit. They hang from a
+/// zero-size anchor at the marks' left, the row's 8 px gap after the name box.
 fn row_actions(
     s: &State,
     t: &'static Tokens,
@@ -378,14 +399,11 @@ fn row_actions(
         format!("project-more-{}", project.id)
     };
     let rest = if shown { 1.0 } else { 0.0 };
-    let wash = t.colors.rail_row_hover_solid;
     let hover_actions = row()
         .key(format!("project-row-actions-{}", project.id))
         .gap(4.0)
         .items_center()
-        .pin(None, Some(0.0), Some(0.0), None)
-        .pl(16.0)
-        .linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, wash.alpha(0.0)), (0.25, wash), (1.0, wash)])
+        .pin(None, Some(0.0), Some(ROW_GAP), None)
         .group_opacity(rest, 1.0)
         .child(
             row_action(t, more_key, "MoreHorizontal", format!("More actions for {}", project.name), 1.0)

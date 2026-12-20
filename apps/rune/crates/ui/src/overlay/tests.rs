@@ -525,3 +525,149 @@ fn right_opens_the_focused_rows_submenu_and_does_nothing_on_a_plain_row() {
     let line = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tools-item0")).expect("the submenu row");
     assert_eq!(line.label.as_deref(), Some("Computer Use"));
 }
+
+/// A project menu with two submenus and a plain row, as the rail's: Settings, Default shell ▸,
+/// Move to group ▸.
+#[derive(Default)]
+struct Subs {
+    overlays: Overlays,
+    picked: u32,
+}
+
+fn subs_view(s: &Subs, _cx: &mut Cx<Subs>) -> El {
+    let t = theme::tokens("termul", true);
+    let mut layer = Vec::new();
+    let sub = |key: &'static str, row: &'static str| {
+        Menu::new(key).width(160.0).item(MenuItem::new(row).on_select(|s: &mut Subs| s.picked += 1)).open(s.overlays.is_open(key)).on_close(
+            move |s: &mut Subs| {
+                s.overlays.close(key);
+            },
+        )
+    };
+    let menu = Menu::new("project")
+        .width(224.0)
+        .item(MenuItem::new("Settings").on_select(|s: &mut Subs| s.picked += 1))
+        .item(MenuItem::new("Default shell").submenu(sub("shell", "Bash")).on_select(|s: &mut Subs| s.overlays.open("shell")))
+        .item(MenuItem::new("Move to group").submenu(sub("moves", "No group (root)")).on_select(|s: &mut Subs| s.overlays.open("moves")))
+        .open(true)
+        .on_close(|s: &mut Subs| {
+            s.overlays.close("project");
+        })
+        .build(t, &mut layer, el().key("opener").w(10.0).h(10.0));
+    root(col().padding(20.0).child(menu), layer)
+}
+
+fn subs_runtime() -> Runtime<Subs> {
+    let mut state = Subs::default();
+    state.overlays.open("project");
+    let mut rt = Runtime::new(state, subs_view, (800.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+/// The centre of the element keyed `key`.
+fn centre(rt: &Runtime<Subs>, key: &str) -> (f32, f32) {
+    let r = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("{key} is drawn")).rect;
+    (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)
+}
+
+/// Moves the pointer onto `key` and waits `rest` seconds there.
+fn rest_on(rt: &mut Runtime<Subs>, key: &str, rest: f64) {
+    let (x, y) = centre(rt, key);
+    rt.pointer_move(x, y);
+    rt.frame(0.0);
+    rt.frame(rest);
+    rt.frame(0.0);
+}
+
+fn open_subs(rt: &Runtime<Subs>) -> Vec<&str> {
+    rt.state.overlays.keys().iter().map(String::as_str).filter(|k| *k != "project").collect()
+}
+
+#[test]
+fn resting_on_a_submenu_row_opens_its_submenu_after_the_intent_delay() {
+    let mut rt = subs_runtime();
+    let (x, y) = centre(&rt, "project-item1");
+    rt.pointer_move(x, y);
+    rt.frame(0.0);
+    rt.frame(0.05);
+    assert!(open_subs(&rt).is_empty(), "a pass shorter than the delay opens nothing");
+    rt.frame(0.06);
+    rt.frame(0.0);
+    assert_eq!(open_subs(&rt), ["shell"], "resting on Default shell opens its submenu, as Radix's SubTrigger does");
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("shell-menu")), "the submenu is drawn");
+}
+
+#[test]
+fn resting_on_a_sibling_submenu_row_swaps_the_open_submenu() {
+    let mut rt = subs_runtime();
+    rest_on(&mut rt, "project-item1", 0.12);
+    assert_eq!(open_subs(&rt), ["shell"]);
+    rest_on(&mut rt, "project-item2", 0.12);
+    assert_eq!(open_subs(&rt), ["moves"], "one submenu at a time: Move to group replaces Default shell");
+    let expanded: Vec<_> = rt.elements().into_iter().filter(|e| e.expanded == Some(true)).filter_map(|e| e.key).filter(|k| k.starts_with("project-item")).collect();
+    assert_eq!(expanded, ["project-item2"], "only the open submenu's row is expanded");
+}
+
+#[test]
+fn pressing_a_sibling_submenu_row_swaps_the_open_submenu() {
+    let mut rt = subs_runtime();
+    rest_on(&mut rt, "project-item1", 0.12);
+    let (x, y) = centre(&rt, "project-item2");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+    assert_eq!(open_subs(&rt), ["moves"], "a click opens the sibling and closes the first");
+}
+
+#[test]
+fn resting_on_a_plain_row_closes_the_open_submenu() {
+    let mut rt = subs_runtime();
+    rest_on(&mut rt, "project-item1", 0.12);
+    assert_eq!(open_subs(&rt), ["shell"]);
+    rest_on(&mut rt, "project-item0", 0.03);
+    assert_eq!(open_subs(&rt), ["shell"], "crossing Settings on the way somewhere keeps the submenu");
+    rt.frame(0.1);
+    rt.frame(0.0);
+    assert!(open_subs(&rt).is_empty(), "resting on Settings closes Default shell's submenu");
+}
+
+#[test]
+fn the_pointer_inside_the_submenu_or_outside_the_menu_keeps_it_open() {
+    let mut rt = subs_runtime();
+    rest_on(&mut rt, "project-item1", 0.12);
+    rest_on(&mut rt, "shell-item0", 0.5);
+    assert_eq!(open_subs(&rt), ["shell"], "moving into the submenu keeps it open");
+    rt.pointer_move(780.0, 580.0);
+    rt.frame(0.0);
+    rt.frame(0.5);
+    assert_eq!(open_subs(&rt), ["shell"], "leaving the whole menu keeps it open, as Radix does");
+    rest_on(&mut rt, "shell-item0", 0.12);
+    let (x, y) = centre(&rt, "shell-item0");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+    assert_eq!(rt.state.picked, 1, "the submenu's row still picks");
+}
+
+#[test]
+fn right_on_a_sibling_submenu_row_swaps_the_open_submenu() {
+    let mut rt = subs_runtime();
+    rt.update_if(|_, tx| {
+        tx.focus("project-item1", true);
+        true
+    });
+    rt.frame(0.016);
+    rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
+    rt.frame(0.016);
+    assert_eq!(open_subs(&rt), ["shell"], "Right opens the focused row's submenu");
+    rt.update_if(|_, tx| {
+        tx.focus("project-item2", true);
+        true
+    });
+    rt.frame(0.016);
+    rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
+    rt.frame(0.016);
+    assert_eq!(open_subs(&rt), ["moves"], "Right on Move to group closes Default shell's submenu first");
+}

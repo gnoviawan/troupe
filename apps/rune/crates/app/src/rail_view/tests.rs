@@ -481,6 +481,16 @@ fn a_chat_row_with_no_agent_icon_wears_bot_not_a_letter() {
     assert_eq!([glyphs[0][2], glyphs[0][3]], [12.0, 12.0], "the 12 px Bot glyph: {glyphs:?}");
 }
 
+/// A press on a project row's name, clear of the hover actions over the name box's end.
+fn tap_name(rt: &mut Runtime<State>, row: &str) {
+    let rect = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(row) && !e.exiting).unwrap_or_else(|| panic!("no row {row}")).rect;
+    let (x, y) = (rect[0] + 48.0, rect[1] + rect[3] / 2.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
 #[test]
 fn focus_mode_shows_only_the_open_projects_chats_and_a_folded_row_counts_them() {
     let beta = json!({ "sessionId": "chat-b", "projectId": "p-b", "title": "Beta chat", "lastActivityAt": 2000.0 });
@@ -488,10 +498,11 @@ fn focus_mode_shows_only_the_open_projects_chats_and_a_folded_row_counts_them() 
     assert!(rt.state.session.sidebar.shown().is_some_and(|l| l.focus_mode));
     assert_eq!(listed(&rt), 3, "alpha is the open project");
     assert!(!present(&rt, "rail-chat-chat-b"), "beta is not open: its chat is hidden");
-    tap(&mut rt, "project-item-p-b");
+    // On the name: the row's centre is under its hover actions, as in React.
+    tap_name(&mut rt, "project-item-p-b");
     assert!(present(&rt, "rail-chat-chat-b"), "beta is open now: its chat shows");
     assert_eq!(listed(&rt), 0, "alpha's chats hide when it is no longer open");
-    tap(&mut rt, "project-item-p-a");
+    tap_name(&mut rt, "project-item-p-a");
     assert!(!present(&rt, "rail-chat-chat-b"));
     assert_eq!(listed(&rt), 3);
     assert!(!present(&rt, "project-chats-count-p-a"));
@@ -589,4 +600,53 @@ fn quick_chats_show_more_leaves_a_quick_chats_projects_shared_show_more_alone() 
     let (_, value) = layout_write(s).expect("the project's Show more is written");
     assert_eq!(value["data"]["sections"]["project:quick-chats"]["showAll"], json!(true));
     assert!(value["data"]["sections"].get("quick-chats").is_none());
+}
+
+/// The live element keyed `key`.
+fn element(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("{key} is drawn"))
+}
+
+/// As React's `ProjectItem`: the hover actions sit on the name box's end with no backdrop of
+/// their own (a solid wash read as a patch on the rail), and the name fades out before them.
+#[test]
+fn project_row_actions_have_no_backdrop_and_the_name_fades_out_before_them() {
+    let mut rt = with_chats(2);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_eq!(element(&rt, "rail-project-name-faded").opacity, 0.0, "at rest the name is whole");
+    assert_eq!(element(&rt, "rail-project-name").opacity, 1.0);
+    let (x, y) = rt.find("project-item-p-a").expect("the project row");
+    rt.pointer_move(x, y);
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+    rt.settle_all();
+    rt.frame(0.0);
+    let actions = element(&rt, "project-row-actions-p-a");
+    assert_eq!(actions.fill.a, 0.0, "the actions draw no backdrop");
+    assert_eq!(element(&rt, "rail-project-name").opacity, 0.0, "hovered, the cut name gives way");
+    assert_eq!(element(&rt, "rail-project-name-faded").opacity, 1.0, "to the name faded before the actions");
+    let name_box = element(&rt, "rail-project-name-box").rect;
+    assert_eq!(actions.rect[0] + actions.rect[2], name_box[0] + name_box[2], "the actions end where the name box ends (`right-0`)");
+    assert_eq!(actions.rect[2], 44.0, "two 20 px actions 4 px apart");
+}
+
+/// Each 20 px row action takes a 24 x 28 hit area that lights as a whole, without moving
+/// anything: neighbours' hit areas meet across their 4 px gap and never overlap.
+#[test]
+fn project_row_actions_take_a_24_by_28_hit_area_without_moving() {
+    let rt = with_chats(2);
+    let more = element(&rt, "project-more-p-a").rect;
+    let settings = element(&rt, "project-settings-p-a").rect;
+    assert_eq!((more[2], more[3]), (24.0, 28.0), "the hit area: {more:?}");
+    assert_eq!(more[0] + more[2], settings[0], "the hit areas meet without overlapping: {more:?} {settings:?}");
+    let plus = element(&rt, "rail-new-chat-in-p-a").rect;
+    assert_eq!((plus[2], plus[3]), (24.0, 28.0));
+    assert_eq!(element(&rt, "rail-new-chat-in-p-a-slot").rect[2], 20.0, "the layout keeps 20 px");
+    let toggle = element(&rt, "project-chats-toggle-p-a").rect;
+    assert_eq!((toggle[2], toggle[3]), (24.0, 28.0), "the chevron too");
+    let row = element(&rt, "project-item-p-a").rect;
+    assert!(more[1] >= row[1] && more[1] + more[3] <= row[1] + row[3], "inside the 30 px row: {more:?} {row:?}");
 }

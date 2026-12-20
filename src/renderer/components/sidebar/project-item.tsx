@@ -20,9 +20,14 @@ import type { Project } from '@/types/project'
 import { ProjectDiffStat } from '../shell/ProjectDiffStat'
 import { type ProjectRowStatus, ProjectStatusMarks } from './indicators'
 
-/** A 20px icon action at the end of the row (More, Settings). */
+/**
+ * A 20px icon action at the end of the row (More, Settings, "+", the chevron).
+ * Its `after:` hit area reaches 2px to each side (meeting the next action
+ * across their 4px gap without overlapping it) and 4px above and below: 24 x 28
+ * inside the 30px row, with no change to the layout.
+ */
 const ROW_ACTION_CLASS =
-  'inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors duration-150 ease-out hover:bg-foreground/[0.03] hover:text-foreground'
+  "relative inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors duration-150 ease-out after:absolute after:-inset-x-0.5 after:-inset-y-1 after:content-[''] hover:bg-foreground/[0.03] hover:text-foreground"
 
 export interface ProjectItemProps {
   project: Project
@@ -125,9 +130,6 @@ export const ProjectItem = memo(function ProjectItem({
               // chat under it is raised), radius 8 like every Rail row.
               'rounded-lg',
               RAIL_ROW_INSET_CLASS,
-              // Without its "+" at rest, a row ends 16px in, so a status mark
-              // sits on the x 218 lane like the chat rows' marks.
-              !showNewChatAtRest && 'pr-4 group-hover:pr-3 group-focus-within:pr-3',
               'transition-colors duration-150 ease-out',
               'hover:bg-row-hover focus-within:bg-row-hover'
             )}
@@ -280,13 +282,15 @@ export const ProjectItem = memo(function ProjectItem({
             </span>
             {/* Always shown on the active project; on the others it shows with
                 the hover actions (hover and keyboard focus), so the Rail does
-                not repeat "+" on every row. `relative` keeps it above the
-                row's absolute button, or that button takes the click. */}
+                not repeat "+" on every row. Its room stays at rest, so nothing
+                moves when it shows. `relative` keeps it above the row's
+                absolute button, or that button takes the click. */}
             {!isEditing && (
               <span
                 className={cn(
-                  'relative shrink-0',
-                  showNewChatAtRest ? 'flex' : 'hidden group-hover:flex group-focus-within:flex',
+                  'relative flex shrink-0',
+                  !showNewChatAtRest &&
+                    'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
                   RAIL_LABEL_FADE_CLASS
                 )}
               >

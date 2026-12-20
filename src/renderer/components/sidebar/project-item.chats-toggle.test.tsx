@@ -89,10 +89,34 @@ describe('ProjectItem new chat button', () => {
   it('keeps "+" at rest on the active project, and shows it on hover or focus elsewhere', () => {
     renderItem({ isActive: false })
     const plus = screen.getByTestId('project-row-new-chat').parentElement
-    expect(plus).toHaveClass('hidden', 'group-hover:flex', 'group-focus-within:flex')
-    // Without the "+", the row ends 16px in: its marks sit on the right lane.
+    expect(plus).toHaveClass(
+      'flex',
+      'opacity-0',
+      'group-hover:opacity-100',
+      'group-focus-within:opacity-100'
+    )
+    expect(plus).not.toHaveClass('hidden')
+    // The "+" keeps its room at rest, so the row's padding and its marks do
+    // not move when it shows (no layout shift on hover).
     const row = screen.getByTestId('project-item-p1').querySelector('[data-project-row]')
-    expect(row).toHaveClass('pr-4', 'group-hover:pr-3')
+    expect(row).toHaveClass('px-3')
+    expect(row).not.toHaveClass('pr-4')
+  })
+
+  it('gives each 20px row action a 24 x 28 hit area without changing its size', () => {
+    renderItem({ isActive: false })
+    for (const name of ['More actions for Alpha', 'Settings for Alpha', 'New chat in Alpha']) {
+      expect(screen.getByRole('button', { name })).toHaveClass(
+        'size-5',
+        'relative',
+        'after:absolute',
+        'after:-inset-x-0.5',
+        'after:-inset-y-1',
+        'transition-colors',
+        'duration-150',
+        'ease-out'
+      )
+    }
   })
 
   it('shows "+" at rest on the active project', () => {

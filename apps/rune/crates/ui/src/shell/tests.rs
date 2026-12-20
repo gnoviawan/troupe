@@ -114,7 +114,7 @@ fn worktree_row_texts() -> Vec<(String, [f32; 4])> {
     fn view(_: &(), _: &mut rune::Cx<()>) -> rune::El {
         let t = theme::tokens("termul", true);
         let icon = rune::el().w(16.0).h(16.0);
-        project_row(t, "alpha", icon, true, false, None, Some("chat/alpha"), |_: &mut ()| {})
+        project_row(t, "alpha", icon, true, false, None, Some("chat/alpha"), None, |_: &mut ()| {})
     }
     // A 30 px rail row (`rail::ROW`).
     let mut rt = Runtime::new((), view, (248.0, 30.0), Env::new(true, 1.0));

@@ -817,6 +817,10 @@ impl State {
 
     /// An add-menu row: put a trigger at the caret, a tool pill, or (later) the file picker.
     pub(crate) fn composer_add(&mut self, host: &Host, what: &str, tx: &mut Tx) {
+        if what == ui::composer::view::TOOLS_CLOSE {
+            self.draft_mut(host).tools_open = false;
+            return;
+        }
         if self.composer_locked(host) {
             let draft = self.draft_mut(host);
             draft.add_open = false;
@@ -824,6 +828,10 @@ impl State {
             return;
         }
         let draft = self.draft_mut(host);
+        if what == ui::composer::view::TOOLS_HOVER {
+            draft.tools_open = true;
+            return;
+        }
         if what == "tools" {
             draft.tools_open = true;
             // The submenu's first tool (entry 0 is its label), as Radix moves focus into it.
