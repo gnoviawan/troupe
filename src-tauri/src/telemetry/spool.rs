@@ -5,6 +5,8 @@ use uuid::Uuid;
 use super::sender::{SendOutcome, Transport};
 
 pub const MAX_FILES: usize = 100;
+/// A `.tmp` this old was left by a crash between write and rename.
+pub const ORPHAN_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 
 pub fn write(dir: &Path, body: &[u8]) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
@@ -48,6 +50,26 @@ fn prune(dir: &Path, max: usize) {
     for path in &files[..excess] {
         let _ = std::fs::remove_file(path);
     }
+    remove_orphan_tmp(dir);
+}
+
+fn remove_orphan_tmp(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let orphaned = path.extension().is_some_and(|ext| ext == "tmp")
+            && entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age >= ORPHAN_TMP_AGE);
+        if orphaned {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +100,7 @@ fn consented(body: &[u8], keep: &impl Fn(&str) -> bool) -> Option<Vec<u8>> {
 /// batch spooled before a tier was turned off never sends that tier.
 pub async fn drain(dir: &Path, transport: &Transport, keep: impl Fn(&str) -> bool) -> Drained {
     let mut drained = Drained::default();
+    remove_orphan_tmp(dir);
     for path in pending(dir) {
         let Ok(body) = std::fs::read(&path) else {
             continue;

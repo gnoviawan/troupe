@@ -74,27 +74,74 @@ pub fn state_path(dir: &Path) -> PathBuf {
 
 pub fn load_or_create(dir: &Path) -> TelemetryState {
     let path = state_path(dir);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => match serde_json::from_str(&text) {
-            Ok(state) => return state,
-            Err(error) => tracing::warn!(
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let state = TelemetryState::fresh();
+            if let Err(error) = save(dir, &state) {
+                tracing::warn!(target: "telemetry", %error, "could not write state.json");
+            }
+            return state;
+        }
+        Err(error) => {
+            let state = recover("");
+            tracing::warn!(
                 target: "telemetry",
                 %error,
-                "state.json unreadable, minting a new install id"
-            ),
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => tracing::warn!(
-            target: "telemetry",
-            %error,
-            "state.json unreadable, minting a new install id"
-        ),
+                "state.json unreadable, every tier off until consent is given again"
+            );
+            return state;
+        }
+    };
+    if let Ok(state) = serde_json::from_str(&text) {
+        return state;
     }
-    let state = TelemetryState::fresh();
+    let state = recover(&text);
+    let millis = chrono::Utc::now().timestamp_millis();
+    let kept = dir.join(format!("{STATE_FILE}.corrupt-{millis}"));
+    let kept_note = match std::fs::rename(&path, &kept) {
+        Ok(()) => kept.display().to_string(),
+        Err(error) => format!("not kept: {error}"),
+    };
+    tracing::warn!(
+        target: "telemetry",
+        corrupt_copy = %kept_note,
+        install_id_kept = recover_install_id(&text).is_some(),
+        "state.json did not parse; kept the fields that did and turned the rest off"
+    );
     if let Err(error) = save(dir, &state) {
         tracing::warn!(target: "telemetry", %error, "could not write state.json");
     }
     state
+}
+
+/// Rebuilds a state from a file that did not parse. A field that parses is
+/// kept; a consent field that does not is off, so a damaged file never
+/// turns sending back on.
+fn recover(text: &str) -> TelemetryState {
+    fn field<T: serde::de::DeserializeOwned>(value: &serde_json::Value, key: &str) -> Option<T> {
+        serde_json::from_value(value.get(key)?.clone()).ok()
+    }
+    let value: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    TelemetryState {
+        install_id: recover_install_id(text).unwrap_or_else(InstallId::mint),
+        anonymous: field(&value, "anonymous").unwrap_or(false),
+        usage: field(&value, "usage").unwrap_or(Choice::Denied),
+        noticed_at_ms: field(&value, "noticed_at_ms"),
+        errors: field(&value, "errors").unwrap_or(Choice::Undecided),
+        last_ping_day: field(&value, "last_ping_day"),
+    }
+}
+
+/// Scans the raw text, so a trailing comma or a truncated tail still keeps
+/// the id and install counts do not grow.
+fn recover_install_id(text: &str) -> Option<InstallId> {
+    const KEY: &str = "\"install_id\"";
+    let after = &text[text.find(KEY)? + KEY.len()..];
+    let start = after.find('"')? + 1;
+    Uuid::parse_str(after.get(start..start + 36)?)
+        .ok()
+        .map(InstallId)
 }
 
 pub fn save(dir: &Path, state: &TelemetryState) -> std::io::Result<()> {
@@ -102,7 +149,10 @@ pub fn save(dir: &Path, state: &TelemetryState) -> std::io::Result<()> {
     let tmp = dir.join(format!("{STATE_FILE}.tmp"));
     let text = serde_json::to_string_pretty(state)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    std::fs::write(&tmp, text)?;
+    let mut file = std::fs::File::create(&tmp)?;
+    std::io::Write::write_all(&mut file, text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

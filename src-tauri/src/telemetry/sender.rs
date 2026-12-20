@@ -76,19 +76,19 @@ pub struct Transport {
 }
 
 impl Transport {
-    pub fn new(endpoint: impl Into<String>) -> Self {
+    /// Fails rather than fall back to a client without [`SEND_TIMEOUT`].
+    pub fn new(endpoint: impl Into<String>) -> reqwest::Result<Self> {
         let client = reqwest::Client::builder()
             .user_agent("Troupe-Telemetry")
             .timeout(SEND_TIMEOUT)
-            .build()
-            .unwrap_or_default();
-        Self {
+            .build()?;
+        Ok(Self {
             client,
             endpoint: endpoint.into(),
-        }
+        })
     }
 
-    pub fn from_env() -> Self {
+    pub fn from_env() -> reqwest::Result<Self> {
         let endpoint = std::env::var(ENDPOINT_ENV)
             .ok()
             .map(|value| value.trim().to_string())

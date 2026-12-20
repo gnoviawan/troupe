@@ -11,6 +11,9 @@ pub const CI_MARKERS: &[&str] = &[
     "BUILDKITE",
     "JENKINS_URL",
     "TEAMCITY_VERSION",
+    "TF_BUILD",
+    "BITBUCKET_BUILD_NUMBER",
+    "CODEBUILD_BUILD_ID",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

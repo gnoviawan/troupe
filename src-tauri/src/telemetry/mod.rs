@@ -15,6 +15,8 @@ mod scrub_tests;
 mod spool_tests;
 #[cfg(test)]
 mod state_tests;
+#[cfg(test)]
+mod tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -53,6 +55,8 @@ struct Pending {
     queue: Vec<Queued>,
     limiter: Limiter,
     ping_queued_for: Option<i64>,
+    /// The UTC day this process last saw and when its ping may be queued.
+    ping_due: Option<(i64, DateTime<Utc>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -107,6 +111,15 @@ pub fn record(event: TelemetryEvent) {
 
 fn utc_day(now: DateTime<Utc>) -> i64 {
     now.timestamp().div_euclid(86_400)
+}
+
+/// Long-running hosts would all ping in the first minute after 00:00 UTC;
+/// a random delay spreads them over this window.
+const DAY_BOUNDARY_SPREAD_MS: u64 = 60 * 60 * 1000;
+
+fn day_boundary_delay() -> chrono::Duration {
+    let roll = (uuid::Uuid::new_v4().as_u128() >> 64) as u64;
+    chrono::Duration::milliseconds((roll % (DAY_BOUNDARY_SPREAD_MS + 1)) as i64)
 }
 
 /// Whether a queued or spooled event may still leave after a consent change.
@@ -209,9 +222,15 @@ impl Telemetry {
             "consent changed"
         );
         let mut pending = self.pending.lock();
-        pending
-            .queue
-            .retain(|queued| may_still_leave(queued.event.spec(), &next, &env));
+        let mut dropped_ping = false;
+        pending.queue.retain(|queued| {
+            let keep = may_still_leave(queued.event.spec(), &next, &env);
+            dropped_ping |= !keep && matches!(queued.event, TelemetryEvent::DailyPing(_));
+            keep
+        });
+        if dropped_ping {
+            pending.ping_queued_for = None;
+        }
         if usage_before && !policy::allowed(Tier::Usage, &next, &env) {
             pending.queue.push(Queued::new(
                 TelemetryEvent::TelemetryOptedOut,
@@ -241,11 +260,17 @@ impl Telemetry {
             spool::clear(&self.spool_dir());
             return;
         }
-        let transport = Transport::from_env();
+        let transport = match Transport::from_env() {
+            Ok(transport) => transport,
+            Err(error) => {
+                tracing::warn!(target: "telemetry", %error, "no HTTP client, nothing will be sent");
+                return;
+            }
+        };
         let mut backoff = Backoff::default();
         let mut next_spool_try = tokio::time::Instant::now();
         loop {
-            self.queue_daily_ping();
+            self.queue_daily_ping(Utc::now());
             let now = tokio::time::Instant::now();
             match self.flush(&transport).await {
                 Flushed::Spooled => next_spool_try = now + backoff.next_delay(),
@@ -269,19 +294,23 @@ impl Telemetry {
         }
     }
 
-    fn queue_daily_ping(&self) {
-        let now = Utc::now();
+    /// The first check in a process queues at once; a later UTC day waits a
+    /// random delay of up to an hour.
+    fn queue_daily_ping(&self, now: DateTime<Utc>) {
         let today = utc_day(now);
         let state = self.state.lock();
-        if state.last_ping_day == Some(today)
-            || !policy::allowed(Tier::Anonymous, &state, &self.env.lock())
-        {
-            return;
-        }
+        let wanted = state.last_ping_day != Some(today)
+            && policy::allowed(Tier::Anonymous, &state, &self.env.lock());
         let install_id = state.install_id;
         drop(state);
         let mut pending = self.pending.lock();
-        if pending.ping_queued_for == Some(today) {
+        let due = match pending.ping_due {
+            Some((day, due)) if day == today => due,
+            Some(_) => now + day_boundary_delay(),
+            None => now,
+        };
+        pending.ping_due = Some((today, due));
+        if !wanted || now < due || pending.ping_queued_for == Some(today) {
             return;
         }
         pending.ping_queued_for = Some(today);

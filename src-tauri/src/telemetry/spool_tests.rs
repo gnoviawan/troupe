@@ -37,7 +37,7 @@ async fn ingest(status: u16) -> (Ingest, Transport) {
         .route("/batch", post(take))
         .with_state(ingest.clone());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (ingest, Transport::new(url))
+    (ingest, Transport::new(url).unwrap())
 }
 
 const BODY: &[u8] =
@@ -123,7 +123,7 @@ async fn an_unreachable_ingest_keeps_every_batch() {
     let dir = tempfile::tempdir().unwrap();
     spool::write(dir.path(), BODY).unwrap();
     spool::write(dir.path(), BODY).unwrap();
-    let transport = Transport::new("http://127.0.0.1:9/batch");
+    let transport = Transport::new("http://127.0.0.1:9/batch").unwrap();
 
     let drained = spool::drain(dir.path(), &transport, |_| true).await;
 
@@ -210,4 +210,24 @@ fn only_server_errors_are_retried_and_every_4xx_drops_the_batch() {
             (503, SendOutcome::Retry("HTTP 503".into())),
         ]
     );
+}
+
+#[test]
+fn a_tmp_left_by_a_crash_is_pruned_once_it_is_an_hour_old() {
+    let dir = tempfile::tempdir().unwrap();
+    let orphan = dir.path().join("0000000000001-orphan.tmp");
+    let in_flight = dir.path().join("0000000000002-in-flight.tmp");
+    std::fs::write(&orphan, BODY).unwrap();
+    std::fs::write(&in_flight, BODY).unwrap();
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    std::fs::File::options()
+        .write(true)
+        .open(&orphan)
+        .and_then(|file| file.set_modified(two_hours_ago))
+        .unwrap();
+
+    spool::write(dir.path(), BODY).unwrap();
+
+    assert!(!orphan.exists(), "an hour-old tmp is an orphan");
+    assert!(in_flight.exists(), "a fresh tmp may still be renamed");
 }

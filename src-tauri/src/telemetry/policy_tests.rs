@@ -172,3 +172,15 @@ fn off_switches_report_their_coarse_reason_and_log_label() {
     assert_eq!(serde_json::to_value(DisabledBy::Env).unwrap(), "env");
     assert_eq!(serde_json::to_value(DisabledBy::Ci).unwrap(), "ci");
 }
+
+#[test]
+fn ci_systems_that_never_set_ci_still_switch_everything_off() {
+    for marker in ["TF_BUILD", "BITBUCKET_BUILD_NUMBER", "CODEBUILD_BUILD_ID"] {
+        let value = if marker == "TF_BUILD" { "True" } else { "42" };
+        assert_eq!(
+            env(&[(marker, value)], false).off,
+            Some(OffSwitch::Ci(marker)),
+            "{marker}"
+        );
+    }
+}
