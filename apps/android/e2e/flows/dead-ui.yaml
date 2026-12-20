@@ -44,7 +44,7 @@ appId: ${APP_ID}
     visible: "1 of 3"
     timeout: 10000
 - assertVisible: "auth.ts"
-- assertVisible: "auth1"
+- assertVisible: "Added line 1: auth1"
 - takeScreenshot: diff
 - tapOn: "Next"
 - extendedWaitUntil:
