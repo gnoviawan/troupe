@@ -1,0 +1,25 @@
+# Drawer > the fixture's seeded chat in alpha-app, then a clean composer (a turn left
+# running by an earlier flow is cancelled). The drawer row is picked by its merged
+# description ("<title>, <activity>, created <time>"): the launcher behind the drawer can
+# hold a collapsed copy of the plain title.
+appId: ${APP_ID}
+---
+- tapOn: "Open menu.*"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "(?s).*Seeded chat from the fixture, .*"
+    timeout: 30000
+- tapOn: "(?s).*Seeded chat from the fixture, .*"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*Seeded chat from the fixture.*|Cancel turn|Send message"
+    timeout: 30000
+- assertNotVisible: "(?s)What should we do in .*"
+- runFlow:
+    when:
+      visible: "Cancel turn"
+    commands:
+      - tapOn: "Cancel turn"
+      - extendedWaitUntil:
+          notVisible: "Cancel turn"
+          timeout: 30000

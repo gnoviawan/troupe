@@ -58,8 +58,6 @@ data class SessionManagerConfig(
     val reraceIntervalMs: Long = 30_000,
     /** Foreground or a network change re-races a host that is not connected at most this often. */
     val wakeReraceIntervalMs: Long = 2_000,
-    /** Plain `http://` LAN and tailnet routes have no host authentication (connect-relay §4.6); off unless the user opts in. */
-    val allowCleartextDirect: Boolean = false,
     /** A streaming chat's cursor is written at most this often. */
     val cursorWriteIntervalMs: Long = 1_000,
     /** Journaled commands older than this are dropped on restore (`command-journal.ts:31-35`). */
@@ -106,6 +104,8 @@ class HostSessionManager(
     private val networks: NetworkMonitor,
     private val enrollment: EnrollmentSource = EnrollmentSource.None,
     private val relayBearer: suspend () -> RelayBearer? = { null },
+    /** The user's "Allow plain LAN connections" setting ([ConnectionSettings.allowCleartextDirect]). */
+    private val allowCleartextDirect: StateFlow<Boolean> = MutableStateFlow(false),
     private val config: SessionManagerConfig = SessionManagerConfig(),
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
@@ -143,7 +143,13 @@ class HostSessionManager(
                 if (network != null) onNetworkChanged()
             }
         }
+        scope.launch {
+            allowCleartextDirect.drop(1).distinctUntilChanged().collect { onCleartextChanged() }
+        }
     }
+
+    /** Read for every socket the manager builds, so a changed setting applies to the next one. */
+    private val cleartext: Boolean get() = allowCleartextDirect.value
 
     // ---- public API -----------------------------------------------------------------------
 
@@ -337,7 +343,7 @@ class HostSessionManager(
     }
 
     private fun StoredRoute.isUsable(): Boolean =
-        kind == ConnectRouteKind.RELAY || url.startsWith("https://") || (config.allowCleartextDirect && isDirect)
+        kind == ConnectRouteKind.RELAY || url.startsWith("https://") || (cleartext && isDirect)
 
     private suspend fun createHost(hostId: String): Host? {
         val saved = directory.host(hostId)
@@ -352,7 +358,7 @@ class HostSessionManager(
             return null
         }
         val first = RoutePlanner.plan(saved.routes, hintFor(saved.lastRouteByNetwork)).firstOrNull()?.route
-        val initialRoute = first?.toHostRoute(hostId, relayBearer(), config.allowCleartextDirect)
+        val initialRoute = first?.toHostRoute(hostId, relayBearer(), cleartext)
             ?: HostRoute.Direct(saved.routes.firstOrNull()?.url.orEmpty())
         val connection = connections.create(pin, initialRoute, credentials, enrollment)
         val host = Host(hostId, pin, connection)
@@ -461,6 +467,21 @@ class HostSessionManager(
         }
     }
 
+    /**
+     * The setting changed. A session on a plain `http://` route is rebuilt under the new rule:
+     * turned off, its socket is refused (`InsecureRoute`) and an enrolled host races away from
+     * it; turned on, a pairing code held back by that refusal is offered on it. An enrolled host
+     * then re-races, so a LAN route it skipped can win.
+     */
+    private fun onCleartextChanged() {
+        log(null, "plain http routes ${if (cleartext) "allowed" else "not allowed"}")
+        hosts.values.filter { it.running }.forEach { host ->
+            val route = host.route
+            if (route != null && route.isDirect && !route.url.startsWith("https://")) restartOn(host, route)
+            if (host.enrolled) race(host, RaceTrigger.Settings)
+        }
+    }
+
     private fun wake(host: Host) {
         if (!host.enrolled || clock() - host.lastRaceAt < config.wakeReraceIntervalMs) {
             host.connection.expedite()
@@ -471,12 +492,12 @@ class HostSessionManager(
 
     // ---- racing ---------------------------------------------------------------------------
 
-    private enum class RaceTrigger { Start, Drop, Network, Wake, RouteRefused }
+    private enum class RaceTrigger { Start, Drop, Network, Wake, RouteRefused, Settings }
 
     private fun race(host: Host, trigger: RaceTrigger) {
         if (host.racing?.isActive == true) {
-            // A network change makes an older race's hint and probes stale; anything else joins it.
-            if (trigger != RaceTrigger.Network) return
+            // A network or settings change makes an older race's hint and probes stale; anything else joins it.
+            if (trigger != RaceTrigger.Network && trigger != RaceTrigger.Settings) return
             host.racing?.cancel()
         }
         host.lastRaceAt = clock()
@@ -485,7 +506,7 @@ class HostSessionManager(
             log(host.hostId, "race ($trigger): ${plan.joinToString { describe(it.route) + if (it.delayed) " +250ms" else "" }}")
             val bearer = relayBearer()
             val probe = ConnectionProbe(connections, host.pin, credentials) {
-                it.toHostRoute(host.hostId, bearer, config.allowCleartextDirect)
+                it.toHostRoute(host.hostId, bearer, cleartext)
             }
             val racer = RouteRacer(probe, close = { it.close() }, timing = config.race)
             when (val result = racer.race(host.pin, plan)) {
@@ -589,15 +610,18 @@ class HostSessionManager(
         when {
             same && state is ConnectionState.Reconnecting -> host.connection.expedite()
             same && (state is ConnectionState.Connecting || state is ConnectionState.Authenticating) -> Unit
-            else -> {
-                scope.launch {
-                    val bearer = relayBearer()
-                    host.connection.switchRoute(route.toHostRoute(host.hostId, bearer, config.allowCleartextDirect))
-                    host.connection.start()
-                }
-            }
+            else -> restartOn(host, route)
         }
         publish(host)
+    }
+
+    /** Rebuilds the session socket's target for [route] under the current settings and starts it. */
+    private fun restartOn(host: Host, route: StoredRoute) {
+        scope.launch {
+            val bearer = relayBearer()
+            host.connection.switchRoute(route.toHostRoute(host.hostId, bearer, cleartext))
+            host.connection.start()
+        }
     }
 
     /**
@@ -609,7 +633,7 @@ class HostSessionManager(
         if (host.standby?.isActive == true) return
         host.standby = scope.launch {
             val probe = ConnectionProbe(connections, host.pin, credentials) {
-                it.toHostRoute(host.hostId, null, config.allowCleartextDirect)
+                it.toHostRoute(host.hostId, null, cleartext)
             }
             val outcome = withTimeoutOrNull(config.race.probeTimeoutMs) { probe.probe(candidate) }
             val connection = (outcome as? ProbeOutcome.Authenticated)?.takeIf { !it.pending }?.connection
@@ -742,7 +766,7 @@ class HostSessionManager(
         }
     }
 
-    private fun log(hostId: String, message: String) = ConnectionLog.record(hostId, "manager $message")
+    private fun log(hostId: String?, message: String) = ConnectionLog.record(hostId, "manager $message")
 
     private companion object {
         fun describe(route: StoredRoute): String = "${route.kind.wire} ${route.url}"

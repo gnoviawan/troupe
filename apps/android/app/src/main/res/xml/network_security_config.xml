@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The platform permits plain http so the app's own rule decides: a plain http:// route is used
+  only for LAN and tailnet routes, and only while Settings > "Allow plain LAN connections" is on
+  (off by default; HostSessionManager builds HostRoute.Direct(allowInsecureLan = ...) from it and
+  HostRoute refuses every other plain route with InsecureRoute). Tunnel, custom and relay routes
+  and Troupe Connect are https only.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

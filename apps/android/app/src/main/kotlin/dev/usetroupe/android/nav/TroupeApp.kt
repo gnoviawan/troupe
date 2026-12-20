@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -35,6 +36,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
+import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
@@ -63,6 +65,8 @@ import dev.usetroupe.android.feature.hosts.openAppSettings
 import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
 import dev.usetroupe.android.feature.projects.shell.MobileShellScreen
 import dev.usetroupe.android.feature.projects.shell.ShellSheet
+import dev.usetroupe.android.feature.settings.SettingsCopy
+import dev.usetroupe.android.feature.settings.SettingsScreen
 import dev.usetroupe.android.ui.ChatNav
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.Gate
@@ -72,15 +76,19 @@ import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherNav
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.ShellNav
+import dev.usetroupe.android.ui.SettingsNav
+import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellViewModel
 import kotlinx.coroutines.launch
 
-/** The four screen models the app shows; one of each per activity. */
+/** The screen models the app shows; one of each per activity. */
 class AppViewModels(
     val hosts: HostsViewModel,
     val shell: ShellViewModel,
     val chat: ChatViewModel,
     val launcher: LauncherViewModel,
+    /** Defaults to an in-memory store so screen tests that never open Settings need not build one. */
+    val settings: SettingsViewModel = SettingsViewModel(InMemoryConnectionSettings()),
 )
 
 /** Copy the app adds around the feature screens. */
@@ -135,6 +143,7 @@ fun TroupeApp(
                     HostsNav.ScanQr -> set(BackStack.push(stack, Route.ScanQr))
                     HostsNav.PairingCode -> set(BackStack.push(stack, Route.PairingCode))
                     HostsNav.ManualUrl -> set(BackStack.push(stack, Route.ManualUrl))
+                    HostsNav.Settings -> set(BackStack.push(stack, Route.Settings))
                     HostsNav.Back -> set(BackStack.pop(stack))
                     HostsNav.BackToShell -> set(BackStack.toRoot(stack))
                 }
@@ -149,6 +158,7 @@ fun TroupeApp(
                     ShellNav.CloseChat -> set(BackStack.toRoot(stack))
                     ShellNav.ReloadChat -> vms.chat.reload()
                     ShellNav.AddHost -> set(BackStack.push(stack, Route.AddHost))
+                    ShellNav.OpenSettings -> set(BackStack.push(stack, Route.Settings))
                     is ShellNav.Copy -> copy(context, nav.text)
                 }
             }
@@ -160,6 +170,13 @@ fun TroupeApp(
                     is ChatNav.OpenUrl -> onOpenUrl(nav.url)
                     ChatNav.NewChat -> set(BackStack.push(stack, Route.Launcher(vms.shell.state.value.project?.id)))
                     ChatNav.CloseChat -> set(BackStack.toRoot(stack))
+                }
+            }
+        }
+        launch {
+            vms.settings.nav.collect { nav ->
+                when (nav) {
+                    SettingsNav.Back -> set(BackStack.pop(stack))
                 }
             }
         }
@@ -194,7 +211,11 @@ fun TroupeApp(
             NavEntry(route) {
                 when (route) {
                     Route.Loading -> BootLoadingScreen()
-                    Route.SignIn -> SignInRoute(vms.hosts) { set(BackStack.push(stack, Route.AddHost)) }
+                    Route.SignIn -> SignInRoute(
+                        hosts = vms.hosts,
+                        onPair = { set(BackStack.push(stack, Route.AddHost)) },
+                        onSettings = { set(BackStack.push(stack, Route.Settings)) },
+                    )
                     Route.NoHosts -> {
                         val picker by vms.hosts.picker.collectAsStateWithLifecycle()
                         HostPickerScreen(picker) { vms.hosts.onPicker(it) }
@@ -213,6 +234,10 @@ fun TroupeApp(
                         PairingCodeScreen(state, vms.hosts::onPairingCode)
                     }
                     Route.ScanQr -> ScanRoute(vms.hosts, scanPreview)
+                    Route.Settings -> {
+                        val state by vms.settings.state.collectAsStateWithLifecycle()
+                        SettingsScreen(state, vms.settings::onEvent)
+                    }
                 }
             }
         },
@@ -298,22 +323,26 @@ private fun LauncherPane(launcher: LauncherViewModel, projectId: String?) {
 }
 
 @Composable
-private fun SignInRoute(hosts: HostsViewModel, onPair: () -> Unit) {
+private fun SignInRoute(hosts: HostsViewModel, onPair: () -> Unit, onSettings: () -> Unit) {
     val state by hosts.signInState.collectAsStateWithLifecycle()
     val colors = TroupeTheme.colors
     Box(Modifier.fillMaxSize()) {
         ConnectSignInScreen(state, hosts::onSignIn)
-        Text(
-            text = AppCopy.PAIR_INSTEAD,
-            color = colors.mutedForeground,
-            style = TroupeTheme.typography.body,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp)
-                .clickable(role = Role.Button, onClick = onPair)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        )
+        Column(
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            for ((label, onClick) in listOf(AppCopy.PAIR_INSTEAD to onPair, SettingsCopy.TITLE to onSettings)) {
+                Text(
+                    text = label,
+                    color = colors.mutedForeground,
+                    style = TroupeTheme.typography.body,
+                    modifier = Modifier
+                        .clickable(role = Role.Button, onClick = onClick)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+        }
     }
 }
 

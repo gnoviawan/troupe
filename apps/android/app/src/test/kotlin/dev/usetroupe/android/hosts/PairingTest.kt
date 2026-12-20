@@ -77,4 +77,19 @@ class PairingTest {
         assertEquals(ConnectRouteKind.CUSTOM, plan.routeKind)
         assertEquals("Studio", plan.name)
     }
+
+    @Test
+    fun aDirectLinkToANewHostPinsTheProbedKeyOnlyWhenItMatchesTheFingerprint() {
+        val direct = PairingDeepLink.parse("http://10.0.2.2:8188/#pair=ABCD-1234&host=host-a&key=$key")!!
+        val plan = PairingPlan.of(direct, existing = null, probedSpki = spki) as PairingPlan.Enroll
+        assertEquals(spki, plan.spki)
+        assertEquals(ConnectRouteKind.LAN, plan.routeKind)
+        assertEquals("http://10.0.2.2:8188/", plan.routeUrl)
+
+        val other = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(91) { 7 })
+        assertEquals(
+            PairingPlan.ERROR_DIRECT_UNKNOWN,
+            (PairingPlan.of(direct, existing = null, probedSpki = other) as PairingPlan.Refused).message,
+        )
+    }
 }

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
@@ -24,6 +25,7 @@ import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellViewModel
 import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
@@ -55,6 +57,7 @@ class AppRoutesScreenshotTest {
             shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW }),
             chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             launcher = LauncherViewModel(sessions),
+            settings = SettingsViewModel(InMemoryConnectionSettings()),
         )
     }
 

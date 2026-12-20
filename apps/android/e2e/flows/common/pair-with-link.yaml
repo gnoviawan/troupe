@@ -1,0 +1,19 @@
+# Sign-in > "Pair a computer with a code instead" > "Enter pairing code", with a fresh
+# pairing link from the fixture (http://10.0.2.2:<port>/#pair=…&host=…&key=…).
+appId: ${APP_ID}
+---
+- tapOn: "Pair a computer with a code instead"
+- tapOn: "Enter pairing code"
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /pair
+      OUTPUT: pair
+- tapOn: "Paste pairing code"
+- inputText: ${output.pair.link}
+- hideKeyboard
+- runScript:
+    file: ../scripts/mark.js
+    env:
+      MARK: pair-submit
+- tapOn: "Connect"
