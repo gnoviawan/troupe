@@ -239,9 +239,15 @@ impl State {
             | BrowserWsPending::AnnotationCmd { .. }
             | BrowserWsPending::AnnotationOutbox { .. }
             | BrowserWsPending::Screenshot { .. } => {}
-            BrowserWsPending::Close { .. }
-            | BrowserWsPending::Resize { .. }
-            | BrowserWsPending::Input => {
+            BrowserWsPending::Input { tab_id, is_move } => {
+                if let Err(e) = result {
+                    log::warn!("[browser] browser_tab_input failed: {}", e.code);
+                }
+                if is_move {
+                    self.browser_move_settled(&tab_id);
+                }
+            }
+            BrowserWsPending::Close { .. } | BrowserWsPending::Resize { .. } => {
                 if let Err(e) = result {
                     log::warn!("[browser] pane request failed: {}", e.code);
                 }

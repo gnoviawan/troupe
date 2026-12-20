@@ -60,7 +60,8 @@ pub enum BrowserWsPending {
     Clipboard { tab_id: String, action: String },
     Close { host_tab_id: String },
     Resize { tab_id: String },
-    Input,
+    /// `is_move` marks the pane's one pointer or touch move in flight.
+    Input { tab_id: String, is_move: bool },
     Console { tab_id: String, generation: u64 },
     Zoom { tab_id: String },
     Find { tab_id: String, query: String },
@@ -200,6 +201,11 @@ pub struct PaneRuntime {
     /// A later view of that same address is stale. Any other address is a
     /// real navigation (Back, a redirect, an agent) and replaces the page.
     pub stale_host_url: Option<String>,
+    /// A pointer or touch move to this tab awaits its reply. Moves go one at a
+    /// time so a press never queues behind a backlog of hover moves.
+    pub move_in_flight: bool,
+    /// The newest move made while one was in flight, sent when it settles.
+    pub queued_move: Option<Value>,
 }
 
 impl PaneRuntime {
@@ -247,6 +253,8 @@ impl PaneRuntime {
             probe_inflight: false,
             next_probe_at: 0.0,
             stale_host_url: None,
+            move_in_flight: false,
+            queued_move: None,
         }
     }
 }
@@ -299,6 +307,12 @@ impl BrowserUi {
             .find(|(_, rt)| rt.host_tab_id.as_deref() == Some(host_tab_id))
             .map(|(id, _)| id.clone())
     }
+}
+
+/// Whether `event` is a pointer or touch move, which a newer move supersedes.
+pub(super) fn is_move(event: &Value) -> bool {
+    matches!(event.get("kind").and_then(Value::as_str), Some("pointer" | "touch"))
+        && event.get("action").and_then(Value::as_str) == Some("move")
 }
 
 /// Whether forwarding `event` to the page can move its focus: a pointer or

@@ -34,7 +34,7 @@ use console_gate::ReloadGate;
 #[cfg(test)]
 pub(crate) use state::BrowserConsoleEntry;
 pub(crate) use state::{BrowserUi, BrowserWsPending};
-use state::{PaneRuntime, moves_page_focus};
+use state::{PaneRuntime, is_move, moves_page_focus};
 
 pub(super) fn now_u64() -> u64 {
     epoch_ms().max(0.0) as u64
@@ -396,12 +396,52 @@ impl State {
         else {
             return;
         };
-        let payload = self.browser_tab_payload(tab_id, &host_tab_id, json!({ "event": event }));
+        let Some(rt) = self.browser.panes.get_mut(tab_id) else {
+            return;
+        };
+        let is_move = is_move(&event);
+        if is_move {
+            if rt.move_in_flight {
+                rt.queued_move = Some(event);
+                return;
+            }
+            rt.move_in_flight = true;
+        } else if let Some(queued) = rt.queued_move.take() {
+            self.browser_send_tab_input(tab_id, &host_tab_id, queued, true);
+        }
+        self.browser_send_tab_input(tab_id, &host_tab_id, event, is_move);
+    }
+
+    fn browser_send_tab_input(
+        &mut self,
+        tab_id: &str,
+        host_tab_id: &str,
+        event: Value,
+        is_move: bool,
+    ) {
+        let payload = self.browser_tab_payload(tab_id, host_tab_id, json!({ "event": event }));
         self.raw_call(
             "browser_tab_input",
             payload,
-            Pending::Browser(BrowserWsPending::Input),
+            Pending::Browser(BrowserWsPending::Input {
+                tab_id: tab_id.to_owned(),
+                is_move,
+            }),
         );
+    }
+
+    /// A move's reply (or its failure) frees the slot for the move queued behind it.
+    pub(crate) fn browser_move_settled(&mut self, tab_id: &str) {
+        let Some(rt) = self.browser.panes.get_mut(tab_id) else {
+            return;
+        };
+        let next = rt.queued_move.take();
+        match (next, rt.host_tab_id.clone()) {
+            (Some(event), Some(host_tab_id)) => {
+                self.browser_send_tab_input(tab_id, &host_tab_id, event, true);
+            }
+            _ => rt.move_in_flight = false,
+        }
     }
 
     /// Builds a pane request payload carrying `tabId`, optional `projectId`, and optional `sessionId`.
@@ -525,6 +565,8 @@ impl State {
                         rt.annotation_injected = false;
                         rt.annotation_outbox_inflight = false;
                         rt.page_takes_text = None;
+                        rt.move_in_flight = false;
+                        rt.queued_move = None;
                     }
                     step_session(
                         &mut self.browser.session,
@@ -704,6 +746,11 @@ impl State {
             .iter()
             .filter_map(|(id, rt)| rt.host_tab_id.clone().map(|h| (id.clone(), h)))
             .collect();
+        // Replies of the moves sent on the old link may never come.
+        for rt in self.browser.panes.values_mut() {
+            rt.move_in_flight = false;
+            rt.queued_move = None;
+        }
         for (tab_id, host_tab_id) in tabs {
             let payload = self.browser_tab_payload(&tab_id, &host_tab_id, json!({}));
             self.raw_call(
@@ -798,6 +845,8 @@ impl State {
 mod annotate_keys_tests;
 #[cfg(test)]
 mod controls_tests;
+#[cfg(test)]
+mod input_tests;
 #[cfg(test)]
 mod offline_tests;
 #[cfg(test)]
