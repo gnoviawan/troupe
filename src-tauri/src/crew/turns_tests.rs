@@ -204,6 +204,9 @@ fn a_chat_opened_for_a_hire_that_was_let_go_is_never_recorded_on_the_rehire() {
     let store = open(&dir);
     store.upsert_member(member("ana"), None).unwrap();
     let first = hired_at(&store, "ana");
+    // With no folder and no chat, nothing of the first Ana holds the id, so
+    // it can be hired again: only the hire tells the two apart.
+    std::fs::remove_dir_all(store.homes().home_dir(&id("ana"))).unwrap();
     store.let_go("ana").unwrap();
     store.upsert_member(member("ana"), None).unwrap();
     let second = hired_at(&store, "ana");
@@ -238,6 +241,29 @@ fn a_let_go_members_chat_is_never_another_members_home_chat() {
 
     let refused = store.set_member_chat(&id("ben"), hired_at(&store, "ben"), Some("chat-ana"));
     assert!(matches!(refused, Err(CrewError::Invalid(_))), "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_turn_admitted_before_a_let_go_never_reads_a_later_hires_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir);
+    hire(&store, "ana", "First Ana.", "chat-ana");
+    let admitted = store
+        .admit_turn_at("chat-ana", TurnOrigin::User, 0)
+        .unwrap()
+        .unwrap();
+    store.let_go("ana").unwrap();
+
+    assert!(
+        store.upsert_member(member("ana"), None).is_err(),
+        "the id is not hired again while the chat remains"
+    );
+    hire(&store, "ana-2", "Second Ana.", "chat-ana-2");
+    assert_eq!(store.role_block(&admitted), None, "the old home moved away");
+    assert_eq!(
+        store.admit_turn("chat-ana", TurnOrigin::User).await,
+        Ok(None)
+    );
 }
 
 #[cfg(unix)]

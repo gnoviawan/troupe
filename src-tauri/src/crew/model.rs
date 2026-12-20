@@ -77,9 +77,9 @@ pub struct PendingMove {
 }
 
 /// The home chat of a member who was let go. The chat stays, and reopens
-/// in the member's parked folder `.let-go/<home>`, never in a folder a later
-/// hire with the same id owns. `home` is `None` when the member had no
-/// folder to park.
+/// in the member's parked folder `.let-go/<home>`. While it is kept, no new
+/// member takes its id. `home` is `None` when the member had no folder to
+/// park.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetainedChat {

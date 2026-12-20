@@ -1,9 +1,8 @@
 //! Where a stopped crew chat reopens. A member's home chat reopens in the
 //! member's home; a let-go member's chat reopens in its parked folder under
-//! `.let-go/`, recorded when the member was let go, so a later hire with the
-//! same id never shares its files. Both are checked on disk (see
-//! [`super::home`]) on every reopen. A chat recorded in the crew folder that
-//! is neither does not reopen.
+//! `.let-go/`, recorded when the member was let go. Both are checked on disk
+//! (see [`super::home`]) on every reopen, on a blocking thread. A chat
+//! recorded in the crew folder that is neither does not reopen.
 
 use std::path::Path;
 
@@ -69,11 +68,19 @@ impl CrewStore {
 
 /// The folder a stopped chat recorded in `recorded_cwd` reopens in when it
 /// is a crew chat; `Ok(None)` for any other chat, or a host without Crew.
-pub fn reopen_cwd(chat: &str, recorded_cwd: &str) -> Result<Option<String>, String> {
+/// The folder checks run on a blocking thread.
+pub async fn reopen_cwd(chat: &str, recorded_cwd: &str) -> Result<Option<String>, String> {
     let Some(store) = super::installed() else {
         return Ok(None);
     };
-    match store.home_of_chat(chat, recorded_cwd)? {
+    let (chat, recorded_cwd) = (chat.to_string(), recorded_cwd.to_string());
+    let home = tokio::task::spawn_blocking(move || store.home_of_chat(&chat, &recorded_cwd))
+        .await
+        .map_err(|error| {
+            log::warn!("[crew] the reopen folder check did not finish: {error}");
+            "the crew home of this chat could not be checked".to_string()
+        })??;
+    match home {
         ChatHome::NotCrew => Ok(None),
         ChatHome::At(cwd) => Ok(Some(cwd)),
     }

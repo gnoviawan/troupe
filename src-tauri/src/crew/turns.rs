@@ -188,7 +188,9 @@ impl CrewStore {
     }
 
     /// The role block for `member`'s turn, or `None` when its ROLE.md is
-    /// blank or unreadable. Blocking.
+    /// blank or unreadable. Blocking. Read by id: a member let go after the
+    /// turn was admitted has no home left there, and the id is never hired
+    /// again while its chat remains, so no later hire's role is read.
     #[must_use]
     pub fn role_block(&self, member: &MemberId) -> Option<String> {
         let role = self.homes().read_role(member);

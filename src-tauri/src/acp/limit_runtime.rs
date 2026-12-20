@@ -139,9 +139,15 @@ pub(crate) async fn relaunch(
     old_agent: Option<&AgentId>,
     label: &str,
 ) -> Result<Relaunch, String> {
-    let recipe = acp
+    let mut recipe = acp
         .launch_recipe(session_id)
         .ok_or_else(|| "the host has no launch recipe for this chat".to_string())?;
+    // A crew chat moves into its member's home, or its parked folder once
+    // the member was let go: the folder it launched in has moved away.
+    let crew_cwd = crate::crew::reopen_cwd(&session_id.0, &recipe.cwd).await?;
+    if let Some(cwd) = crew_cwd {
+        recipe.cwd = cwd;
+    }
     if let Some(holder) = live_owner(acp, session_id, old_agent).await {
         return Ok(Relaunch::HeldElsewhere(holder));
     }

@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Where a stopped crew chat reopens: the member's home, a let-go member's
-//! parked folder (before and after the id is hired again, and after a
-//! restart), and nowhere for a chat in the crew folder no member owns or a
-//! home swapped for a link.
+//! parked folder (before and after a later hire, and after a restart), and
+//! nowhere for a chat in the crew folder no member owns or a home swapped
+//! for a link.
 
 use std::path::Path;
 
@@ -30,7 +30,7 @@ fn hire(store: &CrewStore, member: &str, role: &str, chat: &str) {
 }
 
 #[test]
-fn a_let_go_members_chat_reopens_in_its_parked_folder_before_and_after_a_rehire() {
+fn a_let_go_members_chat_reopens_in_its_parked_folder_before_and_after_a_later_hire() {
     let dir = tempfile::tempdir().unwrap();
     let store = CrewStore::open(dir.path());
     hire(&store, "ana", "First Ana.", "chat-ana-1");
@@ -51,15 +51,26 @@ fn a_let_go_members_chat_reopens_in_its_parked_folder_before_and_after_a_rehire(
         "First Ana."
     );
 
-    hire(&store, "ana", "Second Ana.", "chat-ana-2");
+    assert!(
+        store
+            .upsert_member(test_member("ana"), Some("Second Ana.".into()))
+            .is_err(),
+        "the id stays with the first Ana's chat"
+    );
+    assert!(
+        !Path::new(&recorded).exists(),
+        "a launch that resolved the old path before the let-go finds nothing"
+    );
+    hire(&store, "ana-2", "Second Ana.", "chat-ana-2");
     assert_eq!(
         store.home_of_chat("chat-ana-1", &recorded),
         Ok(ChatHome::At(parked.clone())),
         "the old chat never reaches the new hire's home"
     );
+    let second = real(&store.homes().home_dir(&id("ana-2")));
     assert_eq!(
-        store.home_of_chat("chat-ana-2", &recorded),
-        Ok(ChatHome::At(recorded.clone()))
+        store.home_of_chat("chat-ana-2", &second),
+        Ok(ChatHome::At(second.clone()))
     );
 
     let restarted = CrewStore::open(dir.path());

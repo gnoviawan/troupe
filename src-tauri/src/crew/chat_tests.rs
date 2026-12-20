@@ -115,9 +115,12 @@ async fn an_open_that_loses_its_hire_to_a_let_go_and_rehire_is_deleted() {
     let swapped = std::sync::atomic::AtomicBool::new(false);
     // The agent is resolved after the open bound itself to the first hire:
     // letting Ana go and hiring her again here is the race of a let-go and
-    // a rehire while the agent starts.
+    // a rehire while the agent starts. Her folder is removed first: a
+    // parked folder would keep the id from being hired again at all.
+    let home = store.homes().home_dir(&MemberId::parse("ana").unwrap());
     let resolve = |agent: &str| {
         if !swapped.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            std::fs::remove_dir_all(&home).unwrap();
             store.let_go("ana").unwrap();
             store
                 .upsert_member(test_member("ana"), Some("The second Ana.".to_string()))

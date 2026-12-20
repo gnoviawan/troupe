@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use super::home::{CrewHomes, LET_GO_DIR};
+use super::home::{is_parked_name, CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroup, CrewMember, CrewState,
@@ -25,6 +25,8 @@ use crate::acp::atomic_file;
 pub const FILE_NAME: &str = "crew.json";
 /// The folder of the member homes, in the data dir.
 pub const HOMES_DIR: &str = "crew";
+/// The largest `-<n>` a refused rehire suggests.
+const MAX_ID_SUFFIX: u32 = 99;
 
 /// What `crew_list`, every change reply and the `crew` watch carry: the
 /// record plus each member's ROLE.md text by member id.
@@ -219,7 +221,8 @@ impl CrewStore {
 
     /// Add or replace the member with `member.id`. `role`, when given,
     /// becomes ROLE.md. The first upsert creates the home folder. The
-    /// stored `createdAt` and `chatId` are kept.
+    /// stored `createdAt` and `chatId` are kept. A new member may not take
+    /// an id a let-go member still uses (see `refuse_a_let_go_id`).
     pub fn upsert_member(
         &self,
         mut member: CrewMember,
@@ -231,16 +234,10 @@ impl CrewStore {
         if let Some(role) = &role {
             validate_role(role)?;
         }
-        if next
-            .pending_moves
-            .iter()
-            .any(|moving| moving.id == member.id)
-        {
-            return Err(CrewError::Io(format!(
-                "the old home of {id} is still being moved to {LET_GO_DIR}; try again"
-            )));
-        }
         let existing = next.member(&member.id).cloned();
+        if existing.is_none() {
+            self.refuse_a_let_go_id(&id, &next)?;
+        }
         if existing.is_none() && next.members.len() >= MAX_MEMBERS {
             return Err(CrewError::TooLarge {
                 what: "the crew (members)".into(),
@@ -394,6 +391,43 @@ impl CrewStore {
         self.finish(next)
     }
 
+    /// Refuse to hire `id` while anything an earlier hire with that id left
+    /// can still name it: a let-go chat, a home folder move in progress or a
+    /// parked folder. A chat, a saved launch or a role read of that hire
+    /// holds the path `crew/<id>/`; with the id never handed out again, that
+    /// path is the parked folder or nothing, never a later hire's home. The
+    /// refusal names a free id to hire instead.
+    fn refuse_a_let_go_id(&self, id: &MemberId, state: &CrewState) -> Result<(), CrewError> {
+        let parked = self
+            .homes
+            .parked_names()
+            .map_err(|error| io_error("listing the let-go folders", &error))?;
+        let left_by_a_let_go = |id: &MemberId| {
+            state
+                .retained_chats
+                .iter()
+                .any(|kept| kept.member_id == id.as_str())
+                || state
+                    .pending_moves
+                    .iter()
+                    .any(|moving| moving.id == id.as_str())
+                || parked.iter().any(|name| is_parked_name(id, name))
+        };
+        if !left_by_a_let_go(id) {
+            return Ok(());
+        }
+        let free = (2..=MAX_ID_SUFFIX)
+            .filter_map(|n| MemberId::parse(&format!("{id}-{n}")).ok())
+            .find(|free| state.member(free.as_str()).is_none() && !left_by_a_let_go(free));
+        let instead = free.map_or_else(
+            || "; hire with another id".to_string(),
+            |free| format!("; hire as {free}"),
+        );
+        Err(CrewError::Invalid(format!(
+            "{id} was let go and its chat or folder still uses that id{instead}"
+        )))
+    }
+
     /// A `createdAt` for a new hire: now, or one past the newest handed out.
     fn next_hire(&self) -> u64 {
         let mut last = self.last_hire.lock();
@@ -497,3 +531,7 @@ mod store_tests;
 #[cfg(test)]
 #[path = "fix3_tests.rs"]
 mod fix3_tests;
+
+#[cfg(test)]
+#[path = "rehire_tests.rs"]
+mod rehire_tests;

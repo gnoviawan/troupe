@@ -8,7 +8,8 @@
 //!
 //! An open is bound to the hire it started for (the member's `createdAt`):
 //! when that member is let go while the agent starts, even if the same id
-//! is hired again, the chat is not recorded on anyone and is deleted. The
+//! is hired again (only when the member left no chat and no folder), the
+//! chat is not recorded on anyone and is deleted. The
 //! home is checked on disk (a real folder in the crew root) before the
 //! launch, and the chat registers only if its folder still resolves to it.
 

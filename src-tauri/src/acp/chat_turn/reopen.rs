@@ -175,12 +175,14 @@ async fn reopen_on_new_agent(
 ) -> Result<AgentId, String> {
     // A crew chat reopens where the crew says (its member's home, or a
     // let-go member's parked folder), never where it was first recorded.
-    let crew_cwd = crate::crew::reopen_cwd(&chat.0, &metadata.cwd).inspect_err(|_| {
-        log::warn!(
-            "[chat-send] chat {} has no crew home to reopen in",
-            redact_session_id(&chat.0)
-        );
-    })?;
+    let crew_cwd = crate::crew::reopen_cwd(&chat.0, &metadata.cwd)
+        .await
+        .inspect_err(|_| {
+            log::warn!(
+                "[chat-send] chat {} has no crew home to reopen in",
+                redact_session_id(&chat.0)
+            );
+        })?;
     if let Some(cwd) = &crew_cwd {
         metadata.cwd.clone_from(cwd);
     }

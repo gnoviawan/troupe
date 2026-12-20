@@ -145,12 +145,36 @@ impl CrewHomes {
     }
 
     /// Move the member's folder to `.let-go/<name>` and make the move
-    /// durable (both parent folders are synced on Unix).
+    /// durable (both parent folders are synced on Unix). Refused, moving
+    /// nothing, when `.let-go/` is a link or a file, or its real path is not
+    /// directly in the real crew root: the files never leave Crew.
     pub fn park(&self, id: &MemberId, name: &str) -> io::Result<()> {
+        let root = std::fs::canonicalize(&self.root)?;
         let parked_root = self.root.join(LET_GO_DIR);
-        std::fs::create_dir_all(&parked_root)?;
-        std::fs::rename(self.home_dir(id), self.parked_dir(name))?;
+        match std::fs::create_dir(&parked_root) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        let parked_root = contained(&parked_root, &root)?;
+        std::fs::rename(self.home_dir(id), parked_root.join(name))?;
         self.sync_parked()
+    }
+
+    /// The names of the folders under `.let-go/`; none when it is missing.
+    pub fn parked_names(&self) -> io::Result<Vec<String>> {
+        let entries = match std::fs::read_dir(self.root.join(LET_GO_DIR)) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            if let Ok(name) = entry?.file_name().into_string() {
+                names.push(name);
+            }
+        }
+        Ok(names)
     }
     /// Retry both durability barriers even when the rename already landed.
     pub fn sync_parked(&self) -> io::Result<()> {

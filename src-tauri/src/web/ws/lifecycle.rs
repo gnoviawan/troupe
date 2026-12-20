@@ -329,6 +329,7 @@ pub(super) async fn cwd_for_reopen(
                     // A crew member's home chat: its member's home, or the
                     // parked folder of a member who was let go.
                     None => crate::crew::reopen_cwd(session_id, &metadata.cwd)
+                        .await
                         .map(|crew| crew.unwrap_or(metadata.cwd)),
                 };
             }
