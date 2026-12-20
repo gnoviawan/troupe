@@ -7,7 +7,7 @@ use ui::type_::sans;
 pub fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
     let e = s.crew_ui.editor.as_ref().expect("hire page");
     let mut cards = row().w_full().gap(12.0).flex_wrap();
-    for (title, avatar, role) in model::crew::JOBS {
+    for (title, face, role) in model::crew::JOBS {
         cards = cards.child(
             col()
                 .w(if phone { 148.0 } else { 200.0 })
@@ -28,12 +28,11 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .role("button")
                 .label(title)
                 .focusable(!e.saving)
-                .child(super::portraits::face(
-                    s,
-                    t,
-                    avatar,
-                    title,
+                .child(s.crew_faces.view(
+                    face,
+                    model::crew_face::FaceState::Idle,
                     if phone { 128.0 } else { 184.0 },
+                    ui::crew_face::Motion::Still,
                 ))
                 .child(
                     text(title)
@@ -99,8 +98,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
 
 impl State {
     pub fn crew_job(&mut self, title: &str) {
-        let Some((title, avatar, role)) = model::crew::JOBS.into_iter().find(|j| j.0 == title)
-        else {
+        let Some((title, face, role)) = model::crew::JOBS.into_iter().find(|j| j.0 == title) else {
             return;
         };
         if let Some(e) = &mut self.crew_ui.editor {
@@ -109,7 +107,7 @@ impl State {
             }
             e.title = rune::TextEdit::new(if title == "Custom" { "" } else { title });
             e.role = rune::TextEdit::new(role);
-            e.avatar = avatar.into();
+            e.face = face;
         }
         log::info!("[crew] selected hire job");
     }

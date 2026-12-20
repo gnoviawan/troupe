@@ -111,10 +111,24 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         body = body.child(super::member_view::unavailable(t, reason, phone));
     }
     if !board.needs_you.is_empty() {
-        body = body.child(section(t, "Needs you", &board.needs_you, phone, body_size));
+        body = body.child(section(
+            s,
+            t,
+            "Needs you",
+            &board.needs_you,
+            phone,
+            body_size,
+        ));
     }
     if !board.working.is_empty() {
-        body = body.child(section(t, "Working now", &board.working, phone, body_size));
+        body = body.child(section(
+            s,
+            t,
+            "Working now",
+            &board.working,
+            phone,
+            body_size,
+        ));
     }
     if board.needs_you.is_empty() && board.working.is_empty() {
         body = body.child(
@@ -183,7 +197,7 @@ fn zero_members(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
             .child(super::member_view::unavailable(t, reason, phone));
     }
     let mut jobs = row().w_full().gap(16.0).flex_wrap();
-    for (job, key, _) in model::crew::JOBS {
+    for (job, face, _) in model::crew::JOBS {
         jobs = jobs.child(
             col()
                 .w(112.0)
@@ -191,7 +205,12 @@ fn zero_members(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
                 .role("button")
                 .label(job)
                 .focusable(s.crew.hire_blocked().is_none())
-                .child(super::portraits::face(s, t, key, job, 108.0))
+                .child(s.crew_faces.view(
+                    face,
+                    model::crew_face::FaceState::Idle,
+                    108.0,
+                    ui::crew_face::Motion::Still,
+                ))
                 .child(
                     text(job)
                         .font(sans(15.0, 500.0, 24.0))
@@ -237,7 +256,14 @@ fn zero_members(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
         ))
 }
 
-fn section(t: &'static Tokens, title: &str, rows: &[TodayRow], phone: bool, body: f32) -> El {
+fn section(
+    s: &State,
+    t: &'static Tokens,
+    title: &str,
+    rows: &[TodayRow],
+    phone: bool,
+    body: f32,
+) -> El {
     let mut list = col()
         .key(format!(
             "crew-today-{}",
@@ -251,14 +277,25 @@ fn section(t: &'static Tokens, title: &str, rows: &[TodayRow], phone: bool, body
             .color(t.colors.muted_foreground),
     );
     for row_data in rows {
-        list = list.child(today_row(t, row_data, phone, body));
+        list = list.child(today_row(s, t, row_data, phone, body));
     }
     list
 }
 
-fn today_row(t: &'static Tokens, row_data: &TodayRow, phone: bool, body: f32) -> El {
+fn today_row(s: &State, t: &'static Tokens, row_data: &TodayRow, phone: bool, body: f32) -> El {
     let id = row_data.session_id.clone();
     let h = if phone { 44.0 } else { 36.0 };
+    let side = if phone { 28.0 } else { 24.0 };
+    // A teammate's home chat shows the teammate; any other chat keeps its initials.
+    let mark = s
+        .crew
+        .members
+        .iter()
+        .find(|m| m.chat_id.as_deref() == Some(id.as_str()))
+        .map_or_else(
+            || initials(t, &row_data.title, side),
+            |m| super::member_view::avatar(s, m, side, ui::crew_face::Motion::Ambient),
+        );
     row()
         .key(format!("crew-today-row-{}", row_data.session_id))
         .role("button")
@@ -272,11 +309,7 @@ fn today_row(t: &'static Tokens, row_data: &TodayRow, phone: bool, body: f32) ->
         .hover(t.colors.row_hover)
         .press(t.colors.row_hover)
         .focusable(true)
-        .child(initials(
-            t,
-            &row_data.title,
-            if phone { 28.0 } else { 24.0 },
-        ))
+        .child(mark)
         .child(
             text(row_data.title.clone())
                 .font(sans(body, 400.0, 20.0))
@@ -360,7 +393,7 @@ fn el_drag() -> El {
     rune::el().grow(1.0).h_full().window_drag()
 }
 
-/// Initials circle until unit U1 lands a dedicated avatar.
+/// Initials circle for a chat that is no teammate's home chat.
 pub fn initials(t: &Tokens, name: &str, side: f32) -> El {
     ui::settings::letter_tile(t, name, side).radius(side / 2.0)
 }

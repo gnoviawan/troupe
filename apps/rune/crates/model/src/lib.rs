@@ -25,6 +25,7 @@ pub mod comu_control;
 pub mod connect;
 pub mod consent_arm;
 pub mod crew;
+pub mod crew_face;
 pub mod device_changes;
 pub mod device_groups;
 pub mod device_trust;

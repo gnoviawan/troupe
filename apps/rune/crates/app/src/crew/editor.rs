@@ -43,14 +43,16 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             .open(true).on_close(|s: &mut State| s.crew_ui.pause_all = false).build(t,layer);
     }
     if let Some(id) = &s.crew_ui.let_go {
-        let name = s
-            .crew
-            .members
-            .iter()
-            .find(|m| &m.id == id)
-            .map_or(id.as_str(), |m| m.name.as_str());
-        Dialog::new("crew-let-go", format!("Let {name} go?"))
-            .kind(DialogKind::Alert)
+        let member = s.crew.members.iter().find(|m| &m.id == id);
+        let name = member.map_or(id.as_str(), |m| m.name.as_str());
+        let mut dialog =
+            Dialog::new("crew-let-go", format!("Let {name} go?")).kind(DialogKind::Alert);
+        if let Some(m) = member {
+            dialog = dialog.child(row().w_full().key("crew-let-go-face").child(
+                super::member_view::avatar(s, m, 72.0, ui::crew_face::Motion::Ambient),
+            ));
+        }
+        dialog
             .child(
                 text("Their work stops. Their existing chat is kept and their home folder is parked. You can pause them instead if you only need a break.")
                     .font(sans(16.0, 400.0, 24.0))
@@ -91,25 +93,6 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
             .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
             .color(t.colors.foreground)
     };
-    let mut portraits = row().w_full().gap(6.0).flex_wrap();
-    for key in model::crew::AVATARS {
-        let picked = e.avatar == key;
-        portraits = portraits.child(
-            super::portraits::face(s, t, key, key, if phone { 44.0 } else { 32.0 })
-                .key(format!("crew-avatar-{key}"))
-                .border(if picked { 2.0 } else { 0.0 }, t.colors.primary)
-                .role("button")
-                .label(format!("Choose {key} portrait"))
-                .focusable(!locked)
-                .on_press(move |s: &mut State| {
-                    if let Some(e) = &mut s.crew_ui.editor {
-                        if !e.saving {
-                            e.avatar = key.into();
-                        }
-                    }
-                }),
-        );
-    }
     let mut body = col()
         .w_full()
         .grow(1.0)
@@ -118,27 +101,31 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
-        .child(portraits)
-        .child(label("Name"))
-        .child(
-            Input::new(&e.name)
-                .label("Name")
-                .coarse(phone)
-                .disabled(locked)
-                .build(t)
-                .key("crew-hire-name")
-                .on_edit_menu(|s: &mut State| {
-                    &mut s.crew_ui.editor.as_mut().expect("open editor").name
-                })
-                .on_input_key(|s: &mut State, key, _| {
-                    if key.key == rune::Key::Enter {
-                        s.save_crew_member(false);
-                        true
-                    } else {
-                        false
-                    }
-                }),
-        )
+        .child(super::face_picker::header(
+            s,
+            t,
+            phone,
+            col().w_full().gap(8.0).child(label("Name")).child(
+                Input::new(&e.name)
+                    .label("Name")
+                    .coarse(phone)
+                    .disabled(locked)
+                    .build(t)
+                    .key("crew-hire-name")
+                    .on_edit_menu(|s: &mut State| {
+                        &mut s.crew_ui.editor.as_mut().expect("open editor").name
+                    })
+                    .on_input_key(|s: &mut State, key, _| {
+                        if key.key == rune::Key::Enter {
+                            s.save_crew_member(false);
+                            true
+                        } else {
+                            false
+                        }
+                    }),
+            ),
+        ))
+        .child(super::face_picker::controls(s, t, phone))
         .child(label("Title"))
         .child(
             Input::new(&e.title)

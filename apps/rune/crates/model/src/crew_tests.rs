@@ -278,13 +278,16 @@ fn a_failed_watch_makes_crew_unavailable_until_a_view_arrives() {
 }
 
 #[test]
-fn portrait_defaults_to_the_next_unused_key_and_preserves_unknown_keys() {
-    let members: Vec<CrewMemberView> = serde_json::from_value(
-        json!([{"id":"n","name":"Nina","avatar":"nina"},{"id":"x","name":"X","avatar":"unknown"}]),
-    )
-    .unwrap();
-    assert_eq!(next_avatar(&members), "leo");
-    assert_eq!(JOBS.iter().find(|j| j.0 == "Writer").unwrap().1, "sari");
+fn every_job_card_has_its_own_face() {
+    let faces: Vec<_> = JOBS.iter().map(|j| j.1).collect();
+    for (n, face) in faces.iter().enumerate() {
+        assert!(!faces[..n].contains(face), "{face:?}");
+        assert_eq!(crate::crew_face::Face::parse(&face.encode()), Some(*face));
+    }
+    assert_eq!(
+        JOBS.iter().find(|j| j.0 == "Writer").unwrap().1.label(),
+        "Blush Bunny"
+    );
 }
 
 #[test]

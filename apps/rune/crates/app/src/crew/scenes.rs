@@ -1,6 +1,7 @@
 //! Deterministic member and hire scenes for the snapshot runner.
 use crate::State;
 use model::crew::{CrewPage, MemberChat};
+use model::crew_face::{Face, FaceState};
 use serde_json::json;
 
 pub fn members_scene(s: &mut State) {
@@ -8,7 +9,7 @@ pub fn members_scene(s: &mut State) {
     s.layout.record.rail_width = 248.0;
     s.crew.apply_watch(json!({
         "members": [
-            {"id":"mia","name":"Mia","avatar":"mia","title":"Customer chat","brain":{"agentId":"assistant"},"chatId":"crew-mia"},
+            {"id":"mia","name":"Mia","avatar":"face2:1.3.0.0.4","title":"Customer chat","brain":{"agentId":"assistant"},"chatId":"crew-mia"},
             {"id":"leo","name":"Leo","avatar":"leo","title":"Inbox","brain":{"agentId":"assistant"},"paused":true}
         ],
         "roles":{"mia":"Help customers. Ask before sending replies."}
@@ -57,7 +58,64 @@ pub fn hire_scene(s: &mut State) {
     if let Some(e) = &mut s.crew_ui.editor {
         e.name = rune::TextEdit::new("Nina");
         e.title = rune::TextEdit::new("Operations");
+        e.face = Face::new(0, 0, 1, 0, 1);
     }
+}
+
+/// Six teammates, one of each character, all acting out `state` in the rail and on Today.
+fn faces_scene(s: &mut State, state: FaceState) {
+    super::shell_scene(s);
+    s.layout.record.rail_width = 248.0;
+    let faces = [
+        ("Nina", "0.0.1.1.1"),
+        ("Sari", "1.3.0.0.4"),
+        ("Rani", "2.6.0.0.3"),
+        ("Bagas", "3.1.0.2.0"),
+        ("Oki", "4.2.1.0.2"),
+        ("Tomo", "5.5.0.0.5"),
+    ];
+    let members: Vec<_> = faces
+        .iter()
+        .map(|(name, face)| {
+            let id = name.to_lowercase();
+            json!({"id": id, "name": name, "avatar": format!("face2:{face}"), "title": "Teammate", "brain": {"agentId": "assistant"}, "chatId": format!("crew-{id}")})
+        })
+        .collect();
+    s.crew
+        .apply_watch(json!({ "members": members }))
+        .expect("scene crew");
+    for (name, _) in faces {
+        let chat = format!("crew-{}", name.to_lowercase());
+        match state {
+            FaceState::Idle => {}
+            FaceState::Working => {
+                s.rail
+                    .live
+                    .activity
+                    .apply(json!({"sessionId": chat, "busy": true}))
+                    .expect("scene activity");
+            }
+            // Far enough ahead that the happy moment outlasts the snapshot.
+            FaceState::Done => {
+                s.rail.live.turn_ended.insert(chat, Some(1e9));
+            }
+        }
+    }
+}
+
+/// `--scene crew-faces-idle`.
+pub fn faces_idle_scene(s: &mut State) {
+    faces_scene(s, FaceState::Idle);
+}
+
+/// `--scene crew-faces-working`.
+pub fn faces_working_scene(s: &mut State) {
+    faces_scene(s, FaceState::Working);
+}
+
+/// `--scene crew-faces-done`.
+pub fn faces_done_scene(s: &mut State) {
+    faces_scene(s, FaceState::Done);
 }
 
 pub fn stopped_scene(s: &mut State) {

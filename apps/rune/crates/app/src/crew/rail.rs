@@ -368,9 +368,9 @@ pub(super) fn member_row(
         .focusable(true)
         .child(super::member_view::avatar(
             s,
-            t,
             member,
-            ui::AvatarSize::Px32,
+            32.0,
+            ui::crew_face::Motion::Ambient,
         ));
     if !collapsed {
         e = e.child(

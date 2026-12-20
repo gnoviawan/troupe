@@ -119,9 +119,9 @@ pub fn view(
                     .items_start()
                     .child(super::member_view::avatar(
                         s,
-                        t,
                         member,
-                        ui::AvatarSize::Px32,
+                        32.0,
+                        ui::crew_face::Motion::Still,
                     ))
                     .child(
                         col()
