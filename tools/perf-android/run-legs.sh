@@ -70,6 +70,9 @@ if [ -z "$component" ]; then
   exit 1
 fi
 echo "Harness: $component"
+# `am instrument` has no Gradle to set this, and the journeys only save their failure dumps when it
+# is set. The harness's media dir is where the benchmark JSON goes anyway.
+OUTPUT_DIR="/sdcard/Android/media/${component%%/*}"
 
 # Settle the device before anything is measured. A freshly booted emulator spends its first
 # minutes on background dexopt and system jobs: the first measured leg's cold starts ran 30 to 60
@@ -94,6 +97,7 @@ if [ "$WARMUP" = "1" ]; then
     -e class "$CLASSES" \
     -e androidx.benchmark.suppressErrors EMULATOR \
     -e androidx.benchmark.enabledRules Macrobenchmark \
+    -e additionalTestOutputDir "$OUTPUT_DIR" \
     "$component" > "$LEGS_DIR/warmup.log" 2>&1
   set -e
   echo "Warm-up: $(grep -E '^(OK|FAILURES)' "$LEGS_DIR/warmup.log" | tail -n 1 | tr -d '\r'). Discarded."
@@ -109,7 +113,7 @@ fail_leg() {
   echo "::error::Leg $leg failed on $apk"
   adb logcat -d -t 4000 > "$LEGS_DIR/$leg-logcat.txt" 2>&1 || true
   tail -n 120 "$LEGS_DIR/$leg-logcat.txt" || true
-  adb pull "/sdcard/Android/media/${component%%/*}" "$LEGS_DIR/$leg-device" >/dev/null 2>&1 || true
+  adb pull "$OUTPUT_DIR" "$LEGS_DIR/$leg-device" >/dev/null 2>&1 || true
 }
 
 run_leg() {
@@ -132,6 +136,7 @@ run_leg() {
     -e class "$CLASSES" \
     -e androidx.benchmark.suppressErrors EMULATOR \
     -e androidx.benchmark.enabledRules Macrobenchmark \
+    -e additionalTestOutputDir "$OUTPUT_DIR" \
     -e androidx.benchmark.targetPackageName "$APP_ID" \
     "$component" > "$log" 2>&1
   local status=$?

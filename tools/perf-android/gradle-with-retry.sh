@@ -18,10 +18,11 @@ shift
 
 for attempt in 1 2; do
   echo "Gradle attempt $attempt in $dir: ./gradlew $*"
-  if ( cd "$dir" && ./gradlew "$@" ); then
+  status=0
+  ( cd "$dir" && ./gradlew "$@" ) || status=$?
+  if [ "$status" -eq 0 ]; then
     exit 0
   fi
-  status=$?
   if [ "$attempt" -ge 2 ]; then
     echo "::error::Gradle failed twice in $dir (last exit $status)"
     exit "$status"

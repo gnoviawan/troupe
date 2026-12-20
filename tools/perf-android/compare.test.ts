@@ -155,9 +155,30 @@ describe('the gate', () => {
       ...base,
       benchmarks: base.benchmarks?.filter((entry) => entry.name !== 'openLongChatPartial')
     }
-    const result = evaluate(options([base], [head]))
+    const pair = options([base], [head])
+    const result = evaluate(pair)
     expect(result.ok).toBe(false)
     expect(result.failures[0]!.kind).toBe('missing')
+    expect(markdown(result, pair)).toContain('| openLongChat | frameOverrunMs P90 |')
+    expect(markdown(result, pair)).toContain('🟥 no result')
+  })
+
+  test('fails, not passes, when a gated base is at or below zero', () => {
+    const leg = (p90: number): BenchmarkData => ({
+      benchmarks: [
+        { name: 'coldStartPartial', metrics: { timeToInitialDisplayMs: { runs: [600, 610] } } },
+        { name: 'openLongChatPartial', sampledMetrics: { frameOverrunMs: { runs: [[p90]] } } }
+      ]
+    })
+    const result = evaluate(options([leg(-1)], [leg(100)]))
+    expect(result.ok).toBe(false)
+    expect(
+      result.failures.some((failure) => failure.message.includes('no ratio can be read'))
+    ).toBe(true)
+
+    const aa = evaluate(options([leg(-1), leg(3)], [leg(-1), leg(3)], { maxSpread: 0.05 }))
+    expect(aa.ok).toBe(false)
+    expect(aa.failures.some((failure) => failure.message.includes('cannot be read'))).toBe(true)
   })
 
   test('--max-spread fails an A-against-A pair whose legs move more than its limit', async () => {

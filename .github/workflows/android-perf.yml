@@ -81,7 +81,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Build the app and the generator
-        run: ./gradlew :app:assembleNonMinifiedStaging :baselineprofile:assembleNonMinifiedStaging
+        run: bash ../../tools/perf-android/gradle-with-retry.sh . :app:assembleNonMinifiedStaging :baselineprofile:assembleNonMinifiedStaging
 
       - name: Generate on the emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0

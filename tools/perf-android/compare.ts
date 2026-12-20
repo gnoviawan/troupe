@@ -227,6 +227,13 @@ export function evaluate(options: GateOptions): GateResult {
         kind: 'missing',
         message: `${measure.journey} ${labelOf(measure)} has no result on ${base === null ? 'base' : 'head'}, so the gate cannot be read`
       })
+    } else if (measure.maxRatio !== undefined && ratio === null) {
+      // A frame overrun can be negative (the frame beat its deadline). A ratio against a base at or
+      // below zero means nothing, so the rule cannot be read rather than passing.
+      failures.push({
+        kind: 'missing',
+        message: `${measure.journey} ${labelOf(measure)} has a base of ${num(base)}, so no ratio can be read against it`
+      })
     } else if (ruleBreached) {
       failures.push({
         kind: 'rule',
@@ -260,6 +267,13 @@ export function evaluate(options: GateOptions): GateResult {
   if (options.maxSpread !== undefined) {
     for (const row of rows) {
       if (row.measure.maxRatio === undefined || row.ratio === null) continue
+      if ([...row.baseLegs, ...row.headLegs].some((value) => value !== null && value <= 0)) {
+        failures.push({
+          kind: 'spread',
+          message: `${row.measure.journey} ${row.label} has a leg at or below zero, so its A-against-A spread cannot be read`
+        })
+        continue
+      }
       // Both sides are the same code, so the ratio the gate reads is pure noise. It must stay
       // inside the limit too, or an unrelated change would trip the rule.
       if (Math.abs(row.ratio - 1) > options.maxSpread) {
@@ -350,7 +364,14 @@ export function markdown(result: GateResult, options: GateOptions): string {
   for (const row of result.rows) {
     const cells = legs.map((_, leg) => legCell(row, leg))
     const rule = row.measure.maxRatio === undefined ? '–' : `≤ ${percent(row.measure.maxRatio)}`
-    const gate = row.measure.maxRatio === undefined ? '–' : row.ruleBreached ? '🟥 FAIL' : '✅ pass'
+    const gate =
+      row.measure.maxRatio === undefined
+        ? '–'
+        : row.ruleBreached
+          ? '🟥 FAIL'
+          : row.ratio === null
+            ? '🟥 no result'
+            : '✅ pass'
     const journey = row.ruleBreached ? `🟥 ${row.measure.journey}` : row.measure.journey
     lines.push(
       `| ${journey} | ${row.label} | ${cells.join(' | ')} | ${num(row.base)} | ${num(row.head)} |` +
