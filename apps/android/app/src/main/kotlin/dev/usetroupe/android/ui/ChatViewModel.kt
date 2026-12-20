@@ -263,10 +263,10 @@ class ChatViewModel(
      */
     fun subagent(dispatchId: String): Flow<SubagentScreenState> = combine(projected, opening, link, workLocal, ticks) { p, open, link, w, now ->
         val i = p.inputs
-        val lens = i.model?.let { SubagentLens.of(it, dispatchId) }
-        val projection = lens?.model?.let(WorkMapping::project)
         val id = i.chat?.id ?: chatId.value?.let(::SessionId)
         val agentLive = id != null && i.workspace?.agentFor(id) != null
+        val lens = i.model?.let { SubagentLens.of(it, dispatchId, agentLive) }
+        val projection = lens?.model?.let(WorkMapping::project)
         val opened = when {
             open != ChatMapping.Opening.Open -> open
             i.model != null && lens == null -> ChatMapping.Opening.Failed(SUBAGENT_GONE)
@@ -296,7 +296,7 @@ class ChatViewModel(
         val calls = if (subagentId == null) {
             p.projection?.calls ?: WorkMapping.toolCalls(model)
         } else {
-            SubagentLens.of(model, subagentId)?.let { WorkMapping.toolCalls(it.model) } ?: return@map null
+            SubagentLens.of(model, subagentId, agentLive = false)?.let { WorkMapping.toolCalls(it.model) } ?: return@map null
         }
         DiffMapping.file(calls, p.inputs.chat?.cwd.orEmpty(), path)
     }.flowOn(compute)

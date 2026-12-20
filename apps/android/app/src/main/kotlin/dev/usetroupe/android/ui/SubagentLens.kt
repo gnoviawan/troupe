@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.readableOutput
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -24,13 +25,17 @@ import kotlinx.serialization.json.JsonPrimitive
 object SubagentLens {
     data class Lens(val title: String, val model: TranscriptModel)
 
-    /** The subagent dispatched by [dispatchId] in [parent], or null when the chat does not hold it. */
-    fun of(parent: TranscriptModel, dispatchId: String): Lens? {
+    /**
+     * The subagent dispatched by [dispatchId] in [parent], or null when the chat does not hold it.
+     * It runs exactly when its row in the parent says Running ([WorkMapping.subagentStatusIn]).
+     */
+    fun of(parent: TranscriptModel, dispatchId: String, agentLive: Boolean): Lens? {
         val dispatch = parent.items.firstOrNull { it is TranscriptItem.ToolCall && it.toolCallId == dispatchId }
             as? TranscriptItem.ToolCall ?: return null
         val record = record(dispatch.meta)
         val title = record?.text("title") ?: dispatch.title.ifBlank { "Subagent" }
-        val running = record?.text("activity").let { it == "running" || it == "requires_action" }
+        val running = WorkMapping.toolCalls(parent).firstOrNull { it.toolCallId == dispatchId }
+            ?.let { WorkMapping.subagentStatusIn(parent, it, agentLive) == SubagentStatus.Running } == true
         val task = record?.text("prompt") ?: (dispatch.rawInput as? JsonObject)?.text("prompt") ?: title
 
         val owned = mutableSetOf(dispatchId)

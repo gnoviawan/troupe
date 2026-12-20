@@ -12,6 +12,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,7 +48,7 @@ class SubagentAndDiffMappingTest {
             )
         }
 
-        val lens = SubagentLens.of(parent, WorkFixtures.DISPATCH)!!
+        val lens = SubagentLens.of(parent, WorkFixtures.DISPATCH, agentLive = true)!!
 
         assertEquals("Check theme contrast", lens.title)
         val items = lens.model.items
@@ -57,7 +58,12 @@ class SubagentAndDiffMappingTest {
         assertTrue(reply.text.startsWith("Checked 14 colour tokens"))
         assertTrue(reply.streaming)
         assertEquals(RunState.Running, lens.model.runState)
-        assertNull(SubagentLens.of(parent, "not-here"))
+        assertNull(SubagentLens.of(parent, "not-here", agentLive = true))
+
+        // With its agent gone the row reads Stopped, and so does the subagent's own screen.
+        val stopped = SubagentLens.of(parent, WorkFixtures.DISPATCH, agentLive = false)!!
+        assertFalse((stopped.model.items.last() as TranscriptItem.AssistantText).streaming)
+        assertEquals(RunState.Idle, stopped.model.runState)
     }
 
     @Test

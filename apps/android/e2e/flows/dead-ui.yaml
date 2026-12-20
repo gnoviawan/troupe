@@ -64,6 +64,8 @@ appId: ${APP_ID}
     visible: "(?s)Subagent of .*"
     timeout: 10000
 - assertVisible: "(?s).*Read src/store\\.ts and src/slices/chat\\.ts.*"
+# Its row in the parent reads stopped once the turn ended, so its screen is not working.
+- assertNotVisible: "Working.*"
 - takeScreenshot: subagent
 - pressKey: back
 - extendedWaitUntil:
