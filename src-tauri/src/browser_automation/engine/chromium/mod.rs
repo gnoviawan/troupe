@@ -25,7 +25,7 @@ use serde_json::Value;
 pub use browser::Browser;
 #[cfg(any(test, feature = "conformance"))]
 pub use local::LocalSource;
-pub use tab::{Frame, FrameSink, Tabs};
+pub use tab::{Frame, FrameDelivered, FrameSink, Tabs, FRAME_DELIVERY_WAIT};
 
 use super::assets::Script;
 use super::cdp::{self, input as cdp_input, CdpMethod, CdpTransport};

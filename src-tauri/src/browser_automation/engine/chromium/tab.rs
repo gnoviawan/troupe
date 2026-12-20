@@ -3,8 +3,11 @@
 //! [`TabEvents`].
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -74,11 +77,21 @@ pub struct Frame {
     pub height: u32,
 }
 
-/// Where screencast frames go. `frame` answers whether anyone still wants
-/// the tab's stream; on false the engine stops the screencast.
+/// Resolves once a sink has handed a frame to every watcher, or given up on
+/// one.
+pub type FrameDelivered = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Where screencast frames go. `frame` answers `None` when nobody wants the
+/// tab's stream any more (the engine stops the screencast), else a future the
+/// engine awaits, for at most [`FRAME_DELIVERY_WAIT`], before it acknowledges
+/// the frame.
 pub trait FrameSink: Send + Sync {
-    fn frame(&self, label: &str, frame: Frame) -> bool;
+    fn frame(&self, label: &str, frame: Frame) -> Option<FrameDelivered>;
 }
+
+/// How long one frame may hold up the next. Bounds the cost of a stuck
+/// watcher to the others sharing the tab.
+pub const FRAME_DELIVERY_WAIT: Duration = Duration::from_millis(250);
 
 impl Tabs {
     pub fn new(source: Arc<dyn BrowserSource>, policy: Policy) -> Self {
@@ -543,8 +556,11 @@ async fn decide_request(policy: Policy, tab: Arc<Tab>, params: Value) {
     }
 }
 
-/// Hand a screencast frame to the sink, then acknowledge it (Chromium sends
-/// the next frame only after that) or stop the stream when nobody watches.
+/// Hand a screencast frame to the sink and acknowledge it once the sink has
+/// delivered it, or stop the stream when nobody watches. Chromium holds back
+/// new frames until older ones are acked, so acking on delivery keeps stale
+/// frames from piling up in a slow connection's queue: the next frame it gets
+/// is the newest the page has.
 async fn on_frame(tabs: Arc<Tabs>, tab: Arc<Tab>, params: Value) {
     let Some(ack) = params.get("sessionId").and_then(Value::as_i64) else {
         return;
@@ -558,11 +574,12 @@ async fn on_frame(tabs: Arc<Tabs>, tab: Arc<Tab>, params: Value) {
             width: dimension(&params, "/metadata/deviceWidth"),
             height: dimension(&params, "/metadata/deviceHeight"),
         });
-    let wanted = match (frame, tabs.frames.get()) {
+    let delivered = match (frame, tabs.frames.get()) {
         (Some(frame), Some(sink)) => sink.frame(&label, frame),
-        _ => false,
+        _ => None,
     };
-    let reply = if wanted {
+    let reply = if let Some(delivered) = delivered {
+        let _ = tokio::time::timeout(FRAME_DELIVERY_WAIT, delivered).await;
         tab.call(
             CdpMethod::PageScreencastFrameAck,
             json!({ "sessionId": ack }),
