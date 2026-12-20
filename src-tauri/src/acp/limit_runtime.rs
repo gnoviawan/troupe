@@ -221,6 +221,13 @@ pub(crate) async fn reopen(
     recipe: &LaunchRecipe,
     label: &str,
 ) -> Result<(), String> {
+    // The chat's saved MCP selection wins over the list its last launch
+    // used: the user may have changed it since (`set_chat_mcp_servers`). A
+    // chat with no saved selection keeps the recipe's list.
+    let mcp_servers = acp
+        .mcp_servers_for_chat(&session_id.0, Some(agent_id))
+        .await
+        .or_else(|| recipe.mcp_servers.clone());
     let resumed = acp
         .resume_session_in_move(
             moving,
@@ -228,7 +235,7 @@ pub(crate) async fn reopen(
             session_id.clone(),
             recipe.cwd.clone(),
             recipe.additional_directories.clone(),
-            recipe.mcp_servers.clone(),
+            mcp_servers.clone(),
         )
         .await;
     let Err(resume_error) = resumed else {
@@ -245,7 +252,7 @@ pub(crate) async fn reopen(
         session_id.clone(),
         recipe.cwd.clone(),
         recipe.additional_directories.clone(),
-        recipe.mcp_servers.clone(),
+        mcp_servers,
     )
     .await
     .map(|_| ())

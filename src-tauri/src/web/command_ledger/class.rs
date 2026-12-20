@@ -111,6 +111,8 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("stop_subagent", CommandClass::idempotent()),
     ("subagent_settings_get", CommandClass::read()),
     ("subagent_settings_set", CommandClass::idempotent()),
+    ("get_chat_mcp_servers", CommandClass::read()),
+    ("set_chat_mcp_servers", CommandClass::idempotent()),
     ("crew_list", CommandClass::read()),
     ("crew_member_upsert", CommandClass::idempotent()),
     // The first run moves the home folder; a resend of the same commandId

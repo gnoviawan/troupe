@@ -62,6 +62,7 @@ use crate::acp::session_persistence::{
 };
 use crate::web::EventSink;
 
+mod chat_mcp;
 mod command_loop;
 mod driver;
 mod gates;
@@ -78,6 +79,7 @@ pub(crate) use gates::{
 mod history;
 mod import_session_history;
 mod launch;
+pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
 mod import_steps;
 mod native_subagents;
@@ -417,9 +419,11 @@ enum AcpCommand {
     /// Promote a backend-ephemeral session to durable: register the
     /// persistence metadata captured at `session/new` and clear the ephemeral
     /// mark. Idempotent for already-durable sessions; unknown sessions error.
+    /// Replies whether the session went from ephemeral to durable just now
+    /// (`false` for an idempotent promote of a durable session).
     PromoteSession {
         session_id: SessionId,
-        reply: oneshot::Sender<Result<(), String>>,
+        reply: oneshot::Sender<Result<bool, String>>,
     },
     IsTurnActive {
         session_id: SessionId,
@@ -682,6 +686,9 @@ pub struct AcpManager {
     claude_limit: std::sync::OnceLock<crate::acp::claude_limit::ClaudeLimitHandle>,
     codex_limit: std::sync::OnceLock<crate::acp::codex_limit::CodexLimitHandle>,
     antigravity_limit: std::sync::OnceLock<crate::acp::antigravity_limit::AntigravityLimitHandle>,
+    /// The host MCP server list chats resolve their saved ids against (see
+    /// `chat_mcp`); unset, the installed automation service's list.
+    mcp_registry: std::sync::OnceLock<crate::automation::mcp::ProjectMcpServers>,
     reopen_gates: Arc<reopen_gate::ReopenGates>,
     /// The orchestrator's view of the runs each agent parents (issue #2222).
     /// Weak: the engine owns an `Arc` of this manager.
@@ -738,6 +745,7 @@ impl AcpManager {
             claude_limit: std::sync::OnceLock::new(),
             codex_limit: std::sync::OnceLock::new(),
             antigravity_limit: std::sync::OnceLock::new(),
+            mcp_registry: std::sync::OnceLock::new(),
             reopen_gates: Arc::default(),
             parent_activity: Mutex::new(None),
         }
@@ -803,6 +811,7 @@ impl AcpManager {
             claude_limit: std::sync::OnceLock::new(),
             codex_limit: std::sync::OnceLock::new(),
             antigravity_limit: std::sync::OnceLock::new(),
+            mcp_registry: std::sync::OnceLock::new(),
             reopen_gates: Arc::default(),
             parent_activity: Mutex::new(None),
         }
@@ -1779,6 +1788,8 @@ impl AcpManager {
                     self.agent_launch(agent_id).map(|launch| launch.antigravity),
                     outcome.antigravity_tier.clone(),
                 );
+                self.remember_chat_mcp(&outcome.session_id.0, &recipe_mcp)
+                    .await;
                 self.record_launch_recipe(
                     agent_id,
                     &outcome.session_id.0,
@@ -1863,6 +1874,16 @@ impl AcpManager {
         gate_load_session(&caps)?;
         let directories = filter_additional_directories(&caps, &cwd, &additional_directories);
         let session_key = session_id.0.clone();
+        // No client list: the chat's saved list (`chat_mcp`), so a reopen the
+        // host starts keeps the servers the user picked. A host move (account
+        // switch, reopen on send) passes the saved list itself, else the
+        // recipe's list or a fallback, and only a client's list replaces the
+        // saved one.
+        let client_list = mcp_servers.is_some() && moving.is_none();
+        let mcp_servers = match mcp_servers {
+            Some(list) => Some(list),
+            None => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
+        };
         let recipe = (cwd.clone(), mcp_servers.clone(), additional_directories);
         // Resolve the command channel BEFORE a new plan token exists, so an
         // unknown agent returns without leaving a registered token behind.
@@ -1883,6 +1904,9 @@ impl AcpManager {
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
         if let Ok(reopen) = &outcome {
             let (orig_cwd, mcp_servers, directories) = recipe;
+            if let (true, Some(list)) = (client_list, mcp_servers.as_deref()) {
+                self.remember_chat_mcp(&session_key, list).await;
+            }
             let effective_cwd = reopen.recovered_cwd.clone().unwrap_or(orig_cwd);
             self.record_launch_recipe(
                 agent_id,
@@ -1897,7 +1921,8 @@ impl AcpManager {
 
     /// Reload an orchestrated subagent's private session on a newly spawned
     /// child agent (`session/load`), injecting the host `troupe` MCP server
-    /// routed to the child's chat and seeding its child route once the load
+    /// routed to the child's chat plus the servers the child inherits (see
+    /// `mcp_servers_for_child`), and seeding its child route once the load
     /// succeeds.
     pub(crate) async fn load_child_session(
         &self,
@@ -1911,12 +1936,17 @@ impl AcpManager {
         let caps = self.capabilities(agent_id)?;
         gate_load_session(&caps)?;
         let tx = self.command_tx(agent_id)?;
+        let inherited = self
+            .mcp_servers_for_child(&origin.parent_session_id, &origin.root_session_id, agent_id)
+            .await;
         let (port, token, provisional_sid) = self.host_plan_server.register_session(&agent_id.0);
         self.host_plan_server
             .route_cards_to_chat(&token, &origin.root_session_id);
         self.host_plan_server
             .bind_reopen_session(&token, &session_id.0);
-        let combined = build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
+        let mut combined = build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
+        combined.extend(inherited);
+        let combined = inject_oauth_tokens(combined).await;
         if let Err(error) = gate_mcp_servers(&caps, &combined) {
             self.settle_reopen_plan_token(&session_id.0, Some(&token), false);
             return Err(error);
@@ -2010,6 +2040,16 @@ impl AcpManager {
         gate_resume_session(&caps)?;
         let directories = filter_additional_directories(&caps, &cwd, &additional_directories);
         let session_key = session_id.0.clone();
+        // No client list: the chat's saved list (`chat_mcp`), so a reopen the
+        // host starts keeps the servers the user picked. A host move (account
+        // switch, reopen on send) passes the saved list itself, else the
+        // recipe's list or a fallback, and only a client's list replaces the
+        // saved one.
+        let client_list = mcp_servers.is_some() && moving.is_none();
+        let mcp_servers = match mcp_servers {
+            Some(list) => Some(list),
+            None => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
+        };
         let recipe = (cwd.clone(), mcp_servers.clone(), additional_directories);
         // Resolve the command channel BEFORE a new plan token exists, so an
         // unknown agent returns without leaving a registered token behind.
@@ -2028,6 +2068,9 @@ impl AcpManager {
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
         if let Ok(reopen) = &outcome {
             let (orig_cwd, mcp_servers, directories) = recipe;
+            if let (true, Some(list)) = (client_list, mcp_servers.as_deref()) {
+                self.remember_chat_mcp(&session_key, list).await;
+            }
             let effective_cwd = reopen.recovered_cwd.clone().unwrap_or(orig_cwd);
             self.record_launch_recipe(
                 agent_id,
@@ -2209,11 +2252,26 @@ impl AcpManager {
         session_id: SessionId,
     ) -> Result<(), String> {
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::PromoteSession {
+        let session_key = session_id.0.clone();
+        let promoted = send_command(&tx, |reply| AcpCommand::PromoteSession {
             session_id,
             reply,
         })
-        .await
+        .await?;
+        if !promoted {
+            // Already durable: its saved list may be newer than the recipe.
+            return Ok(());
+        }
+        // A warm chat had no record when it opened; save its list now.
+        let opened_with = self
+            .recipes
+            .lock()
+            .get(&SessionId(session_key.clone()))
+            .and_then(|recipe| recipe.mcp_servers.clone());
+        if let Some(list) = opened_with {
+            self.remember_chat_mcp(&session_key, &list).await;
+        }
+        Ok(())
     }
 
     /// List sessions on the given agent. Gated on the agent's
@@ -3013,7 +3071,7 @@ impl AcpManager {
                     // is ephemeral in this harness, and idempotent Ok is the
                     // contract for an already-durable session.
                     AcpCommand::PromoteSession { reply, .. } => {
-                        let _ = reply.send(Ok(()));
+                        let _ = reply.send(Ok(false));
                     }
                     AcpCommand::SendPrompt {
                         session_id,

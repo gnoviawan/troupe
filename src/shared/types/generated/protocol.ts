@@ -1781,6 +1781,8 @@ export type WsRequestType =
   | 'set_default_project'
   | 'subagent_settings_get'
   | 'subagent_settings_set'
+  | 'get_chat_mcp_servers'
+  | 'set_chat_mcp_servers'
   | 'crew_list'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
@@ -1943,6 +1945,8 @@ export const WsRequestTypeValues = [
   'set_default_project',
   'subagent_settings_get',
   'subagent_settings_set',
+  'get_chat_mcp_servers',
+  'set_chat_mcp_servers',
   'crew_list',
   'crew_member_upsert',
   'crew_member_let_go',
