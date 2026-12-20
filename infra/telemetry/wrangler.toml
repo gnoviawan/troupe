@@ -1,0 +1,23 @@
+name = "troupe-telemetry"
+main = "src/worker.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+routes = [{ pattern = "t.usetroupe.dev", custom_domain = true }]
+
+[observability]
+enabled = true
+
+[[ratelimits]]
+name = "EVENTS_LIMITER"
+namespace_id = "2001"
+simple = { limit = 120, period = 60 }
+
+[env.staging]
+name = "troupe-telemetry-dev"
+workers_dev = false
+routes = [{ pattern = "t-dev.usetroupe.dev", custom_domain = true }]
+
+[[env.staging.ratelimits]]
+name = "EVENTS_LIMITER"
+namespace_id = "2002"
+simple = { limit = 120, period = 60 }
