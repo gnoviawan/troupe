@@ -27,6 +27,10 @@ pub(crate) fn placeholder(older: bool, stopped: bool, launching: Option<bool>, p
 
 /// The composer of `host`.
 pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El {
+    let member = match host {
+        Host::Chat(id) => s.crew_member_for_chat(id),
+        Host::Launcher(_) => None,
+    };
     let draft = s.draft(host).unwrap_or(&s.session.composer.empty);
     if let Host::Chat(id) = host {
         s.session.chat.restore.note_draft(id, s.resumable_stop(id) && draft.edit.text.is_empty() && draft.attachments.is_empty());
@@ -160,6 +164,15 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         usage: s.usage_view(host),
         cta: s.launcher_update_cta(t, host, place == Place::Phone),
     };
+    if let Some(member) = member {
+        spec.accounts.clear();
+        spec.usage = None;
+        spec.fold = view::Fold::Off;
+        spec.foot = view::Foot::Member { name: member.name.clone() };
+        if ordinary && spec.suggestion.is_none() {
+            spec.placeholder = format!("Message {}", member.name);
+        }
+    }
     // A field that takes no input offers nothing (`enabled: !disabled`).
     if spec.disabled && spec.suggestion.is_some() {
         spec.suggestion = None;

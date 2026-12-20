@@ -5,10 +5,11 @@ use serde_json::json;
 
 pub fn members_scene(s: &mut State) {
     super::shell_scene(s);
+    s.layout.record.rail_width = 248.0;
     s.crew.apply_watch(json!({
         "members": [
-            {"id":"mia","name":"Mia","title":"Customer care","brain":{"agentId":"assistant"},"chatId":"crew-mia"},
-            {"id":"leo","name":"Leo","title":"Writing","brain":{"agentId":"assistant"},"paused":true}
+            {"id":"mia","name":"Mia","avatar":"mia","title":"Customer chat","brain":{"agentId":"assistant"},"chatId":"crew-mia"},
+            {"id":"leo","name":"Leo","avatar":"leo","title":"Inbox","brain":{"agentId":"assistant"},"paused":true}
         ],
         "roles":{"mia":"Help customers. Ask before sending replies."}
     })).expect("scene crew");
@@ -21,6 +22,7 @@ pub fn members_scene(s: &mut State) {
 
 pub fn simple_scene(s: &mut State) {
     members_scene(s);
+    s.session.chat.acp.tool_calls.insert("crew-mia".into(), vec![serde_json::from_value(json!({"id":"search","title":"Search customer orders","status":"completed","timestamp":0.5,"durationMs":1200})).expect("scene tool")]);
     s.crew.open_page(CrewPage::Member { id: "mia".into() });
     s.crew.member_chat = MemberChat::Open {
         member_id: "mia".into(),
@@ -56,6 +58,41 @@ pub fn hire_scene(s: &mut State) {
         e.name = rune::TextEdit::new("Nina");
         e.title = rune::TextEdit::new("Operations");
     }
+}
+
+pub fn stopped_scene(s: &mut State) {
+    simple_scene(s);
+    let mut session = serde_json::from_value::<model::acp::types::Session>(json!({"id":"crew-mia","agentId":"assistant","status":"closed","title":null,"activeTurn":false,"openTurnId":null})).expect("scene session");
+    session.status = model::acp::types::SessionStatus::Closed;
+    session.last_error = Some(Some(
+        "Resume failed: AcpTransportError: Resource not found".into(),
+    ));
+    s.session
+        .chat
+        .acp
+        .sessions
+        .insert("crew-mia".into(), session);
+}
+pub fn pause_scene(s: &mut State) {
+    members_scene(s);
+    s.crew_ui.pause_all = true;
+}
+pub fn paused_scene(s: &mut State) {
+    members_scene(s);
+    s.crew.paused_until = Some(u64::MAX);
+}
+pub fn let_go_scene(s: &mut State) {
+    simple_scene(s);
+    s.crew_ui.about = true;
+    s.crew_ui.let_go = Some("mia".into());
+}
+pub fn switch_scene(s: &mut State) {
+    members_scene(s);
+    s.overlays.open(super::SWITCH_MENU);
+}
+pub fn first_scene(s: &mut State) {
+    members_scene(s);
+    s.rail.live.activity.sessions.clear();
 }
 
 /// Code with the shared member rows above Projects.

@@ -16,15 +16,28 @@ pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
             .as_deref()
             .unwrap_or("This crew record is read-only.")
     } else {
-        "The crew is paused."
+        "Your crew is paused. You can still chat with anyone."
     };
-    text(message.to_owned())
-        .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-        .color(t.colors.warning)
-        .wrap()
-        .px(16.0)
-        .py(8.0)
-        .key("crew-record-banner")
+    row()
+        .w_full()
+        .items_center()
+        .gap(12.0)
+        .child(
+            text(message.to_owned())
+                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+                .color(t.colors.warning)
+                .wrap()
+                .px(16.0)
+                .py(8.0)
+                .key("crew-record-banner")
+                .grow(1.0),
+        )
+        .children((!s.crew.read_only).then(|| {
+            Button::new("Resume now")
+                .build(t)
+                .min_h(44.0)
+                .on_press(|s: &mut State| s.set_crew_paused(false))
+        }))
 }
 
 /// The host gave no Crew view, with its reason.
@@ -86,23 +99,27 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
                 .gap(8.0)
                 .child(avatar(s, t, m, ui::AvatarSize::Px32))
                 .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(
-                            text(m.name.clone())
-                                .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, 20.0))
-                                .color(t.colors.foreground),
-                        )
-                        .child(
-                            text(format!(
-                                "{}{}",
-                                m.job,
-                                if m.paused { " · Paused" } else { "" }
-                            ))
-                            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                            .color(t.colors.muted_foreground),
-                        ),
+                    (if phone {
+                        col()
+                    } else {
+                        row().items_center().gap(8.0)
+                    })
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(
+                        text(m.name.clone())
+                            .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, 20.0))
+                            .color(t.colors.foreground),
+                    )
+                    .child(
+                        text(format!(
+                            "{}{}",
+                            m.job,
+                            if m.paused { " · Paused" } else { "" }
+                        ))
+                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
+                        .color(t.colors.muted_foreground),
+                    ),
                 )
                 .child(
                     button("Back")
@@ -122,38 +139,60 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
             s.persist_crew();
         }));
     }
-    head = head.child(modes).child(
-        row()
-            .gap(4.0)
-            .child(
-                Button::new(if m.paused { "Resume" } else { "Pause" })
-                    .variant(ButtonVariant::Ghost)
-                    .disabled(locked)
-                    .build(t)
-                    .min_h(if phone { 44.0 } else { 32.0 })
-                    .key("crew-member-pause")
-                    .on_press(move |s: &mut State| s.pause_crew_member(&pause_id)),
-            )
-            .child(
-                Button::new("Edit role")
-                    .variant(ButtonVariant::Ghost)
-                    .disabled(locked)
-                    .build(t)
-                    .min_h(if phone { 44.0 } else { 32.0 })
-                    .key("crew-member-edit")
-                    .on_press(move |s: &mut State| s.edit_crew_member(Some(&edit_id))),
-            )
-            .child(
-                Button::new("Let go")
-                    .variant(ButtonVariant::Ghost)
-                    .disabled(locked)
-                    .build(t)
-                    .min_h(if phone { 44.0 } else { 32.0 })
-                    .key("crew-member-let-go")
-                    .on_press(move |s: &mut State| s.crew_ui.let_go = Some(go_id.clone())),
-            ),
+    head = head.child(modes.radius(8.0).fill(t.colors.muted)).child(
+        button(&format!("About {}", m.name))
+            .key("crew-member-about")
+            .on_press(|s: &mut State| s.crew_ui.about = !s.crew_ui.about),
     );
     out = out.child(head);
+    if s.crew_ui.about {
+        out = out
+            .child(
+                text(
+                    s.crew
+                        .roles
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| m.job.clone()),
+                )
+                .font(sans(16.0, 400.0, 24.0))
+                .color(t.colors.foreground)
+                .wrap()
+                .px(24.0)
+                .py(16.0),
+            )
+            .child(
+                row()
+                    .gap(4.0)
+                    .child(
+                        Button::new(if m.paused { "Resume" } else { "Pause" })
+                            .variant(ButtonVariant::Ghost)
+                            .disabled(locked)
+                            .build(t)
+                            .min_h(if phone { 44.0 } else { 32.0 })
+                            .key("crew-member-pause")
+                            .on_press(move |s: &mut State| s.pause_crew_member(&pause_id)),
+                    )
+                    .child(
+                        Button::new("Edit role")
+                            .variant(ButtonVariant::Ghost)
+                            .disabled(locked)
+                            .build(t)
+                            .min_h(if phone { 44.0 } else { 32.0 })
+                            .key("crew-member-edit")
+                            .on_press(move |s: &mut State| s.edit_crew_member(Some(&edit_id))),
+                    )
+                    .child(
+                        Button::new("Let go")
+                            .variant(ButtonVariant::Ghost)
+                            .disabled(locked)
+                            .build(t)
+                            .min_h(if phone { 44.0 } else { 32.0 })
+                            .key("crew-member-let-go")
+                            .on_press(move |s: &mut State| s.crew_ui.let_go = Some(go_id.clone())),
+                    ),
+            );
+    }
     match &s.crew.member_chat {
         MemberChat::Open { member_id, chat_id } if member_id == id => {
             let tab = super::today::chat_tab(chat_id);
@@ -168,7 +207,10 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
                 },
             ))
         }
-        MemberChat::Error { member_id, message } if member_id == id => {
+        MemberChat::Error {
+            member_id,
+            message: _,
+        } if member_id == id => {
             let id = id.to_owned();
             out.child(
                 col()
@@ -176,7 +218,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
                     .py(16.0)
                     .gap(12.0)
                     .child(
-                        text(message.clone())
+                        text("Your teammate’s conversation couldn’t open. Try again when the host is connected.")
                             .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
                             .color(t.colors.destructive)
                             .wrap(),
@@ -214,6 +256,13 @@ pub fn avatar(s: &State, t: &Tokens, m: &model::crew::CrewMemberView, size: ui::
     } else {
         None
     };
+    if let Some(key) = m.rest.get("avatar").and_then(serde_json::Value::as_str) {
+        return super::portraits::face(s, t, key, &m.name, size.px()).opacity(if m.paused {
+            0.5
+        } else {
+            1.0
+        });
+    }
     let mut avatar = ui::Avatar::new(&m.name).size(size).paused(m.paused);
     if let Some(status) = status {
         avatar = avatar.status(status);

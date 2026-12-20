@@ -17,6 +17,9 @@ pub(crate) const ROLE_TOO_LONG: &str =
 #[derive(Default)]
 pub struct Ui {
     pub editor: Option<Editor>,
+    pub about: bool,
+    pub pause_all: bool,
+    pub runs_open: bool,
     pub place_loaded: bool,
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
@@ -37,6 +40,7 @@ pub struct Editor {
     /// The sheet opened with only the start of ROLE.md, so its role is never sent.
     pub role_locked: bool,
     pub agent: String,
+    pub avatar: String,
     pub error: Option<String>,
     pub suggestion: Option<String>,
     pub saving: bool,
@@ -100,6 +104,7 @@ impl State {
             self.open_crew_page(CrewPage::Today);
             return;
         }
+        self.crew_ui.about = false;
         self.crew_ui.code_open = None;
         self.open_crew_page(CrewPage::Member { id: id.into() });
         self.request_crew_member_chat(id);
@@ -119,6 +124,24 @@ impl State {
         );
     }
 
+    pub(crate) fn crew_agents_loaded(&mut self) {
+        let preferred = self
+            .session
+            .composer
+            .agents
+            .iter()
+            .find(|a| {
+                a.id.to_lowercase().contains("claude") || a.name.to_lowercase().contains("claude")
+            })
+            .or_else(|| self.session.composer.agents.first())
+            .map(|a| a.id.clone());
+        if let Some(e) = &mut self.crew_ui.editor {
+            if e.agent.is_empty() && !e.saving && e.id.is_none() {
+                e.agent = preferred.unwrap_or_default();
+            }
+        }
+    }
+
     pub fn edit_crew_member(&mut self, id: Option<&str>) {
         if self.crew.read_only || !self.crew.loaded || self.crew_ui.mutation_pending {
             return;
@@ -134,7 +157,12 @@ impl State {
             self.session
                 .composer
                 .agents
-                .first()
+                .iter()
+                .find(|a| {
+                    a.id.to_lowercase().contains("claude")
+                        || a.name.to_lowercase().contains("claude")
+                })
+                .or_else(|| self.session.composer.agents.first())
                 .map(|a| a.id.clone())
                 .unwrap_or_default()
         } else {
@@ -158,6 +186,11 @@ impl State {
             role_opened: role,
             role_locked: id.is_some_and(|id| self.crew.truncated_roles.iter().any(|x| x == id)),
             agent,
+            avatar: member
+                .and_then(|m| m.rest.get("avatar"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| model::crew::next_avatar(&self.crew.members).to_owned()),
             error: None,
             suggestion: None,
             saving: false,
@@ -217,6 +250,7 @@ impl State {
                 .and_then(|id| self.crew.members.iter().find(|m| &m.id == id))
                 .and_then(|m| serde_json::to_value(m).ok())
                 .unwrap_or_else(|| json!({"id": id, "brain": {"agentId": e.agent}}));
+        member["avatar"] = json!(e.avatar);
         member["name"] = json!(e.name.text.trim());
         member["title"] = json!(e.title.text.trim());
         if member["brain"]["agentId"].as_str() != Some(e.agent.as_str()) {
@@ -249,6 +283,16 @@ impl State {
             payload,
             Pending::Crew(Call::Save { id, editor: true }),
         );
+    }
+
+    pub fn set_crew_paused(&mut self, paused: bool) {
+        if self.crew.read_only || self.crew_ui.mutation_pending {
+            return;
+        }
+        self.crew_ui.mutation_pending = true;
+        self.crew_ui.pause_all = false;
+        log::info!("[crew] changing whole crew pause");
+        self.call(WsRequestType::CrewSetPaused,json!({"pausedUntil": if paused {Some(crate::ids::now_ms() as u64 + 86_400_000)} else {None}}),Pending::Crew(Call::Save {id:String::new(),editor:false}));
     }
 
     pub fn pause_crew_member(&mut self, id: &str) {

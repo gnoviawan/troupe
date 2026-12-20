@@ -217,6 +217,7 @@ impl State {
         let configs = self.session.composer.agents.iter().filter_map(|a| a.raw.as_object().cloned()).collect();
         self.acp_step(model::acp::Event::AgentConfigsChanged(configs));
         self.import_agents_changed();
+        self.crew_agents_loaded();
     }
 
     /// `readLastSelectedAgentId`: the saved pick counts only when its mode is `acp`, and never

@@ -33,6 +33,8 @@ pub enum WorkspaceMode {
 pub enum CrewPage {
     #[default]
     Today,
+    Schedule,
+    Activity,
     Chat {
         session_id: String,
     },
@@ -365,6 +367,61 @@ pub fn member_slug(name: &str) -> String {
         slug.into()
     }
 }
+
+/// Bundled portrait keys. Unknown host keys keep their initials fallback.
+pub const AVATARS: [&str; 12] = [
+    "nina", "leo", "mia", "raka", "bima", "sari", "oki", "bagas", "dimas", "rani", "tari", "tomo",
+];
+
+pub fn next_avatar(members: &[CrewMemberView]) -> &'static str {
+    AVATARS
+        .into_iter()
+        .find(|key| {
+            !members
+                .iter()
+                .any(|m| m.rest.get("avatar").and_then(Value::as_str) == Some(*key))
+        })
+        .unwrap_or(AVATARS[0])
+}
+
+/// Hiring presets only describe work; the host still owns the hired member.
+pub const JOBS: [(&str, &str, &str); 7] = [
+    (
+        "Writer",
+        "sari",
+        "Write captions, product pages and the newsletter in our voice. Ask before publishing.",
+    ),
+    (
+        "Scheduler",
+        "oki",
+        "Help with bookings, reminders and the calendar. Ask before changing appointments.",
+    ),
+    (
+        "Orders",
+        "bagas",
+        "Help with orders, stock and couriers. Ask before changing an order.",
+    ),
+    (
+        "Website",
+        "dimas",
+        "Keep the shop site up to date. Ask before publishing changes.",
+    ),
+    (
+        "Designer",
+        "rani",
+        "Create promo images and menu boards. Ask before publishing.",
+    ),
+    (
+        "Researcher",
+        "tomo",
+        "Research prices and suppliers. Cite sources and ask before taking action.",
+    ),
+    (
+        "Custom",
+        "tari",
+        "Describe what this teammate will do. Ask before taking external actions.",
+    ),
+];
 
 /// Only accept a bounded slug from the host's explicit retry suggestion.
 pub fn suggested_id(message: &str) -> Option<String> {

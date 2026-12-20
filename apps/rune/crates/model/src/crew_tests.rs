@@ -278,6 +278,16 @@ fn a_failed_watch_makes_crew_unavailable_until_a_view_arrives() {
 }
 
 #[test]
+fn portrait_defaults_to_the_next_unused_key_and_preserves_unknown_keys() {
+    let members: Vec<CrewMemberView> = serde_json::from_value(
+        json!([{"id":"n","name":"Nina","avatar":"nina"},{"id":"x","name":"X","avatar":"unknown"}]),
+    )
+    .unwrap();
+    assert_eq!(next_avatar(&members), "leo");
+    assert_eq!(JOBS.iter().find(|j| j.0 == "Writer").unwrap().1, "sari");
+}
+
+#[test]
 fn code_rail_support_is_established_by_the_host_view() {
     let mut s = State::default();
     assert!(!s.code_rail_visible());

@@ -104,7 +104,39 @@ pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
         .h_full()
         .child(header)
         .child(super::member_view::banner(s, t, true))
-        .child(today::main_pane(s, t, true));
+        .child(today::main_pane(s, t, true))
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .px(16.0)
+                .py(8.0)
+                .border_sides([1.0, 0.0, 0.0, 0.0], t.colors.border)
+                .child(
+                    ui::Button::new("Today")
+                        .variant(ui::ButtonVariant::Ghost)
+                        .build(t)
+                        .min_h(44.0)
+                        .on_press(|s: &mut State| s.open_crew_page(model::crew::CrewPage::Today)),
+                )
+                .child(
+                    ui::Button::new("Crew")
+                        .variant(ui::ButtonVariant::Ghost)
+                        .build(t)
+                        .min_h(44.0)
+                        .on_press(|s: &mut State| s.open_drawer()),
+                )
+                .child(
+                    ui::Button::new("Schedule")
+                        .variant(ui::ButtonVariant::Ghost)
+                        .build(t)
+                        .min_h(44.0)
+                        .on_press(|s: &mut State| {
+                            s.open_crew_page(model::crew::CrewPage::Schedule)
+                        }),
+                ),
+        );
     if s.overlays.is_open(crate::DRAWER) {
         frame = frame.child(phone_drawer(s, t, layer));
     }
@@ -140,6 +172,8 @@ fn phone_title(s: &State) -> String {
             .map_or_else(|| "Teammate".to_owned(), |m| m.name.clone()),
         model::crew::CrewPage::Group { id } => id.clone(),
         model::crew::CrewPage::Today => "Today".to_owned(),
+        model::crew::CrewPage::Schedule => "Schedule".to_owned(),
+        model::crew::CrewPage::Activity => "Activity".to_owned(),
     }
 }
 
