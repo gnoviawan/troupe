@@ -1,0 +1,80 @@
+# U05: the connect flow on a fresh install against the real server. Pass screenshots:
+# - connect-welcome (Welcome), connect-pair-code (the pairing field filled),
+# - connect-paired (the connected screen: Online, Full control),
+# - connect-reconnecting (the strip after 10 s of a forced disconnect, counting seconds),
+#   connect-recovered (it clears on its own and the workspace is live again),
+# - connect-offline (30 s out of reach: "Can't reach" and the chats saved on this phone),
+#   connect-back (the server returns and the workspace comes back by itself).
+# Video U05-review.mp4 (logs artifact) runs from the connected screen to the end.
+# Policy off is not here: the fixture cannot turn remote access off on its server, so the
+# unit and screenshot tests cover it.
+appId: ${APP_ID}
+onFlowComplete:
+  # The server comes back even when a step fails, so later lanes find it up.
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/start
+---
+- runFlow: common/launch-fresh.yaml
+- assertVisible: "Continue with GitHub"
+- assertVisible: "I run my own server"
+- takeScreenshot: connect-welcome
+- runFlow: common/enable-cleartext.yaml
+- tapOn: "Pair with a code instead"
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /pair
+      OUTPUT: pair
+- tapOn: "Paste a link or code"
+- inputText: ${output.pair.link}
+- hideKeyboard
+- takeScreenshot: connect-pair-code
+- tapOn: "Connect"
+- extendedWaitUntil:
+    visible: "(?s).*is connected.*"
+    timeout: 60000
+- startRecording: U05-review
+- assertVisible: "(?s).*Full control.*"
+- takeScreenshot: connect-paired
+- tapOn: "Open chats"
+- extendedWaitUntil:
+    visible: "(?s).*switch project.*"
+    timeout: 30000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/restart?downMs=22000
+- extendedWaitUntil:
+    visible: "(?s)Reconnecting to .*"
+    timeout: 25000
+- takeScreenshot: connect-reconnecting
+- extendedWaitUntil:
+    notVisible: "(?s)Reconnecting to .*"
+    timeout: 90000
+- extendedWaitUntil:
+    visible: "(?s).*switch project.*"
+    timeout: 60000
+- takeScreenshot: connect-recovered
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/stop
+- extendedWaitUntil:
+    visible: "(?s).*Can.t reach.*"
+    timeout: 60000
+- assertVisible: "Saved on this phone"
+- takeScreenshot: connect-offline
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/start
+- extendedWaitUntil:
+    notVisible: "Saved on this phone"
+    timeout: 90000
+- extendedWaitUntil:
+    visible: "(?s).*switch project.*"
+    timeout: 30000
+- takeScreenshot: connect-back
+- stopRecording

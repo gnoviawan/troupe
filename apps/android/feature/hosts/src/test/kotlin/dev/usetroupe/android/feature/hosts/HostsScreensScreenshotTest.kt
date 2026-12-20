@@ -1,30 +1,21 @@
 package dev.usetroupe.android.feature.hosts
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.Text
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.PopoverAnchor
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.popoverAnchor
-import dev.usetroupe.android.core.design.TroupeIcons
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,8 +25,9 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Every screen and state of the hosts unit at 412x915 dp, dark (the PWA's default) plus a few light
- * captures. Names ending in `14a_` / `14b_` / `01_` mirror the PWA screenshots they are checked
- * against; the rest have no PWA capture and are named after the screen and state.
+ * captures. `01_` mirrors the PWA screenshot it is checked against; `a_` names follow the screens of
+ * mockup flow A (`ux-mobile-android/mockup/parts/a-onboarding.html`); the rest are named after the
+ * screen and state.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -56,22 +48,6 @@ class HostsScreensScreenshotTest {
     // --- 01 boot loading -------------------------------------------------------
     @Test
     fun bootLoading() = capture("01_boot_loading_dark") { BootLoadingScreen() }
-
-    // --- 14a / 14b transport banners ------------------------------------------
-    @Test
-    fun serverUnreachable15s() = capture("14a_server_unreachable_15s_dark") {
-        ChatBackdrop(HostsFakes.resumingBanner) { Transcript() }
-    }
-
-    @Test
-    fun serverUnreachable30s() = capture("14b_server_unreachable_30s_dark") {
-        ChatBackdrop(HostsFakes.reconnectingBanner) { Transcript() }
-    }
-
-    @Test
-    fun hostOfflinePill() = capture("14c_host_offline_dark") {
-        ChatBackdrop(HostsFakes.hostOfflineBanner) { Transcript() }
-    }
 
     // --- host picker -----------------------------------------------------------
     @Test
@@ -95,144 +71,86 @@ class HostsScreensScreenshotTest {
     @Test
     fun hostPickerDiagnostics() = capture("host_picker_failure_reason_dark") { HostPickerScreen(HostsFakes.pickerDiagnostics) {} }
 
-    // --- Connect sign-in gate --------------------------------------------------
+    // --- Getting connected (mockup flow A) -------------------------------------
     @Test
-    fun connectHosted() = capture("connect_sign_in_dark") { ConnectSignInScreen(HostsFakes.gateHosted) {} }
+    fun aWelcome() = capture("a_welcome_dark") { WelcomeScreen(HostsFakes.signIn) {} }
 
     @Test
-    fun connectHostedLight() = capture("connect_sign_in_light", dark = false) { ConnectSignInScreen(HostsFakes.gateHosted) {} }
+    fun aWelcomeLight() = capture("a_welcome_light", dark = false) { WelcomeScreen(HostsFakes.signIn) {} }
 
     @Test
-    fun connectBusy() = capture("connect_sign_in_busy_dark") { ConnectSignInScreen(HostsFakes.gateBusy) {} }
+    fun aWelcomeWaiting() = capture("a_welcome_waiting_dark") { WelcomeScreen(HostsFakes.signInWaiting) {} }
 
     @Test
-    fun connectWaiting() = capture("connect_sign_in_waiting_dark") { ConnectSignInScreen(HostsFakes.gateWaiting) {} }
+    fun aWelcomeError() = capture("a_welcome_error_dark") { WelcomeScreen(HostsFakes.signInError) {} }
 
     @Test
-    fun connectWaitingError() = capture("connect_sign_in_waiting_error_dark") { ConnectSignInScreen(HostsFakes.gateWaitingError) {} }
+    fun aNoComputers() = capture("a_no_computers_dark") { NoComputersScreen(HostsFakes.noComputers) {} }
 
     @Test
-    fun connectDirect() = capture("connect_sign_in_direct_dark") { ConnectSignInScreen(HostsFakes.gateDirect) {} }
-
-    @Test
-    fun connectDirectTokenError() = capture("connect_sign_in_direct_error_dark") {
-        ConnectSignInScreen(HostsFakes.gateDirectTokenError) {}
-    }
-
-    // --- Add host --------------------------------------------------------------
-    @Test
-    fun addHost() = capture("add_host_dark") { AddHostScreen(HostsFakes.addHost) {} }
-
-    @Test
-    fun addHostScanUnavailable() = capture("add_host_scan_unavailable_dark") {
-        AddHostScreen(HostsFakes.addHostScanUnavailable) {}
+    fun aAddComputer() = capture("a_add_computer_dark") {
+        AddHostScreen(HostsFakes.addComputer, HostsFakes.pairingEntry, {}, {})
     }
 
     @Test
-    fun manualUrl() = capture("add_host_manual_url_dark") { ManualUrlScreen(HostsFakes.manualUrl) {} }
-
-    @Test
-    fun manualUrlError() = capture("add_host_manual_url_error_dark") { ManualUrlScreen(HostsFakes.manualUrlError) {} }
-
-    @Test
-    fun pairingCode() = capture("add_host_pairing_code_dark") { PairingCodeScreen(HostsFakes.pairingCode) {} }
-
-    @Test
-    fun pairingCodeError() = capture("add_host_pairing_code_error_dark") {
-        PairingCodeScreen(HostsFakes.pairingCodeError) {}
-    }
-
-    // --- Scan QR ---------------------------------------------------------------
-    @Test
-    fun scanRationale() = capture("add_host_scan_rationale_dark") {
-        ScanQrScreen(HostsFakes.scanRationale, {}, preview = { m, _, _ -> FakeCameraPreview(m) })
+    fun aAddComputerServer() = capture("a_add_computer_server_dark") {
+        AddHostScreen(HostsFakes.addComputerServer, HostsFakes.pairingEntry, {}, {})
     }
 
     @Test
-    fun scanDenied() = capture("add_host_scan_denied_dark") {
-        ScanQrScreen(HostsFakes.scanDenied, {}, preview = { m, _, _ -> FakeCameraPreview(m) })
+    fun aAddComputerLink() = capture("a_add_computer_link_dark") {
+        AddHostScreen(HostsFakes.addComputerLink, HostsFakes.pairingEntry, {}, {})
     }
 
     @Test
-    fun scanLive() = capture("add_host_scan_live_dark") {
+    fun aPairCode() = capture("a_pair_code_dark") { PairingCodeScreen(HostsFakes.pairingEntry) {} }
+
+    @Test
+    fun aPairCodeAddress() = capture("a_pair_code_address_dark") { PairingCodeScreen(HostsFakes.pairingEntryAddress) {} }
+
+    @Test
+    fun aScan() = capture("a_scan_dark") {
         ScanQrScreen(HostsFakes.scanLive, {}, preview = { m, _, _ -> FakeCameraPreview(m) })
     }
 
     @Test
-    fun scanError() = capture("add_host_scan_error_dark") {
-        ScanQrScreen(HostsFakes.scanError, {}, preview = { m, _, _ -> FakeCameraPreview(m) })
+    fun aScanDenied() = capture("a_scan_denied_dark") {
+        ScanQrScreen(HostsFakes.scanDenied, {}, preview = { m, _, _ -> FakeCameraPreview(m) })
     }
 
     @Test
-    fun scanCameraUnavailable() = capture("add_host_scan_unavailable_dark") {
-        ScanQrScreen(HostsFakes.scanUnavailable, {}, preview = { m, _, _ -> FakeCameraPreview(m) })
-    }
-
-    // --- Device gates ----------------------------------------------------------
-    @Test
-    fun pendingWaiting() = capture("device_pending_waiting_dark") { DevicePendingScreen(HostsFakes.pendingWaiting) {} }
+    fun aDeviceWait() = capture("a_device_wait_dark") { DevicePendingScreen(HostsFakes.pendingWaiting) {} }
 
     @Test
-    fun pendingWaitingLight() = capture("device_pending_waiting_light", dark = false) {
-        DevicePendingScreen(HostsFakes.pendingWaiting) {}
-    }
+    fun aDeviceWaitOtherWay() = capture("a_device_wait_other_way_dark") { DevicePendingScreen(HostsFakes.pendingOtherWay) {} }
 
     @Test
-    fun pendingCancelling() = capture("device_pending_cancelling_dark") {
-        DevicePendingScreen(HostsFakes.pendingWaitingNoCode) {}
-    }
+    fun aDeviceWaitRejected() = capture("a_device_wait_rejected_dark") { DevicePendingScreen(HostsFakes.pendingRejected) {} }
 
     @Test
-    fun pendingRejected() = capture("device_pending_rejected_dark") { DevicePendingScreen(HostsFakes.pendingRejected) {} }
+    fun aPaired() = capture("a_paired_dark") { PairedScreen(HostsFakes.pairedConnected) {} }
 
     @Test
-    fun policyOff() = capture("remote_policy_off_dark") { RemotePolicyOffScreen(HostsFakes.policyOff) {} }
+    fun aPairedLight() = capture("a_paired_light", dark = false) { PairedScreen(HostsFakes.pairedConnected) {} }
 
     @Test
-    fun policyOffChecking() = capture("remote_policy_off_checking_dark") {
-        RemotePolicyOffScreen(HostsFakes.policyOffChecking) {}
-    }
-
-    // --- Offline host ----------------------------------------------------------
-    @Test
-    fun offlineHost() = capture("offline_host_dark") { OfflineHostScreen(HostsFakes.offlineScreen) {} }
+    fun aPairedConnecting() = capture("a_paired_connecting_dark") { PairedScreen(HostsFakes.pairedConnecting) {} }
 
     @Test
-    fun offlineHostReader() = capture("offline_host_reader_dark") {
-        OfflineHostScreen(HostsFakes.offlineScreen.copy(chats = HostsFakes.offlineChatsReader)) {}
-    }
-
-    @Test
-    fun offlineHostNeedsPairing() = capture("offline_host_needs_pairing_dark") {
-        OfflineHostScreen(HostsFakes.offlineScreen.copy(chats = HostsFakes.offlineChatsNeedsPairing)) {}
-    }
-
-    @Test
-    fun offlineHostReconnecting() = capture("offline_host_reconnecting_dark") {
-        OfflineHostScreen(HostsFakes.offlineScreen.copy(chats = HostsFakes.offlineChatsReconnecting)) {}
-    }
-
-    @Test
-    fun offlineHostLoading() = capture("offline_host_loading_dark") {
-        OfflineHostScreen(HostsFakes.offlineScreen.copy(chats = HostsFakes.offlineChatsLoading)) {}
-    }
-
-    @Test
-    fun offlineHostEmpty() = capture("offline_host_empty_dark") {
-        OfflineHostScreen(HostsFakes.offlineScreen.copy(chats = HostsFakes.offlineChatsEmpty)) {}
-    }
-
-    @Test
-    fun offlineHostError() = capture("offline_host_error_dark") { OfflineHostScreen(HostsFakes.offlineScreenError) {} }
-
-    @Test
-    fun offlineHostPicker() {
-        composeRule.setContent {
-            TroupeTheme(dark = true, reducedMotion = true) { OfflineHostScreen(HostsFakes.offlineScreen, HostsFakes.picker) {} }
+    fun aReconnectingStrip() = capture("a_reconnecting_strip_dark") {
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            ReconnectStrip(HostsFakes.reconnectStrip, {})
         }
-        composeRule.onNodeWithContentDescription("Switch host:", substring = true).performClick()
-        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/offline_host_picker_dark.png")
     }
+
+    @Test
+    fun aOffline() = capture("a_offline_dark") { OfflineHostScreen(HostsFakes.offlineScreen) {} }
+
+    @Test
+    fun aOfflineCantReach() = capture("a_offline_cant_reach_dark") { OfflineHostScreen(HostsFakes.offlineCantReach) {} }
+
+    @Test
+    fun aPolicyOff() = capture("a_policy_off_dark") { RemotePolicyOffScreen(HostsFakes.policyOff) {} }
 
     // --- Host picker popover (the drawer's) -----------------------------------
     @Composable
@@ -303,58 +221,4 @@ class HostsScreensScreenshotTest {
 
     @Test
     fun projectEmpty() = capture("first_run_project_empty_dark") { FirstRunScreen(HostsFakes.projectEmpty) {} }
-}
-
-/**
- * A stand-in chat panel so the transport pill and the resuming row are checked in place. The real
- * header and transcript belong to the shell and transcript units; only their silhouette matters
- * here.
- */
-@Composable
-private fun ChatBackdrop(banner: ConnectionBannerUiState, transcript: @Composable () -> Unit) {
-    val colors = TroupeTheme.colors
-    Column(Modifier.fillMaxSize().background(colors.background)) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            dev.usetroupe.android.core.design.TroupeIconButton(TroupeIcons.Menu, "Open menu", onClick = {}, iconSize = 20.dp)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "[SUBAGENTS:60] Review t…",
-                    style = TroupeTheme.typography.sheetRowTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
-                    color = colors.foreground,
-                )
-                Text("webapp-16bf · main", style = TroupeTheme.typography.caption, color = colors.mutedForeground)
-            }
-            dev.usetroupe.android.core.design.TroupeIconButton(TroupeIcons.ChatEdit, "New chat", onClick = {}, iconSize = 20.dp)
-            dev.usetroupe.android.core.design.TroupeIconButton(TroupeIcons.MoreHorizontal, "More", onClick = {}, iconSize = 20.dp)
-        }
-        ConnectionBanner(banner) { transcript() }
-    }
-}
-
-@Composable
-private fun Transcript() {
-    val colors = TroupeTheme.colors
-    Column(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), contentAlignment = Alignment.CenterEnd) {
-            Text(
-                "[SUBAGENTS:60] Review the auth flow with two reviewers",
-                style = TroupeTheme.typography.body,
-                color = colors.foreground,
-                textAlign = TextAlign.Start,
-                modifier = Modifier
-                    .background(colors.secondary, dev.usetroupe.android.core.design.TroupeRadii.XlShape)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            )
-        }
-        Text(
-            "Both reviewers finished. The store has one stale selector; the host is clean.",
-            style = TroupeTheme.typography.body,
-            color = colors.foreground,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-    }
 }

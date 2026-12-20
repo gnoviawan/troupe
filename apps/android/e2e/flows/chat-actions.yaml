@@ -173,17 +173,22 @@ appId: ${APP_ID}
 # a chat row offers no Rename or Delete.
 - runFlow: common/launch-fresh.yaml
 - runFlow: common/enable-cleartext.yaml
-- tapOn: "Pair a computer with a code instead"
-- tapOn: "Enter pairing code"
+- tapOn: "Pair with a code instead"
 - runScript:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /pair?access=view-only
       OUTPUT: pair
-- tapOn: "Paste pairing code"
+- tapOn: "Paste a link or code"
 - inputText: ${output.pair.link}
 - hideKeyboard
 - tapOn: "Connect"
+# The connected screen says what a view-only phone can do.
+- extendedWaitUntil:
+    visible: "(?s).*View only.*"
+    timeout: 60000
+- takeScreenshot: viewonly-connected
+- tapOn: "Open chats"
 - extendedWaitUntil:
     visible: "beta-service, switch project"
     timeout: 60000

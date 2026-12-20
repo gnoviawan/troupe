@@ -4,9 +4,9 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,10 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.SnapshotStateList
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,23 +51,24 @@ import dev.usetroupe.android.feature.chat.work.TranscriptWorkRow
 import dev.usetroupe.android.feature.chat.work.agentText
 import dev.usetroupe.android.feature.hosts.AddHostScreen
 import dev.usetroupe.android.feature.hosts.BootLoadingScreen
-import dev.usetroupe.android.feature.hosts.ConnectSignInScreen
-import dev.usetroupe.android.feature.hosts.ConnectionBanner
 import dev.usetroupe.android.feature.hosts.DevicePendingScreen
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.hosts.HostPickerPopover
 import dev.usetroupe.android.feature.hosts.HostPickerScreen
-import dev.usetroupe.android.feature.hosts.ManualUrlScreen
+import dev.usetroupe.android.feature.hosts.NoComputersScreen
 import dev.usetroupe.android.feature.hosts.OfflineHostScreen
+import dev.usetroupe.android.feature.hosts.PairedScreen
 import dev.usetroupe.android.feature.hosts.PairingCodeScreen
+import dev.usetroupe.android.feature.hosts.ReconnectStrip
 import dev.usetroupe.android.feature.hosts.RemotePolicyOffScreen
 import dev.usetroupe.android.feature.hosts.ScanQrEvent
 import dev.usetroupe.android.feature.hosts.ScanQrScreen
+import dev.usetroupe.android.feature.hosts.WelcomeScreen
 import dev.usetroupe.android.feature.hosts.openAppSettings
 import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
 import dev.usetroupe.android.feature.projects.shell.MobileShellScreen
+import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellSheet
-import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsScreen
 import dev.usetroupe.android.ui.ChatNav
 import dev.usetroupe.android.ui.ChatViewModel
@@ -94,12 +92,6 @@ class AppViewModels(
     val launcher: LauncherViewModel,
     val settings: SettingsViewModel,
 )
-
-/** Copy the app adds around the feature screens. */
-object AppCopy {
-    /** Under the sign-in screen: pairing needs no Connect account. */
-    const val PAIR_INSTEAD = "Pair a computer with a code instead"
-}
 
 /**
  * The single-activity navigation: the gate picks the root (sign in, no hosts, or the workspace),
@@ -142,14 +134,17 @@ fun TroupeApp(
                     HostsNav.AddHost -> set(BackStack.push(stack, Route.AddHost))
                     HostsNav.ScanQr -> set(BackStack.push(stack, Route.ScanQr))
                     HostsNav.PairingCode -> set(BackStack.push(stack, Route.PairingCode))
-                    HostsNav.ManualUrl -> set(BackStack.push(stack, Route.ManualUrl))
                     HostsNav.Settings -> set(BackStack.push(stack, Route.Settings))
                     HostsNav.Back -> set(BackStack.pop(stack))
                     HostsNav.BackToShell -> set(BackStack.toRoot(stack))
+                    HostsNav.Paired -> set(BackStack.paired(stack))
+                    HostsNav.AddAnother -> set(BackStack.addAnother(stack))
+                    HostsNav.SwitchComputer -> vms.shell.onEvent(ShellEvent.OpenHostSwitcher)
                 }
             }
         }
         launch { vms.hosts.clipboard.collect { copy(context, it) } }
+        launch { vms.hosts.share.collect { share(context, it) } }
         launch {
             vms.shell.nav.collect { nav ->
                 when (nav) {
@@ -217,23 +212,27 @@ fun TroupeApp(
             NavEntry(route) {
                 when (route) {
                     Route.Loading -> BootLoadingScreen()
-                    Route.SignIn -> SignInRoute(
-                        hosts = vms.hosts,
-                        onPair = { set(BackStack.push(stack, Route.AddHost)) },
-                        onSettings = { set(BackStack.push(stack, Route.Settings)) },
-                    )
+                    Route.SignIn -> {
+                        val state by vms.hosts.signInState.collectAsStateWithLifecycle()
+                        WelcomeScreen(state, vms.hosts::onSignIn)
+                    }
                     Route.NoHosts -> {
-                        val picker by vms.hosts.picker.collectAsStateWithLifecycle()
-                        HostPickerScreen(picker) { vms.hosts.onPicker(it) }
+                        val state by vms.hosts.noComputers.collectAsStateWithLifecycle()
+                        NoComputersScreen(state, vms.hosts::onNoComputers)
                     }
                     Route.Shell, is Route.Chat, is Route.Launcher -> Workspace(vms, route, shellState.project?.id)
                     Route.AddHost -> {
                         val state by vms.hosts.addHost.collectAsStateWithLifecycle()
-                        AddHostScreen(state, vms.hosts::onAddHost)
+                        val entry by vms.hosts.code.collectAsStateWithLifecycle()
+                        AddHostScreen(state, entry, vms.hosts::onAddHost, vms.hosts::onPairingCode)
                     }
-                    Route.ManualUrl -> {
-                        val state by vms.hosts.manual.collectAsStateWithLifecycle()
-                        ManualUrlScreen(state, vms.hosts::onManualUrl)
+                    Route.Paired -> {
+                        val state by vms.hosts.paired.collectAsStateWithLifecycle()
+                        // The link needs the user (pairing, policy, refusal): the shell's cover says what to do.
+                        when (val s = state) {
+                            null -> LaunchedEffect(Unit) { set(BackStack.toRoot(stack)) }
+                            else -> PairedScreen(s, vms.hosts::onPaired)
+                        }
                     }
                     Route.PairingCode -> {
                         val state by vms.hosts.code.collectAsStateWithLifecycle()
@@ -275,14 +274,22 @@ private fun Workspace(vms: AppViewModels, route: Route, activeProjectId: String?
                 HostCover.None -> Unit
                 is HostCover.Pending -> DevicePendingScreen(c.state, vms.hosts::onPending)
                 is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, vms.hosts::onPolicyOff)
-                is HostCover.Offline -> OfflineHostScreen(c.state, picker, vms.hosts::onPicker, vms.hosts::onOffline)
+                is HostCover.Offline -> OfflineHostScreen(c.state, vms.hosts::onOffline)
             }
+            val coverPicker by vms.hosts.coverPicker.collectAsStateWithLifecycle()
+            if (cover != HostCover.None && coverPicker) HostPickerScreen(picker, overlay = true) { vms.hosts.onPicker(it) }
         },
     ) {
-        when (route) {
-            is Route.Chat -> ChatPane(vms.chat)
-            is Route.Launcher -> LauncherPane(vms.launcher, route.projectId)
-            else -> LauncherPane(vms.launcher, activeProjectId)
+        val strip by vms.hosts.strip.collectAsStateWithLifecycle()
+        Column(Modifier.fillMaxSize()) {
+            ReconnectStrip(strip, vms.hosts::onStrip, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp))
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (route) {
+                    is Route.Chat -> ChatPane(vms.chat)
+                    is Route.Launcher -> LauncherPane(vms.launcher, route.projectId)
+                    else -> LauncherPane(vms.launcher, activeProjectId)
+                }
+            }
         }
     }
 }
@@ -307,23 +314,22 @@ private fun ChatPane(chat: ChatViewModel) {
     val transcript by chat.transcript.collectAsStateWithLifecycle()
     val composer by chat.composer.collectAsStateWithLifecycle()
     val work by chat.work.collectAsStateWithLifecycle()
-    // The rail fades out while the keyboard is up or the reconnect pill shows (`ChatStatusChips.tsx`).
+    // The rail fades out while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
+    // The reconnect strip above the pane says why; nothing is drawn over the transcript.
     val railHidden = WindowInsets.isImeVisible || banner.transport != null
-    ConnectionBanner(banner) {
-        ChatWorkScreen(
-            state = if (railHidden) work.copy(rail = work.rail.copy(hidden = true)) else work,
-            onEvent = chat::onWork,
-        ) {
-            // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
-            // transcript must not pad for it again.
-            ChatTranscriptScreen(
-                state = transcript,
-                onEvent = chat::onTranscript,
-                modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
-                agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
-                composer = { ChatComposer(composer, chat::onComposer) },
-            )
-        }
+    ChatWorkScreen(
+        state = if (railHidden) work.copy(rail = work.rail.copy(hidden = true)) else work,
+        onEvent = chat::onWork,
+    ) {
+        // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
+        // transcript must not pad for it again.
+        ChatTranscriptScreen(
+            state = transcript,
+            onEvent = chat::onTranscript,
+            modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
+            agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
+            composer = { ChatComposer(composer, chat::onComposer) },
+        )
     }
     ComposerOverlays(composer, chat::onComposer)
 }
@@ -372,30 +378,6 @@ private fun LauncherPane(launcher: LauncherViewModel, projectId: String?) {
 }
 
 @Composable
-private fun SignInRoute(hosts: HostsViewModel, onPair: () -> Unit, onSettings: () -> Unit) {
-    val state by hosts.signInState.collectAsStateWithLifecycle()
-    val colors = TroupeTheme.colors
-    Box(Modifier.fillMaxSize()) {
-        ConnectSignInScreen(state, hosts::onSignIn)
-        Column(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            for ((label, onClick) in listOf(AppCopy.PAIR_INSTEAD to onPair, SettingsCopy.ENTRY to onSettings)) {
-                Text(
-                    text = label,
-                    color = colors.mutedForeground,
-                    style = TroupeTheme.typography.body,
-                    modifier = Modifier
-                        .clickable(role = Role.Button, onClick = onClick)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun ScanRoute(hosts: HostsViewModel, preview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)?) {
     val context = LocalContext.current
     val state by hosts.scan.collectAsStateWithLifecycle()
@@ -421,6 +403,11 @@ private fun ScanRoute(hosts: HostsViewModel, preview: (@Composable (Modifier, Bo
 @Composable
 private fun Blank() {
     Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background))
+}
+
+private fun share(context: Context, text: String) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
 private fun copy(context: Context, text: String) {

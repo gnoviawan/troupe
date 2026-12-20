@@ -1,14 +1,18 @@
-# A fresh install paired over http://10.0.2.2 with plain LAN connections allowed,
-# ending in the workspace (the header's project switcher is on screen).
+# A fresh install paired over http://10.0.2.2 with plain LAN connections allowed: the
+# connected screen, then "Open chats" to the workspace (the header's project switcher).
 appId: ${APP_ID}
 ---
 - runFlow: launch-fresh.yaml
 - runFlow: enable-cleartext.yaml
 - runFlow: pair-with-link.yaml
 - extendedWaitUntil:
-    visible: "(?s).*switch project.*"
+    visible: "(?s).*is connected.*"
     timeout: 60000
 - runScript:
     file: ../scripts/mark.js
     env:
       MARK: paired
+- tapOn: "Open chats"
+- extendedWaitUntil:
+    visible: "(?s).*switch project.*"
+    timeout: 30000

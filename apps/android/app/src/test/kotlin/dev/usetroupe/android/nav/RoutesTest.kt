@@ -8,7 +8,7 @@ import org.junit.Test
 class RoutesTest {
     private val all = listOf(
         Route.Loading, Route.SignIn, Route.NoHosts, Route.Shell, Route.Chat("c1"), Route.Launcher("p1"), Route.Launcher(null),
-        Route.AddHost, Route.ScanQr, Route.PairingCode, Route.ManualUrl,
+        Route.AddHost, Route.ScanQr, Route.PairingCode, Route.Paired,
         Route.Subagent("c1", "termul-subagent:a|b"), Route.Diff("c1", "/src/a b|c.ts"), Route.Diff("c1", "/src/x.ts", "toolu_1"),
     )
 
@@ -19,10 +19,24 @@ class RoutesTest {
 
     @Test
     fun theGateReplacesTheRootAndKeepsWhatIsAboveTheSameRoot() {
-        assertEquals(listOf(Route.Shell), BackStack.forGate(listOf(Route.SignIn, Route.AddHost), Gate.Shell))
+        assertEquals(listOf(Route.Shell), BackStack.forGate(listOf(Route.Loading), Gate.Shell))
         val inChat = listOf(Route.Shell, Route.Chat("c1"))
         assertEquals(inChat, BackStack.forGate(inChat, Gate.Shell))
         assertEquals(listOf(Route.Loading), BackStack.forGate(emptyList(), Gate.Loading))
+    }
+
+    @Test
+    fun aFirstComputerLandsOnTheConnectedScreenHoweverItWasAdded() {
+        val viaCode = listOf(Route.SignIn, Route.PairingCode)
+        val viaGitHub = listOf(Route.NoHosts)
+        val expected = listOf(Route.Shell, Route.Paired)
+        assertEquals(expected, BackStack.forGate(viaCode, Gate.Shell))
+        assertEquals(expected, BackStack.forGate(viaGitHub, Gate.Shell))
+        // The add flow's own "paired" step and the gate flip converge in either order.
+        assertEquals(expected, BackStack.forGate(BackStack.paired(viaCode), Gate.Shell))
+        assertEquals(expected, BackStack.paired(BackStack.forGate(viaCode, Gate.Shell)))
+        assertEquals(expected, BackStack.paired(listOf(Route.Shell, Route.Chat("c1"), Route.AddHost, Route.ScanQr)))
+        assertEquals(listOf(Route.Shell, Route.AddHost), BackStack.addAnother(expected))
     }
 
     @Test

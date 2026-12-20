@@ -4,12 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -17,31 +17,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.usetroupe.android.core.design.PopoverAnchor
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
@@ -53,108 +47,148 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.fadeEnd
 import dev.usetroupe.android.core.design.hairlineBottom
 import dev.usetroupe.android.core.design.hairlineTop
-import dev.usetroupe.android.core.design.popoverAnchor
 
 /**
- * `components/OfflineHostScreen.tsx`: the full screen a phone shows when its host cannot be
- * reached, with the cached chats it can still read and one way back (Reconnect, or Pair again when
- * the host no longer accepts this device's key).
+ * The computer is offline or out of reach (a-offline): a strip that says why in the muted tone
+ * (warning only when the phone must pair again), one tap to a computer that works, then the chats
+ * saved on this phone in M5's read-only list.
  *
- * The PWA has no safe-area padding because the browser supplies it; on Android the root takes the
- * system bar and cutout insets and keeps the PWA's 24dp sides and 32dp top/bottom.
- *
- * The host button opens the computer picker as a popover under it ([HostPickerPopover]), as the
- * PWA's `HostSwitcher` does here. [onPicker] returns true when an event closes the picker.
+ * The root takes the safe-drawing insets because the screen covers the workspace.
  */
 @Composable
-fun OfflineHostScreen(
-    state: OfflineHostUiState,
-    picker: HostPickerUiState = HostPickerUiState(),
-    onPicker: (HostPickerEvent) -> Boolean = { true },
-    onEvent: (OfflineHostEvent) -> Unit,
-) {
-    var pickerOpen by rememberSaveable { mutableStateOf(false) }
-    val anchor = remember { PopoverAnchor() }
-    Box(Modifier.fillMaxSize()) {
-        OfflineHostContent(state, anchor, onOpenPicker = { pickerOpen = true }, onEvent = onEvent)
-        HostPickerPopover(
-            visible = pickerOpen,
-            anchor = anchor,
-            state = picker,
-            onEvent = { event -> if (onPicker(event)) pickerOpen = false },
-        )
-    }
-}
-
-@Composable
-private fun OfflineHostContent(
-    state: OfflineHostUiState,
-    anchor: PopoverAnchor,
-    onOpenPicker: () -> Unit,
-    onEvent: (OfflineHostEvent) -> Unit,
-) {
+fun OfflineHostScreen(state: OfflineHostUiState, onEvent: (OfflineHostEvent) -> Unit) {
     val colors = TroupeTheme.colors
-    val insets = WindowInsets.safeDrawing.asPaddingValues()
     Column(
         Modifier
             .fillMaxSize()
             .background(colors.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .verticalScroll(rememberScrollState())
-            .padding(
-                start = 24.dp + insets.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
-                end = 24.dp + insets.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
-                top = 32.dp + insets.calculateTopPadding(),
-                bottom = 32.dp + insets.calculateBottomPadding(),
-            ),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(
-            Modifier.fillMaxWidth().widthIn(max = 512.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        OfflineStrip(state, onEvent)
+        if (state.error != null) FormError(state.error, Modifier.padding(horizontal = 4.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                Modifier.fillMaxWidth().hairlineBottom(colors.border).padding(bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = state.hostName,
-                        style = TroupeTheme.typography.sheetTitle.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.foreground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = HostsCopy.OFFLINE_SUBTITLE,
-                        style = TroupeTheme.typography.caption,
-                        color = colors.mutedForeground,
-                    )
-                }
-                Box(Modifier.width(192.dp)) {
-                    HostSwitcherButton(
-                        label = state.activeHostLabel ?: state.hostName,
-                        onClick = onOpenPicker,
-                        modifier = Modifier.popoverAnchor(anchor),
-                    )
-                }
-            }
+            Text(
+                text = ConnectCopy.SAVED_ON_PHONE,
+                style = TroupeTheme.typography.caption.copy(fontWeight = FontWeight.Medium),
+                color = colors.mutedForeground,
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            Text(ConnectCopy.READ_ONLY, style = TroupeTheme.typography.caption, color = colors.mutedForeground)
+        }
+        OfflineHostChatsSection(
+            state = state.chats,
+            onEvent = { onEvent(OfflineHostEvent.Chats(it)) },
+            showBanner = false,
+        )
+    }
+}
 
-            if (state.error != null) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(TroupeRadii.MdShape)
-                        .background(colors.destructive.copy(alpha = 0.1f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Text(state.error, style = TroupeTheme.typography.caption, color = colors.destructive)
-                }
-            }
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OfflineStrip(state: OfflineHostUiState, onEvent: (OfflineHostEvent) -> Unit) {
+    val colors = TroupeTheme.colors
+    val type = TroupeTheme.typography
+    val host = state.hostName
+    val why = state.why
+    val needsPairing = why is OfflineWhy.NeedsPairing
+    val icon = when (why) {
+        is OfflineWhy.Offline -> TroupeIcons.Plug
+        is OfflineWhy.CantReach -> TroupeIcons.WifiOff
+        OfflineWhy.NeedsPairing -> TroupeIcons.KeyRound
+        is OfflineWhy.Refused -> TroupeIcons.ShieldAlert
+    }
+    val title = when (why) {
+        is OfflineWhy.Offline -> ConnectCopy.isOffline(host)
+        is OfflineWhy.CantReach -> ConnectCopy.cantReach(host)
+        OfflineWhy.NeedsPairing -> ConnectCopy.needsPairing(host)
+        is OfflineWhy.Refused -> ConnectCopy.refused(host)
+    }
+    val detail = when (why) {
+        is OfflineWhy.Offline -> ConnectCopy.offlineBody(host)
+        is OfflineWhy.CantReach -> why.reason ?: ConnectCopy.NOT_ANSWERING
+        OfflineWhy.NeedsPairing -> ConnectCopy.KEY_NOT_ACCEPTED
+        is OfflineWhy.Refused -> why.message
+    }
+    val seen = (why as? OfflineWhy.Offline)?.lastSeenLabel
+    val recover: Pair<String, OfflineHostEvent> = if (needsPairing) {
+        ConnectCopy.PAIR_AGAIN to OfflineHostEvent.PairAgain
+    } else {
+        ConnectCopy.RETRY to OfflineHostEvent.Retry
+    }
+    val recoverIcon = if (needsPairing) TroupeIcons.KeyRound else TroupeIcons.RefreshCw
 
-            OfflineHostChatsSection(
-                state = state.chats,
-                onEvent = { onEvent(OfflineHostEvent.Chats(it)) },
+    ConnectStrip(if (needsPairing) StripTone.Warning else StripTone.Muted) {
+        Row(
+            Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (needsPairing) colors.warning else colors.mutedForeground,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = title,
+                style = type.body.copy(fontWeight = FontWeight.Medium),
+                color = colors.foreground,
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            if (seen != null) {
+                Text(ConnectCopy.seenAgo(seen), style = type.caption, color = colors.mutedForeground, maxLines = 1)
+            }
+        }
+        Text(detail, style = connectBodyStyle(), color = colors.secondaryForeground)
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val switchTo = state.switchTo
+            if (switchTo != null) {
+                TroupeButton(
+                    text = ConnectCopy.switchTo(switchTo.name),
+                    onClick = { onEvent(OfflineHostEvent.SwitchHost(switchTo.id)) },
+                    variant = TroupeButtonVariant.Primary,
+                    size = TroupeButtonSize.Touch,
+                    leadingIcon = TroupeIcons.ArrowRightLeft,
+                )
+                TroupeButton(
+                    text = recover.first,
+                    onClick = { onEvent(recover.second) },
+                    variant = TroupeButtonVariant.Ghost,
+                    size = TroupeButtonSize.Touch,
+                    leadingIcon = recoverIcon,
+                )
+            } else {
+                TroupeButton(
+                    text = recover.first,
+                    onClick = { onEvent(recover.second) },
+                    variant = TroupeButtonVariant.Primary,
+                    size = TroupeButtonSize.Touch,
+                    leadingIcon = recoverIcon,
+                )
+                TroupeButton(
+                    text = ConnectCopy.SWITCH_COMPUTER,
+                    onClick = { onEvent(OfflineHostEvent.SwitchComputer) },
+                    variant = TroupeButtonVariant.Ghost,
+                    size = TroupeButtonSize.Touch,
+                    leadingIcon = TroupeIcons.ArrowRightLeft,
+                )
+            }
+            TroupeButton(
+                text = if (state.logCopied) ConnectCopy.COPIED else ConnectCopy.DETAILS,
+                onClick = { onEvent(OfflineHostEvent.CopyLog) },
+                variant = TroupeButtonVariant.Ghost,
+                size = TroupeButtonSize.Touch,
+                leadingIcon = if (state.logCopied) TroupeIcons.Check else TroupeIcons.Copy,
             )
         }
     }
@@ -189,12 +223,16 @@ fun HostSwitcherButton(label: String, onClick: () -> Unit, modifier: Modifier = 
     }
 }
 
-/** `components/OfflineHostChats.tsx:77-221`: banner, cached list or in-place reader, archive note. */
+/**
+ * `components/OfflineHostChats.tsx:77-221`: banner, cached list or in-place reader, archive note.
+ * [showBanner] false leaves the banner to a screen that says why on its own ([OfflineHostScreen]).
+ */
 @Composable
 fun OfflineHostChatsSection(
     state: OfflineHostChatsUi,
     onEvent: (OfflineHostChatsEvent) -> Unit,
     modifier: Modifier = Modifier,
+    showBanner: Boolean = true,
 ) {
     val colors = TroupeTheme.colors
     Column(
@@ -205,7 +243,7 @@ fun OfflineHostChatsSection(
             },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OfflineBanner(state, onEvent)
+        if (showBanner) OfflineBanner(state, onEvent)
 
         when {
             state.reader != null -> CachedChatReader(state.reader, onEvent)
@@ -436,10 +474,4 @@ private fun CachedChatReader(reader: CachedChatReaderUi?, onEvent: (OfflineHostC
             }
         }
     }
-}
-
-/** A 6dp dot used by banners; kept local because `:core:design` has no dot primitive yet. */
-@Composable
-fun StatusDot(color: androidx.compose.ui.graphics.Color, size: androidx.compose.ui.unit.Dp = 6.dp) {
-    Box(Modifier.size(size).background(color, CircleShape))
 }

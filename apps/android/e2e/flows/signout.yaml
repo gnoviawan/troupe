@@ -1,4 +1,4 @@
-# M5 lane 4: sign out. Pass: the app returns to sign in (signout.png) and stays there after a
+# M5 lane 4: sign out. Pass: the app returns to Welcome (signout.png) and stays there after a
 # restart, because the stored hosts and session are gone.
 appId: ${APP_ID}
 ---
@@ -13,14 +13,14 @@ appId: ${APP_ID}
     text: "Sign out"
     below: "Sign out of Troupe.*"
 - extendedWaitUntil:
-    visible: "Pair a computer with a code instead"
+    visible: "Pair with a code instead"
     timeout: 30000
 - takeScreenshot: signout
 - launchApp:
     appId: ${APP_ID}
     stopApp: true
 - extendedWaitUntil:
-    visible: "Pair a computer with a code instead"
+    visible: "Pair with a code instead"
     timeout: 30000
 - assertNotVisible: "(?s).*switch project.*"
 - takeScreenshot: signout-restart

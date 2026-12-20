@@ -16,7 +16,7 @@ appId: ${APP_ID}
     file: ../scripts/control.js
     env:
       PATH_AND_QUERY: /server/stop
-# The offline screen covers the shell after 10 s of retrying (the web client's budget).
+# The saved chats cover the shell after 30 s of retrying (the reconnect escalation).
 - extendedWaitUntil:
-    visible: "Offline - showing saved chats"
-    timeout: 45000
+    visible: "Saved on this phone"
+    timeout: 60000

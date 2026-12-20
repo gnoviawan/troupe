@@ -169,9 +169,12 @@ object HostsLogic {
         data object Invalid : AddHostInput
     }
 
-    /** Parse a pasted pairing link or a manual server address (`HostSwitcher.tsx:566-591`). */
+    /**
+     * Parse a pasted pairing link or a manual server address (`HostSwitcher.tsx:566-591`). A bare
+     * host name with a dot or a port (`box.example.com`, `studio.local:8188`) gets `https://`.
+     */
     fun parseAddHostInput(raw: String): AddHostInput {
-        val text = raw.trim()
+        val text = raw.trim().let { if (BARE_HOST.matches(it)) "https://$it" else it }
         if (text.isEmpty()) return AddHostInput.Invalid
         if (!text.startsWith("http://", ignoreCase = true) &&
             !text.startsWith("https://", ignoreCase = true)
@@ -218,6 +221,8 @@ object HostsLogic {
      * A pairing secret is 32 random bytes as base64url (`pairing.rs:394-397`), so 43 characters.
      * A pasted code may carry surrounding whitespace; anything shorter than 40 cannot be one.
      */
+    private val BARE_HOST = Regex("^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*(\\.[A-Za-z]{2,}|:[0-9]{1,5})(:[0-9]{1,5})?(/\\S*)?$")
+
     fun pairingCodeValid(code: String): Boolean {
         val text = code.trim()
         return text.length in 40..64 && Regex("^[A-Za-z0-9_-]+$").matches(text)

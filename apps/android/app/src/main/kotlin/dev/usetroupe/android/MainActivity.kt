@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
             val dark = c.appearance.mode.collectAsStateWithLifecycle().value == AppearanceMode.Dark
             LaunchedEffect(dark) { followTheme(dark) }
             TroupeTheme(dark = dark) {
-                val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats) }
+                val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats, deviceName = c.deviceName) }
                 val vms = AppViewModels(
                     hosts = hostsVm,
                     shell = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState) },

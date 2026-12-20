@@ -15,7 +15,7 @@ sealed interface Route {
     /** No saved host and not signed in. */
     data object SignIn : Route
 
-    /** Signed in, nothing saved yet: the host picker as the whole screen. */
+    /** Signed in, nothing saved yet: Your computers, empty. */
     data object NoHosts : Route
 
     /** The workspace with no chat open: the new-chat launcher is the pane. */
@@ -32,7 +32,8 @@ sealed interface Route {
 
     data object PairingCode : Route
 
-    data object ManualUrl : Route
+    /** The connected screen for the shown host, where every way to connect ends. */
+    data object Paired : Route
 
     data object Settings : Route
 
@@ -71,7 +72,7 @@ sealed interface Route {
             AddHost -> "add-host"
             ScanQr -> "scan-qr"
             PairingCode -> "pairing-code"
-            ManualUrl -> "manual-url"
+            Paired -> "paired"
             Settings -> "settings"
             is Subagent -> "subagent:${parts(route.chatId, route.toolCallId)}"
             is Diff -> "diff:${parts(route.chatId, route.path, route.subagentId.orEmpty())}"
@@ -87,7 +88,7 @@ sealed interface Route {
             value == "add-host" -> AddHost
             value == "scan-qr" -> ScanQr
             value == "pairing-code" -> PairingCode
-            value == "manual-url" -> ManualUrl
+            value == "paired" -> Paired
             value == "settings" -> Settings
             value.startsWith("subagent:") -> split(value.removePrefix("subagent:"), 2)?.let { (chat, call) -> Subagent(chat, call) }
             value.startsWith("diff:") -> split(value.removePrefix("diff:"), 3)?.let { (chat, path, sub) -> Diff(chat, path, sub.ifEmpty { null }) }
@@ -110,12 +111,22 @@ sealed interface Route {
 
 /** Back-stack edits, kept pure so the rules are testable without Compose. */
 object BackStack {
-    /** The stack after the gate settles on [gate]: the gate's root, keeping what sits above it. */
+    /**
+     * The stack after the gate settles on [gate]: the gate's root, keeping what sits above it. A
+     * first computer (from sign-in or Your computers) lands on the connected screen.
+     */
     fun forGate(stack: List<Route>, gate: Gate): List<Route> {
         val root = Route.root(gate)
         if (stack.firstOrNull() == root) return stack
-        return listOf(root)
+        val firstComputer = gate == Gate.Shell && (stack.firstOrNull() == Route.SignIn || stack.firstOrNull() == Route.NoHosts)
+        return if (firstComputer) listOf(root, Route.Paired) else listOf(root)
     }
+
+    /** A computer was added: the connected screen over the root, however the add flow was reached. */
+    fun paired(stack: List<Route>): List<Route> = stack.take(1) + Route.Paired
+
+    /** "Add another computer" from the connected screen. */
+    fun addAnother(stack: List<Route>): List<Route> = stack.take(1) + Route.AddHost
 
     fun push(stack: List<Route>, route: Route): List<Route> = if (stack.lastOrNull() == route) stack else stack + route
 
