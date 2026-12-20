@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 41, tested 20, todo 800.
+Progress on rows that aren't skipped: no property 2, partial 42, tested 20, todo 799.
 
 ## Rows
 
@@ -61,7 +61,7 @@ Progress on rows that aren't skipped: no property 2, partial 41, tested 20, todo
 | `57d30d2a7` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): rail arrange logs name no chat id (#2957) |
 | `0678b0f2d` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): later versions, stale acks and remote arrangement changes are never written over (#2957) |
 | `7824483fb` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): a refused arrangement leaves the project store at once (#2957) |
-| `77a056485` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): folds place in one op, held record takes ops, peek and Show more follow it (#2957) |
+| `77a056485` | 2026-12-16 | #2957 | sidebar | in scope | partial | In Rune's model, folding or unfolding holds for each named project in one op, even one with no entry yet, and dropping a fold leaves no entry that holds nothing, with every other project's entry unchanged (tested). The held sync record taking ops, and peek and Show more following it, live in the app crates and React: not covered | `a_fold_holds_for_every_named_project`, `dropping_a_fold_leaves_no_empty_entry` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): folds place in one op, held record takes ops, peek and Show more follow it (#2957) |
 | `058ce8adb` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): sync holds store edits over echoes, checks newer writes, deleted and later records (#2957) |
 | `60895018e` | 2026-12-16 | #2957 | sidebar | in scope | tested | unpinned chats sort by `order_key`, chats in a folder by `folder_key`, each falling back to activity | `each_chat_list_sorts_by_its_own_key` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): a chat's key follows the list it shows in (#2957) |
 | `a86704202` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): sync follows watch frames, waits for prefs, never gives up a read (#2957) |
