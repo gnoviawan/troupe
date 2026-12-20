@@ -8,6 +8,7 @@ class RoutesTest {
     private val all = listOf(
         Route.Loading, Route.SignIn, Route.NoHosts, Route.Shell, Route.Chat("c1"), Route.Launcher("p1"), Route.Launcher(null),
         Route.AddHost, Route.ScanQr, Route.PairingCode, Route.ManualUrl,
+        Route.Subagent("c1", "termul-subagent:a|b"), Route.Diff("c1", "/src/a b|c.ts"), Route.Diff("c1", "/src/x.ts", "toolu_1"),
     )
 
     @Test
@@ -39,5 +40,22 @@ class RoutesTest {
         assertEquals(listOf(Route.Shell), BackStack.pop(listOf(Route.Shell, Route.Chat("c1"))))
         assertEquals(listOf(Route.Shell), BackStack.toRoot(listOf(Route.Shell, Route.Chat("c1"), Route.AddHost)))
         assertEquals(listOf(Route.Shell, Route.AddHost), BackStack.push(listOf(Route.Shell, Route.AddHost), Route.AddHost))
+    }
+
+    @Test
+    fun aSubagentAndADiffSitOnTheirChatAndLeaveWithIt() {
+        val sub = listOf(Route.Shell, Route.Chat("c1"), Route.Subagent("c1", "d1"), Route.Diff("c1", "/a.ts", "d1"))
+        assertEquals(listOf(Route.Shell, Route.Chat("c2")), BackStack.openChat(sub, "c2"))
+        assertEquals("c1", Route.Diff("c1", "/a.ts").chatOnScreen)
+        assertEquals(listOf(Route.Shell, Route.Chat("c1"), Route.Subagent("c1", "d1")), BackStack.pop(sub))
+    }
+
+    @Test
+    fun previousAndNextReplaceTheDiffSoBackLeavesTheDiff() {
+        val chat = listOf(Route.Shell, Route.Chat("c1"))
+        val first = BackStack.openDiff(chat, Route.Diff("c1", "/a.ts"))
+        val second = BackStack.openDiff(first, Route.Diff("c1", "/b.ts"))
+        assertEquals(chat + Route.Diff("c1", "/b.ts"), second)
+        assertEquals(chat, BackStack.pop(second))
     }
 }
