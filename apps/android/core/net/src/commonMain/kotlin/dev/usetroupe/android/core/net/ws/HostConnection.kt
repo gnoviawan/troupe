@@ -3,7 +3,6 @@ package dev.usetroupe.android.core.net.ws
 import dev.usetroupe.android.core.model.AuthChallenge
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.DeviceApproval
-import dev.usetroupe.android.core.model.DeviceAuthenticatePayload
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
@@ -24,11 +23,7 @@ import dev.usetroupe.android.core.model.WsRequest
 import dev.usetroupe.android.core.model.WsWatchFrame
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.crypto.AuthCarrier
-import dev.usetroupe.android.core.net.crypto.DeviceAuthTranscript
-import dev.usetroupe.android.core.net.crypto.DeviceChallenge
-import dev.usetroupe.android.core.net.crypto.HostKeyChangedException
 import dev.usetroupe.android.core.net.crypto.P256KeyPair
-import dev.usetroupe.android.core.net.crypto.UnsupportedChallengeVersionException
 import dev.usetroupe.android.core.net.log.ConnectionLog
 import dev.usetroupe.android.core.net.monotonicMillis
 import kotlin.concurrent.Volatile
@@ -113,6 +108,7 @@ class HostConnection(
 
         override fun authedLink(): Link? = authed
     }
+    private val signIn = DeviceSignIn(pin, identity, credentials, enrollment)
     private val journal = CommandJournal(host, scope)
     private val watches = WatchRegistry(host)
     private val sessions = SessionRegistry(host)
@@ -225,6 +221,15 @@ class HostConnection(
             if (link != null) probe(link) else wake.trySend(Unit)
         }
     }
+
+    /**
+     * The host's [channel] socket for this device: this connection's transport and pin, signed
+     * in with the same identity and trust store. It never enrolls (a pairing code or grant is
+     * redeemed once, on `/ws`: Rune `terminal_auth.rs:27-29`) and never clears trust: a refusal
+     * there reaches `/ws` too, which clears it on one path.
+     */
+    fun sibling(channel: SocketChannel): SiblingChannel =
+        SiblingChannel(pin, channel, DeviceSignIn(pin, identity, credentials), sockets, relayEphemeral)
 
     /**
      * The sessions to resubscribe first after a reconnect, in order: the chats on screen
@@ -358,11 +363,7 @@ class HostConnection(
         val link = Link(++linkSeq, this, clock())
         current = link
         try {
-            link.socket = if (target.relay) {
-                RelayChannel.open(sockets, target.url, target.headers, pin, link.listener, relayEphemeral)
-            } else {
-                sockets.open(target.url, target.headers, link.listener)
-            }
+            link.socket = openRouteSocket(sockets, target, pin, link.listener, relayEphemeral)
             launch { readLoop(link) }
             launch { link.end.complete(drive(link)) }
             val end = link.end.await()
@@ -482,89 +483,38 @@ class HostConnection(
                 log("no authChallenge within ${timing.challengeWaitMs}ms")
             }
         log("authChallenge v${challenge.version} carrier=${challenge.carrier} host=${if (challenge.hostId == pin.hostId) "pinned" else "other"}")
-        if (challenge.hostId != pin.hostId) {
-            return Handshake.Ended(AttemptEnd.Refused(RefusalReason.HostIdMismatch(challenge.hostId)))
-        }
-        // A `/ws` challenge is issued for carrier `ws` (`ws/relay/mod.rs:235-255`); anything else is not ours to sign.
-        val carrier = AuthCarrier.fromWire(challenge.carrier)?.takeIf { it == AuthCarrier.Ws }
-            ?: return Handshake.Ended(AttemptEnd.Refused(RefusalReason.ProtocolMismatch("challenge carrier ${challenge.carrier}")))
-        val stored = credentials.credential(pin.hostId)
-        val enroll = if (stored == null) enrollment.enrollmentSecret(pin.hostId) else null
-        val secret = stored?.credential ?: enroll?.value
-            ?: return Handshake.Ended(AttemptEnd.Refused(RefusalReason.NoCredential)).also {
-                log("no credential and no enrollment secret")
+        val ready = when (val prepared = signIn.prepare(challenge, AuthCarrier.Ws)) {
+            is DeviceSignIn.Prepared.Ready -> prepared
+            is DeviceSignIn.Prepared.Refused -> {
+                if (prepared.reason == RefusalReason.NoCredential) log("no credential and no enrollment secret")
+                return Handshake.Ended(AttemptEnd.Refused(prepared.reason))
             }
-        val signature = try {
-            DeviceAuthTranscript.sign(
-                identity.signer,
-                DeviceChallenge(challenge.version, challenge.hostId, carrier, challenge.nonce, challenge.publicSpki),
-                secret,
-                pinnedHostPublicSpki = pin.hostPublicSpki,
-            )
-        } catch (_: HostKeyChangedException) {
-            return Handshake.Ended(AttemptEnd.Refused(RefusalReason.HostKeyChanged))
-        } catch (e: UnsupportedChallengeVersionException) {
-            return Handshake.Ended(AttemptEnd.Refused(RefusalReason.ProtocolMismatch("challenge version ${e.version}")))
         }
-        val payload = DeviceAuthenticatePayload(
-            clientInstanceId = identity.clientInstanceId,
-            deviceId = stored?.deviceId ?: identity.installId,
-            credential = stored?.credential,
-            publicSpki = identity.signer.publicSpki,
-            signature = signature,
-            pairingCode = (enroll as? EnrollmentSecret.PairingCode)?.value,
-            connectGrant = (enroll as? EnrollmentSecret.ConnectGrant)?.value,
-            name = identity.name,
-            platform = identity.platform,
-        )
-        val secretKind = when {
-            stored != null -> "credential"
-            enroll is EnrollmentSecret.ConnectGrant -> "connectGrant"
-            enroll is EnrollmentSecret.PairingCode -> "pairingCode"
-            else -> "none"
-        }
-        log("authenticate v${payload.version} sent with $secretKind")
-        val request = WsMethods.AuthenticateDevice.request(host.nextRequestId(), payload)
+        log("authenticate v${ready.payload.version} sent with ${ready.secretKind}")
+        val request = WsMethods.AuthenticateDevice.request(host.nextRequestId(), ready.payload)
         val reply = when (val outcome = link.call(request, null, backgrounded = false)) {
             is ReplyOutcome.Reply -> outcome.reply
             // The handshake timer bounds the wait; Closed is reported by the reader.
             else -> awaitCancellation()
         }
-        return when (reply) {
-            is WsReply.Err -> when (val refusal = AuthRefusals.classify(reply.error).also { log("authenticate refused: ${reply.error.code.value}") }) {
-                is AuthRefusal.Terminal -> Handshake.Ended(AttemptEnd.Refused(refusal.reason))
-                is AuthRefusal.Retry -> Handshake.Ended(AttemptEnd.Dropped(DisconnectReason.AuthRetry(refusal.code)))
+        val outcome = when (reply) {
+            is WsReply.Err -> {
+                log("authenticate refused: ${reply.error.code.value}")
+                signIn.refused(reply.error)
             }
-            is WsReply.Ok -> authenticated(reply)
+            is WsReply.Ok -> {
+                val body = runCatching { WsMethods.AuthenticateDevice.decodeReply(reply) }.getOrNull()
+                body?.let {
+                    log("authenticate ok: approval=${it.device.approval} write=${it.capabilities.write} credential=${if (it.credential != null) "issued" else "kept"}")
+                }
+                signIn.accepted(body)
+            }
         }
-    }
-
-    private suspend fun authenticated(reply: WsReply.Ok): Handshake {
-        val body = runCatching { WsMethods.AuthenticateDevice.decodeReply(reply) }.getOrNull()
-            ?: return Handshake.Ended(AttemptEnd.Dropped(DisconnectReason.Transport("malformed authenticate reply")))
-        // The authenticated host must still be the pinned one (Rune `ws.rs` pinned-key check).
-        if (body.host.id != pin.hostId) {
-            return Handshake.Ended(AttemptEnd.Refused(RefusalReason.HostIdMismatch(body.host.id)))
-        }
-        if (body.host.publicSpki != pin.hostPublicSpki) {
-            return Handshake.Ended(AttemptEnd.Refused(RefusalReason.HostKeyChanged))
-        }
-        log("authenticate ok: approval=${body.device.approval} write=${body.capabilities.write} credential=${if (body.credential != null) "issued" else "kept"}")
-        // Issued once: persist it before anything else (connect-relay §1.3).
-        body.credential?.let { credentials.saveCredential(pin.hostId, HostCredential(body.device.id, it)) }
-        return when (body.device.approval) {
-            DeviceApproval.Approved -> Handshake.Approved(
-                AuthenticatedSession(
-                    host = body.host,
-                    device = body.device,
-                    capabilities = body.capabilities,
-                    historyMode = body.historyMode,
-                    runtimePolicy = body.runtimePolicy,
-                    routes = body.routes.orEmpty(),
-                ),
-            )
-            DeviceApproval.Pending -> Handshake.Pending(body.approvalCode?.takeIf { it.isNotEmpty() })
-            else -> Handshake.Ended(AttemptEnd.Refused(RefusalReason.Rejected("DEVICE_REJECTED")))
+        return when (outcome) {
+            is DeviceSignIn.Outcome.Approved -> Handshake.Approved(outcome.session)
+            is DeviceSignIn.Outcome.Pending -> Handshake.Pending(outcome.approvalCode)
+            is DeviceSignIn.Outcome.Refused -> Handshake.Ended(AttemptEnd.Refused(outcome.reason))
+            is DeviceSignIn.Outcome.Retry -> Handshake.Ended(AttemptEnd.Dropped(outcome.reason))
         }
     }
 

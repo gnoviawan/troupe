@@ -1,0 +1,212 @@
+# M4: a chat row's Rename, Close and Delete, and "Set as host default" (plan-v2 M4 lanes).
+# The flow makes a chat of its own, so the seeded chat the other flows open stays as it is.
+# Pass screenshots: rename (lane 1), delete and delete-open (lanes 2 and 7), close (lane 3),
+# default (lane 4), rename-empty (lane 5), rename-offline (lane 6), viewonly (lane 8),
+# remote-rename (lane 9), undo (lane 10: the PWA offers no undo; its confirm says so).
+# Each host-side check reads the fixture's chat list (scripts/chats.js).
+appId: ${APP_ID}
+---
+# A fresh pairing: the suite's flow before this one (cleartext-off) turns plain LAN off.
+- runFlow: common/paired.yaml
+# The fixture makes the chat on the fake agent (the launcher's first ready agent is a
+# registry one), then the drawer opens it.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A40%5D%20M4%20actions%20target
+- tapOn: "Open menu.*"
+- extendedWaitUntil:
+    visible: "(?s).*M4 actions target, .*"
+    timeout: 30000
+- tapOn: "(?s).*M4 actions target, .*"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*M4 actions target.*"
+    timeout: 60000
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: find
+      MATCH: M4 actions target
+
+# The review video (M4-review.mp4) covers lanes 1, 5, 9 and 3.
+- startRecording: M4-review
+
+# Lane 1: rename from the row's actions. The drawer shows it and the host stores it.
+- tapOn: "Open menu.*"
+- tapOn: "More actions for .*M4 actions target.*"
+- tapOn: "Rename chat"
+- eraseText: 80
+- inputText: "M4 renamed chat"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "M4 renamed chat, .*"
+    timeout: 10000
+- assertNotVisible: "Rename chat"
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: expect-title
+      TITLE: M4 renamed chat
+- takeScreenshot: rename
+
+# Lane 5: an empty title is refused in place. The edit ends, the sheet and the title stay,
+# and nothing reaches the host.
+- tapOn: "More actions for M4 renamed chat"
+- tapOn: "Rename chat"
+- eraseText: 80
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "Rename chat"
+    timeout: 5000
+- assertVisible: "Delete chat"
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: expect-title
+      TITLE: M4 renamed chat
+- takeScreenshot: rename-empty
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Copy chat reference"
+    timeout: 5000
+
+# Lane 9: a rename on the host reaches the phone's list.
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: rename
+      TITLE: M4 renamed on the host
+- runFlow:
+    when:
+      notVisible: "Quick chats"
+    commands:
+      - tapOn: "Open menu.*"
+- extendedWaitUntil:
+    visible: "M4 renamed on the host, .*"
+    timeout: 10000
+- takeScreenshot: remote-rename
+
+# Lane 3: close the open chat. The app leaves it, and a tap on its row opens it again.
+- tapOn: "More actions for M4 renamed on the host"
+- tapOn: "Close chat"
+- extendedWaitUntil:
+    visible: "Agent prompt"
+    timeout: 15000
+- takeScreenshot: close-closed
+- tapOn: "Open menu.*"
+- tapOn: "M4 renamed on the host, .*"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*M4 actions target.*"
+    timeout: 30000
+- takeScreenshot: close
+- stopRecording
+
+# Lanes 7, 2 and 10: delete the chat on screen. The confirm says it cannot be undone (the
+# PWA has no undo), the app returns to the launcher, the row leaves, and the host lists the
+# chat no more.
+- tapOn: "Open menu.*"
+- tapOn: "More actions for M4 renamed on the host"
+- tapOn: "Delete chat"
+- extendedWaitUntil:
+    visible: "(?s).*This action cannot be undone.*"
+    timeout: 5000
+- takeScreenshot: undo
+- tapOn: "Delete"
+- extendedWaitUntil:
+    notVisible: "M4 renamed on the host, .*"
+    timeout: 10000
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: expect-gone
+- takeScreenshot: delete
+- pressKey: back
+- extendedWaitUntil:
+    visible: "(?s)What should we do in .*"
+    timeout: 15000
+- takeScreenshot: delete-open
+- tapOn: "Open menu.*"
+
+# Lane 6: rename while the host is down. The toast says it failed and the old title stays.
+# The server comes back on its own after 30 s.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/restart?downMs=30000
+- runScript:
+    file: scripts/wait.js
+    env:
+      SECONDS: 3
+- tapOn: "More actions for .*Seeded chat from the fixture.*"
+- tapOn: "Rename chat"
+- eraseText: 80
+- inputText: "M4 offline title"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "Could not rename the chat. Try again."
+    timeout: 70000
+- assertVisible: "(?s).*Seeded chat from the fixture, .*"
+- assertNotVisible: "M4 offline title.*"
+- takeScreenshot: rename-offline
+- hideKeyboard
+- pressKey: back
+- runScript:
+    file: scripts/wait.js
+    env:
+      SECONDS: 30
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+- extendedWaitUntil:
+    visible: "(?s).*switch project.*"
+    timeout: 60000
+
+# Lane 4: make beta-service the host default. A fresh install pairs into it.
+- tapOn: "(?s).*switch project"
+- tapOn: 'Set "beta-service" as host default'
+- extendedWaitUntil:
+    visible: "(?s).*beta-service.* is now the host default.*"
+    timeout: 10000
+- takeScreenshot: default-set
+
+# Lane 8 shares the fresh install: pair it view-only. It opens in beta-service (lane 4), and
+# a chat row offers no Rename or Delete.
+- runFlow: common/launch-fresh.yaml
+- runFlow: common/enable-cleartext.yaml
+- tapOn: "Pair a computer with a code instead"
+- tapOn: "Enter pairing code"
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /pair?access=view-only
+      OUTPUT: pair
+- tapOn: "Paste pairing code"
+- inputText: ${output.pair.link}
+- hideKeyboard
+- tapOn: "Connect"
+- extendedWaitUntil:
+    visible: "beta-service, switch project"
+    timeout: 60000
+- takeScreenshot: default
+- tapOn: "beta-service, switch project"
+- tapOn: "(?s)alpha-app.*"
+- extendedWaitUntil:
+    visible: "alpha-app, switch project"
+    timeout: 15000
+- tapOn: "Open menu.*"
+- tapOn: "More actions for .*Seeded chat from the fixture.*"
+- extendedWaitUntil:
+    visible: "Copy chat reference"
+    timeout: 5000
+- assertNotVisible: "Rename chat"
+- assertNotVisible: "Delete chat"
+- takeScreenshot: viewonly
+
+# Pair with full control again for the flows after this one, and give alpha-app back its
+# host default.
+- runFlow: common/paired.yaml
+- tapOn: "(?s).*switch project"
+- tapOn: 'Set "alpha-app" as host default'
+- extendedWaitUntil:
+    visible: "(?s).*alpha-app.* is now the host default.*"
+    timeout: 10000

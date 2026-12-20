@@ -68,6 +68,8 @@ fun MobileShellScreen(
             )
         }
 
+        ShellToastHost(state.toast, onEvent)
+
         state.announcement?.let { text ->
             Text(
                 text = text,

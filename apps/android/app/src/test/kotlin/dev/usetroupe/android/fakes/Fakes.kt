@@ -4,16 +4,20 @@ import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.ChatSummary
+import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
+import dev.usetroupe.android.core.data.domain.DeleteResult
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.StoredAgentConfig
 import dev.usetroupe.android.core.data.domain.SubmitResult
@@ -408,6 +412,13 @@ class FakeWorkspace(
     val read = mutableListOf<String>()
     val subagentStops = mutableListOf<Triple<String, String, String>>()
     var subagentStopResult: SubagentStopResult = SubagentStopResult.Sent
+    val renames = mutableListOf<Pair<String, String>>()
+    var renameResult: RenameResult = RenameResult.Renamed("renamed")
+    val deletes = mutableListOf<String>()
+    var deleteResult: DeleteResult = DeleteResult.Deleted
+    val closes = mutableListOf<String>()
+    val defaults = mutableListOf<String>()
+    var defaultResult: SetDefaultResult = SetDefaultResult.Set
     var refreshes = 0
     var newChatResult: NewChatResult = NewChatResult.Started(SessionId("c-new"), AgentId("agent-new"), cwd = null, prompt = null)
 
@@ -483,5 +494,26 @@ class FakeWorkspace(
     override suspend fun stopSubagent(chatId: SessionId, agentId: AgentId, subagentId: String): SubagentStopResult {
         subagentStops += Triple(chatId.value, agentId.value, subagentId)
         return subagentStopResult
+    }
+
+    override suspend fun renameChat(chatId: SessionId, title: String): RenameResult {
+        renames += chatId.value to title
+        return renameResult
+    }
+
+    override suspend fun deleteChat(chatId: SessionId): DeleteResult {
+        deletes += chatId.value
+        if (deleteResult == DeleteResult.Deleted) chats.value = chats.value.filterNot { it.id == chatId }
+        return deleteResult
+    }
+
+    override suspend fun closeChat(chatId: SessionId): CloseResult {
+        closes += chatId.value
+        return CloseResult.Closed
+    }
+
+    override suspend fun setDefaultProject(projectId: ProjectId): SetDefaultResult {
+        defaults += projectId.value
+        return defaultResult
     }
 }
