@@ -6690,6 +6690,7 @@ dependencies = [
  "theme",
  "troupe-editor",
  "troupe-term",
+ "unicode-segmentation",
  "wasm-bindgen",
  "web-sys",
  "wgpu",

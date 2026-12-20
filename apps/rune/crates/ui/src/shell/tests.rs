@@ -137,3 +137,28 @@ fn a_picked_worktree_row_keeps_the_project_name_before_the_branch() {
     assert!(branch[2] > 0.0, "the branch keeps a width: {texts:?}");
     assert!(name[0] + name[2] <= branch[0], "the name sits before the branch: {texts:?}");
 }
+
+#[test]
+fn the_project_avatar_takes_its_fill_and_ring_from_the_colour_and_falls_back_to_gray() {
+    let t = theme::tokens("termul", true);
+    assert_eq!(project_avatar_colors(t, "blue"), (t.colors.project_avatar_blue, t.colors.project_avatar_blue_ring));
+    assert_eq!(project_avatar_colors(t, "teal"), (t.colors.project_avatar_gray, t.colors.project_avatar_gray_ring));
+    // Dark themes: a deep fill under a brighter ring.
+    let (fill, ring) = project_avatar_colors(t, "green");
+    assert!(fill.luminance() < ring.luminance(), "dark fill {fill:?} under a bright ring {ring:?}");
+    let light = theme::tokens("termul-light", false);
+    let (fill, ring) = project_avatar_colors(light, "green");
+    assert!(fill.luminance() > ring.luminance(), "light: the ring is a little darker than the fill");
+}
+
+#[test]
+fn the_monogram_is_the_first_grapheme_upper_cased() {
+    assert_eq!(project_monogram("troupe"), "T");
+    assert_eq!(project_monogram("  spaced"), "S");
+    assert_eq!(project_monogram("élan"), "É");
+    assert_eq!(project_monogram("e\u{301}cole"), "E\u{301}", "a combining mark stays with its letter");
+    assert_eq!(project_monogram(""), "?");
+    assert_eq!(project_monogram_size(16.0), 11.0);
+    assert_eq!(project_monogram_size(40.0), 28.0);
+    assert_eq!(project_monogram_size(8.0), 8.0);
+}

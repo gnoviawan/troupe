@@ -94,24 +94,61 @@ pub fn project_color(t: &Tokens, name: &str) -> Color {
     }
 }
 
-/// `ProjectIcon`'s letter badge: the project's first letter on its colour, 16 px, 4 px corners.
-pub fn project_badge(t: &Tokens, name: &str, color: &str) -> El {
-    let letter: String = name
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default();
+/// The project avatar's fill and 0.5 px ring for a project colour name (`--project-avatar-<c>`
+/// and `--project-avatar-<c>-ring`); an unknown name is gray.
+pub fn project_avatar_colors(t: &Tokens, name: &str) -> (Color, Color) {
+    let c = &t.colors;
+    match name {
+        "blue" => (c.project_avatar_blue, c.project_avatar_blue_ring),
+        "cyan" => (c.project_avatar_cyan, c.project_avatar_cyan_ring),
+        "green" => (c.project_avatar_green, c.project_avatar_green_ring),
+        "orange" => (c.project_avatar_orange, c.project_avatar_orange_ring),
+        "pink" => (c.project_avatar_pink, c.project_avatar_pink_ring),
+        "purple" => (c.project_avatar_purple, c.project_avatar_purple_ring),
+        "red" => (c.project_avatar_red, c.project_avatar_red_ring),
+        "yellow" => (c.project_avatar_yellow, c.project_avatar_yellow_ring),
+        _ => (c.project_avatar_gray, c.project_avatar_gray_ring),
+    }
+}
+
+/// `projectMonogram`: the name's first grapheme, upper-cased; `?` for a blank name.
+pub fn project_monogram(name: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    name.trim().graphemes(true).next().map(str::to_uppercase).filter(|g| !g.is_empty()).unwrap_or_else(|| "?".to_owned())
+}
+
+/// The monogram's size on a `size` px tile: 11 px on the 16 px tile, never below 8 px.
+pub fn project_monogram_size(size: f32) -> f32 {
+    (size * 11.0 / 16.0).round().max(8.0)
+}
+
+/// The 0.5 px inset ring `.project-avatar` draws (`box-shadow: inset 0 0 0 0.5px`).
+pub fn project_avatar_ring(ring: Color) -> rune::Shadow {
+    rune::Shadow { spread: 0.5, color: ring, inset: true, ..rune::Shadow::default() }
+}
+
+/// `ProjectIcon`'s tile without an image (`.project-avatar`): a `size` px square with 4 px
+/// corners, the project-avatar fill under a top-down 16% sheen of the letter ink, the 0.5 px
+/// inset ring, and the first grapheme of the name (weight 530, a soft 4 px shadow).
+pub fn project_badge(t: &Tokens, name: &str, color: &str, size: f32) -> El {
+    let (fill, ring) = project_avatar_colors(t, color);
+    let ink = t.colors.project_avatar_foreground;
+    let letter = project_monogram_size(size);
     row()
-        .w(16.0)
-        .h(16.0)
+        .w(size)
+        .h(size)
+        .shrink()
         .center()
         .radius(4.0)
-        .fill(project_color(t, color))
+        .fill(fill)
+        .linear_gradient(std::f32::consts::PI, [(0.0, ink.alpha(0.16)), (1.0, ink.alpha(0.0))])
+        .box_shadow(project_avatar_ring(ring))
         .a11y_hidden()
         .child(
-            text(letter)
-                .font(sans(10.0, 600.0, 10.0))
-                .color(t.colors.primary_foreground),
+            text(project_monogram(name))
+                .font(sans(letter, 530.0, letter))
+                .color(ink)
+                .text_shadow(0.0, 0.0, 4.0, t.colors.overlay.alpha(0.2)),
         )
 }
 

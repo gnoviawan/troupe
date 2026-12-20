@@ -402,7 +402,7 @@ pub const APP: [Entry; 73] = [
     e("about", "Reset all settings", "Restore all settings to their default values.", &["restore", "defaults", "clear"], Some("reset-settings")),
 ];
 
-pub const PROJECT: [Entry; 11] = [
+pub const PROJECT: [Entry; 12] = [
     e(
         "provider",
         "Claude account",
@@ -441,6 +441,7 @@ pub const PROJECT: [Entry; 11] = [
     e("general", "Project name", "Basic project identification.", &["rename", "title"], Some("project-name-row")),
     e("general", "Root directory", "Project location on disk.", &["path", "folder", "location"], Some("project-root-row")),
     e("general", "Project color", "Project color and appearance.", &["theme", "color", "appearance"], Some("project-color-row")),
+    e("general", "Project icon", "Upload a custom icon or reset to the default.", &["icon", "logo", "image", "avatar", "upload"], Some("project-icon-row")),
     e("env-vars", "Environment variables", "Secrets and config injected into your shell session.", &["env", "secrets", "config", "dotenv"], None),
     e("shell", "Default shell", "The shell new terminals in this project open with.", &["bash", "zsh", "powershell", "terminal"], Some("project-default-shell-row")),
     e("symlinks", "Worktree symlinks", "Directories to symlink from the project root into worktrees.", &["node_modules", "gitignore", "shared dependencies"], None),
