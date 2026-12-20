@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 43, tested 20, todo 798.
+Progress on rows that aren't skipped: no property 2, partial 45, tested 20, todo 796.
 
 ## Rows
 
@@ -85,7 +85,7 @@ Progress on rows that aren't skipped: no property 2, partial 43, tested 20, todo
 | `e16635539` | 2026-12-14 | #2923 | auth | in scope | todo |  |  | fix(auth): the direct desktop skips compat device enrollment (#2923) |
 | `586cf6205` | 2026-12-14 | #2898 | rune | in scope | todo |  |  | fix(rune): send attachments as bytes and hide local openers on a remote host (#2898) |
 | `8ec77d72b` | 2026-12-14 | #2924 | acp | in scope | partial | Rune reads the same missing npx binary as React's npxDamagedCacheBin (differential against its three regexes: Windows cmd, POSIX shells after exit 127 or in the stderr tail), and the earliest shell line wins (tested; a '.' first Windows match is #3181). The src-tauri recovery: P1.4 | `rune_and_react_read_the_same_missing_binary`, `the_earliest_shell_line_names_the_binary` in `apps/rune/crates/model/src/acp/setup_error_bin_props_tests.rs` | fix(acp): recover when npx cannot find a cached agent executable on any shell (#2924) |
-| `93657eff2` | 2026-12-14 | #2919 | connect | in scope | todo | the model part is copy only; opening a direct domain lives in the client crate: P1.3 |  | fix(connect): open a server's own domain straight in, without the Connect lobby (#2919) |
+| `93657eff2` | 2026-12-14 | #2919 | connect | in scope | partial | Rune treats the page as the server only when its origin is the base URL's (letter case, explicit default port, path and query don't matter) and not Connect's web app (given, blank or absent, then the default), never for a lookalike (userinfo prefix, sub-domain, suffix, another port or scheme), and the token screen opens a host only on a direct page, signed in, with /health's host id in the fleet (tested against a parts-based oracle). The screen itself: example tests only | `the_page_is_the_server_only_on_its_own_origin`, `a_lookalike_origin_is_not_the_server`, `the_token_screen_opens_a_host_only_when_everything_agrees`, `the_connect_web_app_is_never_the_server` in `apps/rune/crates/app/src/first_run_direct_props_tests.rs` | fix(connect): open a server's own domain straight in, without the Connect lobby (#2919) |
 | `3eb0044f3` | 2026-12-14 | #2920 | connect | in scope | todo |  |  | fix(connect): treat inbound frames as liveness during resubscribe (React + Rune) (#2920) |
 | `18dee71d7` | 2026-12-14 | #2921 | rune | in scope | todo |  |  | fix(rune): authenticate HTTP and the direct terminal with the enrolled device (#2921) |
 | `f51f616cc` | 2026-12-14 | #2915 | ws | in scope | todo |  |  | fix(ws): serve cursor subscribes from the ring or the log tail, not a full log read (#2915) |

@@ -248,6 +248,8 @@ mod first_run_direct;
 mod first_run_fleet_tests;
 #[cfg(test)]
 mod first_run_direct_tests;
+#[cfg(test)]
+mod first_run_direct_props_tests;
 mod fs_watch;
 #[cfg(test)]
 mod fs_watch_tests;
