@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.net.connect
 
+import dev.usetroupe.android.core.net.privateSessionConfiguration
 import dev.usetroupe.android.core.net.toByteArray
 import dev.usetroupe.android.core.net.toNSData
 import kotlin.coroutines.resume
@@ -43,7 +44,7 @@ class NsUrlSessionTransport(private val session: NSURLSession = defaultSession()
 class NsUrlSessionException(val code: Long, message: String) : Exception(message)
 
 private fun defaultSession(): NSURLSession {
-    val configuration = NSURLSessionConfiguration.defaultSessionConfiguration
+    val configuration = privateSessionConfiguration()
     configuration.timeoutIntervalForRequest = 20.0
     configuration.timeoutIntervalForResource = 25.0
     return NSURLSession.sessionWithConfiguration(configuration)

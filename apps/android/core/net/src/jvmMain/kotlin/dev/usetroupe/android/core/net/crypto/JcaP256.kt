@@ -20,7 +20,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-actual val platformCrypto: P256Crypto get() = JcaP256Crypto
+internal actual val platformCrypto: P256Crypto get() = JcaP256Crypto
 
 /** JCA-typed P-256 helpers for code that holds `java.security` keys, such as the Android Keystore signer. */
 object JcaP256 {

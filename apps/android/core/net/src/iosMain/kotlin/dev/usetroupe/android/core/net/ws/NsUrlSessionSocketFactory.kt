@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.net.ws
 
+import dev.usetroupe.android.core.net.privateSessionConfiguration
 import dev.usetroupe.android.core.net.toByteArray
 import dev.usetroupe.android.core.net.toNSData
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -28,10 +29,13 @@ class NsUrlSessionSocketFactory : SocketFactory {
         }
         val request = NSMutableURLRequest.requestWithURL(target)
         for ((name, value) in headers) request.setValue(value, forHTTPHeaderField = name)
+        // A serial queue, so delegate callbacks and received frames arrive in order.
+        val callbacks = NSOperationQueue()
+        callbacks.maxConcurrentOperationCount = 1
         val session = NSURLSession.sessionWithConfiguration(
-            NSURLSessionConfiguration.defaultSessionConfiguration,
+            privateSessionConfiguration(),
             delegate = socket.delegate,
-            delegateQueue = NSOperationQueue(),
+            delegateQueue = callbacks,
         )
         socket.start(session.webSocketTaskWithRequest(request))
         return socket
@@ -47,6 +51,8 @@ private class NsUrlSessionSocket(private val listener: SocketListener) : FrameSo
     val delegate: NSURLSessionWebSocketDelegateProtocol = Delegate(this)
 
     fun start(task: NSURLSessionWebSocketTask) {
+        // OkHttp sets no limit on incoming frames; the default here is 1 MiB, below a large snapshot.
+        task.maximumMessageSize = MAX_MESSAGE_BYTES
         synchronized(lock) { this.task = task }
         task.resume()
         receive(task)
@@ -117,7 +123,11 @@ private class Delegate(private val socket: NsUrlSessionSocket) : NSObject(), NSU
 
     override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) {
         val response = task.response as? NSHTTPURLResponse
-        if (didCompleteWithError != null) {
+        val closeCode = (task as? NSURLSessionWebSocketTask)?.closeCode ?: NSURLSessionWebSocketCloseCodeInvalid
+        if (closeCode != NSURLSessionWebSocketCloseCodeInvalid) {
+            // A peer close can surface only as a completion error; its code still decides.
+            socket.closed(closeCode.toInt(), (task as NSURLSessionWebSocketTask).closeReason?.toByteArray()?.decodeToString().orEmpty())
+        } else if (didCompleteWithError != null) {
             socket.end(upgradeFailure(response?.statusCode?.toInt(), response?.valueForHTTPHeaderField("Retry-After"), didCompleteWithError.localizedDescription))
         } else {
             socket.closed(NORMAL_CLOSURE, "")
@@ -127,3 +137,6 @@ private class Delegate(private val socket: NsUrlSessionSocket) : NSObject(), NSU
 }
 
 private const val NORMAL_CLOSURE = 1000
+
+/** 64 MiB, the host WebSocket library's default message cap. */
+private const val MAX_MESSAGE_BYTES = 64L * 1024 * 1024

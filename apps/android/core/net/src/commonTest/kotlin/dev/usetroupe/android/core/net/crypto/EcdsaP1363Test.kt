@@ -55,6 +55,36 @@ class EcdsaP1363Test {
         }
     }
 
+    /**
+     * (r, s) and (r, n - s) are both valid, and the host's signers do not normalise s, so each
+     * platform must accept both forms (some verifiers refuse the high one).
+     */
+    @Test
+    fun both_s_forms_of_a_signature_verify() {
+        val key = P256.parseSpki(Rust.PUBLIC_SPKI)
+        for ((signature, transcript) in listOf(Rust.WS_SIGNATURE to Rust.WS_TRANSCRIPT, Rust.HTTP_SIGNATURE to Rust.HTTP_TRANSCRIPT)) {
+            val raw = Base64Url.decode(signature)
+            val message = transcript.encodeToByteArray()
+            val flipped = negateS(raw)
+            assertFalse(raw.contentEquals(flipped))
+            assertTrue(EcdsaP1363.verify(key, message, raw))
+            assertTrue(EcdsaP1363.verify(key, message, flipped), "the other s form of $signature")
+        }
+    }
+
+    /** [raw] with s replaced by n - s, n being the P-256 group order. */
+    private fun negateS(raw: ByteArray): ByteArray {
+        val order = hexBytes("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")
+        val out = raw.copyOf()
+        var borrow = 0
+        for (i in 31 downTo 0) {
+            val digit = (order[i].toInt() and 0xff) - (raw[32 + i].toInt() and 0xff) - borrow
+            out[32 + i] = digit.toByte()
+            borrow = if (digit < 0) 1 else 0
+        }
+        return out
+    }
+
     @Test
     fun negative_malformed_der_is_refused() {
         val good = hexBytes(vectors[0].first)

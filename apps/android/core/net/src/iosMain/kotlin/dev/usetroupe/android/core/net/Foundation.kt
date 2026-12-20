@@ -16,3 +16,16 @@ internal fun NSData.toByteArray(): ByteArray {
     if (size == 0) return ByteArray(0)
     return ByteArray(size).apply { usePinned { memcpy(it.addressOf(0), bytes, size.toULong()) } }
 }
+
+/**
+ * A session configuration that, like the Android OkHttp client, keeps no response cache, no
+ * cookies and no stored credentials, so authenticated replies never reach disk.
+ */
+internal fun privateSessionConfiguration(): NSURLSessionConfiguration {
+    val configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration
+    configuration.URLCache = null
+    configuration.HTTPCookieStorage = null
+    configuration.HTTPShouldSetCookies = false
+    configuration.URLCredentialStorage = null
+    return configuration
+}

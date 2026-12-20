@@ -11,7 +11,7 @@ import dev.whyoleg.cryptography.algorithms.SHA256
 import dev.whyoleg.cryptography.providers.cryptokit.CryptoKit
 import kotlin.coroutines.cancellation.CancellationException
 
-actual val platformCrypto: P256Crypto get() = CryptoKitP256Crypto
+internal actual val platformCrypto: P256Crypto get() = CryptoKitP256Crypto
 
 /**
  * [P256Crypto] over Apple CryptoKit, through the cryptography-kotlin CryptoKit provider, so the
@@ -44,6 +44,9 @@ internal object CryptoKitP256Crypto : P256Crypto {
     }
 
     override fun publicKey(point: ByteArray): P256PublicKey {
+        if (point.size != P256.POINT_LENGTH || point[0] != P256.UNCOMPRESSED_POINT.toByte()) {
+            throw InvalidKeyException("expected an uncompressed P-256 point")
+        }
         try {
             ecdh.publicKeyDecoder(curve).decodeFromByteArrayBlocking(EC.PublicKey.Format.RAW, point)
         } catch (e: CancellationException) {
@@ -117,4 +120,7 @@ private class RawPrivateKey(val d: ByteArray) : P256PrivateKey {
     override fun toString(): String = "RawPrivateKey(<redacted>)"
 }
 
-private class RawPublicKey(override val point: ByteArray) : P256PublicKey
+/** Owns its bytes; [point] hands out a copy, as the JCA key does. */
+private class RawPublicKey(private val bytes: ByteArray) : P256PublicKey {
+    override val point: ByteArray get() = bytes.copyOf()
+}

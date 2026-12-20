@@ -5,8 +5,10 @@ package dev.usetroupe.android.core.net.crypto
  * CryptoKit on iOS. Every byte format around them (SPKI framing, P1363 conversion,
  * transcripts, nonces, HKDF) is common code, so both platforms produce the same bytes and
  * pass the same golden vectors.
+ * Internal: callers use the protocol types ([P256], [EcdsaP1363], [E2eeSession]), never raw
+ * primitives such as AES-GCM with a caller-chosen nonce.
  */
-interface P256Crypto {
+internal interface P256Crypto {
     /** A fresh random P-256 key pair. */
     fun generateKeyPair(): P256KeyPair
 
@@ -60,4 +62,4 @@ class P256KeyPair(val privateKey: P256PrivateKey, val publicKey: P256PublicKey) 
 }
 
 /** This platform's [P256Crypto]. */
-expect val platformCrypto: P256Crypto
+internal expect val platformCrypto: P256Crypto
