@@ -1,0 +1,147 @@
+//! Code rail visibility, device persistence and the existing member open transport.
+use crate::tests::{connected, present, runtime_with, showing_alpha, tap};
+use crate::{State, crew};
+use client::ws::{Command, Output};
+use model::crew::{MemberChat, WorkspaceMode};
+use serde_json::json;
+use troupe_protocol::ws::{WsError, WsWatchName};
+
+fn code() -> State {
+    let mut s = showing_alpha();
+    crew::code_expanded_scene(&mut s);
+    s
+}
+
+#[test]
+fn code_crew_requires_a_successful_host_watch_including_on_phone() {
+    for size in [(1280.0, 800.0), (390.0, 844.0)] {
+        let mut s = showing_alpha();
+        s.apply(Output::WatchRefused {
+            watch: WsWatchName::Crew,
+            scope: String::new(),
+            error: WsError {
+                code: "unsupported".into(),
+                message: "Unknown watch".into(),
+                details: None,
+            },
+        });
+        let mut rt = runtime_with(s, size);
+        if size.0 < 400.0 {
+            rt.update(|s, _| s.open(crate::DRAWER));
+        }
+        assert!(!present(&rt, "code-crew-section"));
+        rt.update(|s, _| s.crew_watched(json!({"members":[]})));
+        assert!(
+            present(&rt, "code-crew-section"),
+            "supported empty host is discoverable"
+        );
+    }
+}
+
+#[test]
+fn code_crew_collapses_and_persists_in_the_device_crew_record() {
+    let mut rt = runtime_with(code(), (1280.0, 800.0));
+    assert!(present(&rt, "crew-member-mia"));
+    tap(&mut rt, "code-crew-toggle");
+    assert!(present(&rt, "code-crew-section"));
+    assert!(!present(&rt, "crew-member-mia"));
+    assert!(rt.state.session.sync.sent.iter().any(|c| matches!(c,
+        Command::Call { payload, .. } if payload["key"].as_str().is_some_and(|key| key.ends_with("/crew/workspace"))
+    )), "collapse writes the device crew record");
+    let saved = serde_json::to_value(rt.state.crew.record()).unwrap();
+    let mut restored = model::crew::State::default();
+    restored.hydrate(serde_json::from_value(saved).unwrap());
+    assert!(restored.code_rail_collapsed);
+    tap(&mut rt, "code-crew-toggle");
+    assert!(present(&rt, "crew-member-mia"));
+}
+
+#[test]
+fn code_member_open_uses_the_home_request_and_a_detailed_code_tab() {
+    let mut s = code();
+    s.crew.detailed = false;
+    s.open_code_crew_member("mia");
+    let call = s.session.sync.last_call();
+    assert!(matches!(s.crew.member_chat, MemberChat::Opening { .. }));
+    assert_eq!(s.crew.mode, WorkspaceMode::Code);
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(json!({"memberId":"mia","chatId":"crew-mia"}))),
+    });
+    assert_eq!(s.crew.mode, WorkspaceMode::Code);
+    assert!(s.open_chat_tabs().contains(&"crew-mia".into()));
+    assert!(s.new_chat.quick.is_none());
+    assert!(!s.in_crew(), "Simple filtering is only enabled inside Crew");
+    assert!(!s.crew.detailed, "Code does not change the Crew preference");
+    s.open_code_crew_member("mia");
+    let call = s.session.sync.last_call();
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(json!({"memberId":"mia","chatId":"crew-mia"}))),
+    });
+    let count = model::workspace::leaves(s.session.workspace.root()).into_iter().flat_map(|l| &l.tabs).filter(|tab| matches!(tab, model::workspace::Tab::AgentChat { session_id, .. } if session_id == "crew-mia")).count();
+    assert_eq!(count, 1, "opening again selects the existing tab");
+}
+
+#[test]
+fn code_open_error_can_retry_and_a_late_reply_cannot_switch_workspaces() {
+    let mut s = code();
+    s.open_code_crew_member("mia");
+    let call = s.session.sync.last_call();
+    s.apply(Output::Reply {
+        call,
+        result: Err(WsError {
+            code: "failed".into(),
+            message: "Try later".into(),
+            details: None,
+        }),
+    });
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "code-crew-error"));
+    tap(&mut rt, "code-crew-retry");
+    assert!(present(&rt, "code-crew-opening"));
+    let call = rt.state.session.sync.last_call();
+    rt.update(|s, _| s.switch_workspace(WorkspaceMode::Crew));
+    rt.update(|s, _| {
+        s.apply(Output::Reply {
+            call,
+            result: Ok(Some(json!({"memberId":"mia","chatId":"crew-mia"}))),
+        })
+    });
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Crew);
+    assert!(!model::workspace::leaves(rt.state.session.workspace.root()).into_iter().flat_map(|l| &l.tabs).any(|tab| matches!(tab, model::workspace::Tab::AgentChat { session_id, .. } if session_id == "crew-mia")));
+}
+
+#[test]
+fn code_crew_header_opens_crew_and_phone_member_closes_the_drawer_on_success() {
+    let mut rt = runtime_with(code(), (390.0, 844.0));
+    rt.update(|s, _| s.open(crate::DRAWER));
+    assert!(present(&rt, "code-crew-section"));
+    tap(&mut rt, "crew-member-mia");
+    let call = rt.state.session.sync.last_call();
+    rt.update(|s, _| {
+        s.apply(Output::Reply {
+            call,
+            result: Ok(Some(json!({"memberId":"mia","chatId":"crew-mia"}))),
+        })
+    });
+    assert!(!rt.state.overlays.is_open(crate::DRAWER));
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+    rt.update(|s, _| s.open(crate::DRAWER));
+    tap(&mut rt, "code-crew-workspace");
+    assert!(rt.state.in_crew());
+}
+
+#[test]
+fn code_crew_snapshot_scenes_render_expanded_and_collapsed() {
+    for (scene, expanded) in [
+        (crew::code_expanded_scene as fn(&mut State), true),
+        (crew::code_collapsed_scene, false),
+    ] {
+        let mut s = connected();
+        scene(&mut s);
+        let rt = runtime_with(s, (1280.0, 800.0));
+        assert!(present(&rt, "code-crew-section"));
+        assert_eq!(present(&rt, "crew-member-mia"), expanded);
+    }
+}

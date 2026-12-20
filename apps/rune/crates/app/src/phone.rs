@@ -820,6 +820,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
+                .children(crate::crew::code_rail_section(s, t, false, true))
                 .child(list)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
