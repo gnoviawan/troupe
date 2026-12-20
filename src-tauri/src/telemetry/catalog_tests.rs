@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::catalog::{
     catalog_json, event_docs_json, Arch, Channel, DailyPing, Os, Surface, TelemetryEvent, Tier,
-    Version, CATALOG, NO_PERSON_PROFILE,
+    Version, CATALOG,
 };
 use super::sender::{batch_body, Queued};
 use super::state::InstallId;
@@ -71,16 +71,13 @@ fn the_catalog_lists_the_ping_with_exactly_its_five_properties() {
         catalog_json(),
         json!({
             "daily_ping": {
-                "$process_person_profile": "boolean",
                 "arch": ["x86_64", "aarch64", "other"],
                 "channel": ["stable", "nightly"],
                 "os": ["macos", "windows", "linux", "other"],
                 "surface": ["desktop", "server"],
                 "version": "semver",
             },
-            "telemetry_opted_out": {
-                "$process_person_profile": "boolean",
-            },
+            "telemetry_opted_out": {},
         })
     );
 }
@@ -100,15 +97,13 @@ fn every_event_emits_exactly_the_keys_its_catalog_row_allows() {
     assert_eq!(names, catalog, "every catalog row needs a sample here");
     for event in samples {
         let emitted: BTreeSet<String> = event.properties().keys().cloned().collect();
-        let mut allowed: BTreeSet<String> = event
+        let allowed: BTreeSet<String> = event
             .spec()
             .properties
             .iter()
             .map(|(key, _)| (*key).to_string())
             .collect();
-        allowed.insert(NO_PERSON_PROFILE.to_string());
         assert_eq!(emitted, allowed, "{}", event.name());
-        assert_eq!(event.properties()[NO_PERSON_PROFILE], Value::Bool(false));
     }
 }
 
@@ -149,7 +144,6 @@ fn a_ping_batch_carries_the_wire_shape_the_ingest_expects() {
                     "arch": "x86_64",
                     "channel": "nightly",
                     "surface": "server",
-                    "$process_person_profile": false,
                 },
             }],
         })

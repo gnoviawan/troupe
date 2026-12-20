@@ -60,7 +60,7 @@ describe('mock-ingest', () => {
     event: 'daily_ping',
     uuid: 'b5d7a7f0-3f0e-4a57-9a1c-6b2f3f5d8e11',
     distinct_id: '0c8e7f1a-2b3c-4d5e-8f90-a1b2c3d4e5f6',
-    properties: { os: 'linux', $process_person_profile: false }
+    properties: { os: 'linux', version: '0.7.0' }
   }
 
   it('splits a batch into one line per event', () => {

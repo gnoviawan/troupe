@@ -22,7 +22,6 @@ impl Tier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PropType {
     Semver,
-    Boolean,
     OneOf(&'static [&'static str]),
 }
 
@@ -30,7 +29,6 @@ impl PropType {
     fn to_catalog(self) -> Value {
         match self {
             Self::Semver => "semver".into(),
-            Self::Boolean => "boolean".into(),
             Self::OneOf(values) => values.iter().copied().collect(),
         }
     }
@@ -54,9 +52,6 @@ macro_rules! wire_enum {
         }
     };
 }
-
-/// Set on every event so PostHog never creates a person profile.
-pub const NO_PERSON_PROFILE: &str = "$process_person_profile";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EventSpec {
@@ -116,6 +111,8 @@ impl TelemetryEvent {
         self.spec().tier
     }
 
+    /// No `$` keys: the ingest Worker sets PostHog's `$process_person_profile`
+    /// and `$geoip_disable` itself and rejects events that carry them.
     pub fn properties(&self) -> Map<String, Value> {
         let mut props = Map::new();
         match self {
@@ -128,7 +125,6 @@ impl TelemetryEvent {
             }
             Self::TelemetryOptedOut => {}
         }
-        props.insert(NO_PERSON_PROFILE.into(), false.into());
         props
     }
 }
@@ -222,12 +218,11 @@ pub fn catalog_json() -> Value {
     let events: BTreeMap<&str, BTreeMap<&str, Value>> = CATALOG
         .iter()
         .map(|spec| {
-            let mut keys: BTreeMap<&str, Value> = spec
+            let keys: BTreeMap<&str, Value> = spec
                 .properties
                 .iter()
                 .map(|(key, ty)| (*key, ty.to_catalog()))
                 .collect();
-            keys.insert(NO_PERSON_PROFILE, PropType::Boolean.to_catalog());
             (spec.name, keys)
         })
         .collect();
