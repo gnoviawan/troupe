@@ -6,14 +6,14 @@ import dev.usetroupe.android.core.data.session.SessionWorld.Companion.TUNNEL
 import dev.usetroupe.android.core.data.session.SessionWorld.Companion.socketUrl
 import dev.usetroupe.android.core.net.ws.EnrollmentSecret
 import dev.usetroupe.android.core.net.ws.EnrollmentSource
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
 
 /**
  * A fleet host the phone reaches only through Troupe Connect. Connect lists its managed tunnel
@@ -46,11 +46,7 @@ class RelayFallbackTest {
         manager.start(hostId)
         world.settle(100)
 
-        assertEquals(
-            "the grant's first socket is the relay, not the tunnel the plan lists first",
-            socketUrl(RELAY),
-            world.net.opened.first(),
-        )
+        assertEquals(socketUrl(RELAY), world.net.opened.first(), "the grant's first socket is the relay, not the tunnel the plan lists first")
         assertEquals(RELAY.url, world.state(manager).route?.url)
         manager.close()
         world.settle()
@@ -69,12 +65,12 @@ class RelayFallbackTest {
         world.settleUntil(180_000) { manager.states.value[hostId]?.status is HostStatus.Connected }
 
         val status = world.state(manager).status
-        assertTrue("expected Connected, got $status", status is HostStatus.Connected)
+        assertTrue(status is HostStatus.Connected, "expected Connected, got $status")
         assertEquals(CUSTOM.url, world.state(manager).route?.url)
         val auth = world.host.requests("authenticate").first()
         assertEquals("grant-1", auth.payload.jsonObject["connectGrant"]?.jsonPrimitive?.content)
-        assertTrue("the relay was tried", world.net.opened.contains(socketUrl(RELAY)))
-        assertTrue("the tunnel was tried", world.net.opened.contains(socketUrl(TUNNEL)))
+        assertTrue(world.net.opened.contains(socketUrl(RELAY)), "the relay was tried")
+        assertTrue(world.net.opened.contains(socketUrl(TUNNEL)), "the tunnel was tried")
         manager.close()
         world.settle()
     }
@@ -89,7 +85,7 @@ class RelayFallbackTest {
         manager.start(hostId)
         world.settle(60_000)
 
-        assertTrue("never offered to the relay", world.net.opened.none { it == socketUrl(RELAY) })
+        assertTrue(world.net.opened.none { it == socketUrl(RELAY) }, "never offered to the relay")
         manager.close()
         world.settle()
     }
@@ -105,11 +101,7 @@ class RelayFallbackTest {
         manager.start(hostId)
         world.settle(5_000)
 
-        assertEquals(
-            "a dead tunnel must not hold the session while the relay is only slow",
-            RELAY.url,
-            world.state(manager).route?.url,
-        )
+        assertEquals(RELAY.url, world.state(manager).route?.url, "a dead tunnel must not hold the session while the relay is only slow")
         manager.close()
         world.settle()
     }
@@ -125,7 +117,7 @@ class RelayFallbackTest {
         world.settle(5_000)
 
         val status = world.state(manager).status
-        assertTrue("expected Reconnecting, got $status", status is HostStatus.Reconnecting)
+        assertTrue(status is HostStatus.Reconnecting, "expected Reconnecting, got $status")
         assertNotNull((status as HostStatus.Reconnecting).reason)
         manager.close()
         world.settle()

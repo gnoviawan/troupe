@@ -2,13 +2,17 @@ package dev.usetroupe.android.core.data.session
 
 import dev.usetroupe.android.core.data.session.SessionWorld.Companion.LAN
 import dev.usetroupe.android.core.data.session.SessionWorld.Companion.TUNNEL
+import dev.usetroupe.android.core.data.testing.synchronizedList
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.net.ws.DisconnectReason
 import dev.usetroupe.android.core.net.ws.RefusalReason
-import java.util.Collections
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,10 +23,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Test
 
 /**
  * The session manager over real `HostConnection`s to an in-memory host, on virtual time. The
@@ -91,7 +91,7 @@ class HostSessionManagerTest {
 
         world.connected(manager)
         assertEquals(TUNNEL.url, world.state(manager).route?.url)
-        assertFalse("no socket opened to the cleartext route", world.net.opened.contains(SessionWorld.socketUrl(LAN)))
+        assertFalse(world.net.opened.contains(SessionWorld.socketUrl(LAN)), "no socket opened to the cleartext route")
         manager.close()
         world.settle()
     }
@@ -107,12 +107,12 @@ class HostSessionManagerTest {
 
             world.connected(manager)
             assertEquals(TUNNEL.url, world.state(manager).route?.url)
-            assertFalse("off: no socket to the cleartext route", world.net.opened.contains(SessionWorld.socketUrl(LAN)))
+            assertFalse(world.net.opened.contains(SessionWorld.socketUrl(LAN)), "off: no socket to the cleartext route")
 
             cleartext.value = true
             world.settle(5_000)
 
-            assertTrue("on: the cleartext route is raced", world.net.opened.contains(SessionWorld.socketUrl(LAN)))
+            assertTrue(world.net.opened.contains(SessionWorld.socketUrl(LAN)), "on: the cleartext route is raced")
             world.connected(manager)
         } finally {
             manager.close()
@@ -157,7 +157,7 @@ class HostSessionManagerTest {
 
         val afterDrop = seen.drop(before)
         assertEquals(HostStatus.Reconnecting(1, DisconnectReason.Closed(1001, "going away")), afterDrop.first())
-        assertTrue("ends connected, got $afterDrop", afterDrop.last() is HostStatus.Connected)
+        assertTrue(afterDrop.last() is HostStatus.Connected, "ends connected, got $afterDrop")
         assertFalse(seen.any { it.needsUserAction })
         assertEquals(LAN.url, world.state(manager).route?.url)
         manager.close()
@@ -199,7 +199,7 @@ class HostSessionManagerTest {
         world.reach(LAN)
         world.network.network.value = "net-2"
         world.settle(5_000)
-        assertEquals("still on the tunnel inside the standby window", TUNNEL.url, world.state(manager).route?.url)
+        assertEquals(TUNNEL.url, world.state(manager).route?.url, "still on the tunnel inside the standby window")
 
         world.settle(7_000)
         world.connected(manager)
@@ -285,7 +285,7 @@ class HostSessionManagerTest {
         val connectionsBefore = world.host.connections.size
         world.host.handlers["send_prompt"] = { c, r -> c.ok(r.id, "\"end_turn\"") }
         val second = world.manager()
-        val settled = Collections.synchronizedList(mutableListOf<CommandSettled>())
+        val settled = synchronizedList(mutableListOf<CommandSettled>())
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { second.settledCommands.collect { settled += it } }
 
         second.start(hostId)
@@ -297,7 +297,7 @@ class HostSessionManagerTest {
         assertEquals(1, resent.size)
         assertEquals("turn-1", resent.single().commandId?.value)
         assertEquals("turn-1", resent.single().payload.jsonObject["turnId"]?.jsonPrimitive?.content)
-        assertTrue("the answered command leaves the journal", world.store.commands.isEmpty())
+        assertTrue(world.store.commands.isEmpty(), "the answered command leaves the journal")
         assertEquals(listOf("turn-1"), settled.map { it.commandId.value })
         second.close()
         world.settle()

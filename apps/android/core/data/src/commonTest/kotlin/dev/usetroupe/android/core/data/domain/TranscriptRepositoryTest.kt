@@ -1,12 +1,19 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.cache.CachedEvent
+import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsCodec
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.SessionUpdate
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
@@ -14,21 +21,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 
 /**
  * Opening a chat: the cached render first, the host tail, then the live stream; `Reset` replaces,
  * `Gone` closes, older pages prepend, and the cursor is persisted when a turn ends.
  */
-@RunWith(RobolectricTestRunner::class)
-class TranscriptRepositoryTest {
+class TranscriptRepositoryTest : PlatformTest() {
     private val chat = dev.usetroupe.android.core.model.SessionId(Fixtures.CHAT)
 
     @Test

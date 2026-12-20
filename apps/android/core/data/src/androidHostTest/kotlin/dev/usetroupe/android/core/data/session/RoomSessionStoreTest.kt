@@ -2,6 +2,7 @@ package dev.usetroupe.android.core.data.session
 
 import dev.usetroupe.android.core.data.db.HostEntity
 import dev.usetroupe.android.core.data.db.TroupeDb
+import dev.usetroupe.android.core.data.db.open
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals

@@ -1,21 +1,19 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.ToolCallStatus
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * The restored-history fold (`get_session_payload_tail`): messages and path-level tool summaries
  * interleaved by seq, with the host's diff stat and no diff text. Also proves the trimmed
  * `_before` metadata decodes, since that page only carries `{id, messageCount, lastSeq}`.
  */
-@RunWith(RobolectricTestRunner::class)
-class TranscriptHistoryTest {
+class TranscriptHistoryTest : PlatformTest() {
     private val chat = SessionId(Fixtures.CHAT)
 
     @Test

@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.ChatActivityDelta
 import dev.usetroupe.android.core.model.ChatHistoryDelta
 import dev.usetroupe.android.core.model.ChatTurnEnd
@@ -8,27 +9,24 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 
 /**
  * The drawer's data: the project list, the chats of each project, and their activity. Switching
  * project is a local filter, so the tests also assert that no `watch` or request is repeated when
  * the active project changes.
  */
-@RunWith(RobolectricTestRunner::class)
-class ProjectsChatsTest {
+class ProjectsChatsTest : PlatformTest() {
     private val projA = ProjectId("fixture-proj-a")
     private val projC = ProjectId("fixture-proj-c")
 

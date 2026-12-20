@@ -1,28 +1,26 @@
 package dev.usetroupe.android.core.data.db
 
+import dev.usetroupe.android.core.data.testing.PlatformTest
+import dev.usetroupe.android.core.data.testing.inMemoryTroupeDb
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Before
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 
 /** The Room layer on Robolectric: schema, queries, ordering and the cascade on host delete. */
-@RunWith(RobolectricTestRunner::class)
-class TroupeDbTest {
+class TroupeDbTest : PlatformTest() {
     private lateinit var db: TroupeDb
 
-    @Before
+    @BeforeTest
     fun setUp() {
-        db = TroupeDb.inMemory(RuntimeEnvironment.getApplication())
+        db = inMemoryTroupeDb()
     }
 
-    @After
+    @AfterTest
     fun tearDown() {
         db.close()
     }

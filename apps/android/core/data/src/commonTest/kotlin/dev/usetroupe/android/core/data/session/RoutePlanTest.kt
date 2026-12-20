@@ -4,9 +4,9 @@ import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.crypto.RelayBearer
 import dev.usetroupe.android.core.net.ws.HostRoute
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /** Route ordering: a port of `planRouteRace` (`route-racer.ts:94-148`, connect-relay §3.2 steps 1-2). */
 class RoutePlanTest {

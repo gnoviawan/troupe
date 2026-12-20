@@ -1,10 +1,11 @@
 package dev.usetroupe.android.core.data.host
 
-import dev.usetroupe.android.core.data.db.ChatCacheEntity
-import dev.usetroupe.android.core.data.db.TroupeDb
 import dev.usetroupe.android.core.data.crypto.AesGcmSecretCipher
 import dev.usetroupe.android.core.data.crypto.HostKeyManager
 import dev.usetroupe.android.core.data.crypto.KeystoreDeviceSigner
+import dev.usetroupe.android.core.data.db.ChatCacheEntity
+import dev.usetroupe.android.core.data.db.TroupeDb
+import dev.usetroupe.android.core.data.db.inMemory
 import dev.usetroupe.android.core.data.testing.SoftwareKeyPairs
 import dev.usetroupe.android.core.data.testing.SoftwareSecretKeys
 import dev.usetroupe.android.core.net.connect.ConnectRoute

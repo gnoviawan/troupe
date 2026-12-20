@@ -1,10 +1,13 @@
 package dev.usetroupe.android.core.data.session
 
 import dev.usetroupe.android.core.data.host.StoredRoute
+import dev.usetroupe.android.core.data.testing.synchronizedList
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.ws.DisconnectReason
 import dev.usetroupe.android.core.net.ws.HostPin
-import java.util.Collections
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -15,9 +18,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
 
 /** Race rules: a port of `raceRoutes` (`route-racer.ts:155-321`), on virtual time. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -36,8 +36,8 @@ class RouteRacerTest {
 
     /** A scripted probe per URL: how long it takes, and what it answers. */
     private inner class Script {
-        val started: MutableList<Pair<String, Long>> = Collections.synchronizedList(mutableListOf())
-        val cancelled: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        val started: MutableList<Pair<String, Long>> = synchronizedList(mutableListOf())
+        val cancelled: MutableList<String> = synchronizedList(mutableListOf())
         val conns = mutableListOf<Conn>()
         val behaviours = mutableMapOf<String, suspend () -> ProbeOutcome<Conn>>()
 
@@ -88,7 +88,7 @@ class RouteRacerTest {
         result as RaceResult.Won
         assertEquals(lan2, result.route)
         assertEquals(100L, currentTime)
-        assertTrue("slower probes are cancelled: ${script.cancelled}", script.cancelled.containsAll(listOf(lan1.url)))
+        assertTrue(script.cancelled.containsAll(listOf(lan1.url)), "slower probes are cancelled: ${script.cancelled}")
     }
 
     @Test

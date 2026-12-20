@@ -2,26 +2,24 @@ package dev.usetroupe.android.core.data.cache
 
 import dev.usetroupe.android.core.data.db.HostEntity
 import dev.usetroupe.android.core.data.db.TroupeDb
+import dev.usetroupe.android.core.data.testing.PlatformTest
+import dev.usetroupe.android.core.data.testing.inMemoryTroupeDb
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Before
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 
 /** The offline chat cache: chat rows, the bounded transcript window and idempotent appends. */
-@RunWith(RobolectricTestRunner::class)
-class ChatCacheTest {
+class ChatCacheTest : PlatformTest() {
     private lateinit var db: TroupeDb
     private lateinit var cache: ChatCache
 
-    @Before
+    @BeforeTest
     fun setUp() {
-        db = TroupeDb.inMemory(RuntimeEnvironment.getApplication())
+        db = inMemoryTroupeDb()
         cache = ChatCache(db, clock = { 1_700_000_000_000 })
         runBlocking {
             db.hostDao().insert(
@@ -41,7 +39,7 @@ class ChatCacheTest {
         }
     }
 
-    @After
+    @AfterTest
     fun tearDown() {
         db.close()
     }

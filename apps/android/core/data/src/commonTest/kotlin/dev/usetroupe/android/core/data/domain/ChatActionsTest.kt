@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentSessionPayload
 import dev.usetroupe.android.core.model.DeleteSessionPayload
@@ -10,8 +11,8 @@ import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.RenameSessionPayload
 import dev.usetroupe.android.core.model.RenameSessionReply
 import dev.usetroupe.android.core.model.SessionId
-import dev.usetroupe.android.core.model.SetDefaultProjectPayload
 import dev.usetroupe.android.core.model.SessionReopenOutcome
+import dev.usetroupe.android.core.model.SetDefaultProjectPayload
 import dev.usetroupe.android.core.model.SpawnAgentPayload
 import dev.usetroupe.android.core.model.TitleSource
 import dev.usetroupe.android.core.model.WatchUpdate
@@ -21,20 +22,18 @@ import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 
 /**
  * The mutating actions: send and queue, `rate_limited` recovery, stop, permission answers, a new
@@ -42,8 +41,7 @@ import org.robolectric.RobolectricTestRunner
  * default project. Every assertion is over the frames the domain
  * would have sent, plus the prompt state the composer renders.
  */
-@RunWith(RobolectricTestRunner::class)
-class ChatActionsTest {
+class ChatActionsTest : PlatformTest() {
     private val chat = SessionId(Fixtures.CHAT)
     private val agent = AgentId(Fixtures.AGENT)
     private val projId = ProjectId("fixture-proj-a")
@@ -458,7 +456,7 @@ class ChatActionsTest {
         assertEquals("Stored by host", titleOf(chats, chat))
         val call = link.callsOf(WsRequestType.RenameSession).single()
         assertEquals(RenameSessionPayload(chat, "Release notes"), call.payload)
-        assertNull("rename_session is not ledgered", call.commandId)
+        assertNull(call.commandId, "rename_session is not ledgered")
     }
 
     @Test
@@ -587,8 +585,8 @@ class ChatActionsTest {
 
         val call = link.callsOf(WsRequestType.CloseSession).single()
         assertEquals(AgentSessionPayload(agent, chat), call.payload)
-        assertNotNull("close_session is ledgered", call.commandId)
-        assertEquals("the agent list is read again", 2, link.callsOf(WsRequestType.ListAgents).size)
+        assertNotNull(call.commandId, "close_session is ledgered")
+        assertEquals(2, link.callsOf(WsRequestType.ListAgents).size, "the agent list is read again")
     }
 
     @Test
@@ -637,7 +635,7 @@ class ChatActionsTest {
 
         val call = link.callsOf(WsRequestType.SetDefaultProject).single()
         assertEquals(SetDefaultProjectPayload(projC), call.payload)
-        assertEquals("unchanged until the watch says so", projId, projects.state.value.defaultProjectId)
+        assertEquals(projId, projects.state.value.defaultProjectId, "unchanged until the watch says so")
         watch.emit(
             WatchUpdate.Projects(
                 Fixtures.projects(

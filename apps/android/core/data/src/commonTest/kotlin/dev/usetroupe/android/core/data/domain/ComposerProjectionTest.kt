@@ -1,21 +1,20 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.testing.PlatformTest
+import dev.usetroupe.android.core.model.AcpCatalog
 import dev.usetroupe.android.core.model.AgentOverlayPresentation
 import dev.usetroupe.android.core.model.AgentOverride
 import dev.usetroupe.android.core.model.OverlaySource
-import dev.usetroupe.android.core.model.AcpCatalog
 import dev.usetroupe.android.core.model.TroupeJson
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 
 /**
  * The agent picker projection, ported from `apps/rune/crates/model/src/selector/entries.rs` and
@@ -23,8 +22,7 @@ import org.robolectric.RobolectricTestRunner
  * target's env is the fallback for an installed archive agent, and a custom config the catalog
  * does not name is appended.
  */
-@RunWith(RobolectricTestRunner::class)
-class ComposerProjectionTest {
+class ComposerProjectionTest : PlatformTest() {
     @Test
     fun `derive host config keeps the npx package args and env`() {
         val catalog = catalog(

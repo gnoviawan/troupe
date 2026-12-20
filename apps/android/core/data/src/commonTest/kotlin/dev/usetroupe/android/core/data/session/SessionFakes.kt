@@ -2,6 +2,9 @@ package dev.usetroupe.android.core.data.session
 
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.data.host.StoredRoute
+import dev.usetroupe.android.core.data.testing.synchronizedList
+import dev.usetroupe.android.core.data.testing.synchronizedMap
+import dev.usetroupe.android.core.data.testing.synchronizedSet
 import dev.usetroupe.android.core.model.DeviceId
 import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.WsCodec
@@ -19,8 +22,8 @@ import dev.usetroupe.android.core.net.ws.RefusalReason
 import dev.usetroupe.android.core.net.ws.SocketFactory
 import dev.usetroupe.android.core.net.ws.SocketListener
 import dev.usetroupe.android.core.net.ws.WsTiming
-import java.util.Collections
 import kotlin.random.Random
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,7 +49,7 @@ import kotlinx.serialization.json.longOrNull
 internal class FakeHost(val hostId: String = "host-a", val identity: SoftwareDeviceSigner = SoftwareDeviceSigner.generate()) {
     val spki: String get() = identity.publicSpki
 
-    val connections: MutableList<Conn> = Collections.synchronizedList(mutableListOf())
+    val connections: MutableList<Conn> = synchronizedList(mutableListOf())
 
     /** `authenticate` refusal code, or null to accept. */
     @Volatile var refuseAuth: String? = null
@@ -56,9 +59,9 @@ internal class FakeHost(val hostId: String = "host-a", val identity: SoftwareDev
     val logEpoch = "e07754a6-7529-42cf-9d37-1f82a4298cc2"
 
     /** Per-session durable log: event JSON by seq. */
-    val logs: MutableMap<String, MutableList<Pair<Long, String>>> = Collections.synchronizedMap(mutableMapOf())
+    val logs: MutableMap<String, MutableList<Pair<Long, String>>> = synchronizedMap(mutableMapOf())
 
-    val handlers: MutableMap<String, (Conn, WsRequest) -> Unit> = Collections.synchronizedMap(mutableMapOf())
+    val handlers: MutableMap<String, (Conn, WsRequest) -> Unit> = synchronizedMap(mutableMapOf())
 
     fun requests(type: String): List<WsRequest> =
         connections.toList().flatMap { c -> c.requests.toList().filter { it.type.value == type } }
@@ -69,8 +72,8 @@ internal class FakeHost(val hostId: String = "host-a", val identity: SoftwareDev
     fun head(sessionId: String): Long = logs[sessionId]?.maxOfOrNull { it.first } ?: 0
 
     inner class Conn(private val out: (String) -> Unit, private val closer: (Int, String) -> Unit) {
-        val requests: MutableList<WsRequest> = Collections.synchronizedList(mutableListOf())
-        val lifecycle: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        val requests: MutableList<WsRequest> = synchronizedList(mutableListOf())
+        val lifecycle: MutableList<String> = synchronizedList(mutableListOf())
 
         @Volatile var closed = false
 
@@ -164,11 +167,11 @@ internal class FakeHost(val hostId: String = "host-a", val identity: SoftwareDev
  * delivered through [scope], so ordering is FIFO and time is virtual.
  */
 internal class FakeNetwork(private val scope: CoroutineScope) : SocketFactory {
-    val reachable: MutableMap<String, FakeHost> = Collections.synchronizedMap(mutableMapOf())
-    val opened: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val reachable: MutableMap<String, FakeHost> = synchronizedMap(mutableMapOf())
+    val opened: MutableList<String> = synchronizedList(mutableListOf())
 
     /** URLs whose open never completes: no upgrade, no failure (a slow or black-holed path). */
-    val silent: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+    val silent: MutableSet<String> = synchronizedSet(mutableSetOf())
 
     override fun open(url: String, headers: Map<String, String>, listener: SocketListener): FrameSocket {
         opened += url
@@ -217,7 +220,7 @@ internal class FakeNetwork(private val scope: CoroutineScope) : SocketFactory {
 internal class MemoryCredentialStore(initial: HostCredential? = HostCredential(DeviceId("device-approved"), "cred-0")) :
     HostCredentialStore {
     @Volatile var stored: HostCredential? = initial
-    val cleared: MutableList<RefusalReason> = Collections.synchronizedList(mutableListOf())
+    val cleared: MutableList<RefusalReason> = synchronizedList(mutableListOf())
 
     override suspend fun credential(hostId: String): HostCredential? = stored
 
@@ -233,7 +236,7 @@ internal class MemoryCredentialStore(initial: HostCredential? = HostCredential(D
 
 /** Saved hosts in memory; network hints recorded the way [dev.usetroupe.android.core.data.host.HostRepository] keeps them. */
 internal class FakeDirectory : HostDirectory {
-    val hosts: MutableMap<String, SavedHost> = Collections.synchronizedMap(mutableMapOf())
+    val hosts: MutableMap<String, SavedHost> = synchronizedMap(mutableMapOf())
 
     override suspend fun host(hostId: String): SavedHost? = hosts[hostId]
 
@@ -247,8 +250,8 @@ internal class FakeDirectory : HostDirectory {
 
 /** A [SessionStore] in memory. One instance shared by two managers stands for the disk across a restart. */
 internal class MemorySessionStore : SessionStore {
-    val cursors: MutableMap<Pair<String, String>, StoredCursor> = Collections.synchronizedMap(mutableMapOf())
-    val commands: MutableMap<Pair<String, String>, JournaledCommand> = Collections.synchronizedMap(linkedMapOf())
+    val cursors: MutableMap<Pair<String, String>, StoredCursor> = synchronizedMap(mutableMapOf())
+    val commands: MutableMap<Pair<String, String>, JournaledCommand> = synchronizedMap(linkedMapOf())
 
     override suspend fun cursor(hostId: String, sessionId: String): StoredCursor? = cursors[hostId to sessionId]
 
@@ -363,7 +366,7 @@ internal class SessionWorld(val test: TestScope) {
 
     /** Every status [manager] publishes for the host, in order, without duplicates. */
     fun record(manager: HostSessionManager): MutableList<HostStatus> {
-        val seen = Collections.synchronizedList(mutableListOf<HostStatus>())
+        val seen = synchronizedList(mutableListOf<HostStatus>())
         test.backgroundScope.launch(UnconfinedTestDispatcher(test.testScheduler)) {
             manager.states.collect { states ->
                 val status = states[host.hostId]?.status ?: return@collect

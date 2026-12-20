@@ -2,9 +2,9 @@ package dev.usetroupe.android.core.data.session
 
 import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** Flap prevention: a port of `RouteSwitchPolicy` (`route-racer.ts:362-403`). */
 class RouteSwitchPolicyTest {
@@ -56,9 +56,9 @@ class RouteSwitchPolicyTest {
         val policy = RouteSwitchPolicy()
         listOf(lan, tailnet, tunnel, relay).forEach { policy.noteHealthy(it.url, now = 0) }
 
-        assertFalse("direct to direct", policy.shouldSwitch(lan, tailnet, currentFailed = false, now = 60_000))
-        assertFalse("fallback to fallback", policy.shouldSwitch(relay, tunnel, currentFailed = false, now = 60_000))
-        assertFalse("direct to fallback", policy.shouldSwitch(lan, relay, currentFailed = false, now = 60_000))
-        assertFalse("same route", policy.shouldSwitch(lan.copy(kind = ConnectRouteKind.TUNNEL), lan, false, now = 60_000))
+        assertFalse(policy.shouldSwitch(lan, tailnet, currentFailed = false, now = 60_000), "direct to direct")
+        assertFalse(policy.shouldSwitch(relay, tunnel, currentFailed = false, now = 60_000), "fallback to fallback")
+        assertFalse(policy.shouldSwitch(lan, relay, currentFailed = false, now = 60_000), "direct to fallback")
+        assertFalse(policy.shouldSwitch(lan.copy(kind = ConnectRouteKind.TUNNEL), lan, false, now = 60_000), "same route")
     }
 }

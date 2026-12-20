@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChunkRole
 import dev.usetroupe.android.core.model.ContentBlock
@@ -15,23 +16,20 @@ import dev.usetroupe.android.core.model.ToolCallUpdate
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsEventType
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonNull
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 
 /**
  * Golden folds over recorded frames. Each test names the fixture it feeds, and asserts the
  * transcript a UI would draw: one bubble per message id, one card per tool call, a permission
  * card that disappears when it is resolved, and a turn that ends exactly once.
  */
-@RunWith(RobolectricTestRunner::class)
-class TranscriptFoldTest {
+class TranscriptFoldTest : PlatformTest() {
     private val chat = SessionId(Fixtures.CHAT)
 
     private fun empty() = TranscriptModel(chatId = chat)
