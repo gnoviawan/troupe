@@ -58,15 +58,8 @@ fn step() -> impl Strategy<Value = Step> {
 /// What the run has seen since the last press that started a request.
 #[derive(Default)]
 struct Since {
-    pressed_at: Option<f64>,
-    /// The signals at the press.
-    baseline: Option<CompactSignals>,
     /// A tick showed a turn or a running compaction.
     activity: bool,
-    /// A tick showed a running compaction (the clock waits then).
-    compacting: bool,
-    /// A tick brought signals other than the press's.
-    changed: bool,
     /// The reducer saw the agent busy: on a tick whose signals changed from the last it saw.
     reducer_activity: bool,
 }
@@ -74,8 +67,9 @@ struct Since {
 proptest! {
     /// After every step: a press while pending sends nothing; a disconnect clears the request;
     /// a request that never saw compaction running gives up within 60 seconds of the press;
-    /// it ends as done only after it saw the agent busy; and it fails only on a timeout or on
-    /// signals that changed after the press (a marker showing at the press is not its outcome).
+    /// it ends as done only after it saw the agent busy; and it fails only on a timeout or on a
+    /// failed marker the reducer read after the press (a marker showing at the press is not
+    /// read, so it is not the outcome).
     #[test]
     fn the_request_follows_its_rules_after_every_step(steps in proptest::collection::vec(step(), 1..24)) {
         let mut request = CompactRequest::default();
@@ -83,6 +77,8 @@ proptest! {
         let mut since = Since::default();
         // The signals the reducer saw last: it runs only on a change from them.
         let mut last: Option<CompactSignals> = None;
+        // When the pending clock started, `None` while it is stopped.
+        let mut clock: Option<f64> = None;
         for (n, step) in steps.iter().enumerate() {
             let before = request.phase();
             match *step {
@@ -91,15 +87,18 @@ proptest! {
                     prop_assert_eq!(sent, before != CompactPhase::Pending, "step {}", n);
                     if sent {
                         last = Some(signals);
-                        since = Since { pressed_at: Some(now), baseline: Some(signals), ..Since::default() };
+                        since = Since::default();
+                        clock = Some(now);
                         prop_assert_eq!(request.phase(), CompactPhase::Pending);
                     }
                 }
                 Step::Tick(dt, signals) => {
                     now += dt;
-                    let timed_out_before_tick = request.phase() == CompactPhase::Pending
-                        && !since.compacting
-                        && since.pressed_at.is_some_and(|at| now - at >= TIMEOUT);
+                    // The clock: it starts at the press, stops while compaction runs, and starts
+                    // again at the next tick after that; a pending request times out 60 s on.
+                    let compacting_now = signals.compaction == Some(Compaction::Started);
+                    let started = clock.unwrap_or(now);
+                    let due = before == CompactPhase::Pending && !compacting_now && now - started >= TIMEOUT;
                     let reduced = last != Some(signals);
                     last = Some(signals);
                     request.tick(now, signals);
@@ -108,26 +107,23 @@ proptest! {
                     if before == CompactPhase::Pending && reduced && since.reducer_activity && signals.connected && !busy_now && signals.compaction != Some(Compaction::Failed) {
                         prop_assert_eq!(after, CompactPhase::Idle, "the turn ran and ended, step {} of {:?}", n, steps);
                     }
-                    if before == CompactPhase::Pending && Some(signals) != since.baseline {
-                        since.changed = true;
-                    }
                     if !signals.connected {
                         prop_assert_eq!(after, CompactPhase::Idle, "a disconnect clears it, step {} of {:?}", n, steps);
                     }
-                    if after == CompactPhase::Pending && !since.compacting && signals.compaction != Some(Compaction::Started) {
-                        let at = since.pressed_at.expect("pending after a press");
-                        prop_assert!(now - at < TIMEOUT, "still pending {}s after the press, step {} of {:?}", now - at, n, steps);
+                    if after == CompactPhase::Pending && !compacting_now {
+                        prop_assert!(now - started < TIMEOUT, "still pending {}s on the clock, step {} of {:?}", now - started, n, steps);
                     }
+                    clock = (after == CompactPhase::Pending && !compacting_now).then_some(started);
                     if before == CompactPhase::Pending && after == CompactPhase::Idle && signals.connected {
                         let busy_now = signals.active_turn || signals.compaction == Some(Compaction::Started);
                         prop_assert!(since.activity && !busy_now, "done without activity, step {} of {:?}", n, steps);
                     }
                     if before == CompactPhase::Pending && after == CompactPhase::Failed {
-                        prop_assert!(timed_out_before_tick || since.changed, "failed on the press's own signals, step {} of {:?}", n, steps);
+                        let failed_marker = reduced && signals.compaction == Some(Compaction::Failed);
+                        prop_assert!(due || failed_marker, "failed without a timeout or a failed marker it read, step {} of {:?}", n, steps);
                     }
                     if before == CompactPhase::Pending {
                         since.activity |= signals.active_turn || signals.compaction == Some(Compaction::Started);
-                        since.compacting |= signals.compaction == Some(Compaction::Started);
                         since.reducer_activity |= reduced && busy_now && request.phase() == CompactPhase::Pending;
                     }
                 }
