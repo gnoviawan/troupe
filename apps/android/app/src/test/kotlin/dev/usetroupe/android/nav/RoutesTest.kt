@@ -15,7 +15,15 @@ class RoutesTest {
         Route.Loading, Route.SignIn, Route.NoHosts, Home, Route.TabRoot(Tab.GitHub), Route.Search, Route.Chat("c1"), Route.Launcher("p1"), Route.Launcher(null),
         Route.AddHost, Route.ScanQr, Route.PairingCode, Route.ManualUrl,
         Route.Subagent("c1", "termul-subagent:a|b"), Route.Diff("c1", "/src/a b|c.ts"), Route.Diff("c1", "/src/x.ts", "toolu_1"),
+        Route.FileView("/w/a|b c.md"), Route.FileView("/w/x.kt", 12), Route.FileSearch, Route.GitDiff("src/a b.ts", staged = true),
+        Route.GitDiff("x|y.ts", staged = false), Route.GitHistory, Route.Commit("c0ffee"), Route.CommitDiff("c0ffee", "docs/a|b.md"),
     )
+
+    @Test
+    fun aDiffsPreviousAndNextReplaceTheScreenOnTop() {
+        val files = listOf(Route.TabRoot(Tab.Files), Route.GitDiff("a.ts", staged = false))
+        assertEquals(listOf(Route.TabRoot(Tab.Files), Route.GitDiff("b.ts", staged = false)), BackStack.replaceTop(files, Route.GitDiff("b.ts", staged = false)))
+    }
 
     @Test
     fun everyRouteSurvivesTheSavedStateRoundTrip() {

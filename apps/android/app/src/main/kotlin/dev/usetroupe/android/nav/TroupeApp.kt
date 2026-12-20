@@ -42,6 +42,10 @@ import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
+import dev.usetroupe.android.feature.chat.files.CommitScreen
+import dev.usetroupe.android.feature.chat.files.FileSearchScreen
+import dev.usetroupe.android.feature.chat.files.FileViewScreen
+import dev.usetroupe.android.feature.chat.files.HistoryScreen
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
@@ -70,6 +74,7 @@ import dev.usetroupe.android.feature.hosts.ScanQrEvent
 import dev.usetroupe.android.feature.hosts.ScanQrScreen
 import dev.usetroupe.android.feature.hosts.openAppSettings
 import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
+import dev.usetroupe.android.feature.projects.files.FilesScreen
 import dev.usetroupe.android.feature.projects.shell.ChatTopBar
 import dev.usetroupe.android.feature.projects.shell.HomeScreen
 import dev.usetroupe.android.feature.projects.shell.QuickComposerEvent
@@ -83,6 +88,8 @@ import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
 import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsScreen
 import dev.usetroupe.android.ui.ChatNav
+import dev.usetroupe.android.ui.FilesNav
+import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.Gate
 import dev.usetroupe.android.ui.HostCover
@@ -104,6 +111,7 @@ class AppViewModels(
     val chat: ChatViewModel,
     val launcher: LauncherViewModel,
     val settings: SettingsViewModel,
+    val files: FilesViewModel,
 )
 
 /** Copy the app adds around the feature screens. */
@@ -215,6 +223,29 @@ fun TroupeApp(
         }
         launch { vms.settings.clipboard.collect { copy(context, it) } }
         launch {
+            vms.files.nav.collect { nav ->
+                fun push(route: Route) {
+                    tabs = tabs.copy(current = Tab.Files).edit(Tab.Files) { BackStack.push(it, route) }
+                }
+                when (nav) {
+                    is FilesNav.OpenFile -> push(Route.FileView(nav.path, nav.line))
+                    FilesNav.OpenSearch -> push(Route.FileSearch)
+                    FilesNav.OpenHistory -> push(Route.GitHistory)
+                    is FilesNav.OpenChange -> push(Route.GitDiff(nav.path, nav.staged))
+                    is FilesNav.OpenCommit -> push(Route.Commit(nav.hash))
+                    is FilesNav.OpenCommitDiff -> push(Route.CommitDiff(nav.hash, nav.path))
+                    FilesNav.OpenProjects -> vms.shell.onEvent(ShellEvent.OpenProjects)
+                    FilesNav.Back -> tabs = tabs.edit(Tab.Files, BackStack::pop)
+                    is FilesNav.Mention -> {
+                        vms.launcher.open(nav.projectId, nav.draft)
+                        tabs = tabs.copy(current = Tab.Chats).edit(Tab.Chats) { BackStack.push(it, Route.Launcher(nav.projectId)) }
+                    }
+                    is FilesNav.Copy -> copy(context, nav.text)
+                    is FilesNav.OpenUrl -> onOpenUrl(nav.url)
+                }
+            }
+        }
+        launch {
             vms.launcher.nav.collect { nav ->
                 val onLauncher = tabs.visible.lastOrNull() is Route.Launcher
                 when (nav) {
@@ -318,6 +349,28 @@ fun TroupeApp(
                                 is FileDiffEvent.Open -> edit { BackStack.openDiff(it, route.copy(path = event.path)) }
                             }
                         }
+                        is Route.FileView -> FileViewPane(vms.files, route)
+                        Route.FileSearch -> {
+                            val state by vms.files.search.collectAsStateWithLifecycle()
+                            FileSearchScreen(state, vms.files::onSearch)
+                        }
+                        Route.GitHistory -> {
+                            val state by vms.files.history.collectAsStateWithLifecycle()
+                            HistoryScreen(state, vms.files::onHistory)
+                        }
+                        is Route.Commit -> CommitPane(vms.files, route.hash)
+                        is Route.GitDiff -> GitDiffPane(vms.files, route) { event ->
+                            when (event) {
+                                FileDiffEvent.Back -> pop()
+                                is FileDiffEvent.Open -> edit { BackStack.replaceTop(it, route.copy(path = event.path)) }
+                            }
+                        }
+                        is Route.CommitDiff -> CommitDiffPane(vms.files, route) { event ->
+                            when (event) {
+                                FileDiffEvent.Back -> pop()
+                                is FileDiffEvent.Open -> edit { BackStack.replaceTop(it, route.copy(path = event.path)) }
+                            }
+                        }
                     }
                 }
             },
@@ -370,6 +423,11 @@ private fun TabRootPane(
     val tabBar = @Composable { TroupeTabBar(current = tab, attentionCount = shell.attentionCount, onSelect = onSelectTab) }
     when (tab) {
         Tab.Chats -> HomeRoute(vms, shell, onShell, tabBar)
+        Tab.Files -> {
+            LaunchedEffect(Unit) { vms.files.open() }
+            val files by vms.files.state.collectAsStateWithLifecycle()
+            FilesScreen(state = files, project = shell.project, onEvent = vms.files::onEvent, tabBar = tabBar)
+        }
         else -> StubTabScreen(tab = tab, state = shell, onEvent = onShell, tabBar = tabBar)
     }
 }
@@ -497,6 +555,45 @@ private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () 
 @Composable
 private fun DiffPane(chat: ChatViewModel, route: Route.Diff, onEvent: (FileDiffEvent) -> Unit) {
     val flow = remember(route) { chat.diff(route.path, route.subagentId) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    FileDiffScreen(path = route.path, state = state, onEvent = onEvent)
+}
+
+/** A file of the Files tab in the viewer and editor; back while editing asks the editor first. */
+@Composable
+private fun FileViewPane(files: FilesViewModel, route: Route.FileView) {
+    val flow = remember(route) { files.file(route.path, route.line) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    val s = state
+    if (s == null) {
+        Blank()
+        return
+    }
+    FileViewScreen(s, { files.onFile(route.path, it) })
+}
+
+@Composable
+private fun CommitPane(files: FilesViewModel, hash: String) {
+    val flow = remember(hash) { files.commit(hash) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    val s = state
+    if (s == null) {
+        Blank()
+        return
+    }
+    CommitScreen(s, { files.onCommit(hash, it) })
+}
+
+@Composable
+private fun GitDiffPane(files: FilesViewModel, route: Route.GitDiff, onEvent: (FileDiffEvent) -> Unit) {
+    val flow = remember(route) { files.gitDiff(route.path, route.staged) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    FileDiffScreen(path = route.path, state = state, onEvent = onEvent)
+}
+
+@Composable
+private fun CommitDiffPane(files: FilesViewModel, route: Route.CommitDiff, onEvent: (FileDiffEvent) -> Unit) {
+    val flow = remember(route) { files.commitDiff(route.hash, route.path) }
     val state by flow.collectAsStateWithLifecycle(initialValue = null)
     FileDiffScreen(path = route.path, state = state, onEvent = onEvent)
 }

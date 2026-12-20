@@ -102,7 +102,7 @@ fun StubTabScreen(
 
 /** `.pchip`: the active project's letter and name. Opens the projects sheet. */
 @Composable
-private fun ProjectChip(project: ProjectEntry?, onClick: () -> Unit) {
+internal fun ProjectChip(project: ProjectEntry?, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
     val shape = RoundedCornerShape(18.dp)
     val tile = RoundedCornerShape(7.dp)

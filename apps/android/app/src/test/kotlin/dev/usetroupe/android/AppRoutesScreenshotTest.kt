@@ -27,6 +27,7 @@ import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
@@ -67,6 +68,7 @@ class AppRoutesScreenshotTest {
                 InMemoryAppearanceSettings(),
                 AboutThisPhone("Pixel 9", "0.1.0-staging"),
             ) { "" },
+            files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
         )
     }
 

@@ -166,6 +166,9 @@ object BackStack {
 
     fun pop(stack: List<Route>): List<Route> = if (stack.size > 1) stack.dropLast(1) else stack
 
+    /** Previous and Next on a diff swap the screen on top instead of stacking another. */
+    fun replaceTop(stack: List<Route>, route: Route): List<Route> = if (stack.size > 1) stack.dropLast(1) + route else push(stack, route)
+
     fun toRoot(stack: List<Route>): List<Route> = stack.take(1)
 
     /**
