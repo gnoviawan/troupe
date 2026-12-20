@@ -63,6 +63,11 @@ appId: ${APP_ID}
 
 # Subagents: the rail segment opens the list, a row opens the subagent as a chat.
 - tapOn: "Subagents: .*"
+# The transcript's subagent card carries the same row text, so wait for the sheet's own title
+# before tapping, or the tap lands on the card while the sheet is still opening.
+- extendedWaitUntil:
+    visible: "Subagents"
+    timeout: 10000
 - extendedWaitUntil:
     visible: "Review the store, .*"
     timeout: 10000
