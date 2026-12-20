@@ -1,12 +1,17 @@
-//! Input pacing: one pointer move in flight per tab.
+//! Input and screencast pacing: one pointer move in flight per tab, and one
+//! decode per tab per batch of host outputs.
 
+use base64::Engine;
 use client::link::Status;
 use client::ws::{Command, Output};
 use serde_json::{Value, json};
-use troupe_protocol::ws::WsError;
+use troupe_protocol::ws::{WsError, WsWatchName};
 
 use super::tests::{accept_local_probe, state_with_project};
 use crate::State;
+
+const BANDS_1280X800: &[u8] = include_bytes!("../../../ui/src/browser/testdata/frame-colors.jpg");
+const RED_32X16: &[u8] = include_bytes!("../../../ui/src/browser/testdata/frame-small.jpg");
 
 /// A user tab whose host tab `host-tab-1` is open, with the sent queue cleared.
 fn state_with_open_tab() -> (State, String) {
@@ -148,4 +153,49 @@ fn a_reconnect_frees_a_move_whose_reply_was_lost() {
         ["move@1", "move@3"],
         "the move queued before the drop is dropped"
     );
+}
+
+fn frame(jpeg: &[u8]) -> Output {
+    Output::WatchDelta {
+        watch: WsWatchName::BrowserScreencast,
+        scope: "host-tab-1".into(),
+        delta: json!({
+            "format": "jpeg",
+            "data": base64::engine::general_purpose::STANDARD.encode(jpeg),
+        }),
+    }
+}
+
+#[test]
+fn only_the_newest_frame_of_a_batch_is_decoded() {
+    let (mut s, tab) = state_with_open_tab();
+    s.browser.panes.get_mut(&tab).unwrap().measured = (800.0, 600.0);
+    let (_, generation) = s.browser.panes[&tab].pixels.signature();
+
+    s.apply_all([frame(BANDS_1280X800), frame(RED_32X16)]);
+    let pane = &s.browser.panes[&tab];
+    assert!(pane.has_frame);
+    assert_eq!(pane.pixels.size(), (32, 16));
+    assert_eq!(
+        pane.pixels.signature().1 - generation,
+        1,
+        "one decode for two frames"
+    );
+}
+
+#[test]
+fn a_frame_batched_before_its_tab_closed_is_not_shown() {
+    let (mut s, tab) = state_with_open_tab();
+    s.browser.panes.get_mut(&tab).unwrap().measured = (800.0, 600.0);
+    s.apply_all([
+        frame(RED_32X16),
+        Output::WatchDelta {
+            watch: WsWatchName::BrowserScreencast,
+            scope: "host-tab-1".into(),
+            delta: json!({ "event": "tab_closed", "tabId": "host-tab-1" }),
+        },
+    ]);
+    let pane = &s.browser.panes[&tab];
+    assert!(!pane.has_frame);
+    assert_eq!(pane.pixels.size(), (0, 0));
 }

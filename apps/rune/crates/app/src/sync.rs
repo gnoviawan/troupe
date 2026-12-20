@@ -747,9 +747,7 @@ impl State {
         let fetched = host.fetched();
         let streamed = host.streamed();
         let changed = !outputs.is_empty() || !fetched.is_empty() || !streamed.is_empty();
-        for output in outputs {
-            self.apply(output);
-        }
+        self.apply_all(outputs);
         for (tag, frame) in streamed {
             if let crate::host::Fetch::Worktree(tag) = tag {
                 self.worktree_frame(&tag, &frame);
@@ -825,6 +823,19 @@ impl State {
 
     /// One `/ws` output.
     pub fn apply(&mut self, output: Output) {
+        self.apply_all([output]);
+    }
+
+    /// A batch of `/ws` outputs, such as one pump's. Screencast frames a newer
+    /// frame of the same tab replaced within the batch are never decoded.
+    pub fn apply_all(&mut self, outputs: impl IntoIterator<Item = Output>) {
+        for output in outputs {
+            self.apply_one(output);
+        }
+        self.browser_decode_pending_frames();
+    }
+
+    fn apply_one(&mut self, output: Output) {
         match output {
             Output::Status(status) => {
                 if let Status::Halted { code, message } = &status {
@@ -897,7 +908,7 @@ impl State {
                 watch: WsWatchName::BrowserScreencast,
                 scope,
                 delta: state,
-            } => self.browser_screencast_frame(&scope, &state),
+            } => self.browser_screencast_frame(&scope, state),
             Output::WatchState {
                 watch: WsWatchName::ChatActivity,
                 state,

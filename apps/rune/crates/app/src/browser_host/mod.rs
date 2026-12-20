@@ -544,7 +544,7 @@ impl State {
     }
 
     /// Handles a `WatchState` / `WatchDelta` frame on `WsWatchName::BrowserScreencast`.
-    pub(crate) fn browser_screencast_frame(&mut self, scope: &str, payload: &Value) {
+    pub(crate) fn browser_screencast_frame(&mut self, scope: &str, mut payload: Value) {
         let Some(tab_id) = self.browser.tab_for_host(scope) else {
             return;
         };
@@ -567,6 +567,7 @@ impl State {
                         rt.page_takes_text = None;
                         rt.move_in_flight = false;
                         rt.queued_move = None;
+                        rt.pending_frame = None;
                     }
                     step_session(
                         &mut self.browser.session,
@@ -578,22 +579,30 @@ impl State {
             }
             return;
         }
-        let Some(encoded) = payload.get("data").and_then(Value::as_str) else {
-            return;
-        };
-        // Bound the frame by the pane it paints into (the larger of its laid-out
-        // size and the viewport last requested), before decoding allocates.
-        let pane = self.browser.panes.get(&tab_id).map_or((0.0, 0.0), |rt| {
-            let (lw, lh) = rt
-                .last_size
-                .map_or((0.0, 0.0), |(w, h, _)| (w as f32, h as f32));
-            (rt.measured.0.max(lw), rt.measured.1.max(lh))
-        });
-        let Some(frame) = decode_base64_jpeg_capped(encoded, frame_cap(pane)) else {
-            log::warn!("[browser] refused or failed to decode screencast frame");
+        let Some(Value::String(encoded)) = payload.get_mut("data").map(Value::take) else {
             return;
         };
         if let Some(rt) = self.browser.panes.get_mut(&tab_id) {
+            rt.pending_frame = Some(encoded);
+        }
+    }
+
+    /// Decodes the newest screencast frame each pane received since the last call.
+    pub(crate) fn browser_decode_pending_frames(&mut self) {
+        for rt in self.browser.panes.values_mut() {
+            let Some(encoded) = rt.pending_frame.take() else {
+                continue;
+            };
+            // Bound the frame by the pane it paints into (the larger of its laid-out
+            // size and the viewport last requested), before decoding allocates.
+            let (lw, lh) = rt
+                .last_size
+                .map_or((0.0, 0.0), |(w, h, _)| (w as f32, h as f32));
+            let pane = (rt.measured.0.max(lw), rt.measured.1.max(lh));
+            let Some(frame) = decode_base64_jpeg_capped(&encoded, frame_cap(pane)) else {
+                log::warn!("[browser] refused or failed to decode screencast frame");
+                continue;
+            };
             rt.pixels.set(frame.width, frame.height, frame.rgba);
             rt.has_frame = true;
             rt.status_note = None;

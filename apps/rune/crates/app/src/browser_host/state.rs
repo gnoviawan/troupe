@@ -206,6 +206,9 @@ pub struct PaneRuntime {
     pub move_in_flight: bool,
     /// The newest move made while one was in flight, sent when it settles.
     pub queued_move: Option<Value>,
+    /// The newest screencast frame of this pump, still encoded: a newer frame
+    /// replaces it, so only the one that gets shown is decoded.
+    pub pending_frame: Option<String>,
 }
 
 impl PaneRuntime {
@@ -255,6 +258,7 @@ impl PaneRuntime {
             stale_host_url: None,
             move_in_flight: false,
             queued_move: None,
+            pending_frame: None,
         }
     }
 }
