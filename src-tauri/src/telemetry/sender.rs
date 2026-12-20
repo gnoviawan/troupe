@@ -119,10 +119,9 @@ impl Transport {
             .await;
         let outcome = match result {
             Ok(response) => classify_status(response.status().as_u16()),
-            Err(error) if error.is_timeout() => SendOutcome::Retry(format!(
-                "timed out after {}s",
-                SEND_TIMEOUT.as_secs()
-            )),
+            Err(error) if error.is_timeout() => {
+                SendOutcome::Retry(format!("timed out after {}s", SEND_TIMEOUT.as_secs()))
+            }
             Err(error) => SendOutcome::Retry(format!("request failed: {error}")),
         };
         if outcome == SendOutcome::Delivered {

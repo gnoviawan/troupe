@@ -1,10 +1,10 @@
 {
   "daily_ping": {
     "$process_person_profile": "boolean",
-    "arch": "string",
-    "channel": "string",
-    "os": "string",
-    "surface": "string",
+    "arch": ["x86_64", "aarch64", "other"],
+    "channel": ["stable", "nightly"],
+    "os": ["macos", "windows", "linux", "other"],
+    "surface": ["desktop", "server"],
     "version": "string"
   },
   "telemetry_opted_out": {

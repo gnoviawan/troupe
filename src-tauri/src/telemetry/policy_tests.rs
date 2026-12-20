@@ -46,7 +46,10 @@ fn the_gate_follows_tier_consent_and_notice() {
             allowed(Tier::Usage, &state, &on),
             allowed(Tier::Errors, &state, &on),
         );
-        assert_eq!(got, expected, "usage={usage:?} errors={errors:?} noticed={noticed} anonymous={anonymous}");
+        assert_eq!(
+            got, expected,
+            "usage={usage:?} errors={errors:?} noticed={noticed} anonymous={anonymous}"
+        );
     }
 }
 
@@ -64,10 +67,26 @@ fn every_off_switch_beats_every_grant() {
     let everything = consent(Choice::Granted, Choice::Granted, true, true);
     let mut switches: Vec<(Vec<(&str, &str)>, Option<bool>, OffSwitch)> = vec![
         (vec![("DO_NOT_TRACK", "1")], None, OffSwitch::DoNotTrack),
-        (vec![("DO_NOT_TRACK", "true")], Some(true), OffSwitch::DoNotTrack),
-        (vec![("TROUPE_TELEMETRY", "off")], None, OffSwitch::TroupeTelemetryOff),
-        (vec![("TROUPE_TELEMETRY", "OFF")], None, OffSwitch::TroupeTelemetryOff),
-        (vec![("TROUPE_TELEMETRY", "0")], None, OffSwitch::TroupeTelemetryOff),
+        (
+            vec![("DO_NOT_TRACK", "true")],
+            Some(true),
+            OffSwitch::DoNotTrack,
+        ),
+        (
+            vec![("TROUPE_TELEMETRY", "off")],
+            None,
+            OffSwitch::TroupeTelemetryOff,
+        ),
+        (
+            vec![("TROUPE_TELEMETRY", "OFF")],
+            None,
+            OffSwitch::TroupeTelemetryOff,
+        ),
+        (
+            vec![("TROUPE_TELEMETRY", "0")],
+            None,
+            OffSwitch::TroupeTelemetryOff,
+        ),
         (vec![], Some(false), OffSwitch::Config),
     ];
     for &marker in CI_MARKERS {
@@ -119,7 +138,11 @@ fn spelled_out_no_values_do_not_switch_anything_off() {
 fn off_switches_report_their_coarse_reason_and_log_label() {
     let cases = [
         (OffSwitch::DoNotTrack, DisabledBy::Env, "DO_NOT_TRACK"),
-        (OffSwitch::TroupeTelemetryOff, DisabledBy::Env, "TROUPE_TELEMETRY=off"),
+        (
+            OffSwitch::TroupeTelemetryOff,
+            DisabledBy::Env,
+            "TROUPE_TELEMETRY=off",
+        ),
         (OffSwitch::Ci("CI"), DisabledBy::Ci, "CI"),
         (OffSwitch::Config, DisabledBy::Config, "server-config.json"),
     ];

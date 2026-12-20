@@ -21,6 +21,9 @@ pub fn telemetry_set(change: ConsentChange) -> IpcResult<TelemetryView> {
     };
     match telemetry.update(&change) {
         Ok(view) => IpcResult::success(view),
-        Err(error) => IpcResult::error(format!("could not save consent: {error}"), "TELEMETRY_SAVE_FAILED"),
+        Err(error) => IpcResult::error(
+            format!("could not save consent: {error}"),
+            "TELEMETRY_SAVE_FAILED",
+        ),
     }
 }

@@ -13,7 +13,7 @@ describe('gen-docs-table', () => {
       [
         '| Event | Properties |',
         '| --- | --- |',
-        '| `daily_ping` | `arch` (string), `channel` (string), `os` (string), `surface` (string), `version` (string) |',
+        '| `daily_ping` | `arch` (one of `x86_64`, `aarch64`, `other`), `channel` (one of `stable`, `nightly`), `os` (one of `macos`, `windows`, `linux`, `other`), `surface` (one of `desktop`, `server`), `version` (string) |',
         '| `telemetry_opted_out` | none |',
         '',
         'Every event also sets `$process_person_profile: false`, so no person profile is ever created.'

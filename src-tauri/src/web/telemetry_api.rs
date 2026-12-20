@@ -43,7 +43,10 @@ fn caller(
                 .is_loopback());
     if !admitted {
         tracing::warn!(target: "telemetry", %peer, "consent request refused: no verified bearer token");
-        return Err(Json(IpcBody::err("telemetry consent needs the host token", "FORBIDDEN")));
+        return Err(Json(IpcBody::err(
+            "telemetry consent needs the host token",
+            "FORBIDDEN",
+        )));
     }
     if write {
         if let Some(forbidden) = check_local_only(
@@ -55,8 +58,12 @@ fn caller(
             return Err(Json(forbidden));
         }
     }
-    crate::telemetry::installed()
-        .ok_or_else(|| Json(IpcBody::err("telemetry is not running", "TELEMETRY_UNAVAILABLE")))
+    crate::telemetry::installed().ok_or_else(|| {
+        Json(IpcBody::err(
+            "telemetry is not running",
+            "TELEMETRY_UNAVAILABLE",
+        ))
+    })
 }
 
 async fn get_consent(
@@ -87,7 +94,10 @@ async fn put_consent(
         Ok(view) => Json(IpcBody::ok(view)),
         Err(error) => {
             tracing::warn!(target: "telemetry", %error, "could not save consent");
-            Json(IpcBody::err("could not save consent", "TELEMETRY_SAVE_FAILED"))
+            Json(IpcBody::err(
+                "could not save consent",
+                "TELEMETRY_SAVE_FAILED",
+            ))
         }
     }
 }

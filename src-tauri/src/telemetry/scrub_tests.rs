@@ -9,7 +9,10 @@ fn home_paths_become_the_home_placeholder() {
         ),
         ("open /home/bob/.ssh/id_rsa failed", "open <home> failed"),
         ("cwd=/root/work/app", "cwd=<home>"),
-        (r"C:\Users\carol\AppData\Local\Troupe\log.txt missing", "<home> missing"),
+        (
+            r"C:\Users\carol\AppData\Local\Troupe\log.txt missing",
+            "<home> missing",
+        ),
     ];
     for (input, expected) in cases {
         assert_eq!(scrub_with_home(input, None), expected, "{input}");
@@ -19,7 +22,10 @@ fn home_paths_become_the_home_placeholder() {
 #[test]
 fn the_process_home_is_scrubbed_even_outside_the_usual_roots() {
     assert_eq!(
-        scrub_with_home("state at /var/lib/troupe/state.json", Some("/var/lib/troupe")),
+        scrub_with_home(
+            "state at /var/lib/troupe/state.json",
+            Some("/var/lib/troupe")
+        ),
         "state at <home>/state.json"
     );
 }
@@ -39,7 +45,10 @@ fn bearer_and_github_tokens_become_fixed_placeholders() {
             "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
             "Authorization: Bearer <token>",
         ),
-        ("authorization: bearer abc123", "authorization: Bearer <token>"),
+        (
+            "authorization: bearer abc123",
+            "authorization: Bearer <token>",
+        ),
         (
             "token ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789 leaked",
             "token <github-token> leaked",

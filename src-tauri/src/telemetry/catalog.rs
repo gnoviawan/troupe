@@ -23,15 +23,39 @@ pub enum Tier {
 pub enum PropType {
     String,
     Boolean,
+    /// A closed set of wire values; the ingest rejects anything else.
+    OneOf(&'static [&'static str]),
 }
 
 impl PropType {
-    pub fn as_str(self) -> &'static str {
+    fn to_catalog(self) -> Value {
         match self {
-            Self::String => "string",
-            Self::Boolean => "boolean",
+            Self::String => "string".into(),
+            Self::Boolean => "boolean".into(),
+            Self::OneOf(values) => values.iter().copied().collect(),
         }
     }
+}
+
+/// A closed property value: the enum, its wire names, and the
+/// [`PropType::OneOf`] list the catalog publishes, from one table.
+macro_rules! wire_enum {
+    ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name {
+            $($variant),+
+        }
+
+        impl $name {
+            pub const VALUES: &'static [&'static str] = &[$($wire),+];
+
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $wire),+
+                }
+            }
+        }
+    };
 }
 
 /// Set on every event so PostHog never creates a person profile.
@@ -58,10 +82,10 @@ const DAILY_PING: EventSpec = EventSpec {
     milestone: true,
     properties: &[
         ("version", PropType::String),
-        ("os", PropType::String),
-        ("arch", PropType::String),
-        ("channel", PropType::String),
-        ("surface", PropType::String),
+        ("os", PropType::OneOf(Os::VALUES)),
+        ("arch", PropType::OneOf(Arch::VALUES)),
+        ("channel", PropType::OneOf(Channel::VALUES)),
+        ("surface", PropType::OneOf(Surface::VALUES)),
     ],
 };
 
@@ -148,13 +172,12 @@ impl Version {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Os {
-    Macos,
-    Windows,
-    Linux,
-    Other,
-}
+wire_enum!(Os {
+    Macos => "macos",
+    Windows => "windows",
+    Linux => "linux",
+    Other => "other",
+});
 
 impl Os {
     pub fn current() -> Self {
@@ -165,23 +188,13 @@ impl Os {
             _ => Self::Other,
         }
     }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Macos => "macos",
-            Self::Windows => "windows",
-            Self::Linux => "linux",
-            Self::Other => "other",
-        }
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Arch {
-    X86_64,
-    Aarch64,
-    Other,
-}
+wire_enum!(Arch {
+    X86_64 => "x86_64",
+    Aarch64 => "aarch64",
+    Other => "other",
+});
 
 impl Arch {
     pub fn current() -> Self {
@@ -191,21 +204,12 @@ impl Arch {
             _ => Self::Other,
         }
     }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::X86_64 => "x86_64",
-            Self::Aarch64 => "aarch64",
-            Self::Other => "other",
-        }
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Channel {
-    Stable,
-    Nightly,
-}
+wire_enum!(Channel {
+    Stable => "stable",
+    Nightly => "nightly",
+});
 
 impl Channel {
     pub fn of(version: Version) -> Self {
@@ -215,42 +219,25 @@ impl Channel {
             Self::Stable
         }
     }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Stable => "stable",
-            Self::Nightly => "nightly",
-        }
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Surface {
-    Desktop,
-    Server,
-}
-
-impl Surface {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Desktop => "desktop",
-            Self::Server => "server",
-        }
-    }
-}
+wire_enum!(Surface {
+    Desktop => "desktop",
+    Server => "server",
+});
 
 /// The blessed catalog: event name to its allowed property keys and types,
 /// sorted so the file is byte-stable.
 pub fn catalog_json() -> Value {
-    let events: BTreeMap<&str, BTreeMap<&str, &str>> = CATALOG
+    let events: BTreeMap<&str, BTreeMap<&str, Value>> = CATALOG
         .iter()
         .map(|spec| {
-            let mut keys: BTreeMap<&str, &str> = spec
+            let mut keys: BTreeMap<&str, Value> = spec
                 .properties
                 .iter()
-                .map(|(key, ty)| (*key, ty.as_str()))
+                .map(|(key, ty)| (*key, ty.to_catalog()))
                 .collect();
-            keys.insert(NO_PERSON_PROFILE, PropType::Boolean.as_str());
+            keys.insert(NO_PERSON_PROFILE, PropType::Boolean.to_catalog());
             (spec.name, keys)
         })
         .collect();

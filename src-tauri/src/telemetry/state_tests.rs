@@ -32,7 +32,12 @@ fn a_fresh_host_mints_and_keeps_one_install_id() {
     let second = open(dir.path()).state.lock().clone();
     assert_eq!(first.install_id, second.install_id);
     assert_eq!(
-        (first.anonymous, first.usage, first.errors, first.noticed_at_ms),
+        (
+            first.anonymous,
+            first.usage,
+            first.errors,
+            first.noticed_at_ms
+        ),
         (true, Choice::Granted, Choice::Undecided, None)
     );
 }
@@ -52,7 +57,8 @@ fn a_consent_change_is_persisted_and_survives_a_restart() {
     let noticed_at = view.noticed_at_ms.expect("notice recorded");
 
     let on_disk: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(state::state_path(dir.path())).unwrap()).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(state::state_path(dir.path())).unwrap())
+            .unwrap();
     assert_eq!(on_disk["usage"], "granted");
     assert_eq!(on_disk["errors"], "granted");
     assert_eq!(on_disk["noticed_at_ms"], noticed_at);
@@ -74,7 +80,10 @@ fn a_consent_change_is_persisted_and_survives_a_restart() {
 fn a_second_notice_keeps_the_first_timestamp() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = open(dir.path());
-    let noticed = ConsentChange { noticed: Some(true), ..ConsentChange::default() };
+    let noticed = ConsentChange {
+        noticed: Some(true),
+        ..ConsentChange::default()
+    };
     let first = telemetry.update(&noticed).unwrap().noticed_at_ms;
     let second = telemetry.update(&noticed).unwrap().noticed_at_ms;
     assert_eq!(first, second);
@@ -85,9 +94,15 @@ fn turning_usage_off_sends_one_final_opt_out_then_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = open(dir.path());
     telemetry
-        .update(&ConsentChange { noticed: Some(true), ..ConsentChange::default() })
+        .update(&ConsentChange {
+            noticed: Some(true),
+            ..ConsentChange::default()
+        })
         .unwrap();
-    let deny = ConsentChange { usage: Some(Choice::Denied), ..ConsentChange::default() };
+    let deny = ConsentChange {
+        usage: Some(Choice::Denied),
+        ..ConsentChange::default()
+    };
 
     telemetry.update(&deny).unwrap();
     telemetry.update(&deny).unwrap();
@@ -101,7 +116,10 @@ fn turning_usage_off_before_the_notice_sends_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = open(dir.path());
     telemetry
-        .update(&ConsentChange { usage: Some(Choice::Denied), ..ConsentChange::default() })
+        .update(&ConsentChange {
+            usage: Some(Choice::Denied),
+            ..ConsentChange::default()
+        })
         .unwrap();
     assert!(queued_names(&telemetry).is_empty());
 }
@@ -114,7 +132,10 @@ fn turning_the_ping_off_drops_a_queued_ping() {
     assert_eq!(queued_names(&telemetry), vec!["daily_ping"]);
 
     telemetry
-        .update(&ConsentChange { anonymous: Some(false), ..ConsentChange::default() })
+        .update(&ConsentChange {
+            anonymous: Some(false),
+            ..ConsentChange::default()
+        })
         .unwrap();
     telemetry.queue_daily_ping();
 
@@ -134,7 +155,10 @@ fn the_daily_ping_is_queued_once_and_not_again_after_it_was_sent_today() {
     let restarted = open(dir.path());
     restarted.queue_daily_ping();
 
-    assert_eq!(restarted.state.lock().last_ping_day, Some(utc_day(Utc::now())));
+    assert_eq!(
+        restarted.state.lock().last_ping_day,
+        Some(utc_day(Utc::now()))
+    );
     assert!(queued_names(&restarted).is_empty());
 }
 
@@ -151,7 +175,9 @@ fn an_unsent_ping_is_queued_again_after_a_restart() {
 fn an_off_switch_blocks_recording_and_is_reported() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = open(dir.path());
-    *telemetry.env.lock() = EnvSwitches { off: Some(OffSwitch::Ci("CI")) };
+    *telemetry.env.lock() = EnvSwitches {
+        off: Some(OffSwitch::Ci("CI")),
+    };
     telemetry.queue_daily_ping();
     assert!(queued_names(&telemetry).is_empty());
     assert_eq!(telemetry.view().disabled_by, Some(DisabledBy::Ci));
@@ -163,17 +189,24 @@ fn a_corrupt_state_file_is_replaced_with_a_fresh_one() {
     std::fs::write(state::state_path(dir.path()), "{not json").unwrap();
     let state = state::load_or_create(dir.path());
     let reread: TelemetryState =
-        serde_json::from_str(&std::fs::read_to_string(state::state_path(dir.path())).unwrap()).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(state::state_path(dir.path())).unwrap())
+            .unwrap();
     assert_eq!(reread, state);
 }
 
 #[test]
 fn unknown_consent_fields_are_refused() {
-    let parsed: Result<ConsentChange, _> = serde_json::from_str(r#"{"usage":"granted","path":"/x"}"#);
+    let parsed: Result<ConsentChange, _> =
+        serde_json::from_str(r#"{"usage":"granted","path":"/x"}"#);
     assert!(parsed.is_err());
-    let parsed: ConsentChange = serde_json::from_str(r#"{"usage":"denied","noticed":true}"#).unwrap();
+    let parsed: ConsentChange =
+        serde_json::from_str(r#"{"usage":"denied","noticed":true}"#).unwrap();
     assert_eq!(
         parsed,
-        ConsentChange { usage: Some(Choice::Denied), noticed: Some(true), ..ConsentChange::default() }
+        ConsentChange {
+            usage: Some(Choice::Denied),
+            noticed: Some(true),
+            ..ConsentChange::default()
+        }
     );
 }

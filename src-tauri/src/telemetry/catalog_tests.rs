@@ -15,17 +15,23 @@ fn catalog_file() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../infra/telemetry/src/catalog.json")
 }
 
-/// `TROUPE_TELEMETRY_BLESS=1` rewrites the file from the enum.
+/// `TROUPE_TELEMETRY_BLESS=1` rewrites the file from the enum. The check
+/// compares parsed JSON, since Biome owns the file's formatting.
 #[test]
 fn the_blessed_catalog_matches_the_event_enum() {
-    let expected = format!("{}\n", serde_json::to_string_pretty(&catalog_json()).unwrap());
+    let expected = catalog_json();
     let path = catalog_file();
     if std::env::var_os("TROUPE_TELEMETRY_BLESS").is_some() {
-        std::fs::write(&path, &expected).unwrap();
+        let text = format!("{}\n", serde_json::to_string_pretty(&expected).unwrap());
+        std::fs::write(&path, text).unwrap();
     }
-    let actual = std::fs::read_to_string(&path).unwrap_or_default();
+    let actual: Value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
     assert_eq!(
-        actual, expected,
+        actual,
+        expected,
         "{} is stale. Re-bless with TROUPE_TELEMETRY_BLESS=1 cargo test telemetry::catalog_tests",
         path.display()
     );
@@ -38,10 +44,10 @@ fn the_catalog_lists_the_ping_with_exactly_its_five_properties() {
         json!({
             "daily_ping": {
                 "$process_person_profile": "boolean",
-                "arch": "string",
-                "channel": "string",
-                "os": "string",
-                "surface": "string",
+                "arch": ["x86_64", "aarch64", "other"],
+                "channel": ["stable", "nightly"],
+                "os": ["macos", "windows", "linux", "other"],
+                "surface": ["desktop", "server"],
                 "version": "string",
             },
             "telemetry_opted_out": {
@@ -120,9 +126,16 @@ fn a_ping_batch_carries_the_wire_shape_the_ingest_expects() {
             }],
         })
     );
-    assert_ne!(queued.distinct_id, install_id.to_wire(), "the ping never carries the install id");
+    assert_ne!(
+        queued.distinct_id,
+        install_id.to_wire(),
+        "the ping never carries the install id"
+    );
     let again = Queued::new(TelemetryEvent::DailyPing(ping), install_id, at);
-    assert_ne!(again.distinct_id, queued.distinct_id, "each ping gets a fresh distinct_id");
+    assert_ne!(
+        again.distinct_id, queued.distinct_id,
+        "each ping gets a fresh distinct_id"
+    );
 }
 
 #[test]

@@ -9,12 +9,19 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export type Catalog = Record<string, Record<string, string>>
+export type PropertyType = string | readonly string[]
+export type Catalog = Record<string, Record<string, PropertyType>>
 
 export const START_MARKER = '<!-- telemetry-events:start -->'
 export const END_MARKER = '<!-- telemetry-events:end -->'
 
 const SYSTEM_PREFIX = '$'
+
+function describeType(type: PropertyType): string {
+  return typeof type === 'string'
+    ? type
+    : `one of ${type.map((value) => `\`${value}\``).join(', ')}`
+}
 
 export function renderTable(catalog: Catalog): string {
   const rows = Object.keys(catalog)
@@ -26,7 +33,7 @@ export function renderTable(catalog: Catalog): string {
       const properties =
         keys.length === 0
           ? 'none'
-          : keys.map((key) => `\`${key}\` (${catalog[event][key]})`).join(', ')
+          : keys.map((key) => `\`${key}\` (${describeType(catalog[event][key])})`).join(', ')
       return `| \`${event}\` | ${properties} |`
     })
   return [

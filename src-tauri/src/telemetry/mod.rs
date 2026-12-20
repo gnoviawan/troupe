@@ -93,7 +93,13 @@ pub struct ConsentChange {
 /// second call returns the first handle.
 pub fn start(state_dir: &Path, surface: Surface, config_enabled: Option<bool>) -> Arc<Telemetry> {
     INSTALLED
-        .get_or_init(|| Arc::new(Telemetry::open(state_dir.join("telemetry"), surface, config_enabled)))
+        .get_or_init(|| {
+            Arc::new(Telemetry::open(
+                state_dir.join("telemetry"),
+                surface,
+                config_enabled,
+            ))
+        })
         .clone()
 }
 
@@ -113,7 +119,9 @@ fn utc_day(now: DateTime<Utc>) -> i64 {
 }
 
 fn process_var(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.trim().is_empty())
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
 }
 
 impl Telemetry {
@@ -266,7 +274,9 @@ impl Telemetry {
         let now = Utc::now();
         let today = utc_day(now);
         let state = self.state.lock();
-        if state.last_ping_day == Some(today) || !policy::allowed(Tier::Anonymous, &state, &self.env.lock()) {
+        if state.last_ping_day == Some(today)
+            || !policy::allowed(Tier::Anonymous, &state, &self.env.lock())
+        {
             return;
         }
         let install_id = state.install_id;
@@ -302,8 +312,12 @@ impl Telemetry {
                 SendOutcome::Delivered => true,
                 SendOutcome::Retry(reason) => {
                     match spool::write(&self.spool_dir(), &body) {
-                        Ok(_) => tracing::warn!(target: "telemetry", %reason, "send failed, batch spooled"),
-                        Err(error) => tracing::warn!(target: "telemetry", %reason, %error, "send failed and the spool is unwritable, batch dropped"),
+                        Ok(_) => {
+                            tracing::warn!(target: "telemetry", %reason, "send failed, batch spooled")
+                        }
+                        Err(error) => {
+                            tracing::warn!(target: "telemetry", %reason, %error, "send failed and the spool is unwritable, batch dropped")
+                        }
                     }
                     false
                 }
