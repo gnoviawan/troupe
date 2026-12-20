@@ -226,3 +226,52 @@ fn an_expired_pause_deadline_does_not_pause_the_crew() {
         "read-only state is independent of pause expiration"
     );
 }
+
+#[test]
+fn a_reconnect_to_the_same_host_keeps_the_place_and_rereads_the_view() {
+    let mut state = State::default();
+    assert!(
+        !state.relink("local"),
+        "the first link has no place to keep"
+    );
+    state.open_page(CrewPage::Member { id: "mia".into() });
+    state.detailed = true;
+    state
+        .apply_watch(json!({"members":[{"id":"mia","name":"Mia"}],"readOnly":true}))
+        .expect("view");
+    let attempt = state.begin_member_chat("mia");
+
+    assert!(state.relink("local"));
+    assert_eq!(state.mode, WorkspaceMode::Crew);
+    assert_eq!(state.crew_page, CrewPage::Member { id: "mia".into() });
+    assert!(state.detailed);
+    assert!(state.members.is_empty());
+    assert!(!state.loaded && !state.read_only);
+    assert_eq!(state.member_chat, MemberChat::Idle);
+    assert!(state.begin_member_chat("mia") > attempt);
+
+    assert!(!state.relink("office"));
+    assert_eq!(state.mode, WorkspaceMode::Code);
+    assert_eq!(state.crew_page, CrewPage::Today);
+    assert!(!state.detailed);
+    assert_eq!(state.host.as_deref(), Some("office"));
+}
+
+#[test]
+fn a_failed_watch_makes_crew_unavailable_until_a_view_arrives() {
+    let mut state = State::default();
+    assert_eq!(
+        state.hire_blocked().as_deref(),
+        Some("The crew is still loading.")
+    );
+    state.watch_failed("Unknown watch: crew");
+    assert_eq!(
+        state.hire_blocked().as_deref(),
+        Some("Crew isn't available on this host: Unknown watch: crew")
+    );
+    state.apply_watch(json!({"members":[]})).expect("view");
+    assert_eq!(state.unavailable, None);
+    assert_eq!(state.hire_blocked(), None);
+    state.watch_failed("rate_limited");
+    assert_eq!(state.unavailable, None, "a view already shown stays");
+}

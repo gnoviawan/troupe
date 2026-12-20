@@ -114,6 +114,14 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
 
 fn zero_members(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
     let body = if phone { 15.0 } else { 14.0 };
+    if let Some(reason) = &s.crew.unavailable {
+        return col()
+            .key("crew-today-zero")
+            .w_full()
+            .px(pad)
+            .pt(if phone { 24.0 } else { 36.0 })
+            .child(super::member_view::unavailable(t, reason, phone));
+    }
     col()
         .key("crew-today-zero")
         .w_full()
@@ -132,13 +140,14 @@ fn zero_members(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
                 .color(t.colors.muted_foreground)
                 .wrap(),
         )
-        .child(
+        .child(super::rail::hire_help(
+            s,
             ui::Button::new("Hire your first teammate")
-                .disabled(s.crew.read_only || !s.crew.loaded)
+                .disabled(s.crew.hire_blocked().is_some())
                 .build(t)
                 .key("crew-hire-first")
                 .on_press(|s: &mut State| s.edit_crew_member(None)),
-        )
+        ))
 }
 
 fn section(t: &'static Tokens, title: &str, rows: &[TodayRow], phone: bool, body: f32) -> El {

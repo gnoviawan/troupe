@@ -15,6 +15,9 @@ use crate::chat_activity::{ChatActivity, chat_needs_you};
 /// Device-store key for this client's Crew place (`device/<id>/crew/workspace`).
 pub const KEY: &str = "crew/workspace";
 
+/// Shown when the host gives no Crew view.
+pub const UNAVAILABLE: &str = "Crew isn't available on this host";
+
 /// Which workspace the window shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,9 +99,13 @@ pub struct State {
     pub read_only: bool,
     pub read_only_reason: Option<String>,
     pub loaded: bool,
+    /// Why the host gave no Crew view (no Crew support, or a refused watch).
+    pub unavailable: Option<String>,
     pub detailed: bool,
     pub member_chat: MemberChat,
     pub open_attempt: u64,
+    /// The host this device's place was last linked to.
+    pub host: Option<String>,
 }
 
 impl Default for State {
@@ -116,9 +123,11 @@ impl Default for State {
             read_only: false,
             read_only_reason: None,
             loaded: false,
+            unavailable: None,
             detailed: false,
             member_chat: MemberChat::Idle,
             open_attempt: 0,
+            host: None,
         }
     }
 }
@@ -138,6 +147,24 @@ pub struct TodayBoard {
 }
 
 impl State {
+    /// A new link to `host`. The host's view is always read again; this device's place
+    /// survives only a reconnect to the same host. Returns whether the place was kept.
+    pub fn relink(&mut self, host: &str) -> bool {
+        let same_host = self.host.as_deref() == Some(host);
+        let old = std::mem::take(self);
+        self.host = Some(host.to_owned());
+        // Stays monotonic, so a reply to an attempt made on the old link never matches.
+        self.open_attempt = old.open_attempt;
+        if same_host {
+            self.mode = old.mode;
+            self.crew_page = old.crew_page;
+            self.last_crew_page = old.last_crew_page;
+            self.last_code_tab = old.last_code_tab;
+            self.detailed = old.detailed;
+        }
+        same_host
+    }
+
     /// The saved record of mode and place.
     #[must_use]
     pub fn record(&self) -> Record {
@@ -226,7 +253,31 @@ impl State {
         self.read_only = v.read_only;
         self.read_only_reason = v.read_only_reason;
         self.loaded = true;
+        self.unavailable = None;
         Ok(())
+    }
+
+    /// The Crew watch failed before the host sent a view. A view already shown stays.
+    pub fn watch_failed(&mut self, reason: &str) {
+        if !self.loaded {
+            self.unavailable = Some(reason.to_owned());
+        }
+    }
+
+    /// Why Hire is off, if it is.
+    #[must_use]
+    pub fn hire_blocked(&self) -> Option<String> {
+        if let Some(reason) = &self.unavailable {
+            return Some(format!("{UNAVAILABLE}: {reason}"));
+        }
+        if self.read_only {
+            return Some(
+                self.read_only_reason
+                    .clone()
+                    .unwrap_or_else(|| "This crew record is read-only.".into()),
+            );
+        }
+        (!self.loaded).then(|| "The crew is still loading.".into())
     }
 
     /// The host keeps an expired deadline in the record; only future deadlines pause work.
