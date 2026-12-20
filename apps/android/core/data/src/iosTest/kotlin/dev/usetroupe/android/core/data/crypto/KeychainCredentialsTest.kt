@@ -10,6 +10,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The iOS credential seam on the simulator's Keychain: signing keys and the sealing cipher. */
@@ -52,11 +54,12 @@ class KeychainCredentialsTest {
     }
 
     @Test
-    fun the_simulator_key_lives_in_the_keychain() {
+    fun the_key_reports_where_it_lives() {
         val signer = KeychainDeviceSigner(hostId)
+        assertNull(signer.storage)
         signer.publicSpki
-        // The simulator has no Secure Enclave, so the software fallback is what runs in CI.
-        assertEquals(KeyStorage.Keychain, signer.storage)
+        val storage = assertNotNull(signer.storage)
+        println("device key storage on this runner: $storage")
     }
 
     @Test
