@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 use crate::browser_automation::engine::chromium::launch::LaunchSpec;
 use crate::browser_automation::engine::chromium::perimeter::Perimeter;
 use crate::browser_automation::engine::chromium::{
-    Browser, BrowserSource, Frame, FrameSink, SourceFuture, Tabs,
+    Browser, BrowserSource, Frame, FrameDelivered, FrameSink, SourceFuture, Tabs,
 };
 use crate::browser_automation::engine::profile::DataStore;
 use crate::web::watch::WatchKind;
@@ -462,21 +462,24 @@ impl BrowserSource for BrowserHost {
 }
 
 impl FrameSink for BrowserHost {
-    fn frame(&self, label: &str, frame: Frame) -> bool {
+    fn frame(&self, label: &str, frame: Frame) -> Option<FrameDelivered> {
         if self.watchers(label) == 0 {
-            return false;
+            return None;
         }
-        self.relay
-            .watches()
-            .publish(WatchKind::BrowserScreencast, label, || {
-                json!({
-                    "format": "jpeg",
-                    "data": frame.data,
-                    "width": frame.width,
-                    "height": frame.height,
-                })
-            });
-        true
+        let written =
+            self.relay
+                .watches()
+                .publish_tracked(WatchKind::BrowserScreencast, label, || {
+                    json!({
+                        "format": "jpeg",
+                        "data": frame.data,
+                        "width": frame.width,
+                        "height": frame.height,
+                    })
+                });
+        Some(Box::pin(async move {
+            futures::future::join_all(written).await;
+        }))
     }
 }
 
