@@ -12,23 +12,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,27 +42,23 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeHairline
-import dev.usetroupe.android.core.design.TroupeIconButton
-import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.fadeEnd
-import dev.usetroupe.android.core.design.hairlineBottom
 import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.troupeShadow
 
 /**
  * Local primitives for the hosts unit. The ones the rest of the app will also need are listed as
  * follow-ups to move into `:core:design` (see the unit report): `Lamp`, `Tag`, `SettingsGroup`,
- * `SettingsCard`, `SettingsNotice`, `HostsTextField` and the auth-gate screen root.
+ * `SettingsCard` and `HostsTextField`.
  */
 
 /** `parts.tsx:9-26`: a 6dp status dot, a 9dp spinner, or nothing. */
@@ -173,28 +161,6 @@ fun SettingsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope
     )
 }
 
-/** `SettingsNotice.tsx:7-37`: a bordered tinted notice with a leading warning glyph. */
-enum class NoticeTone { Warning, Danger }
-
-@Composable
-fun SettingsNotice(text: String, tone: NoticeTone, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    val ink = if (tone == NoticeTone.Warning) colors.warning else colors.destructive
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clip(TroupeRadii.LgShape)
-            .border(TroupeHairline.Regular, ink.copy(alpha = 0.2f), TroupeRadii.LgShape)
-            .background(ink.copy(alpha = 0.1f))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Icon(TroupeIcons.AlertTriangle, contentDescription = null, tint = ink, modifier = Modifier.size(16.dp))
-        Text(text, style = TroupeTheme.typography.caption, color = colors.secondaryForeground)
-    }
-}
-
 /** A destructive inline form error, 15/24 (`text-sm text-destructive`). */
 @Composable
 fun FormError(text: String, modifier: Modifier = Modifier) {
@@ -223,6 +189,7 @@ fun HostsTextField(
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Done,
     onSubmit: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
@@ -243,113 +210,44 @@ fun HostsTextField(
         keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         decorationBox = { inner ->
-            Box(
+            Row(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = if (trailing != null) 48.dp else 44.dp)
                     .clip(shape)
                     .background(colors.background)
                     .border(TroupeHairline.Regular, colors.fieldBorder, shape)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .semantics { contentDescription = label },
-                contentAlignment = Alignment.CenterStart,
+                    .padding(start = 12.dp, end = if (trailing != null) 2.dp else 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (value.isEmpty() && placeholder != null) {
-                    Text(placeholder, style = type.field, color = colors.mutedForeground, maxLines = 1)
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .padding(vertical = 10.dp)
+                        .semantics { contentDescription = label },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (value.isEmpty() && placeholder != null) {
+                        Text(placeholder, style = type.field, color = colors.mutedForeground, maxLines = 1)
+                    }
+                    inner()
                 }
-                inner()
+                trailing?.invoke()
             }
         },
     )
 }
 
-/**
- * The auth-gate root (`WebTokenGateScreen.tsx:162-163`, `DevicePendingScreen.tsx:32-34`,
- * `RemotePolicyOffScreen.tsx:28-30`): full screen, 24dp sides, top and bottom `max(24dp, inset)`,
- * content vertically centred and scrollable, 364dp wide on a 412dp phone.
- */
-@Composable
-fun HostsCenteredScreen(
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val insets = WindowInsets.safeDrawing.asPaddingValues()
-    val top = max(24.dp, insets.calculateTopPadding())
-    val bottom = max(24.dp, insets.calculateBottomPadding())
-    Box(
-        modifier
-            .fillMaxSize()
-            .background(TroupeTheme.colors.background)
-            .padding(horizontal = 24.dp),
-    ) {
-        Column(
-            Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth()
-                .widthIn(max = 384.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(top = top, bottom = bottom),
-            content = content,
-        )
-    }
-}
-
-/** A phone screen with a 56dp header (`MobileShellHeader` height) and a scrolling body. */
-@Composable
-fun HostsScreenScaffold(
-    title: String,
-    modifier: Modifier = Modifier,
-    onBack: (() -> Unit)? = null,
-    backLabel: String = HostsCopy.BACK_LABEL,
-    trailing: (@Composable RowScope.() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val colors = TroupeTheme.colors
-    Column(modifier.fillMaxSize().background(colors.background)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .hairlineBottom(colors.border.copy(alpha = 0.6f))
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (onBack != null) {
-                TroupeIconButton(
-                    icon = TroupeIcons.ArrowLeft,
-                    contentDescription = backLabel,
-                    onClick = onBack,
-                    iconSize = 20.dp,
-                    tint = colors.foreground,
-                )
-            } else {
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(
-                text = title,
-                style = TroupeTheme.typography.row.copy(fontWeight = FontWeight.Medium),
-                color = colors.foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            trailing?.invoke(this)
-        }
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), content = content)
-    }
-}
-
-/** The PWA's card for a gate (`WebTokenGateScreen.tsx:164`): border, card fill, 16dp padding. */
+/** A card on the connect screens: 12dp radius, hairline border, card fill, 16dp padding. */
 @Composable
 fun GateCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val colors = TroupeTheme.colors
     Column(
         modifier
             .fillMaxWidth()
-            .clip(TroupeRadii.LgShape)
+            .clip(TroupeRadii.XlShape)
             .background(colors.card)
-            .border(TroupeHairline.Regular, colors.border, TroupeRadii.LgShape)
+            .border(TroupeHairline.Regular, colors.border, TroupeRadii.XlShape)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
@@ -388,17 +286,6 @@ fun GateButton(
             Spacer(Modifier.width(8.dp))
         }
         Text(text, style = TroupeTheme.typography.button, color = androidx.compose.material3.LocalContentColor.current, maxLines = 1)
-    }
-}
-
-/** `WebTokenGateScreen.tsx:221-225`: the 0.5dp "or" divider. */
-@Composable
-fun OrDivider(modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.weight(1f).height(TroupeHairline.Thin).background(colors.border))
-        Text(HostsCopy.OR, style = TroupeTheme.typography.caption, color = colors.mutedForeground)
-        Box(Modifier.weight(1f).height(TroupeHairline.Thin).background(colors.border))
     }
 }
 

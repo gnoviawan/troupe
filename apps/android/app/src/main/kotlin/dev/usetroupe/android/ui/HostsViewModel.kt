@@ -8,6 +8,7 @@ import dev.usetroupe.android.core.data.domain.OfflineChat
 import dev.usetroupe.android.core.data.domain.OfflineChats
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.net.log.ConnectionLog
+import dev.usetroupe.android.feature.hosts.AddComputerTab
 import dev.usetroupe.android.feature.hosts.AddHostEvent
 import dev.usetroupe.android.feature.hosts.AddHostUiState
 import dev.usetroupe.android.feature.hosts.CachedChatReaderUi
@@ -15,26 +16,28 @@ import dev.usetroupe.android.feature.hosts.CachedChatUi
 import dev.usetroupe.android.feature.hosts.CachedMessageUi
 import dev.usetroupe.android.feature.hosts.CachedRole
 import dev.usetroupe.android.feature.hosts.CameraPermission
-import dev.usetroupe.android.feature.hosts.ConnectGateMode
 import dev.usetroupe.android.feature.hosts.ConnectGateStage
 import dev.usetroupe.android.feature.hosts.ConnectSignInEvent
 import dev.usetroupe.android.feature.hosts.ConnectSignInUiState
 import dev.usetroupe.android.feature.hosts.DevicePendingEvent
-import dev.usetroupe.android.feature.hosts.DevicePendingStatus
 import dev.usetroupe.android.feature.hosts.DevicePendingUiState
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.hosts.HostPickerUiState
 import dev.usetroupe.android.feature.hosts.HostsCopy
 import dev.usetroupe.android.feature.hosts.HostsLogic
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
-import dev.usetroupe.android.feature.hosts.ManualUrlEvent
-import dev.usetroupe.android.feature.hosts.ManualUrlUiState
+import dev.usetroupe.android.feature.hosts.NoComputersEvent
+import dev.usetroupe.android.feature.hosts.NoComputersUiState
 import dev.usetroupe.android.feature.hosts.OfflineHostChatsEvent
-import dev.usetroupe.android.feature.hosts.OfflineHostChatsUi
 import dev.usetroupe.android.feature.hosts.OfflineHostEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostUiState
+import dev.usetroupe.android.feature.hosts.PairedEvent
+import dev.usetroupe.android.feature.hosts.PairedUiState
 import dev.usetroupe.android.feature.hosts.PairingCodeEvent
 import dev.usetroupe.android.feature.hosts.PairingCodeUiState
+import dev.usetroupe.android.feature.hosts.ReconnectEscalation
+import dev.usetroupe.android.feature.hosts.ReconnectStripEvent
+import dev.usetroupe.android.feature.hosts.ReconnectStripUi
 import dev.usetroupe.android.feature.hosts.RemotePolicyOffEvent
 import dev.usetroupe.android.feature.hosts.RemotePolicyOffUiState
 import dev.usetroupe.android.feature.hosts.ScanQrEvent
@@ -62,6 +65,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -69,6 +73,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /** The top-level screen the app shows (ui-spec "Boot / gate precedence", phone subset). */
 enum class Gate {
@@ -93,12 +100,28 @@ sealed interface HostCover {
 
     data class PolicyOff(val state: RemotePolicyOffUiState) : HostCover
 
-    /** Needs pairing again, or refused for good: the offline screen with its action. */
+    /** Out of reach for 30 s, offline, needs pairing again, or refused: the strip and the saved chats. */
     data class Offline(val state: OfflineHostUiState) : HostCover
 }
 
 /** Navigation the hosts flows ask for. */
-enum class HostsNav { AddHost, ScanQr, PairingCode, ManualUrl, Settings, Back, BackToShell }
+enum class HostsNav {
+    AddHost,
+    ScanQr,
+    PairingCode,
+    Settings,
+    Back,
+    BackToShell,
+
+    /** A computer was added: the connected screen over the workspace root. */
+    Paired,
+
+    /** "Add another computer" from the connected screen: the add flow over the workspace root. */
+    AddAnother,
+
+    /** The computer picker. */
+    SwitchComputer,
+}
 
 /**
  * Hosts, Connect sign-in, pairing and the per-host gates. Maps W1's link states, the saved hosts
@@ -115,7 +138,10 @@ class HostsViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
     private val connectionLog: (hostId: String?) -> List<String> = { ConnectionLog.lines(it, ConnectionReport.LOG_LINES) },
     private val offlineChats: OfflineChats = OfflineChats.None,
-    private val offlineAfterMs: Long = OFFLINE_AFTER_MS,
+    /** This phone as a host's approval box names it (`Build.MODEL`). */
+    private val deviceName: String = "",
+    private val timeLabel: (Long) -> String = ::clockTime,
+    private val fleetPollMs: Long = FLEET_POLL_MS,
 ) : ViewModel() {
     private val _nav = MutableSharedFlow<HostsNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<HostsNav> = _nav.asSharedFlow()
@@ -124,6 +150,11 @@ class HostsViewModel(
 
     /** Text the screen puts on the clipboard ("Copy connection log"). */
     val clipboard: SharedFlow<String> = _clipboard.asSharedFlow()
+
+    private val _share = MutableSharedFlow<String>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Text to hand to the system share sheet (the download link for another computer). */
+    val share: SharedFlow<String> = _share.asSharedFlow()
 
     val gate: StateFlow<Gate> = combine(hosts.hosts, hosts.account, hosts.fleet) { saved, account, fleet ->
         when {
@@ -137,7 +168,7 @@ class HostsViewModel(
 
     val signInState: StateFlow<ConnectSignInUiState> = signIn.state.map { state ->
         when (state) {
-            SignInState.Idle, SignInState.Done -> ConnectSignInUiState(mode = ConnectGateMode.Hosted)
+            SignInState.Idle, SignInState.Done -> ConnectSignInUiState()
             SignInState.Starting -> ConnectSignInUiState(stage = ConnectGateStage.SigningIn)
             is SignInState.Waiting -> ConnectSignInUiState(stage = ConnectGateStage.WaitingInBrowser)
             is SignInState.Failed -> ConnectSignInUiState(error = state.message)
@@ -163,40 +194,99 @@ class HostsViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HostPickerUiState(loading = true))
 
-    private val coverLocal = MutableStateFlow(CoverLocal())
+    /** Polls the Connect fleet while a "Watching @login for a new computer…" line shows. */
+    private val fleetWatch: Flow<Unit> = flow {
+        while (true) {
+            emit(Unit)
+            delay(fleetPollMs)
+            hosts.refreshFleet()
+        }
+    }
+
+    val noComputers: StateFlow<NoComputersUiState> = combine(hosts.account, picker, fleetWatch) { account, rows, _ ->
+        NoComputersUiState(login = account.login, watching = account.signedIn, archived = rows.archived)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NoComputersUiState())
+
+    private val coverLocal = MutableStateFlow(ConnectMapping.CoverLocal())
+
+    private val _coverPicker = MutableStateFlow(false)
+
+    /**
+     * The computer picker over a cover (offline, remote access off). A cover hides the shell, and
+     * with it the shell's own picker, so the cover asks for this one instead.
+     */
+    val coverPicker: StateFlow<Boolean> = _coverPicker.asStateFlow()
 
     /** The cached-chat reader and the archive error of the offline screen. */
     private val offlineLocal = MutableStateFlow(OfflineLocal())
 
+    /** When the shown host started waiting for approval: the wait screen counts up from it. */
+    private val pendingSince = MutableStateFlow<Pair<String, Long>?>(null)
+
     /**
-     * The shown host has been retrying for [offlineAfterMs] without a break: the web client's
-     * unreachable budget (`INITIAL_UNREACHABLE_BUDGET_MS`, `ws-transport.ts:369`), after which
-     * it shows the offline screen until the host answers again.
+     * Counts how long the shown host has been reconnecting, a tick a second, for the escalation
+     * (`ReconnectEscalation`): quiet, the strip from 10 s, the saved chats from 30 s.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val unreachable: Flow<Boolean> = combine(sessions.links, sessions.activeHostId) { links, id ->
-        links[id] is LinkState.Reconnecting
-    }.distinctUntilChanged().transformLatest { reconnecting ->
-        emit(false)
-        if (reconnecting) {
-            delay(offlineAfterMs)
-            emit(true)
+    private val reconnectClock: Flow<ReconnectClock?> = combine(sessions.links, sessions.activeHostId) { links, id ->
+        id?.takeIf { links[it] is LinkState.Reconnecting }
+    }.distinctUntilChanged().transformLatest { hostId ->
+        if (hostId == null) {
+            emit(null)
+            return@transformLatest
         }
-    }.distinctUntilChanged()
+        val since = clock()
+        var elapsed = 0L
+        while (true) {
+            emit(ReconnectClock(hostId, since, elapsed))
+            delay(TICK_MS)
+            elapsed += TICK_MS
+        }
+    }
+
+    private val shown: Flow<ConnectMapping.Shown> = combine(
+        combine(sessions.links, sessions.activeHostId, hosts.hosts) { links, id, saved ->
+            saved?.firstOrNull { it.hostId == id } to links[id]
+        },
+        reconnectClock.map { it?.stage ?: ReconnectEscalation.Stage.Quiet }.distinctUntilChanged(),
+        picker,
+        pendingSince,
+        coverLocal,
+    ) { (host, link), stage, rows, since, local ->
+        ConnectMapping.Shown(
+            host = host,
+            link = link,
+            stage = stage,
+            rows = rows.hosts + rows.archived,
+            deviceName = deviceName,
+            pendingSinceMs = since?.takeIf { it.first == host?.hostId }?.second,
+            local = local,
+        )
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val cover: StateFlow<HostCover> = combine(
-        sessions.links,
-        sessions.activeHostId,
-        hosts.hosts,
-        coverLocal,
-        unreachable,
-    ) { links, activeId, saved, local, away ->
-        val host = saved?.firstOrNull { it.hostId == activeId }
-        host to cover(links[activeId], host, local, away)
-    }.distinctUntilChanged().flatMapLatest { (host, base) ->
-        if (host != null && base is HostCover.Offline) withCachedChats(host, base) else flowOf(base)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HostCover.None)
+    val cover: StateFlow<HostCover> = shown.map { it.host to ConnectMapping.cover(it) }
+        .distinctUntilChanged()
+        .flatMapLatest { (host, base) ->
+            if (host != null && base is HostCover.Offline) withCachedChats(host, base) else flowOf(base)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HostCover.None)
+
+    /** The reconnecting strip under the workspace header (a-reconnecting). */
+    val strip: StateFlow<ReconnectStripUi?> = combine(reconnectClock, sessions.activeHostId, hosts.hosts) { clock, id, saved ->
+        ConnectMapping.strip(saved?.firstOrNull { it.hostId == id }, clock, timeLabel)
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** The connected screen (a-paired) for the shown host; null when a cover takes over. */
+    /**
+     * Null means the link needs the user and the connected screen leaves. Until the link is
+     * known the screen reads Connecting: a null start would pop it before the first emission.
+     */
+    val paired: StateFlow<PairedUiState?> = shown.map { s -> ConnectMapping.paired(s, pairedFallbackName()) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PairedUiState.Connecting(pairedFallbackName()))
+
+    private fun pairedFallbackName(): String =
+        hosts.hosts.value.orEmpty().firstOrNull { !it.archived }?.name ?: ConnectText.YOUR_COMPUTER
 
     /** Fills the offline screen with the host's cached chats; read only while it shows. */
     private fun withCachedChats(host: SavedHost, cover: HostCover.Offline): Flow<HostCover> = combine(
@@ -209,7 +299,6 @@ class HostsViewModel(
             cover.state.copy(
                 chats = chats.copy(
                     loading = cached == null,
-                    archived = host.archived,
                     chats = cached.orEmpty().map { chat ->
                         CachedChatUi(
                             id = chat.id,
@@ -225,10 +314,16 @@ class HostsViewModel(
         )
     }
 
-    private val _addHost = MutableStateFlow(AddHostUiState())
-    val addHost: StateFlow<AddHostUiState> = _addHost.asStateFlow()
-    private val _manual = MutableStateFlow(ManualUrlUiState())
-    val manual: StateFlow<ManualUrlUiState> = _manual.asStateFlow()
+    private val addTab = MutableStateFlow<AddComputerTab?>(null)
+
+    /** Add a computer: the Screen tab when signed in (it needs no typing), else the Link tab. */
+    val addHost: StateFlow<AddHostUiState> = combine(hosts.account, addTab, fleetWatch) { account, tab, _ ->
+        AddHostUiState(
+            tab = tab ?: if (account.signedIn) AddComputerTab.Screen else AddComputerTab.Link,
+            login = account.login,
+            watching = account.signedIn,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AddHostUiState())
     private val _code = MutableStateFlow(PairingCodeUiState())
     val code: StateFlow<PairingCodeUiState> = _code.asStateFlow()
     private val _scan = MutableStateFlow(ScanQrUiState())
@@ -236,6 +331,19 @@ class HostsViewModel(
 
     init {
         viewModelScope.launch { openInitialHost() }
+        viewModelScope.launch {
+            combine(sessions.links, sessions.activeHostId) { links, id -> id to links[id] }
+                .map { (id, link) -> id to link?.let { it::class } }
+                .distinctUntilChanged()
+                .collect { (id, kind) ->
+                    pendingSince.value = if (id != null && kind == LinkState.Pending::class) id to clock() else null
+                    if (kind != LinkState.Pending::class) coverLocal.update { it.copy(otherWayOpen = false) }
+                    if (kind == LinkState.Connected::class) {
+                        coverLocal.update { it.copy(logCopied = false) }
+                        _coverPicker.value = false
+                    }
+                }
+        }
         viewModelScope.launch {
             sessions.activeHostId.filterNotNull().collect { hostId ->
                 val place = lastPlace.load()
@@ -251,18 +359,54 @@ class HostsViewModel(
             ConnectSignInEvent.SignIn -> signIn.start()
             ConnectSignInEvent.ContinueToGithub -> signIn.reopenBrowser()
             ConnectSignInEvent.CancelSignIn -> signIn.cancel()
-            // Direct-server access tokens are a compat path the native app does not offer (connect-relay §1.3).
-            is ConnectSignInEvent.TokenChange, ConnectSignInEvent.SubmitToken -> Unit
+            ConnectSignInEvent.PairInstead -> _nav.tryEmit(HostsNav.PairingCode)
+            ConnectSignInEvent.OwnServer -> _nav.tryEmit(HostsNav.Settings)
         }
     }
 
-    /** The app came back to the foreground: poll a waiting sign-in at once. */
-    fun onResume() = signIn.pollNow()
+    /** The app came back to the foreground: poll a waiting sign-in, and recheck a policy-off host. */
+    fun onResume() {
+        signIn.pollNow()
+        if (cover.value is HostCover.PolicyOff) sessions.activeHostId.value?.let(::openHost)
+    }
+
+    fun onNoComputers(event: NoComputersEvent) {
+        when (event) {
+            NoComputersEvent.AddComputer -> _nav.tryEmit(HostsNav.AddHost)
+            NoComputersEvent.OpenSettings -> _nav.tryEmit(HostsNav.Settings)
+            NoComputersEvent.SignOut -> viewModelScope.launch { hosts.signOut() }
+            is NoComputersEvent.Restore -> viewModelScope.launch {
+                if (!hosts.setArchived(event.id, false)) pickerLocal.update { it.copy(error = HostsCopy.ERROR_ARCHIVE) }
+            }
+        }
+    }
+
+    /** The reconnecting strip. Retry cuts the backoff short (`HostSessionManager.startHost` expedites a running host). */
+    fun onStrip(event: ReconnectStripEvent) {
+        when (event) {
+            ReconnectStripEvent.RetryNow -> sessions.activeHostId.value?.let(::openHost)
+            ReconnectStripEvent.SwitchComputer -> switchComputer()
+        }
+    }
+
+    fun onPaired(event: PairedEvent) {
+        when (event) {
+            PairedEvent.OpenChats -> _nav.tryEmit(HostsNav.BackToShell)
+            PairedEvent.AddAnother -> _nav.tryEmit(HostsNav.AddAnother)
+            is PairedEvent.Pending -> onPending(event.event)
+        }
+    }
 
     // ---- picker --------------------------------------------------------------------------
 
+    private fun switchComputer() {
+        if (cover.value != HostCover.None) _coverPicker.value = true else _nav.tryEmit(HostsNav.SwitchComputer)
+    }
+
     /** Returns true when the event closes the picker (the shell owns its visibility). */
-    fun onPicker(event: HostPickerEvent): Boolean {
+    fun onPicker(event: HostPickerEvent): Boolean = pickerEvent(event).also { closes -> if (closes) _coverPicker.value = false }
+
+    private fun pickerEvent(event: HostPickerEvent): Boolean {
         when (event) {
             HostPickerEvent.Close -> {
                 pickerLocal.update { it.copy(logCopied = false) }
@@ -355,14 +499,30 @@ class HostsViewModel(
     fun onPending(event: DevicePendingEvent) {
         val hostId = sessions.activeHostId.value ?: return
         when (event) {
-            DevicePendingEvent.Cancel -> viewModelScope.launch { pickOther(hostId) }
+            DevicePendingEvent.Cancel, DevicePendingEvent.UseAnotherComputer -> viewModelScope.launch { pickOther(hostId) }
             DevicePendingEvent.PairAgain -> _nav.tryEmit(HostsNav.AddHost)
+            DevicePendingEvent.ApproveAnotherWay -> coverLocal.update { it.copy(otherWayOpen = true) }
+            DevicePendingEvent.DismissOtherWay -> coverLocal.update { it.copy(otherWayOpen = false) }
+            DevicePendingEvent.CopyApproveCommand -> {
+                val code = (sessions.links.value[hostId] as? LinkState.Pending)?.approvalCode?.filter { !it.isWhitespace() } ?: return
+                _clipboard.tryEmit(ConnectText.approveCommand(code))
+            }
         }
     }
 
     fun onPolicyOff(event: RemotePolicyOffEvent) {
         when (event) {
-            RemotePolicyOffEvent.TryAgain -> sessions.activeHostId.value?.let(::openHost)
+            RemotePolicyOffEvent.UseAnotherComputer -> switchComputer()
+            RemotePolicyOffEvent.CheckAgain -> {
+                val hostId = sessions.activeHostId.value ?: return
+                viewModelScope.launch {
+                    coverLocal.update { it.copy(checking = true) }
+                    openHost(hostId)
+                    // A refusal comes back over the socket; give it a moment before the button settles.
+                    delay(CHECK_SETTLE_MS)
+                    coverLocal.update { it.copy(checking = false) }
+                }
+            }
         }
     }
 
@@ -371,6 +531,13 @@ class HostsViewModel(
             is OfflineHostEvent.SwitchHost -> {
                 _nav.tryEmit(HostsNav.BackToShell)
                 openHost(event.id)
+            }
+            OfflineHostEvent.Retry -> sessions.activeHostId.value?.let(::openHost)
+            OfflineHostEvent.PairAgain -> _nav.tryEmit(HostsNav.AddHost)
+            OfflineHostEvent.SwitchComputer -> switchComputer()
+            OfflineHostEvent.CopyLog -> {
+                _clipboard.tryEmit(connectionReport())
+                coverLocal.update { it.copy(logCopied = true) }
             }
             is OfflineHostEvent.Chats -> when (val chats = event.event) {
                 OfflineHostChatsEvent.Reconnect -> {
@@ -424,39 +591,24 @@ class HostsViewModel(
     fun onAddHost(event: AddHostEvent) {
         when (event) {
             AddHostEvent.Back -> _nav.tryEmit(HostsNav.Back)
+            is AddHostEvent.SelectTab -> addTab.value = event.tab
             AddHostEvent.ScanQr -> _nav.tryEmit(HostsNav.ScanQr)
-            AddHostEvent.EnterPairingCode -> _nav.tryEmit(HostsNav.PairingCode)
-            AddHostEvent.EnterAddress -> _nav.tryEmit(HostsNav.ManualUrl)
+            AddHostEvent.ShareDownload -> _share.tryEmit(ConnectText.DOWNLOAD_URL)
+            AddHostEvent.CopyServerCommand -> _clipboard.tryEmit(ConnectText.serverCommand(hosts.account.value.login))
         }
     }
 
-    fun onManualUrl(event: ManualUrlEvent) {
-        when (event) {
-            ManualUrlEvent.Back -> _nav.tryEmit(HostsNav.Back)
-            ManualUrlEvent.ScanInstead -> _nav.tryEmit(HostsNav.ScanQr)
-            is ManualUrlEvent.ValueChange -> _manual.update { it.copy(value = event.value, error = null) }
-            ManualUrlEvent.Submit -> submitAddress(_manual.value.value)
-        }
-    }
-
-    private fun submitAddress(raw: String) {
-        when (val input = HostsLogic.parseAddHostInput(raw)) {
-            AddHostInput.Invalid -> _manual.update { it.copy(error = HostsCopy.ERROR_INVALID_ADDRESS) }
-            is AddHostInput.PairingLink -> pairVia<ManualUrlUiState>(input, { f -> _manual.update(f) }) { s, busy, error -> s.copy(submitting = busy, error = error) }
-            is AddHostInput.Address -> {
-                _manual.update { it.copy(submitting = true, error = null) }
-                viewModelScope.launch {
-                    finish(hosts.openAddress(input.url)) { error -> _manual.update { it.copy(submitting = false, error = error) } }
-                }
-            }
-        }
-    }
-
+    /**
+     * One field for a pairing link, a bare pairing code or an address. A bare code also needs the
+     * computer's address (`HostsPort.pairWithCode`), so the address field appears for it.
+     */
     fun onPairingCode(event: PairingCodeEvent) {
         when (event) {
             PairingCodeEvent.Back -> _nav.tryEmit(HostsNav.Back)
             PairingCodeEvent.ScanInstead -> _nav.tryEmit(HostsNav.ScanQr)
-            is PairingCodeEvent.CodeChange -> _code.update { it.copy(code = event.code, error = null) }
+            is PairingCodeEvent.ValueChange -> _code.update {
+                it.copy(value = event.value, askAddress = HostsLogic.pairingCodeValid(event.value), error = null)
+            }
             is PairingCodeEvent.AddressChange -> _code.update { it.copy(address = event.address, addressError = null) }
             PairingCodeEvent.Submit -> submitCode()
         }
@@ -464,24 +616,33 @@ class HostsViewModel(
 
     private fun submitCode() {
         val state = _code.value
-        PairingDeepLink.parse(state.code)?.let { link ->
-            pairVia<PairingCodeUiState>(link, { f -> _code.update(f) }) { s, busy, error -> s.copy(submitting = busy, error = error) }
+        if (state.submitting) return
+        val busy: ((PairingCodeUiState) -> PairingCodeUiState) -> Unit = { f -> _code.update(f) }
+        PairingDeepLink.parse(state.value)?.let { link ->
+            pairVia<PairingCodeUiState>(link, busy) { s, submitting, error -> s.copy(submitting = submitting, error = error) }
             return
         }
-        val codeOk = HostsLogic.pairingCodeValid(state.code)
-        val address = HostsLogic.parseAddHostInput(state.address) as? AddHostInput.Address
-        if (!codeOk || address == null) {
-            _code.update {
-                it.copy(
-                    error = if (codeOk) null else HostsCopy.ERROR_PAIRING_LINK_DAMAGED,
-                    addressError = if (address == null) HostsCopy.ERROR_INVALID_ADDRESS else null,
-                )
+        if (HostsLogic.pairingCodeValid(state.value)) {
+            val address = HostsLogic.parseAddHostInput(state.address) as? AddHostInput.Address
+            if (address == null) {
+                _code.update { it.copy(askAddress = true, addressError = HostsCopy.ERROR_INVALID_ADDRESS) }
+                return
+            }
+            _code.update { it.copy(submitting = true, error = null, addressError = null) }
+            viewModelScope.launch {
+                finish(hosts.pairWithCode(address.url, state.value.trim())) { error -> _code.update { it.copy(submitting = false, error = error) } }
             }
             return
         }
-        _code.update { it.copy(submitting = true, error = null, addressError = null) }
-        viewModelScope.launch {
-            finish(hosts.pairWithCode(address.url, state.code)) { error -> _code.update { it.copy(submitting = false, error = error) } }
+        when (val input = HostsLogic.parseAddHostInput(state.value)) {
+            AddHostInput.Invalid -> _code.update { it.copy(error = HostsCopy.ERROR_INVALID_ADDRESS) }
+            is AddHostInput.PairingLink -> pairVia<PairingCodeUiState>(input, busy) { s, submitting, error -> s.copy(submitting = submitting, error = error) }
+            is AddHostInput.Address -> {
+                _code.update { it.copy(submitting = true, error = null) }
+                viewModelScope.launch {
+                    finish(hosts.openAddress(input.url)) { error -> _code.update { it.copy(submitting = false, error = error) } }
+                }
+            }
         }
     }
 
@@ -501,13 +662,16 @@ class HostsViewModel(
             ScanQrEvent.ToggleTorch -> _scan.update { it.copy(torchOn = !it.torchOn) }
             ScanQrEvent.EnterCodeInstead -> _nav.tryEmit(HostsNav.PairingCode)
             is ScanQrEvent.CodeScanned -> {
-                if (!_scan.value.scanning) return
+                if (!_scan.value.scanning || _scan.value.connecting) return
                 val link = PairingDeepLink.parse(event.raw)
                 if (link == null) {
                     _scan.update { it.copy(error = HostsCopy.ERROR_PAIRING_LINK_DAMAGED) }
                     return
                 }
-                pairVia<ScanQrUiState>(link, { f -> _scan.update(f) }) { s, busy, error -> s.copy(scanning = !busy && error == null, error = error) }
+                // A good read clears the last bad one; a refusal shows until the next scan.
+                pairVia<ScanQrUiState>(link, { f -> _scan.update(f) }) { s, busy, error ->
+                    s.copy(connecting = busy, scanning = true, error = error)
+                }
             }
         }
     }
@@ -537,7 +701,7 @@ class HostsViewModel(
             OpenHostResult.Started -> {
                 resetForms()
                 coverLocal.update { it.copy(error = null) }
-                _nav.emit(HostsNav.BackToShell)
+                _nav.emit(HostsNav.Paired)
             }
             is OpenHostResult.NeedsPairing -> onError(result.message)
             is OpenHostResult.Failed -> onError(result.message)
@@ -545,10 +709,9 @@ class HostsViewModel(
     }
 
     private fun resetForms() {
-        _manual.value = ManualUrlUiState()
         _code.value = PairingCodeUiState()
         _scan.update { ScanQrUiState(permission = it.permission) }
-        _addHost.value = AddHostUiState()
+        addTab.value = null
     }
 
     private suspend fun openInitialHost() {
@@ -571,46 +734,19 @@ class HostsViewModel(
         }
     }
 
-    private data class CoverLocal(val error: String? = null)
-
     /** A reader belongs to the host it was opened on. */
     private data class OpenReader(val hostId: String, val reader: CachedChatReaderUi)
 
     private data class OfflineLocal(val reader: OpenReader? = null, val archiveError: String? = null)
 
     private companion object {
-        /** `INITIAL_UNREACHABLE_BUDGET_MS` (`lib/acp-transport/ws-transport.ts:369`). */
-        const val OFFLINE_AFTER_MS = 10_000L
-    }
-
-    private fun cover(link: LinkState?, host: SavedHost?, local: CoverLocal, unreachable: Boolean): HostCover {
-        host ?: return HostCover.None
-        val name = host.name
-        fun offline(needsPairing: Boolean, message: String?, reconnecting: Boolean = false) = HostCover.Offline(
-            OfflineHostUiState(
-                hostName = name,
-                activeHostLabel = name,
-                chats = OfflineHostChatsUi(hostName = name, needsPairing = needsPairing, reconnecting = reconnecting),
-                error = message,
-            ),
-        )
-        return when (link) {
-            is LinkState.Pending -> HostCover.Pending(DevicePendingUiState(DevicePendingStatus.Waiting, approvalCode = link.approvalCode))
-            is LinkState.NeedsPairing -> if (link.rejected) {
-                HostCover.Pending(DevicePendingUiState(DevicePendingStatus.Rejected))
-            } else {
-                offline(needsPairing = true, message = local.error)
-            }
-            LinkState.PolicyOff -> HostCover.PolicyOff(RemotePolicyOffUiState())
-            is LinkState.Refused -> offline(needsPairing = false, message = link.message)
-            // The link keeps retrying on its own (no Reconnect button for a drop), so the banner
-            // reads "Reconnecting…" until the host answers and the cover goes away.
-            is LinkState.Reconnecting -> when {
-                local.error != null -> offline(needsPairing = true, message = local.error)
-                unreachable -> offline(needsPairing = false, message = null, reconnecting = true)
-                else -> HostCover.None
-            }
-            else -> if (local.error != null && link !is LinkState.Connected) offline(needsPairing = true, message = local.error) else HostCover.None
-        }
+        const val TICK_MS = 1_000L
+        const val FLEET_POLL_MS = 5_000L
+        const val CHECK_SETTLE_MS = 1_500L
     }
 }
+
+private val CLOCK_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("H:mm")
+
+/** "9:40" in the phone's zone: when the shown chats were last live. */
+private fun clockTime(epochMs: Long): String = CLOCK_TIME.format(Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()))

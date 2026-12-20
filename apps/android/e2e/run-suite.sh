@@ -11,7 +11,8 @@
 #   <flow>/maestro/       Maestro's own output (commands, failure screenshot, hierarchy)
 #   server.log            troupe-server output for the whole run
 #   marks.jsonl           timestamps the flows record through the fixture
-#   results.tsv, summary.md
+#   results.tsv, suite-seconds.txt, summary.md
+# CI splits the flows across emulator jobs (shards.txt, shards.py) and passes each job its list.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -103,6 +104,7 @@ for flow in "${flows[@]}"; do
   echo "::endgroup::"
 done
 suite_seconds=$(( $(date +%s) - suite_start ))
+echo "$suite_seconds" >"$OUT/suite-seconds.txt"
 
 kill "$fixture_pid" 2>/dev/null || true
 wait "$fixture_pid" 2>/dev/null || true
