@@ -57,6 +57,21 @@ const PENDING_UNLINK_RETRY: Duration = Duration::from_secs(60);
 /// retry, is what fixes it, so the beats only notice a restored record.
 const LINK_LOST_RETRY_SECS: &[u64] = &[30, 60, 120, 300, 600];
 
+/// How the host proves its relay socket still reaches Connect. A socket Connect
+/// lost without closing the TCP connection never errors on read, so the host
+/// pings it and drops it once Connect has sent nothing for `idle_timeout`.
+#[derive(Clone, Copy)]
+pub(crate) struct RelayKeepalive {
+    pub(crate) ping_every: Duration,
+    pub(crate) idle_timeout: Duration,
+}
+
+/// Three missed Pongs end the session.
+const RELAY_KEEPALIVE: RelayKeepalive = RelayKeepalive {
+    ping_every: crate::web::keepalive::PING_INTERVAL,
+    idle_timeout: Duration::from_secs(60),
+};
+
 pub(crate) fn link_lost_retry_delay(failed_beats: u32) -> Duration {
     let idx = (failed_beats.max(1) as usize - 1).min(LINK_LOST_RETRY_SECS.len() - 1);
     Duration::from_secs(LINK_LOST_RETRY_SECS[idx])
@@ -166,6 +181,15 @@ impl ConnectDaemonLease {
         local_addr: SocketAddr,
         registry: Arc<ProjectRegistry>,
     ) -> Self {
+        Self::start_with(state_dir, local_addr, registry, RELAY_KEEPALIVE)
+    }
+
+    pub(crate) fn start_with(
+        state_dir: &Path,
+        local_addr: SocketAddr,
+        registry: Arc<ProjectRegistry>,
+        keepalive: RelayKeepalive,
+    ) -> Self {
         let id = NEXT_LEASE_ID.fetch_add(1, Ordering::Relaxed);
         if state_dir.as_os_str().is_empty() {
             return Self { key: None, id };
@@ -183,7 +207,7 @@ impl ConnectDaemonLease {
         let (port_tx, port_rx) = tokio::sync::watch::channel(local_addr.port());
         let dir_for_task = key.clone();
         let join = tokio::spawn(async move {
-            run_daemon_loop(dir_for_task, port_rx, registry, stop_rx).await;
+            run_daemon_loop(dir_for_task, port_rx, registry, stop_rx, keepalive).await;
         });
         daemons.insert(
             key.clone(),
@@ -271,6 +295,7 @@ async fn run_daemon_loop(
     mut port_rx: tokio::sync::watch::Receiver<u16>,
     registry: Arc<ProjectRegistry>,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
+    keepalive: RelayKeepalive,
 ) {
     let rt = runtime_for_dir(&state_dir);
     let mut wake_rx = rt.wake.subscribe();
@@ -380,7 +405,7 @@ async fn run_daemon_loop(
 
         let local_port = *port_rx.borrow_and_update();
         let session_fp = LinkFingerprint::from_cfg(&cfg);
-        let session_fut = run_relay_session(&state_dir, &cfg, local_port, &registry);
+        let session_fut = run_relay_session(&state_dir, &cfg, local_port, &registry, keepalive);
         tokio::pin!(session_fut);
         let outcome = loop {
             tokio::select! {
@@ -447,6 +472,7 @@ async fn run_relay_session(
     cfg: &ConnectConfigFile,
     local_port: u16,
     registry: &Arc<ProjectRegistry>,
+    _keepalive: RelayKeepalive,
 ) -> Result<RelayExit, String> {
     let initial_fp = LinkFingerprint::from_cfg(cfg);
     let host = HostIdentity::load_or_create(
