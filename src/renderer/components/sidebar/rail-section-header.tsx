@@ -1,3 +1,4 @@
+import { ChevronRight } from '@/components/icons'
 import { useRailCollapsed } from '@/components/shell/rail/rail-density'
 import {
   RAIL_BLOCK_FADE_CLASS,
@@ -22,6 +23,16 @@ interface RailSectionHeaderProps {
   /** Trailing control, usually one {@link RAIL_SECTION_BUTTON_CLASS} icon button. */
   children?: React.ReactNode
   className?: string
+  /** With `onToggle`, whether the section's rows show. */
+  expanded?: boolean
+  /** Folds or unfolds the section; a chevron joins the trailing controls. */
+  onToggle?: () => void
+  /** Rows the fold hides, shown before the chevron while folded. */
+  foldedCount?: number
+  /** Id of the controlled rows, for the chevron's `aria-controls`. */
+  controlsId?: string
+  /** Test id of the fold chevron. */
+  toggleTestId?: string
 }
 
 /**
@@ -37,8 +48,15 @@ interface RailSectionHeaderProps {
 export function RailSectionHeader({
   label,
   children,
-  className
+  className,
+  expanded,
+  onToggle,
+  foldedCount,
+  controlsId,
+  toggleTestId
 }: RailSectionHeaderProps): React.JSX.Element {
+  const foldable = onToggle !== undefined && expanded !== undefined
+  const toggleLabel = `${expanded ? 'Hide' : 'Show'} ${label}`
   if (useRailCollapsed()) {
     return (
       <RailSectionDivider
@@ -61,7 +79,44 @@ export function RailSectionHeader({
       )}
     >
       <h3 className="label-panel min-w-0 truncate">{label}</h3>
-      {children}
+      {(children || foldable) && (
+        <span className="flex shrink-0 items-center gap-1">
+          {children}
+          {foldable && (
+            <>
+              {!expanded && foldedCount !== undefined && foldedCount > 0 && (
+                <span
+                  className="text-2xs tabular-nums text-muted-foreground"
+                  data-testid={toggleTestId ? `${toggleTestId}-count` : undefined}
+                >
+                  {foldedCount}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={onToggle}
+                aria-expanded={expanded}
+                aria-controls={controlsId}
+                aria-label={toggleLabel}
+                data-testid={toggleTestId}
+                className={cn(
+                  RAIL_SECTION_BUTTON_CLASS,
+                  'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <ChevronRight
+                  size={12}
+                  aria-hidden="true"
+                  className={cn(
+                    'transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
+                    expanded && 'rotate-90'
+                  )}
+                />
+              </button>
+            </>
+          )}
+        </span>
+      )}
     </div>
   )
 }

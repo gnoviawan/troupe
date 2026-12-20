@@ -21,6 +21,7 @@ import { formatRailRelativeTime } from '@/lib/relative-time'
 import { cn } from '@/lib/utils'
 import { useAcpStore } from '@/stores/acp-store'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
+import { useQuickChatsCollapsed, useShellLayoutStore } from '@/stores/shell-layout-store'
 import { RAIL_ICON_BOX_CLASS } from '../rail-layout'
 import { logRailEvent } from '../shell-log'
 import { type ChatRowMenuActions, useChatRowMenuActions } from '../use-chat-row-menu-actions'
@@ -34,6 +35,7 @@ import {
   useRailChatRename
 } from './rail-chat-rename'
 import {
+  RailChatCollapse,
   RailChatGroup,
   RailChatItem,
   RailChatList,
@@ -227,8 +229,12 @@ function UnassignedChatRow({
 interface SectionProps {
   label: string
   chats: SessionIndexEntry[]
-  /** Older chats start closed. Quick chats stay listed. */
+  /** Older chats start closed. Quick chats stay listed unless `open` says otherwise. */
   startClosed?: boolean
+  /** Controlled fold state; with `onToggle`, it replaces the local `startClosed` state. */
+  open?: boolean
+  /** Folds or unfolds the controlled section. */
+  onToggle?: () => void
   readOnly?: boolean
   rename?: boolean
   testId: string
@@ -252,6 +258,8 @@ function UnassignedSection({
   label,
   chats,
   startClosed = false,
+  open: controlledOpen,
+  onToggle,
   readOnly = false,
   rename = false,
   testId,
@@ -261,7 +269,9 @@ function UnassignedSection({
   onNew
 }: SectionProps): React.JSX.Element | null {
   const collapsed = useRailCollapsed()
-  const [open, setOpen] = useState(!startClosed)
+  const [localOpen, setLocalOpen] = useState(!startClosed)
+  const open = controlledOpen ?? localOpen
+  const toggleOpen = onToggle ?? (() => setLocalOpen((value) => !value))
   const [peekOpen, setPeekOpen] = useState(false)
   const storedTitleOf = useCallback(
     (id: string) => {
@@ -299,7 +309,11 @@ function UnassignedSection({
     onRequestDelete: (entry: ProjectChatEntry) => setDeleteId(entry.id)
   }
 
-  const rows = open && chats.length > 0 ? <ChatList {...listProps} /> : null
+  const chatList = chats.length > 0 ? <ChatList {...listProps} /> : null
+  const rows = open ? chatList : null
+  // A controlled section (Quick chats) uses the project chat fold motion; the
+  // legacy local fold keeps unmounting its closed rows as it already did.
+  const animated = controlledOpen !== undefined
   // A rename started from a collapsed icon has to stay in the expanded peek.
   const peek = open ? (
     <RailHoverPanel open={peekOpen || renameState.editingId !== null} onOpenChange={setPeekOpen}>
@@ -331,7 +345,7 @@ function UnassignedSection({
           aria-expanded={open}
           aria-controls={listId}
           aria-label={collapsed ? label : undefined}
-          onClick={() => setOpen((value) => !value)}
+          onClick={toggleOpen}
         >
           {collapsed ? (
             <span aria-hidden="true" data-rail-section-divider className="h-px w-5 bg-border" />
@@ -347,7 +361,14 @@ function UnassignedSection({
           )}
         </button>
       ) : (
-        <RailSectionHeader label={label}>
+        <RailSectionHeader
+          label={label}
+          expanded={open}
+          onToggle={controlledOpen !== undefined && chats.length > 0 ? toggleOpen : undefined}
+          foldedCount={chats.length}
+          controlsId={listId}
+          toggleTestId={`${testId}-toggle`}
+        >
           {onNew && (
             <RailTooltip label={onNew.label}>
               <button
@@ -368,7 +389,7 @@ function UnassignedSection({
         peek
       ) : (
         <div id={listId} className="min-h-0 overflow-y-auto max-h-80">
-          {rows}
+          {animated ? <RailChatCollapse hidden={!open}>{chatList}</RailChatCollapse> : rows}
         </div>
       )}
       <ConfirmDialog
@@ -396,11 +417,20 @@ function UnassignedSection({
 /** Quick chats under Projects. The header `+` starts one, so the header shows with no chats. */
 export function QuickChatsGroup(): React.JSX.Element | null {
   const sessionIndex = useAcpStore((state) => state.sessionIndex)
+  const quickChatsCollapsed = useQuickChatsCollapsed()
+  const toggleCollapsed = useCallback(() => {
+    const layout = useShellLayoutStore.getState()
+    const collapsed = !layout.quickChatsCollapsed
+    logRailEvent(`${collapsed ? 'collapse' : 'expand'} quick chats`)
+    layout.setQuickChatsCollapsed(collapsed)
+  }, [])
   const chats = useMemo(() => newestFirst(quickSessions(sessionIndex)), [sessionIndex])
   return (
     <UnassignedSection
       label="Quick chats"
       chats={chats}
+      open={!quickChatsCollapsed}
+      onToggle={toggleCollapsed}
       rename
       testId="quick-chats-group"
       onNew={{

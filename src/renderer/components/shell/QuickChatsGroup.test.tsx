@@ -4,6 +4,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { mockSessionIndexEntry } from '@/lib/test-utils/acp'
 import { useAcpStore } from '@/stores/acp-store'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
+import { resetShellLayoutStoreForTests, useShellLayoutStore } from '@/stores/shell-layout-store'
 import { QuickChatsGroup } from './QuickChatsGroup'
 import { RailDensityProvider } from './rail/rail-density'
 
@@ -55,6 +56,10 @@ describe('QuickChatsGroup', () => {
     deleteHistory.mockReset()
     newQuickChat.mockReset()
     toastError.mockReset()
+    resetShellLayoutStoreForTests()
+    // `unavailable` keeps the mutation path in memory without a host write; the
+    // store and vector tests prove the write itself.
+    useShellLayoutStore.setState({ status: 'unavailable' })
     useQuickChatStore.setState({ view: { mode: 'closed' } })
     useAcpStore.setState({
       sessionIndex: [
@@ -143,6 +148,58 @@ describe('QuickChatsGroup', () => {
     expect(screen.queryByRole('button', { name: 'Chat 0' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }))
     expect(screen.getByRole('button', { name: 'Chat 0' })).toBeInTheDocument()
+  })
+
+  it('folds the section from its chevron and keeps the fold on this device', () => {
+    renderGroup()
+    const toggle = screen.getByTestId('quick-chats-group-toggle')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(toggle).toHaveAttribute('aria-controls', 'quick-chats-group-list')
+    fireEvent.click(toggle)
+
+    expect(useShellLayoutStore.getState().quickChatsCollapsed).toBe(true)
+    expect(screen.getByTestId('quick-chats-group-toggle')).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByTestId('quick-chats-group-toggle-count')).toHaveTextContent('2')
+    const collapse = screen
+      .getByTestId('rail-unassigned-chats')
+      .closest('[data-rail-chats-collapse]')
+    expect(collapse).toHaveAttribute('data-rail-chats-collapse', 'closed')
+    expect(collapse).toHaveAttribute('inert', '')
+
+    fireEvent.click(screen.getByTestId('quick-chats-group-toggle'))
+    expect(useShellLayoutStore.getState().quickChatsCollapsed).toBe(false)
+    expect(screen.getByTestId('quick-chats-group-toggle')).toHaveAttribute('aria-expanded', 'true')
+    expect(collapse).toHaveAttribute('data-rail-chats-collapse', 'open')
+    expect(collapse).not.toHaveAttribute('inert')
+  })
+
+  it('opens folded when this device already folded the section', () => {
+    useShellLayoutStore.setState({ quickChatsCollapsed: true })
+    renderGroup()
+    expect(screen.getByTestId('quick-chats-group-toggle')).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByTestId('quick-chats-group-toggle-count')).toHaveTextContent('2')
+    expect(
+      screen.getByTestId('rail-unassigned-chats').closest('[data-rail-chats-collapse]')
+    ).toHaveAttribute('data-rail-chats-collapse', 'closed')
+  })
+
+  it('offers no fold chevron while the section is empty', () => {
+    useAcpStore.setState({ sessionIndex: [chat('legacy', 'Legacy unassigned', 30)] })
+    renderGroup()
+    expect(screen.getByTestId('quick-chats-group')).toBeInTheDocument()
+    expect(screen.queryByTestId('quick-chats-group-toggle')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New quick chat' })).toBeInTheDocument()
+  })
+
+  it('keeps the chat icons away on the collapsed rail while the section is folded', () => {
+    useShellLayoutStore.setState({ quickChatsCollapsed: true })
+    renderGroup('collapsed')
+    expect(screen.queryByRole('button', { name: 'Newer notes' })).not.toBeInTheDocument()
+    // The narrow rail shows a section divider, not a second fold control.
+    expect(screen.queryByTestId('quick-chats-group-toggle')).not.toBeInTheDocument()
+    expect(
+      screen.getByTestId('rail-section-quick chats').querySelector('[data-rail-section-divider]')
+    ).toBeTruthy()
   })
 
   it('renames a quick chat through the row menu', async () => {
