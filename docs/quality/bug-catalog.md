@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 39, tested 20, todo 802.
+Progress on rows that aren't skipped: no property 2, partial 42, tested 20, todo 799.
 
 ## Rows
 
@@ -61,7 +61,7 @@ Progress on rows that aren't skipped: no property 2, partial 39, tested 20, todo
 | `57d30d2a7` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): rail arrange logs name no chat id (#2957) |
 | `0678b0f2d` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): later versions, stale acks and remote arrangement changes are never written over (#2957) |
 | `7824483fb` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): a refused arrangement leaves the project store at once (#2957) |
-| `77a056485` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): folds place in one op, held record takes ops, peek and Show more follow it (#2957) |
+| `77a056485` | 2026-12-16 | #2957 | sidebar | in scope | partial | In Rune's model, folding or unfolding holds for each named project in one op, even one with no entry yet, and dropping a fold leaves no entry that holds nothing, with every other project's entry unchanged (tested). The held sync record taking ops, and peek and Show more following it, live in the app crates and React: not covered | `a_fold_holds_for_every_named_project`, `dropping_a_fold_leaves_no_empty_entry` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): folds place in one op, held record takes ops, peek and Show more follow it (#2957) |
 | `058ce8adb` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): sync holds store edits over echoes, checks newer writes, deleted and later records (#2957) |
 | `60895018e` | 2026-12-16 | #2957 | sidebar | in scope | tested | unpinned chats sort by `order_key`, chats in a folder by `folder_key`, each falling back to activity | `each_chat_list_sorts_by_its_own_key` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): a chat's key follows the list it shows in (#2957) |
 | `a86704202` | 2026-12-16 | #2957 | sidebar | in scope | todo |  |  | fix(sidebar): sync follows watch frames, waits for prefs, never gives up a read (#2957) |
@@ -402,7 +402,7 @@ Progress on rows that aren't skipped: no property 2, partial 39, tested 20, todo
 | `2f1645c82` | 2026-11-01 | #1620 | mobile | needs review | todo |  |  | fix(mobile): hide the Connected text in the drawer footer (#1620) |
 | `eb4337f16` | 2026-11-01 | #1619 | model-picker | needs Rune check | todo |  |  | fix(model-picker): focus the mobile sheet, not its search field (#1619) |
 | `e1460c012` | 2026-11-01 | #1614 | browser | needs Rune check | todo |  |  | fix(browser): skip replayed agent tab opens after restart (#1614) |
-| `dcf1245f3` | 2026-10-31 | #1615 | acp | needs Rune check | todo |  |  | fix(acp): classify npx cache damage as spawn failure (#1615) |
+| `dcf1245f3` | 2026-10-31 | #1615 | acp | needs Rune check | partial | Rune's setup_category reads npx cache damage (a missing cached bin, a damaged entry manifest, a missing module) as spawn only for an npx command, in the same category as React's classifySetupError (tested in Rune, against React's regexes); a command ending in a separator differs (#3191). React's own code: covered by its vitest suite | `rune_and_react_put_a_setup_error_in_the_same_category`, `rune_and_react_agree_on_one_signal_among_decoys` in `apps/rune/crates/model/src/acp/setup_error_category_props_tests.rs` | fix(acp): classify npx cache damage as spawn failure (#1615) |
 | `5304212cf` | 2026-10-31 | #1599 | web | in scope | todo |  |  | fix(web): restore pending tool approvals after reconnect (#1599) |
 | `2e14cacae` | 2026-10-31 | #1600 | automation | in scope | todo |  |  | fix(automation): address review findings on the automation stack (#1600) |
 | `48cd5975c` | 2026-10-31 | #1608 | automations | needs Rune check | todo |  |  | fix(automations): drop in-flight loads after unmount in useAutomationQuery (#1608) |
@@ -778,7 +778,7 @@ Progress on rows that aren't skipped: no property 2, partial 39, tested 20, todo
 | `30f57fc2f` | 2026-07-31 | #484 | acp | needs Rune check | todo |  |  | fix(acp): accept items-only attachment drops (#484) |
 | `846ecfffc` | 2026-07-31 | #481 | acp | needs Rune check | todo |  |  | fix(acp): improve PlanPanel details (#481) |
 | `7b2c45a63` | 2026-07-31 | #478 | acp | in scope | todo |  |  | fix(acp): keep web/remote ACP alive through proxies + dedup user\_prompt echo (#478) |
-| `76b15dac4` | 2026-07-31 | #476 | acp | in scope | todo |  |  | fix(acp): recover Cursor/Pi provider setup with authenticate-before-session + sign-in banner (#476) |
+| `76b15dac4` | 2026-07-31 | #476 | acp | in scope | partial | Rune puts a plain setup error in the same category as React's ENOENT_PATTERN, TRANSPORT_PATTERN, AUTH_PATTERN and TIMEOUT_PATTERN, in React's order, so a missing API key or credential isn't a spawn failure (tested in Rune, against React's regexes). React's own code: covered by its vitest suite | `rune_and_react_put_a_setup_error_in_the_same_category`, `rune_and_react_agree_on_one_signal_among_decoys` in `apps/rune/crates/model/src/acp/setup_error_category_props_tests.rs` | fix(acp): recover Cursor/Pi provider setup with authenticate-before-session + sign-in banner (#476) |
 | `145173d1f` | 2026-07-31 | #475 | acp | needs review | todo |  |  | fix(acp): bound live chat memory + render cost for long multi-session runs (#475) |
 | `6bc7c70d0` | 2026-07-30 | #473 | acp | needs Rune check | todo |  |  | fix(acp): persist web/remote session across mobile idle/background (#473) |
 | `cd68f9389` | 2026-07-30 | #472 | remote | in scope | todo |  |  | fix(remote): make tunnel reachability probe best-effort (non-blocking) (#472) |
