@@ -298,7 +298,10 @@ fn each_drag_step_forwards_one_move_with_the_held_button() {
     }
     rt.pointer_up(180.0, 150.0);
     rt.frame(0.016);
-    assert_eq!(rt.state.moves, [0, 1, 1]);
+    // Rune may report a hover at the release point; it carries no button.
+    let (drag, after_release) = rt.state.moves.split_at(3);
+    assert_eq!(drag, [0, 1, 1]);
+    assert!(after_release.iter().all(|&mask| mask == 0), "{:?}", rt.state.moves);
 }
 
 #[test]
