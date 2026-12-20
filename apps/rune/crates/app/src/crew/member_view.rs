@@ -147,14 +147,16 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
                 .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today)),
         );
     }
-    head = head.child(avatar(s, t, m, ui::AvatarSize::Px20)).child(
-        text(m.name.clone())
-            .font(sans(small, 500.0, 16.0))
-            .color(t.colors.foreground)
-            .single_line()
-            .truncate()
-            .min_w(0.0),
-    );
+    head = head
+        .child(avatar(s, m, 20.0, ui::crew_face::Motion::Ambient))
+        .child(
+            text(m.name.clone())
+                .font(sans(small, 500.0, 16.0))
+                .color(t.colors.foreground)
+                .single_line()
+                .truncate()
+                .min_w(0.0),
+        );
     if !phone {
         head = head.child(
             text(format!(
@@ -296,31 +298,27 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
     }
 }
 
-/// Shared kit portrait and host chat-activity presence, with an initials fallback.
-pub fn avatar(s: &State, t: &Tokens, m: &model::crew::CrewMemberView, size: ui::AvatarSize) -> El {
-    let activity = m
-        .chat_id
-        .as_ref()
-        .and_then(|id| s.rail.live.activity.sessions.get(id));
-    let status = if model::chat_activity::chat_needs_you(activity, None) {
-        Some(ui::AvatarStatus::NeedsYou)
-    } else if activity.is_some_and(|a| a.busy) {
-        Some(ui::AvatarStatus::Working)
-    } else if m.paused {
-        Some(ui::AvatarStatus::Paused)
+/// The member's face acting out its home chat. A paused member is dimmed and holds still.
+pub fn avatar(
+    s: &State,
+    m: &model::crew::CrewMemberView,
+    side: f32,
+    motion: ui::crew_face::Motion,
+) -> El {
+    let face = model::crew_face::Face::of_member(
+        &m.id,
+        m.rest.get("avatar").and_then(serde_json::Value::as_str),
+    );
+    let motion = if m.paused {
+        ui::crew_face::Motion::Still
     } else {
-        None
+        motion
     };
-    if let Some(key) = m.rest.get("avatar").and_then(serde_json::Value::as_str) {
-        return super::portraits::face(s, t, key, &m.name, size.px()).opacity(if m.paused {
-            0.5
-        } else {
-            1.0
-        });
-    }
-    let mut avatar = ui::Avatar::new(&m.name).size(size).paused(m.paused);
-    if let Some(status) = status {
-        avatar = avatar.status(status);
-    }
-    avatar.build(t)
+    let state = match motion {
+        ui::crew_face::Motion::Still => model::crew_face::FaceState::Idle,
+        _ => s.crew_face_state(m.chat_id.as_deref()),
+    };
+    s.crew_faces
+        .view(face, state, side, motion)
+        .opacity(if m.paused { 0.5 } else { 1.0 })
 }

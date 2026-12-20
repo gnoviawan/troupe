@@ -5,15 +5,17 @@ use rune::{El, col, row, text};
 use theme::Tokens;
 use ui::type_::sans;
 
+/// Side of a job card's face.
+const ART: f32 = 128.0;
+
 pub fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
     let e = s.crew_ui.editor.as_ref().expect("hire page");
-    let art = super::portraits::MAX_SIDE;
     let mut cards = row().w_full().gap(12.0).flex_wrap();
-    for (title, avatar, role) in model::crew::JOBS {
+    for (title, face, role) in model::crew::JOBS {
         let picked = e.job == Some(title);
         cards = cards.child(
             col()
-                .w(art + 16.0)
+                .w(ART + 16.0)
                 .gap(6.0)
                 .px(8.0)
                 .py(8.0)
@@ -37,7 +39,12 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .label(title)
                 .checked(picked)
                 .focusable(!e.saving)
-                .child(super::portraits::face(s, t, avatar, title, art))
+                .child(s.crew_faces.view(
+                    face,
+                    model::crew_face::FaceState::Idle,
+                    ART,
+                    ui::crew_face::Motion::Still,
+                ))
                 .child(
                     text(title)
                         .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, 20.0))
@@ -144,8 +151,7 @@ fn bar(t: &Tokens, title: &str, key: &str) -> El {
 
 impl State {
     pub fn crew_job(&mut self, title: &str) {
-        let Some((title, avatar, role)) = model::crew::JOBS.into_iter().find(|j| j.0 == title)
-        else {
+        let Some((title, face, role)) = model::crew::JOBS.into_iter().find(|j| j.0 == title) else {
             return;
         };
         if let Some(e) = &mut self.crew_ui.editor {
@@ -155,7 +161,7 @@ impl State {
             e.job = Some(title);
             e.title = rune::TextEdit::new(if title == "Custom" { "" } else { title });
             e.role = rune::TextEdit::new(role);
-            e.avatar = avatar.into();
+            e.face = face;
         }
         log::info!("[crew] selected hire job");
     }

@@ -1,0 +1,237 @@
+//! Faces V2: the generator against the approved design's own output, the layers, the raster
+//! cache, and which faces move.
+
+use std::sync::Arc;
+
+use model::crew_face::{Face, FaceState};
+use rune::{Cx, El, Env, Runtime, col};
+use sha1::{Digest, Sha1};
+
+use super::{Faces, Layer, Motion, Size, svg};
+use crate::base::shimmer_text::sync_reduced_motion;
+
+/// `portraitFace(face, state, mini)` from the design file (`crew-faces-v2.html`), run in Node
+/// with its clip-path counter at zero: `kind.tone.mood.mark.gear state mini length sha1`.
+const DESIGN: &str = "\
+0.0.0.1.1 0 0 2943 a41c85b2118c8cd7570addba8cc2893df91d1b20
+1.3.1.0.4 0 0 1774 329fdbc6bced52e31b05d2ab6dc58444efa23d0e
+2.6.0.0.3 0 0 1795 e4c6362ae7cc62d5f322de9d72e635a038d0fb1a
+3.2.2.2.0 0 0 2195 3f796046847e86a63b119cc35fc9bad06152acbd
+4.4.1.0.2 0 0 2262 d415da6f80aa42ca9737f712139cbedb773a4292
+5.5.0.0.5 0 0 1592 c52b9fb1d40bbcf6598777c273052267c1abe84a
+0.0.0.1.1 1 0 2946 e5dc470544965e642d4943e3ead433e4197b6c48
+0.0.0.1.1 2 0 2952 6a5d852a3c3bf81b5105328818f447ca87c62b5b
+0.0.0.1.1 0 1 2657 c7d4ae8498f89c810a765a41bd935006fd7a904d
+1.3.1.0.4 1 1 1578 6dd5c8183512b13253eef125ececff6816c76116
+2.6.0.0.3 2 1 1939 fa228282be55f4ac99a14e5d3b180938a797b985
+3.2.3.2.0 0 0 2178 466c5235f919b02363c06b07ff13a1cd0207c292
+4.4.1.0.2 1 1 2144 fc0681f28cb2a99d7aad72bfaf32735caa80d97e
+5.5.1.1.5 0 0 1760 1a69a4888177c0f11f169b3178e00651e723e234
+1.7.3.1.2 0 1 2400 3c0df26f2d7e1cde7b08c42d1b5f7cd9d337d1ef
+2.1.2.1.4 1 0 1859 0fa0e7ac367141bd32f7c8b31f4a8417e2d805fc
+3.4.0.1.3 2 0 2532 6a7c463741b3d32548d871927f165e7b3644e999
+5.0.2.2.1 2 1 2601 c4b7be48290776eb552687e62bfd810ac9f4a645";
+
+fn sha1(text: &str) -> String {
+    Sha1::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn state(n: &str) -> FaceState {
+    FaceState::ALL[n.parse::<usize>().expect("state")]
+}
+
+#[test]
+fn a_whole_face_is_the_design_s_own_svg() {
+    for line in DESIGN.lines() {
+        let f: Vec<&str> = line.split(' ').collect();
+        let face = Face::parse(&format!("face2:{}", f[0])).expect("face");
+        let size = if f[2] == "1" {
+            Size::Mini
+        } else {
+            Size::Normal
+        };
+        let drawn = svg(face, state(f[1]), size, Layer::Whole);
+        assert_eq!(
+            (drawn.len().to_string(), sha1(&drawn)),
+            (f[3].to_owned(), f[4].to_owned()),
+            "{line}\n{drawn}"
+        );
+    }
+}
+
+#[test]
+fn the_same_face_always_draws_the_same_svg() {
+    for seed in 0..60 {
+        let face = Face::from_seed(seed);
+        for st in FaceState::ALL {
+            for size in [Size::Mini, Size::Normal, Size::Preview] {
+                for layer in [
+                    Layer::Whole,
+                    Layer::Body,
+                    Layer::Eyes,
+                    Layer::Shut,
+                    Layer::Loved,
+                    Layer::Hearts,
+                ] {
+                    let a = svg(face, st, size, layer);
+                    assert_eq!(a, svg(face, st, size, layer));
+                    assert!(a.starts_with("<svg ") && a.ends_with("</svg>"));
+                    assert_eq!(a.matches("<g").count(), a.matches("</g>").count(), "{a}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_layers_split_the_eyes_from_the_body() {
+    let face = Face::new(0, 0, 0, 0, 0);
+    let eye = r##"<ellipse cx="79" cy="129" rx="12" ry="17" fill="#10141d"/>"##;
+    let fur = r##"fill="#83baff""##;
+    let whole = svg(face, FaceState::Idle, Size::Normal, Layer::Whole);
+    let body = svg(face, FaceState::Idle, Size::Normal, Layer::Body);
+    let eyes = svg(face, FaceState::Idle, Size::Normal, Layer::Eyes);
+    let shut = svg(face, FaceState::Idle, Size::Normal, Layer::Shut);
+    assert!(whole.contains(eye) && whole.contains(fur));
+    assert!(
+        !body.contains(eye) && body.contains(fur),
+        "the body has no eyes"
+    );
+    assert!(
+        eyes.contains(eye) && !eyes.contains(fur),
+        "the eyes have no body"
+    );
+    assert!(!shut.contains(eye) && shut.contains("M67 130h24") && shut.contains(fur));
+    let loved = svg(face, FaceState::Idle, Size::Preview, Layer::Loved);
+    assert!(loved.contains("affection") && !loved.contains(eye));
+    assert_eq!(
+        svg(face, FaceState::Idle, Size::Preview, Layer::Hearts)
+            .matches("class=\"heart\"")
+            .count(),
+        3
+    );
+    let done = svg(face, FaceState::Done, Size::Normal, Layer::Body);
+    assert_eq!(done.matches("twinkle").count(), 3, "done sparkles");
+    assert!(!svg(face, FaceState::Done, Size::Mini, Layer::Body).contains("twinkle"));
+    assert!(
+        !svg(face, FaceState::Idle, Size::Mini, Layer::Eyes).contains("fill=\"#fffbf0\""),
+        "a mini face has no eye lights"
+    );
+}
+
+fn faces() -> Faces {
+    Faces::new(Arc::new(|| {}))
+}
+
+#[test]
+fn a_repeat_frame_draws_no_svg() {
+    let faces = faces();
+    let face = Face::new(1, 3, 1, 0, 4);
+    for motion in [Motion::Ambient, Motion::Still, Motion::Preview { taps: 2 }] {
+        for st in FaceState::ALL {
+            let _ = faces.view(face, st, 32.0, motion);
+            let _ = faces.view(face, st, 120.0, motion);
+        }
+    }
+    let first = faces.built();
+    assert!(first > 0);
+    for _ in 0..3 {
+        for motion in [Motion::Ambient, Motion::Still, Motion::Preview { taps: 2 }] {
+            for st in FaceState::ALL {
+                let _ = faces.view(face, st, 32.0, motion);
+                let _ = faces.view(face, st, 120.0, motion);
+            }
+        }
+    }
+    assert_eq!(faces.built(), first, "every later frame is a cache hit");
+    let _ = faces.view(face, FaceState::Idle, 48.0, Motion::Ambient);
+    assert!(faces.built() > first, "a new size is a new raster");
+}
+
+struct S {
+    face: Face,
+    state: FaceState,
+    side: f32,
+    motion: Motion,
+    reduced: bool,
+    faces: Faces,
+}
+
+fn view(s: &S, _: &mut Cx<S>) -> El {
+    sync_reduced_motion(s.reduced);
+    col().child(s.faces.view(s.face, s.state, s.side, s.motion))
+}
+
+/// How many of the face's parts loop after a few frames.
+fn moving(state: FaceState, side: f32, motion: Motion, reduced: bool, face: Face) -> usize {
+    let s = S {
+        face,
+        state,
+        side,
+        motion,
+        reduced,
+        faces: faces(),
+    };
+    let mut rt = Runtime::new(s, view, (300.0, 300.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.5);
+    let n = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.loop_phase.is_some())
+        .count();
+    sync_reduced_motion(false);
+    n
+}
+
+#[test]
+fn faces_move_by_state_and_size() {
+    let sweet = Face::new(0, 0, 0, 0, 1);
+    let happy = Face::new(0, 0, 2, 0, 1);
+    use FaceState::{Done, Idle, Working};
+    assert_eq!(
+        moving(Idle, 96.0, Motion::Ambient, false, sweet),
+        3,
+        "a bob, a glance and a blink"
+    );
+    assert_eq!(
+        moving(Idle, 32.0, Motion::Ambient, false, sweet),
+        1,
+        "a rail face only blinks"
+    );
+    assert_eq!(
+        moving(Idle, 32.0, Motion::Ambient, false, happy),
+        0,
+        "closed happy eyes do not blink"
+    );
+    assert_eq!(
+        moving(Working, 32.0, Motion::Ambient, false, sweet),
+        3,
+        "a nod, reading eyes and a blink"
+    );
+    assert_eq!(
+        moving(Done, 32.0, Motion::Ambient, false, sweet),
+        1,
+        "a hop, eyes closed in a smile"
+    );
+    for st in [Idle, Working, Done] {
+        assert_eq!(moving(st, 96.0, Motion::Still, false, sweet), 0);
+        assert_eq!(
+            moving(st, 96.0, Motion::Ambient, true, sweet),
+            0,
+            "reduced motion holds every face still"
+        );
+    }
+    assert_eq!(
+        moving(Idle, 120.0, Motion::Preview { taps: 1 }, false, sweet),
+        6,
+        "a tap adds the hop, the loved frame and the hearts"
+    );
+    assert_eq!(
+        moving(Idle, 120.0, Motion::Preview { taps: 1 }, true, sweet),
+        0
+    );
+}

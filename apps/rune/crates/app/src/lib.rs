@@ -702,6 +702,8 @@ pub struct State {
     pub zoom: ui::Zoom,
     /// Agent logos, their overlay catalog and async raster cache.
     pub agent_icons: ui::agent_icon::AgentIcons,
+    /// Crew members' face rasters.
+    pub crew_faces: ui::crew_face::Faces,
     /// The quick chat view and a New chat waiting for its project to show.
     pub new_chat: new_chat::NewChatUi,
     /// The shared `settings/app` record.
@@ -875,6 +877,7 @@ impl Default for State {
             phone: phone::PhoneUi::default(),
             zoom: ui::Zoom::DEFAULT,
             agent_icons: ui::agent_icon::AgentIcons::default(),
+            crew_faces: ui::crew_face::Faces::default(),
             new_chat: new_chat::NewChatUi::default(),
             settings: model::settings::State::default(),
             settings_ui: settings_view::SettingsUi::default(),
@@ -1115,6 +1118,7 @@ fn setup_host_caches(state: &mut State, wake: &Waker) {
     state.session.chat.images = Some(chat_images::ChatImages::new(wake.clone()));
     state.session.chat.clips = std::rc::Rc::new(chat_clips::ChatClips::new(wake.clone()));
     state.agent_icons = ui::agent_icon::AgentIcons::new(wake.clone());
+    state.crew_faces = ui::crew_face::Faces::new(wake.clone());
     state.session.viewers.images = Some(rune::ImageCache::new(wake.clone()));
     let editor_images = editor_images::EditorImages::new(wake.clone());
     let lookup = editor_images.clone();
@@ -1417,6 +1421,9 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-member-detailed", crew::detailed_scene),
             ("crew-hire", crew::hire_scene),
             ("crew-member-phone", crew::phone_scene),
+            ("crew-faces-idle", crew::faces_idle_scene),
+            ("crew-faces-working", crew::faces_working_scene),
+            ("crew-faces-done", crew::faces_done_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

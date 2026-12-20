@@ -7,7 +7,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::{Dialog, DialogKind};
 use ui::type_::sans;
-use ui::{AvatarSize, Button, ButtonSize, ButtonVariant};
+use ui::{Button, ButtonSize, ButtonVariant};
 
 /// Tabs from the design; every one but Job waits on host data.
 const TABS: [&str; 6] = [
@@ -61,7 +61,12 @@ pub fn page(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> E
         .w_full()
         .gap(14.0)
         .items_center()
-        .child(super::member_view::avatar(s, t, m, AvatarSize::Px48))
+        .child(super::member_view::avatar(
+            s,
+            m,
+            48.0,
+            ui::crew_face::Motion::Ambient,
+        ))
         .child(
             col()
                 .grow(1.0)
@@ -310,7 +315,12 @@ pub fn let_go_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         );
     if let Some(m) = member {
         dialog = dialog
-            .title_icon(super::member_view::avatar(s, t, m, AvatarSize::Px32))
+            .title_icon(super::member_view::avatar(
+                s,
+                m,
+                48.0,
+                ui::crew_face::Motion::Ambient,
+            ))
             .description(format!("{} · on your crew", m.job));
         if !m.paused {
             let pause_id = m.id.clone();

@@ -38,8 +38,6 @@ pub struct Ui {
     pub editor: Option<Editor>,
     pub about: bool,
     pub pause_all: bool,
-    /// The hire form's portrait grid, opened from the avatar beside Name.
-    pub portraits_open: bool,
     /// The hire form's "More options" disclosure (Title and model).
     pub more_open: bool,
     pub place_loaded: bool,
@@ -49,6 +47,8 @@ pub struct Ui {
     /// The Code rail request that may open a tab after its matched reply.
     pub code_open: Option<(String, u64)>,
     pub collapse_pending: bool,
+    /// Taps on the hire preview; each new one plays the loved reaction.
+    pub face_taps: u32,
 }
 
 pub struct Editor {
@@ -62,7 +62,10 @@ pub struct Editor {
     /// The sheet opened with only the start of ROLE.md, so its role is never sent.
     pub role_locked: bool,
     pub agent: String,
-    pub avatar: String,
+    pub face: model::crew_face::Face,
+    /// The face the sheet opened with. An edit saves the face only when it differs, so an
+    /// untouched teammate keeps the avatar value the host has.
+    pub face_opened: model::crew_face::Face,
     /// The job card the hire started from, for the page's title bar and selected card.
     pub job: Option<&'static str>,
     pub error: Option<String>,
@@ -188,8 +191,16 @@ impl State {
             .and_then(|m| m.rest.get("brain"))
             .and_then(|b| b["model"].as_str())
             .unwrap_or_default();
-        self.crew_ui.portraits_open = false;
         self.crew_ui.more_open = false;
+        // A new hire starts as a random face; an edit starts from the teammate's own.
+        let face = match member {
+            Some(m) => model::crew_face::Face::of_member(
+                &m.id,
+                m.rest.get("avatar").and_then(Value::as_str),
+            ),
+            None => model::crew_face::Face::from_seed(crate::ids::random_u64()),
+        };
+        self.crew_ui.face_taps = 0;
         self.crew_ui.editor = Some(Editor {
             id: id.map(str::to_owned),
             name: TextEdit::new(member.map_or("", |m| m.name.as_str())),
@@ -199,16 +210,8 @@ impl State {
             role_opened: role,
             role_locked: id.is_some_and(|id| self.crew.truncated_roles.iter().any(|x| x == id)),
             agent,
-            // Only a new hire gets a portrait picked for it; an edit keeps what the host has.
-            avatar: match member {
-                Some(m) => m
-                    .rest
-                    .get("avatar")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                None => model::crew::next_avatar(&self.crew.members).to_owned(),
-            },
+            face,
+            face_opened: face,
             job: None,
             error: None,
             suggestion: None,
@@ -269,8 +272,8 @@ impl State {
                 .and_then(|id| self.crew.members.iter().find(|m| &m.id == id))
                 .and_then(|m| serde_json::to_value(m).ok())
                 .unwrap_or_else(|| json!({"id": id, "brain": {"agentId": e.agent}}));
-        if !e.avatar.is_empty() {
-            member["avatar"] = json!(e.avatar);
+        if e.id.is_none() || e.face != e.face_opened {
+            member["avatar"] = json!(e.face.encode());
         }
         member["name"] = json!(e.name.text.trim());
         member["title"] = json!(e.title.text.trim());

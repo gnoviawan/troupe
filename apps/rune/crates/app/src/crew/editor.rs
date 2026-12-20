@@ -122,22 +122,6 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
     } else {
         name
     };
-    let avatar = super::portraits::face(
-        s,
-        t,
-        &e.avatar,
-        if name.is_empty() { "?" } else { name },
-        72.0,
-    )
-    .key("crew-hire-avatar")
-    .role("button")
-    .label("Choose a portrait")
-    .focusable(!locked)
-    .on_press(|s: &mut State| {
-        if s.crew_ui.editor.as_ref().is_some_and(|e| !e.saving) {
-            s.crew_ui.portraits_open = !s.crew_ui.portraits_open;
-        }
-    });
     let name_input = Input::new(&e.name)
         .label("Name")
         .coarse(phone)
@@ -161,19 +145,17 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
-        .child(
-            row().w_full().gap(14.0).items_center().child(avatar).child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(6.0)
-                    .child(label("Name"))
-                    .child(name_input),
-            ),
-        );
-    if s.crew_ui.portraits_open {
-        body = body.child(portrait_grid(s, t, phone, locked));
-    }
+        .child(super::face_picker::header(
+            s,
+            t,
+            phone,
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(label("Name"))
+                .child(name_input),
+        ))
+        .child(super::face_picker::controls(s, t, phone));
     body = body.child(label(&format!("What {shown} will do")).pt(8.0));
     if role_locked {
         body = body.child(
@@ -384,33 +366,4 @@ fn runs_on(s: &State, t: &'static Tokens, phone: bool, locked: bool) -> El {
                 s.overlays.open(RUNS_MENU);
             }
         })
-}
-
-fn portrait_grid(s: &State, t: &'static Tokens, phone: bool, locked: bool) -> El {
-    let e = s.crew_ui.editor.as_ref().expect("open editor");
-    let mut grid = row()
-        .key("crew-hire-portraits")
-        .w_full()
-        .gap(8.0)
-        .py(4.0)
-        .flex_wrap();
-    for key in model::crew::AVATARS {
-        grid = grid.child(
-            super::portraits::face(s, t, key, key, if phone { 44.0 } else { 40.0 })
-                .key(format!("crew-avatar-{key}"))
-                .border(if e.avatar == key { 2.0 } else { 0.0 }, t.colors.primary)
-                .role("button")
-                .label(format!("Choose {key} portrait"))
-                .focusable(!locked)
-                .on_press(move |s: &mut State| {
-                    if let Some(e) = &mut s.crew_ui.editor
-                        && !e.saving
-                    {
-                        e.avatar = key.into();
-                        s.crew_ui.portraits_open = false;
-                    }
-                }),
-        );
-    }
-    grid
 }

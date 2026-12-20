@@ -57,18 +57,6 @@ fn refuse_last_call(s: &mut State) {
 }
 
 #[test]
-fn portraits_are_encoded_once_as_webp() {
-    let first = crew::portraits::source("leo").expect("bundled");
-    let again = crew::portraits::source("leo").expect("bundled");
-    assert!(std::ptr::eq(first, again), "the data URL is built once");
-    assert!(
-        first.starts_with("data:image/webp;base64,UklGR"),
-        "a RIFF WebP payload"
-    );
-    assert_eq!(crew::portraits::source("someone-else"), None);
-}
-
-#[test]
 fn clicking_a_rail_row_leaves_the_hire_page() {
     let mut s = State::default();
     crew::hire_scene(&mut s);
@@ -120,27 +108,6 @@ fn detailed_shows_how_long_a_call_took_once_it_settles() {
     let time = text_of(&rt, key).expect("a duration");
     let seconds: f64 = time.trim_end_matches('s').parse().unwrap();
     assert!((2.0..10.0).contains(&seconds), "{time}");
-}
-
-#[test]
-fn editing_a_member_without_a_portrait_keeps_it_empty() {
-    let mut s = State::default();
-    crew::members_scene(&mut s);
-    s.crew
-        .apply_watch(json!({"members":[{"id":"old","name":"Old","title":"Ops","brain":{"agentId":"assistant"}}]}))
-        .unwrap();
-    s.edit_crew_member(Some("old"));
-    assert_eq!(s.crew_ui.editor.as_ref().unwrap().avatar, "");
-    s.save_crew_member(false);
-    assert_eq!(last_upsert(&s)["member"].get("avatar"), None);
-    s.crew_ui.editor = None;
-    s.crew_ui.mutation_pending = false;
-    s.edit_crew_member(None);
-    assert_eq!(
-        s.crew_ui.editor.as_ref().unwrap().avatar,
-        "nina",
-        "a new hire still gets the next free portrait"
-    );
 }
 
 #[test]
@@ -286,13 +253,15 @@ fn the_paused_banner_names_the_deadline_and_resumes() {
 fn the_hire_form_has_one_runs_on_control_and_tucks_title_away() {
     let mut s = State::default();
     crew::hire_scene(&mut s);
-    let mut rt = runtime_with(s, (1440.0, 900.0));
+    // Tall enough that the face pickers leave the disclosure in view without scrolling.
+    let mut rt = runtime_with(s, (1440.0, 1200.0));
     assert!(present(&rt, "crew-hire-bar"));
     assert!(present(&rt, "crew-hire-job-bar"));
     assert!(present(&rt, "crew-runs-on"));
     assert!(!present(&rt, "crew-hire-model"));
     assert!(!present(&rt, "crew-hire-title"));
-    tap(&mut rt, "crew-hire-more");
+    rt.try_click("crew-hire-more")
+        .expect("More options in view");
     assert!(present(&rt, "crew-hire-title"));
     assert!(present(&rt, "crew-hire-model"));
     assert_eq!(
