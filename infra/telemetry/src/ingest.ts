@@ -11,7 +11,9 @@ export interface RateLimiter {
 
 export interface Deps {
   postHogKey: string | undefined
-  limiter: RateLimiter
+  installLimiter: RateLimiter
+  ipLimiter: RateLimiter
+  now: () => number
   fetch: (url: string, init: RequestInit) => Promise<Response>
   log: (entry: Record<string, unknown>) => void
 }
@@ -34,11 +36,17 @@ const ERROR_STATUS: Record<ErrorCode, number> = {
   unknown_property: 400,
   invalid_property: 400,
   string_too_long: 400,
+  timestamp_out_of_range: 400,
   not_found: 404,
   method_not_allowed: 405,
   posthog_key_missing: 503,
   rate_limited: 429,
   upstream_error: 502
+}
+
+const ERROR_HEADERS: Partial<Record<ErrorCode, Record<string, string>>> = {
+  method_not_allowed: { Allow: 'POST, OPTIONS' },
+  rate_limited: { 'Retry-After': '60' }
 }
 
 function corsHeaders(request: Request): Record<string, string> {
@@ -64,9 +72,7 @@ function reject(request: Request, deps: Deps, code: ErrorCode, index?: number): 
   const status = ERROR_STATUS[code]
   const where = index === undefined ? {} : { index }
   deps.log({ msg: 'ingest_rejected', code, status, ...where })
-  const extra: Record<string, string> =
-    code === 'method_not_allowed' ? { Allow: 'POST, OPTIONS' } : {}
-  return json(request, status, { error: code, ...where }, extra)
+  return json(request, status, { error: code, ...where }, ERROR_HEADERS[code] ?? {})
 }
 
 async function readCappedBody(request: Request): Promise<string | null> {
@@ -127,8 +133,17 @@ function realCountry(code: string | undefined): string | undefined {
   return code && !NOT_A_COUNTRY.has(code) ? code : undefined
 }
 
-async function withinRateLimit(events: IngestEvent[], limiter: RateLimiter): Promise<boolean> {
-  const outcomes = await Promise.all(events.map((e) => limiter.limit({ key: e.distinct_id })))
+async function withinRateLimit(
+  events: IngestEvent[],
+  clientIp: string,
+  deps: Deps
+): Promise<boolean> {
+  const outcomes = await Promise.all(
+    events.flatMap((e) => [
+      deps.installLimiter.limit({ key: e.distinct_id }),
+      deps.ipLimiter.limit({ key: clientIp })
+    ])
+  )
   return outcomes.every((outcome) => outcome.success)
 }
 
@@ -142,9 +157,10 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
 
   const body = await readCappedBody(request)
   if (body === null) return reject(request, deps, 'body_too_large')
-  const parsed = parseBatch(body)
+  const parsed = parseBatch(body, deps.now())
   if (!parsed.ok) return reject(request, deps, parsed.reason, parsed.index)
-  if (!(await withinRateLimit(parsed.events, deps.limiter))) {
+  const clientIp = request.headers.get('CF-Connecting-IP') ?? 'unknown'
+  if (!(await withinRateLimit(parsed.events, clientIp, deps))) {
     return reject(request, deps, 'rate_limited')
   }
 

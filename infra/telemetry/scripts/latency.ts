@@ -13,6 +13,7 @@ function batch(extra: Record<string, unknown> = {}) {
       event: 'daily_ping',
       distinct_id: crypto.randomUUID(),
       uuid: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
       properties: { version: '0.0.0-dev', os: 'linux', ...extra }
     }
   ]

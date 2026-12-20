@@ -4,6 +4,7 @@ import { type Deps, handle, type RateLimiter } from './ingest'
 
 const ID_A = '0b7c6a52-3f1e-4c8a-9d2b-5e4f3a2b1c0d'
 const ID_B = '1c8d7b63-4a2f-4d9b-8e3c-6f5a4b3c2d1e'
+const NOW = Date.parse('2026-12-20T10:00:00Z')
 
 function windowLimiter(limit: number): RateLimiter {
   const counts = new Map<string, number>()
@@ -27,7 +28,9 @@ function harness(overrides: Partial<Deps> = {}) {
   const logs: Record<string, unknown>[] = []
   const deps: Deps = {
     postHogKey: 'phc_test',
-    limiter: windowLimiter(120),
+    installLimiter: windowLimiter(120),
+    ipLimiter: windowLimiter(600),
+    now: () => NOW,
     fetch: async (url, init) => {
       sent.push({
         url,
@@ -54,6 +57,7 @@ function pingsFor(distinctId: string, count: number): string {
       event: 'daily_ping',
       distinct_id: distinctId,
       uuid: `6f1d2c3b-4a59-4e87-b6a5-${String(i).padStart(12, '0')}`,
+      timestamp: '2026-12-20T09:30:00Z',
       properties: { os: 'linux' }
     }))
   })
@@ -86,6 +90,7 @@ describe('POST /batch', () => {
               event: 'daily_ping',
               distinct_id: '0b7c6a52-3f1e-4c8a-9d2b-5e4f3a2b1c0d',
               uuid: '6f1d2c3b-4a59-4e87-b6a5-0c1d2e3f4a5b',
+              timestamp: '2026-12-20T09:30:00.000Z',
               properties: {
                 version: '0.7.3',
                 os: 'linux',
@@ -103,20 +108,25 @@ describe('POST /batch', () => {
     ])
   })
 
-  test('overrides a client person-profile flag and drops non-country codes', async () => {
+  test('forwards a repeated event with the same uuid and timestamp so PostHog dedupes it', async () => {
     const { deps, sent } = harness()
-    const optIn = JSON.stringify({
-      batch: [
-        {
-          event: 'daily_ping',
-          distinct_id: ID_A,
-          uuid: ID_B,
-          properties: { os: 'linux', $process_person_profile: true }
-        }
-      ]
+    for (let i = 0; i < 2; i++) {
+      expect((await handle(post(JSON.stringify(fixture)), deps)).status).toBe(200)
+    }
+    const identity = sent.map((s) => {
+      const [event] = (s.body as { batch: { uuid: string; timestamp: string }[] }).batch
+      return [event?.uuid, event?.timestamp]
     })
+    expect(identity).toEqual([
+      ['6f1d2c3b-4a59-4e87-b6a5-0c1d2e3f4a5b', '2026-12-20T09:30:00.000Z'],
+      ['6f1d2c3b-4a59-4e87-b6a5-0c1d2e3f4a5b', '2026-12-20T09:30:00.000Z']
+    ])
+  })
+
+  test('drops Cloudflare codes that are not countries', async () => {
+    const { deps, sent } = harness()
     for (const country of ['XX', 'T1']) {
-      expect((await handle(post(optIn, {}, { country }), deps)).status).toBe(200)
+      expect((await handle(post(pingsFor(ID_A, 1), {}, { country }), deps)).status).toBe(200)
     }
     expect(
       sent.map((s) => (s.body as { batch: { properties: unknown }[] }).batch[0]?.properties)
@@ -128,9 +138,7 @@ describe('POST /batch', () => {
 
   test('rejects an unknown event with 400 unknown_event and forwards nothing', async () => {
     const { deps, sent } = harness()
-    const evil = JSON.stringify({
-      batch: [{ event: 'evil', distinct_id: ID_A, uuid: ID_B, properties: {} }]
-    })
+    const evil = pingsFor(ID_A, 1).replace('daily_ping', 'evil')
     expect(await errorOf(await handle(post(evil), deps))).toEqual({
       status: 400,
       body: { error: 'unknown_event', index: 0 }
@@ -173,15 +181,29 @@ describe('POST /batch', () => {
     expect(logs).toEqual([{ msg: 'ingest_rejected', code: 'posthog_key_missing', status: 503 }])
   })
 
-  test('limits each distinct_id to 120 events and leaves other ids alone', async () => {
+  test('limits each distinct_id to 120 events, in any letter case, and leaves other ids alone', async () => {
     const { deps, sent } = harness()
     const statuses: number[] = []
     for (let i = 0; i < 4; i++) {
       statuses.push((await handle(post(pingsFor(ID_A, 50)), deps)).status)
     }
     expect(statuses).toEqual([200, 200, 429, 429])
+    const limited = await handle(post(pingsFor(ID_A.toUpperCase(), 1)), deps)
+    expect([limited.status, limited.headers.get('Retry-After')]).toEqual([429, '60'])
     expect((await handle(post(pingsFor(ID_B, 50)), deps)).status).toBe(200)
     expect(sent).toHaveLength(3)
+  })
+
+  test('limits each client IP to 600 events across fresh distinct_ids', async () => {
+    const { deps, sent, logs } = harness()
+    const fromIp = (ip: string) =>
+      handle(post(pingsFor(crypto.randomUUID(), 50), { 'CF-Connecting-IP': ip }), deps)
+    const statuses: number[] = []
+    for (let i = 0; i < 13; i++) statuses.push((await fromIp('203.0.113.7')).status)
+    expect(statuses).toEqual([...Array(12).fill(200), 429])
+    expect((await fromIp('198.51.100.9')).status).toBe(200)
+    expect(sent).toHaveLength(13)
+    expect(JSON.stringify(logs)).not.toContain('203.0.113.7')
   })
 
   test('returns 502 when PostHog refuses the batch', async () => {

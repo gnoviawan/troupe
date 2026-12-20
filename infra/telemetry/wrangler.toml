@@ -11,9 +11,14 @@ enabled = true
 invocation_logs = false
 
 [[ratelimits]]
-name = "EVENTS_LIMITER"
+name = "INSTALL_LIMITER"
 namespace_id = "2001"
 simple = { limit = 120, period = 60 }
+
+[[ratelimits]]
+name = "IP_LIMITER"
+namespace_id = "2003"
+simple = { limit = 600, period = 60 }
 
 [env.staging]
 name = "troupe-telemetry-dev"
@@ -21,6 +26,11 @@ workers_dev = false
 routes = [{ pattern = "t-dev.usetroupe.dev", custom_domain = true }]
 
 [[env.staging.ratelimits]]
-name = "EVENTS_LIMITER"
+name = "INSTALL_LIMITER"
 namespace_id = "2002"
 simple = { limit = 120, period = 60 }
+
+[[env.staging.ratelimits]]
+name = "IP_LIMITER"
+namespace_id = "2004"
+simple = { limit = 600, period = 60 }
