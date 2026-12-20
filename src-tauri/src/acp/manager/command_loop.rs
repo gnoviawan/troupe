@@ -1332,7 +1332,7 @@ pub(super) async fn run_command_loop(
                             );
                         }
                     }
-                    send_reply(&task_slot, result.map(|_| ()));
+                    send_reply(&task_slot, result.map(|outcome| outcome.promoted));
                 });
             }
 

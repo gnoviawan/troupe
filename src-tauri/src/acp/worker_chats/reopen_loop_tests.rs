@@ -333,3 +333,66 @@ async fn a_send_during_the_stopped_agents_teardown_keeps_the_recovered_writer() 
     );
     kill_all(&host).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_reopen_launches_with_the_saved_mcp_servers_and_keeps_the_saved_ids() {
+    let Some((host, chats)) =
+        start_host(&[("default", 90.0), ("Work", 50.0), ("Spare", 10.0)]).await
+    else {
+        return;
+    };
+    let list = serde_json::json!({ "_version": 1, "data": [
+        { "id": "gh", "name": "github", "command": "/opt/gh/server", "args": ["--stdio"] }
+    ]});
+    host.acp.set_mcp_registry(std::sync::Arc::new(move |_| {
+        crate::automation::mcp::parse_registry(&list)
+    }));
+    let caller = host.open_chat_with(&UNIQUE_IDS).await.session_id;
+    let child = SessionId(
+        chats
+            .start(request(&caller, "Troupe first"))
+            .await
+            .unwrap()
+            .chat_id,
+    );
+    turn_ended(&host, &child, 1).await;
+    save_agent(&host, &child);
+    // "later" is in no list yet: it resolves to nothing now, and a host
+    // reopen that saved what it launched with would drop it.
+    let saved = vec!["gh".to_string(), "later".to_string()];
+    host.acp
+        .set_chat_mcp_server_ids(&child.0, Some(saved.clone()))
+        .await
+        .unwrap();
+    let old = host.acp.launch_recipe(&child).unwrap().agent_id;
+    host.acp.reap_agent(&old).await.unwrap();
+    host.acp.forget_recipes_without_agent();
+    assert!(host.acp.launch_recipe(&child).is_none());
+
+    chats
+        .send(caller, child.clone(), "pid".to_string())
+        .await
+        .unwrap();
+    turn_ended(&host, &child, 2).await;
+    let launched: Vec<String> = host
+        .acp
+        .launch_recipe(&child)
+        .unwrap()
+        .mcp_servers
+        .unwrap_or_default()
+        .iter()
+        .map(|server| {
+            serde_json::to_value(server).unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(launched, vec!["github"]);
+    assert_eq!(
+        host.acp.chat_mcp_server_ids(&child.0).unwrap(),
+        Some(saved),
+        "a host reopen never replaces the saved ids"
+    );
+    kill_all(&host).await;
+}

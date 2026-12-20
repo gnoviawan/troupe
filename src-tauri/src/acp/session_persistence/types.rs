@@ -190,6 +190,19 @@ pub struct SessionMetadata {
     /// tool. Absent on chats a person started and on old records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
+    /// The ids of the MCP servers this chat runs with, as entries of the
+    /// host's one MCP server list (`shared/lww/acp/mcp-servers`). Ids only:
+    /// a server's env and headers can hold secrets and never land here.
+    /// `None` when no open or client ever set a list (old records too);
+    /// `Some(vec![])` is a chat that runs with none. Checked on load (see
+    /// `mcp_list::deserialize_ids`). Host-internal: never on
+    /// `SessionIndexEntry`; clients read it with `get_chat_mcp_servers`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::mcp_list::deserialize_ids"
+    )]
+    pub mcp_server_ids: Option<Vec<String>>,
 }
 
 impl SessionMetadata {

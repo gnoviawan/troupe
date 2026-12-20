@@ -194,6 +194,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "watch" => handle_watch(id, &req.payload, env),
         "unwatch" => handle_unwatch(id, &req.payload, env),
         "mark_chat_read" => handle_mark_chat_read(id, &req.payload, relay),
+        // A chat's saved MCP server ids (`chat_mcp`); applies on its next open.
+        "get_chat_mcp_servers" => handle_get_chat_mcp_servers(id, &req.payload, acp),
+        "set_chat_mcp_servers" => handle_set_chat_mcp_servers(id, &req.payload, acp).await,
         // The canvas gateway's renderer leg (`canvas.rs`): mounts this
         // connection holds and its answers to forwarded canvas calls.
         // The browser pane (`browser_pane.rs`), served by `--browser-host`.
