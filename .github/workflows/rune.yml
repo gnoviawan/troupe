@@ -432,6 +432,25 @@ jobs:
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --snap troupe-dev-Linux.png
 
+      - name: Snapshot Crew scenes (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/rune
+        run: |
+          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          mkdir -p crew-scenes
+          for scene in crew-shell crew-today-first crew-members crew-member-simple crew-member-detailed crew-stopped crew-pause-all crew-paused crew-hire crew-let-go crew-switch; do
+            for size in 1440x900 390x844; do
+              VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --scene "$scene" --size "$size" --snap "crew-scenes/$scene-$size.png"
+            done
+          done
+
+      - name: Upload Crew scenes (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: crew-scenes-Linux
+          path: apps/rune/crew-scenes/*.png
+
       # The desktop app (troupe-rune). A headless run starts no server, so this
       # draws the shell unconnected at the desktop window's 1200x800 default.
       - name: Snapshot the desktop app (Linux)

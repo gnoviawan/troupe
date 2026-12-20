@@ -275,3 +275,13 @@ fn a_failed_watch_makes_crew_unavailable_until_a_view_arrives() {
     state.watch_failed("rate_limited");
     assert_eq!(state.unavailable, None, "a view already shown stays");
 }
+
+#[test]
+fn portrait_defaults_to_the_next_unused_key_and_preserves_unknown_keys() {
+    let members = serde_json::from_value(
+        json!([{"id":"n","name":"Nina","avatar":"nina"},{"id":"x","name":"X","avatar":"unknown"}]),
+    )
+    .unwrap();
+    assert_eq!(next_avatar(&members), "leo");
+    assert_eq!(JOBS.iter().find(|j| j.0 == "Writer").unwrap().1, "sari");
+}

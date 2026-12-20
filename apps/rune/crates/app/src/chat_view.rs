@@ -275,7 +275,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     let body = if start {
         crate::chat_start::start_screen(s, t, session_id, phone)
     } else if s.session.chat.loaded.contains(session_id) {
-        let transcript = ui::chat::transcript_mode_on(t, s, session_id, lenses(), hooks_pane(s, Some(session_id), None, pane.as_deref()), place == ui::composer::view::Place::Phone, simple);
+        let transcript = if let Some(member) = s.crew_member_for_chat(session_id) { crate::crew::member_transcript(s,t,member,session_id,phone) } else { ui::chat::transcript_mode_on(t, s, session_id, lenses(), hooks_pane(s, Some(session_id), None, pane.as_deref()), place == ui::composer::view::Place::Phone, simple) };
         crate::chat_start::stage(s, session_id, transcript)
     } else {
         crate::chat_restore::unloaded_body(s, t, session_id, phone)
@@ -388,7 +388,10 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
         return None;
     }
     let codex = session.last_error.as_ref().and_then(Option::as_deref) == Some(crate::chat_lifecycle::CODEX_SIGNED_OUT);
-    let reason = if codex {
+    let member = s.crew_member_for_chat(session_id).is_some();
+    let reason = if member && !codex {
+        Some("Your conversation is safe. Resume when you’re ready to carry on.".to_owned())
+    } else if codex {
         Some(crate::chat_lifecycle::CODEX_SIGNED_OUT.to_owned())
     } else {
         active_error(s, session_id).map(|raw| ui::chat::notice::format_agent_error(&raw))
@@ -396,8 +399,8 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
     let spec = ui::chat::lifecycle::Stopped {
         key: format!("chat-stopped-{session_id}"),
         reason,
-        action: if codex { "Sign in" } else { "Resume chat" },
-        new_chat: !codex,
+        action: if codex { "Sign in" } else if member { "Resume" } else { "Resume chat" },
+        new_chat: !codex && !member,
         phone,
     };
     let (act, new) = (session_id.to_owned(), session_id.to_owned());
@@ -434,7 +437,7 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str) -> O
     let spec = ui::chat::notice::Spec {
         key: format!("chat-error-{session_id}"),
         title: if closed { "This chat stopped." } else { "The last turn did not finish." },
-        message: ui::chat::notice::format_agent_error(&raw),
+        message: if s.crew_member_for_chat(session_id).is_some() { "Your teammate couldn’t finish this turn. Try resuming the conversation.".to_owned() } else { ui::chat::notice::format_agent_error(&raw) },
         code: session.last_error_code.flatten(),
         data: session.last_error_data.as_ref().and_then(Option::as_ref),
         details_open: s.session.chat.reader.error_details.contains(session_id),

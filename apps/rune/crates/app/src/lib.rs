@@ -1396,6 +1396,12 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
         scenes: &[
             ("rail-archived", rail_archive::archived_scene),
             ("rail-empty", rail_archive::empty_scene),
+            ("crew-today-first", crew::first_scene),
+            ("crew-stopped", crew::stopped_scene),
+            ("crew-pause-all", crew::pause_scene),
+            ("crew-paused", crew::paused_scene),
+            ("crew-let-go", crew::let_go_scene),
+            ("crew-switch", crew::switch_scene),
             ("crew-shell", crew::shell_scene),
             ("crew-shell-phone", crew::shell_phone_scene),
             ("crew-members", crew::members_scene),

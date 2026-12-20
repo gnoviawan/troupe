@@ -972,7 +972,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
                 let strip = phone_strip(t, &spec.key, branch.as_deref(), workspace.as_ref(), &hooks.workspace, layer);
                 col().key(format!("{}-tray", spec.key)).w_full().child(card).children(strip)
             }
-            Foot::Chat { .. } | Foot::Quick => card.key(format!("{}-tray", spec.key)),
+            Foot::Member { .. } | Foot::Chat { .. } | Foot::Quick => card.key(format!("{}-tray", spec.key)),
         }
     } else {
         // Flush with the tray's top and sides: the tray's radius, no inset (`COMPOSER_RAISED_CLASS`).
@@ -986,7 +986,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
             .items_center()
             .justify_between()
             .child(worktree(t, &spec.key, &spec.foot, &hooks.workspace, layer))
-            .child(super::connectors::button(t, &spec.key, &spec.connectors, &hooks.connectors, layer));
+            .children((!matches!(spec.foot, Foot::Member { .. })).then(|| super::connectors::button(t, &spec.key, &spec.connectors, &hooks.connectors, layer)));
         col()
             .key(format!("{}-tray", spec.key))
             .w_full()

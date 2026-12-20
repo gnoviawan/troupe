@@ -61,11 +61,58 @@ pub fn body(
         collapsed && !phone,
         CrewPage::Today,
     ));
+    for (label, page, glyph_name) in [
+        ("Schedule", CrewPage::Schedule, "Calendar"),
+        ("Activity", CrewPage::Activity, "History"),
+    ] {
+        nav = nav.child(nav_item(
+            s,
+            t,
+            glyph(glyph_name),
+            label,
+            s.crew.crew_page == page,
+            collapsed && !phone,
+            page,
+        ));
+    }
     nav = nav.child(
         row()
             .w_full()
             .items_center()
-            .child(shell::section_header(t, "Members", None).grow(1.0))
+            .pt(20.0)
+            .child(shell::section_header(t, "Groups", None).grow(1.0))
+            .child(
+                ui::Button::new("+")
+                    .variant(ui::ButtonVariant::Ghost)
+                    .disabled(true)
+                    .build(t)
+                    .help("Group creation is coming soon")
+                    .min_h(44.0),
+            ),
+    );
+    if s.crew.groups.is_empty() {
+        nav = nav.child(zero_row(t, "No groups yet", collapsed && !phone));
+    } else {
+        for group in &s.crew.groups {
+            let id = group.id.clone();
+            let selected =
+                matches!(&s.crew.crew_page, CrewPage::Group { id: open } if open == &group.id);
+            nav = nav.child(nav_item(
+                s,
+                t,
+                glyph("User"),
+                &group.name,
+                selected,
+                collapsed && !phone,
+                CrewPage::Group { id },
+            ));
+        }
+    }
+    nav = nav.child(
+        row()
+            .w_full()
+            .items_center()
+            .child(shell::section_header(t, "Crew", None).grow(1.0))
             .child(hire_help(
                 s,
                 ui::Button::new("+")
@@ -96,25 +143,6 @@ pub fn body(
                 move |s: &mut State| {
                     s.open_crew_member(&id);
                 },
-            ));
-        }
-    }
-    nav = nav.child(shell::section_header(t, "Groups", None));
-    if s.crew.groups.is_empty() {
-        nav = nav.child(zero_row(t, "No groups yet", collapsed && !phone));
-    } else {
-        for group in &s.crew.groups {
-            let id = group.id.clone();
-            let selected =
-                matches!(&s.crew.crew_page, CrewPage::Group { id: open } if open == &group.id);
-            nav = nav.child(nav_item(
-                s,
-                t,
-                glyph("User"),
-                &group.name,
-                selected,
-                collapsed && !phone,
-                CrewPage::Group { id },
             ));
         }
     }
@@ -197,9 +225,13 @@ fn header_with_mark(
     );
     if !collapsed {
         header = header.child(
-            text(workspace.to_owned())
+            text(format!("{workspace} ⌄"))
                 .font(sans(12.0, 500.0, 16.0))
-                .color(t.colors.muted_foreground),
+                .color(t.colors.foreground)
+                .role("button")
+                .label("Switch workspace")
+                .focusable(true)
+                .on_press(|s: &mut State| s.overlays.open(SWITCH_MENU)),
         );
     }
     match (collapsed, toggle) {
@@ -293,7 +325,7 @@ fn member_row(
         .key(format!("crew-member-{}", member.id))
         .role("button")
         .label(member.name.clone())
-        .h(if phone { 44.0 } else { 36.0 })
+        .h(if phone { 64.0 } else { 44.0 })
         .px(if collapsed { 0.0 } else { 8.0 })
         .gap(8.0)
         .items_center()
@@ -304,7 +336,7 @@ fn member_row(
             s,
             t,
             member,
-            ui::AvatarSize::Px24,
+            ui::AvatarSize::Px32,
         ));
     if !collapsed {
         e = e.child(
@@ -323,20 +355,37 @@ fn member_row(
                         .truncate(),
                 )
                 .child(
-                    text(format!(
-                        "{}{}",
-                        member.job,
-                        if member.paused { " · Paused" } else { "" }
-                    ))
-                    .font(sans(
-                        if phone { 15.0 } else { 12.0 },
-                        400.0,
-                        if phone { 20.0 } else { 16.0 },
-                    ))
-                    .color(t.colors.muted_foreground)
-                    .single_line()
-                    .truncate(),
+                    text(member.job.clone())
+                        .font(sans(
+                            if phone { 15.0 } else { 12.0 },
+                            400.0,
+                            if phone { 20.0 } else { 16.0 },
+                        ))
+                        .color(t.colors.muted_foreground)
+                        .single_line()
+                        .truncate(),
                 ),
+        );
+    }
+    if !collapsed {
+        let paused = member.paused || s.crew.paused_at(crate::ids::now_ms() as u64);
+        let activity = member
+            .chat_id
+            .as_ref()
+            .and_then(|id| s.rail.live.activity.sessions.get(id));
+        let (badge, ink) = if paused {
+            ("Paused", t.colors.muted_foreground)
+        } else if model::chat_activity::chat_needs_you(activity, None) {
+            ("● 1", t.colors.warning)
+        } else if activity.is_some_and(|a| a.busy) {
+            ("◌", t.colors.muted_foreground)
+        } else {
+            ("", t.colors.muted_foreground)
+        };
+        e = e.child(
+            text(badge)
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
+                .color(ink),
         );
     }
     if selected {

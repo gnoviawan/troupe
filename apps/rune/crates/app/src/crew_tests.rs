@@ -398,3 +398,76 @@ fn returning_to_crew_after_a_remembered_member_was_removed_opens_today() {
         before
     );
 }
+
+#[test]
+fn hire_job_prefills_role_title_and_portrait_and_sends_avatar() {
+    let mut s = State::default();
+    crate::crew::hire_scene(&mut s);
+    s.crew_job("Writer");
+    let e = s.crew_ui.editor.as_ref().unwrap();
+    assert_eq!(e.title.text, "Writer");
+    assert_eq!(e.avatar, "sari");
+    assert!(e.role.text.contains("captions"));
+    s.save_crew_member(false);
+    let payload = s
+        .session
+        .sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            client::ws::Command::Call {
+                kind: troupe_protocol::ws::WsRequestType::CrewMemberUpsert,
+                payload,
+                ..
+            } => Some(payload),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(payload["member"]["avatar"], "sari");
+}
+
+#[test]
+fn hiring_prefers_claude_over_the_first_config() {
+    let mut s = State::default();
+    crate::crew::hire_scene(&mut s);
+    s.session
+        .composer
+        .agents
+        .push(crate::composer::AgentConfig {
+            id: "claude".into(),
+            name: "Claude".into(),
+            raw: json!({"id":"claude","command":"claude"}),
+        });
+    s.edit_crew_member(None);
+    assert_eq!(s.crew_ui.editor.as_ref().unwrap().agent, "claude");
+}
+
+#[test]
+fn member_composer_keeps_folder_and_hides_code_context() {
+    let mut s = State::default();
+    crate::crew::simple_scene(&mut s);
+    let rt = runtime_with(s, (1440.0, 900.0));
+    assert!(present(&rt, "crew-member-folder"));
+    assert!(!present(&rt, "composer-chat-crew-mia-connectors"));
+}
+
+#[test]
+fn stopped_member_uses_friendly_copy() {
+    let mut s = State::default();
+    crate::crew::stopped_scene(&mut s);
+    let rt = runtime_with(s, (1440.0, 900.0));
+    assert!(present(&rt, "chat-stopped-crew-mia"));
+    assert!(
+        rt.elements()
+            .iter()
+            .filter_map(|e| e.text.as_deref())
+            .any(|text| text.contains("Your conversation is safe"))
+    );
+    assert!(
+        !rt.elements()
+            .iter()
+            .filter_map(|e| e.text.as_deref())
+            .any(|text| text.contains("AcpTransportError"))
+    );
+}
