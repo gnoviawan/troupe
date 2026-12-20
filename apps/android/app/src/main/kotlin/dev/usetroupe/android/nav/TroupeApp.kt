@@ -246,27 +246,27 @@ private fun Workspace(vms: AppViewModels, route: Route, activeProjectId: String?
     val shell by vms.shell.state.collectAsStateWithLifecycle()
     val cover by vms.hosts.cover.collectAsStateWithLifecycle()
     val picker by vms.hosts.picker.collectAsStateWithLifecycle()
-    Box(Modifier.fillMaxSize()) {
-        MobileShellScreen(
-            shell,
-            vms.shell::onEvent,
-            hostPicker = { anchor ->
-                HostPickerPopover(visible = shell.sheet == ShellSheet.Hosts, anchor = anchor, state = picker) { event ->
-                    if (vms.hosts.onPicker(event)) vms.shell.closeHostPicker(keepDrawer = event == HostPickerEvent.Close)
-                }
-            },
-        ) {
-            when (route) {
-                is Route.Chat -> ChatPane(vms.chat)
-                is Route.Launcher -> LauncherPane(vms.launcher, route.projectId)
-                else -> LauncherPane(vms.launcher, activeProjectId)
+    MobileShellScreen(
+        shell,
+        vms.shell::onEvent,
+        hostPicker = { anchor ->
+            HostPickerPopover(visible = shell.sheet == ShellSheet.Hosts, anchor = anchor, state = picker) { event ->
+                if (vms.hosts.onPicker(event)) vms.shell.closeHostPicker(keepDrawer = event == HostPickerEvent.Close)
             }
-        }
-        when (val c = cover) {
-            HostCover.None -> Unit
-            is HostCover.Pending -> DevicePendingScreen(c.state, vms.hosts::onPending)
-            is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, vms.hosts::onPolicyOff)
-            is HostCover.Offline -> OfflineHostScreen(c.state, picker, vms.hosts::onPicker, vms.hosts::onOffline)
+        },
+        cover = {
+            when (val c = cover) {
+                HostCover.None -> Unit
+                is HostCover.Pending -> DevicePendingScreen(c.state, vms.hosts::onPending)
+                is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, vms.hosts::onPolicyOff)
+                is HostCover.Offline -> OfflineHostScreen(c.state, picker, vms.hosts::onPicker, vms.hosts::onOffline)
+            }
+        },
+    ) {
+        when (route) {
+            is Route.Chat -> ChatPane(vms.chat)
+            is Route.Launcher -> LauncherPane(vms.launcher, route.projectId)
+            else -> LauncherPane(vms.launcher, activeProjectId)
         }
     }
 }
