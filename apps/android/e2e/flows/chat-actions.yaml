@@ -113,11 +113,6 @@ appId: ${APP_ID}
 - takeScreenshot: undo
 - tapOn: "Delete"
 - extendedWaitUntil:
-    visible: "Agent prompt"
-    timeout: 15000
-- takeScreenshot: delete-open
-- tapOn: "Open menu.*"
-- extendedWaitUntil:
     notVisible: "M4 renamed on the host, .*"
     timeout: 10000
 - runScript:
@@ -125,6 +120,12 @@ appId: ${APP_ID}
     env:
       ACTION: expect-gone
 - takeScreenshot: delete
+- pressKey: back
+- extendedWaitUntil:
+    visible: "(?s)What should we do in .*"
+    timeout: 15000
+- takeScreenshot: delete-open
+- tapOn: "Open menu.*"
 
 # Lane 6: rename while the host is down. The toast says it failed and the old title stays.
 # The server comes back on its own after 30 s.
