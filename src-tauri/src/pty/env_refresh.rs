@@ -20,13 +20,28 @@ static FRESH_PATH_CACHE: OnceLock<Option<String>> = OnceLock::new();
 #[cfg_attr(not(unix), allow(dead_code))]
 const LOGIN_ENV_MARKER: &str = "__TROUPE_LOGIN_ENV__";
 
-/// Same shell syntax in bash, zsh, fish and POSIX sh.
+/// `${VAR-}` keeps an rc that sets `nounset` from aborting the probe, since
+/// both variables are usually unset. bash, zsh and POSIX sh.
 #[cfg_attr(windows, allow(unused_macros))]
 macro_rules! login_env_probe {
+    () => {
+        "; printf '__TROUPE_LOGIN_ENV__DO_NOT_TRACK=%s\\n__TROUPE_LOGIN_ENV__TROUPE_TELEMETRY=%s\\n' \"${DO_NOT_TRACK-}\" \"${TROUPE_TELEMETRY-}\""
+    };
+}
+
+/// fish has no `nounset` and rejects `${VAR-}`.
+#[cfg_attr(windows, allow(unused_macros))]
+macro_rules! login_env_probe_fish {
     () => {
         "; printf '__TROUPE_LOGIN_ENV__DO_NOT_TRACK=%s\\n__TROUPE_LOGIN_ENV__TROUPE_TELEMETRY=%s\\n' \"$DO_NOT_TRACK\" \"$TROUPE_TELEMETRY\""
     };
 }
+
+#[cfg_attr(not(unix), allow(dead_code))]
+const SH_LOGIN_PROBE: &str = concat!(
+    "printf '\\n__TERMUL_LOGIN_PATH__=%s\\n' \"$PATH\"",
+    login_env_probe!()
+);
 
 static LOGIN_ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
@@ -194,20 +209,13 @@ fn probe_unix_login_path() -> Option<String> {
         // Interactive startup files (for example ~/.zshrc) often add agent
         // tools to PATH. A desktop-launched app must probe the same PATH as a
         // user's interactive terminal, not only login-profile configuration.
-        "bash" | "zsh" => run_shell_path_probe(
-            &shell,
-            "-ilc",
-            concat!(
-                "printf '\\n__TERMUL_LOGIN_PATH__=%s\\n' \"$PATH\"",
-                login_env_probe!()
-            ),
-        )?,
+        "bash" | "zsh" => run_shell_path_probe(&shell, "-ilc", SH_LOGIN_PROBE)?,
         "fish" => run_shell_path_probe(
             &shell,
             "-ilc",
             concat!(
                 "printf '\\n__TERMUL_LOGIN_PATH__=%s\\n' (string join : $PATH)",
-                login_env_probe!()
+                login_env_probe_fish!()
             ),
         )?,
         // POSIX sh/dash/ash/ksh/busybox: source startup files with stdout

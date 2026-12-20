@@ -71,7 +71,10 @@ fn path_probe_ignores_interactive_shell_startup_output() {
 #[test]
 fn login_env_lines_follow_the_path_line_without_changing_it() {
     let output = b"banner\n__TERMUL_LOGIN_PATH__=/usr/bin\n__TROUPE_LOGIN_ENV__DO_NOT_TRACK=1\n__TROUPE_LOGIN_ENV__TROUPE_TELEMETRY=\n";
-    assert_eq!(parse_login_path_output(output), Some("/usr/bin".to_string()));
+    assert_eq!(
+        parse_login_path_output(output),
+        Some("/usr/bin".to_string())
+    );
     assert_eq!(
         parse_login_env_output(output),
         HashMap::from([("DO_NOT_TRACK".to_string(), "1".to_string())])
@@ -81,9 +84,8 @@ fn login_env_lines_follow_the_path_line_without_changing_it() {
 #[cfg(unix)]
 #[test]
 fn login_env_probe_prints_the_variables_through_a_real_shell() {
-    let script = concat!("printf '\\n__TERMUL_LOGIN_PATH__=%s\\n' \"$PATH\"", login_env_probe!());
     let output = std::process::Command::new("/bin/sh")
-        .args(["-c", script])
+        .args(["-c", SH_LOGIN_PROBE])
         .env("DO_NOT_TRACK", "1")
         .env("TROUPE_TELEMETRY", "off")
         .output()
@@ -95,6 +97,29 @@ fn login_env_probe_prints_the_variables_through_a_real_shell() {
             ("TROUPE_TELEMETRY".to_string(), "off".to_string()),
         ])
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn login_probe_survives_nounset_with_both_variables_unset() {
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-uc", SH_LOGIN_PROBE])
+        .env("PATH", "/usr/bin:/bin")
+        .env_remove("DO_NOT_TRACK")
+        .env_remove("TROUPE_TELEMETRY")
+        .output()
+        .expect("run /bin/sh");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        parse_login_path_output(&output.stdout),
+        Some("/usr/bin:/bin".to_string())
+    );
+    assert_eq!(parse_login_env_output(&output.stdout), HashMap::new());
 }
 
 #[cfg(target_os = "macos")]
