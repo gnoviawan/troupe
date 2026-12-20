@@ -15,7 +15,7 @@ use crate::acp::manager::{HostMove, LaunchRecipe};
 use crate::acp::{AcpManager, LaunchChat, SpawnScope};
 use crate::logging::redact_session_id;
 use crate::web::prompt_turn::{
-    accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest,
+    accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest, TurnOrigin,
 };
 use crate::web::WsRelaySink;
 
@@ -139,9 +139,15 @@ pub(crate) async fn relaunch(
     old_agent: Option<&AgentId>,
     label: &str,
 ) -> Result<Relaunch, String> {
-    let recipe = acp
+    let mut recipe = acp
         .launch_recipe(session_id)
         .ok_or_else(|| "the host has no launch recipe for this chat".to_string())?;
+    // A crew chat moves into its member's home, or its parked folder once
+    // the member was let go: the folder it launched in has moved away.
+    let crew = crate::crew::reopen_home(&session_id.0, &recipe.cwd).await?;
+    if let Some(crew) = &crew {
+        recipe.cwd.clone_from(&crew.cwd);
+    }
     if let Some(holder) = live_owner(acp, session_id, old_agent).await {
         return Ok(Relaunch::HeldElsewhere(holder));
     }
@@ -159,7 +165,12 @@ pub(crate) async fn relaunch(
         )
         .await?;
     // `release` stops the old agent. The other supervisor may then forget the
-    // stored recipe. Reopen from the copy taken before that stop.
+    // stored recipe. Reopen from the copy taken before that stop, unless the
+    // crew member the folder was worked out for was let go meanwhile.
+    if let Some(Err(reason)) = crew.as_ref().map(crate::crew::CrewReopen::verify) {
+        let _ = acp.kill(&spawned.agent_id).await;
+        return Err(reason);
+    }
     reopen(acp, moving, &spawned.agent_id, session_id, &recipe, label).await?;
     Ok(Relaunch::Done(spawned.agent_id))
 }
@@ -277,6 +288,7 @@ pub(crate) async fn send_notice(
         content: blocks.clone(),
         record_content: blocks,
         turn_id: Some(format!("{label}-{}", uuid::Uuid::new_v4())),
+        origin: TurnOrigin::Host,
     };
     match accept_prompt_turn(acp, relay, request).await {
         Ok(PromptAdmission::Running(running)) => {

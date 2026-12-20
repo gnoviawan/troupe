@@ -2,6 +2,8 @@
 //! (`crew_member_upsert`, `crew_member_let_go`, `crew_group_upsert`,
 //! `crew_group_delete`, `crew_set_paused`). Each answers the Crew view;
 //! each change also reaches every `crew` watcher (see [`crate::crew`]).
+//! `crew_member_open_chat` answers the member's home chat, opening it
+//! first when there is none.
 
 use super::*;
 use crate::crew::{CrewError, CrewGroup, CrewMember, CrewStore, CrewView};
@@ -147,6 +149,40 @@ pub(super) fn handle_crew_set_paused(id: String, payload: &Value) -> WsReply {
     with_store(id, "crew_set_paused", |store| {
         store.set_paused_until(parsed.paused_until)
     })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct MemberOpenChatPayload {
+    member_id: String,
+}
+
+/// `crew_member_open_chat` `{ memberId }` → `{ memberId, chatId }`. An
+/// unknown or let-go member is `not_found`.
+pub(super) async fn handle_crew_member_open_chat(
+    id: String,
+    payload: &Value,
+    acp: &Arc<AcpManager>,
+) -> WsReply {
+    let parsed: MemberOpenChatPayload =
+        match parse(&id, payload, "crew_member_open_chat", "memberId") {
+            Ok(parsed) => parsed,
+            Err(reply) => return *reply,
+        };
+    let Some(store) = crate::crew::installed() else {
+        return no_crew(id);
+    };
+    let resolve = |agent: &str| crate::acp::orchestrator::installed()?.launch_config(agent);
+    match crate::crew::chat::open_member_chat(acp, &store, &parsed.member_id, &resolve).await {
+        Ok(chat_id) => WsReply::ok(
+            id,
+            Some(json!({ "memberId": parsed.member_id, "chatId": chat_id })),
+        ),
+        Err(error) => {
+            info!("[crew] crew_member_open_chat refused: {error}");
+            WsReply::err_with_code(id, error.code(), error.to_string())
+        }
+    }
 }
 
 #[cfg(test)]

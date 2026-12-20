@@ -80,6 +80,7 @@ fn request(turn_id: Option<&str>) -> PromptTurnRequest {
         content: blocks.clone(),
         record_content: blocks,
         turn_id: turn_id.map(str::to_string),
+        origin: crate::web::prompt_turn::TurnOrigin::User,
     }
 }
 

@@ -4,16 +4,24 @@
 //!
 //! Clients read and change the record over `/ws` (`crew_list`,
 //! `crew_member_upsert`, `crew_member_let_go`, `crew_group_upsert`,
-//! `crew_group_delete`, `crew_set_paused`; see `web::ws::crew`). Every
-//! change sends the new [`CrewView`] to each `crew` watcher.
+//! `crew_group_delete`, `crew_set_paused`, `crew_member_open_chat`; see
+//! `web::ws::crew`). Every change sends the new [`CrewView`] to each `crew`
+//! watcher.
 //!
-//! This module stores the record only: it starts no chats, injects no
-//! roles and enforces no MCP server list.
+//! Each member has one home chat, opened in its home folder ([`chat`]).
+//! Every turn of that chat carries the member's role, and host-started
+//! turns wait while the member or the crew is paused ([`turns`]). A
+//! stopped crew chat reopens in its member's home, or in the parked folder
+//! of a member who was let go ([`reopen`]). The member's MCP server list is
+//! stored, not enforced.
 
+pub mod chat;
 pub mod home;
 mod load;
 pub mod model;
+pub mod reopen;
 pub mod store;
+pub mod turns;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -22,9 +30,11 @@ use serde_json::Value;
 
 pub use model::{
     CrewError, CrewGroup, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
-    PendingMove,
+    PendingMove, RetainedChat,
 };
+pub use reopen::{reopen_cwd, reopen_home, CrewReopen};
 pub use store::{CrewStore, CrewView};
+pub use turns::PausedTurn;
 
 use crate::web::watch::WatchKind;
 use crate::web::WsRelaySink;
@@ -66,6 +76,28 @@ pub fn attach_watch(store: &CrewStore, relay: Arc<WsRelaySink>) {
 #[must_use]
 pub fn installed() -> Option<Arc<CrewStore>> {
     INSTALLED.get().cloned()
+}
+
+/// A member with only the required fields, for tests.
+#[cfg(test)]
+pub(crate) fn test_member(id: &str) -> CrewMember {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "name": format!("Member {id}"),
+        "brain": { "agentId": "claude-acp" },
+    }))
+    .expect("a member with only the required fields parses")
+}
+
+/// The process-wide store for tests that go through [`installed`], in a
+/// folder kept for the life of the test binary. Tests sharing it use
+/// their own member and chat ids.
+#[cfg(test)]
+pub(crate) fn installed_for_test() -> Arc<CrewStore> {
+    Arc::clone(INSTALLED.get_or_init(|| {
+        let dir = tempfile::tempdir().expect("a crew test folder").keep();
+        Arc::new(CrewStore::open(&dir))
+    }))
 }
 
 #[cfg(test)]

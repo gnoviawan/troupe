@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 32, tested 19, todo 810.
+Progress on rows that aren't skipped: no property 2, partial 35, tested 20, todo 806.
 
 ## Rows
 
@@ -49,7 +49,7 @@ Progress on rows that aren't skipped: no property 2, partial 32, tested 19, todo
 | `a6ce3b203` | 2026-12-17 | #2991 | remote | in scope | todo |  |  | fix(remote): hold device-session HTTP until /ws signs the device in (#2991) |
 | `838ea319a` | 2026-12-17 | #2992 | remote | in scope | todo | the model part is copy only; refusing a revoked key lives in the client crate: P1.3 |  | fix(remote): drop a revoked device key and stop retrying (#2992) |
 | `4e48a3a36` | 2026-12-17 | #2989 | connect | in scope | todo |  |  | fix(connect): computer list loading state and web-client toasts (#2989) |
-| `15e44af05` | 2026-12-16 |  | - | in scope | todo |  |  | Fix Rail filter review findings in both clients |
+| `15e44af05` | 2026-12-16 |  | - | in scope | partial | the Rail filter trims the query exactly as JavaScript's trim does (all Unicode scalars checked), a query from any name in any case finds its owner (a folder with no chats included) with ids in project order, and a query in no name matches nothing (tested). Focus return, toggle visibility, held folds and drops: P1.2 | `the_query_is_trimmed_as_javascript_trims_it`, `a_query_from_any_name_finds_its_owner`, `a_query_in_no_name_matches_nothing` in `apps/rune/crates/model/src/sidebar_layout/filter_props_tests.rs` | Fix Rail filter review findings in both clients |
 | `ef64e4723` | 2026-12-16 |  | rail | in scope | todo |  |  | fix(rail): match the needs-you count to drawn rows; keep renamed rows shown |
 | `2bb2771bf` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): sidebar layout sync review round 5 (#2957) |
 | `ce9c55e7b` | 2026-12-16 |  | rail | in scope | todo |  |  | fix(rail): keep row keys to rail rows, collapsed rows and focus on archive |
@@ -288,7 +288,7 @@ Progress on rows that aren't skipped: no property 2, partial 32, tested 19, todo
 | `c3dd37f95` | 2026-11-25 | #2078 | antigravity | in scope | todo |  |  | fix(antigravity): stop reading quota through Google's Cloud Code API (#2078) |
 | `3ec4c4801` | 2026-11-24 | #2055 | acp | in scope | todo |  |  | fix(acp): install Google Antigravity on Linux by raising the archive download cap (#2055) |
 | `afd89301e` | 2026-11-24 | #2050 | antigravity-accounts | needs review | todo |  |  | fix(antigravity-accounts): gate the unix-only BRAIN test constant so Windows clippy passes (#2050) |
-| `7713a20ee` | 2026-11-24 | #2040 | rune | in scope | todo |  |  | fix(rune): re-record the acp vectors after #2032 and port the Antigravity plan limit (R6a-4) (#2040) |
+| `7713a20ee` | 2026-11-24 | #2040 | rune | in scope | partial | an agent error counts as a plan limit only for its own agent (an Antigravity chat only Antigravity's quota_exhausted, any other chat never an Antigravity error), and the rejected rate limit resets in whole seconds only for an Antigravity limit with a positive resetsAt (tested). Re-recording the vectors: not a behavior | `a_plan_limit_counts_only_for_its_own_agent`, `a_rejected_rate_limit_resets_when_the_antigravity_limit_does` in `apps/rune/crates/model/src/acp/agents_props_tests.rs` | fix(rune): re-record the acp vectors after #2032 and port the Antigravity plan limit (R6a-4) (#2040) |
 | `80b2cc683` | 2026-11-24 | #1984 | mcp | in scope | todo |  |  | fix(mcp): give automation\_apply\_ops ops items a typed schema (#1984) |
 | `9bc4cae6c` | 2026-11-24 | #1990 | parity | skipped | tooling/scripts only |  |  | fix(parity): mark any perceptual difference needs-review and make the React reference deterministic (#1990) |
 | `f602de936` | 2026-11-23 | #1978 | editor | needs Rune check | todo |  |  | fix(editor): show markdown images from local paths and in table cells (#1978) |
@@ -479,7 +479,7 @@ Progress on rows that aren't skipped: no property 2, partial 32, tested 19, todo
 | `28227a548` | 2026-10-17 | #1229 | acp | needs Rune check | todo |  |  | fix(acp): stop desktop scroll-up from skipping messages after a stale cached copy (#1229) |
 | `9e60ff873` | 2026-10-17 | #1305 | worktree | in scope | todo |  |  | fix(worktree): preview merges with git merge-tree (#1305) |
 | `05cc50779` | 2026-10-17 | #913 | agents | needs Rune check | todo |  |  | fix(agents): stack welcome sign-in actions above the prompt (#913) |
-| `284c9ba73` | 2026-10-17 | #1248 | chat | in scope | todo |  |  | fix(chat): match restored Changed files counts to the live diff on large rewrites (#1248) |
+| `284c9ba73` | 2026-10-17 | #1248 | chat | in scope | tested | a large rewrite past MAX_LCS_CELLS is counted by unique-line anchors, and for distinct lines with sparse edits the counts equal the exact LCS counts, as the live diff shows | `a_large_rewrite_of_distinct_lines_counts_exactly` in `src-tauri/src/acp/session_persistence/diff_stat_props_tests.rs` | fix(chat): match restored Changed files counts to the live diff on large rewrites (#1248) |
 | `eeb92153a` | 2026-10-17 | #1296 | acp | in scope | partial | Rune model: within one log, the newest record's command list wins in any order through either path; another log or an unpointed list always installs (tested). Host newest_command_list carrying its seq: P1.4 | `the_newest_records_list_wins_in_any_order`, `a_new_log_or_an_unpointed_list_always_installs` in `apps/rune/crates/model/src/acp/commands_props_tests.rs` | fix(acp): skip slash-command lists older than the one a session holds (#1296) |
 | `ff6da6fa4` | 2026-10-17 | #1241 | search | in scope | todo |  |  | fix(search): return root-relative file-name hits on desktop and open them in the explorer (#1241) |
 | `df527b900` | 2026-10-17 | #1249 | acp | in scope | todo |  |  | fix(acp): check the agent registry on every surface and warn when the check fell back to the cache (#1249) |
@@ -583,7 +583,7 @@ Progress on rows that aren't skipped: no property 2, partial 32, tested 19, todo
 | `781a1bcf3` | 2026-10-11 | #1056 | git | needs Rune check | todo |  |  | fix(git): import the write-gate hook from its new path in the Diff tab (#1056) |
 | `06bc870ec` | 2026-10-11 | #1049 | chat | needs Rune check | todo |  |  | fix(chat): keep claude question prompts in the stepper when they carry \_custom companions (#1049) |
 | `3e61d885a` | 2026-10-10 | #991 | chat | needs Rune check | todo |  |  | fix(chat): keep agent chats in their own project across switches and needs-you opens (#991) |
-| `790aa0ced` | 2026-10-10 | #990 | chat | in scope | todo |  |  | fix(chat): persist changed-files panel across reload and reconnect (#990) |
+| `790aa0ced` | 2026-10-10 | #990 | chat | in scope | partial | a file-changing call's added and removed counts are the lines outside a longest common subsequence of the old and new text (any line endings, absent or empty sides), reversing an edit swaps them, and a call's stat sums its diff items (tested). Persisting the panel across reload and reconnect: P1.4 | `small_edits_count_the_lines_outside_a_longest_common_subsequence`, `reversing_an_edit_swaps_its_counts`, `a_calls_diff_stat_sums_its_diff_items` in `src-tauri/src/acp/session_persistence/diff_stat_props_tests.rs` | fix(chat): persist changed-files panel across reload and reconnect (#990) |
 | `b5cec9b9c` | 2026-10-10 | #988 | acp | in scope | todo |  |  | fix(acp): launch claude-code mode without an OS keychain (#988) |
 | `e6c831cd4` | 2026-10-10 | #986 | mobile | needs Rune check | todo |  |  | fix(mobile): clip over-long drawer row titles and marquee overflow (#986) |
 | `199ebc8d7` | 2026-10-10 | #983 | web,server | in scope | todo |  |  | fix(web,server): attribute project-switch sessions server-side and clear stale trackers (#983) |

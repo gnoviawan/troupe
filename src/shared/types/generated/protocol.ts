@@ -1789,6 +1789,7 @@ export type WsRequestType =
   | 'crew_group_upsert'
   | 'crew_group_delete'
   | 'crew_set_paused'
+  | 'crew_member_open_chat'
   | 'list_claude_accounts'
   | 'list_claude_usage'
   | 'set_default_claude_account'
@@ -1952,6 +1953,7 @@ export const WsRequestTypeValues = [
   'crew_group_upsert',
   'crew_group_delete',
   'crew_set_paused',
+  'crew_member_open_chat',
   'list_claude_accounts',
   'list_claude_usage',
   'set_default_claude_account',

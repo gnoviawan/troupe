@@ -42,6 +42,7 @@ mod worktree;
 #[cfg(test)]
 pub(crate) use engine::engine_with_installed;
 pub use engine::OrchestratorEngine;
+pub(crate) use profiles::apply_to_session;
 #[allow(unused_imports)]
 pub use profiles::{Launchable, ResolvedProfile, SubagentApprovals, SubagentProfile};
 #[allow(unused_imports)]

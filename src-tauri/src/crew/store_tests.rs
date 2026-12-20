@@ -401,7 +401,8 @@ fn a_failed_move_keeps_the_intent_for_the_next_boot() {
         assert_eq!(view.state.pending_moves.len(), 1);
         assert_eq!(
             store.upsert_member(member("ana"), None).unwrap_err().code(),
-            "CREW_WRITE_FAILED"
+            "VALIDATION_ERROR",
+            "the id waits for its move"
         );
     });
     assert!(!homes.join("ana").exists());

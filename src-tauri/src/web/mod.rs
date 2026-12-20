@@ -96,6 +96,8 @@ pub mod prompt_turn;
 mod oauth_redirect_base_tests;
 #[cfg(test)]
 mod prompt_turn_tests;
+#[cfg(test)]
+mod prompt_turn_crew_tests;
 pub mod route_deadline;
 pub mod steer_turn;
 #[cfg(test)]

@@ -583,6 +583,7 @@ impl Harness {
             content: blocks.clone(),
             record_content: blocks,
             turn_id: Some(turn_id.to_string()),
+            origin: crate::web::prompt_turn::TurnOrigin::User,
         }
     }
 

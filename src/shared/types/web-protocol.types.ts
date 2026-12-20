@@ -354,6 +354,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_group_upsert: ['idempotent', null],
   crew_group_delete: ['idempotent', null],
   crew_set_paused: ['idempotent', null],
+  crew_member_open_chat: ['idempotent', null],
   record_agent_switch: ['command', 'payload'],
   mark_chat_read: ['idempotent', null],
   watch: ['read', null],

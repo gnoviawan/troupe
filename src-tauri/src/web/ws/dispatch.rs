@@ -386,6 +386,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_group_upsert" => handle_crew_group_upsert(id, &req.payload),
         "crew_group_delete" => handle_crew_group_delete(id, &req.payload),
         "crew_set_paused" => handle_crew_set_paused(id, &req.payload),
+        "crew_member_open_chat" => handle_crew_member_open_chat(id, &req.payload, acp).await,
         "set_mode" => handle_set_mode(id, &req.payload, acp).await,
         "set_model" => handle_set_model(id, &req.payload, acp).await,
         "set_config_option" => handle_set_config_option(id, &req.payload, acp).await,

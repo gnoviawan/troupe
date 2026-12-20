@@ -2071,6 +2071,19 @@
     }
   },
   {
+    "file": "ws-request.json",
+    "name": "crew_member_open_chat",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-7",
+      "type": "crew_member_open_chat",
+      "payload": {
+        "memberId": "ana"
+      }
+    }
+  },
+  {
     "file": "ws-reply.json",
     "name": "crew_list",
     "_handwritten": true,
@@ -2485,6 +2498,20 @@
           "ben": ""
         },
         "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_member_open_chat",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-7",
+      "ok": true,
+      "payload": {
+        "memberId": "ana",
+        "chatId": "sess-crew-ana"
       }
     }
   },

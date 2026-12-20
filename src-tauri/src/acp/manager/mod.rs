@@ -237,6 +237,11 @@ pub struct SessionCreationContext {
     /// Set when this session is a quick chat. The value is the host-minted
     /// folder id. The client does not choose it.
     pub quick_chat_id: Option<String>,
+    /// Set by the host for a chat it opens in a folder it owns with no
+    /// project (a crew member's home), to that folder's checked real path:
+    /// registered as a quick chat with no quick-chat folder, and only when
+    /// the chat's folder still resolves to it.
+    pub home_chat: Option<std::path::PathBuf>,
     /// The chat whose agent started this one (`start_chat`).
     pub started_by: Option<String>,
 }
@@ -281,6 +286,7 @@ enum AcpCommand {
         command_id: Option<String>,
         tool_allowlist: Option<crate::acp::session::ToolAllowlist>,
         quick_chat_id: Option<String>,
+        home_chat: Option<std::path::PathBuf>,
         started_by: Option<String>,
         reply: oneshot::Sender<Result<NewSessionOutcome, String>>,
     },
@@ -1761,6 +1767,7 @@ impl AcpManager {
                 command_id: context.command_id,
                 tool_allowlist: context.tool_allowlist,
                 quick_chat_id: context.quick_chat_id,
+                home_chat: context.home_chat,
                 started_by: context.started_by,
                 reply,
             })
@@ -2981,7 +2988,7 @@ impl AcpManager {
         emit_chunk: bool,
     ) {
         let driver = FakeDriver::new(self.sinks.clone(), agent_id.clone(), turns, emit_chunk);
-        self.install_fake_driver_agent(agent_id, sessions, driver);
+        self.install_fake_driver_agent(agent_id, sessions, driver, None);
     }
 
     /// [`Self::install_test_agent_with_turns`] with the first prompt's accept
@@ -2997,7 +3004,7 @@ impl AcpManager {
     ) {
         let driver = FakeDriver::new(self.sinks.clone(), agent_id.clone(), turns, false)
             .with_accept_gate(accept_gate);
-        self.install_fake_driver_agent(agent_id, sessions, driver);
+        self.install_fake_driver_agent(agent_id, sessions, driver, None);
     }
 
     /// [`Self::install_test_agent_with_turns`] plus scripted `authenticate`
@@ -3015,7 +3022,21 @@ impl AcpManager {
     ) {
         let driver = FakeDriver::new(self.sinks.clone(), agent_id.clone(), turns, emit_chunk)
             .with_auths(auths);
-        self.install_fake_driver_agent(agent_id, sessions, driver);
+        self.install_fake_driver_agent(agent_id, sessions, driver, None);
+    }
+
+    /// [`Self::install_test_agent_with_turns`] that also keeps the content
+    /// of every prompt the agent receives, in order.
+    #[cfg(test)]
+    pub(crate) fn install_test_agent_capturing_prompts(
+        &self,
+        agent_id: AgentId,
+        sessions: std::collections::HashSet<String>,
+    ) -> Arc<Mutex<Vec<Vec<ContentBlock>>>> {
+        let capture = Arc::new(Mutex::new(Vec::new()));
+        let driver = FakeDriver::new(self.sinks.clone(), agent_id.clone(), Vec::new(), false);
+        self.install_fake_driver_agent(agent_id, sessions, driver, Some(Arc::clone(&capture)));
+        capture
     }
 
     #[cfg(test)]
@@ -3024,6 +3045,7 @@ impl AcpManager {
         agent_id: AgentId,
         sessions: std::collections::HashSet<String>,
         driver: FakeDriver,
+        capture: Option<Arc<Mutex<Vec<Vec<ContentBlock>>>>>,
     ) {
         let (command_tx, mut command_rx) = mpsc::unbounded_channel();
         tokio::spawn(async move {
@@ -3053,12 +3075,17 @@ impl AcpManager {
                     }
                     AcpCommand::SendPrompt {
                         session_id,
+                        content,
                         turn_id,
                         on_accept,
                         accepted,
                         reply,
-                        ..
-                    } => driver.send_prompt(session_id, turn_id, on_accept, accepted, reply),
+                    } => {
+                        if let Some(capture) = &capture {
+                            capture.lock().push(content);
+                        }
+                        driver.send_prompt(session_id, turn_id, on_accept, accepted, reply);
+                    }
                     AcpCommand::CancelPrompt { session_id, reply } => {
                         driver.cancel(&session_id.0);
                         let _ = reply.send(Ok(()));
