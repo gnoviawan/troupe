@@ -109,7 +109,7 @@ sealed interface FileViewEvent {
     data object CopyPath : FileViewEvent
 
     /** A relative link in the Markdown preview, resolved against this file's folder. */
-    data class OpenLink(val target: String) : FileViewEvent
+    data class OpenLink(val target: String, val line: Int? = null) : FileViewEvent
 
     data class OpenUrl(val url: String) : FileViewEvent
 

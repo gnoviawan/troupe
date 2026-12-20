@@ -653,7 +653,7 @@ class FilesViewModel(
             }
             FileViewEvent.Mention -> mention(path)
             FileViewEvent.CopyPath -> _nav.tryEmit(FilesNav.Copy(checkout?.let { FilesMapping.relative(it.root, path) } ?: path))
-            is FileViewEvent.OpenLink -> resolveLink(path, event.target)?.let { (target, line) -> _nav.tryEmit(FilesNav.OpenFile(target, line)) }
+            is FileViewEvent.OpenLink -> resolveLink(path, event.target)?.let { (target, line) -> _nav.tryEmit(FilesNav.OpenFile(target, event.line ?: line)) }
             is FileViewEvent.OpenUrl -> _nav.tryEmit(FilesNav.OpenUrl(event.url))
             FileViewEvent.Retry -> {
                 updateFile(path) { it.copy(body = FileBody.Loading) }
