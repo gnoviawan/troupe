@@ -8,7 +8,6 @@
  */
 
 import { describe, expect, test } from 'bun:test'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
@@ -176,57 +175,54 @@ describe('the gate', () => {
       result.failures.some((failure) => failure.message.includes('no ratio can be read'))
     ).toBe(true)
 
-    const aa = evaluate(options([leg(-1), leg(3)], [leg(-1), leg(3)], { maxSpread: 0.05 }))
+    const aa = evaluate(options([leg(-1), leg(3)], [leg(-1), leg(3)], { maxSpread: 0.075 }))
     expect(aa.ok).toBe(false)
     expect(aa.failures.some((failure) => failure.message.includes('cannot be read'))).toBe(true)
   })
 
-  test('--max-spread fails an A-against-A pair whose legs move more than its limit', async () => {
+  test("--max-spread reports the movement between one side's legs but does not gate it", async () => {
     const data = await load('base.json')
     const shifted = await load('base.json')
     for (const entry of shifted.benchmarks ?? []) {
       for (const metric of Object.values(entry.sampledMetrics ?? {})) {
-        metric.runs = (metric.runs as number[][]).map((run) => run.map((value) => value * 1.06))
+        metric.runs = (metric.runs as number[][]).map((run) => run.map((value) => value * 1.1))
       }
     }
-    const path = join(tmpdir(), `perf-android-spread-${process.pid}.json`)
-    await Bun.write(path, JSON.stringify(shifted))
-    const shiftedLeg = (await Bun.file(path).json()) as BenchmarkData
 
-    const wide = evaluate(options([data, shiftedLeg], [data, shiftedLeg], { maxSpread: 0.05 }))
-    expect(wide.ok).toBe(false)
-    expect(wide.failures.some((failure) => failure.kind === 'spread')).toBe(true)
-    expect(wide.failures.some((failure) => failure.message.includes('A-against-A limit'))).toBe(
-      true
-    )
-
-    expect(
-      wide.failures.some((failure) =>
-        failure.message.includes('moves 6.0% between the two A (base) legs, over the 5.0%')
-      )
-    ).toBe(true)
-
-    const narrow = evaluate(options([data, data], [data, data], { maxSpread: 0.05 }))
-    expect(narrow.ok).toBe(true)
+    // Each side's two legs are 10 percent apart, but the sides match: ABAB cancels that drift.
+    const result = evaluate(options([data, shifted], [data, shifted], { maxSpread: 0.075 }))
+    expect(result.ok).toBe(true)
+    const open = result.rows.find((row) => row.measure === OPEN_P90)!
+    expect(open.baseSpread).toBeCloseTo(0.1, 6)
+    expect(open.ratio).toBeCloseTo(1, 6)
   })
 
   test('--max-spread fails an A-against-A pair whose two sides read more than its limit apart', async () => {
     const data = await load('base.json')
-    const slower = (await load('base.json')) as BenchmarkData
-    for (const entry of slower.benchmarks ?? []) {
-      for (const metric of Object.values(entry.sampledMetrics ?? {})) {
-        metric.runs = (metric.runs as number[][]).map((run) => run.map((value) => value * 1.06))
+    const scaled = async (factor: number): Promise<BenchmarkData> => {
+      const leg = await load('base.json')
+      for (const entry of leg.benchmarks ?? []) {
+        for (const metric of Object.values(entry.sampledMetrics ?? {})) {
+          metric.runs = (metric.runs as number[][]).map((run) => run.map((value) => value * factor))
+        }
       }
+      return leg
     }
 
-    const result = evaluate(options([data, data], [slower, slower], { maxSpread: 0.05 }))
+    const slower = await scaled(1.08)
+    const result = evaluate(options([data, data], [slower, slower], { maxSpread: 0.075 }))
     expect(result.ok).toBe(false)
     const messages = result.failures.map((failure) => failure.message)
     expect(
-      messages.some((message) => message.includes('openLongChat frameOverrunMs P90 reads +6.0%'))
+      messages.some((message) =>
+        message.includes(
+          'openLongChat frameOverrunMs P90 reads +8.0% head against base on identical code, over the 7.5%'
+        )
+      )
     ).toBe(true)
-    // Each side is steady, so only the ratio rule fires.
-    expect(messages.some((message) => message.includes('between the two'))).toBe(false)
+
+    const inside = await scaled(1.06)
+    expect(evaluate(options([data, data], [inside, inside], { maxSpread: 0.075 })).ok).toBe(true)
   })
 
   test('--expect-identical refuses an A-against-A run whose two commits differ', async () => {

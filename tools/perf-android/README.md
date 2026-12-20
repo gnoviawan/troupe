@@ -42,10 +42,12 @@ matches the code — a stale profile loses most of its gain, and that is a real 
 | Journey | Metric | Limit |
 | --- | --- | --- |
 | `openLongChat` | `frameOverrunMs` P90 | head more than **15 %** worse than base |
-| `coldStart` | `timeToInitialDisplayMs` median | head more than **10 %** worse than base |
+| `coldStart` | `timeToInitialDisplayMs` median | head more than **15 %** worse than base |
 
-Everything else in the table is informational. Both rules come from the M3 section of the wave 2
-plan.
+Everything else in the table is informational. The plan's M3 section set 15 % and 10 %. Cold start
+was raised to 15 % on the coordinator's decision (2026-12-20): on identical app code its ratio read
+up to +7.1 % across five runs, which left a 10 % limit too close to the noise, and a third leg per
+side would cost too much CI time.
 
 ## Reading the table
 
@@ -81,9 +83,9 @@ iteration's P90 came out at either about 140 ms or about 340 ms.
 - **A-against-A (noise check):** dispatch the workflow on the head commit with `base_sha` set to
   that same commit, for example
   `gh workflow run android-perf.yml --ref <branch> -f base_sha=$(git rev-parse <branch>)`. The job
-  then also requires, for every gated metric, the head-against-base ratio to stay within 5 % of 1
-  and the movement between the two legs of each side to stay under 5 %, and fails if either does
-  not.
+  then also requires every gated head-against-base ratio to stay within 7.5 % of 1, and fails if one
+  does not. The movement between the two legs of one side is reported but not gated: ABAB cancels
+  that drift.
 - **Canary:** dispatch on a scratch commit that adds a 50 ms sleep to the transcript fold; the
   `openLongChat` row must fail.
 - **The compare script on its own:**

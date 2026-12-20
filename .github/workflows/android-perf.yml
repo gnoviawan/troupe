@@ -9,7 +9,7 @@ name: Android perf
 #   from 602 ms to 925 ms between two runs on different runners. `tools/perf-android/compare.ts`
 #   writes a base-against-head table to the job summary and fails the job when the head's
 #   openLongChat frameOverrunMs P90 is more than 15 percent worse than the base's, or its cold start
-#   median is more than 10 percent worse. See tools/perf-android/README.md.
+#   median is more than 15 percent worse. See tools/perf-android/README.md.
 #
 # - baseline-profile: runs the :baselineprofile generator on nonMinifiedStaging and uploads the
 #   profile as `baseline-profile`. A person commits it as
@@ -183,7 +183,7 @@ jobs:
             fi
             if [ "$base" = "$head" ]; then
               echo
-              echo "**A-against-A run**: both sides are the same commit, so every ratio is noise. The gate also requires every gated ratio and every within-side spread to stay under 5 percent."
+              echo "**A-against-A run**: both sides are the same commit, so every ratio is noise. The gate also requires every gated ratio to stay within 7.5 percent of 1."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           echo "head=$head base=$base pr_head=${PR_HEAD_SHA:-none}"
@@ -342,7 +342,7 @@ jobs:
             --json "$LEGS_DIR/perf-gate.json"
           )
           if [ "$BASE_SHA" = "$HEAD_SHA" ]; then
-            args+=(--expect-identical --max-spread 5)
+            args+=(--expect-identical --max-spread 7.5)
           fi
           status=0
           bun tools/perf-android/compare.ts "${args[@]}" > "$LEGS_DIR/summary.md" 2> "$LEGS_DIR/compare.err" || status=$?

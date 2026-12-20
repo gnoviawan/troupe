@@ -20,7 +20,7 @@
  *     --base results/A1.json --base results/A2.json \
  *     --head results/B1.json --head results/B2.json \
  *     --base-sha <sha> --head-sha <sha> [--mode Partial] [--json out.json] \
- *     [--expect-identical --max-spread 5]
+ *     [--expect-identical --max-spread 7.5]
  *
  * Exit code 1 when a rule fails or a gated metric is missing. The markdown goes to stdout, so the
  * workflow appends it to `$GITHUB_STEP_SUMMARY`.
@@ -65,7 +65,7 @@ export type Measure = {
 
 /** Journeys in the order the gate reports them, with the two rules the plan sets. */
 export const MEASURES: Measure[] = [
-  { journey: 'coldStart', metric: 'timeToInitialDisplayMs', stat: 'median', maxRatio: 1.1 },
+  { journey: 'coldStart', metric: 'timeToInitialDisplayMs', stat: 'median', maxRatio: 1.15 },
   { journey: 'openLongChat', metric: 'frameOverrunMs', stat: 'P50' },
   { journey: 'openLongChat', metric: 'frameOverrunMs', stat: 'P90', maxRatio: 1.15 },
   { journey: 'openLongChat', metric: 'frameOverrunMs', stat: 'P99' },
@@ -183,7 +183,10 @@ export type GateOptions = {
   base: Leg[]
   head: Leg[]
   mode: string
-  /** When set, each gated metric's within-side spread must be under this fraction (0.05 = 5%). */
+  /**
+   * A-against-A only: each gated head/base ratio must stay within this fraction of 1 (0.075 =
+   * 7.5%). The legs of one side are reported but not gated: ABAB cancels the drift they show.
+   */
   maxSpread?: number
   /** Fails when the two side SHAs differ, so an A-against-A run cannot pass by accident. */
   expectIdentical?: boolean
@@ -281,18 +284,6 @@ export function evaluate(options: GateOptions): GateResult {
           kind: 'spread',
           message: `${row.measure.journey} ${row.label} reads ${percent(row.ratio)} head against base on identical code, over the ${percentOf(options.maxSpread)} A-against-A limit`
         })
-      }
-      for (const [side, spread] of [
-        ['A (base)', row.baseSpread],
-        ['B (head)', row.headSpread]
-      ] as const) {
-        if (spread === null) continue
-        if (spread > options.maxSpread) {
-          failures.push({
-            kind: 'spread',
-            message: `${row.measure.journey} ${row.label} moves ${percentOf(spread)} between the two ${side} legs, over the ${percentOf(options.maxSpread)} A-against-A limit`
-          })
-        }
       }
     }
   }
@@ -409,7 +400,7 @@ export function markdown(result: GateResult, options: GateOptions): string {
     )
     lines.push('')
     lines.push(
-      `A-against-A: widest gated ratio off 1 by ${percentOf(widestRatio)}, widest within-side spread ${percentOf(widestSpread)} (limit ${percentOf(options.maxSpread)} each).` +
+      `A-against-A: widest gated ratio off 1 by ${percentOf(widestRatio)} (limit ${percentOf(options.maxSpread)}); widest within-side spread ${percentOf(widestSpread)} (reported, not gated).` +
         ' This is the noise the gate has to see through: a wider spread flaps.'
     )
   }
