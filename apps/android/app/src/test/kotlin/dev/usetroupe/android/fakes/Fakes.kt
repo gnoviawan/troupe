@@ -398,6 +398,7 @@ class FakeWorkspace(
 ) : HostWorkspace {
     override val projects = MutableStateFlow(projects)
     override val chats = MutableStateFlow(chats)
+    override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
 
     private val transcripts = mutableMapOf<String, MutableStateFlow<TranscriptModel>>()

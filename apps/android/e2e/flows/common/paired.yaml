@@ -1,5 +1,5 @@
 # A fresh install paired over http://10.0.2.2 with plain LAN connections allowed: the
-# connected screen, then "Open chats" to the workspace (the header's project switcher).
+# connected screen, then "Open chats" to Home (the computer chip is on screen).
 appId: ${APP_ID}
 ---
 - runFlow: launch-fresh.yaml
@@ -14,5 +14,5 @@ appId: ${APP_ID}
       MARK: paired
 - tapOn: "Open chats"
 - extendedWaitUntil:
-    visible: "(?s).*switch project.*"
+    visible: "(?s).*switch computer.*"
     timeout: 30000

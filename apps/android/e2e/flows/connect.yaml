@@ -40,7 +40,7 @@ onFlowComplete:
 - takeScreenshot: connect-paired
 - tapOn: "Open chats"
 - extendedWaitUntil:
-    visible: "(?s).*switch project.*"
+    visible: "(?s).*switch computer.*"
     timeout: 30000
 - runScript:
     file: scripts/control.js
@@ -54,7 +54,7 @@ onFlowComplete:
     notVisible: "(?s)Reconnecting to .*"
     timeout: 90000
 - extendedWaitUntil:
-    visible: "(?s).*switch project.*"
+    visible: "(?s).*switch computer.*"
     timeout: 60000
 - takeScreenshot: connect-recovered
 - runScript:
@@ -74,7 +74,7 @@ onFlowComplete:
     notVisible: "Saved on this phone"
     timeout: 90000
 - extendedWaitUntil:
-    visible: "(?s).*switch project.*"
+    visible: "(?s).*switch computer.*"
     timeout: 30000
 - takeScreenshot: connect-back
 - stopRecording

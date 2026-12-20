@@ -26,8 +26,9 @@ CONTROL="http://127.0.0.1:$CONTROL_PORT"
 
 flows=("$@")
 if [ ${#flows[@]} -eq 0 ] || [ -z "${flows[*]// /}" ]; then
-  # The plan's lane order first, then any other flow in name order.
-  flows=(pair host-select chat-open send stop permission switch-project resume reconnect cleartext-off)
+  # The plan's lane order first (the shell flow right after pairing), then any other flow in
+  # name order.
+  flows=(pair shell host-select chat-open send stop permission switch-project resume reconnect cleartext-off)
   for file in "$HERE"/flows/*.yaml; do
     name="$(basename "$file" .yaml)"
     [[ " ${flows[*]} " == *" $name "* ]] || flows+=("$name")

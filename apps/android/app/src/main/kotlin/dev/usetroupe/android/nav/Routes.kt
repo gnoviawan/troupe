@@ -3,11 +3,12 @@ package dev.usetroupe.android.nav
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
+import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.ui.Gate
 import java.net.URLDecoder
 import java.net.URLEncoder
 
-/** The app's destinations. The workspace ones ([Shell], [Chat], [Launcher]) draw inside the shell. */
+/** The app's destinations. A signed-in app shows four tabs, each a back stack from its [TabRoot]. */
 sealed interface Route {
     /** Saved hosts not read yet. */
     data object Loading : Route
@@ -18,13 +19,16 @@ sealed interface Route {
     /** Signed in, nothing saved yet: Your computers, empty. */
     data object NoHosts : Route
 
-    /** The workspace with no chat open: the new-chat launcher is the pane. */
-    data object Shell : Route
+    /** A tab's first screen: Home for Chats, the project-scoped screen for the others. */
+    data class TabRoot(val tab: Tab) : Route
 
     data class Chat(val chatId: String) : Route
 
-    /** The launcher over a pane that already has a chat; null is a quick chat. */
+    /** New chat on [projectId]; null is a quick chat. */
     data class Launcher(val projectId: String?) : Route
+
+    /** Search every chat on the computer. */
+    data object Search : Route
 
     data object AddHost : Route
 
@@ -43,7 +47,8 @@ sealed interface Route {
     /** One changed file of [chatId] full screen; [subagentId] scopes the file list to a subagent's. */
     data class Diff(val chatId: String, val path: String, val subagentId: String? = null) : Route
 
-    val inWorkspace: Boolean get() = this == Shell || this is Chat || this is Launcher
+    /** A screen of the shell: the chat on screen follows it ([chatOnScreen], null for none). */
+    val inWorkspace: Boolean get() = this is TabRoot || this is Chat || this is Launcher || this == Search
 
     /** The chat this route shows or sits on: the chat screen keeps it open underneath. */
     val chatOnScreen: String?
@@ -59,14 +64,15 @@ sealed interface Route {
             Gate.Loading -> Loading
             Gate.SignIn -> SignIn
             Gate.NoHosts -> NoHosts
-            Gate.Shell -> Shell
+            Gate.Shell -> TabRoot(Tab.Chats)
         }
 
         fun encode(route: Route): String = when (route) {
             Loading -> "loading"
             SignIn -> "sign-in"
             NoHosts -> "no-hosts"
-            Shell -> "shell"
+            is TabRoot -> "tab:${route.tab.name}"
+            Search -> "search"
             is Chat -> "chat:${route.chatId}"
             is Launcher -> "launcher:${route.projectId.orEmpty()}"
             AddHost -> "add-host"
@@ -82,7 +88,8 @@ sealed interface Route {
             value == "loading" -> Loading
             value == "sign-in" -> SignIn
             value == "no-hosts" -> NoHosts
-            value == "shell" -> Shell
+            value.startsWith("tab:") -> Tab.entries.firstOrNull { it.name == value.removePrefix("tab:") }?.let(::TabRoot)
+            value == "search" -> Search
             value.startsWith("chat:") -> value.removePrefix("chat:").takeIf { it.isNotEmpty() }?.let(::Chat)
             value.startsWith("launcher:") -> Launcher(value.removePrefix("launcher:").ifEmpty { null })
             value == "add-host" -> AddHost
@@ -111,18 +118,18 @@ sealed interface Route {
 
 /** Back-stack edits, kept pure so the rules are testable without Compose. */
 object BackStack {
-    /**
-     * The stack after the gate settles on [gate]: the gate's root, keeping what sits above it. A
-     * first computer (from sign-in or Your computers) lands on the connected screen.
-     */
+    /** The stack after the gate settles on [gate]: the gate's root, keeping what sits above it. */
     fun forGate(stack: List<Route>, gate: Gate): List<Route> {
         val root = Route.root(gate)
         if (stack.firstOrNull() == root) return stack
-        val firstComputer = gate == Gate.Shell && (stack.firstOrNull() == Route.SignIn || stack.firstOrNull() == Route.NoHosts)
-        return if (firstComputer) listOf(root, Route.Paired) else listOf(root)
+        return listOf(root)
     }
 
-    /** A computer was added: the connected screen over the root, however the add flow was reached. */
+    /** The gate opens the shell on a first computer (from sign-in or Your computers): show [TabStacks.Paired]. */
+    fun firstComputer(stack: List<Route>, gate: Gate): Boolean =
+        gate == Gate.Shell && (stack.firstOrNull() == Route.SignIn || stack.firstOrNull() == Route.NoHosts)
+
+    /** A computer was added before the shell opened: the connected screen over the gate's root. */
     fun paired(stack: List<Route>): List<Route> = stack.take(1) + Route.Paired
 
     /** "Add another computer" from the connected screen. */
@@ -153,5 +160,74 @@ object BackStack {
         if (target == stack.toList()) return
         stack.clear()
         stack.addAll(target)
+    }
+}
+
+/**
+ * The shell's four back stacks and the tab on screen. Each stack starts at its tab's [Route.TabRoot]
+ * and keeps its place while another tab shows. Pure, so the rules are testable without Compose.
+ */
+data class TabStacks(val current: Tab, val stacks: Map<Tab, List<Route>>) {
+    val visible: List<Route> get() = stacks.getValue(current)
+
+    /** [change] applied to [tab]'s stack; the same instance when nothing changes, so recomposition skips. */
+    fun edit(tab: Tab = current, change: (List<Route>) -> List<Route>): TabStacks {
+        val before = stacks.getValue(tab)
+        val after = change(before).ifEmpty { listOf(Route.TabRoot(tab)) }
+        return if (after == before) this else copy(stacks = stacks + (tab to after))
+    }
+
+    /** A tab tap. Tapping the tab on screen goes back to its root, as Android's tab bars do. */
+    fun select(tab: Tab): TabStacks = if (tab == current) edit { BackStack.toRoot(it) } else copy(current = tab)
+
+    /** System back: pops the tab, then a tab's root goes to Chats; null on Home's root, which exits. */
+    fun back(): TabStacks? = when {
+        visible.size > 1 -> edit { it.dropLast(1) }
+        current != Tab.Chats -> copy(current = Tab.Chats)
+        else -> null
+    }
+
+    /** Shows [chatId] on the Chats tab, from wherever the user is. */
+    fun openChat(chatId: String): TabStacks = copy(current = Tab.Chats).edit(Tab.Chats) { BackStack.openChat(it, chatId) }
+
+    companion object {
+        val Initial: TabStacks = TabStacks(Tab.Chats, Tab.entries.associateWith { listOf(Route.TabRoot(it)) })
+
+        /** A computer was added: every tab starts over on it, and Chats shows the connected screen. */
+        val Paired: TabStacks = Initial.edit(Tab.Chats, BackStack::paired)
+
+        /** `<current tab>`, then each stack's routes after a `#<tab>` marker (no route encodes with `#`). */
+        fun encode(nav: TabStacks): ArrayList<String> = ArrayList<String>().apply {
+            add(nav.current.name)
+            for (tab in Tab.entries) {
+                add("#${tab.name}")
+                nav.stacks.getValue(tab).forEach { add(Route.encode(it)) }
+            }
+        }
+
+        fun decode(saved: List<String>): TabStacks {
+            val current = Tab.entries.firstOrNull { it.name == saved.firstOrNull() } ?: return Initial
+            val stacks = Initial.stacks.toMutableMap()
+            var tab: Tab? = null
+            val routes = mutableListOf<Route>()
+            fun flush() {
+                val t = tab ?: return
+                if (routes.firstOrNull() == Route.TabRoot(t)) stacks[t] = routes.toList()
+            }
+            for (item in saved.drop(1)) {
+                if (item.startsWith("#")) {
+                    flush()
+                    tab = Tab.entries.firstOrNull { it.name == item.removePrefix("#") }
+                    routes.clear()
+                } else {
+                    Route.decode(item)?.let(routes::add)
+                }
+            }
+            flush()
+            return TabStacks(current, stacks)
+        }
+
+        /** Keeps the four stacks across rotation and process death. */
+        val Saver: Saver<TabStacks, ArrayList<String>> = Saver(save = { encode(it) }, restore = { decode(it) })
     }
 }

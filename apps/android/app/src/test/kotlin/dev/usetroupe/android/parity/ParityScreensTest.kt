@@ -123,19 +123,30 @@ class ParityScreensTest {
 
     private data class Box(val tag: String, val x: Float, val y: Float, val w: Float, val h: Float)
 
-    @Test
-    fun composer() = capture("composer", App())
-
-    @Test
-    fun picker() = capture("picker", App()) {
-        composeRule.onNodeWithTag("agent-picker", useUnmergedTree = true).performClick()
+    /** New chat on the active project: Home's + or agent chip. */
+    private fun App.openNewChat() {
+        vms.shell.newChat(vms.shell.state.value.project?.id)
+        composeRule.waitForIdle()
     }
 
     @Test
-    fun shell() {
+    fun composer() {
         val app = App()
-        capture("shell", app) { app.vms.shell.onEvent(ShellEvent.OpenDrawer) }
+        capture("composer", app) { app.openNewChat() }
     }
+
+    @Test
+    fun picker() {
+        val app = App()
+        capture("picker", app) {
+            app.openNewChat()
+            composeRule.onNodeWithTag("agent-picker", useUnmergedTree = true).performClick()
+        }
+    }
+
+    /** Home, the screen the app opens on (mockup `home`). */
+    @Test
+    fun shell() = capture("shell", App())
 
     @Test
     fun chat() = capture("chat", App(chatPlace("c1")))
@@ -146,7 +157,7 @@ class ParityScreensTest {
     @Test
     fun hosts() {
         val app = App()
-        capture("hosts", app) { app.vms.shell.onEvent(ShellEvent.OpenHostSwitcher) }
+        capture("hosts", app) { app.vms.shell.onEvent(ShellEvent.OpenComputers) }
     }
 
     @Test

@@ -6,10 +6,12 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,7 +20,6 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,8 +27,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -38,7 +39,9 @@ import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
+import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
+import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
@@ -53,7 +56,6 @@ import dev.usetroupe.android.feature.hosts.AddHostScreen
 import dev.usetroupe.android.feature.hosts.BootLoadingScreen
 import dev.usetroupe.android.feature.hosts.DevicePendingScreen
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
-import dev.usetroupe.android.feature.hosts.HostPickerPopover
 import dev.usetroupe.android.feature.hosts.HostPickerScreen
 import dev.usetroupe.android.feature.hosts.NoComputersScreen
 import dev.usetroupe.android.feature.hosts.OfflineHostScreen
@@ -67,9 +69,16 @@ import dev.usetroupe.android.feature.hosts.ScanQrScreen
 import dev.usetroupe.android.feature.hosts.WelcomeScreen
 import dev.usetroupe.android.feature.hosts.openAppSettings
 import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
-import dev.usetroupe.android.feature.projects.shell.MobileShellScreen
+import dev.usetroupe.android.feature.projects.shell.ChatTopBar
+import dev.usetroupe.android.feature.projects.shell.HomeScreen
+import dev.usetroupe.android.feature.projects.shell.QuickComposerEvent
+import dev.usetroupe.android.feature.projects.shell.SearchScreen
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
-import dev.usetroupe.android.feature.projects.shell.ShellSheet
+import dev.usetroupe.android.feature.projects.shell.ShellOverlays
+import dev.usetroupe.android.feature.projects.shell.ShellUiState
+import dev.usetroupe.android.feature.projects.shell.StubTabScreen
+import dev.usetroupe.android.feature.projects.shell.Tab
+import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
 import dev.usetroupe.android.feature.settings.SettingsScreen
 import dev.usetroupe.android.ui.ChatNav
 import dev.usetroupe.android.ui.ChatViewModel
@@ -79,10 +88,11 @@ import dev.usetroupe.android.ui.HostsNav
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherNav
 import dev.usetroupe.android.ui.LauncherViewModel
-import dev.usetroupe.android.ui.ShellNav
 import dev.usetroupe.android.ui.SettingsNav
 import dev.usetroupe.android.ui.SettingsViewModel
+import dev.usetroupe.android.ui.ShellNav
 import dev.usetroupe.android.ui.ShellViewModel
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 /** The screen models the app shows; one of each per activity. */
@@ -95,11 +105,12 @@ class AppViewModels(
 )
 
 /**
- * The single-activity navigation: the gate picks the root (sign in, no hosts, or the workspace),
- * the workspace shows the launcher or one chat inside the shell, and the add-host flow pushes on
- * top. System and predictive back pop the stack; overlays (drawer, sheets, picker) take back first
- * because they register their handlers later in composition. One overlay is open at a time: the
- * shell's reducer keeps a single sheet, and the host picker is that sheet.
+ * The single-activity navigation. The gate picks the root (sign in, no hosts, or the shell). The
+ * shell is four tabs (Chats, Terminal, Files, GitHub), each with its own back stack ([TabStacks]);
+ * a pushed screen (a chat, New chat, search, settings, the add-computer flow) covers the tab bar.
+ * System and predictive back pop the tab on screen, a tab's root goes back to Chats, and back on
+ * Home leaves the app. Sheets take back first because they register their handlers later in
+ * composition. One sheet is open at a time: the shell's reducer keeps a single one.
  *
  * [lastChat] restores the chat that was on screen after process death, when the saved stack is gone.
  */
@@ -112,19 +123,33 @@ fun TroupeApp(
     scanPreview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val stack: SnapshotStateList<Route> = rememberSaveable(saver = Route.StackSaver) { mutableStateListOf<Route>() }
+    val outer: SnapshotStateList<Route> = rememberSaveable(saver = Route.StackSaver) { mutableStateListOf<Route>() }
+    var tabs by rememberSaveable(stateSaver = TabStacks.Saver) { mutableStateOf(TabStacks.Initial) }
     var restored by rememberSaveable { mutableStateOf(false) }
     val gate by vms.hosts.gate.collectAsStateWithLifecycle()
-    val shellState by vms.shell.state.collectAsStateWithLifecycle()
 
-    fun set(next: List<Route>) = BackStack.replace(stack, next)
+    fun inShell() = vms.hosts.gate.value == Gate.Shell
+
+    /** Edits the stack on screen: the tab's in the shell, the gate's otherwise. */
+    fun edit(change: (List<Route>) -> List<Route>) {
+        if (inShell()) tabs = tabs.edit(change = change) else BackStack.replace(outer, change(outer))
+    }
+
+    fun openChat(chatId: String) {
+        tabs = tabs.openChat(chatId)
+    }
 
     LaunchedEffect(gate) {
-        set(BackStack.forGate(stack, gate))
+        val firstComputer = BackStack.firstComputer(outer, gate)
+        BackStack.replace(outer, BackStack.forGate(outer, gate))
+        // Signed out or every computer removed: the next sign-in starts on Home again.
+        if (gate == Gate.SignIn || gate == Gate.NoHosts) tabs = TabStacks.Initial
+        // The first computer (from sign-in or Your computers) lands on the connected screen.
+        if (firstComputer) tabs = TabStacks.Paired
         // Cold start only: a saved stack (rotation, process death) already holds the chat.
         if (!restored && gate == Gate.Shell) {
             restored = true
-            if (stack.lastOrNull() == Route.Shell) lastChat()?.let { set(BackStack.openChat(stack, it)) }
+            if (tabs == TabStacks.Initial) lastChat()?.let(::openChat)
         }
     }
 
@@ -132,15 +157,17 @@ fun TroupeApp(
         launch {
             vms.hosts.nav.collect { nav ->
                 when (nav) {
-                    HostsNav.AddHost -> set(BackStack.push(stack, Route.AddHost))
-                    HostsNav.ScanQr -> set(BackStack.push(stack, Route.ScanQr))
-                    HostsNav.PairingCode -> set(BackStack.push(stack, Route.PairingCode))
-                    HostsNav.Settings -> set(BackStack.push(stack, Route.Settings))
-                    HostsNav.Back -> set(BackStack.pop(stack))
-                    HostsNav.BackToShell -> set(BackStack.toRoot(stack))
-                    HostsNav.Paired -> set(BackStack.paired(stack))
-                    HostsNav.AddAnother -> set(BackStack.addAnother(stack))
-                    HostsNav.SwitchComputer -> vms.shell.onEvent(ShellEvent.OpenHostSwitcher)
+                    HostsNav.AddHost -> edit { BackStack.push(it, Route.AddHost) }
+                    HostsNav.ScanQr -> edit { BackStack.push(it, Route.ScanQr) }
+                    HostsNav.PairingCode -> edit { BackStack.push(it, Route.PairingCode) }
+                    HostsNav.Settings -> edit { BackStack.push(it, Route.Settings) }
+                    HostsNav.Back -> edit(BackStack::pop)
+                    // A new computer: every tab starts over on it.
+                    HostsNav.BackToShell -> if (inShell()) tabs = TabStacks.Initial else edit(BackStack::toRoot)
+                    // Every way to add a computer ends on the connected screen; every tab starts over on it.
+                    HostsNav.Paired -> if (inShell()) tabs = TabStacks.Paired else edit(BackStack::paired)
+                    HostsNav.AddAnother -> edit(BackStack::addAnother)
+                    HostsNav.SwitchComputer -> vms.shell.onEvent(ShellEvent.OpenComputers)
                 }
             }
         }
@@ -149,12 +176,16 @@ fun TroupeApp(
         launch {
             vms.shell.nav.collect { nav ->
                 when (nav) {
-                    is ShellNav.OpenChat -> set(BackStack.openChat(stack, nav.chatId))
-                    is ShellNav.NewChat -> set(BackStack.push(stack, Route.Launcher(nav.projectId)))
-                    ShellNav.CloseChat -> set(BackStack.toRoot(stack))
+                    is ShellNav.OpenChat -> openChat(nav.chatId)
+                    is ShellNav.NewChat -> {
+                        if (nav.draft != null) vms.launcher.open(nav.projectId, nav.draft)
+                        tabs = tabs.copy(current = Tab.Chats).edit(Tab.Chats) { BackStack.push(it, Route.Launcher(nav.projectId)) }
+                    }
+                    ShellNav.CloseChat -> tabs = tabs.edit(Tab.Chats, BackStack::toRoot)
                     ShellNav.ReloadChat -> vms.chat.reload()
-                    ShellNav.AddHost -> set(BackStack.push(stack, Route.AddHost))
-                    ShellNav.OpenSettings -> set(BackStack.push(stack, Route.Settings))
+                    ShellNav.AddHost -> edit { BackStack.push(it, Route.AddHost) }
+                    ShellNav.OpenSettings -> edit { BackStack.push(it, Route.Settings) }
+                    ShellNav.OpenSearch -> tabs = tabs.copy(current = Tab.Chats).edit(Tab.Chats) { BackStack.push(it, Route.Search) }
                     is ShellNav.Copy -> copy(context, nav.text)
                 }
             }
@@ -164,35 +195,50 @@ fun TroupeApp(
                 when (nav) {
                     is ChatNav.Copy -> copy(context, nav.text)
                     is ChatNav.OpenUrl -> onOpenUrl(nav.url)
-                    ChatNav.NewChat -> set(BackStack.push(stack, Route.Launcher(vms.shell.state.value.project?.id)))
-                    ChatNav.CloseChat -> set(BackStack.toRoot(stack))
-                    is ChatNav.OpenSubagent -> set(BackStack.push(stack, Route.Subagent(nav.chatId, nav.toolCallId)))
-                    is ChatNav.OpenDiff -> set(BackStack.openDiff(stack, Route.Diff(nav.chatId, nav.path, nav.subagentId)))
+                    ChatNav.NewChat -> tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Launcher(vms.shell.state.value.project?.id)) }
+                    ChatNav.CloseChat -> tabs = tabs.edit(Tab.Chats, BackStack::toRoot)
+                    is ChatNav.OpenSubagent -> tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Subagent(nav.chatId, nav.toolCallId)) }
+                    is ChatNav.OpenDiff ->
+                        tabs = tabs.edit(Tab.Chats) { BackStack.openDiff(it, Route.Diff(nav.chatId, nav.path, nav.subagentId)) }
                 }
             }
         }
         launch {
             vms.settings.nav.collect { nav ->
                 when (nav) {
-                    SettingsNav.Back -> set(BackStack.pop(stack))
+                    SettingsNav.Back -> edit(BackStack::pop)
                     // The gate moves to sign in; from the sign-in screen it already is there.
-                    SettingsNav.SignedOut -> set(BackStack.toRoot(stack))
+                    SettingsNav.SignedOut -> edit(BackStack::toRoot)
                 }
             }
         }
         launch { vms.settings.clipboard.collect { copy(context, it) } }
         launch {
             vms.launcher.nav.collect { nav ->
+                val onLauncher = tabs.visible.lastOrNull() is Route.Launcher
                 when (nav) {
-                    LauncherNav.Close -> if (stack.lastOrNull() is Route.Launcher) set(BackStack.pop(stack)) else onExit()
-                    is LauncherNav.Started -> set(BackStack.openChat(stack, nav.chatId))
+                    LauncherNav.Close -> if (onLauncher) edit(BackStack::pop) else onExit()
+                    is LauncherNav.Started -> openChat(nav.chatId)
+                    // Home's composer sent it: New chat shows the banner that says why it failed.
+                    LauncherNav.Failed -> if (!onLauncher) {
+                        val target = vms.shell.state.value.composerTarget.projectId
+                        tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Launcher(target)) }
+                    }
                 }
             }
         }
     }
 
+    // Until the gate's effect has filled the stack, the first frame is blank, as it always was:
+    // the shell composes a frame later instead of inside the cold start's first frame.
+    val visible: List<Route> = when {
+        outer.isEmpty() -> outer
+        gate == Gate.Shell -> tabs.visible
+        else -> outer
+    }
+
     // The chat on screen follows the top of the stack; a subagent or diff keeps its chat open.
-    val top = stack.lastOrNull()
+    val top = visible.lastOrNull()
     LaunchedEffect(top) {
         val chatId = top?.chatOnScreen
         if (top?.inWorkspace == true || chatId != null) {
@@ -200,97 +246,195 @@ fun TroupeApp(
             vms.shell.setChatOnScreen(chatId)
         }
     }
-    val pop = { set(BackStack.pop(stack)) }
+    val pop = { edit(BackStack::pop) }
 
-    if (stack.isEmpty()) {
+    if (visible.isEmpty()) {
         Blank()
         return
     }
-    NavDisplay(
-        backStack = stack,
-        onBack = { if (stack.size > 1) stack.removeAt(stack.lastIndex) else onExit() },
-        entryProvider = { route ->
-            NavEntry(route) {
-                when (route) {
-                    Route.Loading -> BootLoadingScreen()
-                    Route.SignIn -> {
-                        val state by vms.hosts.signInState.collectAsStateWithLifecycle()
-                        WelcomeScreen(state, vms.hosts::onSignIn)
-                    }
-                    Route.NoHosts -> {
-                        val state by vms.hosts.noComputers.collectAsStateWithLifecycle()
-                        NoComputersScreen(state, vms.hosts::onNoComputers)
-                    }
-                    Route.Shell, is Route.Chat, is Route.Launcher -> Workspace(vms, route, shellState.project?.id)
-                    Route.AddHost -> {
-                        val state by vms.hosts.addHost.collectAsStateWithLifecycle()
-                        val entry by vms.hosts.code.collectAsStateWithLifecycle()
-                        AddHostScreen(state, entry, vms.hosts::onAddHost, vms.hosts::onPairingCode)
-                    }
-                    Route.Paired -> {
-                        val state by vms.hosts.paired.collectAsStateWithLifecycle()
-                        // The link needs the user (pairing, policy, refusal): the shell's cover says what to do.
-                        when (val s = state) {
-                            null -> LaunchedEffect(Unit) { set(BackStack.toRoot(stack)) }
-                            else -> PairedScreen(s, vms.hosts::onPaired)
+    val onShell: (ShellEvent) -> Unit = { event ->
+        if (event is ShellEvent.SelectHost) vms.hosts.onPicker(HostPickerEvent.SelectHost(event.hostId))
+        vms.shell.onEvent(event)
+    }
+    val selectTab: (Tab) -> Unit = { tab -> tabs = tabs.select(tab) }
+    // A tab's root other than Home: back goes to Chats. NavDisplay owns back above a root.
+    BackHandler(enabled = gate == Gate.Shell && tabs.current != Tab.Chats && tabs.visible.size == 1) {
+        tabs = tabs.copy(current = Tab.Chats)
+    }
+    Box(Modifier.fillMaxSize()) {
+        NavDisplay(
+            backStack = visible,
+            onBack = {
+                if (gate == Gate.Shell) {
+                    tabs.back()?.let { tabs = it } ?: onExit()
+                } else if (outer.size > 1) {
+                    outer.removeAt(outer.lastIndex)
+                } else {
+                    onExit()
+                }
+            },
+            entryProvider = { route ->
+                NavEntry(route) {
+                    when (route) {
+                        Route.Loading -> BootLoadingScreen()
+                        Route.SignIn -> {
+                            val state by vms.hosts.signInState.collectAsStateWithLifecycle()
+                            WelcomeScreen(state, vms.hosts::onSignIn)
                         }
-                    }
-                    Route.PairingCode -> {
-                        val state by vms.hosts.code.collectAsStateWithLifecycle()
-                        PairingCodeScreen(state, vms.hosts::onPairingCode)
-                    }
-                    Route.ScanQr -> ScanRoute(vms.hosts, scanPreview)
-                    Route.Settings -> {
-                        val state by vms.settings.state.collectAsStateWithLifecycle()
-                        SettingsScreen(state, vms.settings::onEvent)
-                    }
-                    is Route.Subagent -> SubagentPane(vms.chat, route, onBack = pop)
-                    is Route.Diff -> DiffPane(vms.chat, route) { event ->
-                        when (event) {
-                            FileDiffEvent.Back -> pop()
-                            is FileDiffEvent.Open -> set(BackStack.openDiff(stack, route.copy(path = event.path)))
+                        Route.NoHosts -> {
+                            val state by vms.hosts.noComputers.collectAsStateWithLifecycle()
+                            NoComputersScreen(state, vms.hosts::onNoComputers)
+                        }
+                        is Route.TabRoot -> TabRootPane(vms, route.tab, onShell, selectTab)
+                        is Route.Chat -> ChatRoute(vms, onShell, onBack = pop)
+                        is Route.Launcher -> LauncherPane(vms.launcher, route.projectId)
+                        Route.Search -> {
+                            val shell by vms.shell.state.collectAsStateWithLifecycle()
+                            SearchScreen(shell, onShell, onBack = pop)
+                        }
+                        Route.AddHost -> {
+                            val state by vms.hosts.addHost.collectAsStateWithLifecycle()
+                            val entry by vms.hosts.code.collectAsStateWithLifecycle()
+                            AddHostScreen(state, entry, vms.hosts::onAddHost, vms.hosts::onPairingCode)
+                        }
+                        Route.Paired -> {
+                            val state by vms.hosts.paired.collectAsStateWithLifecycle()
+                            // The link needs the user (pairing, policy, refusal): the shell's cover says what to do.
+                            when (val s = state) {
+                                null -> LaunchedEffect(Unit) { edit(BackStack::toRoot) }
+                                else -> PairedScreen(s, vms.hosts::onPaired)
+                            }
+                        }
+                        Route.PairingCode -> {
+                            val state by vms.hosts.code.collectAsStateWithLifecycle()
+                            PairingCodeScreen(state, vms.hosts::onPairingCode)
+                        }
+                        Route.ScanQr -> ScanRoute(vms.hosts, scanPreview)
+                        Route.Settings -> {
+                            val state by vms.settings.state.collectAsStateWithLifecycle()
+                            SettingsScreen(state, vms.settings::onEvent)
+                        }
+                        is Route.Subagent -> SubagentPane(vms.chat, route, onBack = pop)
+                        is Route.Diff -> DiffPane(vms.chat, route) { event ->
+                            when (event) {
+                                FileDiffEvent.Back -> pop()
+                                is FileDiffEvent.Open -> edit { BackStack.openDiff(it, route.copy(path = event.path)) }
+                            }
                         }
                     }
                 }
+            },
+        )
+        if (gate == Gate.Shell) {
+            ShellCover(vms, covering = top?.inWorkspace == true)
+            val shell by vms.shell.state.collectAsStateWithLifecycle()
+            ShellOverlays(
+                state = shell,
+                onEvent = onShell,
+                manageComputers = {
+                    val picker by vms.hosts.picker.collectAsStateWithLifecycle()
+                    HostPickerScreen(picker, overlay = true) { event ->
+                        if (vms.hosts.onPicker(event)) vms.shell.closeManageComputers()
+                    }
+                },
+            )
+        }
+    }
+}
+
+/**
+ * A computer that cannot serve this phone (offline, pending approval, remote access off) covers
+ * the shell's screens, but not the sheets and toasts above them.
+ */
+@Composable
+private fun ShellCover(vms: AppViewModels, covering: Boolean) {
+    val cover by vms.hosts.cover.collectAsStateWithLifecycle()
+    if (!covering) return
+    when (val c = cover) {
+        HostCover.None -> Unit
+        is HostCover.Pending -> DevicePendingScreen(c.state, vms.hosts::onPending)
+        is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, vms.hosts::onPolicyOff)
+        is HostCover.Offline -> OfflineHostScreen(c.state, vms.hosts::onOffline)
+    }
+    // Switch computer on a cover: the picker over it, since the cover hides the shell's sheet.
+    val coverPicker by vms.hosts.coverPicker.collectAsStateWithLifecycle()
+    if (cover != HostCover.None && coverPicker) {
+        val picker by vms.hosts.picker.collectAsStateWithLifecycle()
+        HostPickerScreen(picker, overlay = true) { vms.hosts.onPicker(it) }
+    }
+}
+
+/** The 10 to 30 s reconnect strip (`ReconnectEscalation`): under Home's chip and a chat's top bar. */
+@Composable
+private fun LinkStrip(vms: AppViewModels) {
+    val strip by vms.hosts.strip.collectAsStateWithLifecycle()
+    ReconnectStrip(strip, vms.hosts::onStrip, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp))
+}
+
+/** A tab's first screen with the tab bar: Home on Chats, the coming-soon screen on the others. */
+@Composable
+private fun TabRootPane(
+    vms: AppViewModels,
+    tab: Tab,
+    onShell: (ShellEvent) -> Unit,
+    onSelectTab: (Tab) -> Unit,
+) {
+    val shell by vms.shell.state.collectAsStateWithLifecycle()
+    val tabBar = @Composable { TroupeTabBar(current = tab, attentionCount = shell.attentionCount, onSelect = onSelectTab) }
+    when (tab) {
+        Tab.Chats -> HomeRoute(vms, shell, onShell, tabBar)
+        else -> StubTabScreen(tab = tab, state = shell, onEvent = onShell, tabBar = tabBar)
+    }
+}
+
+/**
+ * Home, with its one-line composer driving the new-chat launcher: the draft is the launcher's, so
+ * + carries it into New chat, and Send starts the chat there (never an empty chat first; the agent
+ * is the launcher's pick at Send). Relative times are read again each time Home shows.
+ */
+@Composable
+private fun HomeRoute(vms: AppViewModels, shell: ShellUiState, onShell: (ShellEvent) -> Unit, tabBar: @Composable () -> Unit) {
+    val target = shell.composerTarget
+    LaunchedEffect(target.projectId) { vms.launcher.open(target.projectId) }
+    LaunchedEffect(Unit) { vms.shell.tick() }
+    val launcher by vms.launcher.state.collectAsStateWithLifecycle()
+    val settings by vms.settings.state.collectAsStateWithLifecycle()
+    val composer = remember(launcher, target) { LauncherViewModel.quick(launcher, target) }
+    HomeScreen(
+        state = shell,
+        onEvent = onShell,
+        composer = composer,
+        onComposer = { event ->
+            when (event) {
+                is QuickComposerEvent.TextChanged -> vms.launcher.onEvent(LauncherEvent.DraftChanged(ComposerDraft(event.text)))
+                QuickComposerEvent.Send ->
+                    if (vms.launcher.state.value.canLaunch) {
+                        vms.launcher.onEvent(LauncherEvent.Launch)
+                    } else {
+                        vms.shell.newChat(target.projectId)
+                    }
+                QuickComposerEvent.Expand -> vms.shell.newChat(target.projectId)
             }
         },
+        accountInitials = initials(settings.connectLogin),
+        tabBar = tabBar,
+        banner = { LinkStrip(vms) },
     )
 }
 
+/** The signed-in login's first two letters for the avatar; none when this phone only pairs. */
+internal fun initials(login: String?): String? =
+    login?.filter { it.isLetterOrDigit() }?.take(2)?.uppercase(Locale.ROOT)?.ifEmpty { null }
+
+/** A chat full screen: its top bar (back, title, `agent · project`, ⋮) over the chat. */
 @Composable
-private fun Workspace(vms: AppViewModels, route: Route, activeProjectId: String?) {
+private fun ChatRoute(vms: AppViewModels, onShell: (ShellEvent) -> Unit, onBack: () -> Unit) {
     val shell by vms.shell.state.collectAsStateWithLifecycle()
-    val cover by vms.hosts.cover.collectAsStateWithLifecycle()
-    val picker by vms.hosts.picker.collectAsStateWithLifecycle()
-    MobileShellScreen(
-        shell,
-        vms.shell::onEvent,
-        hostPicker = { anchor ->
-            HostPickerPopover(visible = shell.sheet == ShellSheet.Hosts, anchor = anchor, state = picker) { event ->
-                if (vms.hosts.onPicker(event)) vms.shell.closeHostPicker(keepDrawer = event == HostPickerEvent.Close)
-            }
-        },
-        cover = {
-            when (val c = cover) {
-                HostCover.None -> Unit
-                is HostCover.Pending -> DevicePendingScreen(c.state, vms.hosts::onPending)
-                is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, vms.hosts::onPolicyOff)
-                is HostCover.Offline -> OfflineHostScreen(c.state, vms.hosts::onOffline)
-            }
-            val coverPicker by vms.hosts.coverPicker.collectAsStateWithLifecycle()
-            if (cover != HostCover.None && coverPicker) HostPickerScreen(picker, overlay = true) { vms.hosts.onPicker(it) }
-        },
-    ) {
-        val strip by vms.hosts.strip.collectAsStateWithLifecycle()
-        Column(Modifier.fillMaxSize()) {
-            ReconnectStrip(strip, vms.hosts::onStrip, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp))
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (route) {
-                    is Route.Chat -> ChatPane(vms.chat)
-                    is Route.Launcher -> LauncherPane(vms.launcher, route.projectId)
-                    else -> LauncherPane(vms.launcher, activeProjectId)
-                }
-            }
+    Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
+        ChatTopBar(state = shell, onBack = onBack, onEvent = onShell)
+        LinkStrip(vms)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            ChatPane(vms.chat)
         }
     }
 }
@@ -380,7 +524,7 @@ private fun DiffPane(chat: ChatViewModel, route: Route.Diff, onEvent: (FileDiffE
 private fun LauncherPane(launcher: LauncherViewModel, projectId: String?) {
     LaunchedEffect(projectId) { launcher.open(projectId) }
     val state by launcher.state.collectAsStateWithLifecycle()
-    NewChatLauncherScreen(state, launcher::onEvent, autoFocus = false)
+    NewChatLauncherScreen(state, launcher::onEvent)
 }
 
 @Composable
