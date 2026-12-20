@@ -391,6 +391,35 @@ impl CrewStore {
         self.finish(next)
     }
 
+    /// Remove an empty home a losing chat open left for an id no member owns.
+    /// The writer lock makes the ownership check and the removal one step as
+    /// far as Crew writes are concerned; `remove_dir` only takes an empty
+    /// folder and never deletes contents.
+    pub(super) fn remove_unowned_empty_home(&self, id: &MemberId) {
+        let _writer = self.writer.lock();
+        if self.state.lock().member(id.as_str()).is_some() {
+            return;
+        }
+        let home = self.homes.home_dir(id);
+        let Ok(metadata) = std::fs::symlink_metadata(&home) else {
+            return;
+        };
+        if !metadata.is_dir() {
+            return;
+        }
+        match std::fs::remove_dir(&home) {
+            Ok(()) => log::info!("[crew] removed the empty home of {id} after its open lost"),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+                ) => {}
+            Err(error) => {
+                log::warn!("[crew] could not remove the empty home of {id}: {error}");
+            }
+        }
+    }
+
     /// Refuse to hire `id` while anything an earlier hire with that id left
     /// can still name it: a let-go chat, a home folder move in progress or a
     /// parked folder. A chat, a saved launch or a role read of that hire

@@ -118,8 +118,14 @@ impl CrewHomes {
     ) -> Result<bool, atomic_file::ReplaceError> {
         let home = self.checked_home(id)?;
         let memory_path = home.join(MEMORY_FILE);
-        if !memory_path.exists() {
-            atomic_file::replace(&memory_path, b"")?;
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&memory_path)
+        {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
         }
         let role_path = home.join(ROLE_FILE);
         match role {
@@ -180,18 +186,26 @@ impl CrewHomes {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
-        let parked_root = contained(&parked_root, &root)?;
-        std::fs::rename(self.home_dir(id), parked_root.join(name))?;
+        contained(&parked_root, &root)?;
+        let home_real = contained(&self.home_dir(id), &root)?;
+        let parked_real = contained(&parked_root, &root)?;
+        std::fs::rename(home_real, parked_real.join(name))?;
         self.sync_parked()
     }
 
-    /// The names of the folders under `.let-go/`; none when it is missing.
+    /// The names of the folders under `.let-go/`; none when it is missing,
+    /// a link, or not a folder.
     pub fn parked_names(&self) -> io::Result<Vec<String>> {
-        let entries = match std::fs::read_dir(self.root.join(LET_GO_DIR)) {
-            Ok(entries) => entries,
+        let parked_root = self.root.join(LET_GO_DIR);
+        let metadata = match std::fs::symlink_metadata(&parked_root) {
+            Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
+        if !metadata.is_dir() {
+            return Ok(Vec::new());
+        }
+        let entries = std::fs::read_dir(&parked_root)?;
         let mut names = Vec::new();
         for entry in entries {
             if let Ok(name) = entry?.file_name().into_string() {
@@ -208,7 +222,9 @@ impl CrewHomes {
 }
 
 /// Whether `name` is a let-go folder name this build makes for `id`:
-/// `<id>-<digits>` with an optional `-<digits>` suffix.
+/// `<id>-<epoch ms>` with an optional `-<n>` suffix. Crew first shipped long
+/// after epoch milliseconds became thirteen digits, so a shorter numeric
+/// suffix is part of the id, never the stamp.
 #[must_use]
 pub fn is_parked_name(id: &MemberId, name: &str) -> bool {
     name.len() <= MAX_PARKED_NAME_BYTES
@@ -217,12 +233,26 @@ pub fn is_parked_name(id: &MemberId, name: &str) -> bool {
             .and_then(|rest| rest.strip_prefix('-'))
             .is_some_and(|stamp| {
                 let mut parts = stamp.split('-');
-                let numeric =
-                    |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-                parts.next().is_some_and(numeric)
-                    && parts.next().is_none_or(numeric)
+                parts
+                    .next()
+                    .is_some_and(|epoch| canonical_number(epoch, MIN_PARKED_EPOCH_MS))
+                    && parts
+                        .next()
+                        .is_none_or(|attempt| canonical_number(attempt, 1))
                     && parts.next().is_none()
             })
+}
+
+/// Epoch milliseconds first needed thirteen digits in 2001, long before Crew.
+const MIN_PARKED_EPOCH_MS: u64 = 1_000_000_000_000;
+
+/// Whether `part` is the decimal integer `format!` writes for a number at
+/// least `minimum`: digits only, no leading zero, in `u64`.
+fn canonical_number(part: &str, minimum: u64) -> bool {
+    !part.is_empty()
+        && !part.starts_with('0')
+        && part.bytes().all(|byte| byte.is_ascii_digit())
+        && part.parse::<u64>().is_ok_and(|number| number >= minimum)
 }
 
 /// `path` as its real path when it is a real folder (not a link) whose
@@ -284,3 +314,7 @@ fn open_regular(path: &Path) -> io::Result<std::fs::File> {
     }
     Ok(file)
 }
+
+#[cfg(test)]
+#[path = "home_tests.rs"]
+mod home_tests;

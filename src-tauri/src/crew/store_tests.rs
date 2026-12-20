@@ -545,3 +545,27 @@ fn a_huge_role_md_is_read_up_to_the_cap_and_flagged() {
     let json = crate::crew::view_value(&view);
     assert_eq!(json["truncatedRoles"][0], "ana");
 }
+
+#[test]
+fn an_empty_home_is_removed_only_when_no_member_owns_the_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let ana = crate::crew::model::MemberId::parse("ana").unwrap();
+    let home = dir.path().join(HOMES_DIR).join("ana");
+
+    std::fs::create_dir_all(&home).unwrap();
+    store.remove_unowned_empty_home(&ana);
+    assert!(!home.exists(), "an empty unowned home is removed");
+
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("keep"), "not empty").unwrap();
+    store.remove_unowned_empty_home(&ana);
+    assert!(home.exists(), "remove_dir never removes contents");
+    std::fs::remove_file(home.join("keep")).unwrap();
+
+    store.upsert_member(member("ana"), None).unwrap();
+    std::fs::remove_file(home.join(ROLE_FILE)).unwrap();
+    std::fs::remove_file(home.join(MEMORY_FILE)).unwrap();
+    store.remove_unowned_empty_home(&ana);
+    assert!(home.exists(), "an empty home a member owns stays");
+}

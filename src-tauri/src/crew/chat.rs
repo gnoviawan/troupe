@@ -148,6 +148,7 @@ pub async fn open_member_chat(
             redact_session_id(&chat.0)
         );
         discard(acp, &agent_id, &chat).await;
+        store.remove_unowned_empty_home(&id);
         return Err(error.into());
     }
     log::info!(

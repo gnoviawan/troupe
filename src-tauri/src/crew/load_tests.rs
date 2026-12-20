@@ -141,26 +141,29 @@ fn a_valid_record_makes_no_copies() {
 fn a_finished_move_is_cleared_at_boot() {
     let dir = tempfile::tempdir().unwrap();
     let homes = CrewHomes::new(dir.path().join(HOMES_DIR));
-    std::fs::create_dir_all(homes.parked_dir("ana-5")).unwrap();
+    std::fs::create_dir_all(homes.parked_dir("ana-1700000000000")).unwrap();
     let mut moves = vec![PendingMove {
         id: "ana".into(),
         from: "ana".into(),
-        to: ".let-go/ana-5".into(),
+        to: ".let-go/ana-1700000000000".into(),
     }];
     assert!(settle_moves(&mut moves, &homes));
     assert!(moves.is_empty());
-    assert!(homes.parked_dir("ana-5").exists());
+    assert!(homes.parked_dir("ana-1700000000000").exists());
 }
 
 #[test]
 fn parked_names_match_only_what_let_go_makes() {
     let ana = MemberId::parse("ana").unwrap();
-    assert!(is_parked_name(&ana, "ana-17"));
-    assert!(is_parked_name(&ana, "ana-17-2"));
+    assert!(is_parked_name(&ana, "ana-1700000000000"));
+    assert!(is_parked_name(&ana, "ana-1700000000000-2"));
     for bad in [
         "ana",
         "ana-",
         "ana-x",
+        "ana-17",
+        "ana-01700000000000",
+        "ana-1700000000000-0",
         "anabel-1",
         "ana-1-2-3",
         "../ana-1",
@@ -177,7 +180,7 @@ fn oversized_loaded_journal_is_backed_up_and_keeps_first_hundred() {
     let moves: Vec<_> = (0..=MAX_PENDING_MOVES)
         .map(|n| {
             json!({
-                "id": format!("m{n}"), "from": format!("m{n}"), "to": format!(".let-go/m{n}-1")
+                "id": format!("m{n}"), "from": format!("m{n}"), "to": format!(".let-go/m{n}-1700000000000")
             })
         })
         .collect();
