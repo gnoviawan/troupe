@@ -2,6 +2,10 @@
 start-to-workspace timer from the marks the flows record through the fixture.
 
     python3 -I summarize.py <out-dir> <suite-seconds>
+    python3 -I summarize.py --shards <shard-out-dir>...   every shard's flows in one table
+
+A shard's out dir is one run of run-suite.sh (results.tsv, suite-seconds.txt, marks.jsonl and a
+directory per flow).
 """
 
 import json
@@ -32,18 +36,59 @@ def span(found: dict[tuple[str, str], int], flow: str, start: str, end: str) -> 
     return None
 
 
-def main() -> None:
-    out = Path(sys.argv[1])
-    suite_s = int(sys.argv[2])
-    rows = [line.split("\t") for line in (out / "results.tsv").read_text().splitlines()[1:] if line]
-    lines = ["## Android E2E", "", "| Flow | Result | Seconds | Screenshots |", "| --- | --- | --- | --- |"]
-    for flow, result, seconds in rows:
+def results(out: Path) -> list[list[str]]:
+    path = out / "results.tsv"
+    if not path.exists():
+        return []
+    return [line.split("\t") for line in path.read_text().splitlines()[1:] if line]
+
+
+def flow_rows(out: Path, prefix: str = "") -> list[str]:
+    rows = []
+    for flow, result, seconds in results(out):
         shots = sorted(p.name for p in (out / flow).glob("*.png")) if (out / flow).is_dir() else []
-        lines.append(f"| {flow} | {result} | {seconds} | {', '.join(shots) or 'none'} |")
-    found = marks(out)
-    lines += ["", "### Timers", ""]
+        rows.append(f"| {prefix}{flow} | {result} | {seconds} | {', '.join(shots) or 'none'} |")
+    return rows
+
+
+def wall_line(label: str, suite_s: int) -> str:
     verdict = "PASS" if suite_s < SUITE_LIMIT_S else "FAIL"
-    lines.append(f"- Flow suite wall time: {suite_s} s ({verdict}, limit {SUITE_LIMIT_S} s).")
+    return f"- {label} wall time: {suite_s} s ({verdict}, limit {SUITE_LIMIT_S} s)."
+
+
+def merged(dirs: list[Path]) -> None:
+    lines = ["## Android E2E", "", "| Flow | Result | Seconds | Screenshots |", "| --- | --- | --- | --- |"]
+    found: dict[tuple[str, str], int] = {}
+    walls = []
+    failed = False
+    for out in dirs:
+        rows = flow_rows(out, prefix=f"{out.name} / ")
+        if not rows:
+            failed = True
+            lines.append(f"| {out.name} | NO RESULTS | 0 | none |")
+        lines += rows
+        failed = failed or any(r[1] != "PASS" for r in results(out))
+        found.update(marks(out))
+        seconds = out / "suite-seconds.txt"
+        walls.append(wall_line(f"{out.name} flow", int(seconds.read_text())) if seconds.exists() else f"- {out.name}: did not finish.")
+    lines += ["", "### Timers", ""] + walls
+    timers(lines, found)
+    print("\n".join(lines))
+    sys.exit(1 if failed else 0)
+
+
+def main() -> None:
+    if sys.argv[1] == "--shards":
+        merged([Path(p) for p in sys.argv[2:]])
+    out = Path(sys.argv[1])
+    lines = ["## Android E2E", "", "| Flow | Result | Seconds | Screenshots |", "| --- | --- | --- | --- |"]
+    lines += flow_rows(out)
+    lines += ["", "### Timers", "", wall_line("Flow suite", int(sys.argv[2]))]
+    timers(lines, marks(out))
+    print("\n".join(lines))
+
+
+def timers(lines: list[str], found: dict[tuple[str, str], int]) -> None:
     cold = span(found, "pair", "cold-start", "workspace")
     if cold is not None:
         verdict = "PASS" if cold < START_TO_WORKSPACE_LIMIT_MS else "FAIL"
@@ -52,8 +97,7 @@ def main() -> None:
         lines.append("- App start to workspace: not measured (the pair flow did not record both marks).")
     paired = span(found, "pair", "pair-submit", "paired")
     if paired is not None:
-        lines.append(f"- Pairing submit to workspace: {paired} ms.")
-    print("\n".join(lines))
+        lines.append(f"- Pairing submit to the connected screen: {paired} ms.")
 
 
 if __name__ == "__main__":

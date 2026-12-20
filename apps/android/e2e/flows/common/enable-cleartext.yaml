@@ -1,9 +1,9 @@
-# Settings > "Allow plain LAN connections" on, from the sign-in screen, then back.
+# Settings > "Allow plain LAN connections" on, from Welcome ("I run my own server"), then back.
 # The switch row merges its texts into one checkable node with no text of its own, so its
 # state is read as "the checked node below Connections" (the only switch on the screen).
 appId: ${APP_ID}
 ---
-- tapOn: "Settings"
+- tapOn: "I run my own server"
 - extendedWaitUntil:
     visible: "Allow plain LAN connections"
     timeout: 10000
@@ -19,5 +19,5 @@ appId: ${APP_ID}
 - takeScreenshot: settings-cleartext-on
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "Pair a computer with a code instead"
+    visible: "Pair with a code instead"
     timeout: 10000

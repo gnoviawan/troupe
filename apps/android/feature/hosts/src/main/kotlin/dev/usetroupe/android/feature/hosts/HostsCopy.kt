@@ -21,64 +21,25 @@ package dev.usetroupe.android.feature.hosts
  */
 object HostsCopy {
     // --- Connect sign-in gate -------------------------------------------------
-    /** `WebTokenGateScreen.tsx:167` (hosted). */
-    const val GATE_HOSTED_TITLE = "Sign in to Troupe Connect"
-
-    /** `WebTokenGateScreen.tsx:169`. */
-    const val GATE_HOSTED_BODY =
-        "Open your linked computers and GitHub repositories without pasting a server token."
-
     /** `remote-access-copy.ts` `direct.title`. */
     const val GATE_DIRECT_TITLE = "Open {name}"
-
-    /** `remote-access-copy.ts` `direct.body`. */
-    const val GATE_DIRECT_BODY =
-        "This page is your Troupe server. Sign in with Troupe Connect to open it, or use its access token below."
-
-    /** `WebTokenGateScreen.tsx:193` / `remote-access-copy.ts` `direct.signIn`. */
-    const val SIGN_IN_GITHUB = "Sign in with GitHub"
-    const val SIGN_IN_CONNECT = "Sign in with Troupe Connect"
-
-    /** `WebTokenGateScreen.tsx:196` / `remote-access-copy.ts` `direct.signingIn`. */
-    const val SIGNING_IN = "Signing in…"
-
-    /** `remote-access-copy.ts` `account.signingIn`. */
-    const val FINISH_SIGNING_IN = "Finish signing in in your browser…"
-
-    /** `remote-access-copy.ts` `account.continueToGithub`. */
-    const val CONTINUE_TO_GITHUB = "Continue to GitHub"
 
     /** `remote-access-copy.ts` `account.cancel`. */
     const val CANCEL = "Cancel"
 
-    /** `WebTokenGateScreen.tsx:223`. */
-    const val OR = "or"
-
-    /** `WebTokenGateScreen.tsx:236`. */
-    const val TOKEN_TITLE = "Server access token required"
-
-    /** `WebTokenGateScreen.tsx:239-240`. */
-    const val TOKEN_BODY =
-        "This Troupe server requires a token. Paste the token from your bootstrap link or server console."
-
-    /** `WebTokenGateScreen.tsx:252-253`. */
-    const val TOKEN_PLACEHOLDER = "Paste token"
-    const val TOKEN_LABEL = "Access token"
-
     /** `WebTokenGateScreen.tsx:269`. */
     const val CONTINUE = "Continue"
-    const val VERIFYING = "Verifying…"
 
     /** `WebTokenGateScreen.tsx:87,119,140,147,149`. */
     const val ERROR_CONNECT_SIGN_IN = "Could not sign in to Troupe Connect."
     const val ERROR_CONNECT_UNREACHABLE = "Could not reach Troupe Connect. Try again."
     const val ERROR_TOKEN_EMPTY = "Enter the access token from your server."
-    const val ERROR_TOKEN_INVALID = "Invalid token — check and try again."
     const val ERROR_SERVER_UNREACHABLE = "Could not reach the server. Try again."
 
     // --- Host picker ----------------------------------------------------------
     /** `remote-access-copy.ts` `picker.title`. */
     const val PICKER_TITLE = "Computers"
+    const val RESUMING_CHAT = "Resuming chat…"
 
     /** `remote-access-copy.ts` `picker.thisWindow`. */
     const val PICKER_THIS_WINDOW = "This window"
@@ -110,18 +71,8 @@ object HostsCopy {
     /** `HostSwitcher.tsx:747`. */
     const val ADD_HOST = "Add host"
 
-    /** `HostSwitcher.tsx:753`. */
-    const val ADD_HOST_HINT = "Paste a pairing link or server address from another Troupe host."
-
-    /** `HostSwitcher.tsx:759-760`. */
-    const val ADD_HOST_PLACEHOLDER = "https://host.example.com/#pair=…"
-    const val ADD_HOST_FIELD_LABEL = "Host pairing link or address"
-
     /** `HostSwitcher.tsx:779`. */
     const val SERVER_QR_SETTINGS = "Server QR & settings"
-
-    /** `HostSwitcher.tsx:785`. */
-    const val CONNECT = "Connect"
 
     /** `remote-access-copy.ts` `popover.settings`. */
     const val REMOTE_ACCESS_SETTINGS = "Remote access settings"
@@ -156,16 +107,6 @@ object HostsCopy {
     const val UNARCHIVE = "Unarchive"
 
     // --- Add host paths (Android screens; the PWA's add form is the address path) ----
-    /** `HostSwitcher.tsx:747-787` grouped as three choices on a phone. */
-    const val ADD_HOST_TITLE = "Add host"
-    const val ADD_HOST_CHOOSE_HINT = "Choose how to connect to another computer."
-    const val ADD_SCAN_TITLE = "Scan QR code"
-    const val ADD_SCAN_SUBTITLE = "Use the pairing code shown on the other computer."
-    const val ADD_CODE_TITLE = "Enter pairing code"
-    const val ADD_CODE_SUBTITLE = "Type the code shown on the other computer."
-    const val ADD_ADDRESS_TITLE = "Enter address"
-    const val ADD_ADDRESS_SUBTITLE = "A Troupe address such as https://box.example.com."
-
     /** `apps/rune/crates/app/src/relay_pairing.rs:25-30` (shared with the PWA's link parser copy). */
     const val ERROR_PAIRING_LINK_DAMAGED =
         "This pairing link is damaged. Ask for a new pairing code on the other computer."
@@ -179,66 +120,14 @@ object HostsCopy {
         "That code was already used. Ask for a new pairing code on the other computer."
     const val ERROR_PAIRING_RATE_LIMITED = "Too many attempts. Wait a minute, then try again."
 
-    const val PAIRING_CODE_LABEL = "Pairing code"
-    const val PAIRING_CODE_HINT = "Paste the code shown on the other computer."
-    const val PAIRING_CODE_PLACEHOLDER = "Paste pairing code"
-    const val PAIRING_ADDRESS_LABEL = "Server address"
-    const val PAIRING_ADDRESS_PLACEHOLDER = "https://box.example.com"
-
-    // --- Scan QR --------------------------------------------------------------
-    const val SCAN_TITLE = "Scan QR code"
-    const val SCAN_HINT = "Point the camera at the pairing code on the other computer."
-    const val CAMERA_RATIONALE_TITLE = "Camera access"
-    const val CAMERA_RATIONALE_BODY =
-        "Troupe uses the camera only to scan a pairing QR code. Nothing is recorded or uploaded."
-    const val CAMERA_ALLOW = "Allow camera"
-    const val CAMERA_NOT_NOW = "Not now"
-    const val CAMERA_DENIED_BODY =
-        "Camera access is off. Turn it on in Settings to scan a QR code, or enter the code instead."
-    const val CAMERA_OPEN_SETTINGS = "Open settings"
-    const val SCAN_ENTER_CODE_INSTEAD = "Enter a code instead"
-    const val SCAN_QR_INSTEAD = "Scan a QR code instead"
-    const val FLASHLIGHT = "Flashlight"
-
     // --- Device pending / rejected -------------------------------------------
-    /** `DEVICE_TRUST_COPY.waitingTitle` / `waitingDescription`. */
-    const val WAITING_TITLE = "Waiting for approval"
-    const val WAITING_BODY = "Confirm this code matches on a trusted device, then approve access."
-
-    /** `DevicePendingScreen.tsx:86`. */
-    const val APPROVAL_CODE_LABEL = "Approval code"
-
-    /** `DevicePendingScreen.tsx:108`. */
-    const val CANCELLING = "Cancelling…"
-
-    /** `DEVICE_TRUST_COPY.rejectedTitle` / `rejectedDescription`. */
-    const val REJECTED_TITLE = "This device was not approved"
-    const val REJECTED_BODY =
-        "This pairing request was rejected. Ask a trusted device for a new pairing code to try again."
-
     const val PAIR_AGAIN = "Pair again"
-    const val CLEARING = "Clearing…"
 
     /** `hooks/device-trust-helpers.ts` `cancelPendingError`. */
     const val ERROR_CANCEL_PENDING =
         "Could not clear the pending device credential. Try again."
 
-    // --- Remote policy off ----------------------------------------------------
-    /** `DEVICE_TRUST_COPY.adminOff`. */
-    const val POLICY_OFF_TITLE = "Turned off by your administrator"
-
-    /** `RemotePolicyOffScreen.tsx:41-44`. */
-    const val POLICY_OFF_BODY =
-        "Remote access to this server is disabled by administrator policy. Try again once access is restored."
-
-    /** `RemotePolicyOffScreen.tsx:51-61`. */
-    const val TRY_AGAIN = "Try again"
-    const val CHECKING = "Checking…"
-
     // --- Offline host ---------------------------------------------------------
-    /** `OfflineHostScreen.tsx:150`. */
-    const val OFFLINE_SUBTITLE = "Switch to another host or read chats saved on this device."
-
     /** `lib/host-management.ts:20`. */
     const val OFFLINE_SAVED_CHATS = "Offline - showing saved chats"
 
@@ -266,13 +155,6 @@ object HostsCopy {
     const val CACHED_CHATS = "Cached chats"
 
     // --- Connection banners ---------------------------------------------------
-    /** `AgentChatPanel.tsx:988-1003`. */
-    const val TRANSPORT_RECONNECTING = "Reconnecting…"
-    const val TRANSPORT_HOST_OFFLINE = "Host offline"
-
-    /** `AgentChatPanel.tsx:960-970`. */
-    const val RESUMING_CHAT = "Resuming chat…"
-
     /** `DeviceChangesBanner.tsx:55,77` + `remote-access-copy.ts`. */
     const val CHANGES_REQUESTED =
         "View only for now · approve this code on another device to make changes"

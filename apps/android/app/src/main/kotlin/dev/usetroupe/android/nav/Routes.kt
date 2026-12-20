@@ -16,7 +16,7 @@ sealed interface Route {
     /** No saved host and not signed in. */
     data object SignIn : Route
 
-    /** Signed in, nothing saved yet: the host picker as the whole screen. */
+    /** Signed in, nothing saved yet: Your computers, empty. */
     data object NoHosts : Route
 
     /** A tab's first screen: Home for Chats, the project-scoped screen for the others. */
@@ -36,7 +36,8 @@ sealed interface Route {
 
     data object PairingCode : Route
 
-    data object ManualUrl : Route
+    /** The connected screen for the shown host, where every way to connect ends. */
+    data object Paired : Route
 
     data object Settings : Route
 
@@ -93,7 +94,7 @@ sealed interface Route {
             AddHost -> "add-host"
             ScanQr -> "scan-qr"
             PairingCode -> "pairing-code"
-            ManualUrl -> "manual-url"
+            Paired -> "paired"
             Settings -> "settings"
             is Subagent -> "subagent:${parts(route.chatId, route.toolCallId)}"
             is Diff -> "diff:${parts(route.chatId, route.path, route.subagentId.orEmpty())}"
@@ -116,7 +117,7 @@ sealed interface Route {
             value == "add-host" -> AddHost
             value == "scan-qr" -> ScanQr
             value == "pairing-code" -> PairingCode
-            value == "manual-url" -> ManualUrl
+            value == "paired" -> Paired
             value == "settings" -> Settings
             value.startsWith("subagent:") -> split(value.removePrefix("subagent:"), 2)?.let { (chat, call) -> Subagent(chat, call) }
             value.startsWith("diff:") -> split(value.removePrefix("diff:"), 3)?.let { (chat, path, sub) -> Diff(chat, path, sub.ifEmpty { null }) }
@@ -151,6 +152,16 @@ object BackStack {
         if (stack.firstOrNull() == root) return stack
         return listOf(root)
     }
+
+    /** The gate opens the shell on a first computer (from sign-in or Your computers): show [TabStacks.Paired]. */
+    fun firstComputer(stack: List<Route>, gate: Gate): Boolean =
+        gate == Gate.Shell && (stack.firstOrNull() == Route.SignIn || stack.firstOrNull() == Route.NoHosts)
+
+    /** A computer was added before the shell opened: the connected screen over the gate's root. */
+    fun paired(stack: List<Route>): List<Route> = stack.take(1) + Route.Paired
+
+    /** "Add another computer" from the connected screen. */
+    fun addAnother(stack: List<Route>): List<Route> = stack.take(1) + Route.AddHost
 
     fun push(stack: List<Route>, route: Route): List<Route> = if (stack.lastOrNull() == route) stack else stack + route
 
@@ -212,6 +223,9 @@ data class TabStacks(val current: Tab, val stacks: Map<Tab, List<Route>>) {
 
     companion object {
         val Initial: TabStacks = TabStacks(Tab.Chats, Tab.entries.associateWith { listOf(Route.TabRoot(it)) })
+
+        /** A computer was added: every tab starts over on it, and Chats shows the connected screen. */
+        val Paired: TabStacks = Initial.edit(Tab.Chats, BackStack::paired)
 
         /** `<current tab>`, then each stack's routes after a `#<tab>` marker (no route encodes with `#`). */
         fun encode(nav: TabStacks): ArrayList<String> = ArrayList<String>().apply {

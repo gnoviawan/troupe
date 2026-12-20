@@ -66,6 +66,27 @@ class HostSessionManagerTest {
     }
 
     @Test
+    fun pairingStartsTheHostTwiceButOpensOneConnection() = runTest {
+        val world = SessionWorld(this).apply {
+            standardHost()
+            directory.readDelayMs = 10
+        }
+        val manager = world.manager()
+
+        // HostsController.restart: start with the pairing link's route, then select the host.
+        try {
+            manager.start(hostId, LAN.url)
+            manager.selectHost(hostId)
+            world.settle(500)
+
+            assertEquals(1, world.sessionsMade)
+        } finally {
+            manager.close()
+            world.settle()
+        }
+    }
+
+    @Test
     fun anUnreachableLanFallsBackToTheTunnelAfterTheFallbackDelay() = runTest {
         val world = SessionWorld(this).apply { standardHost() }
         world.reach(LAN, target = null)
