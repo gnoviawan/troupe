@@ -259,8 +259,11 @@ async function openHire() {
 async function typeIntoKey(key, text, attempts = 3) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     await clickKey(key)
+    // A slow frame can show the first attempt late, so a retry replaces the
+    // field's text instead of appending to it.
+    if (attempt > 0) await keyPress('a', ['ctrl'])
     await type(text)
-    if (await appears({ key, contains: text }, 800)) return
+    if (await appears({ key, contains: text }, 3_000)) return
     log(`typeIntoKey ${key}: attempt ${attempt + 1} did not land`)
     await sleep(200)
   }
