@@ -414,7 +414,7 @@ Design and decisions: [`docs/ssh-native.md`](docs/ssh-native.md).
 
 ## 🔒 Privacy
 
-From its first start, the desktop app or `troupe-server` sends an anonymous daily ping. After it has shown you a notice once, it also sends usage stats tied to a random install ID. Both are on by default. Error reports are sent only if you turn them on. The ping and usage stats never contain your code, prompts, file paths, repository names, host names, emails or tokens. An error report contains an error message and a stack trace, with your home folder, project paths, emails and tokens replaced by placeholders before it leaves your computer. Turn each one off in **Settings** > **Privacy**, or turn all of them off with `DO_NOT_TRACK=1` or `TROUPE_TELEMETRY=off`. CI runs send nothing.
+From its first start, the desktop app or `troupe-server` sends an anonymous daily ping. After it has shown you a notice once, it also sends usage stats tied to a random install ID. Both are on by default. Error reports are sent only if you turn them on. The ping and usage stats never contain your code, prompts, file paths, repository names, host names, emails or tokens. An error report contains an error message and a stack trace, with your home folder, project paths, emails and tokens replaced by placeholders before it leaves your computer. A message can still contain text that Troupe does not recognise, such as a key or part of a file. Turn each one off in **Settings** > **Privacy**, or turn all of them off with `DO_NOT_TRACK=1` or `TROUPE_TELEMETRY=off`. CI runs send nothing.
 
 Read the full event list in [What Troupe sends](https://usetroupe.dev/docs/telemetry), and the website's policy on the [privacy page](https://usetroupe.dev/privacy/).
 

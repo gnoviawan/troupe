@@ -104,8 +104,9 @@ export function PrivacyPage() {
             An error report contains an error message and a stack trace.
             Before a report leaves your computer, Troupe replaces your home
             folder, project paths, email addresses and tokens with
-            placeholders, but a message can still contain a name that Troupe
-            does not recognise.
+            placeholders, but a message can still contain text that Troupe
+            does not recognise, such as a name, a key in an unknown format,
+            or part of a file.
           </p>
         </LegalSubsection>
         <LegalSubsection title="How to turn it off">
@@ -214,7 +215,8 @@ export function PrivacyPage() {
             Laporan error berisi pesan error dan stack trace. Sebelum laporan
             meninggalkan komputer Anda, Troupe mengganti folder home, path
             proyek, alamat email, dan token dengan placeholder, tetapi pesan
-            error masih bisa memuat nama yang tidak dikenali Troupe.
+            error masih bisa memuat teks yang tidak dikenali Troupe, misalnya
+            nama, kunci dengan format yang tidak dikenal, atau potongan file.
           </p>
         </LegalSubsection>
         <LegalSubsection title="Cara mematikannya">

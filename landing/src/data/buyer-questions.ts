@@ -81,7 +81,7 @@ export const BUYER_QUESTIONS: BuyerQuestion[] = [
     id: 'code',
     question: 'Does Troupe send my code to its own servers?',
     answer:
-      'No. Troupe runs on your computer or your server, and Troupe never receives your code. The agents that you use send prompts and code to their own providers, as they do outside Troupe. When you share the desktop app, the link goes through a Cloudflare tunnel (cloudflared). The app sends a daily ping and usage stats by default and error reports only if you turn them on, never with your code or prompts. Turn them off in Settings > Privacy or with DO_NOT_TRACK=1.',
+      'No. Troupe runs on your computer or your server, and Troupe never receives your code. The agents that you use send prompts and code to their own providers, as they do outside Troupe. When you share the desktop app, the link goes through a Cloudflare tunnel (cloudflared). The app sends a daily ping and usage stats by default, never with your code or prompts, and error reports only if you turn them on. Turn them off in Settings > Privacy or with DO_NOT_TRACK=1.',
     links: [
       { label: 'Privacy', href: '/privacy/' },
       { label: 'What Troupe sends', href: DOCS.telemetry },
