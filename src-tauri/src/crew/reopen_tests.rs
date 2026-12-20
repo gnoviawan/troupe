@@ -11,7 +11,6 @@ use super::path_text;
 use crate::crew::home::ROLE_FILE;
 use crate::crew::model::MemberId;
 use crate::crew::{test_member, CrewStore};
-use crate::web::prompt_turn::TurnOrigin;
 
 fn id(raw: &str) -> MemberId {
     MemberId::parse(raw).unwrap()
@@ -156,7 +155,7 @@ async fn a_home_swapped_for_a_link_is_never_written_or_reopened() {
         "no file is written through the link"
     );
     let admitted = store
-        .admit_turn_at("chat-ana", TurnOrigin::User, 0)
+        .admit_turn_at("chat-ana", crate::web::prompt_turn::TurnOrigin::User, 0)
         .unwrap()
         .unwrap();
     assert!(store.role_block(&admitted).is_none());
