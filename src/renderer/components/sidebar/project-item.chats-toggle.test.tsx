@@ -35,46 +35,99 @@ function renderItem(props: Partial<ProjectItemProps> = {}) {
   return { onClick, onToggleChats, onNewChat }
 }
 
-describe('ProjectItem chat list chevron', () => {
-  it('keeps a chevron at the row end, always visible, and names what it does', () => {
+describe('ProjectItem icon fold toggle', () => {
+  it('makes the project icon the toggle, named for what it does', () => {
     renderItem()
     const toggle = screen.getByRole('button', { name: 'Hide chats in Alpha' })
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(toggle).toHaveAttribute('aria-controls', 'rail-chats-p1')
-    expect(toggle).not.toHaveClass('invisible')
-    expect(toggle.querySelector('svg')).toHaveClass('rotate-90', 'motion-reduce:transition-none')
-    // The project icon stays: the chevron no longer takes its place on hover.
-    const iconColumn = toggle
-      .closest('[data-project-row]')
-      ?.querySelector('[data-rail-icon-column]')
-    expect(iconColumn).not.toBeNull()
-    expect(iconColumn?.contains(toggle)).toBe(false)
+    // It is the icon column itself: no chevron at the row's end any more.
+    expect(toggle).toHaveAttribute('data-rail-icon-column')
+    const row = toggle.closest('[data-project-row]')
+    expect(row?.querySelectorAll('[data-rail-icon-column]')).toHaveLength(1)
+    expect(row?.lastElementChild?.contains(toggle)).toBe(false)
     expect(screen.queryByTestId('project-chats-count')).not.toBeInTheDocument()
   })
 
-  it('shows how many chats a folded list hides', () => {
-    renderItem({ chatsExpanded: false, chatCount: 7 })
-    expect(screen.getByTestId('project-chats-count')).toHaveTextContent('7')
+  it('crossfades the icon for the chevron on hover or keyboard focus, in the same 16px box', () => {
+    renderItem()
+    const toggle = screen.getByTestId('project-chats-toggle')
+    // 16px box, 24 x 24 hit area, a neutral focus ring.
+    expect(toggle).toHaveClass(
+      'size-4',
+      'group/icon',
+      'relative',
+      'after:absolute',
+      'after:-inset-1'
+    )
+    expect(toggle.className).toContain('focus-visible:')
+    const icon = toggle.querySelector('[data-project-icon-face]')
+    const chevron = toggle.querySelector('[data-project-chevron-face]')
+    for (const face of [icon, chevron]) {
+      expect(face).toHaveClass(
+        'absolute',
+        'inset-0',
+        'size-4',
+        'transition-opacity',
+        'duration-150',
+        'ease-out',
+        'motion-reduce:transition-none'
+      )
+    }
+    expect(icon).toHaveClass('group-hover/icon:opacity-0', 'group-focus-visible/icon:opacity-0')
+    expect(icon).not.toHaveClass('opacity-0')
+    expect(chevron).toHaveClass(
+      'opacity-0',
+      'group-hover/icon:opacity-100',
+      'group-focus-visible/icon:opacity-100'
+    )
+    // Down when open (the right chevron turned), right when folded.
+    expect(chevron?.querySelector('svg')).toHaveClass('rotate-90')
   })
 
-  it('toggles without opening the project', () => {
+  it('shows how many chats a folded list hides at the row end, as information', () => {
+    renderItem({ chatsExpanded: false, chatCount: 7 })
+    const count = screen.getByTestId('project-chats-count')
+    expect(count).toHaveTextContent('7')
+    expect(count).toHaveClass('pointer-events-none')
+    expect(count.closest('button')).toBeNull()
+  })
+
+  it('toggles without opening the project; the rest of the row opens it', () => {
     const { onClick, onToggleChats } = renderItem()
     fireEvent.click(screen.getByTestId('project-chats-toggle'))
     expect(onToggleChats).toHaveBeenCalledTimes(1)
     expect(onClick).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /^Project: Alpha/ }))
+    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(onToggleChats).toHaveBeenCalledTimes(1)
   })
 
   it('reads "Show chats" while the list is collapsed', () => {
     renderItem({ chatsExpanded: false })
     const toggle = screen.getByRole('button', { name: 'Show chats in Alpha' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(toggle.querySelector('svg')).not.toHaveClass('rotate-90')
+    expect(toggle.querySelector('[data-project-chevron-face] svg')).not.toHaveClass('rotate-90')
     expect(toggle).not.toHaveAttribute('aria-controls')
   })
 
-  it('has no chevron without a chat list', () => {
+  it('keeps Left and Right on the row folding and unfolding', () => {
+    const { onToggleChats } = renderItem()
+    const row = screen.getByRole('button', { name: /^Project: Alpha/ })
+    fireEvent.keyDown(row, { key: 'ArrowLeft' })
+    expect(onToggleChats).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(row, { key: 'ArrowRight' })
+    expect(onToggleChats).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a plain icon without a chat list', () => {
     renderItem({ onToggleChats: undefined })
     expect(screen.queryByTestId('project-chats-toggle')).not.toBeInTheDocument()
+    const column = screen
+      .getByTestId('project-item-p1')
+      .querySelector('[data-rail-icon-column]') as HTMLElement
+    expect(column.tagName).toBe('SPAN')
+    expect(column.querySelector('[data-project-chevron-face]')).toBeNull()
   })
 })
 

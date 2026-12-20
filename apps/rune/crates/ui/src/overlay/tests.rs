@@ -671,3 +671,40 @@ fn right_on_a_sibling_submenu_row_swaps_the_open_submenu() {
     rt.frame(0.016);
     assert_eq!(open_subs(&rt), ["moves"], "Right on Move to group closes Default shell's submenu first");
 }
+
+/// Radix's `SubContent`: Left on a submenu's row closes that submenu (not the menu) and gives
+/// focus back to the row that opened it; Left on that row with its submenu open closes it too.
+#[test]
+fn left_closes_the_open_submenu_and_focus_returns_to_its_row() {
+    let mut rt = subs_runtime();
+    let left = || KeyEvent { key: Key::Left, mods: Mods::default() };
+    rt.update_if(|_, tx| {
+        tx.focus("project-item1", true);
+        true
+    });
+    rt.frame(0.016);
+    rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
+    rt.frame(0.016);
+    assert_eq!(open_subs(&rt), ["shell"]);
+    rt.update_if(|_, tx| {
+        tx.focus("shell-item0", true);
+        true
+    });
+    rt.frame(0.016);
+    rt.key(left());
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(open_subs(&rt).is_empty(), "Left in the submenu closes it");
+    assert!(rt.state.overlays.is_open("project"), "and leaves the menu open");
+    assert_eq!(rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key).as_deref(), Some("project-item1"), "focus is back on Default shell");
+    rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
+    rt.frame(0.016);
+    assert_eq!(open_subs(&rt), ["shell"]);
+    rt.key(left());
+    rt.frame(0.016);
+    assert!(open_subs(&rt).is_empty(), "Left on the open submenu's row closes it");
+    assert!(rt.state.overlays.is_open("project"));
+    rt.key(left());
+    rt.frame(0.016);
+    assert!(rt.state.overlays.is_open("project"), "Left with no submenu open leaves the menu alone");
+}

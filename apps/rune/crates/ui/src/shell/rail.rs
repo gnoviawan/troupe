@@ -121,7 +121,8 @@ pub const ROW_ACTIONS_CLEAR: f32 = 48.0;
 /// The fade's length before [`ROW_ACTIONS_CLEAR`].
 const ROW_ACTIONS_FADE: f32 = 20.0;
 
-/// A project row: `lead` (the 16 px project icon, or its chats chevron) and name, then
+/// A project row: `lead` (the 16 px project icon, or the icon toggle that turns into its chats
+/// chevron on hover) and name, then
 /// `trailing` (the row's actions). The collapsed rail shows the lead alone, plain whether or
 /// not it is `active`. A press on the picked worktree's branch runs `on_branch` (the
 /// worktree switcher).
