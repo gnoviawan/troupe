@@ -42,6 +42,12 @@ fn carrying(secret: String) -> impl Strategy<Value = String> {
     .prop_map(move |shape| shape.replace("{}", &secret))
 }
 
+/// Whether `sent` holds the first or the last 8 characters of `secret`: a leak cut by the cap
+/// keeps its start, a mask that misses part of a value leaves its end.
+fn leaks(sent: &str, secret: &str) -> bool {
+    sent.contains(&secret[..8]) || sent.contains(&secret[secret.len() - 8..])
+}
+
 fn first(text: &str, n: usize) -> String {
     text.chars().take(n).collect()
 }
@@ -73,7 +79,7 @@ proptest! {
     ) {
         let sent = AcpErrorDetail::from(format!("{before} {line} {after}")).client_message();
         prop_assert!(sent.chars().count() <= MESSAGE_CAP);
-        prop_assert!(!sent.contains(&secret[..8]), "{:?} in {:?}", secret, sent);
+        prop_assert!(!leaks(&sent, &secret), "{:?} in {:?}", secret, sent);
     }
 
     /// Data with nothing to mask leaves as it is while its JSON is within 4,000 characters,
@@ -114,8 +120,13 @@ proptest! {
         } else {
             json!({ "detail": format!("{pad} {line}") })
         };
-        let sent = client_error_data(&data).to_string();
-        prop_assert!(!sent.contains(&secret[..8]), "{:?} in {:?}", secret, sent);
+        let sent = client_error_data(&data);
+        // A secret-named key is dropped, not kept with a masked value.
+        if let (true, Some(object)) = (keyed, sent.as_object()) {
+            prop_assert!(!object.contains_key(key), "{} kept in {:?}", key, object.keys().collect::<Vec<_>>());
+        }
+        let sent = sent.to_string();
+        prop_assert!(!leaks(&sent, &secret), "{:?} in {:?}", secret, sent);
     }
 
     /// Data over the cap with a secret inside the first 4,000 characters: what is cut is
@@ -129,7 +140,7 @@ proptest! {
     ) {
         let sent = client_error_data(&json!({ "detail": format!("{head} {line} {tail}") }));
         prop_assert!(sent.is_string(), "over the cap");
-        prop_assert!(!sent.to_string().contains(&secret[..8]), "{:?} in {:?}", secret, sent);
+        prop_assert!(!leaks(&sent.to_string(), &secret), "{:?} in {:?}", secret, sent);
     }
 
     /// A secret right after a letter or digit, with no space: the mask's `\b` is Unicode-aware,
@@ -142,6 +153,6 @@ proptest! {
         (secret, line) in secret().prop_flat_map(|s| (Just(s.clone()), carrying(s))),
     ) {
         let sent = client_error_data(&json!({ "detail": format!("{pad}{letter}{line}") })).to_string();
-        prop_assert!(!sent.contains(&secret[..8]), "{:?} in {:?}", secret, sent);
+        prop_assert!(!leaks(&sent, &secret), "{:?} in {:?}", secret, sent);
     }
 }
