@@ -254,12 +254,14 @@ class TerminalViewModel(
         if (pending.opening) return
         val h = hub.value ?: return
         val project = shell.value.project?.id ?: return
+        // Numbered before the spawn: the host's set may list the new terminal before it answers.
+        val fallbackName = "Terminal ${list.value.rows.size + 1}"
         editNew { it.copy(opening = true) }
         viewModelScope.launch {
             when (val result = h.spawn(project, lastSize.first, lastSize.second)) {
                 is OpenResult.Opened -> {
                     val terminal = result.terminal
-                    val name = pending.name.trim().ifEmpty { "Terminal ${list.value.rows.size + 1}" }
+                    val name = pending.name.trim().ifEmpty { fallbackName }
                     editNotes { it.copy(names = it.names + (terminal.id to name)) }
                     pending.run?.let { command ->
                         terminal.handle.input(command + "\r")
