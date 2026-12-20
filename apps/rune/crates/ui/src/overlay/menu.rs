@@ -462,6 +462,16 @@ impl Menu {
         if let Some(n) = self.name {
             frame = frame.label(n);
         }
+        // One submenu at a time needs each one's close request: without it a sibling row cannot
+        // close it, and hovering down the menu stacks every submenu it passes.
+        debug_assert!(
+            self.entries.iter().filter(|e| matches!(e, MenuEntry::Item(item) if item.submenu.is_some())).count() < 2
+                || self.entries.iter().all(|e| match e {
+                    MenuEntry::Item(item) => item.submenu.as_ref().is_none_or(|sub| sub.dismiss.is_some()),
+                    _ => true,
+                }),
+            "menu {key}: a submenu beside another needs Menu::on_close, or they stack"
+        );
         // The open submenus' close requests, by entry, for their siblings' rows.
         let open_subs: Vec<(usize, Dismiss)> = self
             .entries

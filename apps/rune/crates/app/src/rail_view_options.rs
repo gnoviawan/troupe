@@ -344,7 +344,9 @@ pub(crate) fn view_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) -> Option<El
         .pin(None, Some(2.0), Some(2.0), None);
     let trigger = button.child(dot).on_press(|s: &mut State| s.overlays.open(VIEW_MENU));
 
-    let mut projects = Menu::new(PROJECT_SORT_MENU).width(208.0).open(s.overlays.is_open(PROJECT_SORT_MENU));
+    let mut projects = Menu::new(PROJECT_SORT_MENU).width(208.0).open(s.overlays.is_open(PROJECT_SORT_MENU))
+        // Resting on another row of View options closes it: one submenu at a time.
+        .on_close(|s: &mut State| s.close(PROJECT_SORT_MENU));
     for (sort, words) in PROJECT_SORTS {
         projects = projects.item(MenuItem::new(words).checked(view.project_sort == sort).on_select(move |s: &mut State| {
             s.close(VIEW_MENU);
@@ -354,7 +356,9 @@ pub(crate) fn view_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) -> Option<El
     if view.project_sort != ProjectSort::Manual {
         projects = projects.custom(caption(t, "Switch to Manual to reorder", "rail-view-project-sort-hint"));
     }
-    let mut chats = Menu::new(CHAT_SORT_MENU).width(208.0).open(s.overlays.is_open(CHAT_SORT_MENU));
+    let mut chats = Menu::new(CHAT_SORT_MENU).width(208.0).open(s.overlays.is_open(CHAT_SORT_MENU))
+        // Resting on another row of View options closes it: one submenu at a time.
+        .on_close(|s: &mut State| s.close(CHAT_SORT_MENU));
     for (sort, words) in CHAT_SORTS {
         chats = chats.item(MenuItem::new(words).checked(view.chat_sort == sort).on_select(move |s: &mut State| {
             s.close(VIEW_MENU);
@@ -362,7 +366,9 @@ pub(crate) fn view_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) -> Option<El
         }));
     }
     chats = chats.custom(caption(t, "Pinned chats stay on top", "rail-view-chat-sort-hint"));
-    let mut shows = Menu::new(SHOW_MENU).width(176.0).open(s.overlays.is_open(SHOW_MENU));
+    let mut shows = Menu::new(SHOW_MENU).width(176.0).open(s.overlays.is_open(SHOW_MENU))
+        // Resting on another row of View options closes it: one submenu at a time.
+        .on_close(|s: &mut State| s.close(SHOW_MENU));
     for (show, words) in SHOWS {
         shows = shows.item(MenuItem::new(words).checked(view.show == show).on_select(move |s: &mut State| {
             s.close(VIEW_MENU);

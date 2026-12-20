@@ -303,3 +303,24 @@ fn without_the_shared_layout_there_is_no_view_menu() {
     let rt = runtime_with(chats_state_with(2, Vec::new()), (1280.0, 800.0));
     assert!(!present(&rt, VIEW_TOGGLE));
 }
+
+#[test]
+fn the_submenus_open_one_at_a_time_as_the_pointer_moves_down_the_menu() {
+    use super::{CHAT_SORT_MENU, PROJECT_SORT_MENU, SHOW_MENU};
+    let mut rt = runtime(2, Vec::new());
+    tap(&mut rt, VIEW_TOGGLE);
+    let open_subs = |rt: &Runtime<State>| -> Vec<&str> {
+        [PROJECT_SORT_MENU, CHAT_SORT_MENU, SHOW_MENU].into_iter().filter(|k| rt.state.overlays.is_open(k)).collect()
+    };
+    // Sort projects, Sort chats, Show only: rows 0, 1 and 2 of the View options menu.
+    for (row, want) in [(0, PROJECT_SORT_MENU), (1, CHAT_SORT_MENU), (2, SHOW_MENU)] {
+        let (x, y) = rt.find(&format!("{VIEW_MENU}-item{row}")).expect("a submenu row");
+        rt.pointer_move(x, y);
+        rt.frame(0.0);
+        rt.frame(0.12);
+        rt.frame(0.0);
+        assert_eq!(open_subs(&rt), [want], "resting on row {row} leaves only its submenu open");
+    }
+    assert!(rt.state.overlays.is_open(VIEW_MENU), "the View options menu stays open");
+}
+
