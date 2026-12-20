@@ -432,12 +432,12 @@ impl HostPlanServer {
         );
     }
 
-    /// Drop a session's auth entry (on close/dispose). Scans by the bound real
-    /// session_id. Best-effort — the renderer's `_onPlanUpdate` already guards
-    /// closed sessions, so a stale in-flight call is harmless, but evicting
-    /// avoids token reuse + bounds the map size.
-    pub fn unregister_session(&self, real_session_id: &str) {
-        self.unregister_session_except(real_session_id, None);
+    /// Drop `agent_id`'s auth entries for a session (on close, dispose or
+    /// agent exit). Another agent can hold the same session: a reopen moves a
+    /// chat to a new agent while the old one stays alive. Its tokens survive,
+    /// and the session's own state clears only once no agent holds it.
+    pub fn unregister_session(&self, agent_id: &str, real_session_id: &str) {
+        self.unregister_agent_session(agent_id, real_session_id, None);
     }
 
     /// Settle the plan token of a history reopen (#1420) once its outcome is
@@ -446,14 +446,23 @@ impl HostPlanServer {
     /// so an agent child that is still alive can keep calling `plan` while the
     /// reopen is in flight.
     ///
-    /// - `reopened == true`: the agent now holds the new token. Drop the
-    ///   session's other tokens and its per-session state, keeping `new_token`,
-    ///   which a later reopen on the same agent may now reuse.
+    /// - `reopened == true`: the agent now holds the new token. Drop that
+    ///   agent's other tokens for the session, keeping `new_token`, which a
+    ///   later reopen on the same agent may now reuse. Tokens of other agents
+    ///   that still hold the session stay valid.
     /// - `reopened == false`: evict `new_token` only. The earlier token and the
     ///   session's state (plan cache, title flags) are untouched.
     pub fn settle_reopen_token(&self, real_session_id: &str, new_token: &str, reopened: bool) {
         if reopened {
-            self.unregister_session_except(real_session_id, Some(new_token));
+            let Some(agent_id) = self
+                .sessions
+                .lock()
+                .get(new_token)
+                .map(|auth| auth.agent_id.clone())
+            else {
+                return;
+            };
+            self.unregister_agent_session(&agent_id, real_session_id, Some(new_token));
             if let Some(auth) = self.sessions.lock().get_mut(new_token) {
                 auth.reopen_pending = false;
             }
@@ -465,14 +474,27 @@ impl HostPlanServer {
     }
 
     /// `unregister_session`, but a token equal to `keep_token` survives.
-    fn unregister_session_except(&self, real_session_id: &str, keep_token: Option<&str>) {
-        let mut sessions = self.sessions.lock();
-        sessions.retain(|token, auth| {
-            keep_token == Some(token.as_str())
-                || auth.real_session_id.as_deref() != Some(real_session_id)
-        });
-        drop(sessions);
-        self.active_turns.forget_session(real_session_id);
+    fn unregister_agent_session(
+        &self,
+        agent_id: &str,
+        real_session_id: &str,
+        keep_token: Option<&str>,
+    ) {
+        let bound_here =
+            |auth: &SessionAuth| auth.real_session_id.as_deref() == Some(real_session_id);
+        let held_by_other_agent = {
+            let mut sessions = self.sessions.lock();
+            sessions.retain(|token, auth| {
+                keep_token == Some(token.as_str()) || auth.agent_id != agent_id || !bound_here(auth)
+            });
+            sessions
+                .values()
+                .any(|auth| auth.agent_id != agent_id && bound_here(auth))
+        };
+        self.active_turns.forget(agent_id, real_session_id);
+        if held_by_other_agent {
+            return;
+        }
         self.title_set_for_session.lock().remove(real_session_id);
         self.branch_attempted_for_session
             .lock()

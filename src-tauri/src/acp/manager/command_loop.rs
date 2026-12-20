@@ -814,7 +814,12 @@ pub(super) async fn run_command_loop(
                         // locally and the caller learns the close was not
                         // clean.
                         let (was_ephemeral, cleared_commands) =
-                            close_session_locally(&req_state, &req_plan_server, &session_id.0);
+                            close_session_locally(
+                                &req_state,
+                                &req_plan_server,
+                                &req_agent_id,
+                                &session_id.0,
+                            );
                         if let Err(finalize_error) = finalize_closed_session_if_durable(
                             req_persistence.as_ref(),
                             &session_id.0,
@@ -854,7 +859,12 @@ pub(super) async fn run_command_loop(
                         // host-plan auth only after the agent confirmed the
                         // close.
                         (was_ephemeral, cleared_commands) =
-                            close_session_locally(&req_state, &req_plan_server, &session_id.0);
+                            close_session_locally(
+                                &req_state,
+                                &req_plan_server,
+                                &req_agent_id,
+                                &session_id.0,
+                            );
                     }
                     let mut result = result;
                     if result.is_ok() {
@@ -1499,7 +1509,7 @@ pub(super) async fn run_command_loop(
                     // A promotable warm-pool session carries the injected plan
                     // server — drop its registration on dispose (no-op for
                     // non-promotable one-shots).
-                    dispose_plan_server.unregister_session(&session_id.0);
+                    dispose_plan_server.unregister_session(&dispose_agent_id.0, &session_id.0);
                     send_reply(&task_slot, Ok(()));
                 });
             }
@@ -2045,7 +2055,7 @@ pub(super) async fn run_command_loop(
                         {
                             cancel_elicitation(elicitation);
                         }
-                        req_plan_server.unregister_session(&session_id.0);
+                        req_plan_server.unregister_session(&req_agent_id.0, &session_id.0);
                     }
                     send_reply(&task_slot, result.map(|_| ()).map_err(|e| e.to_string()));
                 });
