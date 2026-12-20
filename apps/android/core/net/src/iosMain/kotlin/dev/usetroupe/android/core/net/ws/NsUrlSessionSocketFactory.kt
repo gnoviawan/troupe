@@ -30,7 +30,7 @@ class NsUrlSessionSocketFactory : SocketFactory {
         for ((name, value) in headers) request.setValue(value, forHTTPHeaderField = name)
         val session = NSURLSession.sessionWithConfiguration(
             NSURLSessionConfiguration.defaultSessionConfiguration,
-            delegate = socket,
+            delegate = socket.delegate,
             delegateQueue = NSOperationQueue(),
         )
         socket.start(session.webSocketTaskWithRequest(request))
@@ -38,11 +38,13 @@ class NsUrlSessionSocketFactory : SocketFactory {
     }
 }
 
-private class NsUrlSessionSocket(private val listener: SocketListener) :
-    NSObject(), NSURLSessionWebSocketDelegateProtocol, FrameSocket {
+private class NsUrlSessionSocket(private val listener: SocketListener) : FrameSocket {
     private val lock = SynchronizedObject()
     private var task: NSURLSessionWebSocketTask? = null
     private var ended = false
+
+    /** The session delegate; the session holds it until the socket ends. */
+    val delegate: NSURLSessionWebSocketDelegateProtocol = Delegate(this)
 
     fun start(task: NSURLSessionWebSocketTask) {
         synchronized(lock) { this.task = task }
@@ -76,27 +78,12 @@ private class NsUrlSessionSocket(private val listener: SocketListener) :
         synchronized(lock) { task }?.cancelWithCloseCode(code.toLong(), reason.encodeToByteArray().toNSData())
     }
 
-    override fun URLSession(session: NSURLSession, webSocketTask: NSURLSessionWebSocketTask, didOpenWithProtocol: String?) {
+    fun opened() {
         if (!isEnded()) listener.onOpen()
     }
 
-    override fun URLSession(
-        session: NSURLSession,
-        webSocketTask: NSURLSessionWebSocketTask,
-        didCloseWithCode: NSURLSessionWebSocketCloseCode,
-        reason: NSData?,
-    ) {
-        if (markEnded()) listener.onClosed(didCloseWithCode.toInt(), reason?.toByteArray()?.decodeToString().orEmpty())
-    }
-
-    override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) {
-        val response = task.response as? NSHTTPURLResponse
-        if (didCompleteWithError != null) {
-            end(upgradeFailure(response?.statusCode?.toInt(), response?.valueForHTTPHeaderField("Retry-After"), didCompleteWithError.localizedDescription))
-        } else if (markEnded()) {
-            listener.onClosed(NORMAL_CLOSURE, "")
-        }
-        session.finishTasksAndInvalidate()
+    fun closed(code: Int, reason: String) {
+        if (markEnded()) listener.onClosed(code, reason)
     }
 
     fun end(reason: DisconnectReason) {
@@ -113,5 +100,30 @@ private class NsUrlSessionSocket(private val listener: SocketListener) :
     }
 }
 
-// Top level: a companion object of an Objective-C subclass cannot hold fields.
+/** Forwards session callbacks; Kotlin/Native cannot mix Objective-C and Kotlin supertypes. */
+private class Delegate(private val socket: NsUrlSessionSocket) : NSObject(), NSURLSessionWebSocketDelegateProtocol {
+    override fun URLSession(session: NSURLSession, webSocketTask: NSURLSessionWebSocketTask, didOpenWithProtocol: String?) {
+        socket.opened()
+    }
+
+    override fun URLSession(
+        session: NSURLSession,
+        webSocketTask: NSURLSessionWebSocketTask,
+        didCloseWithCode: NSURLSessionWebSocketCloseCode,
+        reason: NSData?,
+    ) {
+        socket.closed(didCloseWithCode.toInt(), reason?.toByteArray()?.decodeToString().orEmpty())
+    }
+
+    override fun URLSession(session: NSURLSession, task: NSURLSessionTask, didCompleteWithError: NSError?) {
+        val response = task.response as? NSHTTPURLResponse
+        if (didCompleteWithError != null) {
+            socket.end(upgradeFailure(response?.statusCode?.toInt(), response?.valueForHTTPHeaderField("Retry-After"), didCompleteWithError.localizedDescription))
+        } else {
+            socket.closed(NORMAL_CLOSURE, "")
+        }
+        session.finishTasksAndInvalidate()
+    }
+}
+
 private const val NORMAL_CLOSURE = 1000
