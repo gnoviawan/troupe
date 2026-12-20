@@ -155,10 +155,86 @@ fn the_overlay_leaves_its_drag_box_to_the_pane_once_injected() {
         overlay_commands(&s),
         [
             json!({ "type": "set_host_drag_box", "on": true }),
+            json!({ "type": "set_pins_hidden", "hidden": false }),
             json!({ "type": "set_active", "active": true }),
             json!({ "type": "set_tool", "tool": "rectangle" }),
         ]
     );
+}
+
+#[test]
+fn a_reinjected_overlay_keeps_the_pins_hidden() {
+    let (mut s, tab) = annotating(AnnotateTool::Rectangle);
+    s.browser_toggle_pins_hidden(&tab);
+    push_view(
+        &mut s,
+        json!({ "tabId": "host-tab-1", "url": "http://127.0.0.1:8199/next", "title": "Next",
+                "loading": true, "agentControlled": false, "epoch": 2 }),
+    );
+    push_view(
+        &mut s,
+        json!({ "tabId": "host-tab-1", "url": "http://127.0.0.1:8199/next", "title": "Next",
+                "loading": false, "agentControlled": false, "epoch": 2 }),
+    );
+    let inject = last_call(&s, "browser_tab_annotation_inject");
+    s.session.sync.sent.clear();
+    s.apply(Output::Reply {
+        call: inject,
+        result: Ok(Some(json!({}))),
+    });
+    assert_eq!(
+        overlay_commands(&s),
+        [
+            json!({ "type": "set_host_drag_box", "on": true }),
+            json!({ "type": "set_pins_hidden", "hidden": true }),
+            json!({ "type": "set_active", "active": true }),
+            json!({ "type": "set_tool", "tool": "rectangle" }),
+        ]
+    );
+}
+
+#[test]
+fn a_second_injection_reply_keeps_a_drag_started_after_the_first() {
+    let (mut s, tab) = live_tab();
+    s.browser_enter_annotate(&tab, AnnotateTool::Rectangle, false);
+    let first = last_call(&s, "browser_tab_annotation_inject");
+    s.browser_enter_annotate(&tab, AnnotateTool::Rectangle, false);
+    let second = last_call(&s, "browser_tab_annotation_inject");
+    assert_ne!(first, second, "two injection requests are outstanding");
+    s.apply(Output::Reply {
+        call: first,
+        result: Ok(Some(json!({}))),
+    });
+
+    s.browser_send_input(&tab, pointer("down", 10.0, 20.0));
+    s.browser_send_input(&tab, pointer("move", 110.0, 70.0));
+    s.session.sync.sent.clear();
+    s.apply(Output::Reply {
+        call: second,
+        result: Ok(Some(json!({}))),
+    });
+    assert_eq!(
+        overlay_commands(&s),
+        Vec::<Value>::new(),
+        "no set_tool clears the page's drag"
+    );
+    assert_eq!(drag_rect(&s, &tab), Some([10.0, 20.0, 100.0, 50.0]));
+}
+
+#[test]
+fn an_injection_reply_that_resets_the_tool_drops_a_drag_made_before_it() {
+    let (mut s, tab) = live_tab();
+    s.browser_enter_annotate(&tab, AnnotateTool::Rectangle, false);
+    let inject = last_call(&s, "browser_tab_annotation_inject");
+    s.browser_send_input(&tab, pointer("down", 10.0, 20.0));
+    s.browser_send_input(&tab, pointer("move", 110.0, 70.0));
+    assert_eq!(drag_rect(&s, &tab), Some([10.0, 20.0, 100.0, 50.0]));
+
+    s.apply(Output::Reply {
+        call: inject,
+        result: Ok(Some(json!({}))),
+    });
+    assert_eq!(drag_rect(&s, &tab), None);
 }
 
 /// A rectangle drag held at (10,20)-(110,70).
