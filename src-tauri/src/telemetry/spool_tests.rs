@@ -231,3 +231,13 @@ fn a_tmp_left_by_a_crash_is_pruned_once_it_is_an_hour_old() {
     assert!(!orphan.exists(), "an hour-old tmp is an orphan");
     assert!(in_flight.exists(), "a fresh tmp may still be renamed");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_spooled_batch_is_readable_only_by_its_owner() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = spool::write(dir.path(), BODY).unwrap();
+    let mode = std::fs::metadata(path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}

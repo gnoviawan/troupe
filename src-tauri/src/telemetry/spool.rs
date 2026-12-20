@@ -18,6 +18,11 @@ pub fn write(dir: &Path, body: &[u8]) -> std::io::Result<PathBuf> {
     let tmp = dir.join(format!("{id}.tmp"));
     let path = dir.join(format!("{id}.json"));
     std::fs::write(&tmp, body)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
     std::fs::rename(&tmp, &path)?;
     prune(dir, MAX_FILES);
     Ok(path)
