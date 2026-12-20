@@ -527,3 +527,7 @@ pub(crate) fn classify_setup_error(error: &HostError, command: Option<&str>) -> 
     classified["detail"] = json!(detail);
     classified
 }
+
+#[cfg(test)]
+#[path = "setup_error_props_tests.rs"]
+mod props_tests;

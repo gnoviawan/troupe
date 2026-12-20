@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 35, tested 20, todo 806.
+Progress on rows that aren't skipped: no property 2, partial 36, tested 20, todo 805.
 
 ## Rows
 
@@ -210,7 +210,7 @@ Progress on rows that aren't skipped: no property 2, partial 35, tested 20, todo
 | `8b9d91d26` | 2026-12-08 | #2526 | rune | in scope | todo |  |  | fix(rune): ui polish — field focus edge, launcher wrap at 320 px, new tab menu width, collapsed rail (#2526) |
 | `bdf5365d6` | 2026-12-08 | #2540 | rune | in scope | todo |  |  | fix(rune): keep the web canvas painting while sub-agents run (#2540) |
 | `d1c3594bc` | 2026-12-08 | #2506 | remote | in scope | todo |  |  | fix(remote): tunnelled browsers count as remote for writes and device enrollment (#2506) |
-| `1bf45d86b` | 2026-12-08 | #2510 | acp | in scope | todo |  |  | fix(acp): self-heal damaged npx cache entries once on spawn failure (#2510) |
+| `1bf45d86b` | 2026-12-08 | #2510 | acp | in scope | partial | Rune recognises a damaged npx cache entry exactly when React's NPX_ENTRY_MANIFEST_PATTERN does (differential, on npm error text and its boundaries; U+0085 and U+FEFF are #3173) (tested). The self-heal itself in src-tauri npx_selfheal.rs: P1.4 | `rune_and_react_agree_on_any_message`, `rune_and_react_agree_on_the_npm_error` in `apps/rune/crates/model/src/acp/setup_error_props_tests.rs` | fix(acp): self-heal damaged npx cache entries once on spawn failure (#2510) |
 | `ff2974c0c` | 2026-12-07 | #2507 | acp | in scope | todo |  |  | fix(acp): retry prompts on transient Claude Code OAuth refresh lock contention (#2507) |
 | `a6ffdd7ed` | 2026-12-07 | #2512 | ui | in scope | todo |  |  | fix(ui): wrap long elicitation prompt options in React and Rune (#2512) |
 | `874ce9ca8` | 2026-12-07 | #2491 | macos | needs review | todo |  |  | fix(macos): require macOS 13.3 (Ventura) in bundle and Homebrew cask (#2491) |
