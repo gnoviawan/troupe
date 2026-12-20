@@ -271,7 +271,8 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     let simple = s.in_crew() && matches!(s.crew.crew_page, model::crew::CrewPage::Member { .. }) && s.crew.open_chat() == Some(session_id.as_str()) && !s.crew.detailed;
     // The pane this view is drawn in: a table or diagram it opens becomes that pane's.
     let pane = model::workspace::find_pane_containing_tab(s.session.workspace.root(), tab.id()).map(|leaf| leaf.id.clone());
-    let start = crate::chat_start::shown(s, t, session_id);
+    let member_chat = s.crew_member_for_chat(session_id).is_some();
+    let start = !member_chat && crate::chat_start::shown(s, t, session_id);
     let body = if start {
         crate::chat_start::start_screen(s, t, session_id, phone)
     } else if s.session.chat.loaded.contains(session_id) {
@@ -299,7 +300,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     if let Some(resuming) = resuming_row(s, t, session_id, phone) {
         chat = chat.child(resuming);
     }
-    if let Some(plan) = (!simple).then(|| plan_panel(s, t, session_id, phone)).flatten() {
+    if let Some(plan) = (!member_chat && !simple).then(|| plan_panel(s, t, session_id, phone)).flatten() {
         chat = chat.child(plan);
     }
     // The notes minimap rail on the chat's left edge (`NoteMinimapRail`).
@@ -309,7 +310,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     };
     // The status rail at the chat's top right: the commands its agent left running and the
     // files it changed.
-    let body = match (!simple).then(|| crate::chat_status_rail::status_rail(s, t, session_id, phone)).flatten() {
+    let body = match (!member_chat && !simple).then(|| crate::chat_status_rail::status_rail(s, t, session_id, phone)).flatten() {
         Some(rail) => col()
             .key(format!("chat-status-{session_id}"))
             .w_full()
@@ -341,7 +342,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     // The desktop start block holds the composer itself.
     let chat = if start && !phone { chat } else { chat.child(composer) };
     let frame = row().key(format!("tab-body-{}", tab.id())).w_full().grow(1.0).min_h(0.0);
-    Some(match (!simple).then(|| crate::subagent_panel_view::subagent_panel(s, t, session_id, phone)).flatten() {
+    Some(match (!member_chat && !simple).then(|| crate::subagent_panel_view::subagent_panel(s, t, session_id, phone)).flatten() {
         Some(panel) if phone => frame.child(panel.w_full()),
         Some(panel) => frame
             .child(chat.min_w(0.0))

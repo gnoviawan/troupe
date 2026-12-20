@@ -159,9 +159,21 @@ pub fn view(
 }
 
 fn clock(ms: f64) -> String {
-    // Use the same timestamp as the host; local date formatting is shared with the app.
-    let secs = (ms / 1000.0).max(0.0) as u64;
-    format!("{:02}:{:02} UTC", (secs / 3600) % 24, (secs / 60) % 60)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        chrono::DateTime::from_timestamp_millis(ms as i64)
+            .map(|date| {
+                date.with_timezone(&chrono::Local)
+                    .format("%H:%M")
+                    .to_string()
+            })
+            .unwrap_or_default()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
+        format!("{:02}:{:02}", date.get_hours(), date.get_minutes())
+    }
 }
 
 fn tool_steps(

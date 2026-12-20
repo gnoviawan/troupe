@@ -32,7 +32,7 @@ pub fn main_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             t,
             phone,
             &format!("Group {id}"),
-            "Group pages land in a later unit.",
+            "No group conversations yet.",
         ),
         CrewPage::Schedule => placeholder(
             t,
@@ -287,7 +287,7 @@ fn settings_pane(t: &'static Tokens, phone: bool) -> El {
         t,
         phone,
         "Settings",
-        "Crew settings open from this row. Workspace defaults land later.",
+        "Open Settings to manage your workspace preferences.",
     )
 }
 

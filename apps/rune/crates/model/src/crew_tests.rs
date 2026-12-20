@@ -278,7 +278,7 @@ fn a_failed_watch_makes_crew_unavailable_until_a_view_arrives() {
 
 #[test]
 fn portrait_defaults_to_the_next_unused_key_and_preserves_unknown_keys() {
-    let members = serde_json::from_value(
+    let members: Vec<CrewMemberView> = serde_json::from_value(
         json!([{"id":"n","name":"Nina","avatar":"nina"},{"id":"x","name":"X","avatar":"unknown"}]),
     )
     .unwrap();
