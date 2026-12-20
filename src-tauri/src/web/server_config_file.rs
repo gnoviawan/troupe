@@ -326,13 +326,27 @@ pub fn save(state_dir: &Path, config: &ServerConfigFile) -> std::io::Result<()> 
     Ok(())
 }
 
+/// A `telemetry` value that is present but not `{"enabled": bool}` reads as
+/// off: the operator wrote something, and off is the only safe guess.
 pub fn telemetry_config(state_dir: &Path) -> Option<TelemetryConfig> {
-    #[derive(Deserialize)]
-    struct TelemetryOnly {
-        telemetry: Option<TelemetryConfig>,
-    }
-    let text = std::fs::read_to_string(server_config_path(state_dir)).ok()?;
-    serde_json::from_str::<TelemetryOnly>(&text).ok()?.telemetry
+    let path = server_config_path(state_dir);
+    let text = std::fs::read_to_string(&path).ok()?;
+    let parsed = match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(value) => match value.get("telemetry") {
+            None | Some(serde_json::Value::Null) => return None,
+            Some(raw) => serde_json::from_value(raw.clone()).map_err(|e| e.to_string()),
+        },
+        Err(_) if !text.contains("\"telemetry\"") => return None,
+        Err(error) => Err(error.to_string()),
+    };
+    Some(parsed.unwrap_or_else(|error| {
+        tracing::warn!(
+            path = %path.display(),
+            %error,
+            "server-config telemetry is not {{\"enabled\": true|false}}, telemetry is off"
+        );
+        TelemetryConfig { enabled: false }
+    }))
 }
 
 /// Resolved self-update settings. When the config file exists it is
@@ -460,3 +474,7 @@ pub fn schedule_self_restart(reason: &'static str) {
         }
     });
 }
+
+#[cfg(test)]
+#[path = "server_config_file_tests.rs"]
+mod tests;
