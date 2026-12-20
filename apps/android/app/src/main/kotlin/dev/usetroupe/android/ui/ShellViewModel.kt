@@ -174,7 +174,10 @@ class ShellViewModel(
                 if (chatId != null) _nav.tryEmit(ShellNav.Copy(chatId))
             }
             ShellEvent.CloseChat -> {
-                (actions?.chatId ?: onScreen.value)?.let(::close)
+                (actions?.chatId ?: onScreen.value)?.let { chatId ->
+                    close(chatId)
+                    forgetLastChat(chatId)
+                }
                 _nav.tryEmit(ShellNav.CloseChat)
             }
             ShellEvent.ReloadChat -> _nav.tryEmit(ShellNav.ReloadChat)
@@ -211,8 +214,17 @@ class ShellViewModel(
             return
         }
         if (onScreen.value == chatId) _nav.tryEmit(ShellNav.CloseChat)
+        forgetLastChat(chatId)
         viewModelScope.launch {
             if (workspace.deleteChat(SessionId(chatId)) is DeleteResult.Failed) toast(DELETE_FAILED, error = true)
+        }
+    }
+
+    /** A closed or deleted chat is not the one a relaunch puts back on screen. */
+    private fun forgetLastChat(chatId: String) {
+        viewModelScope.launch {
+            val place = lastPlace.load()
+            if (place.chatId == chatId) lastPlace.save(place.copy(chatId = null))
         }
     }
 

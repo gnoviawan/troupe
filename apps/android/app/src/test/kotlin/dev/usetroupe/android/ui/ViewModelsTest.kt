@@ -263,7 +263,8 @@ class ViewModelsTest {
     @Test
     fun deletingTheChatOnScreenLeavesItAndDropsTheRow() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
-        val vm = shell(ws)
+        val place = InMemoryLastPlaceStore(LastPlace(hostId = Fixtures.HOST_A, chatId = "c2"))
+        val vm = shell(ws, place = place)
         val navs = mutableListOf<ShellNav>()
         backgroundScope.launch { vm.nav.collect { navs += it } }
         vm.setChatOnScreen("c2")
@@ -276,6 +277,7 @@ class ViewModelsTest {
         assertEquals(listOf<ShellNav>(ShellNav.CloseChat), navs)
         assertNull(vm.state.value.confirm)
         assertFalse(vm.state.value.chats.any { it.id == "c2" })
+        assertNull(place.load().chatId)
     }
 
     @Test
@@ -296,7 +298,8 @@ class ViewModelsTest {
     @Test
     fun closingAChatEndsItsSessionAndLeavesTheScreen() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
-        val vm = shell(ws)
+        val place = InMemoryLastPlaceStore(LastPlace(hostId = Fixtures.HOST_A, chatId = "c1"))
+        val vm = shell(ws, place = place)
         val navs = mutableListOf<ShellNav>()
         backgroundScope.launch { vm.nav.collect { navs += it } }
         vm.setChatOnScreen("c1")
@@ -307,6 +310,7 @@ class ViewModelsTest {
         runCurrent()
         assertEquals(listOf("c1"), ws.closes)
         assertEquals(listOf<ShellNav>(ShellNav.CloseChat), navs)
+        assertNull(place.load().chatId)
     }
 
     @Test
@@ -351,8 +355,12 @@ class ViewModelsTest {
         assertTrue(vm.state.value.toast?.error == true)
     }
 
-    private fun TestScope.shell(ws: FakeWorkspace, sessions: FakeSessions = FakeSessions(ws)): ShellViewModel {
-        val vm = ShellViewModel(sessions, FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
+    private fun TestScope.shell(
+        ws: FakeWorkspace,
+        sessions: FakeSessions = FakeSessions(ws),
+        place: InMemoryLastPlaceStore = InMemoryLastPlaceStore(),
+    ): ShellViewModel {
+        val vm = ShellViewModel(sessions, FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), place, clock = { Fixtures.NOW })
         backgroundScope.launch { vm.state.collect {} }
         runCurrent()
         return vm
