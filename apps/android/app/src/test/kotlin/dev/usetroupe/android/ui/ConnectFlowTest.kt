@@ -217,6 +217,16 @@ class ConnectFlowTest {
     }
 
     @Test
+    fun theConnectedScreenReadsConnectingUntilTheLinkIsKnown() = runTest(main.dispatcher) {
+        val (vm, _, _) = studio(LinkState.PolicyOff)
+        // The route leaves on null, so the value it reads before the first emission is never null.
+        assertEquals(PairedUiState.Connecting("Studio"), vm.paired.value)
+        backgroundScope.launch { vm.paired.collect {} }
+        runCurrent()
+        assertNull(vm.paired.value)
+    }
+
+    @Test
     fun theConnectedScreenWaitsForApprovalThenOpensChats() = runTest(main.dispatcher) {
         val (vm, _, sessions) = studio(LinkState.Connecting)
         backgroundScope.launch { vm.paired.collect {} }

@@ -277,10 +277,16 @@ class HostsViewModel(
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** The connected screen (a-paired) for the shown host; null when a cover takes over. */
-    val paired: StateFlow<PairedUiState?> = shown.map { s ->
-        val fallback = hosts.hosts.value.orEmpty().firstOrNull { !it.archived }?.name ?: ConnectText.YOUR_COMPUTER
-        ConnectMapping.paired(s, fallback)
-    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    /**
+     * Null means the link needs the user and the connected screen leaves. Until the link is
+     * known the screen reads Connecting: a null start would pop it before the first emission.
+     */
+    val paired: StateFlow<PairedUiState?> = shown.map { s -> ConnectMapping.paired(s, pairedFallbackName()) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PairedUiState.Connecting(pairedFallbackName()))
+
+    private fun pairedFallbackName(): String =
+        hosts.hosts.value.orEmpty().firstOrNull { !it.archived }?.name ?: ConnectText.YOUR_COMPUTER
 
     /** Fills the offline screen with the host's cached chats; read only while it shows. */
     private fun withCachedChats(host: SavedHost, cover: HostCover.Offline): Flow<HostCover> = combine(

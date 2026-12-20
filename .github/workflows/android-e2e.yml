@@ -373,7 +373,7 @@ jobs:
           done
           status=0
           python3 -I apps/android/e2e/summarize.py --shards "${dirs[@]}" >"$merged/summary.md" || status=$?
-          cat "$merged/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$merged/summary.md" | tee -a "$GITHUB_STEP_SUMMARY"
           exit $status
 
       - name: Upload screenshots
