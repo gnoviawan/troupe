@@ -1,7 +1,7 @@
 import { memo, useMemo } from 'react'
 import { useAgentChatProjectSignals } from '@/hooks/use-agent-chat-attention'
 import { leaveQuickChatView } from '@/lib/no-project-chat'
-import { useAgentChatLifetimeStore } from '@/stores/agent-chat-lifetime-store'
+import { openChatInOtherProject } from '@/lib/open-agent-chat'
 import { useSidebarLayout } from '@/stores/sidebar-layout-store'
 import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
@@ -102,9 +102,8 @@ export function attentionOutsideRows(
 
 /**
  * Opens a needs-you chat the list does not show. The active project gets a
- * tab. Another project retains the session, then focuses it, then opens:
- * chat restore only shows a focused session that is in the retained set
- * (`open-agent-chat.ts`).
+ * tab. Another project opens with the chat on screen in one press
+ * (`openChatInOtherProject` in `open-agent-chat.ts`).
  */
 function openOutsideNeedsYou(
   projectId: string,
@@ -119,9 +118,7 @@ function openOutsideNeedsYou(
     useWorkspaceStore.getState().addAgentChatTab(sessionId)
     return
   }
-  const lifetime = useAgentChatLifetimeStore.getState()
-  lifetime.retainProjectChats(projectId, [sessionId])
-  lifetime.requestFocus(projectId, sessionId)
+  openChatInOtherProject(projectId, sessionId, 'project-rail.needs-you')
   openProject()
 }
 

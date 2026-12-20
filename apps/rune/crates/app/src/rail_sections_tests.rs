@@ -161,6 +161,70 @@ fn a_folded_section_drops_its_rows_from_up_and_down() {
     assert!(rows.keys().iter().all(|k| !k.starts_with("project-item-") && !k.starts_with("rail-chat-")), "{:?}", rows.keys());
 }
 
+/// The app's real poll, as a frame runs it after input (the test runtime has none of its own).
+fn poll(rt: &mut Runtime<State>) {
+    let now = rt.state.now + 0.1;
+    rt.update_if(|s, tx| {
+        crate::poll(s, now, tx);
+        true
+    });
+    rt.frame(now);
+}
+
+/// Every call about `project` sent from `from` on (its workspace record and terminals),
+/// answered empty, then the app's poll.
+fn answer_project_reads(rt: &mut Runtime<State>, from: usize, project: &str) {
+    let calls: Vec<u64> = rt.state.session.sync.sent[from..]
+        .iter()
+        .filter_map(|c| match c {
+            client::ws::Command::Call { call, payload, .. } if payload.to_string().contains(project) => Some(*call),
+            _ => None,
+        })
+        .collect();
+    for call in calls {
+        rt.update(move |s, _| s.apply(crate::tests::read_reply(call, Value::Null)));
+    }
+    poll(rt);
+    settle(rt);
+}
+
+fn chat_tab_open(s: &State, id: &str) -> bool {
+    model::workspace::leaves(s.session.workspace.root())
+        .iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .any(|tab| matches!(tab, model::workspace::Tab::AgentChat { session_id, .. } if session_id == id))
+}
+
+/// QA 2026-12-20: a press on a folded header's pill for a chat in another project opened only
+/// that project; a second press opened the chat. One press opens it.
+#[test]
+fn a_folded_headers_pill_opens_another_projects_waiting_chat_in_one_press() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    let chats = json!([
+        { "sessionId": "chat-a", "projectId": "p-a", "title": "Alpha", "lastActivityAt": 2.0 },
+        { "sessionId": "chat-b", "projectId": "p-b", "title": "Beta waits", "lastActivityAt": 1.0 }
+    ]);
+    s.apply(Output::Reply { call: 6, result: Ok(Some(chats)) });
+    activity(&mut s, json!({ "chat-b": record(true, true, Some("p-b")) }));
+    assert_eq!(s.session.workspace.project(), Some("p-a"));
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, "rail-section-toggle-projects");
+    settle(&mut rt);
+
+    let from = rt.state.session.sync.sent.len();
+    tap(&mut rt, "rail-section-needs-you-projects");
+    poll(&mut rt);
+    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-b"));
+    let next = rt.state.session.sync.sent.len();
+    answer_project_reads(&mut rt, from, "p-b");
+    // A read the first answers started (the record, then its terminals).
+    answer_project_reads(&mut rt, next, "p-b");
+    assert_eq!(rt.state.session.workspace.project(), Some("p-b"));
+    assert!(chat_tab_open(&rt.state, "chat-b"), "the waiting chat opened with its project");
+}
+
 /// A needs-you quick chat is mid-turn too: the folded header shows the spinner with its pill,
 /// as React's does.
 #[test]
