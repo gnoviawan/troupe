@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -80,6 +81,11 @@ import dev.usetroupe.android.feature.projects.shell.ShellUiState
 import dev.usetroupe.android.feature.projects.shell.StubTabScreen
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
+import dev.usetroupe.android.feature.projects.terminal.SnapshotsScreen
+import dev.usetroupe.android.feature.projects.terminal.TerminalSessionScreen
+import dev.usetroupe.android.feature.projects.terminal.TerminalsScreen
+import dev.usetroupe.android.ui.TerminalNav
+import dev.usetroupe.android.ui.TerminalViewModel
 import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsScreen
 import dev.usetroupe.android.ui.ChatNav
@@ -104,6 +110,7 @@ class AppViewModels(
     val chat: ChatViewModel,
     val launcher: LauncherViewModel,
     val settings: SettingsViewModel,
+    val terminal: TerminalViewModel,
 )
 
 /** Copy the app adds around the feature screens. */
@@ -215,6 +222,24 @@ fun TroupeApp(
         }
         launch { vms.settings.clipboard.collect { copy(context, it) } }
         launch {
+            vms.terminal.nav.collect { nav ->
+                when (nav) {
+                    is TerminalNav.OpenSession ->
+                        tabs = tabs.edit(Tab.Terminal) { BackStack.push(it, Route.TerminalSession(nav.terminalId)) }
+                    is TerminalNav.ReplaceSession ->
+                        tabs = tabs.edit(Tab.Terminal) { it.dropLastWhile { r -> r is Route.TerminalSession } + Route.TerminalSession(nav.terminalId) }
+                    TerminalNav.Back -> tabs = tabs.edit(Tab.Terminal, BackStack::pop)
+                    TerminalNav.OpenSnapshots -> tabs = tabs.edit(Tab.Terminal) { BackStack.push(it, Route.TerminalSnapshots) }
+                    TerminalNav.OpenProjects -> vms.shell.onEvent(ShellEvent.OpenProjects)
+                    is TerminalNav.Copy -> copy(context, nav.text)
+                    is TerminalNav.NewChat -> {
+                        vms.launcher.open(nav.projectId, nav.draft)
+                        tabs = tabs.copy(current = Tab.Chats).edit(Tab.Chats) { BackStack.push(it, Route.Launcher(nav.projectId)) }
+                    }
+                }
+            }
+        }
+        launch {
             vms.launcher.nav.collect { nav ->
                 val onLauncher = tabs.visible.lastOrNull() is Route.Launcher
                 when (nav) {
@@ -312,6 +337,11 @@ fun TroupeApp(
                             SettingsScreen(state, vms.settings::onEvent)
                         }
                         is Route.Subagent -> SubagentPane(vms.chat, route, onBack = pop)
+                        is Route.TerminalSession -> TerminalSessionPane(vms.terminal, route.terminalId)
+                        Route.TerminalSnapshots -> {
+                            val state by vms.terminal.snapshots.collectAsStateWithLifecycle()
+                            SnapshotsScreen(state, vms.terminal::onSnapshots)
+                        }
                         is Route.Diff -> DiffPane(vms.chat, route) { event ->
                             when (event) {
                                 FileDiffEvent.Back -> pop()
@@ -370,7 +400,27 @@ private fun TabRootPane(
     val tabBar = @Composable { TroupeTabBar(current = tab, attentionCount = shell.attentionCount, onSelect = onSelectTab) }
     when (tab) {
         Tab.Chats -> HomeRoute(vms, shell, onShell, tabBar)
+        Tab.Terminal -> {
+            val state by vms.terminal.list.collectAsStateWithLifecycle()
+            TerminalsScreen(state, vms.terminal::onList, tabBar)
+        }
         else -> StubTabScreen(tab = tab, state = shell, onEvent = onShell, tabBar = tabBar)
+    }
+}
+
+/** One terminal full screen. Until its session is open here the screen is blank. */
+@Composable
+private fun TerminalSessionPane(vm: TerminalViewModel, terminalId: String) {
+    DisposableEffect(terminalId) {
+        vm.show(terminalId)
+        onDispose { vm.hide(terminalId) }
+    }
+    val state by vm.session.collectAsStateWithLifecycle()
+    val session = state
+    if (session == null || session.id != terminalId) {
+        Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background))
+    } else {
+        TerminalSessionScreen(session, vm::onSession)
     }
 }
 

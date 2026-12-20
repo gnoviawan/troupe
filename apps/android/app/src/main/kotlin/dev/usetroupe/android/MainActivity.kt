@@ -27,6 +27,7 @@ import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellViewModel
+import dev.usetroupe.android.ui.TerminalViewModel
 import kotlinx.coroutines.launch
 
 /**
@@ -52,9 +53,10 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(dark) { followTheme(dark) }
             TroupeTheme(dark = dark) {
                 val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats) }
+                val shellVm = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState) }
                 val vms = AppViewModels(
                     hosts = hostsVm,
-                    shell = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState) },
+                    shell = shellVm,
                     chat = viewModel { ChatViewModel(c.sessions, c.appState) },
                     launcher = viewModel { LauncherViewModel(c.sessions) },
                     settings = viewModel {
@@ -66,6 +68,7 @@ class MainActivity : ComponentActivity() {
                             connectionReport = { ConnectionReport.build(c.hosts, c.sessions) },
                         )
                     },
+                    terminal = viewModel { TerminalViewModel(c.sessions, c.terminals, c.terminalNotes, shellVm.state) },
                 )
                 LaunchedEffect(hostsVm) {
                     hosts = hostsVm

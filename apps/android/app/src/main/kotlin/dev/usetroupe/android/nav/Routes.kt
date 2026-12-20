@@ -43,6 +43,12 @@ sealed interface Route {
     /** A subagent of [chatId], drawn as a chat of its own; [toolCallId] is its dispatch card. */
     data class Subagent(val chatId: String, val toolCallId: String) : Route
 
+    /** One terminal full screen, on the Terminal tab's stack. */
+    data class TerminalSession(val terminalId: String) : Route
+
+    /** The project's snapshots, on the Terminal tab's stack. */
+    data object TerminalSnapshots : Route
+
     /** One changed file of [chatId] full screen; [subagentId] scopes the file list to a subagent's. */
     data class Diff(val chatId: String, val path: String, val subagentId: String? = null) : Route
 
@@ -81,6 +87,8 @@ sealed interface Route {
             Settings -> "settings"
             is Subagent -> "subagent:${parts(route.chatId, route.toolCallId)}"
             is Diff -> "diff:${parts(route.chatId, route.path, route.subagentId.orEmpty())}"
+            is TerminalSession -> "terminal:${route.terminalId}"
+            TerminalSnapshots -> "terminal-snapshots"
         }
 
         fun decode(value: String): Route? = when {
@@ -97,6 +105,8 @@ sealed interface Route {
             value == "manual-url" -> ManualUrl
             value == "settings" -> Settings
             value.startsWith("subagent:") -> split(value.removePrefix("subagent:"), 2)?.let { (chat, call) -> Subagent(chat, call) }
+            value == "terminal-snapshots" -> TerminalSnapshots
+            value.startsWith("terminal:") -> value.removePrefix("terminal:").takeIf { it.isNotEmpty() }?.let(::TerminalSession)
             value.startsWith("diff:") -> split(value.removePrefix("diff:"), 3)?.let { (chat, path, sub) -> Diff(chat, path, sub.ifEmpty { null }) }
             else -> null
         }

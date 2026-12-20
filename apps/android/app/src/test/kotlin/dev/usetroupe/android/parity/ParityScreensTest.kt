@@ -31,6 +31,9 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import dev.usetroupe.android.terminal.InMemoryTerminalNotes
+import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.ui.TerminalViewModel
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,9 +60,10 @@ class ParityScreensTest {
         val places = InMemoryLastPlaceStore(place)
         private val sessions = FakeSessions(fixture.workspace())
         private val hosts = FakeHostsPort(saved = fixture.hosts, signedIn = true)
+        private val shell = ShellViewModel(sessions, hosts, places, clock = { fixture.now })
         val vms = AppViewModels(
             hosts = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { fixture.now }),
-            shell = ShellViewModel(sessions, hosts, places, clock = { fixture.now }),
+            shell = shell,
             chat = ChatViewModel(sessions, places, clock = { fixture.now }, compute = Dispatchers.Main.immediate),
             launcher = LauncherViewModel(sessions),
             settings = SettingsViewModel(
@@ -68,6 +72,7 @@ class ParityScreensTest {
                 InMemoryAppearanceSettings(),
                 AboutThisPhone("Pixel 9", "0.1.0-staging"),
             ) { "" },
+            terminal = TerminalViewModel(sessions, TerminalPort.None, InMemoryTerminalNotes(), shell.state, clock = { fixture.now }),
         )
     }
 

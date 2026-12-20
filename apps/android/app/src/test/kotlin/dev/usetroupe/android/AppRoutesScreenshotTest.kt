@@ -32,6 +32,9 @@ import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellViewModel
 import kotlinx.coroutines.Dispatchers
+import dev.usetroupe.android.terminal.InMemoryTerminalNotes
+import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.ui.TerminalViewModel
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,9 +59,10 @@ class AppRoutesScreenshotTest {
         place: LastPlace = LastPlace(),
     ) {
         val places = InMemoryLastPlaceStore(place)
+        private val shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW })
         val vms = AppViewModels(
             hosts = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { Fixtures.NOW }),
-            shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW }),
+            shell = shell,
             chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             launcher = LauncherViewModel(sessions),
             settings = SettingsViewModel(
@@ -67,6 +71,7 @@ class AppRoutesScreenshotTest {
                 InMemoryAppearanceSettings(),
                 AboutThisPhone("Pixel 9", "0.1.0-staging"),
             ) { "" },
+            terminal = TerminalViewModel(sessions, TerminalPort.None, InMemoryTerminalNotes(), shell.state, clock = { Fixtures.NOW }),
         )
     }
 

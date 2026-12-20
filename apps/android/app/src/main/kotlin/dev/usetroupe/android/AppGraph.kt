@@ -9,6 +9,9 @@ import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.SessionPort
+import dev.usetroupe.android.terminal.InMemoryTerminalNotes
+import dev.usetroupe.android.terminal.TerminalNotes
+import dev.usetroupe.android.terminal.TerminalPort
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -28,6 +31,12 @@ interface AppGraph {
 
     /** Chats cached on this device, for the offline host screen. */
     val offlineChats: OfflineChats get() = OfflineChats.None
+
+    /** Each computer's terminals for the Terminal tab; the benchmark graphs have none. */
+    val terminals: TerminalPort get() = TerminalPort.None
+
+    /** Terminal names, typed commands and snapshots kept on this phone. */
+    val terminalNotes: TerminalNotes get() = InMemoryTerminalNotes()
 
     /** Light or dark, from Preferences. */
     val appearance: AppearanceSettings get() = DefaultAppearance
