@@ -224,3 +224,49 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    /// From 77a056485 (#2957): folding or unfolding projects holds for each one named, in the
+    /// same op, even a project with no entry yet. It used to skip a project with no entry, so its
+    /// fold was lost. Every other project keeps its entry.
+    #[test]
+    fn a_fold_holds_for_every_named_project(
+        layout in layout(),
+        fold in ids(&PROJECTS),
+        collapsed in any::<bool>(),
+    ) {
+        let mut folded = layout.clone();
+        apply(&mut folded, &Op::FoldProjects { ids: fold.clone(), collapsed: Some(collapsed) });
+        for id in &fold {
+            prop_assert_eq!(folded.projects.get(id).and_then(|entry| entry.collapsed), Some(collapsed), "{}", id);
+        }
+        for id in PROJECTS.iter().filter(|id| !fold.iter().any(|f| f == *id)) {
+            prop_assert_eq!(folded.projects.get(*id), layout.projects.get(*id), "{}", id);
+        }
+    }
+
+    /// From 77a056485 (#2957): dropping the fold of projects leaves focus mode to decide, and
+    /// leaves no entry that holds nothing: a project with a place keeps it, any other loses its
+    /// entry. Every other project keeps its entry.
+    #[test]
+    fn dropping_a_fold_leaves_no_empty_entry(layout in layout(), fold in ids(&PROJECTS)) {
+        let mut dropped = layout.clone();
+        apply(&mut dropped, &Op::FoldProjects { ids: fold.clone(), collapsed: None });
+        for id in &fold {
+            let before = layout.projects.get(id);
+            let after = dropped.projects.get(id);
+            match before.and_then(|entry| entry.key.as_ref()) {
+                Some(key) => {
+                    let after = after.expect("a placed project keeps its entry");
+                    prop_assert_eq!(after.key.as_ref(), Some(key));
+                    prop_assert_eq!(&after.group_id, &before.expect("placed").group_id);
+                    prop_assert_eq!(after.collapsed, None);
+                }
+                None => prop_assert!(after.is_none(), "{} kept {:?}", id, after),
+            }
+        }
+        for id in PROJECTS.iter().filter(|id| !fold.iter().any(|f| f == *id)) {
+            prop_assert_eq!(dropped.projects.get(*id), layout.projects.get(*id), "{}", id);
+        }
+    }
+}
