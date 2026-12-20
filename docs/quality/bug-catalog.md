@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 34, tested 20, todo 807.
+Progress on rows that aren't skipped: no property 2, partial 35, tested 20, todo 806.
 
 ## Rows
 
@@ -288,7 +288,7 @@ Progress on rows that aren't skipped: no property 2, partial 34, tested 20, todo
 | `c3dd37f95` | 2026-11-25 | #2078 | antigravity | in scope | todo |  |  | fix(antigravity): stop reading quota through Google's Cloud Code API (#2078) |
 | `3ec4c4801` | 2026-11-24 | #2055 | acp | in scope | todo |  |  | fix(acp): install Google Antigravity on Linux by raising the archive download cap (#2055) |
 | `afd89301e` | 2026-11-24 | #2050 | antigravity-accounts | needs review | todo |  |  | fix(antigravity-accounts): gate the unix-only BRAIN test constant so Windows clippy passes (#2050) |
-| `7713a20ee` | 2026-11-24 | #2040 | rune | in scope | todo |  |  | fix(rune): re-record the acp vectors after #2032 and port the Antigravity plan limit (R6a-4) (#2040) |
+| `7713a20ee` | 2026-11-24 | #2040 | rune | in scope | partial | an agent error counts as a plan limit only for its own agent (an Antigravity chat only Antigravity's quota_exhausted, any other chat never an Antigravity error), and the rejected rate limit resets in whole seconds only for an Antigravity limit with a positive resetsAt (tested). Re-recording the vectors: not a behavior | `a_plan_limit_counts_only_for_its_own_agent`, `a_rejected_rate_limit_resets_when_the_antigravity_limit_does` in `apps/rune/crates/model/src/acp/agents_props_tests.rs` | fix(rune): re-record the acp vectors after #2032 and port the Antigravity plan limit (R6a-4) (#2040) |
 | `80b2cc683` | 2026-11-24 | #1984 | mcp | in scope | todo |  |  | fix(mcp): give automation\_apply\_ops ops items a typed schema (#1984) |
 | `9bc4cae6c` | 2026-11-24 | #1990 | parity | skipped | tooling/scripts only |  |  | fix(parity): mark any perceptual difference needs-review and make the React reference deterministic (#1990) |
 | `f602de936` | 2026-11-23 | #1978 | editor | needs Rune check | todo |  |  | fix(editor): show markdown images from local paths and in table cells (#1978) |

@@ -766,3 +766,7 @@ fn browser_prompt(capture: &EarlyBrowserOpen) -> Value {
     }
     prompt
 }
+
+#[cfg(test)]
+#[path = "agents_props_tests.rs"]
+mod props_tests;
