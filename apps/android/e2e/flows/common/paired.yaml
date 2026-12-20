@@ -1,14 +1,18 @@
-# A fresh install paired over http://10.0.2.2 with plain LAN connections allowed,
-# ending on Home (the computer chip is on screen).
+# A fresh install paired over http://10.0.2.2 with plain LAN connections allowed: the
+# connected screen, then "Open chats" to Home (the computer chip is on screen).
 appId: ${APP_ID}
 ---
 - runFlow: launch-fresh.yaml
 - runFlow: enable-cleartext.yaml
 - runFlow: pair-with-link.yaml
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "(?s).*is connected.*"
     timeout: 60000
 - runScript:
     file: ../scripts/mark.js
     env:
       MARK: paired
+- tapOn: "Open chats"
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 30000

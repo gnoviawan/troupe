@@ -207,9 +207,9 @@ class ViewModelsTest {
         backgroundScope.launch { vm.cover.collect {} }
 
         sessions.setLink(LinkState.Reconnecting(attempt = 1))
-        advanceTimeBy(9_000)
+        advanceTimeBy(29_000)
         runCurrent()
-        assertEquals("a short drop keeps the shell", HostCover.None, vm.cover.value)
+        assertEquals("under 30 s the strip shows over the shell", HostCover.None, vm.cover.value)
 
         advanceTimeBy(1_001)
         runCurrent()

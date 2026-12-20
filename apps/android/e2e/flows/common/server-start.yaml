@@ -6,5 +6,5 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /server/start
 - extendedWaitUntil:
-    notVisible: "Offline - showing saved chats"
+    notVisible: "Saved on this phone"
     timeout: 90000

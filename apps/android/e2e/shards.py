@@ -1,0 +1,143 @@
+"""Splits the Maestro flows across the emulator jobs of `.github/workflows/android-e2e.yml`.
+
+The split lives in `shards.txt`, one flow per line: `<flow> <shard> <seconds>`. A shard runs
+its flows in file order. A flow in `flows/` that the file does not list still runs, on the
+shard with the fewest listed seconds, so a new flow is never skipped.
+
+    python3 -I shards.py plan [flow ...]      the job matrix as JSON; flows given = one job
+    python3 -I shards.py balance results.tsv... [--shards N]   (default 3)
+                                              a new shards.txt from measured flow times
+"""
+
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SHARDS_FILE = HERE / "shards.txt"
+UNMEASURED_S = 60
+# `balance ... > shards.txt` empties the file before it runs, so the count is not read from it.
+DEFAULT_SHARDS = 3
+# Lanes the workflow runs outside the emulator jobs.
+NOT_FLOWS = {"terminal-live"}
+# <flow>: <flow it must follow on the same shard>. dead-ui expects the seeded chat's agent to be
+# gone once its turn ends ("stopped" subagents), which holds only after chat-actions ran on the
+# same fixture; first on a fresh fixture its subagents still read working.
+RUNS_AFTER = {"dead-ui": "chat-actions"}
+# Flows that run first on their shard: chat-open reads the seeded chat's own reply, which a
+# flow that sends into that chat (send, stop, review, ...) replaces.
+RUNS_FIRST = {"chat-open"}
+
+HEADER = """\
+# Which emulator job of android-e2e.yml runs each Maestro flow: <flow> <shard> <seconds>.
+# Seconds are the flow's last measured CI time. A shard runs its flows in this order.
+# A flow missing here still runs, on the shard with the fewest listed seconds.
+# Keep dead-ui right after chat-actions on one shard, and chat-open first on its shard
+# (RUNS_AFTER and RUNS_FIRST in shards.py say why).
+# Rebalance from the results.tsv of a green run (the logs artifacts):
+#   python3 -I apps/android/e2e/shards.py balance results.tsv... > apps/android/e2e/shards.txt
+"""
+
+
+def read_shards() -> list[tuple[str, int, int]]:
+    rows = []
+    text = SHARDS_FILE.read_text() if SHARDS_FILE.exists() else ""
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        flow, shard, seconds = line.split()
+        rows.append((flow, int(shard), int(seconds)))
+    return rows
+
+
+def all_flows() -> list[str]:
+    return sorted(p.stem for p in (HERE / "flows").glob("*.yaml"))
+
+
+def assign() -> dict[int, list[str]]:
+    rows = read_shards()
+    shards: dict[int, list[str]] = {}
+    load: dict[int, int] = {}
+    for flow, shard, seconds in rows:
+        shards.setdefault(shard, []).append(flow)
+        load[shard] = load.get(shard, 0) + seconds
+    listed = {flow for flow, _, _ in rows}
+    for flow in all_flows():
+        if flow in listed:
+            continue
+        lightest = min(load, key=lambda s: (load[s], s))
+        print(f"::warning::{flow} is not in shards.txt; it runs on shard {lightest}", file=sys.stderr)
+        shards[lightest].append(flow)
+        load[lightest] += UNMEASURED_S
+    return dict(sorted(shards.items()))
+
+
+def plan(requested: list[str]) -> dict:
+    selected = [f for f in requested if f not in NOT_FLOWS]
+    if selected:
+        return {"include": [{"shard": "selected", "name": "selected flows", "flows": " ".join(selected)}]}
+    if requested:
+        return {"include": []}
+    shards = assign()
+    return {
+        "include": [
+            {"shard": str(n), "name": f"shard {n} of {len(shards)}", "flows": " ".join(flows)}
+            for n, flows in shards.items()
+        ]
+    }
+
+
+def balance(paths: list[str], count: int) -> str:
+    seconds: dict[str, int] = {}
+    for path in paths:
+        for line in Path(path).read_text().splitlines()[1:]:
+            parts = line.split("\t")
+            if len(parts) >= 3 and parts[2].isdigit():
+                seconds[parts[0]] = int(parts[2])
+    for flow, _, old in read_shards():
+        seconds.setdefault(flow, old)
+    for flow in all_flows():
+        seconds.setdefault(flow, UNMEASURED_S)
+    # A flow and the flows that must follow it are placed as one unit, in that order.
+    units: dict[str, list[str]] = {f: [f] for f in seconds if RUNS_AFTER.get(f) not in seconds}
+    for follower, leader in RUNS_AFTER.items():
+        if follower in seconds and leader in units:
+            units[leader].append(follower)
+    cost = {lead: sum(seconds[f] for f in unit) for lead, unit in units.items()}
+    # Longest first onto the lightest shard: within 4/3 of the best split.
+    load = {n: 0 for n in range(1, count + 1)}
+    placed: dict[int, list[str]] = {n: [] for n in load}
+    for lead in sorted(units, key=lambda f: (-cost[f], f)):
+        n = min(load, key=lambda s: (load[s], s))
+        placed[n] += units[lead]
+        load[n] += cost[lead]
+    for n in placed:
+        placed[n].sort(key=lambda f: f not in RUNS_FIRST)
+    lines = [HEADER]
+    for n, flows in placed.items():
+        lines.append(f"# shard {n}: {load[n]} s")
+        lines += [f"{flow} {n} {seconds[flow]}" for flow in flows]
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if args[:1] == ["plan"]:
+        print(json.dumps(plan(" ".join(args[1:]).split())))
+    elif args[:1] == ["balance"]:
+        rest = args[1:]
+        if "--shards" in rest:
+            i = rest.index("--shards")
+            count = int(rest[i + 1])
+            rest = rest[:i] + rest[i + 2 :]
+        else:
+            count = DEFAULT_SHARDS
+        sys.stdout.write(balance(rest, count))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

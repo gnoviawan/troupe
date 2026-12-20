@@ -19,7 +19,6 @@ import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.fakes.WorkFixtures
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.settings.SettingsCopy
-import dev.usetroupe.android.nav.AppCopy
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
@@ -123,12 +122,12 @@ class AppRoutesScreenshotTest {
     fun signInLight() = show(App(FakeHostsPort(), FakeSessions()), "01_sign_in_light", dark = false)
 
     @Test
-    fun noHosts() = show(App(FakeHostsPort(signedIn = true), FakeSessions()), "02_no_hosts_picker_dark")
+    fun noHosts() = show(App(FakeHostsPort(signedIn = true), FakeSessions()), "02_no_computers_dark")
 
     @Test
-    fun addHost() {
+    fun pairCode() {
         val app = App(FakeHostsPort(), FakeSessions())
-        show(app, "03_add_host_dark") { composeRule.onNodeWithText(AppCopy.PAIR_INSTEAD).performClick() }
+        show(app, "03_pair_code_dark") { composeRule.onNodeWithText("Pair with a code instead").performClick() }
     }
 
     @Test
@@ -251,7 +250,7 @@ class AppRoutesScreenshotTest {
     @Test
     fun chatWorkSubagent() {
         val app = workChat()
-        show(app, "17_chat_work_subagent_dark") {
+        show(app, "19_chat_work_subagent_dark") {
             openStripSegment("Subagents, ")
             composeRule.waitForIdle()
             app.vms.chat.onWork(WorkEvent.OpenSubagent(WorkFixtures.DISPATCH, listOf(WorkFixtures.DISPATCH)))
@@ -262,7 +261,7 @@ class AppRoutesScreenshotTest {
     @Test
     fun chatWorkSubagentBack() {
         val app = workChat()
-        show(app, "18_chat_work_subagent_back_dark") {
+        show(app, "20_chat_work_subagent_back_dark") {
             openStripSegment("Subagents, ")
             composeRule.waitForIdle()
             app.vms.chat.onWork(WorkEvent.OpenSubagent(WorkFixtures.DISPATCH, listOf(WorkFixtures.DISPATCH)))

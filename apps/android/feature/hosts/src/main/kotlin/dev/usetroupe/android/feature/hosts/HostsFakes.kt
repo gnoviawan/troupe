@@ -89,35 +89,44 @@ object HostsFakes {
         logCopied = true,
     )
 
-    val addHost: AddHostUiState = AddHostUiState()
+    // --- Getting connected (flow A): Studio, Pixel 8, code 482913, login gn ---------
+    private const val LOGIN = "gn"
+    private const val STUDIO = "Studio"
+    private const val PHONE = "Pixel 8"
+    private const val CODE = "482913"
+    private const val PAIRING_SECRET = "8bJ0m9cQx2rT4vW6yZ1aB3dE5fG7hI9jK0lM2nO4pQ6"
 
-    val addHostScanUnavailable: AddHostUiState = AddHostUiState(
-        scanAvailable = false,
-        scanUnavailableReason = "Needs a web address or same Wi-Fi. Devices signed in with GitHub don't need this.",
-    )
+    val signIn: ConnectSignInUiState = ConnectSignInUiState()
 
-    val manualUrl: ManualUrlUiState = ManualUrlUiState(value = "https://box.example.com")
+    val signInBusy: ConnectSignInUiState = ConnectSignInUiState(stage = ConnectGateStage.SigningIn)
 
-    val manualUrlError: ManualUrlUiState = ManualUrlUiState(
-        value = "box.example.com",
-        error = HostsCopy.ERROR_INVALID_ADDRESS,
-    )
+    val signInWaiting: ConnectSignInUiState = ConnectSignInUiState(stage = ConnectGateStage.WaitingInBrowser)
 
-    val manualUrlSubmitting: ManualUrlUiState = ManualUrlUiState(
-        value = "https://box.example.com",
-        submitting = true,
-    )
+    val signInError: ConnectSignInUiState = ConnectSignInUiState(error = HostsCopy.ERROR_CONNECT_UNREACHABLE)
 
-    val pairingCode: PairingCodeUiState = PairingCodeUiState(
-        code = "8bJ0m9cQx2rT4vW6yZ1aB3dE5fG7hI9jK0lM2nO4pQ6",
-        address = "https://box.example.com",
-    )
+    val noComputers: NoComputersUiState = NoComputersUiState(login = LOGIN)
 
-    val pairingCodeError: PairingCodeUiState = PairingCodeUiState(
-        code = "8bJ0",
-        address = "box.example.com",
-        addressError = HostsCopy.ERROR_INVALID_ADDRESS,
+    val noComputersArchived: NoComputersUiState = noComputers.copy(archived = archived)
+
+    val addComputer: AddHostUiState = AddHostUiState(login = LOGIN)
+
+    val addComputerServer: AddHostUiState = addComputer.copy(tab = AddComputerTab.Server)
+
+    val addComputerLink: AddHostUiState = addComputer.copy(tab = AddComputerTab.Link)
+
+    val pairingEntry: PairingCodeUiState = PairingCodeUiState()
+
+    val pairingEntryError: PairingCodeUiState = PairingCodeUiState(
+        value = "8bJ0",
         error = HostsCopy.ERROR_PAIRING_LINK_DAMAGED,
+    )
+
+    /** A bare code: the computer's address is asked for too. */
+    val pairingEntryAddress: PairingCodeUiState = PairingCodeUiState(
+        value = PAIRING_SECRET,
+        address = "studio",
+        askAddress = true,
+        addressError = HostsCopy.ERROR_INVALID_ADDRESS,
     )
 
     val scanRationale: ScanQrUiState = ScanQrUiState(
@@ -125,10 +134,7 @@ object HostsFakes {
         rationaleVisible = true,
     )
 
-    val scanDenied: ScanQrUiState = ScanQrUiState(
-        permission = CameraPermission.PermanentlyDenied,
-        error = null,
-    )
+    val scanDenied: ScanQrUiState = ScanQrUiState(permission = CameraPermission.PermanentlyDenied)
 
     val scanLive: ScanQrUiState = ScanQrUiState(
         permission = CameraPermission.Granted,
@@ -136,65 +142,48 @@ object HostsFakes {
         torchAvailable = true,
     )
 
-    val scanError: ScanQrUiState = ScanQrUiState(
-        permission = CameraPermission.Granted,
-        scanning = true,
-        torchAvailable = true,
-        error = HostsCopy.ERROR_PAIRING_LINK_UNTRUSTED,
-    )
+    val scanError: ScanQrUiState = scanLive.copy(error = HostsCopy.ERROR_PAIRING_LINK_UNTRUSTED)
+
+    val scanConnecting: ScanQrUiState = scanLive.copy(scanning = false, connecting = true)
 
     val scanUnavailable: ScanQrUiState = ScanQrUiState(
         permission = CameraPermission.Granted,
         cameraAvailable = false,
     )
 
-    val gateHosted: ConnectSignInUiState = ConnectSignInUiState(mode = ConnectGateMode.Hosted)
+    /** Waiting for 24 s; a getter so the timer starts from the moment a capture reads it. */
+    val pendingWaiting: DevicePendingUiState
+        get() = DevicePendingUiState(
+            status = DevicePendingStatus.Waiting,
+            hostName = STUDIO,
+            deviceName = PHONE,
+            approvalCode = CODE,
+            waitingSinceMs = System.currentTimeMillis() - 24_000,
+        )
 
-    val gateBusy: ConnectSignInUiState = ConnectSignInUiState(
-        mode = ConnectGateMode.Hosted,
-        stage = ConnectGateStage.SigningIn,
-    )
-
-    val gateWaiting: ConnectSignInUiState = ConnectSignInUiState(
-        mode = ConnectGateMode.Hosted,
-        stage = ConnectGateStage.WaitingInBrowser,
-    )
-
-    val gateWaitingError: ConnectSignInUiState = ConnectSignInUiState(
-        mode = ConnectGateMode.Hosted,
-        stage = ConnectGateStage.WaitingInBrowser,
-        error = HostsCopy.ERROR_CONNECT_UNREACHABLE,
-    )
-
-    val gateDirect: ConnectSignInUiState = ConnectSignInUiState(
-        mode = ConnectGateMode.Direct,
-        serverName = "box.example.com",
-    )
-
-    val gateDirectTokenError: ConnectSignInUiState = ConnectSignInUiState(
-        mode = ConnectGateMode.Direct,
-        serverName = "box.example.com",
-        token = "troupe_wrong",
-        error = HostsCopy.ERROR_TOKEN_INVALID,
-    )
-
-    val pendingWaiting: DevicePendingUiState = DevicePendingUiState(
-        status = DevicePendingStatus.Waiting,
-        approvalCode = "482913",
-    )
-
-    val pendingWaitingNoCode: DevicePendingUiState = DevicePendingUiState(
-        status = DevicePendingStatus.Waiting,
-        cancelling = true,
-    )
+    val pendingOtherWay: DevicePendingUiState
+        get() = pendingWaiting.copy(otherWayOpen = true)
 
     val pendingRejected: DevicePendingUiState = DevicePendingUiState(
         status = DevicePendingStatus.Rejected,
+        hostName = STUDIO,
+        deviceName = PHONE,
     )
 
-    val policyOff: RemotePolicyOffUiState = RemotePolicyOffUiState()
+    val policyOff: RemotePolicyOffUiState = RemotePolicyOffUiState(hostName = STUDIO)
 
-    val policyOffChecking: RemotePolicyOffUiState = RemotePolicyOffUiState(checking = true)
+    val policyOffChecking: RemotePolicyOffUiState = policyOff.copy(checking = true)
+
+    val pairedConnecting: PairedUiState = PairedUiState.Connecting(STUDIO)
+
+    val pairedConnected: PairedUiState = PairedUiState.Connected(STUDIO, viewOnly = false)
+
+    val pairedViewOnly: PairedUiState = PairedUiState.Connected(STUDIO, viewOnly = true)
+
+    val pairedWaiting: PairedUiState
+        get() = PairedUiState.Waiting(pendingWaiting)
+
+    val reconnectStrip: ReconnectStripUi = ReconnectStripUi(hostName = STUDIO, seconds = 15, staleSince = "9:40")
 
     val offlineChats: OfflineHostChatsUi = OfflineHostChatsUi(
         hostName = "webapp-16bf",
@@ -222,61 +211,22 @@ object HostsFakes {
         ),
     )
 
-    val offlineChatsReader: OfflineHostChatsUi = offlineChats.copy(
-        reader = CachedChatReaderUi(
-            id = "chat-1",
-            title = "[SUBAGENTS:60] Review the auth flow",
-            messages = listOf(
-                CachedMessageUi(CachedRole.User, "Review the auth flow with two reviewers"),
-                CachedMessageUi(
-                    CachedRole.Agent,
-                    "Both reviewers finished. The store has one stale selector; the host is clean.",
-                ),
-            ),
-        ),
-    )
-
-    val offlineChatsNeedsPairing: OfflineHostChatsUi = offlineChats.copy(
-        needsPairing = true,
-        chats = emptyList(),
-    )
-
-    val offlineChatsReconnecting: OfflineHostChatsUi = offlineChats.copy(reconnecting = true)
-
-    val offlineChatsLoading: OfflineHostChatsUi = OfflineHostChatsUi(hostName = "webapp-16bf", loading = true)
-
-    val offlineChatsEmpty: OfflineHostChatsUi = OfflineHostChatsUi(
-        hostName = "webapp-16bf",
-        loading = false,
-        chats = emptyList(),
-        archived = true,
-    )
-
-    val offlineChatsArchiveError: OfflineHostChatsUi = offlineChats.copy(
-        archiveError = HostsCopy.ERROR_ARCHIVE_STATE,
-    )
-
+    /** Laptop is off; Studio is online, so the strip offers it first. */
     val offlineScreen: OfflineHostUiState = OfflineHostUiState(
-        hostName = "webapp-16bf",
-        activeHostLabel = "webapp-16bf",
-        chats = offlineChats,
+        hostName = "Laptop",
+        why = OfflineWhy.Offline(lastSeenLabel = "2m"),
+        switchTo = HostRowUi(id = "host-studio", name = STUDIO, status = HostStatusWord.Online),
+        chats = offlineChats.copy(hostName = "Laptop", archived = null),
     )
 
-    val offlineScreenError: OfflineHostUiState = offlineScreen.copy(
-        error = HostsCopy.ERROR_ARCHIVE_STATE,
-        chats = offlineChatsArchiveError,
+    val offlineCantReach: OfflineHostUiState = OfflineHostUiState(
+        hostName = STUDIO,
+        why = OfflineWhy.CantReach(reason = null),
+        chats = offlineChats.copy(hostName = STUDIO, archived = null),
+        logCopied = true,
     )
 
-    val resumingBanner: ConnectionBannerUiState = ConnectionBannerUiState(resuming = true)
-
-    val reconnectingBanner: ConnectionBannerUiState = ConnectionBannerUiState(
-        resuming = true,
-        transport = TransportState.Reconnecting,
-    )
-
-    val hostOfflineBanner: ConnectionBannerUiState = ConnectionBannerUiState(
-        transport = TransportState.HostOffline,
-    )
+    val offlineNeedsPairing: OfflineHostUiState = offlineCantReach.copy(why = OfflineWhy.NeedsPairing, logCopied = false)
 
     val changesAvailable: DeviceChangesBannerUi = DeviceChangesBannerUi(
         status = ChangesRequestStatus.Available,

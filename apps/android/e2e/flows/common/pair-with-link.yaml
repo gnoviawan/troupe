@@ -1,15 +1,15 @@
-# Sign-in > "Pair a computer with a code instead" > "Enter pairing code", with a fresh
-# pairing link from the fixture (http://10.0.2.2:<port>/#pair=…&host=…&key=…).
+# Welcome > "Pair with a code instead" > the pairing field, with a fresh pairing link from
+# the fixture (http://10.0.2.2:<port>/#pair=…&host=…&key=…). Ends on Connect; the caller
+# waits for the connected screen.
 appId: ${APP_ID}
 ---
-- tapOn: "Pair a computer with a code instead"
-- tapOn: "Enter pairing code"
+- tapOn: "Pair with a code instead"
 - runScript:
     file: ../scripts/control.js
     env:
       PATH_AND_QUERY: /pair
       OUTPUT: pair
-- tapOn: "Paste pairing code"
+- tapOn: "Paste a link or code"
 - inputText: ${output.pair.link}
 - hideKeyboard
 - runScript:

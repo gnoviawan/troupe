@@ -54,8 +54,27 @@ gh run download <run-id> -n android-e2e-screenshots -D evidence/
 
 | Artifact                  | Contents                                                                                                                                                                       |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `android-e2e-screenshots` | `<flow>/<step>.png`: every `takeScreenshot` of every flow                                                                                                                      |
-| `android-e2e-logs`        | `summary.md`, `results.tsv`, `marks.jsonl`, `server.log`, `fixture.log`, and per flow `<flow>/logcat.txt` (tag `TroupeConn`), `<flow>/report.xml` and `<flow>/maestro/` (Maestro's command log, failure screenshot and view hierarchy) |
+| `android-e2e-screenshots` | `shard-<n>/<flow>/<step>.png`: every `takeScreenshot` of every flow, all shards                                                                                                 |
+| `android-e2e-logs`        | `shard-<n>/` per shard: `summary.md`, `results.tsv`, `suite-seconds.txt`, `marks.jsonl`, `server.log`, `fixture.log`, and per flow `<flow>/logcat.txt` (tag `TroupeConn`), `<flow>/report.xml` and `<flow>/maestro/` (Maestro's command log, failure screenshot and view hierarchy); `summary.md` at the top covers every shard |
+| `android-e2e-*-shard-<n>` | The same, for one shard, as its emulator job uploaded it                                                                                                                       |
+
+## Shards
+
+The flows run on three emulators at once, so each job stays under its 20 minute budget.
+`shards.txt` says which job runs each flow, one line per flow: `<flow> <shard> <seconds>`.
+The `plan` job turns it into the job matrix (`shards.py plan`). Each shard has its own
+emulator, server fixture and fresh app install, so a flow should not depend on another
+flow having run first. Two exceptions live in `shards.py`, and `balance` keeps them:
+dead-ui runs right after chat-actions on the same fixture (`RUNS_AFTER`), and chat-open runs
+first on its shard, before any flow sends into the seeded chat (`RUNS_FIRST`). The
+`Maestro flows summary` job merges every shard into one table and fails when any shard
+failed or left no results.
+
+- A flow that `shards.txt` does not list still runs, on the shard with the fewest listed
+  seconds, and the plan job warns about it.
+- To rebalance after adding flows, download the logs artifact of a green run and run
+  `python3 -I apps/android/e2e/shards.py balance shard-*/results.tsv > apps/android/e2e/shards.txt`.
+- A dispatch with `-f flows=<names>` runs only those flows, in one job.
 
 Each lane screenshot in `android-e2e-screenshots`:
 
@@ -88,6 +107,7 @@ Flows after the lanes:
 | -------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `chat-actions` | A chat row's Rename, Close and Delete; host default (M4)  | see the flow's header comment                                                                   |
 | `dead-ui`      | U01: a changed file opens its diff, a subagent opens as a chat, no row that does nothing | `diff`, `diff-next`, `subagent`, `subagent-back`, `more-sheet`, `switcher`, `drawer`; video `U01-review.mp4` in the logs artifact |
+| `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (saved chats), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
 
 ## Add a flow
 
@@ -108,8 +128,8 @@ Flows after the lanes:
    `<name>/<step>.png` in the screenshots artifact.
 4. Optional: list forbidden logcat lines in `flows/<name>.logcheck`, one extended regex
    per line. The flow fails if its `TroupeConn` log matches one.
-5. Any flow in `flows/` runs by default, after the ten lanes and `shell`. To run only the
-   new flow, use `-f flows=<name>`.
+5. Add a line for it to `shards.txt` (see Shards); an unlisted flow still runs, on the
+   lightest shard. To run only the new flow, use `-f flows=<name>`.
 
 Selector notes:
 - Maestro text selectors are regular expressions. They match an element's whole text

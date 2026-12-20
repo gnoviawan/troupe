@@ -68,7 +68,7 @@ import dev.usetroupe.android.core.design.keycap
  * The Chats tab (`#home`): the computer chip, search and the avatar; the large title; the project
  * chips; one list across projects in Needs you, Working and day sections; the one-line composer
  * and the tab bar. With no chat yet it shows the first-day welcome instead of chips and list.
- * The keyboard lifts the composer and hides the tab bar.
+ * The keyboard lifts the composer and hides the tab bar. [banner] sits under the app bar.
  */
 @Composable
 fun HomeScreen(
@@ -79,6 +79,7 @@ fun HomeScreen(
     accountInitials: String?,
     tabBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    banner: @Composable () -> Unit = {},
 ) {
     val colors = TroupeTheme.colors
     val firstDay = state.loaded && state.home.firstDay
@@ -89,6 +90,8 @@ fun HomeScreen(
             .statusBarsPadding(),
     ) {
         HomeAppBar(host = state.host, showSearch = !firstDay, accountInitials = accountInitials, onEvent = onEvent)
+        // The link's own line under the computer chip (the reconnect strip), drawn by the app.
+        banner()
         if (!firstDay) ShellLargeTitle(ShellTitles.CHATS)
         if (state.loaded && !firstDay) FilterChips(state.home.chips, onEvent)
         Box(Modifier.weight(1f).fillMaxWidth()) {
