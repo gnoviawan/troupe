@@ -163,6 +163,7 @@ impl State {
                         rt.has_frame = false;
                         rt.pending_frame = None;
                         rt.forget_moves();
+                        rt.annotate_drag = None;
                     }
                     step_session(
                         &mut self.browser.session,

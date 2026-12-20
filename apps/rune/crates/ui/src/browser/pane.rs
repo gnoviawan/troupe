@@ -31,7 +31,7 @@ pub enum KeyDisposition {
 }
 
 /// The box a box-drawing annotation tool drags, drawn by the pane over the page so it follows
-/// the pointer before the page's own box comes back in a frame. Its values are live: moving it
+/// the pointer instead of waiting for a screencast frame. Its values are live: moving it
 /// repaints the box without rebuilding the view.
 #[derive(Clone, Debug)]
 pub struct DragBox {

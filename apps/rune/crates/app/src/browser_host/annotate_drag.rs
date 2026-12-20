@@ -1,6 +1,7 @@
 //! The box a box-drawing annotation tool drags, drawn by the pane itself so it follows the
-//! pointer. The page's own box only moves once a forwarded move has gone through the host,
-//! Chromium and a screencast frame.
+//! pointer. The page overlay's box only moves once a forwarded move has gone through the host,
+//! Chromium and a screencast frame, so the pane tells the overlay to hide it
+//! (`set_host_drag_box`) and keeps the overlay's gesture and this one in step.
 
 use model::browser::{AnnotateTool, BrowserTab};
 use serde_json::Value;
@@ -81,6 +82,14 @@ impl State {
         };
         if let Some(drag) = rt.annotate_drag {
             rt.drag_box.set(drag.rect());
+        }
+    }
+
+    /// Drops the pane's drag box when the page's own gesture ends without a release: a tool
+    /// change, leaving annotate mode, or the document going away.
+    pub(super) fn browser_cancel_annotate_drag(&mut self, tab_id: &str) {
+        if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            rt.annotate_drag = None;
         }
     }
 }

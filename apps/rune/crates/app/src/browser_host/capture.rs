@@ -194,6 +194,7 @@ impl State {
         if self.browser_read_only(tab_id) {
             return;
         }
+        self.browser_cancel_annotate_drag(tab_id);
         step_session(
             &mut self.browser.session,
             SessionEvent::SetAnnotateMode(tab_id.to_owned(), true),
@@ -245,6 +246,7 @@ impl State {
 
     /// Leaves annotate mode; the overlay stays injected for the document but inactive.
     pub(crate) fn browser_exit_annotate(&mut self, tab_id: &str) {
+        self.browser_cancel_annotate_drag(tab_id);
         step_session(
             &mut self.browser.session,
             SessionEvent::SetAnnotateMode(tab_id.to_owned(), false),
@@ -254,6 +256,7 @@ impl State {
     }
 
     pub(crate) fn browser_select_annotation_tool(&mut self, tab_id: &str, tool: AnnotateTool) {
+        self.browser_cancel_annotate_drag(tab_id);
         step_session(
             &mut self.browser.session,
             SessionEvent::SetAnnotateTool(tab_id.to_owned(), tool),
@@ -464,6 +467,10 @@ impl State {
                 if let Some(rt) = self.browser.panes.get_mut(tab_id) {
                     rt.annotation_injected = true;
                 }
+                self.browser_annotation_command(
+                    tab_id,
+                    json!({ "type": "set_host_drag_box", "on": true }),
+                );
                 // The user may have exited annotate mode or switched tools
                 // while the injection round trip was in flight; the reply must
                 // apply the tab's current state, not the request's snapshot.
@@ -482,6 +489,7 @@ impl State {
             }
             Err(e) => {
                 log::warn!("[browser] annotation injection failed: {}", e.code);
+                self.browser_cancel_annotate_drag(tab_id);
                 step_session(
                     &mut self.browser.session,
                     SessionEvent::SetAnnotateMode(tab_id.to_owned(), false),

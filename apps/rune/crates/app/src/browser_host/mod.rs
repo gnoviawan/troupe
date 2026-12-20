@@ -501,6 +501,7 @@ impl State {
         self.browser_dialog_changed(tab_id);
         if new_document && let Some(rt) = self.browser.panes.get_mut(tab_id) {
             rt.annotation_injected = false;
+            rt.annotate_drag = None;
             rt.annotation_outbox_inflight = false;
             rt.page_takes_text = None;
             rt.guide_revision = None;
