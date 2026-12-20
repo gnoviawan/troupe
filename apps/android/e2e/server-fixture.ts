@@ -8,7 +8,11 @@
  * two projects, and one finished chat, then serves a small control API on 127.0.0.1 that the
  * Maestro flows call from `runScript` (`flows/scripts/*.js`):
  *
- *   POST /pair             a fresh pairing link for the emulator: {link, code, hostId, key}
+ *   POST /pair?access=view-only   a fresh pairing link for the emulator: {link, code, hostId, key}
+ *                          (access is full-control unless the query says view-only)
+ *   GET  /chats            the host's chat list: {chats: [{sessionId, title, projectId, ...}]}
+ *   POST /chats/create?prompt=   one more finished chat in alpha-app, made as the seeded one: {sessionId, title}
+ *   POST /chats/rename?sessionId=&title=   rename a chat as another device would
  *   POST /server/stop      kill the server (SIGTERM, then SIGKILL)
  *   POST /server/start     start it again on the same port and state
  *   POST /server/restart?downMs=10000   stop now, start after downMs, answer at once
@@ -306,7 +310,9 @@ class Fixture {
   }
 
   /** A fresh single-use code, as a link on the emulator's LAN base. */
-  async pairingLink(): Promise<{ link: string; code: string; hostId: string; key: string }> {
+  async pairingLink(
+    access: 'full-control' | 'view-only' = 'full-control'
+  ): Promise<{ link: string; code: string; hostId: string; key: string }> {
     const hostLocalToken = (await readFile(join(this.stateDir, 'host-local.token'), 'utf8')).trim()
     const ws = await Ws.open({ hostLocalToken, deviceId: 'android-e2e-operator' })
     try {
@@ -318,7 +324,7 @@ class Fixture {
         })
         this.tunnelSet = true
       }
-      const reply = await ws.request<{ url: string }>('pairing.create', { access: 'full-control' })
+      const reply = await ws.request<{ url: string }>('pairing.create', { access })
       const fields = new URLSearchParams(new URL(reply.url).hash.slice(1))
       const code = fields.get('pair')
       const hostId = fields.get('host')
@@ -326,8 +332,57 @@ class Fixture {
       if (!code || !hostId || !key) throw new Error(`pairing.create gave no code: ${reply.url}`)
       this.hostId = hostId
       const link = `${PUBLIC_BASE}/#pair=${code}&host=${hostId}&key=${key}`
-      note(`pairing link minted for ${hostId}`)
+      note(`${access} pairing link minted for ${hostId}`)
       return { link, code, hostId, key }
+    } finally {
+      ws.close()
+    }
+  }
+  /** One more finished chat in the first project, made the way `seed` makes the seeded one. */
+  async createChat(prompt: string): Promise<{ sessionId: string; title: string }> {
+    const ws = await Ws.open()
+    try {
+      const project = SEED.projects[0]
+      const spawned = await ws.request<{ agentId: string }>('spawn_agent', { config: SEED.agent, projectId: project.id }, 60_000)
+      const created = await ws.request<{ sessionId: string }>('create_session', {
+        agentId: spawned.agentId,
+        cwd: join(this.workspace, project.dir),
+        mcpServers: [],
+        ephemeral: false,
+        projectId: project.id
+      })
+      const turnId = randomUUID()
+      await ws.request('send_prompt', { agentId: spawned.agentId, sessionId: created.sessionId, text: prompt, turnId }, 60_000, turnId)
+      note(`created chat ${created.sessionId} in ${project.id}`)
+      return { sessionId: created.sessionId, title: prompt }
+    } finally {
+      ws.close()
+    }
+  }
+
+  /**
+   * `list_persisted_sessions` {} answers the host's `SessionIndexEntry[]`
+   * (`src-tauri/src/web/ws/sessions.rs` handle_list_persisted_sessions).
+   */
+  async chats(): Promise<Record<string, unknown>[]> {
+    const ws = await Ws.open()
+    try {
+      const reply = await ws.request<unknown>('list_persisted_sessions', {})
+      return Array.isArray(reply) ? (reply as Record<string, unknown>[]) : []
+    } finally {
+      ws.close()
+    }
+  }
+
+  /**
+   * `rename_session` {sessionId, title} answers {sessionId, title}; it is idempotent, so it goes
+   * without a command id (`src-tauri/src/web/ws/sessions.rs` handle_rename_session,
+   * `command_ledger/class.rs`).
+   */
+  async renameChat(sessionId: string, title: string): Promise<Record<string, unknown>> {
+    const ws = await Ws.open()
+    try {
+      return await ws.request('rename_session', { sessionId, title })
     } finally {
       ws.close()
     }
@@ -378,7 +433,22 @@ async function main(): Promise<void> {
               seededChat: fixture.seededChat
             })
           case 'POST /pair':
-            return json(await fixture.pairingLink())
+            return json(
+              await fixture.pairingLink(url.searchParams.get('access') === 'view-only' ? 'view-only' : 'full-control')
+            )
+          case 'POST /chats/create': {
+            const prompt = url.searchParams.get('prompt') ?? ''
+            if (!prompt) return json({ error: 'prompt is required' }, 400)
+            return json(await fixture.createChat(prompt))
+          }
+          case 'GET /chats':
+            return json({ chats: await fixture.chats() })
+          case 'POST /chats/rename': {
+            const sessionId = url.searchParams.get('sessionId') ?? ''
+            const title = url.searchParams.get('title') ?? ''
+            if (!sessionId || !title) return json({ error: 'sessionId and title are required' }, 400)
+            return json(await fixture.renameChat(sessionId, title))
+          }
           case 'POST /server/stop':
             await fixture.stop()
             return json({ serverUp: fixture.up })

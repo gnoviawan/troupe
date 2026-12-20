@@ -18,14 +18,20 @@ import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.hosts.ConnectSignInEvent
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
+import dev.usetroupe.android.feature.projects.shell.ShellSheet
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.session.LinkState
+import dev.usetroupe.android.core.data.domain.DeleteResult
 import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.data.domain.RenameResult
+import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.model.ProjectId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -186,6 +192,192 @@ class ViewModelsTest {
         vm.onEvent(ShellEvent.NewQuickChat)
         runCurrent()
         assertEquals(listOf(ShellNav.OpenChat("c2"), ShellNav.NewChat(null)), navs)
+    }
+
+    @Test
+    fun renamingAChatStoresTheTitleAndClosesTheSheet() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = shell(ws)
+        send(vm, ShellEvent.OpenChatActions("c2"))
+        val sheet = vm.state.value.sheet as ShellSheet.ChatActions
+        assertTrue(sheet.canRename)
+        assertTrue(sheet.canDelete)
+        send(vm, ShellEvent.StartRenameChat)
+        send(vm, ShellEvent.ChangeRenameDraft("  Dark mode everywhere "))
+        send(vm, ShellEvent.CommitRenameChat)
+        runCurrent()
+        assertEquals(listOf("c2" to "  Dark mode everywhere "), ws.renames)
+        assertNull(vm.state.value.sheet)
+        assertNull(vm.state.value.toast)
+    }
+
+    @Test
+    fun aBlankRenameOnlyEndsTheEditAndKeepsTheSheet() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = shell(ws)
+        send(vm, ShellEvent.OpenChatActions("c2"))
+        send(vm, ShellEvent.StartRenameChat)
+        send(vm, ShellEvent.ChangeRenameDraft("   "))
+        send(vm, ShellEvent.CommitRenameChat)
+        runCurrent()
+        assertTrue(ws.renames.isEmpty())
+        val sheet = vm.state.value.sheet as ShellSheet.ChatActions
+        assertFalse(sheet.renaming)
+        assertEquals("Add dark mode to settings", sheet.title)
+    }
+
+    @Test
+    fun closingTheSheetMidEditCommitsLikeABlur() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = shell(ws)
+        send(vm, ShellEvent.OpenChatActions("c2"))
+        send(vm, ShellEvent.StartRenameChat)
+        send(vm, ShellEvent.ChangeRenameDraft("Settings polish"))
+        send(vm, ShellEvent.CloseSheet)
+        runCurrent()
+        assertEquals(listOf("c2" to "Settings polish"), ws.renames)
+    }
+
+    @Test
+    fun aRefusedRenameShowsTheToast() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { renameResult = RenameResult.Failed("not_found", "persisted session not found") }
+        val vm = shell(ws)
+        rename(vm, "c2", "Nope")
+        assertEquals(ShellViewModel.RENAME_FAILED, vm.state.value.toast?.message)
+        assertTrue(vm.state.value.toast?.error == true)
+        send(vm, ShellEvent.DismissToast)
+        assertNull(vm.state.value.toast)
+    }
+
+    @Test
+    fun aRenameWithNoConnectionFailsAtOnce() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val sessions = FakeSessions(ws, LinkState.Reconnecting(attempt = 2))
+        val vm = shell(ws, sessions)
+        assertTrue("the row stays offline", vm.state.value.chats.first { it.id == "c2" }.canRename)
+        rename(vm, "c2", "Offline title")
+        assertTrue(ws.renames.isEmpty())
+        assertEquals(ShellViewModel.RENAME_FAILED, vm.state.value.toast?.message)
+    }
+
+    @Test
+    fun deletingTheChatOnScreenLeavesItAndDropsTheRow() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val place = InMemoryLastPlaceStore(LastPlace(hostId = Fixtures.HOST_A, chatId = "c2"))
+        val vm = shell(ws, place = place)
+        val navs = mutableListOf<ShellNav>()
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        vm.setChatOnScreen("c2")
+        send(vm, ShellEvent.OpenChatActions("c2"))
+        send(vm, ShellEvent.RequestDeleteChat("c2"))
+        assertEquals("Delete \u201CAdd dark mode to settings\u201D? This action cannot be undone.", vm.state.value.confirm?.message)
+        send(vm, ShellEvent.ConfirmDeleteChat)
+        runCurrent()
+        assertEquals(listOf("c2"), ws.deletes)
+        assertEquals(listOf<ShellNav>(ShellNav.CloseChat), navs)
+        assertNull(vm.state.value.confirm)
+        assertFalse(vm.state.value.chats.any { it.id == "c2" })
+        assertNull(place.load().chatId)
+    }
+
+    @Test
+    fun aRefusedDeleteKeepsTheRowAndShowsTheToast() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { deleteResult = DeleteResult.Failed("SESSION_DELETE_FAILED", "failed") }
+        val vm = shell(ws)
+        send(vm, ShellEvent.RequestDeleteChat("c2"))
+        send(vm, ShellEvent.CancelDeleteChat)
+        assertTrue(ws.deletes.isEmpty())
+        send(vm, ShellEvent.RequestDeleteChat("c2"))
+        send(vm, ShellEvent.ConfirmDeleteChat)
+        runCurrent()
+        assertEquals(listOf("c2"), ws.deletes)
+        assertTrue(vm.state.value.chats.any { it.id == "c2" })
+        assertEquals(ShellViewModel.DELETE_FAILED, vm.state.value.toast?.message)
+    }
+
+    @Test
+    fun closingAChatEndsItsSessionAndLeavesTheScreen() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val place = InMemoryLastPlaceStore(LastPlace(hostId = Fixtures.HOST_A, chatId = "c1"))
+        val vm = shell(ws, place = place)
+        val navs = mutableListOf<ShellNav>()
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        vm.setChatOnScreen("c1")
+        runCurrent()
+        send(vm, ShellEvent.OpenChatActions("c1"))
+        assertTrue((vm.state.value.sheet as ShellSheet.ChatActions).isOpen)
+        send(vm, ShellEvent.CloseChat)
+        runCurrent()
+        assertEquals(listOf("c1"), ws.closes)
+        assertEquals(listOf<ShellNav>(ShellNav.CloseChat), navs)
+        assertNull(place.load().chatId)
+    }
+
+    @Test
+    fun aViewOnlyDeviceGetsNoRenameOrDelete() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = shell(ws, FakeSessions(ws, LinkState.Connected(write = false)))
+        assertTrue(vm.state.value.chats.none { it.canRename || it.canDelete })
+        send(vm, ShellEvent.OpenChatActions("c2"))
+        val sheet = vm.state.value.sheet as ShellSheet.ChatActions
+        assertFalse(sheet.canRename)
+        assertFalse(sheet.canDelete)
+        vm.setChatOnScreen("c2")
+        send(vm, ShellEvent.CloseChat)
+        runCurrent()
+        assertTrue("a view-only close sends nothing", ws.closes.isEmpty())
+    }
+
+    @Test
+    fun anOlderChatCanBeDeletedButNotRenamed() = runTest(main.dispatcher) {
+        val older = Fixtures.chat("c9", "Imported long ago", project = null).copy(quick = false, legacy = true)
+        val ws = FakeWorkspace(chats = Fixtures.chats + older)
+        val vm = shell(ws)
+        val row = vm.state.value.chats.first { it.id == "c9" }
+        assertFalse(row.canRename)
+        assertTrue(row.canDelete)
+    }
+
+    @Test
+    fun settingTheHostDefaultToastsTheOutcome() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = shell(ws)
+        send(vm, ShellEvent.SetProjectDefault("p-api"))
+        runCurrent()
+        assertEquals(listOf("p-api"), ws.defaults)
+        assertEquals("\"billing-api\" is now the host default", vm.state.value.toast?.message)
+        assertFalse(vm.state.value.toast?.error == true)
+
+        ws.defaultResult = SetDefaultResult.Failed("not_found", "project not found")
+        send(vm, ShellEvent.SetProjectDefault("p-api"))
+        runCurrent()
+        assertEquals("Failed to set host default: project not found", vm.state.value.toast?.message)
+        assertTrue(vm.state.value.toast?.error == true)
+    }
+
+    private fun TestScope.shell(
+        ws: FakeWorkspace,
+        sessions: FakeSessions = FakeSessions(ws),
+        place: InMemoryLastPlaceStore = InMemoryLastPlaceStore(),
+    ): ShellViewModel {
+        val vm = ShellViewModel(sessions, FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), place, clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        runCurrent()
+        return vm
+    }
+
+    private suspend fun TestScope.rename(vm: ShellViewModel, chatId: String, title: String) {
+        send(vm, ShellEvent.OpenChatActions(chatId))
+        send(vm, ShellEvent.StartRenameChat)
+        send(vm, ShellEvent.ChangeRenameDraft(title))
+        send(vm, ShellEvent.CommitRenameChat)
+    }
+
+    /** One tap, then the state settles before the next (frames apart on a phone). */
+    private suspend fun TestScope.send(vm: ShellViewModel, event: ShellEvent) {
+        vm.onEvent(event)
+        runCurrent()
+        yield()
     }
 
     // ---- chat ------------------------------------------------------------------------------

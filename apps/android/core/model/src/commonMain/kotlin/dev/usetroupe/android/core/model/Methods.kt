@@ -20,7 +20,8 @@ class WsMethod<P, R> internal constructor(
 ) {
     /**
      * The request frame. Pass [commandId] on ledgered mutating requests (`send_prompt`,
-     * `respond_permission`, `create_session`, `spawn_agent`, `load_session`, `resume_session`);
+     * `respond_permission`, `create_session`, `spawn_agent`, `load_session`, `resume_session`,
+     * `close_session`);
      * on `send_prompt` it must equal the payload's `turnId`.
      */
     fun request(id: String, payload: P, commandId: CommandId? = null): WsRequest =
@@ -33,7 +34,10 @@ class WsMethod<P, R> internal constructor(
     override fun toString(): String = "WsMethod($type)"
 }
 
-/** The requests a v1 chat client sends: sign-in, watches, chat index, transcript, prompts, permissions, composer. */
+/**
+ * The requests a v1 chat client sends: sign-in, watches, chat index, transcript, prompts,
+ * permissions, composer, and the chat and project actions.
+ */
 object WsMethods {
     /** Legacy token sign-in; prefer [AuthenticateDevice]. */
     val Authenticate = WsMethod(
@@ -162,5 +166,29 @@ object WsMethods {
         WsRequestType.SetConfigOption,
         SetConfigOptionPayload.serializer(),
         ListSerializer(SessionConfigOption.serializer()),
+    )
+
+    /** A chat's own title (`src-tauri/src/web/ws/sessions.rs` `handle_rename_session`). */
+    val RenameSession = WsMethod(
+        WsRequestType.RenameSession,
+        RenameSessionPayload.serializer(),
+        RenameSessionReply.serializer(),
+    )
+
+    /** Removes a chat from the host's history (`sessions.rs` `handle_delete_session`). */
+    val DeleteSession = WsMethod(
+        WsRequestType.DeleteSession,
+        DeleteSessionPayload.serializer(),
+        DeleteSessionReplySerializer,
+    )
+
+    /** Ends a chat's session on its live agent (`lifecycle.rs` `handle_close_session`). Ledgered. */
+    val CloseSession = WsMethod(WsRequestType.CloseSession, AgentSessionPayload.serializer(), Empty.serializer())
+
+    /** The project new devices start in (`projects.rs` `handle_set_default_project`). */
+    val SetDefaultProject = WsMethod(
+        WsRequestType.SetDefaultProject,
+        SetDefaultProjectPayload.serializer(),
+        Empty.serializer(),
     )
 }

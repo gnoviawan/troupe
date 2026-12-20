@@ -1,16 +1,27 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.AgentSessionPayload
+import dev.usetroupe.android.core.model.DeleteSessionPayload
+import dev.usetroupe.android.core.model.DeleteSessionReply
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.ProjectId
+import dev.usetroupe.android.core.model.RenameSessionPayload
+import dev.usetroupe.android.core.model.RenameSessionReply
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.SetDefaultProjectPayload
 import dev.usetroupe.android.core.model.SessionReopenOutcome
 import dev.usetroupe.android.core.model.SpawnAgentPayload
+import dev.usetroupe.android.core.model.TitleSource
+import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsRequestType
+import dev.usetroupe.android.core.model.WsWatchName
+import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -27,7 +38,8 @@ import org.robolectric.RobolectricTestRunner
 
 /**
  * The mutating actions: send and queue, `rate_limited` recovery, stop, permission answers, a new
- * chat, and reopening a chat with no live agent. Every assertion is over the frames the domain
+ * chat, reopening a chat with no live agent, a chat's rename, delete and close, and the host
+ * default project. Every assertion is over the frames the domain
  * would have sent, plus the prompt state the composer renders.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -427,10 +439,246 @@ class ChatActionsTest {
         gate.release()
     }
 
+    @Test
+    fun `a rename shows at once and keeps the title the host stored`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val chats = chatList(link)
+        val gate = link.hold(WsRequestType.RenameSession)
+        link.respond(WsRequestType.RenameSession, RenameSessionReply(chat, "Stored by host"))
+        val actions = actions(link, chats = chats)
+        runCurrent()
+
+        val result = async { actions.rename(chat, "  Release notes  ") }
+        runCurrent()
+        assertEquals("Release notes", titleOf(chats, chat))
+        assertEquals(TitleSource.LocalAlias, chats.chats.value.first { it.id == chat }.titleSource)
+
+        gate.complete(Unit)
+        assertEquals(RenameResult.Renamed("Stored by host"), result.await())
+        assertEquals("Stored by host", titleOf(chats, chat))
+        val call = link.callsOf(WsRequestType.RenameSession).single()
+        assertEquals(RenameSessionPayload(chat, "Release notes"), call.payload)
+        assertNull("rename_session is not ledgered", call.commandId)
+    }
+
+    @Test
+    fun `a blank or unchanged title sends nothing`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val chats = chatList(link)
+        val actions = actions(link, chats = chats)
+        runCurrent()
+
+        assertEquals(RenameResult.Unchanged, actions.rename(chat, "   "))
+        assertEquals(RenameResult.Unchanged, actions.rename(chat, " record fixtures "))
+        assertTrue(link.callsOf(WsRequestType.RenameSession).isEmpty())
+        assertEquals("record fixtures", titleOf(chats, chat))
+    }
+
+    @Test
+    fun `a refused rename puts back the title the host last stored`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val chats = chatList(link)
+        link.refuse(WsRequestType.RenameSession, "not_found", "persisted session not found")
+        val actions = actions(link, chats = chats)
+        runCurrent()
+
+        val result = actions.rename(chat, "Never stored")
+
+        assertEquals(RenameResult.Failed("not_found", "persisted session not found"), result)
+        assertEquals("record fixtures", titleOf(chats, chat))
+        assertEquals(TitleSource("derived_first_message"), chats.chats.value.first { it.id == chat }.titleSource)
+    }
+
+    @Test
+    fun `a rename with no connection fails and keeps the old title`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val chats = chatList(link)
+        link.failWith(WsRequestType.RenameSession, RequestFailure.NotConnected)
+        val actions = actions(link, chats = chats)
+        runCurrent()
+
+        val result = actions.rename(chat, "Offline title") as RenameResult.Failed
+
+        assertNull(result.code)
+        assertEquals("Not connected to the host.", result.message)
+        assertEquals("record fixtures", titleOf(chats, chat))
+    }
+
+    @Test
+    fun `an older rename that fails never undoes a newer one`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val chats = chatList(link)
+        val gate = link.hold(WsRequestType.RenameSession)
+        link.on(WsRequestType.RenameSession) { payload ->
+            val title = (payload as RenameSessionPayload).title
+            if (title == "first") {
+                WsResult.Err(WsError(WsErrorCode.Unsupported, "disk full"))
+            } else {
+                WsResult.Ok(RenameSessionReply(chat, title))
+            }
+        }
+        val actions = actions(link, chats = chats)
+        runCurrent()
+
+        val first = async { actions.rename(chat, "first") }
+        val second = async { actions.rename(chat, "second") }
+        runCurrent()
+        gate.complete(Unit)
+
+        assertTrue(first.await() is RenameResult.Failed)
+        assertEquals(RenameResult.Renamed("second"), second.await())
+        assertEquals("second", titleOf(chats, chat))
+    }
+
+    @Test
+    fun `a delete is ledgered and the row leaves when the host confirms`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val chats = chatList(link)
+        link.respond(WsRequestType.DeleteSession, DeleteSessionReply(deleted = true))
+        val actions = actions(link, chats = chats)
+        runCurrent()
+
+        assertEquals(DeleteResult.Deleted, actions.delete(chat))
+
+        val call = link.callsOf(WsRequestType.DeleteSession).single()
+        assertEquals(DeleteSessionPayload(chat), call.payload)
+        assertNotNull(call.commandId)
+        assertFalse(chats.chats.value.any { it.id == chat })
+        assertEquals(listOf("sess-da8ce08a"), chats.chats.value.map { it.id.value })
+    }
+
+    @Test
+    fun `deleting a chat that is already gone is still a delete`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val chats = chatList(link)
+        link.respond(WsRequestType.DeleteSession, DeleteSessionReply(deleted = false))
+        val actions = actions(link, chats = chats)
+        runCurrent()
+
+        assertEquals(DeleteResult.Deleted, actions.delete(chat))
+        assertFalse(chats.chats.value.any { it.id == chat })
+    }
+
+    @Test
+    fun `a refused delete keeps the row`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val chats = chatList(link)
+        link.refuse(WsRequestType.DeleteSession, "SESSION_DELETE_FAILED", "failed to delete persisted session")
+        val actions = actions(link, chats = chats)
+        runCurrent()
+
+        assertEquals(
+            DeleteResult.Failed("SESSION_DELETE_FAILED", "failed to delete persisted session"),
+            actions.delete(chat),
+        )
+        assertTrue(chats.chats.value.any { it.id == chat })
+    }
+
+    @Test
+    fun `close ends the session on the agent that owns the chat`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.ListAgents, Fixtures.agents(ownedAgents()))
+        link.respond(WsRequestType.CloseSession, Empty)
+        val actions = actions(link)
+        runCurrent()
+        assertEquals(1, link.callsOf(WsRequestType.ListAgents).size)
+
+        assertEquals(CloseResult.Closed, actions.close(chat))
+
+        val call = link.callsOf(WsRequestType.CloseSession).single()
+        assertEquals(AgentSessionPayload(agent, chat), call.payload)
+        assertNotNull("close_session is ledgered", call.commandId)
+        assertEquals("the agent list is read again", 2, link.callsOf(WsRequestType.ListAgents).size)
+    }
+
+    @Test
+    fun `an agent that cannot close a session answers unsupported and the chat still closes`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val link = FakeHostLink()
+            link.respond(WsRequestType.ListAgents, Fixtures.agents(ownedAgents()))
+            link.refuse(WsRequestType.CloseSession, "unsupported", "agent does not support session/close")
+            val gate = PromptGate()
+            link.promptReply = { gate.await() }
+            val actions = actions(link)
+            runCurrent()
+            actions.submit(chat, agent, "long turn")
+            actions.submit(chat, agent, "queued behind it")
+
+            val result = actions.close(chat)
+
+            assertEquals(CloseResult.Failed("unsupported", "agent does not support session/close"), result)
+            assertEquals(PromptState(), actions.prompt(chat).value)
+            gate.release()
+        }
+
+    @Test
+    fun `closing a chat no agent owns sends nothing`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.ListAgents, Fixtures.agents(Fixtures.LIST_AGENTS))
+        val actions = actions(link)
+        runCurrent()
+
+        assertEquals(CloseResult.NotLive, actions.close(chat))
+        assertTrue(link.callsOf(WsRequestType.CloseSession).isEmpty())
+    }
+
+    @Test
+    fun `setting the host default asks the host and waits for the projects watch`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.SetDefaultProject, Empty)
+        val projects = ProjectsRepository(link, backgroundScope)
+        runCurrent()
+        val watch = link.watchFlow(WsWatchName.Projects)
+        watch.emit(WatchUpdate.Projects(Fixtures.projects(Fixtures.PROJECTS_STATE)))
+        runCurrent()
+        val projC = ProjectId("fixture-proj-c")
+
+        assertEquals(SetDefaultResult.Set, projects.setDefault(projC))
+
+        val call = link.callsOf(WsRequestType.SetDefaultProject).single()
+        assertEquals(SetDefaultProjectPayload(projC), call.payload)
+        assertEquals("unchanged until the watch says so", projId, projects.state.value.defaultProjectId)
+        watch.emit(
+            WatchUpdate.Projects(
+                Fixtures.projects(
+                    """{"projects":[{"id":"fixture-proj-a","name":"Proj A","color":"blue","path":"/fixture/work/proj-a","isArchived":false,"isDefault":false},""" +
+                        """{"id":"fixture-proj-c","name":"Proj C","color":"green","path":"/c","isArchived":false,"isDefault":true}],""" +
+                        """"defaultProjectId":"fixture-proj-c"}""",
+                ),
+            ),
+        )
+        runCurrent()
+        assertEquals(projC, projects.state.value.defaultProjectId)
+        assertTrue(projects.state.value.projects.single { it.id == projC }.isDefault)
+    }
+
+    @Test
+    fun `a project the host cannot make the default is refused`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.refuse(WsRequestType.SetDefaultProject, "not_found", "project not found")
+        val projects = ProjectsRepository(link, backgroundScope)
+        runCurrent()
+
+        assertEquals(SetDefaultResult.Failed("not_found", "project not found"), projects.setDefault(ProjectId("gone")))
+    }
+
+    /** `list_agents` with the fixture agent owning the fixture chat. */
+    private fun ownedAgents(): String =
+        Fixtures.LIST_AGENTS.replace("\"ownsSession\":[]", "\"ownsSession\":[\"${Fixtures.CHAT}\"]")
+
+    /** The fixture's two project chats, read by the repository's first `list_persisted_sessions`. */
+    private fun TestScope.chatList(link: FakeHostLink): ChatsRepository {
+        link.respond(WsRequestType.ListPersistedSessions, Fixtures.sessions(Fixtures.LIST_SESSIONS))
+        return ChatsRepository(link, backgroundScope)
+    }
+
+    private fun titleOf(chats: ChatsRepository, id: SessionId): String? = chats.chats.value.firstOrNull { it.id == id }?.title
+
     private fun TestScope.actions(
         link: FakeHostLink,
         turnEnds: kotlinx.coroutines.flow.Flow<TurnEnded>? = null,
         hostBusy: (SessionId) -> Boolean = { false },
+        chats: ChatsRepository? = null,
     ): ChatActions = ChatActions(
         link = link,
         agents = AgentsRepository(link, backgroundScope),
@@ -439,6 +687,7 @@ class ChatActionsTest {
         idFactory = { idCounter++.toString() },
         turnEnds = turnEnds,
         hostBusy = hostBusy,
+        chats = chats,
     )
 
     private var idCounter = 0

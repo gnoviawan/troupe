@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** What a chat row shows (`components/sidebar/project-chat-row.tsx:93-115`), in precedence order. */
@@ -166,6 +167,23 @@ class ChatsRepository(
         } else {
             DataLog.warn("list_persisted_sessions failed: ${reply.failureLabel()}")
         }
+    }
+
+    /**
+     * Shows [title] for [sessionId] at once (`setChatTitle`, `lib/chat-rename.ts`). The next index
+     * read replaces it with what the host stored.
+     */
+    fun showTitle(sessionId: SessionId, title: String, source: TitleSource?) {
+        sessions.update { index ->
+            val entry = index[sessionId.value] ?: return@update index
+            index + (sessionId.value to entry.copy(title = title, titleSource = source))
+        }
+    }
+
+    /** Drops a chat the host has deleted, before its `chat_history` delta arrives. */
+    fun forget(sessionId: SessionId) {
+        sessions.update { it - sessionId.value }
+        activity.update { it - sessionId.value }
     }
 
     /** The chats of one project, newest first; quick and unfiled chats are [quickChats] and [unfiledChats]. */

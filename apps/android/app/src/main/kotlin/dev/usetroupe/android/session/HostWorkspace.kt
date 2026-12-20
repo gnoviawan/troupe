@@ -1,8 +1,10 @@
 package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.domain.ChatSummary
+import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
+import dev.usetroupe.android.core.data.domain.DeleteResult
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.NewChatResult
@@ -11,8 +13,10 @@ import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptModel
@@ -77,6 +81,18 @@ interface HostWorkspace {
 
     /** Stops one subagent of [chatId] by its record id (`stop_subagent`). */
     suspend fun stopSubagent(chatId: SessionId, agentId: AgentId, subagentId: String): SubagentStopResult
+
+    /** `rename_session`: the chat's own title, shown at once and put back on a refusal. */
+    suspend fun renameChat(chatId: SessionId, title: String): RenameResult
+
+    /** `delete_session`: the chat leaves the host's history. */
+    suspend fun deleteChat(chatId: SessionId): DeleteResult
+
+    /** `close_session` on the chat's live agent; the chat stays in history. */
+    suspend fun closeChat(chatId: SessionId): CloseResult
+
+    /** `set_default_project`: where a device with no pick of its own starts. */
+    suspend fun setDefaultProject(projectId: ProjectId): SetDefaultResult
 }
 
 /** What `stop_subagent` answered. */
@@ -162,6 +178,14 @@ class DomainWorkspace(
             is WsResult.Err -> SubagentStopResult.Failed(reply.error.message)
             is WsResult.Failed -> SubagentStopResult.Failed(null)
         }
+
+    override suspend fun renameChat(chatId: SessionId, title: String): RenameResult = domain.actions.rename(chatId, title)
+
+    override suspend fun deleteChat(chatId: SessionId): DeleteResult = domain.actions.delete(chatId)
+
+    override suspend fun closeChat(chatId: SessionId): CloseResult = domain.actions.close(chatId)
+
+    override suspend fun setDefaultProject(projectId: ProjectId): SetDefaultResult = domain.projects.setDefault(projectId)
 
     fun close() = domain.close()
 }

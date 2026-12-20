@@ -5,13 +5,16 @@ import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentSessionPayload
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.CreateSessionPayload
+import dev.usetroupe.android.core.model.DeleteSessionPayload
 import dev.usetroupe.android.core.model.ProjectId
+import dev.usetroupe.android.core.model.RenameSessionPayload
 import dev.usetroupe.android.core.model.RespondPermissionPayload
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionReopenPayload
 import dev.usetroupe.android.core.model.SpawnAgentPayload
 import dev.usetroupe.android.core.model.SpawnOutcome
+import dev.usetroupe.android.core.model.TitleSource
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsMethod
@@ -19,6 +22,7 @@ import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -112,9 +116,42 @@ sealed interface PermissionResult {
     data class Failed(val code: String?, val message: String?) : PermissionResult
 }
 
+/** The result of [ChatActions.rename]. */
+sealed interface RenameResult {
+    /** The host stored [title], its own trimmed and bounded form of the one typed. */
+    data class Renamed(val title: String) : RenameResult
+
+    /** A blank title, or the one the row already shows: nothing was sent. */
+    data object Unchanged : RenameResult
+
+    /** The host refused or never answered; the list shows the title it last stored again. */
+    data class Failed(val code: String?, val message: String?) : RenameResult
+}
+
+/** The result of [ChatActions.delete]. */
+sealed interface DeleteResult {
+    /** The chat is gone from the host's history, or already was. */
+    data object Deleted : DeleteResult
+
+    data class Failed(val code: String?, val message: String?) : DeleteResult
+}
+
+/** The result of [ChatActions.close]. The chat closes on this device whatever the host answers. */
+sealed interface CloseResult {
+    /** The agent ended the chat's session. */
+    data object Closed : CloseResult
+
+    /** No live agent owns the chat, so there was no session to end. */
+    data object NotLive : CloseResult
+
+    /** The agent kept its session (`unsupported` when it cannot close one). */
+    data class Failed(val code: String?, val message: String?) : CloseResult
+}
+
 /**
  * The mutating chat actions: a new chat, sending and queueing a prompt, stopping, answering a
- * permission, and reopening a chat that has no live agent.
+ * permission, reopening a chat that has no live agent, and the drawer row's rename, delete and
+ * close.
  *
  * - **New chat** reuses a live agent for the same stored config, else `spawn_agent`, then
  *   `create_session` (protocol.md §3.4). A quick chat omits `cwd` and sends `kind: "quick"`.
@@ -126,6 +163,10 @@ sealed interface PermissionResult {
  *   do neither leaves the chat read-only over its history.
  * - **Permissions** are answered by ticket, so this device need not be subscribed; the card is
  *   removed by `permission_resolved`, never by our own reply (protocol.md §3.8).
+ * - **Rename, delete and close** follow `lib/chat-rename.ts`, `deleteHistorySession` and
+ *   `closeSession` (`stores/acp-store/slices/session.ts`). A rename shows at once in [chats] and
+ *   goes back on a refusal; a delete leaves [chats] when the host confirms; a close ends the
+ *   agent's session, and the chat stays in history to reopen later.
  */
 class ChatActions(
     private val link: HostLink,
@@ -137,8 +178,16 @@ class ChatActions(
     turnEnds: Flow<TurnEnded>? = null,
     /** The host's busy flag for a chat (`chat_activity.busy`); a busy chat queues instead of sending. */
     private val hostBusy: (SessionId) -> Boolean = { false },
+    /** The chat list a rename or delete shows at once; null leaves the list to the host's watch. */
+    private val chats: ChatsRepository? = null,
 ) {
     private val prompts = ConcurrentHashMap<String, MutableStateFlow<PromptState>>()
+
+    /** The newest rename per chat and the title the host last stored before it, for a rollback. */
+    private val renames = ConcurrentHashMap<String, PendingRename>()
+    private val renameSeq = AtomicLong()
+
+    private data class PendingRename(val seq: Long, val confirmed: String, val confirmedSource: TitleSource?)
 
     init {
         if (turnEnds != null) {
@@ -213,6 +262,85 @@ class ChatActions(
         } else {
             PermissionResult.Failed(error.code.value, error.message)
         }
+    }
+
+    /**
+     * `rename_session`: stores [title] as the chat's own title (`local_alias`), for project and
+     * quick chats alike (`src-tauri/src/web/ws/sessions.rs` `handle_rename_session`). The trimmed
+     * title shows at once. A blank title, or the one the row shows, sends nothing. When the host
+     * refuses, the title it last stored comes back, but only for the newest rename of the chat:
+     * an older failure never undoes a newer title (`renameChat`, `lib/chat-rename.ts`).
+     */
+    suspend fun rename(chatId: SessionId, title: String): RenameResult {
+        val next = title.trim()
+        val row = chats?.chats?.value?.firstOrNull { it.id == chatId }
+        if (next.isEmpty() || next == row?.displayTitle) return RenameResult.Unchanged
+        val seq = renameSeq.incrementAndGet()
+        val earlier = renames[chatId.value]
+        renames[chatId.value] = PendingRename(
+            seq = seq,
+            confirmed = earlier?.confirmed ?: row?.title.orEmpty(),
+            confirmedSource = earlier?.confirmedSource ?: row?.titleSource,
+        )
+        chats?.showTitle(chatId, next, TitleSource.LocalAlias)
+        val reply = link.request(WsMethods.RenameSession, RenameSessionPayload(chatId, next))
+        val stored = reply.okOrNull()
+        if (stored != null) {
+            val canonical = stored.title?.takeIf { it.isNotEmpty() } ?: next
+            val pending = renames[chatId.value]
+            if (pending?.seq == seq) {
+                renames.remove(chatId.value)
+                chats?.showTitle(chatId, canonical, TitleSource.LocalAlias)
+            } else if (pending != null) {
+                // A newer rename is in flight; this stored title is the one its refusal restores.
+                renames[chatId.value] = pending.copy(confirmed = canonical, confirmedSource = TitleSource.LocalAlias)
+            }
+            return RenameResult.Renamed(canonical)
+        }
+        DataLog.warn("rename_session failed: ${reply.failureLabel()}")
+        val pending = renames[chatId.value]
+        if (pending?.seq == seq) {
+            renames.remove(chatId.value)
+            chats?.showTitle(chatId, pending.confirmed, pending.confirmedSource)
+        }
+        return RenameResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+    }
+
+    /**
+     * `delete_session`: removes the chat from the host's history (`sessions.rs`
+     * `handle_delete_session`). An already-absent chat answers `deleted: false`, which is the same
+     * end state. The row leaves [chats] once the host confirms, never before, so a refused delete
+     * cannot hide a chat that still exists (`deleteHistorySession`).
+     */
+    suspend fun delete(chatId: SessionId): DeleteResult {
+        val reply = link.command(WsMethods.DeleteSession, DeleteSessionPayload(chatId), CommandId(idFactory()))
+        if (reply.okOrNull() == null) {
+            DataLog.warn("delete_session failed: ${reply.failureLabel()}")
+            return DeleteResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+        }
+        renames.remove(chatId.value)
+        prompts.remove(chatId.value)
+        chats?.forget(chatId)
+        return DeleteResult.Deleted
+    }
+
+    /**
+     * `close_session` on the agent that owns the chat (`lifecycle.rs` `handle_close_session`).
+     * The host forgets the chat's launch recipe whatever the agent answers, and an agent without
+     * `session/close` answers `unsupported`; either way the chat closes here, as `closeSession`
+     * does, and its queued prompts go. Then `list_agents` is read again, so a later tap reopens
+     * the chat instead of reusing a session the agent has ended.
+     */
+    suspend fun close(chatId: SessionId): CloseResult {
+        prompts[chatId.value]?.value = PromptState()
+        val agentId = agents.agentFor(chatId)?.id ?: return CloseResult.NotLive
+        val reply = link.command(WsMethods.CloseSession, AgentSessionPayload(agentId, chatId), CommandId(idFactory()))
+        if (reply.okOrNull() == null) {
+            DataLog.warn("close_session failed: ${reply.failureLabel()}")
+            return CloseResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+        }
+        agents.refresh()
+        return CloseResult.Closed
     }
 
     /**
