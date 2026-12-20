@@ -16,7 +16,7 @@ Troupe is a free, open-source desktop app for AI coding agents. Plan, review and
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=white)](https://react.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 
-[Getting Started](#-getting-started) · [Features](#-features) · [Documentation](#-documentation) · [Contributing](CONTRIBUTING.md) · [Report Bug](https://github.com/gnoviawan/troupe/issues/new?template=bug_report.md) · [Request Feature](https://github.com/gnoviawan/troupe/issues/new?template=feature_request.md)
+[Getting Started](#-getting-started) · [Features](#-features) · [Documentation](#-documentation) · [Privacy](#-privacy) · [Contributing](CONTRIBUTING.md) · [Report Bug](https://github.com/gnoviawan/troupe/issues/new?template=bug_report.md) · [Request Feature](https://github.com/gnoviawan/troupe/issues/new?template=feature_request.md)
 
 </div>
 
@@ -411,6 +411,12 @@ Design and decisions: [`docs/ssh-native.md`](docs/ssh-native.md).
 ## ⭐ Star History
 
 [![Star History Chart](https://api.star-history.com/chart?repos=gnoviawan/troupe&type=date&legend=top-left)](https://www.star-history.com/?type=date&repos=gnoviawan%2Ftroupe)
+
+## 🔒 Privacy
+
+Troupe never sends your code, prompts, file paths, repository names, host names, emails or tokens. The desktop app and `troupe-server` send an anonymous daily ping and usage stats by default, after a one-time notice, and error reports only if you turn them on. Turn each one off in **Settings** > **Privacy**, or turn all of them off with `DO_NOT_TRACK=1` or `TROUPE_TELEMETRY=off`. CI runs send nothing.
+
+Read the full event list in [What Troupe sends](https://usetroupe.dev/docs/telemetry), and the website's policy on the [privacy page](https://usetroupe.dev/privacy/).
 
 ## 🤝 Contributing
 

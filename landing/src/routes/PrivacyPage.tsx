@@ -3,30 +3,215 @@ import {
   LegalList,
   LegalPage,
   LegalSection,
+  LegalSubsection,
 } from '../components/legal/LegalPage';
-import { LEGAL_LAST_UPDATED } from '../lib/legal';
-import { GITHUB_REPO_URL, ISSUES_URL } from '../lib/links';
+import { PRIVACY_LAST_UPDATED } from '../lib/legal';
+import { DOCS, GITHUB_REPO_URL, ISSUES_URL } from '../lib/links';
+
+const docsLinkClass = 'text-foreground underline underline-offset-4 hover:text-white';
 
 export function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy"
-      description="What the Troupe website collects and loads, and what is and is not known about the Troupe desktop app."
+      description="What the Troupe app sends, what it never sends and how to turn it off, and what the Troupe website collects and loads."
       path="/privacy/"
-      lastUpdated={LEGAL_LAST_UPDATED}
+      lastUpdated={PRIVACY_LAST_UPDATED}
     >
       <LegalSection title="Summary">
         <p>
-          Troupe is a free, open-source desktop app. This website (usetroupe.dev)
+          Troupe is a free, open-source desktop app. The app sends an anonymous
+          daily ping and usage stats by default, after it shows you a notice
+          once. It sends error reports only if you turn them on. Your code,
+          prompts and file paths are never sent. This website (usetroupe.dev)
           loads Google Tag Manager, may load Cloudflare Web Analytics, and
-          stores testimonial submissions. We did not find analytics or crash
-          reporting code in the desktop app source. Details below.
+          stores testimonial submissions. Details below.
         </p>
+        <p lang="id">
+          <em>Ringkasan:</em> aplikasi Troupe mengirim ping anonim harian dan
+          statistik pemakaian secara default, setelah menampilkan
+          pemberitahuan satu kali. Laporan error hanya dikirim jika Anda
+          menyalakannya. Kode, prompt, dan path file Anda tidak pernah
+          dikirim. Situs ini memakai Google Tag Manager dan menyimpan testimoni
+          yang dikirim lewat formulir. Lihat{' '}
+          <a href="#apa-yang-kami-kumpulkan" className={docsLinkClass}>
+            Apa yang kami kumpulkan
+          </a>
+          .
+        </p>
+      </LegalSection>
+
+      <LegalSection title="What we collect" id="what-we-collect">
         <p>
-          <em>Ringkasan:</em> situs ini memakai Google Tag Manager dan
-          menyimpan testimoni yang dikirim lewat formulir. Di source aplikasi
-          desktop kami tidak menemukan kode analytics atau crash reporting.
+          The desktop app and troupe-server send telemetry. The browser and
+          phone clients send nothing themselves; the server they connect to
+          applies its own settings. Telemetry is new: builds made before it
+          arrived send nothing, and the changelog names the first version that
+          sends it.
         </p>
+        <LegalSubsection title="Three tiers">
+          <LegalList>
+            <li>
+              <strong>Anonymous ping</strong> (on by default). Once a day,
+              Troupe sends its version, operating system, processor type,
+              release channel (stable or nightly) and whether it is the
+              desktop app or troupe-server. Each ping uses a new random ID, so
+              two pings from the same computer cannot be linked.
+            </li>
+            <li>
+              <strong>Usage stats</strong> (on by default, after a one-time
+              notice). Which features you use, for example starting a chat and
+              which agent you picked, how long the app takes to start, and the
+              days you use it. These events carry a random install ID that
+              Troupe makes on your computer. It is not your account, and you
+              can reset it. Troupe sends nothing from this tier until it has
+              shown you the notice.
+            </li>
+            <li>
+              <strong>Error reports</strong> (off until you turn them on).
+              Crash reports and agent failures. Troupe removes your home
+              folder, project paths, email addresses and tokens from a report
+              before it leaves your computer.
+            </li>
+          </LegalList>
+        </LegalSubsection>
+        <LegalSubsection title="Where it goes">
+          <p>
+            Troupe sends events to <code>t.usetroupe.dev</code>, a small
+            service that the Troupe project runs on Cloudflare. That service
+            removes your IP address, adds your country, and passes the events
+            to PostHog in the EU (PostHog Cloud EU). Only the country is kept,
+            not your IP address or your city. Cloudflare sees your IP address
+            to deliver the request, as it does for any website; the service
+            does not pass it on.
+          </p>
+        </LegalSubsection>
+        <LegalSubsection title="What is never sent">
+          <p>
+            These are never sent: your code or file contents, prompts, agent
+            replies, terminal output, file paths, folder names, repository
+            names, host names, IP addresses, email addresses, user names,
+            tokens, passwords and API keys.
+          </p>
+        </LegalSubsection>
+        <LegalSubsection title="How to turn it off">
+          <LegalList>
+            <li>
+              <strong>In the app:</strong> open Settings and select Privacy.
+              Each tier has its own switch: the anonymous ping, Share usage
+              stats, and Send error reports.
+            </li>
+            <li>
+              <strong>With an environment variable:</strong> set{' '}
+              <code>DO_NOT_TRACK=1</code> or <code>TROUPE_TELEMETRY=off</code>{' '}
+              to turn off all three tiers. Troupe also sends nothing when it
+              runs in CI.
+            </li>
+            <li>
+              <strong>On troupe-server:</strong> the setup page and{' '}
+              <code>troupe-server onboard</code> ask about usage stats and
+              error reports. To turn everything off, set{' '}
+              <code>{'"telemetry": { "enabled": false }'}</code> in{' '}
+              <code>server-config.json</code>.
+            </li>
+          </LegalList>
+          <p>
+            The full event list is on the docs page{' '}
+            <a href={DOCS.telemetry} className={docsLinkClass}>
+              What Troupe sends
+            </a>
+            . If an event is not on that list, Troupe does not send it.
+          </p>
+        </LegalSubsection>
+      </LegalSection>
+
+      <LegalSection
+        title="Apa yang kami kumpulkan"
+        id="apa-yang-kami-kumpulkan"
+        lang="id"
+      >
+        <p>
+          Aplikasi desktop dan troupe-server mengirim telemetri. Klien browser
+          dan ponsel tidak mengirim apa pun sendiri; server yang mereka
+          hubungi memakai pengaturannya sendiri. Telemetri ini baru: build
+          yang dibuat sebelumnya tidak mengirim apa pun, dan changelog
+          menyebut versi pertama yang mengirimnya.
+        </p>
+        <LegalSubsection title="Tiga tingkat">
+          <LegalList>
+            <li>
+              <strong>Ping anonim</strong> (nyala secara default). Sekali
+              sehari, Troupe mengirim versinya, sistem operasi, jenis prosesor,
+              kanal rilis (stable atau nightly), dan apakah ini aplikasi
+              desktop atau troupe-server. Setiap ping memakai ID acak baru,
+              sehingga dua ping dari komputer yang sama tidak bisa
+              dihubungkan.
+            </li>
+            <li>
+              <strong>Statistik pemakaian</strong> (nyala secara default,
+              setelah pemberitahuan satu kali). Fitur yang Anda pakai,
+              misalnya memulai chat dan agen yang Anda pilih, lama aplikasi
+              mulai, dan hari Anda memakainya. Peristiwa ini membawa ID
+              instalasi acak yang dibuat Troupe di komputer Anda. ID ini bukan
+              akun Anda, dan Anda bisa meresetnya. Troupe tidak mengirim apa
+              pun dari tingkat ini sebelum menampilkan pemberitahuan.
+            </li>
+            <li>
+              <strong>Laporan error</strong> (mati sampai Anda menyalakannya).
+              Laporan crash dan kegagalan agen. Troupe menghapus folder home,
+              path proyek, alamat email, dan token dari laporan sebelum
+              laporan meninggalkan komputer Anda.
+            </li>
+          </LegalList>
+        </LegalSubsection>
+        <LegalSubsection title="Ke mana data dikirim">
+          <p>
+            Troupe mengirim peristiwa ke <code>t.usetroupe.dev</code>, layanan
+            kecil milik proyek Troupe di Cloudflare. Layanan itu menghapus
+            alamat IP Anda, menambahkan negara Anda, lalu meneruskan peristiwa
+            ke PostHog di Uni Eropa (PostHog Cloud EU). Hanya negara yang
+            disimpan, bukan alamat IP atau kota Anda. Cloudflare melihat
+            alamat IP Anda untuk mengantar permintaan, seperti pada situs web
+            mana pun; layanan ini tidak meneruskannya.
+          </p>
+        </LegalSubsection>
+        <LegalSubsection title="Yang tidak pernah dikirim">
+          <p>
+            Ini tidak pernah dikirim: kode atau isi file, prompt, balasan
+            agen, output terminal, path file, nama folder, nama repositori,
+            nama host, alamat IP, alamat email, nama pengguna, token, kata
+            sandi, dan API key.
+          </p>
+        </LegalSubsection>
+        <LegalSubsection title="Cara mematikannya">
+          <LegalList>
+            <li>
+              <strong>Di aplikasi:</strong> buka Settings, lalu pilih Privacy.
+              Setiap tingkat punya saklar sendiri: ping anonim, Share usage
+              stats, dan Send error reports.
+            </li>
+            <li>
+              <strong>Dengan variabel lingkungan:</strong> atur{' '}
+              <code>DO_NOT_TRACK=1</code> atau <code>TROUPE_TELEMETRY=off</code>{' '}
+              untuk mematikan ketiga tingkat. Troupe juga tidak mengirim apa
+              pun saat berjalan di CI.
+            </li>
+            <li>
+              <strong>Di troupe-server:</strong> halaman setup dan{' '}
+              <code>troupe-server onboard</code> menanyakan statistik
+              pemakaian dan laporan error. Untuk mematikan semuanya, atur{' '}
+              <code>{'"telemetry": { "enabled": false }'}</code> di{' '}
+              <code>server-config.json</code>.
+            </li>
+          </LegalList>
+          <p>
+            Daftar lengkap peristiwa ada di halaman dokumentasi{' '}
+            <a href={DOCS.telemetry} className={docsLinkClass}>
+              What Troupe sends
+            </a>
+            . Peristiwa yang tidak ada di daftar itu tidak dikirim Troupe.
+          </p>
+        </LegalSubsection>
       </LegalSection>
 
       <LegalSection title="Website: analytics and third-party requests">
@@ -108,13 +293,15 @@ export function PrivacyPage() {
         </p>
       </LegalSection>
 
-      <LegalSection title="Desktop app">
+      <LegalSection title="Desktop app and troupe-server">
         <LegalList>
           <li>
-            In the app source (<LegalLink href={GITHUB_REPO_URL}>
-              github.com/gnoviawan/troupe
-            </LegalLink>) we did not find analytics, telemetry, or crash
-            reporting libraries.
+            Telemetry is described in{' '}
+            <a href="#what-we-collect" className={docsLinkClass}>
+              What we collect
+            </a>{' '}
+            above. The source is public at{' '}
+            <LegalLink href={GITHUB_REPO_URL}>github.com/gnoviawan/troupe</LegalLink>.
           </li>
           <li>
             The app includes the Tauri updater, configured to read{' '}
