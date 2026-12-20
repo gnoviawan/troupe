@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -86,7 +85,9 @@ fun WorkSheetView(
         bodyPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
         bodySpacing = 0.dp,
     ) { _ ->
-        Column(Modifier.fillMaxWidth().fillMaxHeight().navigationBarsPadding()) {
+        // The sheet's body already scrolls (and pads for the navigation bar), so the tabs and their
+        // bodies are plain columns inside it: a second vertical scroll would measure unbounded.
+        Column(Modifier.fillMaxWidth()) {
             WorkTabs(tabs, sheet.tab) { onSheet(sheet.select(it)) }
             // Opening a diff or a subagent leaves the sheet up on its tab, so back lands here
             // (mockup `d-subagent-detail`: back returns to the Subagents tab).
@@ -139,11 +140,11 @@ private fun WorkTabs(tabs: List<WorkTab>, selected: WorkTab, onSelect: (WorkTab)
     }
 }
 
-/** A tab's body: scrolls, 16dp sides. */
+/** A tab's body: 16dp sides; the sheet scrolls it. */
 @Composable
 private fun TabBody(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
     )
@@ -295,28 +296,26 @@ private fun PlanRow(entry: PlanItem, state: ChatWorkUiState) {
 // ---- Changes -----------------------------------------------------------------------------------
 
 @Composable
-private fun ColumnScope.ChangesTab(files: List<ChangedFile>, onOpen: (String) -> Unit) {
-    Box(Modifier.weight(1f, fill = false)) {
-        TabBody {
-            if (files.isEmpty()) {
-                TabNote("No changes from this chat yet.")
-                return@TabBody
-            }
-            val added = files.sumOf { it.added }
-            val removed = files.sumOf { it.removed }
-            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(plural(files.size, "file"), style = TroupeTheme.typography.body.copy(fontWeight = FontWeight.SemiBold), color = TroupeTheme.colors.foreground, modifier = Modifier.semantics { heading() })
-                DiffStat(added, removed, alwaysShowAdded = true)
-                Text("· from this chat", style = TroupeTheme.typography.row, color = TroupeTheme.colors.mutedForeground)
-            }
-            SheetCard {
-                files.forEachIndexed { index, file ->
-                    if (index > 0) RowDivider()
-                    ChangedFileRow(file) { onOpen(file.path) }
-                }
-            }
-            TabNote(if (files.any { it.unseen }) "Tap a file to see its diff. A blue dot marks changes you have not opened yet." else "Tap a file to see its diff.")
+private fun ChangesTab(files: List<ChangedFile>, onOpen: (String) -> Unit) {
+    TabBody {
+        if (files.isEmpty()) {
+            TabNote("No changes from this chat yet.")
+            return@TabBody
         }
+        val added = files.sumOf { it.added }
+        val removed = files.sumOf { it.removed }
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(plural(files.size, "file"), style = TroupeTheme.typography.body.copy(fontWeight = FontWeight.SemiBold), color = TroupeTheme.colors.foreground, modifier = Modifier.semantics { heading() })
+            DiffStat(added, removed, alwaysShowAdded = true)
+            Text("· from this chat", style = TroupeTheme.typography.row, color = TroupeTheme.colors.mutedForeground)
+        }
+        SheetCard {
+            files.forEachIndexed { index, file ->
+                if (index > 0) RowDivider()
+                ChangedFileRow(file) { onOpen(file.path) }
+            }
+        }
+        TabNote(if (files.any { it.unseen }) "Tap a file to see its diff. A blue dot marks changes you have not opened yet." else "Tap a file to see its diff.")
     }
     if (files.isNotEmpty()) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {

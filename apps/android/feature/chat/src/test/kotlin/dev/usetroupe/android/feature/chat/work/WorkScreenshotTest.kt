@@ -133,7 +133,7 @@ class WorkScreenshotTest {
         "d-subagent-detail",
         WorkFakes.subagentDetail,
         title = "Find other tests that sleep",
-        subtitle = "Subagent · of ${WorkFakes.CHAT_TITLE}",
+        subtitle = "Subagent of ${WorkFakes.CHAT_TITLE}",
         from = WorkFakes.AGENT,
     )
 
