@@ -17,7 +17,7 @@ use super::npx_entry_manifest;
 /// The lookahead becomes a consuming group, which doesn't change whether it matches, and
 /// JavaScript's `\s` is spelled out: ECMAScript WhiteSpace and LineTerminator, the 25 code
 /// points `String.prototype.trim` strips (U+FEFF in, U+0085 out).
-fn react_pattern() -> Regex {
+pub(super) fn react_pattern() -> Regex {
     let js_space = r"\t\n\x0B\x0C\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}";
     Regex::new(&format!(
         r#"(?is)enoent.*?_npx[\\/]+[0-9a-f]+[\\/]+package\.json(?:$|[{js_space}'"\\,:;)\]}}])"#
