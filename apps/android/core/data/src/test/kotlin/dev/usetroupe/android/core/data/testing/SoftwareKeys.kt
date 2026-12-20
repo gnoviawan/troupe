@@ -2,7 +2,7 @@ package dev.usetroupe.android.core.data.testing
 
 import dev.usetroupe.android.core.data.crypto.KeyPairProvider
 import dev.usetroupe.android.core.data.crypto.SecretKeyProvider
-import dev.usetroupe.android.core.net.crypto.P256
+import dev.usetroupe.android.core.net.crypto.JcaP256
 import java.security.KeyPair
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
@@ -15,7 +15,7 @@ class SoftwareKeyPairs : KeyPairProvider {
     private val keys = mutableMapOf<String, KeyPair>()
 
     override fun getOrCreate(alias: String): KeyPair =
-        keys.getOrPut(alias) { P256.generateKeyPair() }
+        keys.getOrPut(alias) { JcaP256.generateKeyPair() }
 
     override fun delete(alias: String) {
         keys.remove(alias)

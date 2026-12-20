@@ -23,6 +23,7 @@ import dev.usetroupe.android.core.data.session.RoomSessionStore
 import dev.usetroupe.android.core.data.session.asHostDirectory
 import dev.usetroupe.android.core.model.DeviceId
 import dev.usetroupe.android.core.net.connect.ConnectClient
+import dev.usetroupe.android.core.net.connect.OkHttpTransport
 import dev.usetroupe.android.core.net.crypto.RelayBearer
 import dev.usetroupe.android.core.net.ws.DeviceIdentity
 import dev.usetroupe.android.core.net.ws.EnrollmentSource
@@ -109,7 +110,7 @@ class AppContainer(context: Context) : AppGraph {
         allowCleartextDirect = settings.allowCleartextDirect,
     )
 
-    private val gateway = ClientConnectGateway(ConnectClient(httpClient = http))
+    private val gateway = ClientConnectGateway(ConnectClient(http = OkHttpTransport(http)))
 
     override val sessions = AppSessions(
         manager = manager,
