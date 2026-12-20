@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Home-folder hardening: parked-folder listing never follows a link,
 //! parking re-checks its paths, MEMORY.md creation never clobbers, and a
-//! parked name belongs only to the member id in it.
+//! parked name blocks every member id that could own it.
 
 use super::*;
 use crate::crew::model::MemberId;
@@ -68,11 +68,25 @@ fn creating_memory_does_not_replace_a_dangling_link() {
 }
 
 #[test]
-fn a_numeric_suffix_of_the_id_is_not_the_parked_epoch() {
+fn a_parked_name_blocks_every_id_that_could_own_it() {
     let ana = id("ana");
     let ana_2 = id("ana-2");
-    for name in ["ana-2-1700000000000", "ana-2-1700000000000-3"] {
-        assert!(is_parked_name(&ana_2, name), "{name}");
-        assert!(!is_parked_name(&ana, name), "{name}");
+    for name in ["ana-2-1700000000000", "ana-2-17"] {
+        assert!(parked_name_blocks(&ana_2, name), "{name}");
+        assert!(parked_name_blocks(&ana, name), "{name}");
     }
+    assert!(
+        parked_name_blocks(&ana, "ana-17"),
+        "a short stamp is a stamp"
+    );
+    assert!(
+        parked_name_blocks(&ana, "ana-old"),
+        "a name with no owner blocks its prefix"
+    );
+    assert!(
+        !parked_name_blocks(&ana, "ana-bob-17"),
+        "a name that belongs to ana-bob leaves ana free"
+    );
+    assert!(!parked_name_blocks(&ana, "anabel-17"));
+    assert!(!parked_name_blocks(&ana, "ana"));
 }

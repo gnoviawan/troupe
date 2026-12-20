@@ -93,17 +93,19 @@ fn the_oldest_let_go_chat_is_forgotten_past_the_cap() {
 }
 
 #[test]
-fn letting_go_a_numeric_suffixed_id_does_not_block_its_prefix() {
+fn letting_go_a_numeric_suffixed_id_reserves_its_prefix_too() {
     let dir = tempfile::tempdir().unwrap();
     let store = CrewStore::open(dir.path());
     store.upsert_member(member("ana-2"), None).unwrap();
     store.let_go("ana-2").unwrap();
 
-    store.upsert_member(member("ana"), None).unwrap();
-    assert!(
-        store.upsert_member(member("ana-2"), None).is_err(),
-        "the id that was let go stays reserved"
-    );
+    for reserved in ["ana-2", "ana"] {
+        assert!(
+            store.upsert_member(member(reserved), None).is_err(),
+            "ana-2-<stamp> could be ana's folder, so {reserved} stays reserved"
+        );
+    }
+    store.upsert_member(member("ana-3"), None).unwrap();
 }
 
 #[cfg(unix)]

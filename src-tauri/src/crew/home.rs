@@ -154,6 +154,19 @@ impl CrewHomes {
         }
     }
 
+    /// The real path of the member's existing home, for removing it.
+    /// Refused like [`Self::checked_home`], and also when the crew root
+    /// itself is a link or a file, so nothing outside Crew is removed.
+    pub fn removable_home(&self, id: &MemberId) -> io::Result<PathBuf> {
+        if !std::fs::symlink_metadata(&self.root)?.is_dir() {
+            return Err(io::Error::other(format!(
+                "{} is a link or a file, not a folder",
+                self.root.display()
+            )));
+        }
+        contained(&self.home_dir(id), &std::fs::canonicalize(&self.root)?)
+    }
+
     /// A free name below `.let-go/` for the member's folder, or `None`
     /// when the member has no folder to move.
     pub fn plan_let_go(&self, id: &MemberId, at: u64) -> io::Result<Option<String>> {
@@ -222,9 +235,9 @@ impl CrewHomes {
 }
 
 /// Whether `name` is a let-go folder name this build makes for `id`:
-/// `<id>-<epoch ms>` with an optional `-<n>` suffix. Crew first shipped long
-/// after epoch milliseconds became thirteen digits, so a shorter numeric
-/// suffix is part of the id, never the stamp.
+/// `<id>-<digits>` with an optional `-<digits>` suffix. The stamp has no
+/// minimum length, so `ana-2-17` is a name for both `ana` and `ana-2`: each
+/// is kept from being hired again.
 #[must_use]
 pub fn is_parked_name(id: &MemberId, name: &str) -> bool {
     name.len() <= MAX_PARKED_NAME_BYTES
@@ -233,26 +246,30 @@ pub fn is_parked_name(id: &MemberId, name: &str) -> bool {
             .and_then(|rest| rest.strip_prefix('-'))
             .is_some_and(|stamp| {
                 let mut parts = stamp.split('-');
-                parts
-                    .next()
-                    .is_some_and(|epoch| canonical_number(epoch, MIN_PARKED_EPOCH_MS))
-                    && parts
-                        .next()
-                        .is_none_or(|attempt| canonical_number(attempt, 1))
+                let numeric =
+                    |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+                parts.next().is_some_and(numeric)
+                    && parts.next().is_none_or(numeric)
                     && parts.next().is_none()
             })
 }
 
-/// Epoch milliseconds first needed thirteen digits in 2001, long before Crew.
-const MIN_PARKED_EPOCH_MS: u64 = 1_000_000_000_000;
+/// Whether a let-go folder (or a record naming one) called `name` keeps
+/// `id` from being hired again. A name that is no let-go name for any id
+/// blocks every id it starts with, so a folder whose owner cannot be told
+/// is never handed to a new hire.
+#[must_use]
+pub fn parked_name_blocks(id: &MemberId, name: &str) -> bool {
+    let starts_with_id = name
+        .strip_prefix(id.as_str())
+        .is_some_and(|rest| rest.starts_with('-'));
+    starts_with_id && (is_parked_name(id, name) || !has_parked_owner(name))
+}
 
-/// Whether `part` is the decimal integer `format!` writes for a number at
-/// least `minimum`: digits only, no leading zero, in `u64`.
-fn canonical_number(part: &str, minimum: u64) -> bool {
-    !part.is_empty()
-        && !part.starts_with('0')
-        && part.bytes().all(|byte| byte.is_ascii_digit())
-        && part.parse::<u64>().is_ok_and(|number| number >= minimum)
+/// Whether `name` is a let-go name for some valid member id.
+fn has_parked_owner(name: &str) -> bool {
+    name.match_indices('-')
+        .any(|(at, _)| MemberId::parse(&name[..at]).is_ok_and(|owner| is_parked_name(&owner, name)))
 }
 
 /// `path` as its real path when it is a real folder (not a link) whose

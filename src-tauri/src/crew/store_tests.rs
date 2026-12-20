@@ -569,3 +569,38 @@ fn an_empty_home_is_removed_only_when_no_member_owns_the_id() {
     store.remove_unowned_empty_home(&ana);
     assert!(home.exists(), "an empty home a member owns stays");
 }
+
+#[test]
+fn a_parked_folder_with_a_short_stamp_blocks_hiring_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let homes = store.homes();
+    std::fs::create_dir_all(homes.parked_dir("ana-17")).unwrap();
+    std::fs::create_dir_all(homes.parked_dir("bob-old")).unwrap();
+
+    for id in ["ana", "bob"] {
+        let error = store.upsert_member(member(id), None).unwrap_err();
+        assert!(error.to_string().contains("was let go"), "{id}: {error}");
+    }
+    store.upsert_member(member("cat"), None).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_never_removes_a_folder_through_a_linked_crew_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let ana = crate::crew::model::MemberId::parse("ana").unwrap();
+    let root = dir.path().join(HOMES_DIR);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::rename(&root, dir.path().join("crew-moved")).unwrap();
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(outside.join("ana")).unwrap();
+    std::os::unix::fs::symlink(&outside, &root).unwrap();
+
+    store.remove_unowned_empty_home(&ana);
+    assert!(
+        outside.join("ana").exists(),
+        "an empty folder outside Crew is left in place"
+    );
+}
