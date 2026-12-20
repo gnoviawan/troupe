@@ -84,6 +84,9 @@ internal fun UserMessage(
     ) { revealed ->
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.End) {
             Column(Modifier.fillMaxWidth(0.85f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                row.from?.let { author ->
+                    Text("From $author", style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1)
+                }
                 SelectableText(selecting) {
                     Text(
                         row.text,

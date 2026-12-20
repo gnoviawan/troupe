@@ -88,15 +88,12 @@ fun WorkSheetView(
     ) { _ ->
         Column(Modifier.fillMaxWidth().fillMaxHeight().navigationBarsPadding()) {
             WorkTabs(tabs, sheet.tab) { onSheet(sheet.select(it)) }
-            val close = { onSheet(sheet.close()) }
+            // Opening a diff or a subagent leaves the sheet up on its tab, so back lands here
+            // (mockup `d-subagent-detail`: back returns to the Subagents tab).
             when (sheet.tab) {
                 WorkTab.Plan -> PlanTab(state)
-                WorkTab.Changes -> ChangesTab(state.changes.files, onOpen = { path ->
-                    close()
-                    onEvent(WorkEvent.OpenChangedFile(path))
-                })
+                WorkTab.Changes -> ChangesTab(state.changes.files, onOpen = { path -> onEvent(WorkEvent.OpenChangedFile(path)) })
                 WorkTab.Subagents -> SubagentsTab(state, subagentRow, onOpen = { id ->
-                    close()
                     onEvent(WorkEvent.OpenSubagent(id, state.subagents.map { it.toolCallId }))
                 }, onEvent = onEvent)
                 WorkTab.Background -> BackgroundTab(state)

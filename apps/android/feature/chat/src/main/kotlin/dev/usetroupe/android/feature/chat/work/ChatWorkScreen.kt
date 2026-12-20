@@ -57,9 +57,12 @@ fun ChatWorkScreen(
     val tabs = remember(state.changes.hidden) { workTabs(state.changes.hidden) }
     LaunchedEffect(tabs) { if (sheet.tab !in tabs) sheet = sheet.select(tabs.first()) }
 
+    // Captures no clock: strong skipping keeps this lambda while the strip and the sheet hold still,
+    // so the content around it skips on each tick.
+    val shown = strip.visible && !state.stripHidden
     val stripSlot: @Composable () -> Unit = {
         AnimatedVisibility(
-            visible = strip.visible && !state.stripHidden,
+            visible = shown,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically(),
         ) {
