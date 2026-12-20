@@ -76,8 +76,7 @@ pub(crate) enum Pending {
     ReadSnoozes,
     /// This device's seen record of chats' changed files (`changes-seen`).
     ReadChangesSeen,
-    /// This device's Code / Crew place (`crew/workspace`).
-    ReadCrew,
+    Crew(crate::crew::members::Call),
     /// Mention recents for one `(project, cwd)` partition; `legacy` reads the unscoped key.
     ReadMentionRecents { partition: String, legacy: bool },
     /// A composer's saved draft (`chat-draft/…`, `last-launch-draft/…`) and its read sequence.
@@ -425,6 +424,9 @@ impl State {
     /// shared reads (calls 1 to 5) and the chat list (call 6).
     pub(crate) fn begin(&mut self) {
         self.session.status = Status::Connecting;
+        // Crew records and pending edits belong to this host, never the previous one.
+        self.crew = model::crew::State::default();
+        self.crew_ui = crate::crew::members::Ui::default();
         self.session.sync.pre_auth_device = Some(Vec::new());
         // The held requests belong to the link that dropped: their calls fail as it closes.
         self.session.sync.legacy_migration = None;
@@ -442,6 +444,7 @@ impl State {
             WsWatchName::ChatHistory,
             WsWatchName::Agents,
             WsWatchName::ChatActivity,
+            WsWatchName::Crew,
         ] {
             self.send(Command::Watch {
                 watch,
@@ -487,12 +490,21 @@ impl State {
         self.palette_link_reset();
         // Last, so the boot reads keep their call numbers.
         self.sidebar_begin();
-        self.read_crew_place();
     }
 
     /// A watched store key changed (`StoreWatchState`: `exists` and the stored `value`). While
     /// this client's own write to the key is out, its reply settles the value instead.
     fn store_watched(&mut self, scope: &str, state: &Value) {
+        if scope == self.device_key(model::crew::KEY) {
+            if !self.crew_ui.place_loaded {
+                self.crew_ui.place_loaded = true;
+                self.crew_place_read(Ok(Some(state.clone())));
+                if let model::crew::CrewPage::Member { id } = self.crew.crew_page.clone() {
+                    if self.crew.loaded && self.crew.mode == model::crew::WorkspaceMode::Crew { self.open_crew_member(&id); }
+                }
+            }
+            return;
+        }
         if scope == model::settings::mcp::KEY {
             return self.mcp_watched(state);
         }
@@ -645,19 +657,6 @@ impl State {
 
     pub(crate) fn call(&mut self, kind: WsRequestType, payload: Value, pending: Pending) {
         self.request(kind, payload, pending, false);
-    }
-
-    /// A read whose id must not move `next_call`. Calls 1 to 7 are the boot reads, 8 is the
-    /// first project's workspace record and 9 its terminals; tests pin those numbers.
-    pub(crate) fn call_fixed(
-        &mut self,
-        call: CallId,
-        kind: WsRequestType,
-        payload: Value,
-        pending: Pending,
-    ) {
-        self.session.sync.pending.insert(call, pending);
-        self.dispatch(call, kind, payload, false);
     }
 
     /// Sends a raw `/ws` request type outside `WsRequestType` (e.g. `browser_tab_*`).
@@ -875,8 +874,15 @@ impl State {
                     self.explorer_retry_root();
                     self.unread_reconnected();
                     self.sidebar_reconnected();
+                    // Authentication has established the device partition. A legacy copy
+                    // finishes before its first snapshot is read.
+                    if self.session.sync.legacy_migration.is_none() {
+                        self.read_crew_place();
+                    }
                 }
             }
+            Output::WatchState { watch: WsWatchName::Crew, state, .. }
+            | Output::WatchDelta { watch: WsWatchName::Crew, delta: state, .. } => self.crew_watched(state),
             Output::WatchState {
                 watch: WsWatchName::Projects,
                 state,
@@ -1015,7 +1021,7 @@ impl State {
             return;
         };
         match pending {
-            Pending::ReadCrew => self.crew_place_read(result),
+            Pending::Crew(call) => self.crew_reply(call, result),
             Pending::ReadSidebarLayout => self.sidebar_read(result),
             Pending::WriteSidebarLayout(write) => {
                 let (next, write) = *write;

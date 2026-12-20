@@ -2,13 +2,17 @@
 //! Code stays the existing shell. Crew draws its own rail and Today page, and opens a
 //! chat with a synthetic `Tab::AgentChat` so the Code tabs stay untouched.
 
+mod editor;
+mod member_view;
+pub(crate) mod members;
 mod rail;
+mod scenes;
+pub use scenes::{detailed_scene, hire_scene, members_scene, phone_scene, simple_scene};
 mod shell;
 mod today;
 
 use model::crew::{self, CrewPage, Record, WorkspaceMode};
 use serde_json::Value;
-use troupe_protocol::ws::WsRequestType;
 
 use crate::State;
 use crate::sync::Pending;
@@ -18,11 +22,6 @@ pub use shell::{desktop_frame, phone_code_switch_row, phone_frame};
 
 /// Overlay key of the Code / Crew menu on the Troupe mark.
 pub const SWITCH_MENU: &str = "workspace-switch";
-
-/// Reserved `/ws` call for the Crew place read. Sequential ids 1–9 stay the boot reads and
-/// the first project's workspace and terminals. Tests that take the newest sequential id
-/// read `sync.last_call()`, not the max of every sent call.
-pub(crate) const PLACE_CALL: client::CallId = 1 << 60;
 
 impl State {
     /// True while the Crew shell is the workspace on screen.
@@ -47,6 +46,11 @@ impl State {
         self.close(SWITCH_MENU);
         self.close_drawer_raw();
         self.persist_crew();
+        if mode == WorkspaceMode::Crew && self.crew.loaded {
+            if let CrewPage::Member { id } = self.crew.crew_page.clone() {
+                self.open_crew_member(&id);
+            }
+        }
     }
 
     /// Open a Crew page (Today, a chat, Settings).
@@ -105,14 +109,12 @@ impl State {
             .step(model::workspace::Event::SetActiveTab(pane, tab));
     }
 
-    /// Read this device's Crew place after the boot reads, so those keep their call numbers.
+    /// The store watch supplies the initial device place without reserving a call id.
     pub(crate) fn read_crew_place(&mut self) {
-        self.call_fixed(
-            PLACE_CALL,
-            WsRequestType::StoreRead,
-            serde_json::json!({ "key": self.device_key(crew::KEY) }),
-            Pending::ReadCrew,
-        );
+        self.send(client::ws::Command::Watch {
+            watch: troupe_protocol::ws::WsWatchName::Store,
+            scope: self.device_key(crew::KEY),
+        });
     }
 
     pub(crate) fn crew_place_read(
@@ -121,7 +123,11 @@ impl State {
     ) {
         match result {
             Ok(reply) => {
-                if let Some(value) = crate::sync::stored_value(reply) {
+                if let Some(value) = reply
+                    .and_then(|v| v.get("value").cloned())
+                    .map(model::persistence::unwrap_stored)
+                    .filter(|v| !v.is_null())
+                {
                     match serde_json::from_value::<Record>(value) {
                         Ok(record) => {
                             log::info!(
@@ -139,7 +145,8 @@ impl State {
         }
     }
 
-    fn persist_crew(&mut self) {
+    pub(crate) fn persist_crew(&mut self) {
+        self.crew_ui.place_loaded = true;
         let value = serde_json::to_value(self.crew.record()).unwrap_or(Value::Null);
         self.write(crew::KEY, value, Pending::Write(crew::KEY.to_owned()));
     }

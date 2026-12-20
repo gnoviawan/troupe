@@ -110,32 +110,20 @@ fn crew_today_draws_the_zero_member_call_to_action() {
     assert!(present(&rt, "crew-today"), "Today is the Crew main pane");
     assert!(
         present(&rt, "crew-hire-first"),
-        "the inert hire call to action is on screen"
+        "the hire call to action is on screen"
     );
 }
 
 #[test]
-fn the_crew_place_read_leaves_the_workspace_call_numbers() {
+fn the_crew_place_watch_does_not_reserve_a_call_id() {
     let s = connected();
-    assert!(
-        matches!(
-            s.session.sync.pending.get(&crate::crew::PLACE_CALL),
-            Some(crate::sync::Pending::ReadCrew)
-        ),
-        "the Crew place is read under its reserved call"
-    );
-    assert!(
-        !s.session.sync.pending.contains_key(&8),
-        "call 8 stays free for the first project's workspace record"
-    );
+    assert!(s.session.sync.pending.keys().all(|id| *id < 100));
+    assert!(s.session.sync.sent.iter().any(|c| matches!(c, client::ws::Command::Watch { watch: WsWatchName::Store, scope } if scope.ends_with("/crew/workspace"))));
     let s = showing_alpha();
-    assert!(
-        matches!(
-            s.session.sync.pending.get(&8),
-            Some(crate::sync::Pending::ReadWorkspace(_))
-        ),
-        "alpha's workspace record is still call 8"
-    );
+    assert!(matches!(
+        s.session.sync.pending.get(&8),
+        Some(crate::sync::Pending::ReadWorkspace(_))
+    ));
 }
 
 #[test]
@@ -147,5 +135,265 @@ fn crew_phone_today_uses_the_crew_shell() {
     assert!(
         present(&rt, "crew-phone"),
         "phone width uses the Crew phone shell"
+    );
+}
+
+#[test]
+fn crew_state_and_delta_replace_the_authoritative_view() {
+    let mut s = connected();
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: json!({"members":[{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"a"}}],"roles":{"mia":"Help"}}) });
+    assert_eq!(s.crew.members.len(), 1);
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Crew,
+        scope: String::new(),
+        delta: json!({"members":[],"readOnly":true,"readOnlyReason":"Newer schema"}),
+    });
+    assert!(s.crew.members.is_empty() && s.crew.read_only);
+    s.edit_crew_member(None);
+    assert!(s.crew_ui.editor.is_none());
+}
+
+#[test]
+fn member_open_chat_reply_resolves_only_the_selected_members_home() {
+    let mut s = connected();
+    s.open_crew_member("mia");
+    let call = s.session.sync.last_call();
+    assert!(matches!(
+        s.crew.member_chat,
+        model::crew::MemberChat::Opening { .. }
+    ));
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(json!({"memberId":"mia","chatId":"home-mia"}))),
+    });
+    assert_eq!(s.crew.open_chat(), Some("home-mia"));
+}
+
+#[test]
+fn member_and_hire_scenes_render_on_desktop_and_phone() {
+    for (scene, key, size) in [
+        (
+            crate::crew::members_scene as fn(&mut State),
+            "crew-member-mia",
+            (1280.0, 800.0),
+        ),
+        (
+            crate::crew::simple_scene,
+            "crew-member-chat",
+            (1280.0, 800.0),
+        ),
+        (
+            crate::crew::detailed_scene,
+            "crew-mode-Detailed",
+            (1280.0, 800.0),
+        ),
+        (crate::crew::hire_scene, "crew-hire-dialog", (1280.0, 800.0)),
+        (crate::crew::phone_scene, "crew-member-back", (390.0, 844.0)),
+    ] {
+        let mut s = State::default();
+        scene(&mut s);
+        let rt = runtime_with(s, size);
+        assert!(present(&rt, key), "missing {key}");
+    }
+}
+
+#[test]
+fn hire_surfaces_host_suggested_id_and_only_uses_it_on_explicit_retry() {
+    let mut s = State::default();
+    crate::crew::hire_scene(&mut s);
+    s.save_crew_member(false);
+    let call = s.session.sync.last_call();
+    s.apply(Output::Reply {
+        call,
+        result: Err(troupe_protocol::ws::WsError {
+            code: "VALIDATION_ERROR".into(),
+            message: "nina was let go; hire as nina-2".into(),
+            details: None,
+        }),
+    });
+    let editor = s.crew_ui.editor.as_ref().unwrap();
+    assert_eq!(editor.suggestion.as_deref(), Some("nina-2"));
+    assert!(!editor.saving);
+    assert_eq!(s.session.sync.last_call(), call, "retry is never automatic");
+    s.save_crew_member(true);
+    assert!(
+        matches!(s.session.sync.pending.get(&s.session.sync.last_call()), Some(crate::sync::Pending::Crew(crate::crew::members::Call::Save { id, editor:true })) if id == "nina-2")
+    );
+}
+
+#[test]
+fn letting_go_is_a_ledgered_command_and_read_only_blocks_it() {
+    let mut s = connected();
+    crate::crew::members_scene(&mut s);
+    s.crew_ui.let_go = Some("mia".into());
+    s.let_go_crew_member();
+    assert!(s.session.sync.sent.iter().any(|c| matches!(
+        c,
+        client::ws::Command::Call {
+            kind: troupe_protocol::ws::WsRequestType::CrewMemberLetGo,
+            ledgered: true,
+            ..
+        }
+    )));
+    let before = s.session.sync.last_call();
+    s.crew.read_only = true;
+    s.crew_ui.let_go = Some("leo".into());
+    s.let_go_crew_member();
+    assert_eq!(s.session.sync.last_call(), before);
+}
+
+#[test]
+fn device_place_watch_uses_authenticated_partition_and_restores_detail_choice() {
+    let mut s = State::default();
+    s.begin();
+    assert!(!s.session.sync.sent.iter().any(|c| matches!(c, client::ws::Command::Watch { watch:WsWatchName::Store, scope } if scope.ends_with("/crew/workspace"))));
+    s.apply(Output::Authenticated(client::ws::AuthenticatedReply {
+        device: Some(troupe_protocol::ws::AuthDevice {
+            id: "signed-device".into(),
+            approval: troupe_protocol::ws::DeviceApproval::Approved,
+            access: troupe_protocol::ws::DeviceAccess::FullControl,
+        }),
+        ..Default::default()
+    }));
+    s.apply(Output::Status(client::link::Status::Live));
+    assert!(s.session.sync.sent.iter().any(|c| matches!(c, client::ws::Command::Watch { watch:WsWatchName::Store, scope } if scope == "device/signed-device/crew/workspace")));
+    s.apply(Output::WatchState { watch:WsWatchName::Store, scope:"device/signed-device/crew/workspace".into(), state:json!({"exists":true,"value":{"_version":1,"data":{"mode":"crew","crewPage":"today","detailed":true}}}) });
+    assert!(s.in_crew());
+    assert!(s.crew.detailed);
+    s.open_crew_chat("another");
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Store,
+        scope: "device/signed-device/crew/workspace".into(),
+        delta: json!({"exists":true,"value":{"data":{"mode":"code"},"_version":1}}),
+    });
+    assert_eq!(s.crew.open_chat(), Some("another"));
+}
+
+#[test]
+fn reselecting_a_member_while_opening_navigates_without_a_duplicate_request() {
+    let mut s = connected();
+    s.open_crew_member("mia");
+    s.open_crew_page(model::crew::CrewPage::Today);
+    s.open_crew_member("mia");
+    assert!(matches!(&s.crew.crew_page, model::crew::CrewPage::Member { id } if id == "mia"));
+    assert_eq!(
+        s.session
+            .sync
+            .sent
+            .iter()
+            .filter(|c| matches!(
+                c,
+                client::ws::Command::Call {
+                    kind: troupe_protocol::ws::WsRequestType::CrewMemberOpenChat,
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_role_that_becomes_truncated_while_editing_cannot_be_saved() {
+    let mut s = State::default();
+    crate::crew::members_scene(&mut s);
+    s.edit_crew_member(Some("mia"));
+    s.crew.truncated_roles.push("mia".into());
+    let before = s.session.sync.last_call();
+    s.save_crew_member(false);
+    assert_eq!(s.session.sync.last_call(), before);
+    assert!(
+        s.crew_ui
+            .editor
+            .as_ref()
+            .unwrap()
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("too long")
+    );
+}
+
+#[test]
+fn restoring_a_member_place_preserves_code_mode_in_either_watch_order() {
+    for crew_first in [true, false] {
+        let mut s = connected();
+        let member = json!({"members":[{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"assistant"}}]});
+        let record = model::crew::Record {
+            mode: model::crew::WorkspaceMode::Code,
+            crew_page: model::crew::CrewPage::Member { id: "mia".into() },
+            last_code_tab: None,
+            detailed: false,
+        };
+        let place = Output::WatchState {
+            watch: WsWatchName::Store,
+            scope: s.device_key(model::crew::KEY),
+            state: json!({"exists":true,"value":model::persistence::stored(serde_json::to_value(record).unwrap())}),
+        };
+        let crew = Output::WatchState {
+            watch: WsWatchName::Crew,
+            scope: String::new(),
+            state: member,
+        };
+        if crew_first {
+            s.apply(crew);
+            s.apply(place);
+        } else {
+            s.apply(place);
+            s.apply(crew);
+        }
+        assert_eq!(s.crew.mode, model::crew::WorkspaceMode::Code);
+        assert!(matches!(s.crew.member_chat, model::crew::MemberChat::Idle));
+        s.switch_workspace(model::crew::WorkspaceMode::Crew);
+        assert!(matches!(
+            s.crew.member_chat,
+            model::crew::MemberChat::Opening { .. }
+        ));
+    }
+}
+
+#[test]
+fn returning_to_crew_after_a_remembered_member_was_removed_opens_today() {
+    let mut s = State::default();
+    crate::crew::members_scene(&mut s);
+    s.open_crew_member("mia");
+    s.switch_workspace(model::crew::WorkspaceMode::Code);
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Crew,
+        scope: String::new(),
+        delta: json!({"members":[]}),
+    });
+    assert_eq!(s.crew.mode, model::crew::WorkspaceMode::Code);
+    let before = s
+        .session
+        .sync
+        .sent
+        .iter()
+        .filter(|c| {
+            matches!(
+                c,
+                client::ws::Command::Call {
+                    kind: troupe_protocol::ws::WsRequestType::CrewMemberOpenChat,
+                    ..
+                }
+            )
+        })
+        .count();
+    s.switch_workspace(model::crew::WorkspaceMode::Crew);
+    assert_eq!(s.crew.crew_page, model::crew::CrewPage::Today);
+    assert_eq!(
+        s.session
+            .sync
+            .sent
+            .iter()
+            .filter(|c| matches!(
+                c,
+                client::ws::Command::Call {
+                    kind: troupe_protocol::ws::WsRequestType::CrewMemberOpenChat,
+                    ..
+                }
+            ))
+            .count(),
+        before
     );
 }

@@ -34,5 +34,6 @@ impl State {
         for (call, kind, payload, ledgered) in self.session.sync.legacy_migration.take().unwrap_or_default() {
             self.send(Command::Call { call, kind, payload, ledgered });
         }
+        self.read_crew_place();
     }
 }

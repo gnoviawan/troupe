@@ -11,7 +11,6 @@ use ui::shell::{self, COLLAPSED_RAIL, TOP_ROW};
 use ui::type_::sans;
 
 use super::SWITCH_MENU;
-use super::today::initials;
 use crate::State;
 
 fn glyph(name: &str) -> &'static rune::Icon {
@@ -62,7 +61,23 @@ pub fn body(
         collapsed && !phone,
         CrewPage::Today,
     ));
-    nav = nav.child(shell::section_header(t, "Members", None));
+    nav = nav.child(
+        row()
+            .w_full()
+            .items_center()
+            .child(shell::section_header(t, "Members", None).grow(1.0))
+            .child(
+                ui::Button::new("+")
+                    .variant(ui::ButtonVariant::Ghost)
+                    .disabled(s.crew.read_only || !s.crew.loaded)
+                    .build(t)
+                    .min_w(44.0)
+                    .min_h(44.0)
+                    .label("Hire a teammate")
+                    .key("crew-hire-add")
+                    .on_press(|s: &mut State| s.edit_crew_member(None)),
+            ),
+    );
     if s.crew.members.is_empty() {
         nav = nav.child(zero_row(t, "Hire someone", collapsed && !phone));
     } else {
@@ -71,12 +86,14 @@ pub fn body(
             let selected =
                 matches!(&s.crew.crew_page, CrewPage::Member { id: open } if open == &member.id);
             nav = nav.child(member_row(
+                s,
                 t,
                 member,
                 selected,
                 collapsed && !phone,
+                phone,
                 move |s: &mut State| {
-                    s.open_crew_page(CrewPage::Member { id: id.clone() });
+                    s.open_crew_member(&id);
                 },
             ));
         }
@@ -263,24 +280,31 @@ fn nav_item(
 }
 
 fn member_row(
+    s: &State,
     t: &'static Tokens,
     member: &model::crew::CrewMemberView,
     selected: bool,
     collapsed: bool,
+    phone: bool,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     let mut e = row()
         .key(format!("crew-member-{}", member.id))
         .role("button")
         .label(member.name.clone())
-        .h(if collapsed { 30.0 } else { 36.0 })
+        .h(if phone { 44.0 } else { 36.0 })
         .px(if collapsed { 0.0 } else { 8.0 })
         .gap(8.0)
         .items_center()
         .radius(8.0)
         .hover(t.colors.row_hover)
         .focusable(true)
-        .child(initials(t, &member.name, 24.0));
+        .child(super::member_view::avatar(
+            s,
+            t,
+            member,
+            ui::AvatarSize::Px24,
+        ));
     if !collapsed {
         e = e.child(
             col()
@@ -288,17 +312,29 @@ fn member_row(
                 .min_w(0.0)
                 .child(
                     text(member.name.clone())
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(sans(
+                            if phone { 15.0 } else { 12.0 },
+                            500.0,
+                            if phone { 20.0 } else { 16.0 },
+                        ))
                         .color(t.colors.foreground)
                         .single_line()
                         .truncate(),
                 )
                 .child(
-                    text(member.job.clone())
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(t.colors.muted_foreground)
-                        .single_line()
-                        .truncate(),
+                    text(format!(
+                        "{}{}",
+                        member.job,
+                        if member.paused { " · Paused" } else { "" }
+                    ))
+                    .font(sans(
+                        if phone { 15.0 } else { 12.0 },
+                        400.0,
+                        if phone { 20.0 } else { 16.0 },
+                    ))
+                    .color(t.colors.muted_foreground)
+                    .single_line()
+                    .truncate(),
                 ),
         );
     }
