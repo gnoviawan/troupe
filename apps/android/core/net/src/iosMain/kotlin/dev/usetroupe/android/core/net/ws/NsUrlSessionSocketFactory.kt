@@ -111,8 +111,7 @@ private class NsUrlSessionSocket(private val listener: SocketListener) :
             true
         }
     }
-
-    private companion object {
-        const val NORMAL_CLOSURE = 1000
-    }
 }
+
+// Top level: a companion object of an Objective-C subclass cannot hold fields.
+private const val NORMAL_CLOSURE = 1000
