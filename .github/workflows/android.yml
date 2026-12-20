@@ -146,6 +146,13 @@ jobs:
         # Records screenshots rather than verifying them until a baseline is committed.
         run: ./gradlew testDebugUnitTest -Proborazzi.test.record=true
 
+      - name: Room schema is unchanged
+        # The build re-exports :core:data's Room schema; it must match the committed JSON, so a
+        # schema change is always a deliberate, reviewed version bump.
+        run: |
+          git diff --exit-code -- core/data/schemas
+          test -z "$(git status --porcelain -- core/data/schemas)"
+
       - name: Lint
         run: ./gradlew lintDebug
 

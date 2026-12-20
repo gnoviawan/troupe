@@ -8,6 +8,9 @@ dependencies {
     implementation(libs.kotlin.gradle.plugin)
     implementation(libs.compose.compiler.gradle.plugin)
     implementation(libs.kotlin.serialization.gradle.plugin)
+    // KSP on the same classloader as the Kotlin plugin: applied on its own, it loaded a second
+    // copy of the Kotlin plugin and the Kotlin/Native build service clashed on iOS link tasks.
+    implementation(libs.ksp.gradle.plugin)
     implementation(libs.roborazzi.gradle.plugin)
     implementation(libs.baselineprofile.gradle.plugin)
 }
@@ -17,6 +20,10 @@ gradlePlugin {
         register("kmpLibrary") {
             id = "troupe.kmp.library"
             implementationClass = "TroupeKmpLibraryPlugin"
+        }
+        register("kmpAndroidLibrary") {
+            id = "troupe.kmp.android.library"
+            implementationClass = "TroupeKmpAndroidLibraryPlugin"
         }
         register("androidLibrary") {
             id = "troupe.android.library"
