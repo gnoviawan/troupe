@@ -105,6 +105,15 @@ jobs:
           PY
           echo "UDID=$(python3 "$RUNNER_TEMP/boot_simulator.py")" >> "$GITHUB_ENV"
 
+      # The wrapper download from the macOS runners drops now and then; retry it on its own.
+      - name: Fetch the Gradle distribution
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew --version && exit 0
+            sleep 30
+          done
+          exit 1
+
       - name: ':core:model and :core:net tests on the JVM and the iOS simulator'
         run: |
           ./gradlew --continue \
