@@ -6,7 +6,8 @@
 # Each host-side check reads the fixture's chat list (scripts/chats.js).
 appId: ${APP_ID}
 ---
-- runFlow: common/workspace.yaml
+# A fresh pairing: the suite's flow before this one (cleartext-off) turns plain LAN off.
+- runFlow: common/paired.yaml
 # The fixture makes the chat on the fake agent (the launcher's first ready agent is a
 # registry one), then the drawer opens it.
 - runScript:
