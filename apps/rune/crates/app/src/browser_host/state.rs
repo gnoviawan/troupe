@@ -207,6 +207,7 @@ pub struct PaneRuntime {
     /// time so a press never queues behind a backlog of hover moves.
     pub move_in_flight: bool,
     /// The newest move made while one was in flight, sent when it settles.
+    /// Any other input drops it: that event carries its own position.
     pub queued_move: Option<Value>,
     /// The newest screencast frame of this pump, still encoded: a newer frame
     /// replaces it, so only the one that gets shown is decoded.
@@ -268,6 +269,13 @@ impl PaneRuntime {
             annotate_drag: None,
             drag_box: DragBox::default(),
         }
+    }
+
+    /// Forgets the moves sent to a host tab that is gone or unreachable: their
+    /// replies may never come, and a queued one must not reach the next page.
+    pub fn forget_moves(&mut self) {
+        self.move_in_flight = false;
+        self.queued_move = None;
     }
 }
 

@@ -7,7 +7,7 @@ use client::ws::{Command, Output};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsWatchName};
 
-use super::tests::{accept_local_probe, state_with_project};
+use super::tests::{accept_local_probe, state_with_project, stop_agent};
 use crate::State;
 
 const BANDS_1280X800: &[u8] = include_bytes!("../../../ui/src/browser/testdata/frame-colors.jpg");
@@ -50,6 +50,10 @@ fn pointer(action: &str, x: f64) -> Value {
     })
 }
 
+fn wheel(x: f64) -> Value {
+    json!({ "kind": "wheel", "x": x, "y": 10.0, "deltaX": 0.0, "deltaY": 40.0, "modifiers": 0 })
+}
+
 /// Each `browser_tab_input` sent, oldest first, as `(call, "action@x")`.
 fn inputs(s: &State) -> Vec<(u64, String)> {
     s.session
@@ -63,7 +67,10 @@ fn inputs(s: &State) -> Vec<(u64, String)> {
                 payload,
             } if kind == "browser_tab_input" => {
                 let event = &payload["event"];
-                let action = event["action"].as_str().unwrap_or_default();
+                let action = event["action"]
+                    .as_str()
+                    .or(event["kind"].as_str())
+                    .unwrap_or_default();
                 let x = event["x"].as_f64().unwrap_or_default();
                 Some((*call, format!("{action}@{x}")))
             }
@@ -112,14 +119,22 @@ fn moves_made_while_one_is_in_flight_collapse_to_the_newest() {
 }
 
 #[test]
-fn a_press_sends_the_queued_move_first() {
+fn a_press_drops_the_queued_move_because_it_carries_its_own_position() {
     let (mut s, tab) = state_with_open_tab();
     s.browser_send_input(&tab, pointer("move", 1.0));
     s.browser_send_input(&tab, pointer("move", 2.0));
     s.browser_send_input(&tab, pointer("move", 3.0));
     s.browser_send_input(&tab, pointer("down", 3.0));
     s.browser_send_input(&tab, pointer("up", 3.0));
-    assert_eq!(sent(&s), ["move@1", "move@3", "down@3", "up@3"]);
+    assert_eq!(sent(&s), ["move@1", "down@3", "up@3"]);
+
+    let first = inputs(&s)[0].0;
+    answer(&mut s, first, true);
+    assert_eq!(
+        sent(&s),
+        ["move@1", "down@3", "up@3"],
+        "nothing was left queued"
+    );
 }
 
 #[test]
@@ -155,10 +170,39 @@ fn a_reconnect_frees_a_move_whose_reply_was_lost() {
     );
 }
 
+#[test]
+fn moves_and_wheels_on_a_stalled_link_keep_one_move_outstanding() {
+    let (mut s, tab) = state_with_open_tab();
+    for i in 0..300 {
+        let x = f64::from(i);
+        s.browser_send_input(&tab, pointer("move", x));
+        s.browser_send_input(&tab, wheel(x));
+    }
+    let moves = sent(&s)
+        .iter()
+        .filter(|input| input.starts_with("move@"))
+        .count();
+    let wheels = sent(&s)
+        .iter()
+        .filter(|input| input.starts_with("wheel@"))
+        .count();
+    assert_eq!((moves, wheels), (1, 300));
+    assert_eq!(sent(&s)[..3], ["move@0", "wheel@0", "wheel@1"]);
+
+    let first = inputs(&s)[0].0;
+    answer(&mut s, first, true);
+    s.browser_send_input(&tab, pointer("move", 400.0));
+    assert_eq!(sent(&s).last().map(String::as_str), Some("move@400"));
+}
+
 fn frame(jpeg: &[u8]) -> Output {
+    frame_for("host-tab-1", jpeg)
+}
+
+fn frame_for(host_tab: &str, jpeg: &[u8]) -> Output {
     Output::WatchDelta {
         watch: WsWatchName::BrowserScreencast,
-        scope: "host-tab-1".into(),
+        scope: host_tab.into(),
         delta: json!({
             "format": "jpeg",
             "data": base64::engine::general_purpose::STANDARD.encode(jpeg),
@@ -198,4 +242,86 @@ fn a_frame_batched_before_its_tab_closed_is_not_shown() {
     let pane = &s.browser.panes[&tab];
     assert!(!pane.has_frame);
     assert_eq!(pane.pixels.size(), (0, 0));
+}
+
+#[test]
+fn a_superseded_frame_is_never_decoded_even_when_the_newest_fails() {
+    let (mut s, tab) = state_with_open_tab();
+    s.browser.panes.get_mut(&tab).unwrap().measured = (800.0, 600.0);
+    s.apply_all([frame(RED_32X16), frame(b"not a jpeg")]);
+    let pane = &s.browser.panes[&tab];
+    assert!(!pane.has_frame);
+    assert_eq!(pane.pixels.size(), (0, 0));
+}
+
+#[test]
+fn a_frame_batched_with_a_failed_reattach_is_not_shown() {
+    let mut s = state_with_project();
+    s.apply(Output::RawEvent {
+        sid: Some("sess-1".into()),
+        seq: 1,
+        kind: "browser_agent_tab".into(),
+        payload: json!({
+            "action": "opened",
+            "tabId": "agent-tab-9",
+            "sessionId": "sess-1",
+            "projectId": "proj-1",
+            "url": "https://example.com"
+        }),
+    });
+    let attach = s
+        .session
+        .sync
+        .sent
+        .iter()
+        .find_map(|c| match c {
+            Command::RawCall { call, kind, .. } if kind == "browser_tab_attach" => Some(*call),
+            _ => None,
+        })
+        .expect("browser_tab_attach sent");
+    stop_agent(&mut s, true);
+    s.browser_send_input("agent-tab-9", pointer("move", 1.0));
+    s.browser_send_input("agent-tab-9", pointer("move", 2.0));
+    let stale_move = inputs(&s)[0].0;
+    s.browser.panes.get_mut("agent-tab-9").unwrap().measured = (800.0, 600.0);
+    s.apply_all([
+        frame_for("agent-tab-9", RED_32X16),
+        Output::Reply {
+            call: attach,
+            result: Err(WsError {
+                code: "closed".into(),
+                message: "gone".into(),
+                details: None,
+            }),
+        },
+    ]);
+    let pane = &s.browser.panes["agent-tab-9"];
+    assert!(!pane.has_frame);
+    assert_eq!(pane.pixels.size(), (0, 0));
+
+    s.apply(Output::RawEvent {
+        sid: Some("sess-1".into()),
+        seq: 2,
+        kind: "browser_agent_tab".into(),
+        payload: json!({
+            "action": "opened",
+            "tabId": "agent-tab-9",
+            "sessionId": "sess-1",
+            "projectId": "proj-1",
+            "url": "https://example.com"
+        }),
+    });
+    stop_agent(&mut s, true);
+    s.browser_send_input("agent-tab-9", pointer("move", 3.0));
+    assert_eq!(
+        sent(&s),
+        ["move@3"],
+        "the reopened tab is not wedged behind the lost move"
+    );
+    answer(&mut s, stale_move, true);
+    assert_eq!(
+        sent(&s),
+        ["move@3"],
+        "the move queued for the failed page never goes out"
+    );
 }
