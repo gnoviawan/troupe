@@ -9,7 +9,6 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use super::run_writer;
-use crate::browser_automation::engine::chromium::FRAME_DELIVERY_WAIT;
 use crate::web::watch::{WatchHub, WatchKind};
 use crate::web::ws::{outbound_channel, OutboundSender};
 
@@ -91,7 +90,7 @@ async fn a_tracked_frame_whose_socket_is_gone_signals_by_dropping() {
 }
 
 #[tokio::test]
-async fn a_stuck_connection_holds_only_its_own_signal_past_the_wait_bound() {
+async fn a_stuck_connection_holds_only_its_own_signal() {
     let hub = WatchHub::new();
     let (healthy, mut healthy_socket) = connection();
     let (stuck, _stuck_socket) = connection();
@@ -113,9 +112,9 @@ async fn a_stuck_connection_holds_only_its_own_signal_past_the_wait_bound() {
     );
     assert_eq!(to_healthy.await, Ok(()));
     assert!(
-        tokio::time::timeout(FRAME_DELIVERY_WAIT, to_stuck)
+        tokio::time::timeout(Duration::from_millis(250), to_stuck)
             .await
             .is_err(),
-        "a peer that reads nothing never signals; the engine's wait bound releases the frame"
+        "a peer that reads nothing never signals"
     );
 }

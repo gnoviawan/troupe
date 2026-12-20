@@ -579,18 +579,28 @@ async fn on_frame(tabs: Arc<Tabs>, tab: Arc<Tab>, params: Value) {
         _ => None,
     };
     let reply = if let Some(delivered) = delivered {
-        let _ = tokio::time::timeout(FRAME_DELIVERY_WAIT, delivered).await;
-        tab.call(
-            CdpMethod::PageScreencastFrameAck,
-            json!({ "sessionId": ack }),
-        )
-        .await
+        ack_once_delivered(delivered, ack, |method, params| tab.call(method, params)).await
     } else {
         tab.call(CdpMethod::PageStopScreencast, json!({})).await
     };
     if reply.is_err() {
         log::debug!("[chromium] screencast reply for a closed tab dropped");
     }
+}
+
+/// Send the frame's ack through `send` once `delivered` resolves or
+/// [`FRAME_DELIVERY_WAIT`] runs out, whichever comes first.
+async fn ack_once_delivered<F: Future>(
+    delivered: FrameDelivered,
+    session_id: i64,
+    send: impl FnOnce(CdpMethod, Value) -> F,
+) -> F::Output {
+    let _ = tokio::time::timeout(FRAME_DELIVERY_WAIT, delivered).await;
+    send(
+        CdpMethod::PageScreencastFrameAck,
+        json!({ "sessionId": session_id }),
+    )
+    .await
 }
 
 fn dimension(params: &Value, pointer: &str) -> u32 {
@@ -699,3 +709,7 @@ fn cancel_download(tab: &Arc<Tab>, guid: &str) {
             .await;
     });
 }
+
+#[cfg(test)]
+#[path = "tab_tests.rs"]
+mod tests;
