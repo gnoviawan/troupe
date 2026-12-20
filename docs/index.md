@@ -43,7 +43,6 @@ Troupe is a project-aware desktop terminal workspace built with Tauri 2. It comb
 
 - [README](../README.md) - User-facing overview, installation, usage, and tech stack summary
 - [Contributing](../CONTRIBUTING.md) - Contributor workflow and maintainer release notes
-- [Auto Update Release Verification](./auto-update-release-verification.md) - Operational updater and release verification notes
 - [Project Scan Analysis](./project-scan-analysis.json) - Prior scan artifact summarizing repository composition
 - [Claude Agent ACP](./claude-agent-acp.md) - Host install, prerequisites, auth, and headless administration
 - [Sidebar V2 handoff](./design/sidebar-v2-handoff.md) - Shell Rail with chats under the open project, collapsed rail and hover panels, tool strip and right panel; spec and checklist (P1 to P5)
@@ -56,7 +55,7 @@ Troupe is a project-aware desktop terminal workspace built with Tauri 2. It comb
 - [PR Validation Workflow](../.github/workflows/pr-validation.yml) - CI validation rules for pull requests
 - [Release Workflow](../.github/workflows/release.yml) - Release build and publish automation
 - [Publish AUR Workflow](../.github/workflows/publish-aur.yml) - Arch Linux AUR publishing automation
-- [Code Review Workflow](../.github/workflows/code-review.yml) - Automated review workflow for dev PRs
+- [Thermo Review Workflow](../.github/workflows/thermo-review.yml) - Automated review workflow for dev PRs
 - [Fork Monitor Workflow](../.github/workflows/fork-monitor.yml) - Repository monitoring workflow
 
 ## Getting Started
@@ -97,7 +96,7 @@ This documentation is intended to help AI tools understand and safely extend the
 - **Runtime/native features:** Reference `architecture.md`, `api-contracts.md`, and `source-tree-analysis.md`
 - **Terminal features:** Start with `architecture.md` and `api-contracts.md`
 - **Browser annotation features:** Start with `architecture.md`, `component-inventory.md`, and `api-contracts.md`
-- **Release/deployment changes:** Reference `deployment-guide.md` and `auto-update-release-verification.md`
+- **Release/deployment changes:** Reference `deployment-guide.md`
 
 ---
 

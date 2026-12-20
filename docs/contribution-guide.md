@@ -6,6 +6,8 @@
 
 This guide summarizes the project’s documented contribution workflow and repository conventions.
 
+> **Note:** This summary predates the Rune migration and the proof-of-work rules. The current rules are in [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`AGENTS.md`](../AGENTS.md): PRs target `dev`, new features and user-visible changes ship in both the React and Rune clients, and every PR carries a `Proof` section. Where this guide differs, those two files win.
+
 ## Prerequisites
 
 - Bun 1.3+
