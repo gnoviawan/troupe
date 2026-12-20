@@ -521,7 +521,8 @@ describe('ProjectSidebar Project Icons', () => {
 
     const projectRow = screen.getByTestId('project-item-1')
     const tile = projectRow.querySelector('[data-project-color="blue"]')
-    expect(tile).toHaveClass('rounded', 'bg-project-blue')
+    // `.project-avatar` paints the tile from `data-project-color` (fill, ring, sheen).
+    expect(tile).toHaveClass('project-avatar')
     expect(projectRow.querySelector('[data-project-row]')).not.toHaveClass('border-l-2')
   })
 
