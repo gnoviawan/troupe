@@ -238,6 +238,55 @@ interface OrderHoldState {
 
 let releaseTimer: ReturnType<typeof setTimeout> | null = null
 
+/** Marks an element the hold covers (spread with {@link railOrderHoldHandlers}). */
+const HOLD_ATTR = 'data-rail-order-hold'
+
+const overHeldList = (target: EventTarget | null): boolean =>
+  typeof Element !== 'undefined' &&
+  target instanceof Element &&
+  target.closest(`[${HOLD_ATTR}]`) !== null
+
+let watchingDocument = false
+
+/**
+ * React's `pointerleave` follows the React tree, not the DOM: moving into a
+ * portal (the View options menu, a row's context menu) is no leave, and when
+ * that portal unmounts under the pointer no leave ever comes. The hold would
+ * then never let go, and Recent activity would stop re-sorting until the
+ * pointer crossed the list again. So the document is watched too: the pointer
+ * over anything outside a held list, out of the window, or the window losing
+ * focus ends the hover, and a press ends wherever it is released.
+ */
+function watchDocument(): void {
+  if (watchingDocument || typeof document === 'undefined') return
+  watchingDocument = true
+  const hold = () => useRailOrderHold.getState()
+  document.addEventListener(
+    'pointerover',
+    (event) => {
+      if (hold().pointerIn && !overHeldList(event.target)) hold().leave()
+    },
+    true
+  )
+  document.addEventListener(
+    'pointerout',
+    (event) => {
+      // `relatedTarget` null: the pointer left the window.
+      if (hold().pointerIn && event.relatedTarget === null) hold().leave()
+    },
+    true
+  )
+  const release = () => {
+    if (hold().pressed) hold().press(false)
+  }
+  window.addEventListener('pointerup', release, true)
+  window.addEventListener('pointercancel', release, true)
+  window.addEventListener('blur', () => {
+    release()
+    if (hold().pointerIn) hold().leave()
+  })
+}
+
 /**
  * The order hold: while the pointer is on the Rail's lists (and for a second
  * after it leaves), or a press is in progress, activity does not reorder
@@ -249,6 +298,7 @@ export const useRailOrderHold = create<OrderHoldState>((set) => ({
   pressed: false,
   lingering: false,
   enter: () => {
+    watchDocument()
     if (releaseTimer) clearTimeout(releaseTimer)
     releaseTimer = null
     set({ pointerIn: true, lingering: false })
@@ -261,13 +311,17 @@ export const useRailOrderHold = create<OrderHoldState>((set) => ({
       set({ lingering: false })
     }, ORDER_HOLD_RELEASE_MS)
   },
-  press: (down) => set({ pressed: down })
+  press: (down) => {
+    if (down) watchDocument()
+    set({ pressed: down })
+  }
 }))
 
 const isHeld = (s: OrderHoldState): boolean => s.pointerIn || s.pressed || s.lingering
 
-/** Pointer handlers for a list the hold covers. */
+/** Pointer handlers (and the marker the document watch reads) for a list the hold covers. */
 export const railOrderHoldHandlers = {
+  [HOLD_ATTR]: '',
   onPointerEnter: () => useRailOrderHold.getState().enter(),
   onPointerLeave: () => useRailOrderHold.getState().leave(),
   onPointerDown: () => useRailOrderHold.getState().press(true),

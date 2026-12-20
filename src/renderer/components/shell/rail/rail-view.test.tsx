@@ -129,4 +129,62 @@ describe('order hold', () => {
     expect(result.current).toEqual(['b', 'a'])
     act(() => railOrderHoldHandlers.onPointerUp())
   })
+
+  /** A list the hold covers and a portal (a menu) outside it, in the real document. */
+  function listAndPortal() {
+    const list = document.createElement('div')
+    list.setAttribute('data-rail-order-hold', '')
+    const row = document.createElement('button')
+    list.append(row)
+    const portal = document.createElement('div')
+    document.body.append(list, portal)
+    const over = (target: Element) =>
+      act(() => {
+        target.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+      })
+    const remove = () => {
+      list.remove()
+      portal.remove()
+    }
+    return { row, portal, over, remove }
+  }
+
+  it('lets go a second after the pointer moves into a portal, where React sends no leave', () => {
+    const { row, portal, over, remove } = listAndPortal()
+    const { result, rerender } = renderHook(({ ids }) => useHeldOrder(ids, ['layout-1']), {
+      initialProps: { ids: ['a', 'b'] }
+    })
+    // The View options button sits on the list: React saw the pointer enter.
+    act(() => railOrderHoldHandlers.onPointerEnter())
+    over(row)
+    expect(useRailOrderHold.getState().pointerIn).toBe(true)
+    // Its menu opens in a portal (a React child of the list: no pointerleave), then unmounts.
+    over(portal)
+    portal.remove()
+    rerender({ ids: ['b', 'a'] })
+    expect(result.current).toEqual(['a', 'b'])
+    act(() => vi.advanceTimersByTime(ORDER_HOLD_RELEASE_MS))
+    // Not hovering any more: new activity re-sorts at once.
+    expect(result.current).toEqual(['b', 'a'])
+    rerender({ ids: ['a', 'b'] })
+    expect(result.current).toEqual(['a', 'b'])
+    remove()
+  })
+
+  it('ends a press released outside the list, and the hover when the window loses focus', () => {
+    const { remove } = listAndPortal()
+    act(() => railOrderHoldHandlers.onPointerDown())
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointerup'))
+    })
+    expect(useRailOrderHold.getState().pressed).toBe(false)
+    act(() => railOrderHoldHandlers.onPointerEnter())
+    act(() => {
+      window.dispatchEvent(new Event('blur'))
+    })
+    expect(useRailOrderHold.getState().pointerIn).toBe(false)
+    act(() => vi.advanceTimersByTime(ORDER_HOLD_RELEASE_MS))
+    expect(useRailOrderHold.getState().lingering).toBe(false)
+    remove()
+  })
 })

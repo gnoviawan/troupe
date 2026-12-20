@@ -1563,4 +1563,17 @@ describe('ProjectSidebar view options', () => {
     act(() => useRailOrderHold.setState({ pointerIn: false, pressed: false, lingering: false }))
     expect(order()).toEqual(['1', '2', '3'])
   })
+
+  it('re-sorts at once on new activity while the pointer is off the list', () => {
+    withView({ projectSort: 'activity' })
+    renderWithRouter({ projects })
+    expect(order()).toEqual(['2', '3', '1'])
+    // The host's index refetch (a `chat_history` delta) brings chat c1's new turn.
+    act(() => {
+      useAcpStore.setState({
+        sessionIndex: [chat('c1', '1', 900), chat('c2', '2', 300), chat('c3', '3', 200)]
+      })
+    })
+    expect(order()).toEqual(['1', '2', '3'])
+  })
 })
