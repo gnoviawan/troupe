@@ -35,7 +35,8 @@ object ConnectionReport {
 
     private fun describe(link: LinkState?): String = when (link) {
         null -> "not started"
-        is LinkState.Reconnecting -> "reconnecting, attempt ${link.attempt}${link.detail?.let { ": $it" }.orEmpty()}"
+        is LinkState.Reconnecting -> "reconnecting, attempt ${link.attempt}${link.detail?.let { ": $it" }.orEmpty()}" +
+            link.plainRoutesOff.takeIf { it.isNotEmpty() }?.let { "; plain http off, skipping ${it.joinToString()}" }.orEmpty()
         is LinkState.Refused -> "refused: ${link.message}"
         LinkState.Offline -> "offline"
         LinkState.Connecting -> "connecting"

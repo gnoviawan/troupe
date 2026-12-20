@@ -68,8 +68,6 @@ data class SessionManagerConfig(
     val journalRetentionMs: Long = 600_000,
     /** How often a healthy standby direct route is re-checked against the switch policy. */
     val standbyCheckMs: Long = 1_000,
-    /** A not-yet-enrolled host moves its Connect grant to the next route after this many failed attempts on one. */
-    val enrollRouteAttempts: Int = 2,
 )
 
 /** The final answer to a journaled command, including one re-sent after a restart. */
@@ -86,10 +84,13 @@ data class CommandSettled(val hostId: String, val commandId: CommandId, val type
  *   healthy session moves to a direct route only through [RouteSwitchPolicy].
  * - **Self-healing.** A transient drop shows [HostStatus.Reconnecting] and heals through the
  *   socket's backoff plus a re-race; only a refusal surfaces [HostStatus.NeedsPairing] or
- *   [HostStatus.Refused]. A device without a credential is never raced: its one-time secret
- *   goes to one route at a time. A pairing code stays on the link's route; a Connect grant
- *   starts on the relay (E2EE, pinned, the route Connect always advertises) and moves to the
- *   next usable route while one keeps failing, so a dead tunnel never holds it.
+ *   [HostStatus.Refused]. A one-time secret is never raced ([SignIn]): a pairing code stays on
+ *   the link's route; a Connect grant starts on the relay (E2EE, pinned, the route Connect
+ *   always advertises) and, while that fails, races that send no secret find the route that
+ *   answers as the host, so a dead relay or tunnel never holds it.
+ * - **Plain http.** A plain `http://` route is raced only while the user allows it. The ones
+ *   held back are published ([HostSessionState.plainRoutesOff]) so a host that only answers on
+ *   them says why instead of retrying in silence.
  * - **Lifecycle.** [ForegroundSignal] drives `background()`/`foreground()`; [NetworkMonitor]
  *   drives `expedite()` and a re-race.
  * - **Persistence.** Chat cursors and unanswered commands live in [SessionStore]. On start the
@@ -281,9 +282,28 @@ class HostSessionManager(
 
     // ---- hosts ----------------------------------------------------------------------------
 
+    /** What this device signs in to a host with, which decides how its session socket picks a route. */
+    private sealed interface SignIn {
+        /** A stored credential: every usable route is raced with it. */
+        data object Credential : SignIn
+
+        /** A pairing code, or any secret for a pairing link's route: offered on [route] and nowhere else. */
+        data class OneRoute(val route: StoredRoute) : SignIn
+
+        /**
+         * A Connect grant, or no secret yet. Races carry no secret (a probe of a device without a
+         * credential stops at the challenge), and the session socket offers the grant on the winner.
+         */
+        data object Grant : SignIn
+
+        /** The host refused this device: nothing to race until it is started again with a new secret. */
+        data object Untrusted : SignIn
+    }
+
     private inner class Host(val hostId: String, val pin: HostPin, val connection: HostConnection) {
         var running = false
-        var enrolled = false
+        var signIn: SignIn = SignIn.Untrusted
+        val mayRace: Boolean get() = signIn == SignIn.Credential || signIn == SignIn.Grant
         var route: StoredRoute? = null
         var everConnected = false
         var attempt = 0
@@ -295,11 +315,8 @@ class HostSessionManager(
         /** The host has no usable route at all. */
         var noRoute = false
 
-        /** Not enrolled yet: the routes its enrollment secret may try, in order (one for a pairing code). */
-        var enrollRoutes: List<StoredRoute> = emptyList()
-
-        /** Failed attempts on [route] since the session socket moved to it. */
-        var routeFailures = 0
+        /** Plain `http://` LAN and tailnet routes the setting holds back on this network's plan. */
+        var plainRoutesOff: List<StoredRoute> = emptyList()
         var racing: Job? = null
 
         /** When the last race started or ended, whichever is later. */
@@ -324,37 +341,45 @@ class HostSessionManager(
         }
         host.running = true
         host.noRoute = false
-        host.enrolled = credentials.credential(hostId) != null
         host.connection.setResubscribePriority(host.priority)
         publish(host)
-        if (host.enrolled) {
+        if (credentials.credential(hostId) != null) {
+            host.signIn = SignIn.Credential
             race(host, RaceTrigger.Start)
             return
         }
-        // A one-time secret (pairing code, Connect grant) goes to one route at a time, never
-        // raced (connect-relay §3.2 "Which secret a probe may send").
+        // A one-time secret (pairing code, Connect grant) is never sent on a race probe
+        // (connect-relay §3.2 "Which secret a probe may send").
         val plan = plan(host) ?: return
         val secret = enrollment.enrollmentSecret(hostId)
-        host.enrollRoutes = enrollmentRoutes(plan, preferredRouteUrl, secret)
-        val first = host.enrollRoutes.first()
-        log(hostId, "not enrolled (${secretKind(secret)}): trying ${describe(first)}; then ${host.enrollRoutes.drop(1).joinToString { describe(it) }.ifEmpty { "nothing else" }}")
+        host.signIn = signInWithout(plan, preferredRouteUrl, secret)
+        val first = when (val signIn = host.signIn) {
+            is SignIn.OneRoute -> signIn.route
+            else -> grantRoute(plan)
+        }
+        log(hostId, "not enrolled (${secretKind(secret)}): trying ${describe(first)}${if (host.mayRace) "; races find another route while it fails" else ", and only there"}")
         switchTo(host, first)
     }
 
     /**
-     * Where a device that is not enrolled sends its secret, in order. A pairing link's route is
-     * the only one ([preferredRouteUrl]). A Connect grant or no secret at all starts on the relay:
-     * it is end-to-end encrypted and pinned, Connect advertises it for every fleet host, and it is
-     * the route the web app reaches the host on. The other usable routes follow in plan order;
-     * a plain `http://` route is not usable unless cleartext is allowed.
+     * How a device without a credential signs in. A pairing link's route ([preferredRouteUrl]) or
+     * a pairing code keeps its secret on that one route; a Connect grant or no secret may race.
      */
-    private fun enrollmentRoutes(plan: List<RouteCandidate>, preferredRouteUrl: String?, secret: EnrollmentSecret?): List<StoredRoute> {
+    private fun signInWithout(plan: List<RouteCandidate>, preferredRouteUrl: String?, secret: EnrollmentSecret?): SignIn {
         val routes = plan.map { it.route }
         val preferred = preferredRouteUrl?.let(RoutePlanner::normalizeUrl)
-        routes.firstOrNull { it.url == preferred }?.let { return listOf(it) }
-        if (secret is EnrollmentSecret.PairingCode) return listOf(routes.first())
-        val usable = routes.filter { it.isUsable() }.ifEmpty { routes }
-        return usable.filter { it.kind == ConnectRouteKind.RELAY } + usable.filter { it.kind != ConnectRouteKind.RELAY }
+        routes.firstOrNull { it.url == preferred }?.let { return SignIn.OneRoute(it) }
+        if (secret is EnrollmentSecret.PairingCode) return SignIn.OneRoute(routes.first())
+        return SignIn.Grant
+    }
+
+    /**
+     * Where a Connect grant goes first: the relay. It is end-to-end encrypted and pinned, Connect
+     * advertises it for every fleet host, and it is the route the web app reaches the host on.
+     */
+    private fun grantRoute(plan: List<RouteCandidate>): StoredRoute {
+        val routes = plan.map { it.route }
+        return routes.firstOrNull { it.kind == ConnectRouteKind.RELAY } ?: routes.firstOrNull { it.isUsable() } ?: routes.first()
     }
 
     private fun StoredRoute.isUsable(): Boolean =
@@ -400,9 +425,7 @@ class HostSessionManager(
         when (state) {
             is ConnectionState.Connected -> {
                 host.everConnected = true
-                host.enrolled = true
-                host.enrollRoutes = emptyList()
-                host.routeFailures = 0
+                host.signIn = SignIn.Credential
                 host.attempt = 0
                 host.lastReason = null
                 host.rerouting = false
@@ -420,29 +443,21 @@ class HostSessionManager(
             is ConnectionState.Reconnecting -> {
                 host.attempt = state.attempt
                 host.lastReason = state.reason
-                host.routeFailures++
                 host.route?.let { host.policy.noteUnhealthy(it.url) }
-                if (host.running && !host.enrolled && host.routeFailures >= config.enrollRouteAttempts) {
-                    nextEnrollmentRoute(host)?.let { next ->
-                        log(host.hostId, "${host.routeFailures} failures on ${host.route?.let(::describe)}: moving the enrollment to ${describe(next)}")
-                        switchTo(host, next)
-                    }
-                }
                 // The first drop after a good spell re-races at once; a host that keeps failing
                 // re-races on a slower clock while the socket backs off on its own.
                 val sinceRace = clock() - host.lastRaceAt
                 val due = (state.attempt == 1 && sinceRace >= config.wakeReraceIntervalMs) ||
                     sinceRace >= config.reraceIntervalMs
-                if (host.running && host.enrolled && due) race(host, RaceTrigger.Drop)
+                if (host.running && host.mayRace && due) race(host, RaceTrigger.Drop)
             }
             is ConnectionState.Refused -> {
                 val reason = state.reason
-                if (reason.clearsTrust) {
-                    host.enrolled = false
-                    runCatching { store.clearJournal(host.hostId) }
-                }
+                if (reason.clearsTrust) runCatching { store.clearJournal(host.hostId) }
+                // A grant that expired or was spent leaves nothing to sign in with until a new start.
+                if (reason.clearsTrust || reason == RefusalReason.NoCredential) host.signIn = SignIn.Untrusted
                 val rerouteDue = clock() - host.lastRerouteAt >= config.reraceIntervalMs
-                if (host.running && host.enrolled && reason.isRouteSpecific && !host.rerouting && rerouteDue) {
+                if (host.running && host.mayRace && reason.isRouteSpecific && !host.rerouting && rerouteDue) {
                     host.rerouting = true
                     host.lastRerouteAt = clock()
                     host.route?.let { host.policy.noteUnhealthy(it.url) }
@@ -452,14 +467,6 @@ class HostSessionManager(
             else -> Unit
         }
         publish(host)
-    }
-
-    /** The route after the current one in [Host.enrollRoutes], wrapping; null when there is no other. */
-    private fun nextEnrollmentRoute(host: Host): StoredRoute? {
-        val routes = host.enrollRoutes
-        if (routes.size < 2) return null
-        val index = routes.indexOfFirst { it.url == host.route?.url }
-        return routes[(index + 1).mod(routes.size)]
     }
 
     private fun onForeground() {
@@ -478,27 +485,27 @@ class HostSessionManager(
         hosts.values.filter { it.running }.forEach { host ->
             host.connection.expedite()
             // The old network's hint no longer applies and its socket may be dead.
-            if (host.enrolled) race(host, RaceTrigger.Network)
+            if (host.mayRace) race(host, RaceTrigger.Network)
         }
     }
 
     /**
      * The setting changed. A session on a plain `http://` route is rebuilt under the new rule:
-     * turned off, its socket is refused (`InsecureRoute`) and an enrolled host races away from
-     * it; turned on, a pairing code held back by that refusal is offered on it. An enrolled host
-     * then re-races, so a LAN route it skipped can win.
+     * turned off, its socket is refused (`InsecureRoute`) and the host races away from it;
+     * turned on, a pairing code held back by that refusal is offered on it. A host that may race
+     * then re-races, so a LAN route it skipped can win, a held Connect grant included.
      */
     private fun onCleartextChanged() {
         log(null, "plain http routes ${if (cleartext) "allowed" else "not allowed"}")
         hosts.values.filter { it.running }.forEach { host ->
             val route = host.route
             if (route != null && route.isDirect && !route.url.startsWith("https://")) restartOn(host, route)
-            if (host.enrolled) race(host, RaceTrigger.Settings)
+            if (host.mayRace) race(host, RaceTrigger.Settings)
         }
     }
 
     private fun wake(host: Host) {
-        if (!host.enrolled || clock() - host.lastRaceAt < config.wakeReraceIntervalMs) {
+        if (!host.mayRace || clock() - host.lastRaceAt < config.wakeReraceIntervalMs) {
             host.connection.expedite()
             return
         }
@@ -518,17 +525,19 @@ class HostSessionManager(
         host.lastRaceAt = clock()
         host.racing = scope.launch {
             val plan = plan(host) ?: return@launch
-            log(host.hostId, "race ($trigger): ${plan.joinToString { describe(it.route) + if (it.delayed) " +250ms" else "" }}")
+            val (candidates, skipped) = plan.partition { it.route.isUsable() }
+            log(host.hostId, "race ($trigger): ${candidates.joinToString { describe(it.route) + if (it.delayed) " +250ms" else "" }.ifEmpty { "no usable route" }}")
+            if (skipped.isNotEmpty()) log(host.hostId, "skipped, plain http is off: ${skipped.joinToString { describe(it.route) }}")
             val bearer = relayBearer()
             val probe = ConnectionProbe(connections, host.pin, credentials) {
                 it.toHostRoute(host.hostId, bearer, cleartext)
             }
             val racer = RouteRacer(probe, close = { it.close() }, timing = config.race)
-            when (val result = racer.race(host.pin, plan)) {
+            when (val result = racer.race(host.pin, candidates)) {
                 is RaceResult.Won -> {
                     log(host.hostId, "race won by ${describe(result.route)}${result.failures.joinToString("") { "; lost ${describe(it.route)}: ${failureText(it.reason)}" }}")
                     // The probe proved the route; the session socket signs in on it next.
-                    result.connection.close()
+                    result.connection?.close()
                     applyWinner(host, result.route)
                 }
                 is RaceResult.NoRoute -> {
@@ -542,10 +551,14 @@ class HostSessionManager(
         }
     }
 
-    /** The race plan for [host] on the current network, or null (and [HostStatus.Refused]) with no usable route. */
+    /**
+     * The race plan for [host] on the current network, plain `http://` routes included (a race
+     * skips the ones the setting holds back), or null (and [HostStatus.Refused]) with no route.
+     */
     private suspend fun plan(host: Host): List<RouteCandidate>? {
         val saved = directory.host(host.hostId)
         val plan = saved?.let { RoutePlanner.plan(it.routes, hintFor(it.lastRouteByNetwork)) }.orEmpty()
+        host.plainRoutesOff = plan.map { it.route }.filter { it.isDirect && !it.isUsable() }
         if (plan.isEmpty()) {
             host.noRoute = true
             publish(host)
@@ -600,15 +613,23 @@ class HostSessionManager(
         }
     }
 
-    /** The relay when it is not known down, else the current route when it is not, else the first route not known down. */
+    /**
+     * The relay when it is not known down, else the current route when it is not, else the first
+     * route not known down; with every route down, the current one. Only routes the session may
+     * open count: a plain http route the setting holds back would only be refused, and the
+     * session would stop retrying the ones that can come back.
+     */
     private fun fallbackRoute(host: Host, plan: List<RouteCandidate>, failures: List<RouteFailure>): StoredRoute {
         val down = failures.filter { it.reason.isHardDown }.map { it.route.url }.toSet()
-        val routes = plan.map { it.route }
-        return routes.firstOrNull { it.kind == ConnectRouteKind.RELAY && it.url !in down }
-            ?: host.route?.takeIf { it.url !in down }
-            ?: routes.firstOrNull { it.url !in down }
+        val usable = plan.map { it.route }.filter { it.isUsable() }
+        val current = host.route?.takeIf { it.isUsable() }
+        return usable.firstOrNull { it.kind == ConnectRouteKind.RELAY && it.url !in down }
+            ?: current?.takeIf { it.url !in down }
+            ?: usable.firstOrNull { it.url !in down }
+            ?: current
+            ?: usable.firstOrNull()
             ?: host.route
-            ?: routes.first()
+            ?: plan.first().route
     }
 
     /** Points the session socket at [route] and (re)starts it. */
@@ -616,10 +637,7 @@ class HostSessionManager(
         if (!host.running) return
         val same = host.route?.url == route.url
         val state = host.connection.state.value
-        if (!same) {
-            host.routeFailures = 0
-            log(host.hostId, "session socket moves to ${describe(route)}")
-        }
+        if (!same) log(host.hostId, "session socket moves to ${describe(route)}")
         host.route = route
         host.standby?.cancel()
         when {
@@ -758,6 +776,7 @@ class HostSessionManager(
             route = host.route,
             write = (connection as? ConnectionState.Connected)?.write ?: false,
             approvalCode = (connection as? ConnectionState.PendingApproval)?.approvalCode,
+            plainRoutesOff = host.plainRoutesOff,
         )
         _states.update { it + (host.hostId to state) }
     }

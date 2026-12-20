@@ -103,6 +103,50 @@ class DirectFallbackTest {
         }
     }
 
+    @Test
+    fun withPlainHttpOffTheStateNamesTheSkippedRoutesWhileItRetriesTheRelay() = runTest {
+        val world = SessionWorld(this)
+        world.credentials.stored = null
+        world.deadFallbacks()
+        val manager = world.manager(enrollment = grantFor(GRANT_TTL_MS), allowCleartext = MutableStateFlow(false))
+        val seen = world.record(manager)
+        try {
+            manager.start(hostId)
+            world.settle(60_000)
+
+            val state = world.state(manager)
+            assertTrue(state.status is HostStatus.Reconnecting, "expected Reconnecting, got ${state.status}")
+            assertEquals((listOf(tailnet) + bridges + publicLan).map { it.url }.toSet(), state.plainRoutesOff.map { it.url }.toSet())
+            assertTrue(state.route?.url?.startsWith("https://") == true, "the session retries a route it may use, not ${state.route?.url}")
+            assertFalse(seen.any { it.needsUserAction }, "nothing for the user to do but the setting: $seen")
+            assertTrue(world.net.opened.none { it.startsWith("ws://") }, "no plain socket while the setting is off")
+        } finally {
+            manager.close()
+            world.settle()
+        }
+    }
+
+    @Test
+    fun anEnrolledHostWhoseRelayAndTunnelAreDownKeepsRetryingThemInsteadOfAPlainRoute() = runTest {
+        val world = SessionWorld(this)
+        world.deadFallbacks()
+        val manager = world.manager(allowCleartext = MutableStateFlow(false))
+        val seen = world.record(manager)
+        try {
+            manager.start(hostId)
+            world.settle(90_000)
+
+            val state = world.state(manager)
+            assertTrue(state.status is HostStatus.Reconnecting, "expected Reconnecting, got ${state.status}")
+            assertTrue(state.route?.url?.startsWith("https://") == true, "the session retries a route it may use, not ${state.route?.url}")
+            assertFalse(seen.any { it.needsUserAction }, "a dead relay is not a refusal: $seen")
+            assertTrue(state.plainRoutesOff.isNotEmpty())
+        } finally {
+            manager.close()
+            world.settle()
+        }
+    }
+
     private companion object {
         const val GRANT_TTL_MS = 299_000L
     }
