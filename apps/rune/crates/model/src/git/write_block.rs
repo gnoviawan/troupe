@@ -48,3 +48,7 @@ pub(super) fn write_cwd(event: &Event) -> Option<&str> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "write_block_props_tests.rs"]
+mod props_tests;
