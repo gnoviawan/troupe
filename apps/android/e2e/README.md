@@ -61,9 +61,11 @@ gh run download <run-id> -n android-e2e-screenshots -D evidence/
 The flows run on three emulators at once, so each job stays under its 20 minute budget.
 `shards.txt` says which job runs each flow, one line per flow: `<flow> <shard> <seconds>`.
 The `plan` job turns it into the job matrix (`shards.py plan`). Each shard has its own
-emulator, server fixture and fresh app install, so a flow must not depend on another
-flow having run first. The `Maestro flows summary` job merges every shard into one table
-and fails when any shard failed or left no results.
+emulator, server fixture and fresh app install, so a flow should not depend on another
+flow having run first. The one exception is `RUNS_AFTER` in `shards.py`: dead-ui runs right
+after chat-actions on the same fixture, and `balance` keeps the two together. The
+`Maestro flows summary` job merges every shard into one table and fails when any shard
+failed or left no results.
 
 - A flow that `shards.txt` does not list still runs, on the shard with the fewest listed
   seconds, and the plan job warns about it.

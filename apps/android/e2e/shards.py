@@ -5,7 +5,7 @@ its flows in file order. A flow in `flows/` that the file does not list still ru
 shard with the fewest listed seconds, so a new flow is never skipped.
 
     python3 -I shards.py plan [flow ...]      the job matrix as JSON; flows given = one job
-    python3 -I shards.py balance results.tsv... [--shards N]
+    python3 -I shards.py balance results.tsv... [--shards N]   (default 3)
                                               a new shards.txt from measured flow times
 """
 
@@ -16,13 +16,20 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SHARDS_FILE = HERE / "shards.txt"
 UNMEASURED_S = 60
+# `balance ... > shards.txt` empties the file before it runs, so the count is not read from it.
+DEFAULT_SHARDS = 3
 # Lanes the workflow runs outside the emulator jobs.
 NOT_FLOWS = {"terminal-live"}
+# <flow>: <flow it must follow on the same shard>. dead-ui expects the seeded chat's agent to be
+# gone once its turn ends ("stopped" subagents), which holds only after chat-actions ran on the
+# same fixture; first on a fresh fixture its subagents still read working.
+RUNS_AFTER = {"dead-ui": "chat-actions"}
 
 HEADER = """\
 # Which emulator job of android-e2e.yml runs each Maestro flow: <flow> <shard> <seconds>.
 # Seconds are the flow's last measured CI time. A shard runs its flows in this order.
 # A flow missing here still runs, on the shard with the fewest listed seconds.
+# Keep dead-ui right after chat-actions on one shard (RUNS_AFTER in shards.py says why).
 # Rebalance from the results.tsv of a green run (the logs artifacts):
 #   python3 -I apps/android/e2e/shards.py balance results.tsv... > apps/android/e2e/shards.txt
 """
@@ -88,13 +95,19 @@ def balance(paths: list[str], count: int) -> str:
         seconds.setdefault(flow, old)
     for flow in all_flows():
         seconds.setdefault(flow, UNMEASURED_S)
+    # A flow and the flows that must follow it are placed as one unit, in that order.
+    units: dict[str, list[str]] = {f: [f] for f in seconds if RUNS_AFTER.get(f) not in seconds}
+    for follower, leader in RUNS_AFTER.items():
+        if follower in seconds and leader in units:
+            units[leader].append(follower)
+    cost = {lead: sum(seconds[f] for f in unit) for lead, unit in units.items()}
     # Longest first onto the lightest shard: within 4/3 of the best split.
     load = {n: 0 for n in range(1, count + 1)}
     placed: dict[int, list[str]] = {n: [] for n in load}
-    for flow in sorted(seconds, key=lambda f: (-seconds[f], f)):
+    for lead in sorted(units, key=lambda f: (-cost[f], f)):
         n = min(load, key=lambda s: (load[s], s))
-        placed[n].append(flow)
-        load[n] += seconds[flow]
+        placed[n] += units[lead]
+        load[n] += cost[lead]
     lines = [HEADER]
     for n, flows in placed.items():
         lines.append(f"# shard {n}: {load[n]} s")
@@ -114,7 +127,7 @@ def main() -> None:
             count = int(rest[i + 1])
             rest = rest[:i] + rest[i + 2 :]
         else:
-            count = len(assign())
+            count = DEFAULT_SHARDS
         sys.stdout.write(balance(rest, count))
     else:
         sys.exit(__doc__)
