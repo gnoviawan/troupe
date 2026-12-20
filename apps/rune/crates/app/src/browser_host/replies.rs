@@ -137,6 +137,8 @@ impl State {
                         rt.host_tab_id = None;
                         rt.watching = false;
                         rt.has_frame = false;
+                        rt.pending_frame = None;
+                        rt.forget_moves();
                     }
                     step_session(
                         &mut self.browser.session,
@@ -239,9 +241,18 @@ impl State {
             | BrowserWsPending::AnnotationCmd { .. }
             | BrowserWsPending::AnnotationOutbox { .. }
             | BrowserWsPending::Screenshot { .. } => {}
-            BrowserWsPending::Close { .. }
-            | BrowserWsPending::Resize { .. }
-            | BrowserWsPending::Input => {
+            BrowserWsPending::Input {
+                tab_id,
+                tracked_move,
+            } => {
+                if let Err(e) = result {
+                    log::warn!("[browser] browser_tab_input failed: {}", e.code);
+                }
+                if let Some(call) = tracked_move {
+                    self.browser_move_settled(&tab_id, call);
+                }
+            }
+            BrowserWsPending::Close { .. } | BrowserWsPending::Resize { .. } => {
                 if let Err(e) = result {
                     log::warn!("[browser] pane request failed: {}", e.code);
                 }

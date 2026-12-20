@@ -437,16 +437,20 @@ fn screencast_frame_larger_than_the_pane_allows_is_refused() {
     let mut s = state_with_agent_tab();
     let tab = "agent-tab-9";
     let b64 = base64::engine::general_purpose::STANDARD.encode(CHROMIUM_BANDS);
-    let frame = json!({ "format": "jpeg", "data": b64, "width": 1280, "height": 800 });
+    let frame = || Output::WatchDelta {
+        watch: WsWatchName::BrowserScreencast,
+        scope: tab.into(),
+        delta: json!({ "format": "jpeg", "data": b64, "width": 1280, "height": 800 }),
+    };
 
     // A 100×100 pt pane accepts at most 375 px a side: a 1280×800 frame is refused.
     s.browser.panes.get_mut(tab).unwrap().measured = (100.0, 100.0);
-    s.browser_screencast_frame(tab, &frame);
+    s.apply(frame());
     assert!(!s.browser.panes[tab].has_frame);
 
     // A pane big enough for it decodes it.
     s.browser.panes.get_mut(tab).unwrap().measured = (800.0, 600.0);
-    s.browser_screencast_frame(tab, &frame);
+    s.apply(frame());
     assert!(s.browser.panes[tab].has_frame);
 }
 

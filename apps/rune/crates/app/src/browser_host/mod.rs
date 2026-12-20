@@ -34,7 +34,7 @@ use console_gate::ReloadGate;
 #[cfg(test)]
 pub(crate) use state::BrowserConsoleEntry;
 pub(crate) use state::{BrowserUi, BrowserWsPending};
-use state::{PaneRuntime, moves_page_focus};
+use state::{PaneRuntime, is_move, moves_page_focus};
 
 pub(super) fn now_u64() -> u64 {
     epoch_ms().max(0.0) as u64
@@ -396,12 +396,58 @@ impl State {
         else {
             return;
         };
-        let payload = self.browser_tab_payload(tab_id, &host_tab_id, json!({ "event": event }));
-        self.raw_call(
-            "browser_tab_input",
-            payload,
-            Pending::Browser(BrowserWsPending::Input),
-        );
+        let Some(rt) = self.browser.panes.get_mut(tab_id) else {
+            return;
+        };
+        if is_move(&event) {
+            if rt.in_flight_move.is_some() {
+                rt.queued_move = Some(event);
+                return;
+            }
+            self.browser_send_tab_input(tab_id, &host_tab_id, event, true);
+            return;
+        }
+        // A touch end carries no points and a key no position, so the queued
+        // move goes first or the page never sees where the gesture ended.
+        if let Some(queued) = rt.queued_move.take() {
+            self.browser_send_tab_input(tab_id, &host_tab_id, queued, false);
+        }
+        self.browser_send_tab_input(tab_id, &host_tab_id, event, false);
+    }
+
+    /// Sends one input. A `tracked` move holds the pane's move slot until its reply.
+    fn browser_send_tab_input(
+        &mut self,
+        tab_id: &str,
+        host_tab_id: &str,
+        event: Value,
+        tracked: bool,
+    ) {
+        let payload = self.browser_tab_payload(tab_id, host_tab_id, json!({ "event": event }));
+        let call = self.raw_call_with("browser_tab_input", payload, |call| {
+            Pending::Browser(BrowserWsPending::Input {
+                tab_id: tab_id.to_owned(),
+                tracked_move: tracked.then_some(call),
+            })
+        });
+        if tracked && let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            rt.in_flight_move = Some(call);
+        }
+    }
+
+    /// The reply (or failure) of the pane's tracked move frees the slot for the
+    /// move queued behind it. A reply for any other call settles nothing.
+    pub(crate) fn browser_move_settled(&mut self, tab_id: &str, call: u64) {
+        let Some(rt) = self.browser.panes.get_mut(tab_id) else {
+            return;
+        };
+        if rt.in_flight_move != Some(call) {
+            return;
+        }
+        rt.in_flight_move = None;
+        if let (Some(event), Some(host_tab_id)) = (rt.queued_move.take(), rt.host_tab_id.clone()) {
+            self.browser_send_tab_input(tab_id, &host_tab_id, event, true);
+        }
     }
 
     /// Builds a pane request payload carrying `tabId`, optional `projectId`, and optional `sessionId`.
@@ -504,7 +550,7 @@ impl State {
     }
 
     /// Handles a `WatchState` / `WatchDelta` frame on `WsWatchName::BrowserScreencast`.
-    pub(crate) fn browser_screencast_frame(&mut self, scope: &str, payload: &Value) {
+    pub(crate) fn browser_screencast_frame(&mut self, scope: &str, mut payload: Value) {
         let Some(tab_id) = self.browser.tab_for_host(scope) else {
             return;
         };
@@ -525,6 +571,8 @@ impl State {
                         rt.annotation_injected = false;
                         rt.annotation_outbox_inflight = false;
                         rt.page_takes_text = None;
+                        rt.forget_moves();
+                        rt.pending_frame = None;
                     }
                     step_session(
                         &mut self.browser.session,
@@ -536,22 +584,30 @@ impl State {
             }
             return;
         }
-        let Some(encoded) = payload.get("data").and_then(Value::as_str) else {
-            return;
-        };
-        // Bound the frame by the pane it paints into (the larger of its laid-out
-        // size and the viewport last requested), before decoding allocates.
-        let pane = self.browser.panes.get(&tab_id).map_or((0.0, 0.0), |rt| {
-            let (lw, lh) = rt
-                .last_size
-                .map_or((0.0, 0.0), |(w, h, _)| (w as f32, h as f32));
-            (rt.measured.0.max(lw), rt.measured.1.max(lh))
-        });
-        let Some(frame) = decode_base64_jpeg_capped(encoded, frame_cap(pane)) else {
-            log::warn!("[browser] refused or failed to decode screencast frame");
+        let Some(Value::String(encoded)) = payload.get_mut("data").map(Value::take) else {
             return;
         };
         if let Some(rt) = self.browser.panes.get_mut(&tab_id) {
+            rt.pending_frame = Some(encoded);
+        }
+    }
+
+    /// Decodes the newest screencast frame each pane received since the last call.
+    pub(crate) fn browser_decode_pending_frames(&mut self) {
+        for rt in self.browser.panes.values_mut() {
+            let Some(encoded) = rt.pending_frame.take() else {
+                continue;
+            };
+            // Bound the frame by the pane it paints into (the larger of its laid-out
+            // size and the viewport last requested), before decoding allocates.
+            let (lw, lh) = rt
+                .last_size
+                .map_or((0.0, 0.0), |(w, h, _)| (w as f32, h as f32));
+            let pane = (rt.measured.0.max(lw), rt.measured.1.max(lh));
+            let Some(frame) = decode_base64_jpeg_capped(&encoded, frame_cap(pane)) else {
+                log::warn!("[browser] refused or failed to decode screencast frame");
+                continue;
+            };
             rt.pixels.set(frame.width, frame.height, frame.rgba);
             rt.has_frame = true;
             rt.status_note = None;
@@ -659,6 +715,7 @@ impl State {
             rt.project_id = project_id.clone();
             rt.watching = false;
             rt.has_frame = false;
+            rt.pending_frame = None;
         }
         if known.is_some() {
             step_session(
@@ -704,6 +761,10 @@ impl State {
             .iter()
             .filter_map(|(id, rt)| rt.host_tab_id.clone().map(|h| (id.clone(), h)))
             .collect();
+        // Replies of the moves sent on the old link may never come.
+        for rt in self.browser.panes.values_mut() {
+            rt.forget_moves();
+        }
         for (tab_id, host_tab_id) in tabs {
             let payload = self.browser_tab_payload(&tab_id, &host_tab_id, json!({}));
             self.raw_call(
@@ -798,6 +859,8 @@ impl State {
 mod annotate_keys_tests;
 #[cfg(test)]
 mod controls_tests;
+#[cfg(test)]
+mod input_tests;
 #[cfg(test)]
 mod offline_tests;
 #[cfg(test)]

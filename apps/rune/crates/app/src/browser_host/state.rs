@@ -60,7 +60,8 @@ pub enum BrowserWsPending {
     Clipboard { tab_id: String, action: String },
     Close { host_tab_id: String },
     Resize { tab_id: String },
-    Input,
+    /// `tracked_move` is this call's id when it holds the pane's move slot.
+    Input { tab_id: String, tracked_move: Option<u64> },
     Console { tab_id: String, generation: u64 },
     Zoom { tab_id: String },
     Find { tab_id: String, query: String },
@@ -200,6 +201,16 @@ pub struct PaneRuntime {
     /// A later view of that same address is stale. Any other address is a
     /// real navigation (Back, a redirect, an agent) and replaces the page.
     pub stale_host_url: Option<String>,
+    /// The call id of the pointer or touch move to this tab that awaits its
+    /// reply. Moves go one at a time so a press never queues behind a backlog
+    /// of hover moves, and only this call's reply frees the slot.
+    pub in_flight_move: Option<u64>,
+    /// The newest move made while one was in flight, sent when it settles.
+    /// Any other input sends it first, untracked, so the page sees the final position.
+    pub queued_move: Option<Value>,
+    /// The newest screencast frame of this pump, still encoded: a newer frame
+    /// replaces it, so only the one that gets shown is decoded.
+    pub pending_frame: Option<String>,
 }
 
 impl PaneRuntime {
@@ -247,7 +258,17 @@ impl PaneRuntime {
             probe_inflight: false,
             next_probe_at: 0.0,
             stale_host_url: None,
+            in_flight_move: None,
+            queued_move: None,
+            pending_frame: None,
         }
+    }
+
+    /// Forgets the moves sent to a host tab that is gone or unreachable: their
+    /// replies may never come, and a queued one must not reach the next page.
+    pub fn forget_moves(&mut self) {
+        self.in_flight_move = None;
+        self.queued_move = None;
     }
 }
 
@@ -299,6 +320,12 @@ impl BrowserUi {
             .find(|(_, rt)| rt.host_tab_id.as_deref() == Some(host_tab_id))
             .map(|(id, _)| id.clone())
     }
+}
+
+/// Whether `event` is a pointer or touch move, which a newer move supersedes.
+pub(super) fn is_move(event: &Value) -> bool {
+    matches!(event.get("kind").and_then(Value::as_str), Some("pointer" | "touch"))
+        && event.get("action").and_then(Value::as_str) == Some("move")
 }
 
 /// Whether forwarding `event` to the page can move its focus: a pointer or

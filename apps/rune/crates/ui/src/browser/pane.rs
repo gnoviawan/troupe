@@ -46,7 +46,9 @@ pub struct PaneSurfaceProps<'a> {
 pub struct PaneCallbacks<S> {
     /// Focuses the pane on pointer interaction.
     pub on_focus: fn(&mut S, &str),
-    /// Sends one `PaneInput` JSON payload to `browser_tab_input`.
+    /// Sends one `PaneInput` JSON payload to `browser_tab_input`. For a move or
+    /// wheel payload it must change nothing the view reads: those events are
+    /// `Tx::live_only` and skip the view rebuild.
     pub on_input: fn(&mut S, &str, Value),
     /// Decides whether a key event is handled locally, forwarded to Chromium, or bubbled.
     pub on_key: fn(&mut S, &str, &KeyEvent, bool, &mut Tx) -> KeyDisposition,
@@ -107,7 +109,9 @@ pub fn surface<S: 'static>(
         on_layout(s, &tab_layout, w, h);
     })
     .on_pointer_move_local(move |s: &mut S, e: PointerEvent, tx: &mut Tx| {
-        if read_only || touch_mode {
+        tx.live_only();
+        // While a button is held, `on_drag` forwards the move with its button mask.
+        if read_only || touch_mode || e.pressing {
             return;
         }
         let mods = cdp_modifiers(tx.mods());
@@ -126,6 +130,9 @@ pub fn surface<S: 'static>(
         }
         if read_only {
             return;
+        }
+        if d.phase == Phase::Move {
+            tx.live_only();
         }
         let mods = cdp_modifiers(tx.mods());
         if touch_mode {
@@ -166,6 +173,7 @@ pub fn surface<S: 'static>(
         }
         let mods = cdp_modifiers(tx.mods());
         on_input(s, &tab_wheel, wheel_event(&e, mods));
+        tx.live_only();
         true
     })
     .on_key(move |s: &mut S, key: &KeyEvent, tx: &mut Tx| {
