@@ -1,0 +1,19 @@
+package dev.usetroupe.android.core.data.session
+
+import android.content.Context
+import dev.usetroupe.android.core.data.crypto.AesGcmSecretCipher
+import dev.usetroupe.android.core.data.crypto.AndroidKeystoreSecretKeys
+
+/** The app's store: `files/datastore/connect_session.preferences_pb`, Keystore-sealed. */
+fun ConnectSessionStore.Companion.create(context: Context): ConnectSessionStore =
+    ConnectSessionStore(
+        dataStore = TroupeDataStores.preferences(context, TroupeDataStores.CONNECT_SESSION),
+        cipher = AesGcmSecretCipher(AndroidKeystoreSecretKeys()),
+    )
+
+suspend fun DataStoreAppearanceSettings.Companion.create(context: Context): DataStoreAppearanceSettings =
+    load(TroupeDataStores.preferences(context, TroupeDataStores.SETTINGS))
+
+/** [ConnectionSettings] in `files/datastore/settings.preferences_pb`. */
+suspend fun DataStoreConnectionSettings.Companion.create(context: Context): DataStoreConnectionSettings =
+    load(TroupeDataStores.preferences(context, TroupeDataStores.SETTINGS))

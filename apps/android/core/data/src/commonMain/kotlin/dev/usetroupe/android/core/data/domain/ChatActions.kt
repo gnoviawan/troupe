@@ -1,0 +1,611 @@
+package dev.usetroupe.android.core.data.domain
+
+import dev.usetroupe.android.core.data.ConcurrentMap
+import dev.usetroupe.android.core.data.DataLog
+import dev.usetroupe.android.core.data.epochMillis
+import dev.usetroupe.android.core.data.randomUuid
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.AgentSessionPayload
+import dev.usetroupe.android.core.model.CommandId
+import dev.usetroupe.android.core.model.CreateSessionPayload
+import dev.usetroupe.android.core.model.DeleteSessionPayload
+import dev.usetroupe.android.core.model.ProjectId
+import dev.usetroupe.android.core.model.RenameSessionPayload
+import dev.usetroupe.android.core.model.RespondPermissionPayload
+import dev.usetroupe.android.core.model.SendPromptPayload
+import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.SessionReopenPayload
+import dev.usetroupe.android.core.model.SpawnAgentPayload
+import dev.usetroupe.android.core.model.SpawnOutcome
+import dev.usetroupe.android.core.model.TitleSource
+import dev.usetroupe.android.core.model.TurnId
+import dev.usetroupe.android.core.model.WsError
+import dev.usetroupe.android.core.model.WsMethod
+import dev.usetroupe.android.core.model.WsMethods
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+
+/** A prompt waiting for the running turn to finish. The queue is client-side only (protocol.md §3.7). */
+data class QueuedPrompt(val id: String, val text: String, val createdAt: Long) {
+    /** The bubble the timeline shows above the composer: one line, at most [PREVIEW_CHARS]. */
+    val preview: String
+        get() = text.lineSequence().firstOrNull().orEmpty().take(PREVIEW_CHARS).let {
+            if (text.length > PREVIEW_CHARS) "$it…" else it
+        }
+
+    companion object {
+        const val PREVIEW_CHARS: Int = 80
+    }
+}
+
+/** One chat's prompt turn and its queue. */
+data class PromptState(
+    val running: Boolean = false,
+    val turnId: TurnId? = null,
+    val agentId: AgentId? = null,
+    val queued: List<QueuedPrompt> = emptyList(),
+    val lastError: PromptError? = null,
+) {
+    /** The state's own "running" or the host's busy flag, for a Stop button that is always honest. */
+    fun busy(hostBusy: Boolean): Boolean = running || hostBusy
+}
+
+/** A refused prompt: the wire code (`rate_limited`, `agent_auth_required`, ...) and its message. */
+data class PromptError(val code: String?, val message: String)
+
+/** The result of [ChatActions.submit]. */
+sealed interface SubmitResult {
+    /** Minted a turn id and sent it; the reply arrives when the turn ends. */
+    data class Sent(val turnId: TurnId) : SubmitResult
+
+    /** The chat is busy, so the prompt waits for the current turn to end. */
+    data class Queued(val id: String, val position: Int) : SubmitResult
+
+    data class Rejected(val code: String?, val message: String?) : SubmitResult
+}
+
+/** The result of [ChatActions.newChat]. */
+sealed interface NewChatResult {
+    data class Started(
+        val chatId: SessionId,
+        val agentId: AgentId,
+        val cwd: String?,
+        val prompt: SubmitResult?,
+    ) : NewChatResult
+
+    data class Failed(val code: String?, val message: String?) : NewChatResult
+}
+
+/** The result of [ChatActions.openChat]. */
+sealed interface ReopenResult {
+    /** A live agent already owns the chat: no spawn, no replay. */
+    data class AlreadyLive(val agentId: AgentId) : ReopenResult
+
+    /** Spawned and replayed with `resume_session` or `load_session`; the controls came from the reply. */
+    data class Reopened(val agentId: AgentId, val method: ReopenMethod) : ReopenResult
+
+    /** The agent cannot replay history: the cached transcript is all there is, and the chat is read-only. */
+    data class ReadOnly(val agentId: AgentId) : ReopenResult
+
+    data class Failed(val code: String?, val message: String?) : ReopenResult
+}
+
+/** The result of [ChatActions.stop]. */
+sealed interface StopResult {
+    data object Stopped : StopResult
+
+    /** Nothing is running. */
+    data object Idle : StopResult
+
+    data class Failed(val code: String?, val message: String?) : StopResult
+}
+
+/** The result of [ChatActions.answerPermission]. */
+sealed interface PermissionResult {
+    data object Answered : PermissionResult
+
+    /** Another device answered first; the card is already gone for everyone. */
+    data object AlreadyResolved : PermissionResult
+
+    data class Failed(val code: String?, val message: String?) : PermissionResult
+}
+
+/** The result of [ChatActions.rename]. */
+sealed interface RenameResult {
+    /** The host stored [title], its own trimmed and bounded form of the one typed. */
+    data class Renamed(val title: String) : RenameResult
+
+    /** A blank title, or the one the row already shows: nothing was sent. */
+    data object Unchanged : RenameResult
+
+    /** The host refused or never answered; the list shows the title it last stored again. */
+    data class Failed(val code: String?, val message: String?) : RenameResult
+}
+
+/** The result of [ChatActions.delete]. */
+sealed interface DeleteResult {
+    /** The chat is gone from the host's history, or already was. */
+    data object Deleted : DeleteResult
+
+    data class Failed(val code: String?, val message: String?) : DeleteResult
+}
+
+/** The result of [ChatActions.close]. The chat closes on this device whatever the host answers. */
+sealed interface CloseResult {
+    /** The agent ended the chat's session. */
+    data object Closed : CloseResult
+
+    /** No live agent owns the chat, so there was no session to end. */
+    data object NotLive : CloseResult
+
+    /** The agent kept its session (`unsupported` when it cannot close one). */
+    data class Failed(val code: String?, val message: String?) : CloseResult
+}
+
+/**
+ * The mutating chat actions: a new chat, sending and queueing a prompt, stopping, answering a
+ * permission, reopening a chat that has no live agent, and the drawer row's rename, delete and
+ * close.
+ *
+ * - **New chat** reuses a live agent for the same stored config, else `spawn_agent`, then
+ *   `create_session` (protocol.md §3.4). A quick chat omits `cwd` and sends `kind: "quick"`.
+ * - **Send** mints `turnId` and sends it as `command_id` too; the socket journals it and resends
+ *   the same turn after a reconnect (protocol.md §4.4). While a turn runs, the prompt waits in
+ *   [PromptState.queued]; a `rate_limited` refusal puts it back at the head of the queue.
+ * - **Reopen** spawns the chat's stored config with `sessionId`, then `resume_session` or
+ *   `load_session` per the agent's capabilities (`acp-resume-policy.ts:24-30`). An agent that can
+ *   do neither leaves the chat read-only over its history.
+ * - **Permissions** are answered by ticket, so this device need not be subscribed; the card is
+ *   removed by `permission_resolved`, never by our own reply (protocol.md §3.8).
+ * - **Rename, delete and close** follow `lib/chat-rename.ts`, `deleteHistorySession` and
+ *   `closeSession` (`stores/acp-store/slices/session.ts`). A rename shows at once in [chats] and
+ *   goes back on a refusal; a delete leaves [chats] when the host confirms; a close ends the
+ *   agent's session, and the chat stays in history to reopen later.
+ */
+class ChatActions(
+    private val link: HostLink,
+    private val agents: AgentsRepository,
+    private val picker: PickerRepository,
+    private val scope: CoroutineScope,
+    private val clock: () -> Long = ::epochMillis,
+    private val idFactory: () -> String = ::randomUuid,
+    turnEnds: Flow<TurnEnded>? = null,
+    /** The host's busy flag for a chat (`chat_activity.busy`); a busy chat queues instead of sending. */
+    private val hostBusy: (SessionId) -> Boolean = { false },
+    /** The chat list a rename or delete shows at once; null leaves the list to the host's watch. */
+    private val chats: ChatsRepository? = null,
+) {
+    private val prompts = ConcurrentMap<String, MutableStateFlow<PromptState>>()
+
+    /** The newest rename per chat and the title the host last stored before it, for a rollback. */
+    private val renames = ConcurrentMap<String, PendingRename>()
+    private val renameSeq = atomic(0L)
+
+    private data class PendingRename(val seq: Long, val confirmed: String, val confirmedSource: TitleSource?)
+
+    init {
+        if (turnEnds != null) {
+            scope.launch {
+                turnEnds.collect { ended -> onTurnEnded(ended) }
+            }
+        }
+    }
+
+    /** One chat's prompt state; the flow is stable per chat. */
+    fun prompt(chatId: SessionId): StateFlow<PromptState> =
+        prompts.computeIfAbsent(chatId.value) { MutableStateFlow(PromptState()) }.asStateFlow()
+
+    /**
+     * Sends [text], or queues it when the chat is busy. A blank prompt is rejected before any
+     * frame goes out. The send itself runs in [scope]: `send_prompt` answers only when the turn
+     * ends, so blocking the caller until then would freeze the composer.
+     */
+    fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult {
+        val body = text.trim()
+        if (body.isEmpty()) return SubmitResult.Rejected("empty_prompt", "Type a message first.")
+        val flow = promptFlow(chatId)
+        val current = flow.value
+        if (current.running || hostBusy(chatId)) {
+            val queued = QueuedPrompt(idFactory(), body, clock())
+            flow.value = current.copy(queued = current.queued + queued)
+            return SubmitResult.Queued(queued.id, current.queued.size)
+        }
+        val turn = TurnId(idFactory())
+        flow.value = current.copy(running = true, turnId = turn, agentId = agentId, lastError = null)
+        scope.launch { dispatch(chatId, flow, agentId, body, turn) }
+        return SubmitResult.Sent(turn)
+    }
+
+    /** Removes a queued prompt the user took back. */
+    fun cancelQueued(chatId: SessionId, queuedId: String) {
+        val flow = prompts[chatId.value] ?: return
+        flow.value = flow.value.copy(queued = flow.value.queued.filterNot { it.id == queuedId })
+    }
+
+    /**
+     * Moves a queued prompt to [toIndex] (`moveQueued`, `PromptQueuePanel.tsx` drag). The queue sends
+     * top to bottom, so the head goes next. An unknown id leaves the queue as it is.
+     */
+    fun moveQueued(chatId: SessionId, queuedId: String, toIndex: Int) {
+        val flow = prompts[chatId.value] ?: return
+        val queue = flow.value.queued.toMutableList()
+        val from = queue.indexOfFirst { it.id == queuedId }
+        if (from < 0) return
+        val item = queue.removeAt(from)
+        queue.add(toIndex.coerceIn(0, queue.size), item)
+        flow.value = flow.value.copy(queued = queue)
+    }
+
+    /** `cancel_prompt`: the turn then ends with `prompt_complete` `cancelled`. Queued prompts stay. */
+    suspend fun stop(chatId: SessionId): StopResult {
+        val flow = promptFlow(chatId)
+        val current = flow.value
+        val agentId = current.agentId ?: agents.agentFor(chatId)?.id
+        if (!current.running && agents.agentFor(chatId) == null) return StopResult.Idle
+        if (agentId == null) return StopResult.Failed(null, "No live agent owns this chat.")
+        val reply = link.request(WsMethods.CancelPrompt, AgentSessionPayload(agentId, chatId))
+        if (reply.okOrNull() != null) return StopResult.Stopped
+        return StopResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+    }
+
+    /**
+     * Answers a permission card. [optionId] null denies (`RequestPermissionOutcome::Cancelled`);
+     * otherwise it must be one of the card's options. The command id makes the answer idempotent
+     * across a reconnect (protocol.md §3.8, §4.4).
+     */
+    suspend fun answerPermission(
+        requestId: String,
+        agentId: AgentId?,
+        optionId: String?,
+    ): PermissionResult {
+        val reply = link.command(
+            WsMethods.RespondPermission,
+            RespondPermissionPayload(agentId = agentId, requestId = requestId, optionId = optionId),
+            CommandId(idFactory()),
+        )
+        if (reply.okOrNull() != null) return PermissionResult.Answered
+        val error = reply.errOrNull() ?: return PermissionResult.Failed(null, reply.failureText())
+        return if (error.code.value == "already_resolved") {
+            PermissionResult.AlreadyResolved
+        } else {
+            PermissionResult.Failed(error.code.value, error.message)
+        }
+    }
+
+    /**
+     * `rename_session`: stores [title] as the chat's own title (`local_alias`), for project and
+     * quick chats alike (`src-tauri/src/web/ws/sessions.rs` `handle_rename_session`). The trimmed
+     * title shows at once. A blank title, or the one the row shows, sends nothing. When the host
+     * refuses, the title it last stored comes back, but only for the newest rename of the chat:
+     * an older failure never undoes a newer title (`renameChat`, `lib/chat-rename.ts`).
+     */
+    suspend fun rename(chatId: SessionId, title: String): RenameResult {
+        val next = title.trim()
+        val row = chats?.chats?.value?.firstOrNull { it.id == chatId }
+        if (next.isEmpty() || next == row?.displayTitle) return RenameResult.Unchanged
+        val seq = renameSeq.incrementAndGet()
+        val earlier = renames[chatId.value]
+        renames[chatId.value] = PendingRename(
+            seq = seq,
+            confirmed = earlier?.confirmed ?: row?.title.orEmpty(),
+            confirmedSource = earlier?.confirmedSource ?: row?.titleSource,
+        )
+        chats?.showTitle(chatId, next, TitleSource.LocalAlias)
+        val reply = link.request(WsMethods.RenameSession, RenameSessionPayload(chatId, next))
+        val stored = reply.okOrNull()
+        if (stored != null) {
+            val canonical = stored.title?.takeIf { it.isNotEmpty() } ?: next
+            val pending = renames[chatId.value]
+            if (pending?.seq == seq) {
+                renames.remove(chatId.value)
+                chats?.showTitle(chatId, canonical, TitleSource.LocalAlias)
+            } else if (pending != null) {
+                // A newer rename is in flight; this stored title is the one its refusal restores.
+                renames[chatId.value] = pending.copy(confirmed = canonical, confirmedSource = TitleSource.LocalAlias)
+            }
+            return RenameResult.Renamed(canonical)
+        }
+        DataLog.warn("rename_session failed: ${reply.failureLabel()}")
+        val pending = renames[chatId.value]
+        if (pending?.seq == seq) {
+            renames.remove(chatId.value)
+            chats?.showTitle(chatId, pending.confirmed, pending.confirmedSource)
+        }
+        return RenameResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+    }
+
+    /**
+     * `delete_session`: removes the chat from the host's history (`sessions.rs`
+     * `handle_delete_session`). An already-absent chat answers `deleted: false`, which is the same
+     * end state. The row leaves [chats] once the host confirms, never before, so a refused delete
+     * cannot hide a chat that still exists (`deleteHistorySession`).
+     */
+    suspend fun delete(chatId: SessionId): DeleteResult {
+        val reply = link.command(WsMethods.DeleteSession, DeleteSessionPayload(chatId), CommandId(idFactory()))
+        if (reply.okOrNull() == null) {
+            DataLog.warn("delete_session failed: ${reply.failureLabel()}")
+            return DeleteResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+        }
+        renames.remove(chatId.value)
+        prompts.remove(chatId.value)
+        chats?.forget(chatId)
+        return DeleteResult.Deleted
+    }
+
+    /**
+     * `close_session` on the agent that owns the chat (`lifecycle.rs` `handle_close_session`).
+     * The host forgets the chat's launch recipe whatever the agent answers, and an agent without
+     * `session/close` answers `unsupported`; either way the chat closes here, as `closeSession`
+     * does, and its queued prompts go. Then `list_agents` is read again, so a later tap reopens
+     * the chat instead of reusing a session the agent has ended.
+     */
+    suspend fun close(chatId: SessionId): CloseResult {
+        prompts[chatId.value]?.value = PromptState()
+        val agentId = agents.agentFor(chatId)?.id ?: return CloseResult.NotLive
+        val reply = link.command(WsMethods.CloseSession, AgentSessionPayload(agentId, chatId), CommandId(idFactory()))
+        if (reply.okOrNull() == null) {
+            DataLog.warn("close_session failed: ${reply.failureLabel()}")
+            return CloseResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+        }
+        agents.refresh()
+        return CloseResult.Closed
+    }
+
+    /**
+     * Starts a chat on [entry]'s agent and, when [draft] is not blank, sends it.
+     *
+     * A project chat needs the project's [Project.path] as `cwd`; a quick chat ([project] null)
+     * omits it and lets the host pick a folder. A pre-picked [modelId], [modeId] or
+     * [configOption] is applied after `create_session`, because all three are per session.
+     */
+    suspend fun newChat(
+        project: Project?,
+        entry: ComposerAgentEntry,
+        draft: String? = null,
+        modelId: String? = null,
+        modeId: String? = null,
+        configOption: Pair<String, JsonPrimitive>? = null,
+    ): NewChatResult {
+        val config = entry.config
+            ?: return NewChatResult.Failed("agent_not_ready", "${entry.name} is not ready to start a chat.")
+        if (!config.spawnable) {
+            return NewChatResult.Failed("invalid_agent_config", "${entry.name} has no launch command.")
+        }
+        if (project != null && project.path == null) {
+            return NewChatResult.Failed("project_has_no_path", "${project.name} has no folder on the host.")
+        }
+        val live = agents.agentForConfig(config.key)
+        val agentId: AgentId
+        if (live != null) {
+            agentId = live.id
+        } else {
+            val spawned = spawn(config, project?.id, sessionId = null)
+            val outcome = spawned.valueOrNull()
+                ?: return NewChatResult.Failed(spawned.failureCode(), spawned.failureMessage())
+            agentId = outcome.agentId
+        }
+        val createReply = attempt(
+            WsMethods.CreateSession,
+            CreateSessionPayload(
+                agentId = agentId,
+                cwd = project?.path,
+                mcpServers = emptyList(),
+                ephemeral = false,
+                projectId = project?.id,
+                kind = if (project == null) KIND_QUICK else null,
+            ),
+            commandId = CommandId(idFactory()),
+        )
+        val created = createReply.valueOrNull()
+            ?: return NewChatResult.Failed(createReply.failureCode(), createReply.failureMessage())
+        picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
+        applyPicks(created.sessionId, agentId, modelId, modeId, configOption)
+        val prompt = draft?.takeIf { it.isNotBlank() }?.let { submit(created.sessionId, agentId, it) }
+        return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt)
+    }
+
+    /**
+     * Makes [chat] writable again when no live agent owns it: spawn its stored config with
+     * `sessionId`, then replay per the agent's capabilities. [entry] is the picker row for the
+     * chat's `config:` namespace; when null it is looked up, and a missing config is a failure
+     * (the chat stays readable from history).
+     */
+    suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null): ReopenResult {
+        agents.agentFor(chat.id)?.let { return ReopenResult.AlreadyLive(it.id) }
+        val config = (entry ?: picker.entryForConfig(chat.agentConfigId))?.config
+            ?: return ReopenResult.Failed("agent_missing", "This chat's agent is no longer configured.")
+        val spawnReply = spawn(config, chat.projectId, sessionId = chat.id)
+        val spawned = spawnReply.valueOrNull()
+            ?: return ReopenResult.Failed(spawnReply.failureCode(), spawnReply.failureMessage())
+        val payload = SessionReopenPayload(
+            agentId = spawned.agentId,
+            sessionId = chat.id,
+            cwd = chat.cwd,
+        )
+        return when (reopenMethod(spawned.capabilities)) {
+            ReopenMethod.Local -> ReopenResult.ReadOnly(spawned.agentId)
+            ReopenMethod.Resume -> reopen(spawned.agentId, ReopenMethod.Resume, payload)
+            ReopenMethod.Load -> reopen(spawned.agentId, ReopenMethod.Load, payload)
+        }
+    }
+
+    private suspend fun reopen(agentId: AgentId, method: ReopenMethod, payload: SessionReopenPayload): ReopenResult {
+        val reply = when (method) {
+            ReopenMethod.Resume -> attempt(WsMethods.ResumeSession, payload, CommandId(idFactory()))
+            ReopenMethod.Load -> attempt(WsMethods.LoadSession, payload, CommandId(idFactory()))
+            ReopenMethod.Local -> return ReopenResult.ReadOnly(agentId)
+        }
+        val outcome = reply.valueOrNull()
+            ?: return ReopenResult.Failed(reply.failureCode(), reply.failureMessage())
+        picker.seed(payload.sessionId, agentId, outcome.models, outcome.modes, outcome.configOptions)
+        return ReopenResult.Reopened(agentId, method)
+    }
+
+    private suspend fun applyPicks(
+        chatId: SessionId,
+        agentId: AgentId,
+        modelId: String?,
+        modeId: String?,
+        configOption: Pair<String, JsonPrimitive>?,
+    ) {
+        if (modelId != null) picker.setModel(chatId, agentId, modelId)
+        if (modeId != null) picker.setMode(chatId, agentId, modeId)
+        if (configOption != null) {
+            picker.setConfigOption(chatId, agentId, configOption.first, configOption.second)
+        }
+    }
+
+    private suspend fun spawn(config: StoredAgentConfig, projectId: ProjectId?, sessionId: SessionId?): Attempt<SpawnOutcome> =
+        attempt(
+            WsMethods.SpawnAgent,
+            SpawnAgentPayload(config = config.toAgentConfig(), projectId = projectId, sessionId = sessionId),
+            commandId = CommandId(idFactory()),
+        )
+
+    /**
+     * A turn ended. Our own turn clears the running flag; any turn end also releases a queue that
+     * was waiting on the chat's busy flag (another device's turn, or a `rate_limited` requeue).
+     * A premature release only sends early, and the host answers `rate_limited` again.
+     */
+    private fun onTurnEnded(ended: TurnEnded) {
+        val flow = prompts[ended.chatId.value] ?: return
+        val current = flow.value
+        if (current.running) {
+            if (ended.turnId == null || current.turnId == null || ended.turnId == current.turnId) {
+                finish(ended.chatId, flow, current.turnId)
+            }
+        }
+        flush(ended.chatId, flow)
+    }
+
+    private suspend fun dispatch(
+        chatId: SessionId,
+        flow: MutableStateFlow<PromptState>,
+        agentId: AgentId,
+        text: String,
+        turn: TurnId,
+    ) {
+        val reply = link.sendPrompt(SendPromptPayload(agentId, chatId, text = text, turnId = turn))
+        if (reply.okOrNull() != null) {
+            // The reply arrives when the turn ends, or as a receipt for a resend.
+            finish(chatId, flow, turn)
+            return
+        }
+        val error = reply.errOrNull()
+        if (error != null) {
+            if (isTurnBusy(error)) {
+                requeue(chatId, flow, turn, text)
+            } else {
+                fail(flow, turn, error.code.value, error.message)
+            }
+            return
+        }
+        when (reply.requestFailureOrNull()) {
+            // The socket journals the command and resends it with the same turn id; a
+            // `prompt_complete` in the replay, or `Expired`, settles it.
+            RequestFailure.Timeout, RequestFailure.Closed -> Unit
+            else -> fail(flow, turn, null, reply.failureText())
+        }
+    }
+
+    private fun isTurnBusy(error: WsError): Boolean =
+        error.code.value == "rate_limited" ||
+            error.message.contains(ACP_TURN_IN_PROGRESS) ||
+            error.message.contains("prompt turn is already in progress")
+
+    private fun requeue(chatId: SessionId, flow: MutableStateFlow<PromptState>, turn: TurnId, text: String) {
+        val current = flow.value
+        if (current.turnId != turn) return
+        val head = QueuedPrompt(idFactory(), text, clock())
+        // Back to the head of the queue; it goes out when the turn that refused it ends
+        // (`prompt_complete`), not now: an immediate retry would spin against a busy host.
+        flow.value = current.copy(
+            running = false,
+            turnId = null,
+            queued = listOf(head) + current.queued,
+        )
+    }
+
+    private fun fail(flow: MutableStateFlow<PromptState>, turn: TurnId, code: String?, message: String?) {
+        val current = flow.value
+        if (current.turnId != turn) return
+        flow.value = current.copy(
+            running = false,
+            turnId = null,
+            lastError = PromptError(code, message ?: "The prompt was not sent."),
+        )
+    }
+
+    /** Clears [turn] and sends the next queued prompt, one at a time. */
+    private fun finish(chatId: SessionId, flow: MutableStateFlow<PromptState>, turn: TurnId?) {
+        val current = flow.value
+        if (turn != null && current.turnId != turn) return
+        flow.value = current.copy(running = false, turnId = null)
+        flush(chatId, flow)
+    }
+
+    private fun flush(chatId: SessionId, flow: MutableStateFlow<PromptState>) {
+        val current = flow.value
+        if (current.running) return
+        val next = current.queued.firstOrNull() ?: return
+        val agentId = current.agentId ?: return
+        val turn = TurnId(idFactory())
+        flow.value = current.copy(
+            running = true,
+            turnId = turn,
+            queued = current.queued.drop(1),
+            lastError = null,
+        )
+        scope.launch { dispatch(chatId, flow, agentId, next.text, turn) }
+    }
+
+    private fun promptFlow(chatId: SessionId): MutableStateFlow<PromptState> =
+        prompts.computeIfAbsent(chatId.value) { MutableStateFlow(PromptState()) }
+
+    private sealed interface Attempt<out T> {
+        data class Ok<T>(val value: T) : Attempt<T>
+
+        data class Failed(val code: String?, val message: String?) : Attempt<Nothing>
+    }
+
+    /** The value of an [Attempt.Ok], else null (`Attempt.Ok` is generic, so this is the one cast). */
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> Attempt<T>.valueOrNull(): T? = (this as? Attempt.Ok<T>)?.value
+
+    private fun Attempt<*>.failureCode(): String? = (this as? Attempt.Failed)?.code
+
+    private fun Attempt<*>.failureMessage(): String? = (this as? Attempt.Failed)?.message
+
+    /** A journaled call, typed as [Attempt] so every caller can surface the same reason. */
+    private suspend fun <P, R> attempt(
+        method: WsMethod<P, R>,
+        payload: P,
+        commandId: CommandId,
+    ): Attempt<R> {
+        val reply = link.command(method, payload, commandId)
+        val value = reply.okOrNull()
+        if (value != null) return Attempt.Ok(value)
+        DataLog.warn("${method.type.value} failed: ${reply.failureLabel()}")
+        val error = reply.errOrNull()
+        return if (error != null) {
+            Attempt.Failed(error.code.value, error.message)
+        } else {
+            Attempt.Failed(null, reply.failureText())
+        }
+    }
+
+    companion object {
+        /** The host's stable code for "a turn is already running" (`prompt-queue-orchestration.ts:15`). */
+        const val ACP_TURN_IN_PROGRESS: String = "ACP_TURN_IN_PROGRESS"
+
+        /** `create_session.kind` for a chat with no project. */
+        const val KIND_QUICK: String = "quick"
+    }
+}
