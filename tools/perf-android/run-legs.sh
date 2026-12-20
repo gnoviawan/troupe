@@ -70,8 +70,9 @@ if [ -z "$component" ]; then
   exit 1
 fi
 echo "Harness: $component"
-# `am instrument` has no Gradle to set this, and the journeys only save their failure dumps when it
-# is set. The harness's media dir is where the benchmark JSON goes anyway.
+# The benchmark writes its JSON and traces to the harness's media dir. Do not pass
+# `additionalTestOutputDir`: pointing it at that dir through `/sdcard` makes the library `mv` each
+# trace onto itself, and the move fails the test.
 OUTPUT_DIR="/sdcard/Android/media/${component%%/*}"
 
 # Settle the device before anything is measured. A freshly booted emulator spends its first
@@ -97,7 +98,6 @@ if [ "$WARMUP" = "1" ]; then
     -e class "$CLASSES" \
     -e androidx.benchmark.suppressErrors EMULATOR \
     -e androidx.benchmark.enabledRules Macrobenchmark \
-    -e additionalTestOutputDir "$OUTPUT_DIR" \
     "$component" > "$LEGS_DIR/warmup.log" 2>&1
   set -e
   echo "Warm-up: $(grep -E '^(OK|FAILURES)' "$LEGS_DIR/warmup.log" | tail -n 1 | tr -d '\r'). Discarded."
@@ -136,7 +136,6 @@ run_leg() {
     -e class "$CLASSES" \
     -e androidx.benchmark.suppressErrors EMULATOR \
     -e androidx.benchmark.enabledRules Macrobenchmark \
-    -e additionalTestOutputDir "$OUTPUT_DIR" \
     -e androidx.benchmark.targetPackageName "$APP_ID" \
     "$component" > "$log" 2>&1
   local status=$?
