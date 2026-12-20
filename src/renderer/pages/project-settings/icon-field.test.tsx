@@ -68,6 +68,43 @@ describe('ProjectIconField', () => {
     expect(screen.getByRole('button', { name: 'Reset to default' })).toBeTruthy()
   })
 
+  it('lets the buttons wrap and the field grow so Reset to default never runs past the card', () => {
+    render(<ProjectIconField projectId="p1" name="atlas" color="blue" icon={CUSTOM} errorId="e" />)
+    const field = screen.getByTestId('project-icon-field')
+    // At least the 15rem of the fields above, never capped at it.
+    expect(field.className).toContain('@[35rem]:min-w-60')
+    expect(field.className).not.toMatch(/(^|\s)@\[35rem\]:w-60(\s|$)/)
+    const actions = screen.getByTestId('project-icon-actions')
+    expect(actions.className).toContain('flex-wrap')
+    expect(actions).toContainElement(screen.getByRole('button', { name: 'Reset to default' }))
+  })
+
+  it('refuses a too-large file with the inline error before decoding it', async () => {
+    const actual = await vi.importActual<typeof import('@/lib/project-icon-image')>(
+      '@/lib/project-icon-image'
+    )
+    mockDataUri.mockImplementation(actual.customIconDataUri)
+    const decode = vi.spyOn(URL, 'createObjectURL')
+    render(
+      <ProjectIconField projectId="p1" name="atlas" color="blue" icon={undefined} errorId="e" />
+    )
+    const big = new File(['x'], 'big.png', { type: 'image/png' })
+    Object.defineProperty(big, 'size', { value: 5_900_000 })
+    pick(big)
+    expect((await screen.findByRole('alert')).textContent).toBe(CUSTOM_ICON_ERRORS.tooLarge)
+    pick(new File(['hello'], 'notes.txt', { type: 'text/plain' }))
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toBe(CUSTOM_ICON_ERRORS.unsupported)
+    )
+    pick(new File(['GIF89a'], 'anim.gif', { type: 'image/gif' }))
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toBe(CUSTOM_ICON_ERRORS.unsupported)
+    )
+    expect(decode).not.toHaveBeenCalled()
+    expect(mockSetCustomIcon).not.toHaveBeenCalled()
+    decode.mockRestore()
+  })
+
   it('shows an inline error and saves nothing when the image is too large', async () => {
     mockDataUri.mockRejectedValue(new Error(CUSTOM_ICON_ERRORS.tooLarge))
     render(

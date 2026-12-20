@@ -9,9 +9,10 @@
 //! so a miss cannot loop. A custom icon (`source: "custom"`, uploaded in Project settings and
 //! shared through `project_custom_icons`) is never resolved over.
 //!
-//! The tile is `.project-avatar`: a fixed square with 4 px corners. An image covers it on the
-//! project-avatar fill with the 0.5 px inset ring drawn over it, all clipped once by the
-//! rounded tile; without one, `ui::shell::project_badge` draws the monogram.
+//! The tile is `.project-avatar`: a fixed square with 4 px corners. An image (custom or
+//! resolved) covers it on the neutral `muted` surface, never the project colour, so
+//! transparent corners stay quiet; the 0.5 px inset ring is drawn over it, all clipped once by
+//! the rounded tile. Without one, `ui::shell::project_badge` draws the monogram.
 
 use std::collections::HashMap;
 
@@ -101,21 +102,30 @@ pub fn view(s: &State, t: &Tokens, project: &Project, size: f32) -> El {
 pub fn tile(s: &State, t: &Tokens, src: Option<&str>, name: &str, color: &str, size: f32) -> El {
     let picture = src.and_then(|src| s.session.chat.images.as_ref()?.get(src));
     match picture.filter(|image| image.is_ready() && image.error().is_none()) {
-        Some(image) => {
-            let (fill, ring) = ui::shell::project_avatar_colors(t, color);
-            // The backing, the image and the ring are one group the rounded tile clips once.
-            el()
-                .size(size, size)
-                .shrink()
-                .radius(4.0)
-                .clip_rounded(4.0)
-                .fill(fill)
-                .a11y_hidden()
-                .child(el().absolute(0.0, 0.0).size(size, size).pixels_fit(image.pixels(), SurfaceFit::Fill))
-                .child(el().absolute(0.0, 0.0).size(size, size).radius(4.0).box_shadow(ui::shell::project_avatar_ring(ring)))
-        }
+        Some(image) => image_tile(t, image.pixels(), color, size),
         None => ui::shell::project_badge(t, name, color, size),
     }
+}
+
+/// The image tile: the picture on the neutral backing ([`image_backing`]) under the colour's
+/// 0.5 px ring. The backing, the image and the ring are one group the rounded tile clips once.
+pub(crate) fn image_tile(t: &Tokens, pixels: &rune::Pixels, color: &str, size: f32) -> El {
+    let (_, ring) = ui::shell::project_avatar_colors(t, color);
+    el()
+        .size(size, size)
+        .shrink()
+        .radius(4.0)
+        .clip_rounded(4.0)
+        .fill(image_backing(t))
+        .a11y_hidden()
+        .child(el().absolute(0.0, 0.0).size(size, size).pixels_fit(pixels, SurfaceFit::Fill))
+        .child(el().absolute(0.0, 0.0).size(size, size).radius(4.0).box_shadow(ui::shell::project_avatar_ring(ring)))
+}
+
+/// What shows through an icon's transparent pixels: the neutral `muted` surface
+/// (`.project-avatar-media::before`), never the project colour.
+pub(crate) fn image_backing(t: &Tokens) -> rune::Color {
+    t.colors.muted
 }
 
 impl State {

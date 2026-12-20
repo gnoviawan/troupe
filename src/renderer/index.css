@@ -530,9 +530,10 @@
 
 /* ProjectIcon's tile (spec-project-icon): fixed square, 4px corners, a top-down
    16% sheen of the letter ink over the project fill, and a 0.5px inset ring.
-   An image sits on the same fill with the ring drawn over it, and the media
-   group is clipped once by the rounded tile so no fill fringe shows at the
-   corners. Decorative: never a hit target, never selectable. */
+   An image (custom or resolved) sits on the neutral muted surface instead, so
+   transparent corners never show the project colour, with the same ring drawn
+   over it; the media group is clipped once by the rounded tile so no fringe
+   shows at the corners. Decorative: never a hit target, never selectable. */
 @layer components {
   .project-avatar {
     --avatar-fill: var(--project-avatar-gray);
@@ -618,7 +619,7 @@
     inset: 0;
   }
   .project-avatar-media::before {
-    background: oklch(var(--avatar-fill));
+    background: oklch(var(--muted));
   }
   .project-avatar-media::after {
     z-index: 2;

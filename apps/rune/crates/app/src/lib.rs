@@ -1126,7 +1126,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.selector_rejected_tick();
     state.link_previews_tick();
     state.custom_icons_tick();
-    state.project_icon_inbox_tick();
+    changed |= state.project_icon_inbox_tick();
     state.project_icons_tick();
     state.mcp_icons_tick();
     state.read_agents();

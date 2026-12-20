@@ -119,7 +119,8 @@ fn icon_field(s: &State, t: &'static Tokens, project: &model::projects::Project,
         .key("project-icon-upload")
         .h(height)
         .on_press(|s: &mut State, tx: &mut rune::Tx| s.project_icon_upload(tx));
-    let mut buttons = row().key("project-icon-actions").gap(8.0).items_center().child(preview).child(upload);
+    // The buttons wrap rather than run past the card when the row is narrow.
+    let mut buttons = row().key("project-icon-actions").flex_wrap().min_w(0.0).gap(8.0).items_center().child(preview).child(upload);
     if custom {
         buttons = buttons.child(
             Button::new("Reset to default")
@@ -132,8 +133,11 @@ fn icon_field(s: &State, t: &'static Tokens, project: &model::projects::Project,
                 .on_press(|s: &mut State| s.project_icon_reset()),
         );
     }
-    let mut field = col().key("project-icon-field").gap(6.0).min_w(0.0).child(buttons);
-    field = if phone { field.items_start() } else { field.w(240.0).items_start() };
+    // At least the 240 px of the fields above, growing to fit Reset to default.
+    let mut field = col().key("project-icon-field").gap(6.0).child(buttons);
+    // On the phone the field takes the card's width (the buttons row stretches to it, so it can
+    // wrap); on the desktop it sizes to its content.
+    field = if phone { field.grow(1.0).min_w(0.0).items_stretch() } else { field.min_w(240.0).items_start() };
     if let Some(error) = &ui.icon_error {
         field = field.child(
             text(error.clone())
