@@ -117,4 +117,21 @@ proptest! {
     ) {
         same(&format!("npm error code ENOENT\nnpm error path /home/me/.npm/_npx/a/package.json{after}{rest}"))?;
     }
+
+    /// Every `_npx` in a message counts, not just the first: npm may name a broken path
+    /// (no hex, a letter past `f`, a missing separator, `package.jsonx`) before the entry
+    /// that's damaged. The last path is valid or broken.
+    #[test]
+    fn rune_and_react_agree_when_an_earlier_npx_path_is_not_the_entry(
+        earlier in proptest::collection::vec(
+            select(&["_npx/package.json", "_npx/zz/package.json", "_npx1a/package.json", "_npx/1a/package.jsonx", "_npx/1a/", "_npx//"][..]),
+            1..4,
+        ),
+        hex in "[0-9a-f]{1,12}",
+        last_valid in any::<bool>(),
+        after in select(&["", " ", "'", ")", "\n"][..]),
+    ) {
+        let last = if last_valid { format!("_npx/{hex}/package.json") } else { format!("_npx/{hex}g/package.json") };
+        same(&format!("npm error code ENOENT\nnpm error path {} {last}{after}", earlier.join(" ")))?;
+    }
 }
