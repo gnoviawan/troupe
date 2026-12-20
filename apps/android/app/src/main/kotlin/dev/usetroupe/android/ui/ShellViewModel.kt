@@ -3,12 +3,16 @@ package dev.usetroupe.android.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.domain.ChatSummary
+import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.DeleteResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.feature.projects.shell.ChatFilter
+import dev.usetroupe.android.feature.projects.shell.HomeModel
+import dev.usetroupe.android.feature.projects.shell.SearchModel
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellReducer
 import dev.usetroupe.android.feature.projects.shell.ShellSheet
@@ -38,8 +42,8 @@ import kotlinx.coroutines.launch
 sealed interface ShellNav {
     data class OpenChat(val chatId: String) : ShellNav
 
-    /** The new-chat launcher on [projectId], or a quick chat when null. */
-    data class NewChat(val projectId: String?) : ShellNav
+    /** New chat on [projectId], or a quick chat when null; [draft] fills its composer (a starter). */
+    data class NewChat(val projectId: String?, val draft: String? = null) : ShellNav
 
     data object CloseChat : ShellNav
 
@@ -49,17 +53,24 @@ sealed interface ShellNav {
 
     data object OpenSettings : ShellNav
 
+    data object OpenSearch : ShellNav
+
     data class Copy(val text: String) : ShellNav
 }
 
-private data class WorkspaceData(val projects: ProjectsState, val chats: List<ChatSummary>)
+private data class WorkspaceData(
+    val projects: ProjectsState,
+    val chats: List<ChatSummary>,
+    val entries: List<ComposerAgentEntry>,
+    val loaded: Boolean,
+)
 
 /**
- * The shell: header, drawer with the active project's chats, the project switcher and (through
- * [ShellSheet.Hosts]) the F2 host picker. Presentation (which overlay is open, search, rename
- * draft) is F1's [ShellReducer]; data comes from the active host's workspace. Switching project
- * is device-local ([dev.usetroupe.android.session.HostWorkspace.selectProject]): no frame, the
- * connection is untouched.
+ * The shell: Home's one list across projects, its chips and composer target, the projects and
+ * computers sheets, search and the chat actions. Presentation (which sheet is open, the filter,
+ * search, the rename draft) is [ShellReducer]'s; data comes from the active host's workspace.
+ * Picking a project chip is device-local ([dev.usetroupe.android.session.HostWorkspace.selectProject]):
+ * no frame, the connection is untouched.
  *
  * The chat row actions and the host default go to the host. Their words are the PWA's: a refused
  * rename or delete is a toast (`lib/chat-rename.ts`, `components/chat/delete-conversation.ts`),
@@ -75,6 +86,7 @@ class ShellViewModel(
 ) : ViewModel() {
     private val presentation = MutableStateFlow(ShellUiState())
     private val onScreen = MutableStateFlow<String?>(null)
+    private val ticks = MutableStateFlow(0L)
     private var toastSeq = 0L
     private var defaulting: String? = null
 
@@ -82,7 +94,13 @@ class ShellViewModel(
     val nav: SharedFlow<ShellNav> = _nav.asSharedFlow()
 
     private val data: Flow<WorkspaceData?> = sessions.workspace.flatMapLatest { workspace ->
-        if (workspace == null) flowOf(null) else combine(workspace.projects, workspace.chats) { p, c -> WorkspaceData(p, c) }
+        if (workspace == null) {
+            flowOf(null)
+        } else {
+            combine(workspace.projects, workspace.chats, workspace.agentEntries, workspace.chatsLoaded) { p, c, e, l ->
+                WorkspaceData(p, c, e, l)
+            }
+        }
     }
 
     private val link = combine(sessions.links, sessions.activeHostId) { links, id -> id?.let { links[it] } }
@@ -91,25 +109,40 @@ class ShellViewModel(
         saved.orEmpty().filter { !it.archived }.map { ShellMapping.hostRow(it, links[it.hostId], fleet, active, clock()) }
     }
 
-    val state: StateFlow<ShellUiState> = combine(data, hostRows, presentation, onScreen, link) { data, rows, ui, chatId, link ->
-        val projects = data?.projects ?: ProjectsState()
-        val chats = data?.chats.orEmpty()
-        val activeProject = projects.activeProjectId?.value
-        val current = chats.firstOrNull { it.id.value == chatId }
-        val hostEntries = rows.map(ShellMapping::hostEntry)
+    private val base: Flow<ShellUiState> =
+        combine(data, hostRows, presentation, onScreen, link) { data, rows, ui, chatId, link ->
+            val projects = data?.projects ?: ProjectsState()
+            val chats = data?.chats.orEmpty()
+            val entries = data?.entries.orEmpty()
+            val current = chats.firstOrNull { it.id.value == chatId }
+            val hostEntries = rows.map(ShellMapping::hostEntry)
+            val projectEntries = ShellMapping.projects(projects, chats)
+            val filter = ui.filter.takeIf { f ->
+                f !is ChatFilter.Project || projectEntries.any { it.id == f.id && !it.archived }
+            } ?: ChatFilter.All
+            ui.copy(
+                title = ShellMapping.title(current),
+                subtitle = ShellMapping.subtitle(projects, current, entries),
+                attentionCount = ShellMapping.attention(chats, chatId),
+                canNewChat = data != null,
+                chatOnScreen = chatId,
+                project = projectEntries.firstOrNull { it.isCurrent },
+                host = hostEntries.firstOrNull { it.isActive },
+                projects = projectEntries,
+                hosts = hostEntries,
+                chats = ShellMapping.homeChats(chats, projects, entries, chatId, ShellMapping.canWrite(link)),
+                loaded = data?.loaded == true,
+                filter = filter,
+                composerTarget = ShellMapping.composerTarget(filter, projects),
+            )
+        }
+
+    val state: StateFlow<ShellUiState> = combine(base, ticks) { ui, _ ->
+        val nowMs = clock()
         ui.copy(
-            title = ShellMapping.title(current),
-            subtitle = ShellMapping.subtitle(projects, current),
-            attentionCount = ShellMapping.attention(chats, activeProject, chatId),
-            canNewChat = data != null,
-            chatOnScreen = chatId != null,
-            project = projects.activeProject?.let { ShellMapping.project(it, activeProject) },
-            host = hostEntries.firstOrNull { it.isActive },
-            projects = ShellMapping.projects(projects),
-            hosts = hostEntries,
-            chats = ShellMapping.chats(chats, activeProject, chatId, ShellMapping.canWrite(link)),
-            moreChats = 0,
-            nowMs = clock(),
+            nowMs = nowMs,
+            home = HomeModel.build(ui.chats, ui.projects, ui.filter, ui.loaded, nowMs),
+            searchResults = SearchModel.build(ui.chats, ui.projects, ui.search, ui.host?.name, nowMs),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShellUiState())
 
@@ -126,16 +159,26 @@ class ShellViewModel(
         }
     }
 
-    /** The chat on screen (or none): it groups under Active and titles the header. */
+    /** The chat on screen (or none): it leaves the Chats count and titles the chat top bar. */
     fun setChatOnScreen(chatId: String?) {
         onScreen.value = chatId
+    }
+
+    /** New chat on [projectId] (a quick chat when null): Home's + and agent chip, or a send it cannot make. */
+    fun newChat(projectId: String?) {
+        _nav.tryEmit(ShellNav.NewChat(projectId))
+    }
+
+    /** Re-reads the clock so Home's relative times (`now`, `5m`) move on; Home calls it when it shows. */
+    fun tick() {
+        ticks.value += 1
     }
 
     fun onEvent(event: ShellEvent) {
         val before = state.value
         presentation.value = ShellReducer.reduce(before, event).let { next ->
             presentation.value.copy(
-                drawerOpen = next.drawerOpen,
+                filter = next.filter,
                 sheet = next.sheet,
                 confirm = next.confirm,
                 search = next.search,
@@ -158,19 +201,16 @@ class ShellViewModel(
             ShellEvent.ConfirmDeleteChat -> before.confirm?.chatId?.let(::delete)
             is ShellEvent.SetProjectDefault -> setDefault(event.projectId, before)
             is ShellEvent.SelectChat -> _nav.tryEmit(ShellNav.OpenChat(event.chatId))
-            is ShellEvent.SelectProject -> {
-                workspace?.selectProject(ProjectId(event.projectId))
+            is ShellEvent.SetFilter -> (event.filter as? ChatFilter.Project)?.let { picked ->
+                workspace?.selectProject(ProjectId(picked.id))
                 viewModelScope.launch {
                     val place = lastPlace.load()
-                    lastPlace.save(place.copy(hostId = workspace?.hostId ?: place.hostId, projectId = event.projectId, chatId = null))
+                    lastPlace.save(place.copy(hostId = workspace?.hostId ?: place.hostId, projectId = picked.id))
                 }
-                if (onScreen.value != null) _nav.tryEmit(ShellNav.CloseChat)
             }
-            is ShellEvent.SelectHost -> viewModelScope.launch { hosts.open(event.hostId) }
-            ShellEvent.NewChat -> _nav.tryEmit(ShellNav.NewChat(before.project?.id))
-            ShellEvent.NewQuickChat -> _nav.tryEmit(ShellNav.NewChat(null))
+            is ShellEvent.StartFromStarter -> _nav.tryEmit(ShellNav.NewChat(before.composerTarget.projectId, event.text))
             ShellEvent.CopyChatReference -> {
-                val chatId = (before.sheet as? ShellSheet.ChatActions)?.chatId ?: onScreen.value
+                val chatId = actions?.chatId ?: onScreen.value
                 if (chatId != null) _nav.tryEmit(ShellNav.Copy(chatId))
             }
             ShellEvent.CloseChat -> {
@@ -183,6 +223,7 @@ class ShellViewModel(
             ShellEvent.ReloadChat -> _nav.tryEmit(ShellNav.ReloadChat)
             ShellEvent.AddHost -> _nav.tryEmit(ShellNav.AddHost)
             ShellEvent.OpenSettings -> _nav.tryEmit(ShellNav.OpenSettings)
+            ShellEvent.OpenSearch -> _nav.tryEmit(ShellNav.OpenSearch)
             else -> Unit
         }
     }
@@ -269,13 +310,10 @@ class ShellViewModel(
         presentation.value = presentation.value.copy(toast = ShellToast(++toastSeq, message, error))
     }
 
-    /**
-     * The host picker closed itself. A dismiss leaves the drawer it opened from, as the PWA's
-     * popover does; a pick or Add host leaves the drawer too, for the screen that follows.
-     */
-    fun closeHostPicker(keepDrawer: Boolean) {
-        if (presentation.value.sheet != ShellSheet.Hosts) return
-        presentation.value = presentation.value.copy(sheet = null, drawerOpen = keepDrawer && presentation.value.drawerOpen)
+    /** Manage computers closed itself (a dismiss, a pick or Add a computer). */
+    fun closeManageComputers() {
+        if (presentation.value.sheet != ShellSheet.ManageComputers) return
+        presentation.value = presentation.value.copy(sheet = null)
     }
 
     companion object {
