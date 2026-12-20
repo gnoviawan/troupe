@@ -74,13 +74,16 @@ class HostSessionManagerTest {
         val manager = world.manager()
 
         // HostsController.restart: start with the pairing link's route, then select the host.
-        manager.start(hostId, LAN.url)
-        manager.selectHost(hostId)
-        world.settle(500)
+        try {
+            manager.start(hostId, LAN.url)
+            manager.selectHost(hostId)
+            world.settle(500)
 
-        assertEquals(1, world.connectionsMade)
-        manager.close()
-        world.settle()
+            assertEquals(1, world.sessionsMade)
+        } finally {
+            manager.close()
+            world.settle()
+        }
     }
 
     @Test

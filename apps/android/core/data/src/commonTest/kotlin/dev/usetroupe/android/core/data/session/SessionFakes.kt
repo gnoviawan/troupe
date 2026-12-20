@@ -315,11 +315,11 @@ internal class SessionWorld(val test: TestScope) {
     private val dispatcher = StandardTestDispatcher(test.testScheduler)
     private val signer = SoftwareDeviceSigner.generate()
 
-    /** How many connections the manager built. */
-    @Volatile var connectionsMade = 0
+    /** Host sessions the manager built. A route probe wraps [credentials], so it is not counted. */
+    @Volatile var sessionsMade = 0
 
     val factory = HostConnectionFactory { pin, route, credentials, enrollment ->
-        connectionsMade++
+        if (credentials === this@SessionWorld.credentials) sessionsMade++
         HostConnection(
             pin = pin,
             route = route,
