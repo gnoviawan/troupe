@@ -24,7 +24,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use catalog::{DailyPing, Surface, TelemetryEvent, Tier};
+use catalog::{DailyPing, EventSpec, Surface, TelemetryEvent, Tier};
 use policy::{DisabledBy, EnvSwitches};
 use sender::{Backoff, Limiter, Queued, SendOutcome, Transport};
 use state::{Choice, TelemetryState};
@@ -109,6 +109,12 @@ fn utc_day(now: DateTime<Utc>) -> i64 {
     now.timestamp().div_euclid(86_400)
 }
 
+/// Whether a queued or spooled event may still leave after a consent change.
+/// The final `telemetry_opted_out` always may; it exists because a tier went off.
+fn may_still_leave(spec: &EventSpec, state: &TelemetryState, env: &EnvSwitches) -> bool {
+    spec.name == TelemetryEvent::TelemetryOptedOut.name() || policy::allowed(spec.tier, state, env)
+}
+
 fn process_var(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
@@ -148,16 +154,11 @@ impl Telemetry {
         }
     }
 
-    /// Whether a spooled event may still leave. The final
-    /// `telemetry_opted_out` always may; it is sent because a tier went off.
     fn spooled_event_allowed(&self, name: &str) -> bool {
-        if name == TelemetryEvent::TelemetryOptedOut.name() {
-            return true;
-        }
-        let Some(spec) = catalog::CATALOG.iter().find(|spec| spec.name == name) else {
-            return false;
-        };
-        policy::allowed(spec.tier, &self.state.lock(), &self.env.lock())
+        catalog::CATALOG
+            .iter()
+            .find(|spec| spec.name == name)
+            .is_some_and(|spec| may_still_leave(spec, &self.state.lock(), &self.env.lock()))
     }
 
     pub fn record(&self, event: TelemetryEvent) {
@@ -210,7 +211,7 @@ impl Telemetry {
         let mut pending = self.pending.lock();
         pending
             .queue
-            .retain(|queued| policy::allowed(queued.event.tier(), &next, &env));
+            .retain(|queued| may_still_leave(queued.event.spec(), &next, &env));
         if usage_before && !policy::allowed(Tier::Usage, &next, &env) {
             pending.queue.push(Queued::new(
                 TelemetryEvent::TelemetryOptedOut,
