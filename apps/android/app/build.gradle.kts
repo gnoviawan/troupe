@@ -11,6 +11,11 @@ val ciVersionCode = providers.gradleProperty("troupe.versionCode").orNull?.toInt
 val ciBuildNumber = providers.gradleProperty("troupe.buildNumber").orNull
 val ciCommit = providers.gradleProperty("troupe.commit").orNull
 
+// The android-nightly staging APK is signed with one fixed staging key so each nightly installs over
+// the last. CI decodes the key from repository secrets on feat/android pushes and manual runs; every
+// other build has no key file and keeps the per-machine debug key.
+val stagingKeystore = providers.environmentVariable("TROUPE_STAGING_KEYSTORE").orNull?.let(::file)?.takeIf { it.isFile }
+
 android {
     defaultConfig {
         applicationId = "dev.usetroupe.android"
@@ -20,10 +25,21 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    if (stagingKeystore != null) {
+        signingConfigs {
+            create("staging") {
+                storeFile = stagingKeystore
+                storeType = "PKCS12"
+                storePassword = providers.environmentVariable("TROUPE_STAGING_KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("TROUPE_STAGING_KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("TROUPE_STAGING_KEYSTORE_PASSWORD").get()
+            }
+        }
+    }
     buildTypes {
         // What the phone should test: R8-minified and resource-shrunk like a release, not
-        // debuggable, signed with the debug key so no release keystore is needed, and installed
-        // beside the debug app.
+        // debuggable, and installed beside the debug app. Signed with the fixed staging key when CI
+        // provides it, otherwise with the debug key.
         create("staging") {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -31,7 +47,7 @@ android {
             applicationIdSuffix = ".staging"
             versionNameSuffix =
                 if (ciBuildNumber != null && ciCommit != null) "-staging.$ciBuildNumber+$ciCommit" else "-staging"
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (stagingKeystore != null) "staging" else "debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             matchingFallbacks += listOf("release")
         }
