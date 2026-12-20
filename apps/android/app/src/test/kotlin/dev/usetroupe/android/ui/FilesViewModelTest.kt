@@ -4,6 +4,8 @@ import dev.usetroupe.android.core.data.workspace.WritePrecondition
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.FakeWorkspaceApi
+import dev.usetroupe.android.feature.chat.files.CommitEvent
+import dev.usetroupe.android.feature.chat.files.CommitUiState
 import dev.usetroupe.android.feature.chat.files.FileBody
 import dev.usetroupe.android.feature.chat.files.FileViewEvent
 import dev.usetroupe.android.feature.chat.files.FileViewUiState
@@ -223,6 +225,7 @@ class FilesViewModelTest {
 
         h.vm.onEvent(FilesEvent.History)
         assertEquals(FilesNav.OpenHistory, h.navs.last())
+        h.vm.loadHistory()
         val top = h.vm.history.value.rows.first()
         assertEquals("Edit the readme", top.subject)
         assertTrue(top.isHead)
@@ -230,6 +233,29 @@ class FilesViewModelTest {
         h.vm.onEvent(FilesEvent.Push)
         assertEquals("Pushed to origin", h.vm.state.value.changes.outcome?.text)
         assertEquals("Up to date", h.vm.state.value.changes.push?.label)
+    }
+
+    @Test
+    fun aCommitShowsItsFilesAndExpandsADiff() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "# Alpha\n\nEdited.\n"
+        h.vm.onEvent(FilesEvent.Segment(FilesSegment.Changes))
+        h.vm.onEvent(FilesEvent.StageAll)
+        h.vm.onEvent(FilesEvent.Summary("Edit the readme"))
+        h.vm.onEvent(FilesEvent.Commit)
+        val hash = h.host.commits.last().hash
+
+        var commit: CommitUiState? = null
+        backgroundScope.launch { h.vm.commit(hash).collect { commit = it } }
+        assertEquals("Edit the readme", commit?.subject)
+        assertEquals(listOf("README.md"), commit?.files?.map { it.path })
+
+        h.vm.onCommit(hash, CommitEvent.Toggle("README.md"))
+        assertEquals("README.md", commit?.expanded)
+        assertTrue(commit?.expandedLines.orEmpty().isNotEmpty())
+
+        h.vm.onCommit(hash, CommitEvent.OpenFull("README.md"))
+        assertEquals(FilesNav.OpenCommitDiff(hash, "README.md"), h.navs.last())
     }
 
     @Test

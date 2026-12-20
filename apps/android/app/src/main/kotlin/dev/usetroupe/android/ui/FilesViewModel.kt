@@ -274,10 +274,7 @@ class FilesViewModel(
             FilesEvent.OpenProjects -> _nav.tryEmit(FilesNav.OpenProjects)
             FilesEvent.Refresh -> reload()
             FilesEvent.Search -> _nav.tryEmit(FilesNav.OpenSearch)
-            FilesEvent.History -> {
-                _nav.tryEmit(FilesNav.OpenHistory)
-                loadHistory()
-            }
+            FilesEvent.History -> _nav.tryEmit(FilesNav.OpenHistory)
             is FilesEvent.GoTo -> list(event.path)
             is FilesEvent.Open -> if (event.row.isDirectory) list(event.row.path) else _nav.tryEmit(FilesNav.OpenFile(event.row.path))
             is FilesEvent.Actions -> updateTree { it.copy(actions = event.row, copiedPath = null) }

@@ -355,6 +355,7 @@ fun TroupeApp(
                             FileSearchScreen(state, vms.files::onSearch)
                         }
                         Route.GitHistory -> {
+                            LaunchedEffect(Unit) { vms.files.loadHistory() }
                             val state by vms.files.history.collectAsStateWithLifecycle()
                             HistoryScreen(state, vms.files::onHistory)
                         }
