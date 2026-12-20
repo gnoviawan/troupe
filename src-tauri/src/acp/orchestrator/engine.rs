@@ -632,7 +632,7 @@ impl OrchestratorEngine {
         budget: Duration,
     ) -> Result<WaitOutcome, RunLookupError> {
         enum Waiting {
-            Settled(RunSummary),
+            Settled(Box<RunSummary>),
             Waiter(tokio::sync::oneshot::Receiver<RunSummary>),
         }
         let root = self.caller_root(&caller);
@@ -649,7 +649,7 @@ impl OrchestratorEngine {
             if !entry.is_live() && !entry.is_interrupted() {
                 // Read in the lock hold that saw the run settled: a resume
                 // right after it cannot swap in its own turn.
-                Waiting::Settled(entry.summary(self.durable.on_disk()))
+                Waiting::Settled(Box::new(entry.summary(self.durable.on_disk())))
             } else {
                 // A waiter whose caller timed out or hung up is dropped here,
                 // so a wait-and-retry loop cannot grow the list.
@@ -663,7 +663,7 @@ impl OrchestratorEngine {
             Waiting::Settled(summary) => {
                 #[cfg(test)]
                 let _paused = self.wait_gate.read().await;
-                return Ok(self.settled(&root, summary));
+                return Ok(self.settled(&root, *summary));
             }
             Waiting::Waiter(waiter) => waiter,
         };
