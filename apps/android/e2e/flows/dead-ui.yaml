@@ -24,6 +24,13 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*Both reviewers finished.*"
     timeout: 60000
+# The rail hides while the keyboard is up (ChatStatusChips). Whether the keyboard stays up after
+# Send depends on the emulator, and hideKeyboard is a back press, so only press it when the rail is hidden.
+- runFlow:
+    when:
+      notVisible: "Changes: .*"
+    commands:
+      - hideKeyboard
 
 # Changed files: the rail segment opens the list, a row opens the full-screen diff.
 - tapOn: "Changes: .*"

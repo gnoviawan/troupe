@@ -61,6 +61,7 @@ import dev.usetroupe.android.feature.hosts.PairedScreen
 import dev.usetroupe.android.feature.hosts.PairingCodeScreen
 import dev.usetroupe.android.feature.hosts.ReconnectStrip
 import dev.usetroupe.android.feature.hosts.RemotePolicyOffScreen
+import dev.usetroupe.android.feature.hosts.ResumingChatRow
 import dev.usetroupe.android.feature.hosts.ScanQrEvent
 import dev.usetroupe.android.feature.hosts.ScanQrScreen
 import dev.usetroupe.android.feature.hosts.WelcomeScreen
@@ -317,19 +318,24 @@ private fun ChatPane(chat: ChatViewModel) {
     // The rail fades out while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
     // The reconnect strip above the pane says why; nothing is drawn over the transcript.
     val railHidden = WindowInsets.isImeVisible || banner.transport != null
-    ChatWorkScreen(
-        state = if (railHidden) work.copy(rail = work.rail.copy(hidden = true)) else work,
-        onEvent = chat::onWork,
-    ) {
-        // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
-        // transcript must not pad for it again.
-        ChatTranscriptScreen(
-            state = transcript,
-            onEvent = chat::onTranscript,
-            modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
-            agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
-            composer = { ChatComposer(composer, chat::onComposer) },
-        )
+    Column(Modifier.fillMaxSize()) {
+        if (banner.resuming) ResumingChatRow()
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            ChatWorkScreen(
+                state = if (railHidden) work.copy(rail = work.rail.copy(hidden = true)) else work,
+                onEvent = chat::onWork,
+            ) {
+                // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
+                // transcript must not pad for it again.
+                ChatTranscriptScreen(
+                    state = transcript,
+                    onEvent = chat::onTranscript,
+                    modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
+                    agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
+                    composer = { ChatComposer(composer, chat::onComposer) },
+                )
+            }
+        }
     }
     ComposerOverlays(composer, chat::onComposer)
 }
