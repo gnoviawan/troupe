@@ -126,7 +126,7 @@ class KeychainCredentialsTest {
 
     @Test
     fun the_default_key_is_device_only() {
-        val signer = hostKeys.signer(hostId)
+        val signer = KeychainDeviceSigner(hostId)
         signer.publicSpki
         val attributes = assertNotNull(KeychainKeys.attributes(deviceKeyAlias(hostId)))
         assertNotSynchronized(attributes)
