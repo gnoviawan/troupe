@@ -1781,6 +1781,12 @@ export type WsRequestType =
   | 'set_default_project'
   | 'subagent_settings_get'
   | 'subagent_settings_set'
+  | 'crew_list'
+  | 'crew_member_upsert'
+  | 'crew_member_let_go'
+  | 'crew_group_upsert'
+  | 'crew_group_delete'
+  | 'crew_set_paused'
   | 'list_claude_accounts'
   | 'list_claude_usage'
   | 'set_default_claude_account'
@@ -1936,6 +1942,12 @@ export const WsRequestTypeValues = [
   'set_default_project',
   'subagent_settings_get',
   'subagent_settings_set',
+  'crew_list',
+  'crew_member_upsert',
+  'crew_member_let_go',
+  'crew_group_upsert',
+  'crew_group_delete',
+  'crew_set_paused',
   'list_claude_accounts',
   'list_claude_usage',
   'set_default_claude_account',
@@ -2062,6 +2074,7 @@ export type WsWatchName =
   | 'ssh'
   | 'browser_screencast'
   | 'chat_activity'
+  | 'crew'
 
 export const WsWatchNameValues = [
   'projects',
@@ -2072,7 +2085,8 @@ export const WsWatchNameValues = [
   'terminals',
   'ssh',
   'browser_screencast',
-  'chat_activity'
+  'chat_activity',
+  'crew'
 ] as const
 
 /** `watch` reply payload. */

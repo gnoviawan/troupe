@@ -18,6 +18,9 @@ mod browser_tab_saved_grants;
 // unconditionally so the standalone `termul-server` mounts the same routes.
 pub mod canvas;
 mod commands;
+// Crew: the host-owned member and group record; the binaries install the
+// store at startup (`lib.rs` desktop setup, `server_main.rs`).
+pub mod crew;
 // Local Computer Use (Troupe Comu): runtime-neutral policy + ComuHost trait
 // shared with web routes; DesktopComuHost is registered only in desktop setup.
 pub mod comu;
@@ -1986,6 +1989,9 @@ pub fn run() {
                 sweep_roots,
                 tauri::async_runtime::handle().inner().clone(),
             );
+            // The Crew record lives beside the orchestrator settings; the
+            // shared-live web server reuses this store.
+            crew::install(&app_data_dir, Arc::clone(&ws_relay));
             // `mcp_tool` nodes call the host's one MCP server list.
             let mcp_store = handle.state::<remote::SharedLiveData>().store.clone();
             crate::acp::host_mcp::mcp_install::install_live(Arc::clone(&mcp_store));

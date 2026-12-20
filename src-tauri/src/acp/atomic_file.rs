@@ -15,23 +15,49 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// parent directory. Windows replacement/open-sharing failures are returned to
 /// the caller; no portable parent-directory fsync claim is made there.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    replace_with_mode(path, bytes, None)
+    replace_tracked(path, bytes).map_err(|error| error.source)
+}
+
+/// A replacement failure, distinguishing a landed rename from durability.
+#[derive(Debug)]
+pub struct ReplaceError {
+    pub landed: bool,
+    pub source: io::Error,
+}
+
+impl From<io::Error> for ReplaceError {
+    fn from(source: io::Error) -> Self {
+        Self {
+            landed: false,
+            source,
+        }
+    }
+}
+
+/// Replace while preserving whether the rename landed on failure.
+pub fn replace_tracked(path: &Path, bytes: &[u8]) -> Result<(), ReplaceError> {
+    replace_tracked_with_mode(path, bytes, None)
 }
 
 /// [`replace`] for files holding credentials: on Unix the temp file is
 /// created owner-only, so the target is never readable by others, even
 /// briefly.
 pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    replace_with_mode(path, bytes, Some(0o600))
+    replace_tracked_with_mode(path, bytes, Some(0o600)).map_err(|error| error.source)
 }
 
-fn replace_with_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
+fn replace_tracked_with_mode(
+    path: &Path,
+    bytes: &[u8],
+    mode: Option<u32>,
+) -> Result<(), ReplaceError> {
     let parent = path.parent().ok_or_else(|| {
         io::Error::other(format!("atomic target '{}' has no parent", path.display()))
     })?;
     fs::create_dir_all(parent)?;
 
     let tmp = temp_path(path);
+    let mut landed = false;
     let write_result = (|| -> io::Result<()> {
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -47,16 +73,53 @@ fn replace_with_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result
         file.sync_all()?;
         drop(file);
         fs::rename(&tmp, path)?;
-        #[cfg(unix)]
-        {
-            fs::File::open(parent)?.sync_all()?;
-        }
+        landed = true;
+        sync_directory(parent)?;
         Ok(())
     })();
     if write_result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
-    write_result
+    write_result.map_err(|source| ReplaceError { landed, source })
+}
+
+/// Sync a directory after a namespace change. Windows has no portable
+/// directory sync. The test hook only injects failure at this boundary.
+pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    sync_fault::check(path)?;
+    #[cfg(unix)]
+    fs::File::open(path)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod sync_fault {
+    use super::*;
+    use std::cell::RefCell;
+    thread_local! { static FAILURE: RefCell<Option<PathBuf>> = const { RefCell::new(None) }; }
+
+    pub(super) fn check(path: &Path) -> io::Result<()> {
+        if FAILURE.with(|slot| slot.borrow().as_deref() == Some(path)) {
+            Err(io::Error::other("injected directory sync failure"))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn during<T>(path: &Path, action: impl FnOnce() -> T) -> T {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                FAILURE.with(|slot| *slot.borrow_mut() = None);
+            }
+        }
+        FAILURE.with(|slot| *slot.borrow_mut() = Some(path.to_path_buf()));
+        let _reset = Reset;
+        action()
+    }
 }
 
 /// [`replace`] for the entry `name` of the open directory `dir`. The temp
