@@ -11,7 +11,6 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.value
 import platform.CoreFoundation.CFDataRef
-import platform.CoreFoundation.__CFData
 import platform.CoreFoundation.CFDictionaryAddValue
 import platform.CoreFoundation.CFDictionaryCreateMutable
 import platform.CoreFoundation.CFDictionaryRef
@@ -36,7 +35,6 @@ import platform.Security.SecKeyCopyExternalRepresentation
 import platform.Security.SecKeyCopyPublicKey
 import platform.Security.SecKeyCreateRandomKey
 import platform.Security.SecKeyRef
-import platform.Security.__SecKey
 import platform.Security.errSecItemNotFound
 import platform.Security.errSecSuccess
 import platform.Security.kSecAccessControlPrivateKeyUsage
@@ -92,7 +90,10 @@ internal object KeychainKeys {
             CFRelease(query)
         }
         when (status) {
-            errSecSuccess -> result.value?.reinterpret<__SecKey>()
+            errSecSuccess -> {
+                val key: SecKeyRef? = result.value?.reinterpret()
+                key
+            }
             errSecItemNotFound -> null
             else -> throw KeychainException("SecItemCopyMatching failed with status $status")
         }
@@ -181,14 +182,14 @@ internal object KeychainKeys {
         val attributes = if (storage == KeyStorage.SecureEnclave) {
             dictionary(
                 kSecAttrKeyType to kSecAttrKeyTypeECSECPrimeRandom,
-                kSecAttrKeySizeInBits to retained(NSNumber.numberWithInt(KEY_BITS)),
+                kSecAttrKeySizeInBits to retained(NSNumber(int = KEY_BITS)),
                 kSecAttrTokenID to kSecAttrTokenIDSecureEnclave,
                 kSecPrivateKeyAttrs to Retained(privateAttributes),
             )
         } else {
             dictionary(
                 kSecAttrKeyType to kSecAttrKeyTypeECSECPrimeRandom,
-                kSecAttrKeySizeInBits to retained(NSNumber.numberWithInt(KEY_BITS)),
+                kSecAttrKeySizeInBits to retained(NSNumber(int = KEY_BITS)),
                 kSecPrivateKeyAttrs to Retained(privateAttributes),
             )
         }
@@ -240,7 +241,10 @@ internal fun dictionary(vararg entries: Pair<CFStringRef?, Any?>): CFDictionaryR
 internal fun takeData(data: CFDataRef): ByteArray = (CFBridgingRelease(data) as NSData).toByteArray()
 
 /** A +1 `CFDataRef` for [bytes]; the caller releases it. */
-internal fun cfData(bytes: ByteArray): CFDataRef? = CFBridgingRetain(bytes.toNSData())?.reinterpret<__CFData>()
+internal fun cfData(bytes: ByteArray): CFDataRef? {
+    val data: CFDataRef? = CFBridgingRetain(bytes.toNSData())?.reinterpret()
+    return data
+}
 
 /** A [KeychainException] for a failed call, consuming the +1 `CFErrorRef` if there is one. */
 internal fun failure(call: String, error: platform.CoreFoundation.CFErrorRef?): KeychainException {

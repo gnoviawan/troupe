@@ -23,7 +23,7 @@ class RouteSwitchPolicy(
 
     fun noteHealthy(routeUrl: String, now: Long) {
         val url = RoutePlanner.normalizeUrl(routeUrl) ?: return
-        healthySince.putIfAbsent(url, now)
+        if (url !in healthySince) healthySince[url] = now
     }
 
     fun noteUnhealthy(routeUrl: String) {
