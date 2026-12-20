@@ -13,38 +13,42 @@ The desktop app and `troupe-server` send telemetry. The browser and phone client
 
 | Tier | Default | What it is for |
 | --- | --- | --- |
-| Anonymous ping | On | Count installs, versions and platforms. |
+| Anonymous ping | On, from the first start | Count installs, versions and platforms. |
 | Usage stats | On, after a one-time notice | See which features people use and how many people come back. |
-| Error reports | Off until you turn it on | Find and fix crashes and agent failures. |
+| Error reports | Off until you turn it on | Find and fix crashes, app errors and agent failures. |
 
 Each tier has its own switch. Turning off one tier does not change the others.
 
 ### Anonymous ping
 
-Once a day, Troupe sends one `daily_ping` event. Each ping uses a new random ID, so two pings from the same computer cannot be linked.
+From the first start, once a day, Troupe sends one `daily_ping` event. The ping does not wait for the notice. Each ping uses a new random ID, so two pings from the same computer cannot be linked.
 
 ### Usage stats
 
 Usage stats are on by default. Troupe sends none until it has shown you a notice once: a step during setup, or a card on the first start after an update. You can turn usage stats off in that notice or at any time later.
 
-Usage events carry an install ID. The install ID is a random value that Troupe makes on your computer. It is not your account, your device name, or the ID that Connect and paired devices see. **Reset ID** makes a new one.
+Usage stats are not anonymous. Every usage event carries an install ID. The install ID is a random value that Troupe makes on your computer. It is not your account, your device name, or the ID that Connect and paired devices see. **Reset ID** makes a new one.
 
 ### Error reports
 
-Error reports are off until you turn them on. When they are on, Troupe sends crash reports and agent failures. Troupe removes your home folder, project paths, email addresses and tokens from a report before it leaves your computer.
+Error reports are off until you turn them on. When they are on, Troupe reports crashes, app errors (including errors in the app window), agent failures, and failed saves or updates. Error reports carry the install ID too.
+
+A report contains an error message and a stack trace. Before a report leaves your computer, Troupe replaces your home folder, project paths, email addresses and tokens with placeholders, but a message can still contain a name that Troupe does not recognise.
 
 ## Event list
 
 | Event | Tier | Sent when | Properties |
 | --- | --- | --- | --- |
 | `daily_ping` | Anonymous ping | Once per day (UTC) | `version`, `os`, `arch`, `channel` (`stable` or `nightly`), `surface` (`desktop` or `server`) |
-| `telemetry_opted_out` | Usage stats | Once, when you turn usage stats off | None |
+| `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |
+
+Every event also carries an event ID and a timestamp. Usage events and error reports carry your install ID, and each ping carries a new random ID. The telemetry service adds your country.
 
 Troupe adds an event to this table before a build sends it. The telemetry service accepts only the events and properties in this list and rejects all others.
 
-## What is never sent
+## What the ping and usage stats never contain
 
-Troupe never sends:
+The anonymous ping and usage stats never contain:
 
 - your code or file contents
 - your prompts, agent replies, or terminal output
@@ -59,6 +63,12 @@ Troupe sends events to `t.usetroupe.dev`, a small service that the Troupe projec
 
 Cloudflare sees your IP address to deliver the request, as it does for any website. The service does not pass it on.
 
+PostHog keeps events for 12 months, then deletes them.
+
+## Delete your data
+
+**Reset ID** in **Settings** > **Privacy** stops new events linking to your old install ID. To have events under an old install ID deleted, [open an issue](https://github.com/gnoviawan/troupe/issues) and ask to be contacted privately. A maintainer then deletes them in PostHog.
+
 ## Turn it off
 
 ### In the app
@@ -67,7 +77,7 @@ Cloudflare sees your IP address to deliver the request, as it does for any websi
 2. Select **Privacy**.
 3. Turn off the switches that you do not want: the anonymous ping, **Share usage stats**, or **Send error reports**.
 
-When you turn off usage stats, Troupe sends one last `telemetry_opted_out` event and then stops. This lets us count how many people turn it off.
+Each time you turn off usage stats after the notice, Troupe sends one `telemetry_opted_out` event and then stops sending usage stats. This lets us count how many people turn it off. Declining in the notice sends nothing.
 
 ### With an environment variable
 
@@ -78,7 +88,7 @@ export DO_NOT_TRACK=1
 export TROUPE_TELEMETRY=off
 ```
 
-When one is set, the **Privacy** page shows which variable turned telemetry off, and its switches cannot be changed.
+When one is set, the **Privacy** page names the variable that turned telemetry off, and its switches cannot be changed.
 
 On the desktop app, Troupe reads your shell profile before it sends anything, so a variable that you set there also works when you open Troupe from the Dock or Finder on macOS.
 
@@ -88,7 +98,7 @@ Troupe sends nothing when it runs in CI. It turns off all three tiers when any o
 
 ### On troupe-server
 
-The setup page and `troupe-server onboard` ask whether to share usage stats (default yes) and whether to send error reports (default no). They save your answers in `server-config.json` in the server's state folder. A server that starts without the setup prints the notice in its log.
+The setup page and `troupe-server onboard` ask whether to share usage stats (default yes) and whether to send error reports (default no). They save your answers in `telemetry/state.json` in the server's state folder. A server that starts without the setup prints the notice in its log.
 
 To turn off all telemetry in the file, add this to `server-config.json`:
 

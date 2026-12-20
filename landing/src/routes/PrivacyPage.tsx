@@ -20,20 +20,24 @@ export function PrivacyPage() {
     >
       <LegalSection title="Summary">
         <p>
-          Troupe is a free, open-source desktop app. The app sends an anonymous
-          daily ping and usage stats by default, after it shows you a notice
-          once. It sends error reports only if you turn them on. Your code,
-          prompts and file paths are never sent. This website (usetroupe.dev)
-          loads Google Tag Manager, may load Cloudflare Web Analytics, and
-          stores testimonial submissions. Details below.
+          Troupe is a free, open-source desktop app. From its first start, the
+          app sends an anonymous daily ping. After it has shown you a notice
+          once, it also sends usage stats tied to a random install ID. Both are
+          on by default. Error reports are sent only if you turn them on. The
+          ping and usage stats never contain your code, prompts or file paths.
+          This website (usetroupe.dev) loads Google Tag Manager, may load
+          Cloudflare Web Analytics, and stores testimonial submissions. Details
+          below.
         </p>
         <p lang="id">
-          <em>Ringkasan:</em> aplikasi Troupe mengirim ping anonim harian dan
-          statistik pemakaian secara default, setelah menampilkan
-          pemberitahuan satu kali. Laporan error hanya dikirim jika Anda
-          menyalakannya. Kode, prompt, dan path file Anda tidak pernah
-          dikirim. Situs ini memakai Google Tag Manager dan menyimpan testimoni
-          yang dikirim lewat formulir. Lihat{' '}
+          <em>Ringkasan:</em> sejak pertama kali dijalankan, aplikasi Troupe
+          mengirim ping anonim harian. Setelah menampilkan pemberitahuan satu
+          kali, aplikasi juga mengirim statistik pemakaian yang terikat pada ID
+          instalasi acak. Keduanya nyala secara default. Laporan error hanya
+          dikirim jika Anda menyalakannya. Ping dan statistik pemakaian tidak
+          pernah berisi kode, prompt, atau path file Anda. Situs ini memakai
+          Google Tag Manager, mungkin memuat Cloudflare Web Analytics, dan
+          menyimpan testimoni yang dikirim lewat formulir. Lihat{' '}
           <a href="#apa-yang-kami-kumpulkan" className={inlineLinkClass}>
             Apa yang kami kumpulkan
           </a>
@@ -52,9 +56,9 @@ export function PrivacyPage() {
         <LegalSubsection title="Three tiers">
           <LegalList>
             <li>
-              <strong>Anonymous ping</strong> (on by default). Once a day,
-              Troupe sends its version, operating system, processor type,
-              release channel (stable or nightly) and whether it is the
+              <strong>Anonymous ping</strong> (on by default, from the first
+              start). Once a day, Troupe sends its version, operating system,
+              processor type, release channel (stable or nightly) and whether it is the
               desktop app or troupe-server. Each ping uses a new random ID, so
               two pings from the same computer cannot be linked.
             </li>
@@ -69,9 +73,9 @@ export function PrivacyPage() {
             </li>
             <li>
               <strong>Error reports</strong> (off until you turn them on).
-              Crash reports and agent failures. Troupe removes your home
-              folder, project paths, email addresses and tokens from a report
-              before it leaves your computer.
+              Crashes, app errors (including errors in the app window), agent
+              failures, and failed saves or updates. They carry the install
+              ID, so a report can be linked to your usage stats.
             </li>
           </LegalList>
         </LegalSubsection>
@@ -83,15 +87,25 @@ export function PrivacyPage() {
             to PostHog in the EU (PostHog Cloud EU). Only the country is kept,
             not your IP address or your city. Cloudflare sees your IP address
             to deliver the request, as it does for any website; the service
-            does not pass it on.
+            does not pass it on. PostHog keeps events for 12 months, then
+            deletes them.
           </p>
         </LegalSubsection>
-        <LegalSubsection title="What is never sent">
+        <LegalSubsection title="What the ping and usage stats never contain">
           <p>
-            These are never sent: your code or file contents, prompts, agent
-            replies, terminal output, file paths, folder names, repository
-            names, host names, IP addresses, email addresses, user names,
-            tokens, passwords and API keys.
+            The anonymous ping and usage stats never contain your code or file
+            contents, prompts, agent replies, terminal output, file paths,
+            folder names, repository names, host names, IP addresses, email
+            addresses, user names, tokens, passwords or API keys.
+          </p>
+        </LegalSubsection>
+        <LegalSubsection title="What an error report contains">
+          <p>
+            An error report contains an error message and a stack trace.
+            Before a report leaves your computer, Troupe replaces your home
+            folder, project paths, email addresses and tokens with
+            placeholders, but a message can still contain a name that Troupe
+            does not recognise.
           </p>
         </LegalSubsection>
         <LegalSubsection title="How to turn it off">
@@ -123,6 +137,16 @@ export function PrivacyPage() {
             . If an event is not on that list, Troupe does not send it.
           </p>
         </LegalSubsection>
+        <LegalSubsection title="Delete your data">
+          <p>
+            <strong>Reset ID</strong> in Settings &gt; Privacy stops new events
+            linking to your old install ID. To have events under an old install
+            ID deleted, open an issue at{' '}
+            <LegalLink href={ISSUES_URL}>{ISSUES_URL.replace('https://', '')}</LegalLink>{' '}
+            and ask to be contacted privately. A maintainer then deletes them
+            in PostHog.
+          </p>
+        </LegalSubsection>
       </LegalSection>
 
       <LegalSection
@@ -140,9 +164,9 @@ export function PrivacyPage() {
         <LegalSubsection title="Tiga tingkat">
           <LegalList>
             <li>
-              <strong>Ping anonim</strong> (nyala secara default). Sekali
-              sehari, Troupe mengirim versinya, sistem operasi, jenis prosesor,
-              kanal rilis (stable atau nightly), dan apakah ini aplikasi
+              <strong>Ping anonim</strong> (nyala secara default, sejak
+              pertama kali dijalankan). Sekali sehari, Troupe mengirim versinya,
+              sistem operasi, jenis prosesor, kanal rilis (stable atau nightly), dan apakah ini aplikasi
               desktop atau troupe-server. Setiap ping memakai ID acak baru,
               sehingga dua ping dari komputer yang sama tidak bisa
               dihubungkan.
@@ -158,9 +182,10 @@ export function PrivacyPage() {
             </li>
             <li>
               <strong>Laporan error</strong> (mati sampai Anda menyalakannya).
-              Laporan crash dan kegagalan agen. Troupe menghapus folder home,
-              path proyek, alamat email, dan token dari laporan sebelum
-              laporan meninggalkan komputer Anda.
+              Crash, error aplikasi (termasuk error di jendela aplikasi),
+              kegagalan agen, serta kegagalan menyimpan atau memperbarui.
+              Laporan ini membawa ID instalasi, sehingga bisa dihubungkan
+              dengan statistik pemakaian Anda.
             </li>
           </LegalList>
         </LegalSubsection>
@@ -172,15 +197,24 @@ export function PrivacyPage() {
             ke PostHog di Uni Eropa (PostHog Cloud EU). Hanya negara yang
             disimpan, bukan alamat IP atau kota Anda. Cloudflare melihat
             alamat IP Anda untuk mengantar permintaan, seperti pada situs web
-            mana pun; layanan ini tidak meneruskannya.
+            mana pun; layanan ini tidak meneruskannya. PostHog menyimpan
+            peristiwa selama 12 bulan, lalu menghapusnya.
           </p>
         </LegalSubsection>
-        <LegalSubsection title="Yang tidak pernah dikirim">
+        <LegalSubsection title="Yang tidak pernah ada di ping dan statistik pemakaian">
           <p>
-            Ini tidak pernah dikirim: kode atau isi file, prompt, balasan
-            agen, output terminal, path file, nama folder, nama repositori,
-            nama host, alamat IP, alamat email, nama pengguna, token, kata
-            sandi, dan API key.
+            Ping anonim dan statistik pemakaian tidak pernah berisi kode atau
+            isi file, prompt, balasan agen, output terminal, path file, nama
+            folder, nama repositori, nama host, alamat IP, alamat email, nama
+            pengguna, token, kata sandi, atau API key Anda.
+          </p>
+        </LegalSubsection>
+        <LegalSubsection title="Isi laporan error">
+          <p>
+            Laporan error berisi pesan error dan stack trace. Sebelum laporan
+            meninggalkan komputer Anda, Troupe mengganti folder home, path
+            proyek, alamat email, dan token dengan placeholder, tetapi pesan
+            error masih bisa memuat nama yang tidak dikenali Troupe.
           </p>
         </LegalSubsection>
         <LegalSubsection title="Cara mematikannya">
@@ -210,6 +244,17 @@ export function PrivacyPage() {
               What Troupe sends
             </a>
             . Peristiwa yang tidak ada di daftar itu tidak dikirim Troupe.
+          </p>
+        </LegalSubsection>
+        <LegalSubsection title="Menghapus data Anda">
+          <p>
+            <strong>Reset ID</strong> di Settings &gt; Privacy membuat
+            peristiwa baru tidak lagi terhubung ke ID instalasi lama Anda.
+            Untuk meminta penghapusan peristiwa di bawah ID instalasi lama,
+            buka issue di{' '}
+            <LegalLink href={ISSUES_URL}>{ISSUES_URL.replace('https://', '')}</LegalLink>{' '}
+            dan minta dihubungi secara pribadi. Maintainer lalu menghapusnya
+            di PostHog.
           </p>
         </LegalSubsection>
       </LegalSection>
@@ -322,8 +367,8 @@ export function PrivacyPage() {
 
       <LegalSection title="Removal and questions">
         <p>
-          To ask for your testimonial to be removed, or to ask any privacy
-          question, open an issue at{' '}
+          To ask for your testimonial or telemetry under an old install ID to
+          be removed, or to ask any privacy question, open an issue at{' '}
           <LegalLink href={ISSUES_URL}>{ISSUES_URL.replace('https://', '')}</LegalLink>.
           Please do not post private information in a public issue; say that
           you want to be contacted privately and a maintainer will reply on
