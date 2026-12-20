@@ -124,12 +124,13 @@ impl State {
         self.rail_project_chats(project).iter().any(|c| c.session_id == sid)
     }
 
-    /// Whether `target`'s panel can still draw: its project is drawn on the rail (present and
-    /// not archived) and, for the chat peek, it has chats shown (`RailProjectChats` unmounts
+    /// Whether `target`'s panel can still draw: its project is drawn on the rail (present, not
+    /// archived and not in a folded group) and, for the chat peek, it has chats shown (`RailProjectChats` unmounts
     /// with no cards or a hidden list).
     fn peek_target_drawable(&self, target: &Target) -> bool {
         let (Target::Chats(id) | Target::Card(id)) = target;
-        let drawn = self.session.projects.store.projects.iter().find(|p| p.id == *id && p.is_archived != Some(true));
+        // Drawn on the collapsed rail: open, and not in a folded group.
+        let drawn = crate::rail_view::drawn_projects(self, true).into_iter().find(|p| p.id == *id);
         let Some(project) = drawn else { return false };
         match target {
             Target::Card(_) => true,

@@ -23,8 +23,10 @@ const ROW_GAP: f32 = 8.0;
 
 /// A group row (`RailGroupRow`): the folder in the group's colour (or the chevron when open),
 /// the name, and a press that folds it. `forced`: the filter holds it open, so a press folds
-/// nothing (and saves no fold to find once the filter clears).
-pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bool, forced: bool) -> El {
+/// nothing (and saves no fold to find once the filter clears). `collapsed`: the collapsed rail's
+/// `RailGroupIconRow`, the 30 px square on the icon column with the icon alone and the name as
+/// its accessible name; it has no rename field (React's has none).
+pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bool, forced: bool, collapsed: bool) -> El {
     let c = &t.colors;
     let lead = if folded {
         let ink = group
@@ -42,10 +44,6 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
         .role("button")
         .label(group.name.clone())
         .expanded(!folded)
-        .w_full()
-        .h(32.0)
-        .px(12.0)
-        .gap(8.0)
         .items_center()
         .radius(8.0)
         .hover(c.row_hover)
@@ -53,22 +51,32 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(row().w(16.0).h(16.0).center().a11y_hidden().child(lead));
-    if let Some(r) = renaming(s, &Paint::Group(group.id.clone())) {
+    let e = if collapsed {
+        // `RAIL_COLLAPSED_ROW_CLASS`: the 30 px square 13 px into the 56 px rail.
+        e.w(30.0).h(30.0).ml(13.0).center()
+    } else {
+        e.w_full().h(32.0).px(12.0).gap(8.0)
+    };
+    if let Some(r) = renaming(s, &Paint::Group(group.id.clone())).filter(|_| !collapsed) {
         return e.child(rename_field(t, &r.edit));
     }
     let menu_id = id.clone();
     let row_key = format!("rail-group-{}", group.id);
     s.rail.rows.drew(row_key.clone());
-    e.child(
-        text(group.name.clone())
-            .font(sans(12.0, 500.0, 16.0))
-            .color(c.foreground)
-            .single_line()
-            .truncate()
-            .min_w(0.0)
-            .grow(1.0),
-    )
-    .on_key({
+    let e = if collapsed {
+        e
+    } else {
+        e.child(
+            text(group.name.clone())
+                .font(sans(12.0, 500.0, 16.0))
+                .color(c.foreground)
+                .single_line()
+                .truncate()
+                .min_w(0.0)
+                .grow(1.0),
+        )
+    };
+    e.on_key({
         let id = id.clone();
         move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
             // Up and Down move between the rows, Left and Right fold and unfold the group

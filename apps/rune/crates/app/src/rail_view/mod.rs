@@ -247,11 +247,12 @@ fn lists<'a>(s: &'a State, t: &'static Tokens, collapsed: bool, still: bool, add
         && quick_hits.as_ref().is_none_or(Vec::is_empty);
     let quick_kept = |id: &str| quick_hits.as_ref().is_none_or(|kept| kept.iter().any(|k| k == id));
     let drag_preview = crate::rail_project_drag::preview_ids(s);
+    // Collapsed, the groups sit 1 px apart on the icon column (`grouped-projects-container`).
     let mut grouped = col()
         .key("rail-section-groups-list")
         .w_full()
-        .px(8.0)
-        .gap(4.0)
+        .px(if collapsed { 0.0 } else { 8.0 })
+        .gap(if collapsed { 1.0 } else { 4.0 })
         .role("list")
         .label("Groups")
         .transition(fold_transition(still));
@@ -274,15 +275,37 @@ fn lists<'a>(s: &'a State, t: &'static Tokens, collapsed: bool, still: bool, add
         // A group the filter keeps shows its projects, whatever its saved fold.
         let folded = group.is_collapsed == Some(true) && hits.is_none();
         if collapsed {
-            for project in members {
-                projects = projects.child(crate::rail_project_drag::project_frame(
-                    s,
-                    t,
-                    &project.id,
-                    project_rows(ix, t, project, true, still, None),
-                    &drag_preview,
-                ));
+            // `RailGroupIconRow` in its group's block: an open group's row and projects share
+            // the faint block (`-mx-1 px-1 pb-1` in the list's 8 px inset, so x 4 to 52), a
+            // folded group is its row alone. The rows inside keep the rail's icon column.
+            let mut rows = col()
+                .w(shell::COLLAPSED_RAIL)
+                .ml(-4.0)
+                .gap(1.0)
+                .child(group_row(s, t, group, folded, hits.is_some(), true))
+                .children(
+                    crate::rail_project_drag::hinted(s, &format!("group:{}", group.id)).then(|| crate::rail_view_options::reorder_hint(t)),
+                );
+            if !folded {
+                for project in members {
+                    rows = rows.child(crate::rail_project_drag::project_frame(
+                        s,
+                        t,
+                        &project.id,
+                        project_rows(ix, t, project, true, still, hit(project)),
+                        &drag_preview,
+                    ));
+                }
             }
+            let mut block = col()
+                .key(format!("rail-group-block-{}", group.id))
+                .w(shell::COLLAPSED_RAIL - 8.0)
+                .ml(4.0)
+                .radius(10.0);
+            if !folded {
+                block = block.pb(4.0).fill(t.colors.row_hover);
+            }
+            grouped = grouped.child(crate::rail_project_drag::group_frame(s, &group.id, block.child(rows), &drag_preview));
             continue;
         }
         // An open group sits on a faint block that spans its member rows.
@@ -293,7 +316,7 @@ fn lists<'a>(s: &'a State, t: &'static Tokens, collapsed: bool, still: bool, add
             .px(4.0)
             .gap(1.0)
             .radius(10.0)
-            .child(group_row(s, t, group, folded, hits.is_some()))
+            .child(group_row(s, t, group, folded, hits.is_some(), false))
             .children(
                 crate::rail_project_drag::hinted(s, &format!("group:{}", group.id)).then(|| crate::rail_view_options::reorder_hint(t)),
             );
@@ -331,13 +354,38 @@ fn lists<'a>(s: &'a State, t: &'static Tokens, collapsed: bool, still: bool, add
 
     let mut body = col().w_full();
     if collapsed {
-        // The Projects header becomes `RailSectionDivider`, whose 12 px top pad stands in for
-        // 12 of the 22 px over the expanded header, so the project rows keep their y.
-        body = body
-            .child(el().h(10.0))
-            .child(shell::section_divider(t))
-            .child(el().h(2.0))
-            .child(crate::rail_hosts_view::sections(s, t, projects, true));
+        // Every section header becomes `RailSectionDivider`, whose 12 px top pad stands in for
+        // 12 of the 22 px over the expanded header, so the project rows keep their y. With no
+        // group the sidebar draws the Projects header over the list's 2 px top pad; with groups
+        // the list draws the Groups and Projects headers under it, the Projects one 4 px down
+        // (`mt-1`), and the groups between them (`ProjectList`).
+        let divider = |section: &str| shell::section_divider(t).key(format!("rail-section-{section}"));
+        body = body.child(el().h(10.0));
+        if has_groups && !groups_in_section {
+            if hits.is_none() || !groups_empty {
+                body = body.child(el().h(2.0)).child(divider(crate::rail_sections::GROUPS)).child(grouped);
+            } else {
+                body = body.child(el().h(2.0));
+            }
+            body = body
+                .child(el().h(4.0))
+                .child(divider(crate::rail_sections::PROJECTS))
+                .child(crate::rail_hosts_view::sections(s, t, projects, true));
+        } else {
+            let shown_rows = if groups_in_section { col().w_full().gap(1.0).child(grouped).child(projects) } else { projects };
+            body = body
+                .child(divider(crate::rail_sections::PROJECTS))
+                .child(el().h(2.0))
+                .child(crate::rail_hosts_view::sections(s, t, shown_rows, true));
+        }
+        // `QuickChatsGroup`: its header a divider and its chats as icons; with no chat (the
+        // collapsed rail has no `+`), nothing.
+        let quick: Vec<&model::chats::Chat> = s.session.chats.quick().filter(|c| quick_kept(&c.session_id)).collect();
+        if !quick.is_empty() {
+            body = body
+                .child(divider(crate::rail_sections::QUICK_CHATS))
+                .child(crate::rail_peek_view::collapsed_quick_chats(ix, t, QUICK_LIST, &quick, still));
+        }
     } else {
         body = body.child(el().h(22.0));
         if let Some(edit) = s.rail.filter.as_ref().filter(|_| !s.session.projects.store.projects.is_empty()) {
@@ -495,14 +543,14 @@ pub fn layout<'a>(
     (laid, ungrouped)
 }
 
-/// The projects the lists draw a row (and a logo) for: every open project on the collapsed
-/// rail; expanded, those outside a folded group, and the archived ones while the Archived
-/// section is open.
+/// The projects the lists draw a row (and a logo) for: the open projects outside a folded
+/// group, on either density (the collapsed rail draws its groups too), and on the expanded rail
+/// the archived ones while the Archived section is open.
 pub(crate) fn drawn_projects(s: &State, collapsed: bool) -> Vec<&Project> {
     let store = &s.session.projects.store;
     let (groups, mut drawn) = layout(&store.projects, &store.groups);
     for (group, members) in groups {
-        if collapsed || group.is_collapsed != Some(true) {
+        if group.is_collapsed != Some(true) {
             drawn.extend(members);
         }
     }
@@ -526,3 +574,6 @@ pub(crate) fn renaming_chat(s: &State) -> Option<&str> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod collapsed_tests;

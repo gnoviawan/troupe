@@ -28,7 +28,7 @@ pub(crate) fn preview_ids(s: &State) -> PreviewIds {
             let groups = &s.session.projects.store.groups;
             if drag.collapsed {
                 PreviewIds {
-                    flat: visible_projects(projects, groups, true).into_iter().map(|p| p.id).collect(),
+                    flat: visible_projects(projects, groups).into_iter().map(|p| p.id).collect(),
                     ..PreviewIds::default()
                 }
             } else if drag.target_group.as_deref() == group.as_deref() {
