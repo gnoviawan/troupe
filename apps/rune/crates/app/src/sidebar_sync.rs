@@ -744,3 +744,7 @@ impl State {
 #[cfg(test)]
 #[path = "sidebar_sync_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sidebar_sync_props_tests.rs"]
+mod props_tests;

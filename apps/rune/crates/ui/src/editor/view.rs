@@ -559,7 +559,6 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
                 .role("button")
                 .label("folded code")
                 .help("unfold")
-                .cursor(Cursor::Pointer)
                 .absolute(x_of(len, last) + 4.0, last as f32 * LINE)
                 .on_press(move |s: &mut S| lens(s).toggle_fold(&mark, line)),
         );
@@ -593,7 +592,6 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
                     .w(14.0)
                     .h(LINE)
                     .center()
-                    .cursor(Cursor::Pointer)
                     .child(text(glyph).font(FONT).color(c.muted_foreground).label(glyph))
                     .on_press(move |s: &mut S| lens(s).toggle_fold(&mark, line)),
             );

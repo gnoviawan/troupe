@@ -54,6 +54,13 @@ pub enum Effect {
         #[serde(skip_serializing_if = "Option::is_none")]
         display_blocks: Option<Vec<Value>>,
     },
+    /// Send `steer_prompt`, then `Event::SteerSettled` with its outcome.
+    SteerPrompt {
+        agent_id: String,
+        session_id: String,
+        blocks: Vec<Value>,
+        steer_id: String,
+    },
     /// Send `session/cancel` for the session's turn or the agent's own work.
     CancelPrompt {
         agent_id: String,

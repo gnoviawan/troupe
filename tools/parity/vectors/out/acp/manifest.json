@@ -2,8 +2,8 @@
   "stores": {
     "acp": {
       "sources": {
-        "src/renderer/stores/acp-store/slices/transcript.ts": "3abc185b6270169a21aeaf9a57b74370e1e9b4e2",
-        "src/renderer/stores/acp-store/helpers.ts": "3a1209bb77881d6e48576c5466aa365ed72f5e50",
+        "src/renderer/stores/acp-store/slices/transcript.ts": "06869db2dc224a6554ccfeda0830524149f3787a",
+        "src/renderer/stores/acp-store/helpers.ts": "1080bf478bbfbb06fb24dc4d338680e316adec8e",
         "src/renderer/stores/acp-store/shared-state.ts": "1d235b78a289e36dd62974f3ee69ecc8b1d1f471",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
         "src/renderer/stores/prompt-queue-orchestration.ts": "d186f309a8c1bcb68d89f21c4cd2ebb6fd296e3d",
@@ -15,7 +15,7 @@
         "src/renderer/stores/acp-store/subagent-lifecycle.ts": "8aa743c4830592d827fa349b2e1eddf72982769a",
         "src/renderer/stores/acp-store/subagent-transcript.ts": "b5669f195d70dca628699e3b966557a4d26a1bfe",
         "src/renderer/stores/acp-store/child-approvals.ts": "c0f312dcbacdca1535eac1450397a2b6f0410bda",
-        "src/renderer/stores/acp-store/slices/prompt.ts": "8a6b96246f144e2c64f6fa30e8839b3e42e58197",
+        "src/renderer/stores/acp-store/slices/prompt.ts": "6f2c1e5c8fde4c199d5aca010a091aa63f3aae3f",
         "src/renderer/stores/acp-store/slices/agent.ts": "5c0fc7fa61d317399bf4d7041b70a52ca51d5150",
         "src/renderer/lib/browser-consent-api.ts": "653bc724d545e28af1b1a4b8e822138534f61acf",
         "src/renderer/stores/acp-store/host-session-reports.ts": "8ae4f30faff5eacf60c377f3e4913395e9d5ba3e",
@@ -26,13 +26,13 @@
         "src/renderer/stores/acp-store/model-catalog.ts": "26e2e5288c84945e77daba0f08fc419050d2e1bc",
         "src/renderer/stores/acp-reuse-keys.ts": "c1a2366a2d0a8bb686a4f3f937af608265c68d3f",
         "src/renderer/lib/command-engine.ts": "5d24fa3171ec8494bb1c48193f2d87568b13bf29",
-        "src/renderer/stores/acp-store/slices/session.ts": "96d6c8f5bd65fe5c503f71b200f711699e4452fa",
+        "src/renderer/stores/acp-store/slices/session.ts": "642e9d7bcee1ef267a8fd078fbdb9d1f442e7f04",
         "src/renderer/stores/acp-store/slices/import-sessions.ts": "154ca3fb722c5a7edd86d883b335f2d530e963c7",
-        "src/renderer/components/chat/subagent-strip.ts": "05121ae470565b8dc082df6476f64aa6cd458812",
+        "src/renderer/components/chat/subagent-strip.ts": "b841236df77afe4387652e95df35d84eec3e7238",
         "src/renderer/components/chat/tool-call-summary.ts": "285bb168f1d46d156b165a69e77e1c8e767b35a2",
         "src/renderer/lib/agents/acp-spawn-errors.ts": "2be11badb570f9d4d3e106fe8a391e937d37845f",
-        "src/renderer/lib/acp-api.ts": "f9e7040022f3ae19bce3a284620d3c4168fe91ca",
-        "src/shared/types/web-protocol.types.ts": "2e0ccb2b22f2dc84939fb2c7d7f3cb62d1b80ad9",
+        "src/renderer/lib/acp-api.ts": "751d5d409bac92e4f187091e68dfe94fbe06ab68",
+        "src/shared/types/web-protocol.types.ts": "6c986d828bd05ba8245c91da33ccb1a7f59679e2",
         "src/renderer/stores/acp-store/composer-options.ts": "22aecb176e00687de1ee4fbeb06d05edc15246ee",
         "src/renderer/stores/acp-store/chat-tab-prune.ts": "d71996dd7ade033932cd54eab92b0db45edcae62",
         "src/renderer/lib/acp-history-persistence.ts": "5bb1a847ef2000106056ac4031b1998b67326a9b",
@@ -43,7 +43,7 @@
         "src/renderer/stores/acp-store/slices/mcp.ts": "b07ec6bf36d3d6fdd9461eabed0f306ca5c86b06",
         "src/renderer/lib/acp-mcp-persistence.ts": "bed8fcce03497836ea8c5d4ad6bfcb815fe70ec0",
         "src/renderer/lib/mcp-install-request.ts": "39fbc1fb23e5bf1a8704eaa8450de163df2c9647",
-        "src/renderer/stores/acp-store/slices/launch.ts": "4b111622c76d8fde1bf5297a1f24ea9426740ad2",
+        "src/renderer/stores/acp-store/slices/launch.ts": "4ed6e942c8e796cb6d149a8e04bec8fe36f2de43",
         "src/renderer/stores/acp-store/slices/config.ts": "abc49235453fb78131450383b35a7215fed97767",
         "src/renderer/lib/env-parser.ts": "22f02e7cd11210b5c1065f38d37a9cd1f5434d75",
         "src/renderer/lib/agents/agent-aliases.ts": "0a5430d9172f39f34622ca50ba2459661ee0fa7a",
@@ -51,7 +51,7 @@
         "src/renderer/lib/acp-transport/tauri-verdicts.ts": "2ea6b118cea8cdf7700c162cc74fef4a86f5f11c",
         "src/renderer/lib/agents/acp-registry.ts": "145840484d1acea7d0b4cd8a44b635a3fff83647",
         "src/renderer/stores/acp-store/slices/misc.ts": "6dfd2232c8de812b253b6dbc2785d632c36d607d",
-        "src/renderer/stores/acp-store/slices/switch.ts": "9d7e958c35907b82f807990d022df8b63de38152",
+        "src/renderer/stores/acp-store/slices/switch.ts": "291d4a6cff36a02d39d93f4d53d592c6a52d661b",
         "src/renderer/stores/acp-store/registry-mcp-fingerprints.ts": "7626335c928a55bab4e0a460f23a8ceaa837a434",
         "src/renderer/stores/acp-store/ephemeral-ids.ts": "60d8281e7c6d76945ba08760580aa441605644f7",
         "src/renderer/stores/acp-store/slices/prompt-reconcile.ts": "ebc840cb8dd3876988b59b0a0bb7accbb7ade276"
@@ -637,7 +637,14 @@
         "reopen_resplice_stops_when_a_source_has_no_history",
         "reopen_resplice_stops_at_an_edge_cycle",
         "reopen_resplice_reads_the_host_copy_of_a_source",
-        "create_session_lookup_of_a_switched_chat_answers_once_the_continuation_opens"
+        "create_session_lookup_of_a_switched_chat_answers_once_the_continuation_opens",
+        "a_steer_splits_the_reply_and_keeps_the_turn",
+        "a_repeated_steer_adds_one_bubble",
+        "a_steer_without_an_id_gets_a_new_one",
+        "a_steer_drops_its_queued_copy",
+        "a_remote_prompt_repeating_an_older_one_after_a_steer_is_kept",
+        "an_echo_of_the_same_turn_after_a_steer_adds_nothing",
+        "a_steer_for_an_unknown_session_is_dropped"
       ]
     }
   }

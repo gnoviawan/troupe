@@ -173,7 +173,7 @@ fn chat_icon_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, st
 /// it, so its first row lines up with the row. The pointer resting on it keeps it open.
 fn panel(t: &'static Tokens, key: &str, project: &Project) -> El {
     let c = &t.colors;
-    col()
+    let panel = col()
         .key(key.to_owned())
         .anchored(format!("project-item-{}", project.id), Side::Right, Align::Start, SIDE_OFFSET)
         .offset(0.0, -PANEL_PADDING)
@@ -182,8 +182,9 @@ fn panel(t: &'static Tokens, key: &str, project: &Project) -> El {
         .gap(1.0)
         .radius(10.0)
         .fill(c.popover)
-        .border(0.5, c.popover_edge)
-        .shadow(4.0, 16.0, rune::Color::BLACK.alpha(0.16))
+        .border(0.5, c.popover_edge);
+    // `RailHoverPanel`'s own elevation token, not a one-off black.
+    ui::paint::shadows(panel, &t.shadows.rail_hover_panel_shadow)
         .on_hover_change(|s: &mut State, on: bool, _tx: &mut Tx| s.peek_panel_hover(on))
 }
 

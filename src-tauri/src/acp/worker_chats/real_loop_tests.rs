@@ -16,15 +16,15 @@ use crate::acp::config::SessionId;
 use crate::acp::host_mcp::read_chat::{chat_from_records, render_page, Names};
 use crate::web::project_registry::ProjectRegistry;
 
-const UNIQUE_IDS: [(&str, &str); 1] = [("MOCK_SESSION_IDS", "unique")];
+pub(super) const UNIQUE_IDS: [(&str, &str); 1] = [("MOCK_SESSION_IDS", "unique")];
 
-async fn start_host(usage: &[(&'static str, f64)]) -> Option<(Host, Arc<WorkerChats>)> {
+pub(super) async fn start_host(usage: &[(&'static str, f64)]) -> Option<(Host, Arc<WorkerChats>)> {
     let host = Host::start(usage, "Work").await?;
     let chats = install(&host.acp, &host.relay, &tokio::runtime::Handle::current());
     Some((host, chats))
 }
 
-fn request(caller: &SessionId, prompt: &str) -> StartChatRequest {
+pub(super) fn request(caller: &SessionId, prompt: &str) -> StartChatRequest {
     StartChatRequest {
         caller: caller.clone(),
         prompt: prompt.to_string(),
@@ -41,11 +41,18 @@ fn account(host: &Host, name: &'static str) -> AccountRef {
 }
 
 fn config_dir_chunk(host: &Host, name: &str) -> String {
-    let dir = host.state().join("claude-accounts").join(&host.accounts[name]);
+    let dir = host
+        .state()
+        .join("claude-accounts")
+        .join(&host.accounts[name]);
     format!("config_dir={}", dir.display())
 }
 
-async fn turn_ended(host: &Host, chat: &SessionId, prompts: usize) -> Vec<(String, Value)> {
+pub(super) async fn turn_ended(
+    host: &Host,
+    chat: &SessionId,
+    prompts: usize,
+) -> Vec<(String, Value)> {
     host.log_until(chat, |records| {
         records
             .iter()
@@ -56,7 +63,7 @@ async fn turn_ended(host: &Host, chat: &SessionId, prompts: usize) -> Vec<(Strin
     .await
 }
 
-async fn kill_all(host: &Host) {
+pub(super) async fn kill_all(host: &Host) {
     for agent in host.acp.list_agents() {
         let _ = host.acp.kill(&agent).await;
     }
@@ -97,7 +104,10 @@ async fn a_worker_chat_starts_on_the_account_with_most_room_and_answers_with_no_
         BTreeMap::from([(child.0.clone(), host.accounts["Spare"].clone())])
     );
     let records = host.log_until(&child, has_config_dir_chunk).await;
-    assert_eq!(texts(&records, "user_prompt"), vec!["Troupe worker: build the API"]);
+    assert_eq!(
+        texts(&records, "user_prompt"),
+        vec!["Troupe worker: build the API"]
+    );
     assert_eq!(
         texts(&records, "message_chunk"),
         vec![config_dir_chunk(&host, "Spare").as_str()]
@@ -217,7 +227,10 @@ async fn start_chat_refuses_past_the_cap_a_worker_caller_and_a_chat_without_a_re
     );
     assert_eq!(
         chats
-            .start(request(&SessionId("no-such-chat".to_string()), "Troupe orphan"))
+            .start(request(
+                &SessionId("no-such-chat".to_string()),
+                "Troupe orphan"
+            ))
             .await,
         Err(WorkerChatError::NoRecipe)
     );
@@ -257,8 +270,9 @@ async fn a_worker_chat_at_its_limit_moves_to_the_next_account_with_room() {
         .await
         .unwrap();
     let records = host
-        .log_until(&child, |records| !actions(records).is_empty()
-            && texts(records, "message_chunk").len() == 2)
+        .log_until(&child, |records| {
+            !actions(records).is_empty() && texts(records, "message_chunk").len() == 2
+        })
         .await;
 
     let (work, spare) = (account(&host, "Work"), account(&host, "Spare"));
@@ -315,7 +329,10 @@ async fn a_worker_chat_whose_project_is_archived_while_it_starts_is_stopped() {
     };
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     while host.acp.list_agents().len() < 2 {
-        assert!(tokio::time::Instant::now() < deadline, "the worker agent never started");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the worker agent never started"
+        );
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     let mut project = registry
@@ -366,7 +383,9 @@ async fn a_worker_whose_agent_still_runs_a_turn_is_busy_for_send_to_chat() {
         .unwrap();
 
     assert_eq!(
-        chats.send(caller.clone(), child.clone(), "pid".to_string()).await,
+        chats
+            .send(caller.clone(), child.clone(), "pid".to_string())
+            .await,
         Err(WorkerChatError::Busy(child.0.clone()))
     );
     kill_all(&host).await;

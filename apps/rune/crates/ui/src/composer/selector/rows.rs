@@ -224,7 +224,7 @@ pub(super) fn dense_model_row<S: 'static>(
         .min_h(h)
         .items_center()
         .radius(6.0)
-        .hover(c.foreground.alpha(0.06))
+        .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
         .hover_group()
         .child(main_btn);
 
@@ -262,7 +262,7 @@ pub(super) fn dense_model_row<S: 'static>(
             .radius(6.0)
             .focusable(!args.disabled)
             .disabled(args.disabled)
-            .hover(c.foreground.alpha(0.08))
+            .hover(c.foreground.alpha(0.08)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
             .child(icon(&i::STAR, 13.0).color(star_ink).a11y_hidden());
         if !args.starred && !args.touch {
             star = star.group_opacity(0.0, 1.0);
@@ -368,7 +368,7 @@ pub(super) fn agent_row<S: 'static>(
         .gap(8.0)
         .items_center()
         .radius(6.0)
-        .hover(c.foreground.alpha(0.06))
+        .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
         .focusable(!disabled)
         .disabled(disabled)
         .child(row().w(16.0).center().child(agent_glyph(t, icons, &tab_icon_data(tab), 14.0, c.foreground.alpha(0.8))))
@@ -484,12 +484,12 @@ pub(super) fn context_summary(t: &Tokens, usage: &ContextSummaryView, touch: boo
                         token_count(usage.conversation_used),
                         token_count(usage.conversation_size)
                     ))
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(sans(12.0, 400.0, 16.0).features("'tnum' 1"))
                     .color(c.muted_foreground),
                 )
                 .child(
                     text(format!("· {}%", usage.percent.round() as i64))
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(sans(12.0, 500.0, 16.0).features("'tnum' 1"))
                         .color(c.foreground),
                 ),
         )

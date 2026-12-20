@@ -254,3 +254,7 @@ pub fn fold_chains<'a, 'e>(chats: Vec<&'a Chat>, edge: impl Fn(&'a Chat) -> Opti
 #[cfg(test)]
 #[path = "chats_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "chats_props_tests.rs"]
+mod props_tests;

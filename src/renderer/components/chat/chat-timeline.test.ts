@@ -771,6 +771,32 @@ describe('activityParentTurn', () => {
     ).toEqual(['superseded', 'ended'])
   })
 
+  const steered = (id: string, timestamp: number, seq: number): ChatMessage => ({
+    ...msg(id, 'user', timestamp, seq),
+    steered: true
+  })
+
+  it('keeps a running turn active on both sides of a steer', () => {
+    expect(turns(true, [...firstTurn, steered('s1', 4_000, 4)])).toEqual(['active', 'active'])
+  })
+
+  it('marks both sides of a steer ended once the turn stops', () => {
+    expect(
+      turns(false, [...firstTurn, steered('s1', 4_000, 4), msg('a2', 'agent', 6_000, 6)])
+    ).toEqual(['ended', 'ended'])
+  })
+
+  it('still supersedes a steered turn once a newer prompt follows', () => {
+    expect(
+      turns(true, [
+        ...firstTurn,
+        steered('s1', 4_000, 4),
+        msg('a2', 'agent', 6_000, 6),
+        msg('u3', 'user', 7_000, 7)
+      ])
+    ).toEqual(['superseded', 'superseded', 'active'])
+  })
+
   it('supersedes every turn once a newer user message follows them', () => {
     expect(
       turns(false, [

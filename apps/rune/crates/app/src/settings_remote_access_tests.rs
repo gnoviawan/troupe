@@ -1,35 +1,52 @@
-//! Settings → Remote access (#2840 spec N1): each section in each state the spec's tables name,
-//! the conflicts shown in place, the alias, search and the 30 s refresh.
+//! Settings → Remote access (build contract 2026-12-18): the section order, each hero row of the
+//! status table with its one action, the Share switch, Account, the collapsed Advanced with the
+//! rows it took in, search and the 30 s refresh. Devices and Your computers have their own
+//! files (`settings_remote_access_devices_view_tests`, `settings_remote_access_computers_view_tests`).
 
-use model::connect::{ConnectEntitlement, FleetHostRecord, QuotaExceededState};
+use model::connect::{ConnectEntitlement, QuotaExceededState};
 use model::remote_access::anchor;
 use rune::Runtime;
 use serde_json::json;
 
 use crate::State;
-use crate::settings_remote_access::{AddChoice, PAGE, REFRESH_SECS};
+use crate::settings_remote_access::{ADVANCED, AddChoice, PAGE, REFRESH_SECS};
 use crate::settings_troupe_connect::ConnectFetch;
 use crate::settings_troupe_connect_tests::{sample_host_status, sample_session};
 use crate::tests::{loaded, present, runtime_with, tap};
 
-fn redraw(rt: &mut Runtime<State>) {
+pub(crate) fn redraw(rt: &mut Runtime<State>) {
     rt.update_if(|_, _| true);
     rt.frame(0.016);
     rt.frame(1.0);
 }
 
-fn shows(rt: &Runtime<State>, words: &str) -> bool {
+pub(crate) fn shows(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).any(|t| t.contains(words))
 }
 
-/// Remote access open with `setup` applied to the state first.
-fn page(setup: impl FnOnce(&mut State)) -> Runtime<State> {
+/// The text of the element keyed `key`, if it is on screen.
+pub(crate) fn text_of(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.text)
+}
+
+/// The accessible name of the element keyed `key` (a button's words).
+pub(crate) fn label_of(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.label)
+}
+
+/// The top of the element keyed `key`.
+pub(crate) fn top(rt: &Runtime<State>, key: &str) -> f32 {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).map(|e| e.rect[1]).unwrap_or_else(|| panic!("no {key}"))
+}
+
+/// Remote access open on this desktop with `setup` applied to the state first.
+pub(crate) fn page(setup: impl FnOnce(&mut State)) -> Runtime<State> {
     let mut s = loaded();
     s.first_run.remote_policy = Some("unrestricted".into());
     // The active host is this desktop: it holds the host-local credential.
     s.first_run.config = Some(crate::device_trust_tests::host_config());
     setup(&mut s);
-    let mut rt = runtime_with(s, (1280.0, 2600.0));
+    let mut rt = runtime_with(s, (1280.0, 3200.0));
     rt.update_if(|s, _| {
         s.open_settings(Some(PAGE));
         true
@@ -38,39 +55,41 @@ fn page(setup: impl FnOnce(&mut State)) -> Runtime<State> {
     rt
 }
 
-fn linked(s: &mut State, relay: bool) {
+/// This computer named HOME, linked or not, its relay up or not.
+pub(crate) fn named(s: &mut State, linked: bool, relay: bool) {
     let mut status = sample_host_status("https://connect.usetroupe.dev");
-    status.linked = true;
+    status.linked = linked;
     status.relay_connected = relay;
     status.display_name = "HOME".into();
     s.troupe_connect.model.host_status = Some(status);
 }
 
-fn signed_in(s: &mut State) {
+fn linked(s: &mut State, relay: bool) {
+    named(s, true, relay);
+}
+
+pub(crate) fn signed_in(s: &mut State) {
     s.troupe_connect.model.session = Some(sample_session());
 }
 
-fn host(id: &str, name: &str, online: bool) -> FleetHostRecord {
-    FleetHostRecord {
-        host_id: id.into(),
-        display_name: name.into(),
-        public_spki: "spki".into(),
-        e2ee_only: false,
-        online,
-        relay_connected: online,
-        last_seen_at_ms: 0,
-        managed_hostname: None,
-        routes: vec![],
-        repos: vec![],
-    }
+fn advanced_open(s: &mut State) {
+    s.settings_ui.open.push(ADVANCED);
 }
 
 fn status_title(rt: &Runtime<State>) -> String {
-    rt.elements()
+    text_of(rt, "remote-access-status-title").unwrap_or_default()
+}
+
+fn status_body(rt: &Runtime<State>) -> Option<String> {
+    text_of(rt, "remote-access-status-body")
+}
+
+/// The keys of the hero's actions, as drawn.
+fn hero_actions(rt: &Runtime<State>) -> Vec<&'static str> {
+    ["remote-access-set-up", anchor::ADD_DEVICE, "remote-access-reachable-switch", "remote-access-status-sign-in", "remote-access-status-link-again", "remote-access-status-computers-link"]
         .into_iter()
-        .find(|e| e.key.as_deref() == Some("remote-access-status-title") && !e.exiting)
-        .and_then(|e| e.text)
-        .unwrap_or_default()
+        .filter(|key| present(rt, key))
+        .collect()
 }
 
 #[test]
@@ -82,7 +101,6 @@ fn the_old_troupe_connect_id_opens_remote_access_and_loads_every_source() {
     });
     redraw(&mut rt);
     assert_eq!(rt.state.settings_page().id, PAGE);
-    assert!(shows(&rt, "Open this computer from your phone or another computer, and choose what those devices can do."));
     let connect: Vec<_> = rt.state.troupe_connect.sent.iter().map(|(tag, _)| tag.clone()).collect();
     assert!(connect.contains(&ConnectFetch::HostStatus) && connect.contains(&ConnectFetch::NoticeHostWrites));
     let about: Vec<_> = rt.state.about.sent.iter().map(|(tag, _)| tag.clone()).collect();
@@ -90,67 +108,145 @@ fn the_old_troupe_connect_id_opens_remote_access_and_loads_every_source() {
 }
 
 #[test]
-fn sections_come_in_the_spec_order() {
+fn sections_come_hero_devices_your_computers_account_advanced() {
     let rt = page(|s| {
         signed_in(s);
         linked(s, true);
     });
-    let y = |key: &str| {
-        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).map(|e| e.rect[1]).unwrap_or_else(|| panic!("no {key}"))
-    };
-    let order = [anchor::STATUS, anchor::ACCOUNT, anchor::THIS_COMPUTER, anchor::DEVICES, anchor::COMPUTERS, anchor::CONNECTION, "remote-access-advanced-head"];
+    let order = [anchor::STATUS, anchor::DEVICES, anchor::COMPUTERS, anchor::ACCOUNT, "remote-access-advanced-head"];
     for pair in order.windows(2) {
-        assert!(y(pair[0]) < y(pair[1]), "{} above {}", pair[0], pair[1]);
+        assert!(top(&rt, pair[0]) < top(&rt, pair[1]), "{} above {}", pair[0], pair[1]);
     }
+    assert!(!present(&rt, anchor::THIS_COMPUTER), "the This computer group is gone");
+    assert!(!present(&rt, anchor::CONNECTION), "the How devices connect group is gone");
+    assert!(!shows(&rt, "How devices connect"));
 }
 
 #[test]
-fn status_card_not_set_up_holds_the_single_set_up_action() {
-    let mut rt = page(|_| {});
+fn hero_not_set_up_offers_set_up_which_opens_the_guided_flow() {
+    let mut rt = page(|s| named(s, false, false));
     assert_eq!(status_title(&rt), "Remote access is off");
-    assert!(shows(&rt, "Set it up once, then open this computer from any phone or browser."));
-    assert!(present(&rt, "remote-access-set-up"));
-    // Set up opens the guided flow (N2) at its first step.
+    assert_eq!(status_body(&rt).as_deref(), Some("Open HOME from your phone or another computer. Two steps, about a minute."));
+    assert_eq!(hero_actions(&rt), vec!["remote-access-set-up"]);
+    assert_eq!(label_of(&rt, "remote-access-set-up").as_deref(), Some("Set up"));
+    // Off while this computer's state loads; on once the host answers.
+    let status = serde_json::to_value(rt.state.troupe_connect.model.host_status.clone().unwrap()).unwrap();
+    rt.state.troupe_connect_fetched(ConnectFetch::HostStatus, Ok(status));
+    redraw(&mut rt);
     tap(&mut rt, "remote-access-set-up");
     assert!(rt.state.overlays.is_open(crate::remote_access_setup::KEY));
     assert!(present(&rt, "remote-access-setup-dialog"));
-    assert!(shows(&rt, "Step 1 of 3"));
+    assert!(shows(&rt, "Step 1 of 2"));
 }
 
 #[test]
-fn status_card_connecting_online_and_view_only_link() {
+fn hero_connecting_shows_the_share_switch_and_no_other_action() {
     let rt = page(|s| {
         signed_in(s);
         linked(s, false);
     });
     assert_eq!(status_title(&rt), "Connecting HOME…");
-    assert!(!present(&rt, "remote-access-set-up"));
-
-    let mut rt = page(|s| {
-        signed_in(s);
-        linked(s, true);
-        s.troupe_connect.notice_host_writes = Some(false);
-    });
-    assert_eq!(status_title(&rt), "HOME is online");
-    assert!(shows(&rt, "Your devices can open it at app.usetroupe.dev. They can only view."));
-    assert!(present(&rt, "remote-access-open-on-another-device"));
-    // "Let devices make changes" scrolls to the switch and rings it.
-    tap(&mut rt, "remote-access-status-writes-link");
-    assert!(rt.state.remote_access_pulsing(anchor::DEVICE_WRITES));
-    tap(&mut rt, "remote-access-open-on-another-device");
-    assert!(rt.state.remote_access.sheet_open);
-
-    let rt = page(|s| {
-        signed_in(s);
-        linked(s, true);
-        s.troupe_connect.notice_host_writes = Some(true);
-    });
-    assert!(shows(&rt, "Your devices can open it at app.usetroupe.dev and make changes."));
-    assert!(!present(&rt, "remote-access-status-writes-link"));
+    assert_eq!(status_body(&rt).as_deref(), Some("This takes a few seconds."));
+    assert_eq!(hero_actions(&rt), vec!["remote-access-reachable-switch"]);
+    assert!(shows(&rt, "Share this computer"));
 }
 
 #[test]
-fn status_card_link_lost_offers_link_again_which_relinks() {
+fn hero_shared_says_new_devices_ask_only_while_ask_is_on() {
+    for (required, body) in [
+        (Some(true), "Your devices open it at app.usetroupe.dev. New devices ask you first."),
+        (Some(false), "Your devices open it at app.usetroupe.dev."),
+        (None, "Your devices open it at app.usetroupe.dev."),
+    ] {
+        let rt = page(|s| {
+            signed_in(s);
+            linked(s, true);
+            s.remote_access.approval.required = required;
+        });
+        assert_eq!(status_title(&rt), "HOME is shared");
+        assert_eq!(status_body(&rt).as_deref(), Some(body), "Ask before a new device joins: {required:?}");
+        assert_eq!(hero_actions(&rt), vec![anchor::ADD_DEVICE, "remote-access-reachable-switch"]);
+    }
+    // The address is the Connect server's web app, without its scheme.
+    let rt = page(|s| {
+        signed_in(s);
+        linked(s, true);
+        s.remote_access.approval.required = Some(true);
+        s.troupe_connect.model.meta = Some(model::connect::ConnectMetaReply {
+            connect_public_url: "https://connect.example.org".into(),
+            app_public_url: "https://app.example.org/".into(),
+            issuer_public_spki: String::new(),
+            default_max_hosts: 3,
+            pro_max_hosts: 10,
+            dev_auth_enabled: false,
+        });
+    });
+    assert_eq!(status_body(&rt).as_deref(), Some("Your devices open it at app.example.org. New devices ask you first."));
+}
+
+#[test]
+fn hero_shared_is_one_row_whatever_devices_may_do_and_connect_a_device_opens_the_sheet() {
+    for writes in [None, Some(false), Some(true)] {
+        let mut rt = page(|s| {
+            signed_in(s);
+            linked(s, true);
+            s.troupe_connect.notice_host_writes = writes;
+        });
+        assert_eq!(status_title(&rt), "HOME is shared", "writes {writes:?}");
+        assert!(!present(&rt, "remote-access-status-writes-link"), "no Let devices make changes link");
+        assert_eq!(label_of(&rt, anchor::ADD_DEVICE).as_deref(), Some("Connect a device"));
+        tap(&mut rt, anchor::ADD_DEVICE);
+        assert!(rt.state.remote_access.sheet_open);
+    }
+}
+
+#[test]
+fn the_share_switch_unlinks_a_shared_computer_and_links_one_reached_only_by_its_web_address() {
+    let mut rt = page(|s| {
+        signed_in(s);
+        linked(s, true);
+    });
+    rt.state.troupe_connect.sent.clear();
+    tap(&mut rt, "remote-access-reachable-switch");
+    let sent: Vec<_> = rt.state.troupe_connect.sent.iter().map(|(tag, req)| (tag.clone(), req.path.clone())).collect();
+    assert_eq!(sent, vec![(ConnectFetch::UnlinkHost, "/connect/unlink".to_owned())]);
+    redraw(&mut rt);
+    let before = rt.state.troupe_connect.sent.len();
+    tap(&mut rt, "remote-access-reachable-switch");
+    assert_eq!(rt.state.troupe_connect.sent.len(), before, "off while the unlink is out");
+
+    let web = |s: &mut State| {
+        named(s, false, false);
+        s.about.tunnel.running = true;
+        s.about.tunnel.status = Some(json!({ "tunnel": "https://box.example.com", "tunnelRunning": true }));
+    };
+    let rt = page(web);
+    assert_eq!(status_title(&rt), "HOME is shared");
+    assert_eq!(status_body(&rt).as_deref(), Some("Devices you pair can open it at https://box.example.com."));
+    assert_eq!(hero_actions(&rt), vec![anchor::ADD_DEVICE], "signed out: no Share switch");
+
+    let mut rt = page(|s| {
+        web(s);
+        signed_in(s);
+    });
+    assert_eq!(hero_actions(&rt), vec![anchor::ADD_DEVICE, "remote-access-reachable-switch"]);
+    rt.state.troupe_connect.sent.clear();
+    tap(&mut rt, "remote-access-reachable-switch");
+    let sent: Vec<_> = rt.state.troupe_connect.sent.iter().map(|(tag, req)| (tag.clone(), req.path.clone())).collect();
+    assert_eq!(sent, vec![(ConnectFetch::LinkHost, "/connect/link".to_owned())]);
+}
+
+#[test]
+fn hero_signed_out_offers_sign_in_again() {
+    let rt = page(|s| linked(s, true));
+    assert_eq!(status_title(&rt), "You were signed out");
+    assert_eq!(status_body(&rt), None);
+    assert_eq!(hero_actions(&rt), vec!["remote-access-status-sign-in"]);
+    assert_eq!(label_of(&rt, "remote-access-status-sign-in").as_deref(), Some("Sign in again"));
+}
+
+#[test]
+fn hero_link_lost_offers_link_again_which_relinks() {
     let mut rt = page(|s| {
         signed_in(s);
         linked(s, false);
@@ -159,10 +255,9 @@ fn status_card_link_lost_offers_link_again_which_relinks() {
         status.last_error = Some("Troupe Connect no longer has this computer linked. Link it again.".into());
     });
     assert_eq!(status_title(&rt), "Troupe Connect lost HOME's link");
-    assert!(shows(&rt, "Your devices cannot reach it through Troupe Connect until you link it again."));
-    assert!(shows(&rt, "Link lost · "), "the Reachable row names the lost link, not Connecting");
-    assert!(!shows(&rt, "Connecting HOME…"));
-    assert!(present(&rt, "remote-access-status-link-again"));
+    assert_eq!(status_body(&rt).as_deref(), Some("Your devices cannot reach it through Troupe Connect until you link it again."));
+    assert_eq!(hero_actions(&rt), vec!["remote-access-status-link-again"]);
+    assert_eq!(text_of(&rt, "remote-access-this-computer-status").as_deref(), Some("Link lost"), "Your computers names the lost link");
 
     rt.state.troupe_connect.sent.clear();
     tap(&mut rt, "remote-access-status-link-again");
@@ -172,42 +267,63 @@ fn status_card_link_lost_offers_link_again_which_relinks() {
 }
 
 #[test]
-fn status_card_needs_you_and_admin_off() {
-    let rt = page(|s| linked(s, true));
-    assert_eq!(status_title(&rt), "Sign in again to keep HOME online");
-    assert!(shows(&rt, "Your Troupe Connect session ended."));
-    assert!(present(&rt, "remote-access-status-sign-in"));
-
-    let rt = page(|s| {
+fn hero_at_the_limit_points_at_your_computers() {
+    let mut rt = page(|s| {
         signed_in(s);
-        s.troupe_connect.model.host_status = Some(sample_host_status("https://connect.usetroupe.dev"));
+        named(s, false, false);
         s.troupe_connect.model.quota_exceeded =
             Some(QuotaExceededState { plan: "free".into(), max_hosts: 3, active_hosts: 3, message: String::new() });
     });
-    assert!(status_title(&rt).ends_with("isn't linked"));
-    assert!(shows(&rt, "You've linked 3 of 3 computers. Disconnect one below or upgrade to Pro."));
-    assert!(present(&rt, "remote-access-status-computers-link"));
-
-    let rt = page(|s| s.first_run.remote_policy = Some("off".into()));
-    assert_eq!(status_title(&rt), "Remote access is turned off");
-    assert!(shows(&rt, "Your administrator turned it off on this computer."));
-    assert!(present(&rt, "device-trust-policy-off"), "Devices is replaced by the notice");
+    assert_eq!(status_title(&rt), "3 of 3 computers");
+    assert_eq!(status_body(&rt), None);
+    assert_eq!(hero_actions(&rt), vec!["remote-access-status-computers-link"]);
+    assert_eq!(label_of(&rt, "remote-access-status-computers-link").as_deref(), Some("Remove one, or go Pro"));
+    tap(&mut rt, "remote-access-status-computers-link");
+    assert!(rt.state.remote_access_pulsing(anchor::COMPUTERS));
 }
 
 #[test]
-fn status_card_web_address_only() {
+fn a_signed_in_account_at_its_limit_shows_the_limit_before_any_link_request() {
+    // React derives the limit from the loaded entitlement when there is no quota error yet.
     let rt = page(|s| {
-        s.about.tunnel.running = true;
-        s.about.tunnel.status = Some(json!({ "tunnel": "https://box.example.com", "tunnelRunning": true }));
+        signed_in(s);
+        s.troupe_connect.model.entitlement = Some(ConnectEntitlement { plan: "free".into(), max_hosts: 3, active_hosts: 3 });
     });
-    assert!(shows(&rt, "Devices you pair can open it at https://box.example.com."));
+    assert_eq!(status_title(&rt), "3 of 3 computers");
+}
+
+#[test]
+fn hero_admin_off_says_ask_your_admin_with_no_action() {
+    let rt = page(|s| {
+        s.first_run.remote_policy = Some("off".into());
+        advanced_open(s);
+    });
+    assert_eq!(status_title(&rt), "Turned off by your admin");
+    assert_eq!(status_body(&rt).as_deref(), Some("Ask your admin"));
+    assert!(hero_actions(&rt).is_empty());
+    assert!(present(&rt, "device-trust-policy-off"), "Devices is replaced by the notice");
+    assert!(!present(&rt, anchor::COMPUTERS), "no Your computers");
+    assert!(present(&rt, "remote-access-connection-admin-off"));
+    assert!(!present(&rt, anchor::WEB_ADDRESS) && !present(&rt, anchor::E2EE_ONLY));
+}
+
+#[test]
+fn the_account_error_shows_under_the_hero() {
+    let rt = page(|s| {
+        signed_in(s);
+        linked(s, true);
+        s.troupe_connect.model.error = Some("Troupe Connect is unreachable.".into());
+    });
+    assert!(top(&rt, anchor::STATUS) < top(&rt, "remote-access-error"));
+    assert!(top(&rt, "remote-access-error") < top(&rt, anchor::DEVICES));
+    assert!(shows(&rt, "Troupe Connect is unreachable."));
 }
 
 #[test]
 fn account_signed_out_signing_in_signed_in() {
     let rt = page(|_| {});
-    assert!(shows(&rt, "Troupe Connect uses your GitHub account to find your computers. Nothing else is shared."));
     assert!(present(&rt, "remote-access-sign-in"));
+    assert!(!shows(&rt, "Troupe Connect uses your GitHub account to find your computers."), "no description");
     assert!(!present(&rt, "troupe-connect-refresh"), "no Refresh button (D13)");
 
     let mut rt = page(|s| {
@@ -236,37 +352,47 @@ fn account_signed_out_signing_in_signed_in() {
 }
 
 #[test]
-fn this_computer_name_saves_only_a_change_and_reachable_follows_sign_in() {
-    let mut rt = page(|s| {
-        signed_in(s);
-        linked(s, true);
-        s.troupe_connect.name_edit = rune::TextEdit::new("HOME");
-    });
-    assert!(shows(&rt, "Shown on your other devices and in the computer picker."));
-    assert!(!present(&rt, "remote-access-save-name"), "Save shows only when the text changed");
-    assert!(shows(&rt, "Your signed-in devices can open HOME while Troupe is running."));
-    assert!(shows(&rt, "Online · Reached through Troupe Connect"));
-    rt.state.troupe_connect.name_edit = rune::TextEdit::new("studio");
-    redraw(&mut rt);
-    tap(&mut rt, "remote-access-save-name");
-    let (tag, req) = rt.state.troupe_connect.sent.last().unwrap();
-    assert_eq!(*tag, ConnectFetch::SaveHostSettings);
-    assert_eq!(req.body, Some(json!({ "displayName": "studio" })));
-
-    let mut rt = page(|s| s.troupe_connect.model.host_status = Some(sample_host_status("https://connect.usetroupe.dev")));
-    assert!(shows(&rt, "Sign in with GitHub first."));
-    assert!(present(&rt, "remote-access-reachable-sign-in"));
-    let before = rt.state.troupe_connect.sent.len();
-    tap(&mut rt, "remote-access-reachable-switch");
-    assert_eq!(rt.state.troupe_connect.sent.len(), before, "disabled while signed out");
+fn advanced_starts_collapsed_with_its_summary() {
+    let rt = page(|s| s.troupe_connect.model.host_status = Some(sample_host_status("https://connect.usetroupe.dev")));
+    assert!(shows(&rt, "Your own Troupe Connect server, token sign-in, downloads folder"));
+    for key in [anchor::SERVER_URL, anchor::WEB_ADDRESS, anchor::E2EE_ONLY, anchor::DEVICE_WRITES] {
+        assert!(!present(&rt, key), "{key} waits in Advanced");
+    }
 }
 
 #[test]
-fn devices_switch_changes_the_host_live_and_shows_a_refusal() {
-    let mut rt = page(|s| s.troupe_connect.notice_host_writes = Some(false));
+fn advanced_holds_the_moved_rows_in_order_then_the_note() {
+    let mut rt = page(|s| {
+        s.troupe_connect.model.host_status = Some(sample_host_status("https://connect.usetroupe.dev"));
+        s.about.tunnel.lan.read_status(&json!({ "lan": null }));
+    });
+    tap(&mut rt, "remote-access-advanced-head");
+    redraw(&mut rt);
+    let order = [
+        anchor::WEB_ADDRESS,
+        anchor::LAN,
+        anchor::E2EE_ONLY,
+        anchor::SERVER_URL,
+        anchor::TOKEN_SIGN_IN,
+        anchor::WORKSPACE_FOLDER,
+        anchor::DEVICE_WRITES,
+        "remote-access-advanced-note",
+    ];
+    for pair in order.windows(2) {
+        assert!(top(&rt, pair[0]) < top(&rt, pair[1]), "{} above {}", pair[0], pair[1]);
+    }
+    assert!(shows(&rt, "Troupe Connect works everywhere with no setup. Change these only for a direct address, a private network or your own server."));
+}
+
+#[test]
+fn the_writes_switch_in_advanced_changes_the_host_live_and_shows_a_refusal() {
+    let mut rt = page(|s| {
+        s.troupe_connect.notice_host_writes = Some(false);
+        advanced_open(s);
+    });
     assert!(shows(&rt, "Let my devices make changes"));
     assert!(shows(&rt, "Prompt agents, run commands and edit files. When off, devices can only watch."));
-    assert!(shows(&rt, "All devices are view only while this is off."));
+    assert!(present(&rt, "remote-access-device-writes-caption"));
     tap(&mut rt, "remote-access-device-writes-switch");
     let (tag, req) = rt.state.troupe_connect.sent.last().unwrap();
     assert_eq!(*tag, ConnectFetch::SetHostWrites);
@@ -278,15 +404,16 @@ fn devices_switch_changes_the_host_live_and_shows_a_refusal() {
 
     rt.state.troupe_connect_fetched(ConnectFetch::SetHostWrites, Ok(json!({ "remoteWrites": true })));
     redraw(&mut rt);
-    assert!(!shows(&rt, "All devices are view only while this is off."));
+    assert!(!present(&rt, "remote-access-device-writes-caption"));
     assert_eq!(rt.state.troupe_connect.notice_host_writes, Some(true));
 }
 
 #[test]
-fn devices_switch_is_host_only_without_the_host_local_credential() {
+fn the_writes_switch_is_host_only_without_the_host_local_credential() {
     // Another computer, or a Rune web tab without host proof (React `writesUnavailable`).
     let mut rt = page(|s| {
         s.troupe_connect.notice_host_writes = Some(false);
+        advanced_open(s);
         if let Some(config) = s.first_run.config.as_mut() {
             config.host_local = None;
         }
@@ -299,40 +426,16 @@ fn devices_switch_is_host_only_without_the_host_local_credential() {
 }
 
 #[test]
-fn devices_under_an_administrator_view_only_policy_lock_the_switch() {
+fn an_administrator_view_only_policy_locks_the_writes_switch() {
     let mut rt = page(|s| {
         s.first_run.remote_policy = Some("view-only".into());
         s.troupe_connect.notice_host_writes = Some(false);
+        advanced_open(s);
     });
     assert!(shows(&rt, "Set to view only by your administrator."));
     let before = rt.state.troupe_connect.sent.len();
     tap(&mut rt, "remote-access-device-writes-switch");
     assert_eq!(rt.state.troupe_connect.sent.len(), before);
-}
-
-#[test]
-fn your_computers_lists_this_computer_once_and_first() {
-    let mut rt = page(|s| {
-        signed_in(s);
-        linked(s, true);
-        let this = s.troupe_connect.model.host_status.as_ref().unwrap().host_id.clone();
-        s.troupe_connect.model.fleet_hosts = vec![host("zz-off", "build-box", false), host("b", "studio-mac", true), host(&this, "HOME", true)];
-    });
-    let this = rt.state.troupe_connect.model.host_status.as_ref().unwrap().host_id.clone();
-    assert!(shows(&rt, "Your computers"));
-    let y = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect[1]).unwrap();
-    let home = y(&rt, &format!("remote-access-computer-{this}"));
-    assert!(home < y(&rt, "remote-access-computer-b") && y(&rt, "remote-access-computer-b") < y(&rt, "remote-access-computer-zz-off"));
-    assert!(present(&rt, &format!("remote-access-this-computer-tag-{this}")));
-    assert!(!present(&rt, &format!("remote-access-computer-open-{this}")), "no Open on this computer");
-    assert!(!present(&rt, "remote-access-computer-open-zz-off"), "no Open on an offline computer");
-    assert!(present(&rt, "remote-access-computer-open-b"));
-    assert!(shows(&rt, "3 of 3"));
-    assert!(!shows(&rt, "Online · Cloud"), "the route is never the status");
-
-    rt.state.troupe_connect.model.fleet_hosts.retain(|h| h.host_id == this);
-    redraw(&mut rt);
-    assert!(shows(&rt, "Only this computer so far."));
 }
 
 #[test]
@@ -343,8 +446,8 @@ fn end_to_end_encrypted_only_disables_the_web_address_with_a_change_link() {
         status.e2ee_only = true;
         s.troupe_connect.model.host_status = Some(status);
         s.about.tunnel.relay_only = true;
+        advanced_open(s);
     });
-    assert!(shows(&rt, "Troupe Connect works everywhere and needs no setup. Use these only if you want a direct address."));
     assert!(shows(&rt, "Off while End-to-end encrypted only is on."));
     tap(&mut rt, "remote-access-web-address-change");
     assert!(rt.state.remote_access_pulsing(anchor::E2EE_ONLY));
@@ -360,15 +463,24 @@ fn end_to_end_encrypted_only_disables_the_web_address_with_a_change_link() {
     tap(&mut rt, "remote-access-e2ee-only-switch");
     let (_, req) = rt.state.troupe_connect.sent.last().unwrap();
     assert_eq!(req.body, Some(json!({ "e2eeOnly": false })));
-    let rt = page(|s| s.troupe_connect.model.host_status = Some(sample_host_status("https://connect.usetroupe.dev")));
+    let rt = page(|s| {
+        s.troupe_connect.model.host_status = Some(sample_host_status("https://connect.usetroupe.dev"));
+        advanced_open(s);
+    });
     assert!(present(&rt, "remote-access-e2ee-signed-out"));
 }
 
 #[test]
-fn advanced_starts_collapsed_with_its_summary() {
-    let rt = page(|s| s.troupe_connect.model.host_status = Some(sample_host_status("https://connect.usetroupe.dev")));
-    assert!(shows(&rt, "Your own Troupe Connect server, token sign-in, downloads folder"));
-    assert!(!present(&rt, anchor::SERVER_URL));
+fn a_change_link_to_a_row_in_advanced_opens_advanced() {
+    for key in [anchor::DEVICE_WRITES, anchor::E2EE_ONLY, anchor::WEB_ADDRESS, anchor::LAN, anchor::SERVER_URL] {
+        let mut rt = page(|_| {});
+        assert!(!rt.state.settings_ui.open.contains(&ADVANCED));
+        rt.update_if(move |s, _| {
+            s.remote_access_focus(key);
+            true
+        });
+        assert!(rt.state.settings_ui.open.contains(&ADVANCED), "{key}");
+    }
 }
 
 #[test]
@@ -429,7 +541,7 @@ fn add_a_device_sign_in_with_github_shows_the_host_link() {
     tap(&mut rt, "remote-access-add-device-done");
     assert!(!rt.state.remote_access.sheet_open);
 
-    // Signed in but not reachable: the GitHub way points at Reachable through Troupe Connect.
+    // Signed in but not shared: the GitHub way points at the hero's Share switch.
     let mut rt = page(signed_in);
     rt.update_if(|s, _| {
         s.remote_access_open_sheet();
@@ -454,12 +566,31 @@ fn add_a_device_sign_in_with_github_shows_the_host_link() {
 }
 
 #[test]
-fn search_for_the_old_switch_lands_on_let_my_devices_make_changes() {
-    let index = model::settings::search_index::app(false);
-    let hits = model::settings::search::search("allow full control", &index);
-    assert_eq!((hits[0].entry.page, hits[0].entry.anchor), (PAGE, Some(anchor::DEVICE_WRITES)));
-    let hits = model::settings::search::search("tunnel", &index);
-    assert_eq!(hits[0].entry.page, PAGE);
+fn not_set_up_a_change_for_sharing_lands_on_set_up() {
+    let mut rt = page(|s| {
+        signed_in(s);
+        named(s, false, false);
+    });
+    let status = serde_json::to_value(rt.state.troupe_connect.model.host_status.clone().unwrap()).unwrap();
+    rt.state.troupe_connect_fetched(ConnectFetch::HostStatus, Ok(status));
+    rt.update_if(|s, _| {
+        s.remote_access_open_sheet();
+        s.remote_access_choose(AddChoice::Github);
+        true
+    });
+    redraw(&mut rt);
+    assert_eq!(status_title(&rt), "Remote access is off");
+    assert!(shows(&rt, "Turn on Reachable through Troupe Connect first."));
+    tap(&mut rt, "remote-access-github-blocked-change");
+    rt.update_if(|s, tx| {
+        let now = s.now;
+        s.remote_access_tick(now, tx);
+        true
+    });
+    redraw(&mut rt);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some("remote-access-set-up"));
 }
 
 #[test]
@@ -485,12 +616,74 @@ fn add_a_device_opens_on_github_with_the_connect_app_origin() {
 }
 
 #[test]
-fn a_signed_in_account_at_its_limit_shows_the_limit_before_any_link_request() {
-    // React derives the limit from the loaded entitlement when there is no quota error yet.
-    let rt = page(|s| {
-        signed_in(s);
-        s.troupe_connect.model.entitlement = Some(ConnectEntitlement { plan: "free".into(), max_hosts: 3, active_hosts: 3 });
+fn search_for_a_moved_row_opens_advanced_on_it() {
+    let index = model::settings::search_index::app(false);
+    let hits = model::settings::search::search("allow full control", &index);
+    assert_eq!((hits[0].entry.page, hits[0].entry.anchor), (PAGE, Some(anchor::DEVICE_WRITES)));
+    assert_eq!(hits[0].entry.reveal, Some(ADVANCED));
+    let hits = model::settings::search::search("tunnel", &index);
+    assert_eq!((hits[0].entry.page, hits[0].entry.reveal), (PAGE, Some(ADVANCED)));
+    let hits = model::settings::search::search("reachable", &index);
+    assert_eq!((hits[0].entry.anchor, hits[0].entry.reveal), (Some(anchor::REACHABLE), None), "the Share switch is in the hero");
+}
+
+/// Every element inside the panel keyed `panel` stays within its left and right edges.
+fn assert_no_sideways_overflow(rt: &Runtime<State>, panel: &str) {
+    let elements = rt.elements();
+    let box_ = elements.iter().find(|e| e.key.as_deref() == Some(panel) && !e.exiting).unwrap_or_else(|| panic!("no {panel}"));
+    let (left, right) = (box_.rect[0], box_.rect[0] + box_.rect[2]);
+    for e in elements.iter().filter(|e| !e.exiting && e.path.starts_with(&box_.path) && e.path != box_.path) {
+        assert!(
+            e.rect[0] >= left - 0.5 && e.rect[0] + e.rect[2] <= right + 0.5,
+            "{} ({:?}) spans {}..{} outside {left}..{right}",
+            e.path,
+            e.key,
+            e.rect[0],
+            e.rect[0] + e.rect[2]
+        );
+    }
+}
+
+#[test]
+fn add_a_device_never_overflows_sideways_at_1673_px() {
+    let mut s = loaded();
+    s.device_trust.now_ms_override = Some(1_700_000_000_000);
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.first_run.config = Some(crate::device_trust_tests::host_config());
+    s.about.host_allows_writes = true;
+    s.about.tunnel.running = true;
+    s.about.tunnel.host_writes_read = true;
+    s.troupe_connect.notice_host_writes = Some(true);
+    signed_in(&mut s);
+    linked(&mut s, true);
+    s.troupe_connect.model.host_status.as_mut().unwrap().host_id = "e7605a83-ebdc-41fd-b9bf-0f4b1affae2c".into();
+    let mut rt = runtime_with(s, (1673.0, 1000.0));
+    rt.update_if(|s, _| {
+        s.open_settings(Some(PAGE));
+        true
     });
-    assert!(status_title(&rt).ends_with("isn't linked"), "{}", status_title(&rt));
-    assert!(shows(&rt, "You've linked 3 of 3 computers."));
+    redraw(&mut rt);
+    tap(&mut rt, anchor::ADD_DEVICE);
+    redraw(&mut rt);
+    assert!(shows(&rt, "app.usetroupe.dev/c/e7605a83"), "the long host link shows");
+    assert_no_sideways_overflow(&rt, "remote-access-add-device-sheet-dialog");
+
+    // Pair without GitHub with a ready code on a long address.
+    rt.update_if(|s, _| {
+        s.remote_access_choose(AddChoice::Pair);
+        true
+    });
+    redraw(&mut rt);
+    let (call, _) = crate::device_trust_tests::last_call_of(&rt, troupe_protocol::ws::WsRequestType::PairingCreate).expect("pairing.create sent");
+    crate::device_trust_tests::reply_ok(
+        &mut rt,
+        call,
+        json!({
+            "url": "https://wiring-strengthen-adopted-trade-elaborate-generously.trycloudflare.com/#pair=secret&host=host-1&key=fp-1",
+            "expiresAt": 1_700_000_000_000_u64 + 120_000,
+        }),
+    );
+    redraw(&mut rt);
+    assert!(present(&rt, "device-trust-pairing-qr"));
+    assert_no_sideways_overflow(&rt, "remote-access-add-device-sheet-dialog");
 }

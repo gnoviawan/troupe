@@ -169,18 +169,17 @@ fn the_open_project_is_plain_on_the_collapsed_rail() {
     assert_eq!(row.fill, rune::Color::TRANSPARENT, "no keycap or wash on the open project");
 }
 
-/// `RailFooter`'s `flex-col-reverse`: collapsed, Settings sits in the bottom corner and the
-/// keyboard shortcuts button on top; expanded, Settings leads the row.
+/// The footer keeps one order across collapse: expanded, Settings leads the row; collapsed, it
+/// leads the column, and the keyboard shortcuts button stays last.
 #[test]
-fn the_collapsed_footer_puts_settings_in_the_bottom_corner() {
+fn the_collapsed_footer_keeps_the_expanded_order() {
     let mut rt = with_chats(1);
-    assert!(rect(&rt, "rail-settings")[0] < rect(&rt, "rail-shortcuts")[0]);
+    let order = ["rail-settings", "rail-report-bug", "rail-color-themes", "rail-shortcuts"];
+    let xs: Vec<f32> = order.iter().map(|k| rect(&rt, k)[0]).collect();
+    assert!(xs.windows(2).all(|w| w[0] < w[1]), "left to right: settings, bug, themes, shortcuts: {xs:?}");
     collapse(&mut rt);
-    let ys: Vec<f32> = ["rail-shortcuts", "rail-color-themes", "rail-report-bug", "rail-settings"]
-        .iter()
-        .map(|k| rect(&rt, k)[1])
-        .collect();
-    assert!(ys.windows(2).all(|w| w[0] < w[1]), "top to bottom: shortcuts, themes, bug, settings: {ys:?}");
+    let ys: Vec<f32> = order.iter().map(|k| rect(&rt, k)[1]).collect();
+    assert!(ys.windows(2).all(|w| w[0] < w[1]), "top to bottom in the same order: {ys:?}");
 }
 
 fn chats_chevron(rt: &Runtime<State>) -> rune::Pose {

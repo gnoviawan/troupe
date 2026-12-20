@@ -5,7 +5,6 @@
 //! provider's signed-in Account with the most room, written as the chat's own
 //! Account, so the provider's limit supervisor moves it like any chat.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
@@ -13,6 +12,7 @@ use agent_client_protocol::schema::v1::SessionModeState;
 use parking_lot::Mutex;
 use serde::Serialize;
 
+use crate::acp::chat_turn::{is_busy, live_owner, owner_for_send, start_text_turn};
 use crate::acp::claude_agent::LaunchChat;
 use crate::acp::claude_limit::decide::Candidate;
 use crate::acp::claude_limit::AccountRef;
@@ -22,13 +22,15 @@ use crate::acp::manager::{LaunchRecipe, SessionCreationContext};
 use crate::acp::session_persistence::{SessionKind, UNASSIGNED_PROJECT_ID};
 use crate::acp::{AcpManager, SpawnScope};
 use crate::logging::redact_session_id;
-use crate::acp::chat_turn::{is_busy, live_owner, start_text_turn};
-use crate::web::prompt_turn::PromptTurnError;
 use crate::web::project_registry::ProjectRegistry;
+use crate::web::prompt_turn::PromptTurnError;
 use crate::web::WsRelaySink;
 
 mod provider;
+mod slots;
+
 pub use provider::Provider;
+use slots::Children;
 
 /// Worker chats one caller may have running at once.
 pub const MAX_LIVE_CHILDREN: usize = 6;
@@ -89,6 +91,11 @@ pub enum WorkerChatError {
     Busy(String),
     /// No live agent holds the chat.
     Stopped(String),
+    /// A stopped chat could not be restored; includes the recovery reason.
+    ReopenFailed(String, String),
+    /// The chat is a crew member's home chat and the member or the crew is
+    /// paused, so the host starts no turn on it.
+    Paused(crate::crew::PausedTurn),
     Failed(String),
 }
 
@@ -107,6 +114,8 @@ impl WorkerChatError {
             Self::NotYourChat(_) => "not_your_chat",
             Self::Busy(_) => "busy",
             Self::Stopped(_) => "stopped",
+            Self::ReopenFailed(..) => "reopen_failed",
+            Self::Paused(_) => crate::crew::PausedTurn::CODE,
             Self::Failed(_) => "failed",
         }
     }
@@ -122,7 +131,9 @@ impl WorkerChatError {
             Self::Grandchild => "This chat was started by another chat, so it cannot start chats \
                 of its own. Report back to the chat that started you instead."
                 .to_string(),
-            Self::QuickChat => "Quick chats cannot start other chats; use a project chat.".to_string(),
+            Self::QuickChat => {
+                "Quick chats cannot start other chats; use a project chat.".to_string()
+            }
             Self::ProjectBusy => "This chat's project is being removed or archived.".to_string(),
             Self::CapReached => format!(
                 "This chat already has {MAX_LIVE_CHILDREN} worker chats running, the most it may \
@@ -151,22 +162,14 @@ impl WorkerChatError {
                 "Chat {id} is not running anymore: its agent stopped. Start a new chat with \
                  start_chat and pass what it needs, or ask the user to reopen chat {id}."
             ),
+            Self::ReopenFailed(id, reason) => format!("Chat {id} could not reopen: {reason}"),
+            Self::Paused(paused) => format!(
+                "The message was not sent: {paused}. Ask the user to resume it in Troupe, \
+                 then send again."
+            ),
             Self::Failed(reason) => reason.clone(),
         }
     }
-}
-
-/// One worker chat of a caller: reserved while it starts, then its id.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Slot {
-    Starting(u64),
-    Started(SessionId),
-}
-
-#[derive(Default)]
-struct Children {
-    next: u64,
-    by_parent: HashMap<SessionId, Vec<Slot>>,
 }
 
 /// Why a worker chat follows its Project's Account.
@@ -296,12 +299,17 @@ pub fn install(
 impl WorkerChats {
     /// Start a worker chat for `request.caller` and send it its first prompt.
     /// Runs on the host runtime, not the host tool listener's thread.
-    pub async fn start(self: &Arc<Self>, request: StartChatRequest) -> Result<StartedChat, WorkerChatError> {
+    pub async fn start(
+        self: &Arc<Self>,
+        request: StartChatRequest,
+    ) -> Result<StartedChat, WorkerChatError> {
         let this = Arc::clone(self);
         self.runtime
             .spawn(async move { this.start_here(request).await })
             .await
-            .map_err(|_| WorkerChatError::Failed("starting the chat stopped unexpectedly".to_string()))?
+            .map_err(|_| {
+                WorkerChatError::Failed("starting the chat stopped unexpectedly".to_string())
+            })?
     }
 
     /// Send `prompt` to the worker chat `child` of `caller`.
@@ -315,16 +323,23 @@ impl WorkerChats {
         self.runtime
             .spawn(async move { this.send_here(&caller, &child, prompt).await })
             .await
-            .map_err(|_| WorkerChatError::Failed("sending the message stopped unexpectedly".to_string()))?
+            .map_err(|_| {
+                WorkerChatError::Failed("sending the message stopped unexpectedly".to_string())
+            })?
     }
 
     /// The worker chats `caller` started, newest first.
-    pub async fn list(self: &Arc<Self>, caller: SessionId) -> Result<Vec<ListedChat>, WorkerChatError> {
+    pub async fn list(
+        self: &Arc<Self>,
+        caller: SessionId,
+    ) -> Result<Vec<ListedChat>, WorkerChatError> {
         let this = Arc::clone(self);
         self.runtime
             .spawn(async move { this.list_here(&caller).await })
             .await
-            .map_err(|_| WorkerChatError::Failed("listing the chats stopped unexpectedly".to_string()))?
+            .map_err(|_| {
+                WorkerChatError::Failed("listing the chats stopped unexpectedly".to_string())
+            })?
     }
 
     #[cfg(test)]
@@ -435,7 +450,9 @@ impl WorkerChats {
         {
             Ok(created) => created,
             Err(error) => {
-                log::warn!("[worker-chats] chat {caller}: the worker agent {agent_id} did not open a chat");
+                log::warn!(
+                    "[worker-chats] chat {caller}: the worker agent {agent_id} did not open a chat"
+                );
                 let _ = acp.kill(&agent_id).await;
                 return Err(WorkerChatError::Failed(format!(
                     "The new chat did not open: {error}"
@@ -495,7 +512,14 @@ impl WorkerChats {
                 None
             }
         };
-        inherit_mode(&acp, &request.caller, &agent_id, &child, created.modes.as_ref()).await;
+        inherit_mode(
+            &acp,
+            &request.caller,
+            &agent_id,
+            &child,
+            created.modes.as_ref(),
+        )
+        .await;
         if let Some(title) = request.title.filter(|title| !title.trim().is_empty()) {
             if let Err(error) = crate::acp::manager::record_local_title(
                 &persistence,
@@ -524,7 +548,11 @@ impl WorkerChats {
         log::info!(
             "[worker-chats] chat {caller} started worker chat {} on agent {agent_id} ({})",
             redact_session_id(&child.0),
-            if account.is_some() { "own account" } else { "project account" }
+            if account.is_some() {
+                "own account"
+            } else {
+                "project account"
+            }
         );
         Ok(StartedChat {
             chat_id: child.0,
@@ -553,9 +581,18 @@ impl WorkerChats {
             );
             return Err(WorkerChatError::NotYourChat(child.0.clone()));
         }
-        let agent_id = live_owner(&acp, child)
+        // Reopening a stopped worker starts an agent again, so it takes one
+        // of the caller's places first, released if the reopen fails.
+        let reopening = match live_owner(&acp, child).await {
+            Some(_) => None,
+            None => Some(self.reserve_reopen(&acp, caller, child)?),
+        };
+        let agent_id = owner_for_send(&acp, child)
             .await
-            .ok_or_else(|| WorkerChatError::Stopped(child.0.clone()))?;
+            .map_err(|reason| WorkerChatError::ReopenFailed(child.0.clone(), reason))?;
+        if let Some(reservation) = reopening {
+            reservation.started(child.clone());
+        }
         self.prompt(&acp, &agent_id, child, prompt).await?;
         log::info!(
             "[worker-chats] chat {} sent a message to worker chat {}",
@@ -583,87 +620,21 @@ impl WorkerChats {
             "worker-chats",
         )
         .await
-        .map_err(|error| {
-            if is_busy(&error) {
-                return WorkerChatError::Busy(session_id.0.clone());
-            }
-            match error {
-                PromptTurnError::NotOwned => WorkerChatError::Stopped(session_id.0.clone()),
-                PromptTurnError::Failed(reason) => WorkerChatError::Failed(reason),
-                PromptTurnError::Busy { .. } => WorkerChatError::Busy(session_id.0.clone()),
-            }
-        })
-    }
-
-    /// Hold a place for one more worker chat of `parent`, or refuse at the cap.
-    fn reserve(&self, acp: &AcpManager, parent: &SessionId) -> Result<Reservation<'_>, WorkerChatError> {
-        let mut children = self.children.lock();
-        children.next += 1;
-        let id = children.next;
-        let slots = children.by_parent.entry(parent.clone()).or_default();
-        slots.retain(|slot| match slot {
-            Slot::Starting(_) => true,
-            Slot::Started(child) => is_live(acp, child),
-        });
-        if slots.len() >= MAX_LIVE_CHILDREN {
-            log::info!(
-                "[worker-chats] chat {} is at its {MAX_LIVE_CHILDREN} worker chats",
-                redact_session_id(&parent.0)
-            );
-            return Err(WorkerChatError::CapReached);
-        }
-        slots.push(Slot::Starting(id));
-        Ok(Reservation {
-            chats: self,
-            parent: parent.clone(),
-            id,
-            started: false,
-        })
+        .map_err(|error| turn_refusal(session_id, error))
     }
 }
 
-/// A held place for one worker chat; dropped unstarted, it frees the place.
-struct Reservation<'a> {
-    chats: &'a WorkerChats,
-    parent: SessionId,
-    id: u64,
-    started: bool,
-}
-
-impl Reservation<'_> {
-    fn started(mut self, child: SessionId) {
-        self.set(Some(child));
-        self.started = true;
+/// What a caller reads when `session_id` did not take a turn.
+fn turn_refusal(session_id: &SessionId, error: PromptTurnError) -> WorkerChatError {
+    if is_busy(&error) {
+        return WorkerChatError::Busy(session_id.0.clone());
     }
-
-    fn set(&self, child: Option<SessionId>) {
-        let mut children = self.chats.children.lock();
-        let Some(slots) = children.by_parent.get_mut(&self.parent) else {
-            return;
-        };
-        if let Some(index) = slots.iter().position(|slot| *slot == Slot::Starting(self.id)) {
-            match child {
-                Some(child) => slots[index] = Slot::Started(child),
-                None => {
-                    slots.remove(index);
-                }
-            }
-        }
+    match error {
+        PromptTurnError::NotOwned => WorkerChatError::Stopped(session_id.0.clone()),
+        PromptTurnError::Failed(reason) => WorkerChatError::Failed(reason),
+        PromptTurnError::Paused(paused) => WorkerChatError::Paused(paused),
+        PromptTurnError::Busy { .. } => WorkerChatError::Busy(session_id.0.clone()),
     }
-}
-
-impl Drop for Reservation<'_> {
-    fn drop(&mut self) {
-        if !self.started {
-            self.set(None);
-        }
-    }
-}
-
-/// A live agent the host launched holds the chat.
-fn is_live(acp: &AcpManager, chat: &SessionId) -> bool {
-    acp.launch_recipe(chat)
-        .is_some_and(|recipe| acp.agent_launch(&recipe.agent_id).is_some())
 }
 
 /// Read what [`pick_account`] needs from the caller's provider and name the
@@ -692,7 +663,13 @@ async fn child_account(
     let roomiest = provider.and_then(|provider| {
         roomiest_account(candidates, &provider.limited_until(acp), SystemTime::now())
     });
-    match pick_account(provider, auto_switch, choice, candidates, roomiest.as_deref())? {
+    match pick_account(
+        provider,
+        auto_switch,
+        choice,
+        candidates,
+        roomiest.as_deref(),
+    )? {
         AccountPick::FollowsProject(reason) => Ok(ChildAccount::FollowsProject(reason)),
         AccountPick::Pinned(provider, id) => {
             let name = accounts
@@ -722,7 +699,10 @@ async fn inherit_mode(
         return;
     };
     if *modes.current_mode_id.0 == *mode
-        || !modes.available_modes.iter().any(|available| *available.id.0 == *mode)
+        || !modes
+            .available_modes
+            .iter()
+            .any(|available| *available.id.0 == *mode)
     {
         return;
     }
@@ -737,6 +717,14 @@ async fn inherit_mode(
 #[cfg(test)]
 #[path = "real_loop_tests.rs"]
 mod real_loop_tests;
+
+#[cfg(test)]
+#[path = "reopen_loop_tests.rs"]
+mod reopen_loop_tests;
+
+#[cfg(test)]
+#[path = "crew_loop_tests.rs"]
+mod crew_loop_tests;
 
 #[cfg(test)]
 #[path = "tests.rs"]

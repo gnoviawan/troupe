@@ -164,14 +164,14 @@ pub fn body(
         .on_press(|s: &mut State| s.overlays.open(keys::MENU)),
     ];
     let footer = if collapsed {
-        // `flex-col-reverse` (`RailFooter`): Settings sits in the bottom corner, the shortcuts
-        // menu on top.
+        // The column keeps the expanded row's order, top to bottom (React's `RailFooter` uses
+        // `flex-col-reverse`): collapsing the rail moves no icon to the other end of the list.
         col()
             .w_full()
             .items_center()
             .gap(6.0)
             .pb(10.0)
-            .children(footer_items.into_iter().rev())
+            .children(footer_items)
     } else {
         row()
             .w_full()

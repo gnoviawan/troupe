@@ -316,6 +316,8 @@ impl State {
     pub(crate) fn picker_closed(&mut self) {
         self.preview = None;
         self.picker.query = TextEdit::new("");
+        // Opened from Settings → Change theme: Settings comes back.
+        self.theme_picker_returned();
     }
 
     /// Up or Down moves the highlight and previews it; Return applies it.

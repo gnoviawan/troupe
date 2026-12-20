@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use model::workspace::{Direction, Leaf, PaneNode, Split, Tab};
-use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, icon, row, text};
+use rune::{Cursor, Cx, Drag, El, Phase, Transition, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
@@ -196,13 +196,50 @@ pub fn view<S: 'static>(
     };
     unsaved_dialog(&ctx, layer);
     bulk_close_dialog(&ctx, layer);
-    col()
-        .key("workspace")
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
-        .child(body)
+    // A tab switch, a project switch (another project's panes) and the fullscreen toggle swap
+    // what the panes show. Rune's default presence fade would cross-fade the old and new bodies
+    // on every switch (a 100+ times a day action), so the commit that swaps them lands at once;
+    // every later commit keeps the motion inside a body.
+    let root = col().key("workspace").w_full().h_full().min_w(0.0).min_h(0.0);
+    let root = if swapped("workspace", shown(tree, fullscreen)) { root.instant_changes() } else { root };
+    root.child(body.transition(Transition::none()))
+}
+
+thread_local! {
+    /// What each swap slot showed on its last build: see [`swapped`].
+    static SHOWN: std::cell::RefCell<std::collections::HashMap<&'static str, String>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Each shown pane's id and active tab, and the fullscreen pane: what a switch changes.
+fn shown(tree: &model::workspace::ProjectWorkspace, fullscreen: Option<&Leaf>) -> String {
+    fn leaf_into(leaf: &Leaf, out: &mut String) {
+        out.push_str(&leaf.id);
+        out.push('=');
+        out.push_str(leaf.active_tab_id.as_deref().unwrap_or_default());
+        out.push(';');
+    }
+    fn walk(node: &PaneNode, out: &mut String) {
+        match node {
+            PaneNode::Leaf(leaf) => leaf_into(leaf, out),
+            PaneNode::Split(split) => split.children.iter().for_each(|child| walk(child, out)),
+        }
+    }
+    let mut out = String::new();
+    match fullscreen {
+        Some(leaf) => {
+            out.push_str("fullscreen:");
+            leaf_into(leaf, &mut out);
+        }
+        None => walk(&tree.root, &mut out),
+    }
+    out
+}
+
+/// Whether what `slot` shows now differs from its last build, remembering it. A view that swaps
+/// its body whole (a tab or panel switch) lands that one commit at once with `instant_changes`.
+pub fn swapped(slot: &'static str, now: String) -> bool {
+    SHOWN.with(|shown| shown.borrow_mut().insert(slot, now.clone()).is_none_or(|before| before != now))
 }
 
 /// The leaf at `node`'s top-right corner: the last child of a row, the first of a column.
@@ -375,10 +412,16 @@ fn pane<S: 'static>(
         .min_h(0.0)
         .fill(t.colors.terminal_bg)
         .clip_rounded(0.0)
-        .child(match active_tab(leaf) {
-            Some(tab) => (ctx.tab)(tab).unwrap_or_else(|| placeholder(ctx, tab)),
-            None => col().w_full().grow(1.0).min_h(0.0).center().child(empty()),
-        });
+        // A tab switch swaps the body whole: Rune's default presence fade would cross-fade the
+        // two bodies on every switch (a 100+ times a day action), so the swapped child mounts
+        // and unmounts at once. Motion inside a body is its own.
+        .child(
+            match active_tab(leaf) {
+                Some(tab) => (ctx.tab)(tab).unwrap_or_else(|| placeholder(ctx, tab)),
+                None => col().w_full().grow(1.0).min_h(0.0).center().child(empty()),
+            }
+            .transition(Transition::none()),
+        );
     if let Some(target) = ws.drop_target().filter(|_| !fullscreen) {
         content = content.child(drop_zone(ctx, &leaf.id, target, cx));
     }
@@ -391,6 +434,8 @@ fn pane<S: 'static>(
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
+        // The press only makes this the active pane; the pane is no control, so no hand.
+        .cursor(Cursor::Default)
         .on_press(move |s: &mut S| lens(s).focus_pane(&pane_id))
         .child(bar)
         .child(content);
@@ -528,6 +573,7 @@ fn launcher_overlay<S: 'static>(ctx: &Ctx<'_, S>, pane: &str) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(t.colors.background.alpha(0.95))
         // A press on the wash stays in the launcher instead of reaching the tab under it.
+        .cursor(Cursor::Default)
         .on_press(|_: &mut S| {})
         .child((ctx.launcher)())
         .child(close)

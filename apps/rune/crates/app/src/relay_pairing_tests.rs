@@ -252,11 +252,11 @@ fn a_relay_this_app_does_not_trust_is_refused() {
             .is_none()
     );
 
-    s.host_switcher.connect_input =
+    s.add_computer.link =
         rune::TextEdit::new(relay_link(KEY, "https%3A%2F%2Fevil.example").as_str());
-    s.submit_add_host();
+    s.add_computer_connect_link();
     assert_eq!(
-        s.host_switcher.connect_error.as_deref(),
+        s.add_computer.link_error.as_deref(),
         Some(UNTRUSTED_RELAY_LINK)
     );
 

@@ -95,10 +95,15 @@ pub fn thinking_status(t: &Tokens, line: &str, shimmer: bool, font: TextStyle, s
     } else {
         text(line.to_owned()).font(font).color(settled).single_line()
     };
-    let swap = Transition::asymmetric(
-        Transition::offset(0.0, THINK_DISTANCE).combined(Transition::blur(THINK_BLUR)),
-        Transition::offset(0.0, -THINK_DISTANCE).combined(Transition::blur(THINK_BLUR)),
-    );
+    // Reduced motion keeps the swap to a plain cross-fade: no travel, no blur.
+    let swap = if crate::base::shimmer_text::reduced_motion() {
+        Transition::opacity()
+    } else {
+        Transition::asymmetric(
+            Transition::offset(0.0, THINK_DISTANCE).combined(Transition::blur(THINK_BLUR)),
+            Transition::offset(0.0, -THINK_DISTANCE).combined(Transition::blur(THINK_BLUR)),
+        )
+    };
     el().min_w(0.0).child(label.key(format!("think/{line}")).transition(swap))
 }
 

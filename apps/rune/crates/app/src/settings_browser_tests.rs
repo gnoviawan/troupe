@@ -312,3 +312,21 @@ fn a_scope_for_another_project_draws_as_loading() {
     assert!(words(&rt).iter().any(|w| w == "Loading browser rules…"));
     assert!(!present(&rt, &format!("{PROJECT_ALLOW}-card")));
 }
+
+/// Audit S9: a host without a rules store says where the rules live and offers Try again,
+/// which reads them again, instead of a bare red line.
+#[test]
+fn unavailable_rules_explain_and_try_again_reads_again() {
+    let mut rt = runtime_with(loaded(), (1280.0, 800.0));
+    tap(&mut rt, "rail-settings");
+    tap(&mut rt, "page-browser");
+    rt.state.policy_fetched(read(Which::App, None, 1, false), Err(refused("policy_store_unavailable: no store")));
+    redraw(&mut rt);
+    let all = words(&rt).join(" ");
+    assert!(all.contains("Browser rules aren't available on this host."), "{all}");
+    assert!(all.contains("restart Troupe on that computer"), "the next step: {all}");
+    let before = rt.state.policies.sent.len();
+    tap(&mut rt, "browser-retry");
+    assert_eq!(rt.state.policies.sent.len(), before + 1, "Try again reads the rules again");
+    assert_eq!(rt.state.policies.sent.last().map(|(p, _)| p.as_str()), Some("/host/browser-policy/app"));
+}

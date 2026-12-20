@@ -41,8 +41,6 @@ export const NOT_SURFACES: Record<string, string> = {
   'components/setup/ServerSetupGate.tsx':
     'the setup-mode gate: it swaps in the ServerSetupWizard (a counted screen) or a loading splash',
   'components/onboarding/OnboardingFrame.tsx': 'the full-screen frame of the Onboarding gate',
-  'components/settings/troupe-connect/HostedFleetLobby.tsx':
-    'the hosted web client full-screen fleet lobby, shown in place of the workspace; the matrix runs a self-hosted server',
   'components/settings/troupe-connect/HostedLinkConfirm.tsx':
     'the hosted web client full-screen page a `troupe-server connect` link opens; the matrix runs a self-hosted server',
   'layouts/workspace-layout/WorkspaceLoadingScreen.tsx':

@@ -4,8 +4,34 @@ reviews:
     # Skip draft pull requests. Set this explicitly. The schema default is
     # false, and a draft pull request was still auto-reviewed.
     drafts: false
+    # Also review PRs into integration branches, not only into `dev`.
+    # CodeRabbit reads this file from the PR head, so a branch only gets
+    # auto-reviews once it contains this setting.
+    base_branches:
+      - "^feat/"
+      - "^android/"
+      - "^crew/"
+      - "^ios/"
   path_filters:
     - "!**/*.test.ts"
     - "!**/*.test.tsx"
     - "!**/*.test.js"
     - "!**/*.test.jsx"
+    # Recorded or generated output. Review the source that produces it.
+    - "!tools/parity/vectors/out/**"
+    - "!src/shared/types/generated/**"
+    - "!crates/troupe-protocol/schema/**"
+    - "!apps/android/**/generated/baselineProfiles/**"
+    - "!**/*.pen"
+  # Android rules live in `apps/android/AGENTS.md`, which CodeRabbit reads as
+  # a code guideline. Move these iOS rules to `AGENTS.md` once an iOS app
+  # directory lands.
+  path_instructions:
+    - path: "apps/ios*/**"
+      instructions: |
+        iOS client work (Swift/SwiftUI and Kotlin Multiplatform shared code).
+        - Shared Kotlin code must stay platform-neutral. Flag JVM or Android
+          APIs used from common or iOS source sets.
+        - Flag main-actor violations, retain cycles in closures, and UI work
+          off the main thread.
+        - Secrets belong in the Keychain, never in UserDefaults or logs.

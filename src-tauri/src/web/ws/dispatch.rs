@@ -194,6 +194,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "watch" => handle_watch(id, &req.payload, env),
         "unwatch" => handle_unwatch(id, &req.payload, env),
         "mark_chat_read" => handle_mark_chat_read(id, &req.payload, relay),
+        // A chat's saved MCP server ids (`chat_mcp`); applies on its next open.
+        "get_chat_mcp_servers" => handle_get_chat_mcp_servers(id, &req.payload, acp),
+        "set_chat_mcp_servers" => handle_set_chat_mcp_servers(id, &req.payload, acp).await,
         // The canvas gateway's renderer leg (`canvas.rs`): mounts this
         // connection holds and its answers to forwarded canvas calls.
         // The browser pane (`browser_pane.rs`), served by `--browser-host`.
@@ -372,9 +375,18 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
             handle_record_agent_switch(id, &req.payload, acp, relay, history_mode).await
         }
         "cancel_prompt" => handle_cancel_prompt(id, &req.payload, acp).await,
+        "steer_prompt" => handle_steer_prompt(id, &req.payload, acp, relay).await,
         "stop_subagent" => handle_stop_subagent(id, &req.payload, acp).await,
         "subagent_settings_get" => handle_subagent_settings_get(id),
         "subagent_settings_set" => handle_subagent_settings_set(id, &req.payload),
+        // Crew: the host-owned record of members and groups (`crate::crew`).
+        "crew_list" => handle_crew_list(id),
+        "crew_member_upsert" => handle_crew_member_upsert(id, &req.payload),
+        "crew_member_let_go" => handle_crew_member_let_go(id, &req.payload),
+        "crew_group_upsert" => handle_crew_group_upsert(id, &req.payload),
+        "crew_group_delete" => handle_crew_group_delete(id, &req.payload),
+        "crew_set_paused" => handle_crew_set_paused(id, &req.payload),
+        "crew_member_open_chat" => handle_crew_member_open_chat(id, &req.payload, acp).await,
         "set_mode" => handle_set_mode(id, &req.payload, acp).await,
         "set_model" => handle_set_model(id, &req.payload, acp).await,
         "set_config_option" => handle_set_config_option(id, &req.payload, acp).await,

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use serde::{Serialize, Deserialize};
 use sha2::{Digest, Sha256};
@@ -126,6 +126,21 @@ pub struct DeviceRegistry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forgotten_compat_ids: Vec<String>,
 }
+/// "Ask before a new device joins" on a new install: the host's first start
+/// writes its registry with this ([`DeviceRegistry::seed_new_install`]), so
+/// signing in with the owner's GitHub alone does not let a device in. A
+/// registry already on disk keeps the owner's saved choice (the field is always
+/// written). [`DeviceRegistry::default`] stays the empty in-memory registry.
+pub const NEW_INSTALL_REQUIRES_APPROVAL: bool = true;
+
+/// State dirs whose first-start seed failed: remote auth seeds them again before it loads
+/// the registry ([`DeviceRegistry::seed_pending`]), so a storage fault at first start never
+/// leaves a registry that `load` created with approval off.
+static UNSEEDED: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::const_mutex(Vec::new());
+
+/// How far behind a device's `last_seen` may fall before a reconnect writes it again.
+pub const LAST_SEEN_RESOLUTION_MS: u64 = 60_000;
+
 impl Default for DeviceRegistry {
     fn default() -> Self {
         Self { host_id: String::new(), version: 1, require_approval: false, identity_generation: 0, devices: vec![], ceiling_capped_devices: vec![], forgotten_keys: vec![], forgotten_compat_ids: vec![] }
@@ -150,6 +165,45 @@ impl DeviceRegistry {
         let registry = registry.for_identity_generation(generation, host_id);
         if changed { persistence::write(path, &registry, false)?; }
         Ok(registry)
+    }
+
+    /// A host's first start: write its registry with "Ask before a new device
+    /// joins" on ([`NEW_INSTALL_REQUIRES_APPROVAL`]). An existing registry is
+    /// left as it is. Returns whether this wrote one. A failure is remembered
+    /// until a later seed of `dir` succeeds.
+    pub fn seed_new_install(dir: &Path) -> Result<bool> {
+        let result = Self::write_seed(dir);
+        let key = super::principal::normalized_state_dir(dir);
+        let mut unseeded = UNSEEDED.lock();
+        unseeded.retain(|known| *known != key);
+        if result.is_err() {
+            unseeded.push(key);
+        }
+        result
+    }
+
+    /// Whether the first-start seed of this (normalized) state dir failed and was not redone.
+    pub(super) fn seed_pending(normalized_dir: &Path) -> bool {
+        UNSEEDED.lock().iter().any(|known| known == normalized_dir)
+    }
+
+    fn write_seed(dir: &Path) -> Result<bool> {
+        let path = persistence::remote(dir)?.join("devices.json");
+        if path.exists() {
+            return Ok(false);
+        }
+        let identity = super::principal::open_host_identity(dir)?;
+        let value = Self {
+            host_id: identity.id,
+            identity_generation: identity.generation,
+            require_approval: NEW_INSTALL_REQUIRES_APPROVAL,
+            ..Self::default()
+        };
+        match persistence::write(&path, &value, true) {
+            Ok(()) => Ok(true),
+            Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn load(dir: &Path) -> Result<Self> {
@@ -305,8 +359,16 @@ impl DeviceRegistry {
             Ok(())
         })
     }
-    pub fn touch_last_seen(&mut self, dir: &Path, id: &str, time: u64) -> Result<()> {
-        self.change(dir, |s| { s.device(id)?.last_seen = time; Ok(()) })
+    /// A device authenticated at `time`: move its `last_seen` there, which the Devices list
+    /// groups by ("not seen in 30 days"). Writes only once the stored time is
+    /// [`LAST_SEEN_RESOLUTION_MS`] old, so a device that reconnects often doesn't rewrite the
+    /// registry each time. Returns whether it wrote.
+    pub fn touch_last_seen(&mut self, dir: &Path, id: &str, time: u64) -> Result<bool> {
+        if time.saturating_sub(self.device(id)?.last_seen) < LAST_SEEN_RESOLUTION_MS {
+            return Ok(false);
+        }
+        self.change(dir, |s| { s.device(id)?.last_seen = time; Ok(()) })?;
+        Ok(true)
     }
     pub fn is_forgotten_key(&self, public_spki: &str) -> bool {
         self.forgotten_keys.iter().any(|key| key == public_spki)

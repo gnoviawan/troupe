@@ -222,7 +222,7 @@ describe('chat inline termul tags with real Streamdown', () => {
     const img = await waitFor(() => screen.getByAltText('chart'))
     expect(img).toHaveAttribute('src', 'blob:termul/1')
     expect(fetchMock.mock.calls[0][0]).toBe(
-      `${window.location.origin}/fs/raw?path=%2Fproj%2Foutput%2Fchart.png`
+      `${window.location.origin}/fs/raw?path=%2Fproj%2Foutput%2Fchart.png&offset=0&length=2097152`
     )
     expect(invokeMock).not.toHaveBeenCalled()
   })
@@ -234,7 +234,7 @@ describe('chat inline termul tags with real Streamdown', () => {
     const img = await waitFor(() => screen.getByAltText('shot'))
     expect(img).toHaveAttribute('src', 'blob:termul/1')
     expect(fetchMock.mock.calls[0][0]).toBe(
-      `${window.location.origin}/fs/raw?path=%2Ftmp%2Fshot%201.png`
+      `${window.location.origin}/fs/raw?path=%2Ftmp%2Fshot%201.png&offset=0&length=2097152`
     )
   })
 
@@ -273,7 +273,7 @@ describe('chat inline termul tags with real Streamdown', () => {
       expect(container.querySelector('video')).toHaveAttribute('src', 'blob:termul/1')
     })
     expect(fetchMock.mock.calls[0][0]).toBe(
-      `${window.location.origin}/fs/raw?path=%2Fproj%2Fout%2Fclip.mp4`
+      `${window.location.origin}/fs/raw?path=%2Fproj%2Fout%2Fclip.mp4&offset=0&length=2097152`
     )
   })
 

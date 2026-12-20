@@ -19,6 +19,9 @@
  * - `matrix error` fails the turn with `TURN_ERROR` (the error notice).
  * - `matrix form` asks a form elicitation (`elicitation/create`: a required
  *   whole number and an optional pick), then replies with the answer.
+ * - `matrix suggest` replies, and after the turn's result predicts the next
+ *   prompt (`prompt_suggestions_update`, the composer's suggestion), the way
+ *   Claude Agent ACP does for a client that advertised the capability.
  *
  * With `MATRIX_AGENT_OPTIONS=1` in its environment, each new session also
  * offers modes and a model option (the composer's mode chip and model
@@ -30,6 +33,10 @@
  * With `MATRIX_AGENT_EFFORT=1` as well, the model option gains a `thought_level` companion
  * (Thinking: Low, Medium, High) and a plain `Style` option (Terse, Detailed), so the model panel
  * shows its effort row and flyout and a footer row.
+ * With `MATRIX_AGENT_STEERING=1`, `initialize` advertises `_meta.steering` (OpenCode's
+ * mid-turn steering) and the proxy answers `_session/steering`: during a running turn it
+ * answers `injected`, says `STEER_REPLY` with the steered text and ends the turn; with no
+ * turn running it answers `promptRequired`. Off by default.
  * `matrix image` replies with one image content block (`agent_message_chunk` of type `image`),
  * the way an agent returns a screenshot, so the chat holds an image to open.
  *
@@ -66,8 +73,12 @@ export const MATRIX_PROMPTS = {
   error: 'matrix error',
   form: 'matrix form',
   media: 'matrix media',
-  image: 'matrix image'
+  image: 'matrix image',
+  suggest: 'matrix suggest'
 } as const
+export const SUGGEST_REPLY = 'The router tests are written.'
+export const SUGGESTION = 'Run the router tests and fix what breaks'
+
 export const FORM_MESSAGE = 'How many test runs should I do?'
 export const TOOLS_REPLY = 'The tool calls are done.'
 export const TURN_ERROR = 'Stream closed: NGHTTP2_INTERNAL_ERROR'
@@ -82,6 +93,11 @@ export const PLAN_ENTRIES = [
 export const PERMISSION_TITLE = 'Run the router test suite'
 export const PERMISSION_GRANTED = 'Permission answer: allow-once'
 export const HOLD_REPLY = 'Holding this turn open for the queue.'
+/** The reply to a steer: `STEER_REPLY` then the steered text. */
+export const STEER_REPLY = 'Steered:'
+const STEERING = process.env.MATRIX_AGENT_STEERING === '1'
+/** Set while a turn runs; a steer ends it after its reply. */
+let steered = false
 export const QUESTION = 'Which branch should the router tests run on?'
 export const QUESTION_OPTIONS = [
   { value: 'main', label: 'main (Recommended)', description: 'The default branch.' },
@@ -162,7 +178,34 @@ async function permission(sessionId: string): Promise<void> {
 async function hold(sessionId: string): Promise<void> {
   say(sessionId, HOLD_REPLY)
   const until = Date.now() + HOLD_MS
-  while (!cancelled && Date.now() < until) await sleep(100)
+  while (!cancelled && !steered && Date.now() < until) await sleep(100)
+}
+
+/** `_session/steering`: take the input into the running turn, or ask for a prompt. */
+function steer(frame: Frame): boolean {
+  if (!STEERING || frame.method !== '_session/steering' || frame.id === undefined) return false
+  const sessionId = frame.params?.sessionId ?? ''
+  if (turnSession !== sessionId || cancelled || steered || !turnRunning) {
+    send({ id: frame.id, result: { outcome: 'promptRequired', reason: 'noRunningTurn' } })
+    return true
+  }
+  send({ id: frame.id, result: { outcome: 'injected' } })
+  const text = (frame.params?.prompt ?? []).map((block) => block.text ?? '').join('')
+  say(sessionId, `${STEER_REPLY} ${text}`)
+  steered = true
+  return true
+}
+
+/** `initialize` with `_meta.steering` when steering is on. */
+function withSteering(line: string, initializeIds: Set<Id>): string {
+  if (!STEERING || initializeIds.size === 0) return line
+  const frame = JSON.parse(line) as { id?: Id; result?: Record<string, unknown> }
+  if (frame.id === undefined || !initializeIds.delete(frame.id) || !frame.result) return line
+  const meta = (frame.result._meta as Record<string, unknown> | undefined) ?? {}
+  return JSON.stringify({
+    ...frame,
+    result: { ...frame.result, _meta: { ...meta, steering: { supported: true } } }
+  })
 }
 
 async function question(sessionId: string): Promise<void> {
@@ -316,6 +359,7 @@ async function failTurn(_sessionId: string): Promise<void> {
 }
 
 let turnSession = ''
+let turnRunning = false
 
 export const OPTIONS_ENV = 'MATRIX_AGENT_OPTIONS'
 const OPTIONS = process.env[OPTIONS_ENV] === '1'
@@ -477,6 +521,26 @@ async function image(sessionId: string): Promise<void> {
   say(sessionId, 'Here is the screenshot.')
 }
 
+async function suggestReply(sessionId: string): Promise<void> {
+  say(sessionId, SUGGEST_REPLY)
+}
+
+/** After the turn's result, as Claude Agent ACP sends its prediction. */
+function suggestNext(sessionId: string): void {
+  if (!promptSuggestionsAdvertised) return
+  update(sessionId, {
+    sessionUpdate: 'prompt_suggestions_update',
+    suggestions: [{ prompt: [{ type: 'text', text: SUGGESTION }] }]
+  })
+}
+
+/** The client advertised `session.promptSuggestions` in `initialize`. */
+let promptSuggestionsAdvertised = false
+
+const AFTER_TURN: Record<string, (sessionId: string) => void> = {
+  [MATRIX_PROMPTS.suggest]: suggestNext
+}
+
 const HANDLERS: Record<string, (sessionId: string) => Promise<void>> = {
   [MATRIX_PROMPTS.plan]: plan,
   [MATRIX_PROMPTS.permission]: permission,
@@ -487,24 +551,31 @@ const HANDLERS: Record<string, (sessionId: string) => Promise<void>> = {
   [MATRIX_PROMPTS.error]: failTurn,
   [MATRIX_PROMPTS.form]: form,
   [MATRIX_PROMPTS.media]: media,
-  [MATRIX_PROMPTS.image]: image
+  [MATRIX_PROMPTS.image]: image,
+  [MATRIX_PROMPTS.suggest]: suggestReply
 }
 
 async function answer(
   id: Id,
   sessionId: string,
-  handler: (sessionId: string) => Promise<void>
+  handler: (sessionId: string) => Promise<void>,
+  after?: (sessionId: string) => void
 ): Promise<void> {
   cancelled = false
+  steered = false
   turnSession = sessionId
+  turnRunning = true
   try {
     await handler(sessionId)
     reportUsage(sessionId)
     send({ id, result: { stopReason: cancelled ? 'cancelled' : 'end_turn' } })
+    if (!cancelled) after?.(sessionId)
   } catch (error) {
     console.error(`[matrix-agent] prompt failed: ${error}`)
     const message = error instanceof Error ? error.message : String(error)
     send({ id, error: { code: -32603, message, data: { retryable: true } } })
+  } finally {
+    turnRunning = false
   }
 }
 
@@ -529,7 +600,8 @@ function intercept(frame: Frame): boolean {
     .trim()
   const handler = Object.hasOwn(HANDLERS, text) ? HANDLERS[text] : undefined
   if (!handler) return false
-  void answer(frame.id, frame.params?.sessionId ?? '', handler)
+  const after = Object.hasOwn(AFTER_TURN, text) ? AFTER_TURN[text] : undefined
+  void answer(frame.id, frame.params?.sessionId ?? '', handler, after)
   return true
 }
 
@@ -538,9 +610,13 @@ if (import.meta.main) {
     stdio: ['pipe', 'pipe', 'inherit']
   })
   const newSessionIds = new Set<Id>()
+  const initializeIds = new Set<Id>()
   void (async () => {
     for await (const line of createInterface({ input: child.stdout })) {
-      if (line.trim()) process.stdout.write(`${withOptions(line, newSessionIds)}\n`)
+      if (line.trim()) {
+        const out = withSteering(withOptions(line, newSessionIds), initializeIds)
+        process.stdout.write(`${out}\n`)
+      }
     }
   })()
   for await (const line of createInterface({ input: process.stdin })) {
@@ -548,7 +624,18 @@ if (import.meta.main) {
     try {
       const frame = JSON.parse(line) as Frame
       if (frame.method === 'session/new' && frame.id !== undefined) newSessionIds.add(frame.id)
-      if (!setOption(frame) && !intercept(frame)) child.stdin.write(`${line}\n`)
+      if (frame.method === 'initialize') {
+        if (frame.id !== undefined) initializeIds.add(frame.id)
+        const caps = (frame.params as { clientCapabilities?: { session?: object } } | undefined)
+          ?.clientCapabilities
+        promptSuggestionsAdvertised = Boolean(
+          (caps?.session as { promptSuggestions?: object } | undefined)?.promptSuggestions
+        )
+      }
+      if (!setOption(frame) && !steer(frame) && !intercept(frame)) {
+        child.stdin.write(`${line}
+`)
+      }
     } catch (error) {
       console.error(`[matrix-agent] bad frame: ${error}`)
     }

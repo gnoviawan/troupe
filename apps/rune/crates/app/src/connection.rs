@@ -1,9 +1,8 @@
-//! The tool strip's connection lamp (`ConnectionStatusIndicator`).
-//!
-//! The lamp shows the worse of the control (`/ws`) and terminal (`/terminal/ws`)
-//! channels. A reconnect waits one second before it replaces a healthy lamp, as
-//! the React shown-channel store does. A host that closed with `Close(1001)`
-//! stays "Host offline" until `GET /health` answers or the user retries.
+//! This window's link health (`connection-status-store.ts`): the control (`/ws`) and terminal
+//! (`/terminal/ws`) channels, whose worse one the Remote button and popover show
+//! (`remote_access_popover::remote_link`). A reconnect waits one second before it replaces a
+//! healthy link, as the React shown-channel store does. A host that closed with `Close(1001)`
+//! stays offline until `GET /health` answers.
 
 use client::http::HttpError;
 use client::link::Status;
@@ -16,7 +15,7 @@ const GRACE_S: f64 = 1.0;
 /// How often an offline host is asked `GET /health` (`HOST_OFFLINE_PROBE_INTERVAL_MS`).
 const PROBE_S: f64 = 15.0;
 
-/// One channel, in the words the tooltip uses.
+/// One channel's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Channel {
     Connected,
@@ -69,8 +68,8 @@ pub(crate) fn worst(control: Channel, terminal: Channel) -> Channel {
     }
 }
 
-/// The status text (`aria-label`). Host offline is one phrase; anything else
-/// names each channel that is not connected.
+/// The link in words, for the log: host offline is one phrase; anything else names each
+/// channel that is not connected.
 pub(crate) fn summary(control: Channel, terminal: Channel) -> String {
     if worst(control, terminal) == Channel::HostOffline {
         return "Host offline".to_owned();
@@ -86,15 +85,6 @@ pub(crate) fn summary(control: Channel, terminal: Channel) -> String {
         "Connected".to_owned()
     } else {
         parts.join("; ")
-    }
-}
-
-/// The tooltip. Host offline tells the user the lamp retries.
-pub(crate) fn tooltip(control: Channel, terminal: Channel) -> String {
-    if worst(control, terminal) == Channel::HostOffline {
-        "Host offline. Select to retry.".to_owned()
-    } else {
-        summary(control, terminal)
     }
 }
 
@@ -196,11 +186,6 @@ impl Book {
         (self.control.shown(now), self.terminal.shown(now))
     }
 
-    pub(crate) fn host_offline(&self, now: f64) -> bool {
-        let (control, terminal) = self.shown(now);
-        worst(control, terminal) == Channel::HostOffline
-    }
-
     pub(crate) fn next_wake(&self, now: f64) -> Option<f64> {
         let grace = [self.control.hold, self.terminal.hold]
             .into_iter()
@@ -237,17 +222,6 @@ impl State {
             self.probe_host();
         }
         (changed, self.session.connection.next_wake(now))
-    }
-
-    /// The lamp's press while the host is offline. Starts the link again, which
-    /// races saved routes when this device has them. A press does not clear an
-    /// in-flight `/health` probe or start a second one.
-    pub(crate) fn retry_host_offline(&mut self) {
-        if !self.session.connection.host_offline(self.now) {
-            return;
-        }
-        log::info!("[connection] retrying a host that is offline");
-        self.retry_offline_channels();
     }
 
     /// A replaced link drops the previous probe. The new link arms its own.

@@ -453,3 +453,7 @@ impl State {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "launcher_options_props_tests.rs"]
+mod props_tests;

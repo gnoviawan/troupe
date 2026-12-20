@@ -50,7 +50,8 @@ fn row_shell(t: &Tokens, label: &str, collapsed: bool, disabled: bool) -> El {
     if disabled {
         base.opacity(0.4)
     } else {
-        base.hover(t.colors.row_hover).hover_group()
+        // The press stacks a second wash on the hover one, as the ghost `Button` does.
+        base.hover(t.colors.row_hover).press(t.colors.row_hover).hover_group()
     }
 }
 
@@ -318,6 +319,7 @@ pub fn rail_button(
             Color::TRANSPARENT
         })
         .hover(c.row_hover)
+        .press(c.row_hover)
         .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
@@ -341,7 +343,22 @@ const MARK_BOX: f32 = 28.0;
 /// traffic lights reach from the window's left edge (0 elsewhere, in full screen, and while
 /// they are hidden): the expanded header then opens with drag space clear of them, and the
 /// mark follows in its own 28 px box, as React's `RailHeader` does.
+///
+/// A collapsed rail given a `toggle` (and no traffic lights over its header) shows the toggle in
+/// the mark's place, so the control that expands the rail stays in the rail.
 pub fn rail_header(t: &Tokens, collapsed: bool, toggle: Option<El>, lights: f32) -> El {
+    let toggle = match toggle {
+        Some(toggle) if collapsed && lights <= 0.0 => {
+            return row()
+                .key("rail-header")
+                .w_full()
+                .h(TOP_ROW)
+                .items_center()
+                .child(row().key("rail-header-toggle").w(COLLAPSED_RAIL).h_full().center().child(toggle))
+                .child(el().grow(1.0).h_full().window_drag());
+        }
+        toggle => toggle,
+    };
     let clear = !collapsed && lights > 0.0;
     let mark = row().w(if clear { MARK_BOX } else { COLLAPSED_RAIL }).h_full().center().child(
         icon(&TROUPE_MARK, 18.0)

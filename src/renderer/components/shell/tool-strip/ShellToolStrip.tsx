@@ -1,11 +1,8 @@
 import type { ShellInfo } from '@shared/types/ipc.types'
 import { useEffect } from 'react'
-import { ConnectionStatusIndicator } from '@/components/ConnectionStatusIndicator'
-import { HostSwitcher } from '@/components/HostSwitcher'
 import { Folder2, GitBranch, Github, Globe, Note, type TermulIcon } from '@/components/icons'
 import { useActiveNotesChat } from '@/components/notes/note-sources'
 import { RemoteAccessPopover } from '@/components/RemoteAccessPopover'
-import { ServerQrPopover } from '@/components/ServerQrPopover'
 import { toolStripButtonId } from '@/components/shell/column-tab-focus'
 import { logShellEvent } from '@/components/shell/shell-log'
 import { useTopRowPlatform } from '@/components/shell/top-row-context'
@@ -50,8 +47,8 @@ interface ShellToolStripProps {
  * note count, neutral: notes are not work waiting on the user), each showing the right panel on
  * that view, or hiding it when that view is already open; the open view is
  * raised. Bottom: a new Terminal tab (right-click: pick the shell) and a new
- * Browser tab on every click, and Remote access (desktop only; the web
- * client shows its connection lamp there instead).
+ * Browser tab on every click, and the Remote button: this computer's
+ * status, devices asking to join, and your other computers.
  */
 export function ShellToolStrip({
   activeProject,
@@ -169,23 +166,9 @@ export function ShellToolStrip({
             icon={<Globe size={14} aria-hidden />}
           />
         )}
-        {/* Host switcher is available in both renderer roots; desktop keeps
-            "This computer" first above saved remote hosts. */}
-        <HostSwitcher />
-        {/* The shared-live host is desktop only: its Remote access popover
-            shows the status line and starts "Set up remote access" while it
-            is off (#2840). A web client shows the standalone server QR popover
-            (when applicable) and its connection health in that slot. */}
-        {desktop ? (
-          <RemoteAccessPopover />
-        ) : (
-          <>
-            <ServerQrPopover />
-            <div className="flex size-8 items-center justify-center">
-              <ConnectionStatusIndicator />
-            </div>
-          </>
-        )}
+        {/* One Remote button in both renderer roots (build contract 2026-12-18):
+            share this computer, and open another one. */}
+        <RemoteAccessPopover />
       </ToolStrip.Group>
     </ToolStrip>
   )

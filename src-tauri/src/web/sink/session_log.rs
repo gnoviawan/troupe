@@ -540,6 +540,13 @@ impl WsRelaySink {
         self.publish(sid, "user_prompt", payload, ReliabilityTier::Reliable)
     }
 
+    /// User input the agent took into its running turn (`steer_prompt`):
+    /// sequenced, enqueued durably and fanned out like
+    /// [`Self::record_user_prompt`], but it opens no turn.
+    pub fn record_user_steer(&self, sid: &str, payload: Value) -> SequencedEvent {
+        self.publish(sid, "user_steer", payload, ReliabilityTier::Reliable)
+    }
+
     /// Await the durable flush of everything queued for `sid` (including a
     /// just-recorded `user_prompt` or host record). A no-op without
     /// persistence.

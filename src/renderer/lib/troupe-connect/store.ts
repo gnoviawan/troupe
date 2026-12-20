@@ -149,6 +149,11 @@ export interface TroupeConnectState {
    * differs from the current session's, an empty `fleetHosts` means "not known yet".
    */
   fleetReadFor: string | null
+  /**
+   * Why the last published account read failed, or `null` once a read succeeds. A
+   * failed read is not a missing join request: Add a computer shows this instead.
+   */
+  fleetError: string | null
   pendingRequests: PendingHeadlessHostRequest[]
   githubRepos: ConnectRemoteRepo[]
   hostStatus: ConnectLinkStatus | null
@@ -170,6 +175,8 @@ export interface TroupeConnectState {
   composerTargetRepo: ConnectRemoteRepo | null
 
   setConnectUrl: (url: string) => void
+  /** Use the server at `url` once its sign-in metadata is read, so sign-in there never runs on the previous server's. */
+  switchConnectServer: (url: string) => Promise<void>
   /** Use `url` here and save it as the host's Connect URL before sign-in. */
   saveConnectUrl: (url: string) => Promise<void>
   setComposerTargetHostId: (hostId: string | null) => void
@@ -367,6 +374,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
   entitlement: null,
   fleetHosts: [],
   fleetReadFor: null,
+  fleetError: null,
   pendingRequests: [],
   githubRepos: [],
   hostStatus: null,
@@ -390,6 +398,8 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
         signingIn: false,
         signInContinueUrl: null,
         connectUrl: normalized,
+        // The metadata (sign-in route, dev auth) was the previous server's.
+        meta: prevUrl === normalized ? get().meta : null,
         session: null,
         entitlement: null,
         fleetHosts: [],
@@ -403,6 +413,13 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       return
     }
     set({ connectUrl: normalized })
+  },
+
+  switchConnectServer: async (url) => {
+    const normalized = normalizeConnectServerUrl(url)
+    const meta = await fetchConnectMeta(normalized).catch(() => null)
+    get().setConnectUrl(normalized)
+    set({ meta })
   },
 
   saveConnectUrl: async (url) => {
@@ -590,6 +607,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       // error) rather than "No computers linked yet" until a read succeeds.
       fleetReadFor:
         fleetError === null ? (updatedSession?.sessionToken ?? null) : get().fleetReadFor,
+      fleetError,
       pendingRequests,
       githubRepos: [...mergedMap.values()],
       composerTargetHostId: nextComposerTargetHostId,

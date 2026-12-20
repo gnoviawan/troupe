@@ -43,6 +43,9 @@ pub(crate) enum DeviceTrustCall {
     Reject(String),
     Revoke(String),
     SetAccess(String),
+    /// [`State::allow_device`]'s approve step, then its raise to full control.
+    Allow { id: String, access: DeviceAccess },
+    AllowFull(String),
     Restore(String),
     Forget(String),
     /// THIS device's `devices.request_changes`.
@@ -685,6 +688,8 @@ impl State {
                 }
             },
             DeviceTrustCall::SetAccess(id) => self.device_access_replied(&id, result),
+            DeviceTrustCall::Allow { id, access } => self.device_allow_replied(&id, access, result),
+            DeviceTrustCall::AllowFull(id) => self.device_allow_raised(&id, result),
             DeviceTrustCall::Restore(id) => self.device_restore_replied(&id, result),
             DeviceTrustCall::Forget(id) => self.device_forget_replied(&id, result),
             DeviceTrustCall::RequestChanges => self.device_changes_replied(result),
@@ -836,7 +841,8 @@ impl State {
     }
 
     /// Apply live `device.paired`, `device.approved`, `device.revoked`, and `device.enrolled`
-    /// events.
+    /// events, and read the list again wherever it shows (React reloads it on every device
+    /// event), so the Remote button, popover and setup see a device that asks at once.
     pub(crate) fn device_trust_event(&mut self, event: &WsEvent) {
         let Some(trust_event) = decode_device_trust_event(event) else {
             return;
@@ -847,7 +853,7 @@ impl State {
             DeviceTrustEvent::Revoked(ev) => self.device_trust.list.on_device_revoked(ev),
             DeviceTrustEvent::Enrolled(ev) => self.device_enrolled(ev),
         }
-        if self.remote_access_open() {
+        if self.remote_access_open() || self.remote_manages_devices() {
             self.refresh_devices();
         }
     }

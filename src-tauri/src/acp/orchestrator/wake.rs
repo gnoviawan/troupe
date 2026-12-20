@@ -25,6 +25,7 @@ use crate::acp::orchestrator::run::{
 use crate::acp::subagents::SubagentWorkspace;
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest,
+    TurnOrigin,
 };
 use crate::web::sink::{AcpEvent, EventSink};
 
@@ -717,12 +718,14 @@ impl OrchestratorEngine {
                 return;
             }
             let session_id = SessionId(root.clone());
-            let owner =
-                crate::acp::limit_runtime::live_owner(&self.manager, &session_id, None).await;
-            // A running turn ends with `acp:prompt_complete`, which flushes;
-            // a chat with no live owner has no such trigger, so it retries.
+            // A stopped root chat is reopened from its saved session, as any
+            // host send does; a deleted chat or a writer that cannot persist
+            // stays refused. A running turn ends with `acp:prompt_complete`,
+            // which flushes; a chat that could not reopen has no such
+            // trigger, so it retries.
+            let owner = crate::acp::chat_turn::owner_for_send(&self.manager, &session_id).await;
             let (ready_agent, retry) = match owner {
-                Some(agent_id) => {
+                Ok(agent_id) => {
                     let active = self
                         .manager
                         .is_turn_active(&agent_id, session_id.clone())
@@ -730,7 +733,13 @@ impl OrchestratorEngine {
                         .unwrap_or(true);
                     ((!active).then_some(agent_id), false)
                 }
-                None => (None, true),
+                Err(reason) => {
+                    log::info!(
+                        "[orchestrator] chat {} cannot take its wake yet: {reason}",
+                        crate::logging::redact_session_id(&root)
+                    );
+                    (None, true)
+                }
             };
             let Some(agent_id) = ready_agent else {
                 if self.wake.abort_starting(&root) {
@@ -756,6 +765,7 @@ impl OrchestratorEngine {
                 content,
                 record_content,
                 turn_id: Some(turn_id.clone()),
+                origin: TurnOrigin::Host,
             };
             let chat = crate::logging::redact_session_id(&root);
             match accept_prompt_turn(&self.manager, &relay, request).await {
@@ -827,6 +837,7 @@ fn state_label(state: RunState) -> &'static str {
         RunState::Completed => "completed",
         RunState::Cancelled => "cancelled",
         RunState::Failed => "failed",
+        RunState::Interrupted => "interrupted",
     }
 }
 
@@ -1044,3 +1055,7 @@ pub(crate) fn format_wake_prompt(notices: &[WakeNotice]) -> String {
 #[cfg(test)]
 #[path = "wake_tests.rs"]
 mod wake_tests;
+
+#[cfg(test)]
+#[path = "wake_reopen_tests.rs"]
+mod wake_reopen_tests;

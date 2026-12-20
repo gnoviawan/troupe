@@ -1,115 +1,150 @@
-import { useState } from 'react'
-import { Lock, Monitor, QrCode } from '@/components/icons'
-import { effectiveHostWrites } from '@/components/settings/remote-access/effective-writes'
-import { InlineLink, Lamp } from '@/components/settings/remote-access/parts'
+import type { RemoteAccessLamp } from '@shared/remote-access/status'
+import { forwardRef, useState } from 'react'
+import type { DisplayHost } from '@/components/HostSwitcherRow'
+import { AddComputerDialog } from '@/components/remote-access/AddComputerDialog'
+import { type HostRowAction, RemoteOpenSection } from '@/components/remote-access/RemoteOpenSection'
+import { RemoteShareSection } from '@/components/remote-access/RemoteShareSection'
+import {
+  joinRequests,
+  remoteButton,
+  remoteLink,
+  type ShareAction,
+  shareLine,
+  shareState
+} from '@/components/remote-access/remote-popover-model'
 import {
   fillCopy,
   REMOTE_ACCESS_ANCHORS,
   REMOTE_ACCESS_COPY,
   REMOTE_ACCESS_PAGE_ID
 } from '@/components/settings/remote-access/remote-access-copy'
-import {
-  type StatusCardInput,
-  type StatusCardState,
-  statusCardLamp,
-  statusCardState
-} from '@/components/settings/remote-access/StatusCard'
+import { statusCardState } from '@/components/settings/remote-access/StatusCard'
 import {
   openRemoteAccessSetup,
   type RemoteAccessPageIntent,
   requestRemoteAccessPageIntent
 } from '@/components/settings/remote-access/setup-store'
 import { useRemoteAccessSummary } from '@/components/settings/remote-access/use-remote-access-summary'
-import { ToolStrip } from '@/components/shell/tool-strip/ToolStrip'
+import { RailHoverTooltipContent } from '@/components/shell/rail/rail-hover-panel'
 import { Button } from '@/components/ui/button'
+import { CountBadge } from '@/components/ui/count-badge'
+import { QUIET_ICON_BUTTON_CLASS } from '@/components/ui/panel-styles'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Switch } from '@/components/ui/switch'
-import { useHostRemoteWrites, useSetHostRemoteWrites } from '@/hooks/use-host-remote-writes'
+import { Spinner } from '@/components/ui/spinner'
+import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip'
+import { useHostPicker } from '@/components/use-host-picker'
+import { useSavedHostActions } from '@/components/use-saved-host-actions'
+import { useDeviceList } from '@/hooks/use-device-trust'
 import { logFrontendError } from '@/lib/log-api'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { cn } from '@/lib/utils'
+import { useShownConnectionStore } from '@/stores/connection-status-store'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
 
-const WRITES_SWITCH_ID = 'remote-access-popover-writes'
-
-/** Title and body of the popover's status line, the same words as the status card. */
-function statusLine(
-  state: StatusCardState,
-  vars: { name: string; url: string; n: number; max: number }
-): { title: string; body: string } {
-  switch (state) {
-    case 'not-set-up':
-      return {
-        title: REMOTE_ACCESS_COPY['status.notSetUp.title'],
-        body: REMOTE_ACCESS_COPY['status.notSetUp.body']
-      }
-    case 'connecting':
-      return {
-        title: fillCopy('status.connecting.title', vars),
-        body: REMOTE_ACCESS_COPY['status.connecting.body']
-      }
-    case 'online':
-      return {
-        title: fillCopy('status.online.title', vars),
-        body: REMOTE_ACCESS_COPY['status.online.body']
-      }
-    case 'online-view-only':
-      return {
-        title: fillCopy('status.online.title', vars),
-        body: REMOTE_ACCESS_COPY['status.onlineViewOnly.body']
-      }
-    case 'online-changes':
-      return {
-        title: fillCopy('status.online.title', vars),
-        body: REMOTE_ACCESS_COPY['status.onlineChanges.body']
-      }
-    case 'online-web-only':
-      return {
-        title: fillCopy('status.online.title', vars),
-        body: fillCopy('status.onlineWebOnly.body', vars)
-      }
-    case 'signed-out':
-      return {
-        title: fillCopy('status.signedOut.title', vars),
-        body: REMOTE_ACCESS_COPY['status.signedOut.body']
-      }
-    case 'link-lost':
-      return {
-        title: fillCopy('status.linkLost.title', vars),
-        body: REMOTE_ACCESS_COPY['status.linkLost.body']
-      }
-    case 'limit':
-      return {
-        title: fillCopy('status.limit.title', vars),
-        body: fillCopy('status.limit.body', vars)
-      }
-    case 'admin-off':
-      return {
-        title: REMOTE_ACCESS_COPY['status.adminOff.title'],
-        body: REMOTE_ACCESS_COPY['status.adminOff.body']
-      }
-  }
-}
+/** The strip button's tooltip gap (`ToolStrip.Button`). */
+const TOOL_STRIP_TOOLTIP_OFFSET = 10
 
 function log(message: string): void {
   void logFrontendError({ level: 'info', source: 'RemoteAccessPopover', message })
 }
 
+const DOT_CLASS: Record<Exclude<RemoteAccessLamp, 'spinner' | 'none'>, string> = {
+  connection: 'bg-connection',
+  muted: 'bg-muted-foreground/50',
+  warning: 'bg-warning'
+}
+
+/** The button's 8px status dot; a spinner while connecting. */
+function ButtonDot({ lamp }: { lamp: RemoteAccessLamp }): React.JSX.Element {
+  if (lamp === 'spinner') return <Spinner size={8} decorative className="text-muted-foreground" />
+  return (
+    <span
+      aria-hidden="true"
+      data-lamp={lamp}
+      className={cn(
+        'size-2 shrink-0 rounded-full',
+        lamp === 'none' ? DOT_CLASS.muted : DOT_CLASS[lamp]
+      )}
+    />
+  )
+}
+
+interface RemoteButtonProps extends React.ComponentPropsWithoutRef<'button'> {
+  lamp: RemoteAccessLamp
+  label: string
+  asking: number
+}
+
 /**
- * The tool-strip Remote access popover (desktop, #2840 spec section 7): the
- * status line, the one share action, "Let my devices make changes", and the
- * way to the Remote access page. When remote access is off it starts the
- * guided setup flow. The web address form lives on the page only.
+ * The tool strip's labelled Remote button: the status dot over "Remote".
+ * Devices asking to join add their count; the button's name and tooltip
+ * read "Remote · 1 asking". It replaces Switch host, Show server QR code and
+ * the connection dot. As wide as the strip, so the 12px label fits.
+ */
+const RemoteButton = forwardRef<HTMLButtonElement, RemoteButtonProps>(function RemoteButton(
+  { lamp, label, asking, className, ...props },
+  ref
+) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          ref={ref}
+          type="button"
+          aria-label={label}
+          data-testid="remote-button"
+          data-lamp={lamp}
+          className={cn(
+            QUIET_ICON_BUTTON_CLASS,
+            'relative w-11 shrink-0 flex-col gap-1 rounded-lg py-1.5 data-[state=open]:bg-foreground/[0.06] data-[state=open]:text-foreground',
+            className
+          )}
+          {...props}
+        >
+          <ButtonDot lamp={lamp} />
+          <span aria-hidden="true" className="text-2xs leading-4">
+            {REMOTE_ACCESS_COPY['remote.button']}
+          </span>
+          {asking > 0 && (
+            <CountBadge
+              count={asking}
+              max={9}
+              data-testid="remote-button-asking"
+              className="absolute -top-[3px] -right-1 h-4 min-w-4 text-4xs"
+            />
+          )}
+        </button>
+      </TooltipTrigger>
+      <RailHoverTooltipContent label={label} side="left" sideOffset={TOOL_STRIP_TOOLTIP_OFFSET} />
+    </Tooltip>
+  )
+})
+
+/**
+ * Remote (build contract 2026-12-18, slice A): one button for both
+ * directions. Share this computer says its one status line and action, lets a
+ * device that asks in (Allow, full control · View only · Deny) and connects a
+ * device; Open another computer lists your computers, renames, archives and
+ * removes the saved ones, and adds one. The Rune twin is
+ * `remote_access_popover_view.rs`.
  */
 export function RemoteAccessPopover(): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const [addOpen, setAddOpen] = useState(false)
   const summary = useRemoteAccessSummary()
-  const hostWrites = useHostRemoteWrites(open)
-  const writesOn = effectiveHostWrites(summary.remotePolicy, hostWrites)
-  const writes = useSetHostRemoteWrites()
-  const loading = useTroupeConnectStore((s) => s.loading || s.linkingHost)
+  const busy = useTroupeConnectStore((s) => s.loading || s.linkingHost)
+  const control = useShownConnectionStore((s) => s.controlChannel)
+  const terminal = useShownConnectionStore((s) => s.terminalChannel)
+  const picker = useHostPicker(open)
+  const hostActions = useSavedHostActions(open, picker)
+  const devices = useDeviceList({
+    enabled: summary.isDesktop || summary.admitsWrites,
+    remotePolicy: summary.remotePolicy
+  })
 
-  const input: StatusCardInput = {
+  // The desktop app talks to its own computer over IPC: always live.
+  const link = summary.isDesktop ? 'live' : remoteLink(control, terminal)
+  const card = statusCardState({
     adminOff: summary.adminOff,
     signedIn: summary.signedIn,
     linked: summary.linked,
@@ -117,18 +152,20 @@ export function RemoteAccessPopover(): React.JSX.Element {
     linkLost: summary.linkLost,
     limitReached: summary.limit !== null,
     webUrl: summary.webUrl,
-    hostWrites: writesOn
-  }
-  const state = statusCardState(input)
-  const online = state.startsWith('online')
-  const { title, body } = statusLine(state, {
-    name: summary.name,
-    url: summary.webUrl ?? '',
-    n: summary.limit?.n ?? 0,
-    max: summary.limit?.max ?? 0
+    hostWrites: null
   })
-  const adminViewOnly = summary.remotePolicy === 'view-only'
-  const showWrites = state !== 'not-set-up' && state !== 'admin-off'
+  const share = shareState(card, link)
+  const requests = joinRequests(devices.devices, devices.pendingApprovalCodes)
+  const button = remoteButton(share, requests.length)
+  const line = shareLine(share, {
+    name: summary.name,
+    windowName: picker.activeHostLabel,
+    webUrl: summary.linked ? null : summary.webUrl,
+    limit: summary.limit
+  })
+  const others = picker.visibleHosts.filter((host) => host.id !== picker.activeId)
+  const saved = others.length > 0 || picker.archivedHosts.length > 0
+  const listed = summary.signedIn || saved ? picker.visibleHosts : []
 
   const openPage = (intent?: RemoteAccessPageIntent): void => {
     setOpen(false)
@@ -138,160 +175,152 @@ export function RemoteAccessPopover(): React.JSX.Element {
     useSettingsModalStore.getState().openApp(REMOTE_ACCESS_PAGE_ID)
   }
 
-  const startSetup = (): void => {
-    setOpen(false)
-    openRemoteAccessSetup('popover')
+  const onRowAction = (host: DisplayHost, action: HostRowAction): void => {
+    switch (action) {
+      case 'rename':
+        log('renames a computer')
+        hostActions.startRename(host)
+        return
+      case 'archive':
+        log(host.archived ? 'unarchives a computer' : 'archives a computer')
+        void hostActions.toggleArchive(host.id, host.archived)
+        return
+      case 'remove': {
+        const record = picker.hosts.find((entry) => entry.id === host.id)
+        if (!record) return
+        // The confirm asks over the window, as Add a computer's sheet does.
+        setOpen(false)
+        log('asks to remove a computer')
+        hostActions.requestRemove(record)
+        return
+      }
+    }
   }
 
-  const openOnAnotherDevice = (): void => {
-    setOpen(false)
-    // Linked: the flow's last step shows the QR for app.usetroupe.dev/c/{hostId}.
-    // A web address alone needs a paired device, which the page's Add a device sheet makes.
-    if (summary.linked) openRemoteAccessSetup('popover', { startStep: 'open' })
-    else openPage({ kind: 'add-device' })
+  const onAction = (action: ShareAction): void => {
+    switch (action) {
+      case 'set-up':
+      case 'sign-in':
+        setOpen(false)
+        log(action === 'set-up' ? 'Set up' : 'Sign in again')
+        openRemoteAccessSetup('popover')
+        return
+      case 'link-again':
+        log('Link again')
+        void useTroupeConnectStore.getState().linkCurrentHost({ displayName: summary.name })
+        return
+      case 'limit':
+        openPage({ kind: 'focus', anchor: REMOTE_ACCESS_ANCHORS.computers })
+        return
+    }
   }
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (next) void useTroupeConnectStore.getState().initialize()
-      }}
-    >
-      <PopoverTrigger asChild>
-        <ToolStrip.Button
-          label={REMOTE_ACCESS_COPY['page.title']}
-          aria-label={REMOTE_ACCESS_COPY['page.title']}
-          className="data-[state=open]:bg-foreground/[0.06] data-[state=open]:text-foreground"
-          icon={<Monitor size={14} aria-hidden className={cn(online && 'text-connection')} />}
-          badge={online ? <span className="sr-only">{title}</span> : undefined}
-        />
-      </PopoverTrigger>
-      <PopoverContent
-        side="left"
-        align="end"
-        className="w-80 p-3"
-        data-testid="remote-access-popover"
-        data-state-name={state}
+    <>
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next)
+          if (next) {
+            log('opened')
+            void useTroupeConnectStore.getState().initialize()
+          }
+        }}
       >
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-0.5 px-1">
-            <div className="flex items-center gap-2">
-              <Lamp lamp={statusCardLamp(input)} />
-              <span role="status" className="min-w-0 text-sm font-medium text-foreground">
-                {title}
+        <PopoverTrigger asChild>
+          <RemoteButton lamp={button.lamp} label={button.label} asking={requests.length} />
+        </PopoverTrigger>
+        <PopoverContent
+          side="left"
+          align="end"
+          className="w-96 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-0"
+          data-testid="remote-popover"
+          data-share={share}
+          aria-label={REMOTE_ACCESS_COPY['popover.title']}
+          onEscapeKeyDown={(event) => {
+            // Escape in a rename cancels it and keeps the list open.
+            if (!hostActions.rename.id) return
+            event.preventDefault()
+            hostActions.rename.cancel()
+          }}
+        >
+          <header className="flex items-center justify-between gap-3 border-b-[0.5px] border-border px-4 py-3">
+            <h2 className="text-sm font-semibold text-foreground">
+              {REMOTE_ACCESS_COPY['popover.title']}
+            </h2>
+            {summary.login && (
+              <span className="truncate text-xs text-muted-foreground">
+                {fillCopy('account.login', { login: summary.login })}
               </span>
-              {summary.e2eeOnly && online && (
-                <Lock
-                  size={12}
-                  aria-label={REMOTE_ACCESS_COPY['computers.lock']}
-                  className="shrink-0 text-muted-foreground"
-                />
-              )}
-            </div>
-            <span className="text-xs text-muted-foreground">
-              {body}
-              {state === 'limit' && (
-                <>
-                  {' '}
-                  <InlineLink
-                    onClick={() =>
-                      openPage({ kind: 'focus', anchor: REMOTE_ACCESS_ANCHORS.computers })
+            )}
+          </header>
+          <RemoteShareSection
+            line={line}
+            share={
+              summary.isDesktop && share === 'shared' && summary.linked
+                ? {
+                    on: true,
+                    disabled: busy,
+                    onChange: (on) => {
+                      log(`Share this computer -> ${on}`)
+                      const connect = useTroupeConnectStore.getState()
+                      if (on) void connect.linkCurrentHost({ displayName: summary.name })
+                      else void connect.unlinkCurrentHost()
                     }
-                  >
-                    {REMOTE_ACCESS_COPY['status.limit.link']}
-                  </InlineLink>
-                </>
-              )}
-            </span>
-          </div>
-
-          {state === 'not-set-up' && (
-            <Button type="button" size="sm" className="w-full" onClick={startSetup}>
-              {REMOTE_ACCESS_COPY['status.notSetUp.action']}
-            </Button>
-          )}
-          {state === 'signed-out' && (
-            <Button
-              type="button"
-              size="sm"
-              className="w-full"
-              disabled={loading}
-              onClick={startSetup}
-            >
-              {REMOTE_ACCESS_COPY['status.signedOut.action']}
-            </Button>
-          )}
-          {state === 'link-lost' && (
-            <Button
-              type="button"
-              size="sm"
-              className="w-full"
-              disabled={loading}
-              onClick={() => {
-                log('Link again')
-                void useTroupeConnectStore.getState().linkCurrentHost({ displayName: summary.name })
-              }}
-            >
-              {REMOTE_ACCESS_COPY['status.linkLost.action']}
-            </Button>
-          )}
-          {online && (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="w-full"
-              onClick={openOnAnotherDevice}
-            >
-              <QrCode size={12} aria-hidden="true" />
-              {REMOTE_ACCESS_COPY['status.openOnAnotherDevice']}
-            </Button>
-          )}
-
-          {showWrites && (
-            <div className="flex items-center justify-between gap-3 px-1">
-              <label htmlFor={WRITES_SWITCH_ID} className="min-w-0 flex-1">
-                <span className="block text-sm text-foreground">
-                  {REMOTE_ACCESS_COPY['devices.writes']}
-                </span>
-                <span className="mt-0.5 block text-xs text-muted-foreground">
-                  {adminViewOnly
-                    ? REMOTE_ACCESS_COPY['devices.writes.adminViewOnly']
-                    : (writes.error ?? REMOTE_ACCESS_COPY['popover.writes.description'])}
-                </span>
-              </label>
-              <Switch
-                id={WRITES_SWITCH_ID}
-                checked={writesOn === true}
-                disabled={
-                  summary.remotePolicy !== 'unrestricted' ||
-                  hostWrites === null ||
-                  writes.saving ||
-                  Boolean(writes.unavailableReason)
-                }
-                onCheckedChange={(allow) => {
-                  log(`Let my devices make changes -> ${allow}`)
-                  void writes.setAllowWrites(allow)
-                }}
-              />
-            </div>
-          )}
-
-          <div className="border-t-[0.5px] border-border pt-2">
+                  }
+                : null
+            }
+            requests={requests}
+            busyDeviceIds={devices.busyDeviceIds}
+            requestError={devices.actionError}
+            fullControlAllowed={summary.remotePolicy !== 'view-only'}
+            actionDisabled={busy && line.action?.kind !== 'set-up'}
+            showConnectDevice={share === 'shared'}
+            onAction={onAction}
+            onAllow={(deviceId, access) => {
+              log(`allows a device (${access})`)
+              void devices.allowDevice(deviceId, access)
+            }}
+            onDeny={(deviceId) => {
+              log('denies a device')
+              void devices.reject(deviceId)
+            }}
+            onConnectDevice={() => openPage({ kind: 'add-device' })}
+          />
+          <RemoteOpenSection
+            hosts={listed}
+            archived={picker.archivedHosts}
+            activeId={picker.activeId}
+            openingHostId={picker.openingDesktopHostId}
+            actionError={picker.actionError}
+            rename={hostActions.rename}
+            onRowAction={onRowAction}
+            onOpen={(host) => {
+              log('opens another computer')
+              void picker.selectHost(host, { close: () => setOpen(false) })
+            }}
+            onAddComputer={() => {
+              setOpen(false)
+              log('opens Add a computer')
+              setAddOpen(true)
+            }}
+          />
+          <div className="border-t-[0.5px] border-border px-2 py-1.5">
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="w-full"
+              className="w-full justify-start"
               onClick={() => openPage()}
             >
               {REMOTE_ACCESS_COPY['popover.settings']}
             </Button>
           </div>
-        </div>
-      </PopoverContent>
-    </Popover>
+        </PopoverContent>
+      </Popover>
+
+      <AddComputerDialog open={addOpen} onOpenChange={setAddOpen} />
+      {hostActions.removeConfirm}
+    </>
   )
 }

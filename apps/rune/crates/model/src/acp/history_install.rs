@@ -645,3 +645,7 @@ fn restored_turn_error(turn: Option<&Value>) -> (Option<String>, Option<f64>) {
     let shown = super::agents::describe_provider_failure(provider, &message).unwrap_or(message);
     (Some(shown), code)
 }
+
+#[cfg(test)]
+#[path = "commands_props_tests.rs"]
+mod commands_props_tests;

@@ -202,6 +202,7 @@ fn long_field_title_wraps_within_narrow_width() {
             keeps_notes: |_, _| false,
             has_selection: |_, _| false,
             save_selection: |_, _| false,
+            chat_scope: |_, _| None,
             exit_select: |_| {},
         };
         let hooks = Hooks {

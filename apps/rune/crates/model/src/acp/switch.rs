@@ -282,6 +282,11 @@ impl State {
             "switching".into(),
             json!({ "toConfigId": to_config_id, "status": "pending" }),
         );
+        // A quick chat is not warmed: the host refuses a temporary session in
+        // the quick-chat folder, so the armed composer shows the options cache.
+        if session.rest.get("kind").and_then(Value::as_str) == Some("quick") {
+            return Ok(true);
+        }
         // The TypeScript warm-up throws on a chat with no folder, after the
         // switch armed; the caller sees the arm fail.
         let Some(cwd) = session.rest.get("cwd").and_then(Value::as_str) else {

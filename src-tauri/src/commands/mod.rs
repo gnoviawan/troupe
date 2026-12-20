@@ -98,6 +98,7 @@ pub mod remote;
 pub mod search;
 pub(crate) mod search_dirs;
 pub(crate) mod search_file_hits;
+pub(crate) mod search_rank;
 pub mod ssh;
 pub mod terminal;
 pub mod workspace;
@@ -147,6 +148,9 @@ mod search_dirs_tests;
 
 #[cfg(test)]
 mod search_file_hits_tests;
+
+#[cfg(test)]
+mod search_rank_tests;
 
 #[cfg(test)]
 mod forwarder_teardown_tests;

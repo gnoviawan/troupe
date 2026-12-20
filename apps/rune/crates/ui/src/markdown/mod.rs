@@ -30,6 +30,8 @@ mod fences_tests;
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]
+mod links_props_tests;
+#[cfg(test)]
 mod mermaid_tests;
 #[cfg(test)]
 mod rendered_tests;

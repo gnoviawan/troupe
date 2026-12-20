@@ -71,10 +71,10 @@ function defaultReadyAgent(): SupportedAcpAgentEntry {
   return pickDefaultSupportedAgent(entries) ?? entries[0]
 }
 
-/** First supported entry (alphabetical) — the web fallback default. */
+/** First ready supported entry (alphabetical) — the web fallback default. */
 function firstSupportedAgent(): SupportedAcpAgentEntry {
   const entries = buildSupportedAcpAgents([], 'windows-x86_64')
-  return entries[0]
+  return entries.find((entry) => entry.status === 'ready') ?? entries[0]
 }
 
 /**
@@ -1565,7 +1565,7 @@ describe('AgentLauncher ACP new thread', () => {
         projectId: 'p1',
         cwd: '/work',
         program: 'npx',
-        args: ['-y', '@agentclientprotocol/codex-acp@2.13.0', '--login'],
+        args: ['-y', '@agentclientprotocol/codex-acp@2.16.1', '--login'],
         kind: 'shell',
         env: { DEVIN_AUTH: '1' }
       })
@@ -2466,7 +2466,7 @@ describe('AgentLauncher ACP new thread', () => {
 
   it('shows supported ACP agents when no configs are persisted', async () => {
     // #840: the web default is a CONFIGURED agent — with none persisted the
-    // picker falls back to the first supported entry instead of the
+    // picker falls back to the first ready supported entry instead of the
     // catalog-derived Codex (the desktop preferred default).
     const fallbackEntry = firstSupportedAgent()
     renderLauncher()

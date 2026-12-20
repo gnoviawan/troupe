@@ -15,7 +15,7 @@ use crate::acp::manager::{HostMove, LaunchRecipe};
 use crate::acp::{AcpManager, LaunchChat, SpawnScope};
 use crate::logging::redact_session_id;
 use crate::web::prompt_turn::{
-    accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest,
+    accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest, TurnOrigin,
 };
 use crate::web::WsRelaySink;
 
@@ -139,9 +139,15 @@ pub(crate) async fn relaunch(
     old_agent: Option<&AgentId>,
     label: &str,
 ) -> Result<Relaunch, String> {
-    let recipe = acp
+    let mut recipe = acp
         .launch_recipe(session_id)
         .ok_or_else(|| "the host has no launch recipe for this chat".to_string())?;
+    // A crew chat moves into its member's home, or its parked folder once
+    // the member was let go: the folder it launched in has moved away.
+    let crew = crate::crew::reopen_home(&session_id.0, &recipe.cwd).await?;
+    if let Some(crew) = &crew {
+        recipe.cwd.clone_from(&crew.cwd);
+    }
     if let Some(holder) = live_owner(acp, session_id, old_agent).await {
         return Ok(Relaunch::HeldElsewhere(holder));
     }
@@ -159,7 +165,12 @@ pub(crate) async fn relaunch(
         )
         .await?;
     // `release` stops the old agent. The other supervisor may then forget the
-    // stored recipe. Reopen from the copy taken before that stop.
+    // stored recipe. Reopen from the copy taken before that stop, unless the
+    // crew member the folder was worked out for was let go meanwhile.
+    if let Some(Err(reason)) = crew.as_ref().map(crate::crew::CrewReopen::verify) {
+        let _ = acp.kill(&spawned.agent_id).await;
+        return Err(reason);
+    }
     reopen(acp, moving, &spawned.agent_id, session_id, &recipe, label).await?;
     Ok(Relaunch::Done(spawned.agent_id))
 }
@@ -213,7 +224,7 @@ async fn release(
         .map_err(|error| format!("the chat did not close on its old agent ({error})"))
 }
 
-async fn reopen(
+pub(crate) async fn reopen(
     acp: &AcpManager,
     moving: &HostMove,
     agent_id: &AgentId,
@@ -221,6 +232,13 @@ async fn reopen(
     recipe: &LaunchRecipe,
     label: &str,
 ) -> Result<(), String> {
+    // The chat's saved MCP selection wins over the list its last launch
+    // used: the user may have changed it since (`set_chat_mcp_servers`). A
+    // chat with no saved selection keeps the recipe's list.
+    let mcp_servers = acp
+        .mcp_servers_for_chat(&session_id.0, Some(agent_id))
+        .await
+        .or_else(|| recipe.mcp_servers.clone());
     let resumed = acp
         .resume_session_in_move(
             moving,
@@ -228,7 +246,7 @@ async fn reopen(
             session_id.clone(),
             recipe.cwd.clone(),
             recipe.additional_directories.clone(),
-            recipe.mcp_servers.clone(),
+            mcp_servers.clone(),
         )
         .await;
     let Err(resume_error) = resumed else {
@@ -245,7 +263,7 @@ async fn reopen(
         session_id.clone(),
         recipe.cwd.clone(),
         recipe.additional_directories.clone(),
-        recipe.mcp_servers.clone(),
+        mcp_servers,
     )
     .await
     .map(|_| ())
@@ -270,6 +288,7 @@ pub(crate) async fn send_notice(
         content: blocks.clone(),
         record_content: blocks,
         turn_id: Some(format!("{label}-{}", uuid::Uuid::new_v4())),
+        origin: TurnOrigin::Host,
     };
     match accept_prompt_turn(acp, relay, request).await {
         Ok(PromptAdmission::Running(running)) => {

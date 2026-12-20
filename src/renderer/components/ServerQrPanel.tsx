@@ -34,8 +34,8 @@ export interface ServerQrPanelProps {
 }
 
 /**
- * Shared pairing QR panel — mounted inside `ServerQrPopover` (tool strip),
- * `ServerSection` (Settings → About on web), and `DevicesSection` (desktop).
+ * Shared pairing QR panel — mounted in Remote access's Add a device sheet
+ * (`AddDeviceSheet`), which the Remote popover's Connect a device opens.
  *
  * Every QR and copyable link comes from `pairing.create` (single-use, short
  * expiry, auto-regenerating on expiry). The `#pair=` fragment rides only in

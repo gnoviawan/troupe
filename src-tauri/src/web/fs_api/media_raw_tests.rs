@@ -298,3 +298,118 @@ async fn fresh_auth_directory_protects_only_exact_secrets_before_challenges() {
         }
     }
 }
+
+async fn get_query(app: Router, query: &str) -> axum::response::Response {
+    app.oneshot(
+        Request::builder()
+            .uri(format!("/fs/raw?{query}"))
+            .body(Body::empty())
+            .expect("request"),
+    )
+    .await
+    .expect("response")
+}
+
+async fn get_window(
+    dir: &tempfile::TempDir,
+    path: &str,
+    offset: u64,
+    length: u64,
+) -> axum::response::Response {
+    get_query(
+        app(dir.path(), None),
+        &format!("path={path}&offset={offset}&length={length}"),
+    )
+    .await
+}
+
+fn path_param(path: &std::path::Path) -> String {
+    url::form_urlencoded::byte_serialize(path.to_str().expect("utf8").as_bytes()).collect()
+}
+
+async fn body_bytes(resp: axum::response::Response) -> Vec<u8> {
+    to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .expect("body")
+        .to_vec()
+}
+
+#[tokio::test]
+async fn serves_byte_windows_with_their_content_range() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("clip.webm");
+    std::fs::write(&file, b"0123456789").expect("write");
+    let path = path_param(&file);
+
+    let first = get_window(&dir, &path, 0, 4).await;
+    assert_eq!(first.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(first.headers()["content-range"], "bytes 0-3/10");
+    assert_eq!(first.headers()["content-type"], "video/webm");
+    assert_eq!(first.headers()["content-length"], "4");
+    assert_eq!(body_bytes(first).await, b"0123");
+
+    let tail = get_window(&dir, &path, 8, 4).await;
+    assert_eq!(tail.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(tail.headers()["content-range"], "bytes 8-9/10");
+    assert_eq!(body_bytes(tail).await, b"89");
+
+    let past = get_window(&dir, &path, 10, 4).await;
+    assert_eq!(past.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(past.headers()["content-range"], "bytes */10");
+}
+
+#[tokio::test]
+async fn a_window_holding_the_whole_file_answers_200() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("chart.png");
+    std::fs::write(&file, b"png").expect("write");
+
+    let resp = get_query(
+        app(dir.path(), None),
+        &format!("path={}&offset=0&length=2097152", path_param(&file)),
+    )
+    .await;
+
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp.headers().get("content-range").is_none());
+    assert_eq!(body_bytes(resp).await, b"png");
+}
+
+#[tokio::test]
+async fn refuses_a_half_or_empty_window() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("chart.png");
+    std::fs::write(&file, b"png").expect("write");
+    let path = path_param(&file);
+
+    for query in [
+        format!("path={path}&offset=0"),
+        format!("path={path}&length=4"),
+        format!("path={path}&offset=0&length=0"),
+    ] {
+        let resp = get_query(app(dir.path(), None), &query).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{query}");
+        assert_eq!(json_body(resp).await["code"], "INVALID_PATH", "{query}");
+    }
+}
+
+#[tokio::test]
+async fn refuses_every_window_of_a_file_over_the_cap() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("huge.png");
+    std::fs::File::create(&file)
+        .expect("create")
+        .set_len(25 * 1024 * 1024 + 1)
+        .expect("sparse length");
+
+    let resp = get_query(
+        app(dir.path(), None),
+        &format!("path={}&offset=0&length=4", path_param(&file)),
+    )
+    .await;
+
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let body = json_body(resp).await;
+    assert_eq!(body["code"], "FILE_TOO_LARGE");
+    assert_eq!(body["size"], 25 * 1024 * 1024 + 1);
+}

@@ -3,17 +3,18 @@ import type {
   DeviceAccess,
   DevicePublic
 } from '@shared/types/generated/protocol'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  _resetDeviceTrustStoreForTesting,
-  recordPendingApprovalCode
-} from '@/hooks/use-device-trust'
-import type { AcpTransport } from '@/lib/acp-transport'
+import { _resetDeviceTrustStoreForTesting } from '@/hooks/use-device-trust'
+import { type AcpTransport, AcpTransportError } from '@/lib/acp-transport'
 import type { FleetHostRecord } from '@/lib/troupe-connect/client'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { useRemoteStatusStore } from '@/stores/remote-status-store'
-import { newestJoinedDevice, SetupRemoteAccessDialog } from './SetupRemoteAccessDialog'
+import {
+  RemoteAccessSetupHost,
+  SetupRemoteAccessDialog,
+  setupPhoneState
+} from './SetupRemoteAccessDialog'
 import {
   closeRemoteAccessSetup,
   SETUP_RESUME_KEY,
@@ -27,13 +28,16 @@ vi.mock('qrcode.react', () => ({
   QRCodeSVG: ({ value }: { value: string }) => <div data-testid="qr-value" data-value={value} />
 }))
 
+const { desktop } = vi.hoisted(() => ({ desktop: { current: true } }))
 vi.mock('@/lib/tauri-runtime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/tauri-runtime')>()),
-  isTauriContext: () => true
+  isTauriContext: () => desktop.current
 }))
 
-const { hostWritesRef, setAllowWrites } = vi.hoisted(() => ({
+const { hostWritesRef, writesSavingRef, setAllowWrites } = vi.hoisted(() => ({
   hostWritesRef: { current: false as boolean | null },
+  /** A change to "Let my devices make changes" is out from this window. */
+  writesSavingRef: { current: false },
   setAllowWrites: vi.fn(async (_allow: boolean) => true)
 }))
 const { remoteStart } = vi.hoisted(() => ({ remoteStart: vi.fn() }))
@@ -44,7 +48,7 @@ vi.mock('@/hooks/use-host-remote-writes', () => ({
   withDesktopRemoteLock: <T,>(run: () => Promise<T>) => run(),
   useHostRemoteWrites: () => hostWritesRef.current,
   useSetHostRemoteWrites: () => ({
-    saving: false,
+    saving: writesSavingRef.current,
     error: null,
     unavailableReason: null,
     setAllowWrites
@@ -121,27 +125,65 @@ function connect(over: {
   })
 }
 
-function deviceTransport(list: () => DevicePublic[]): Partial<AcpTransport> & {
-  approveDevice: ReturnType<typeof vi.fn>
-} {
+const reachable = (): void =>
+  connect({ signedIn: true, host: { linked: true, relayConnected: true } })
+
+/** A first setup: signed in on an unlinked computer, which the dialog's link links (relay up). */
+function linksHere(): void {
+  connect({ signedIn: true })
+  actions.linkCurrentHost.mockImplementationOnce(async () => {
+    useTroupeConnectStore.setState({ hostStatus: { ...HOST, linked: true, relayConnected: true } })
+    return true
+  })
+}
+
+function phoneDevice(over: Partial<DevicePublic> = {}): DevicePublic {
   return {
-    listDevices: vi.fn(async () => list()),
-    approveDevice: vi.fn(async (id: string, _code: string, access: DeviceAccess) => ({
-      ...list().find((d) => d.id === id)!,
-      access,
-      changesRequested: false
-    })),
-    getAuthenticatedDeviceId: () => null,
-    getAuthenticatedDeviceAccess: () => null,
-    onEvent: () => () => {}
+    id: 'pixel',
+    name: 'Pixel 8',
+    platform: 'Android',
+    firstSeen: Date.now(),
+    lastSeen: Date.now(),
+    access: 'view-only',
+    approval: 'pending',
+    revoked: false,
+    origin: 'connect',
+    ...over
   }
 }
 
+/** The host's device list, changed by the calls the dialog makes, and its live events. */
+function host(initial: DevicePublic[] = []) {
+  let devices = initial
+  const handlers = new Map<string, (payload: unknown) => void>()
+  const update = (id: string, change: Partial<DevicePublic>): DevicePublic => {
+    devices = devices.map((d) => (d.id === id ? { ...d, ...change } : d))
+    return devices.find((d) => d.id === id)!
+  }
+  const transport = {
+    listDevices: vi.fn(async () => devices),
+    approveDevice: vi.fn(async (id: string, _code: string, access: DeviceAccess) =>
+      update(id, { approval: 'approved', access })
+    ),
+    setDeviceAccess: vi.fn(async (id: string, access: DeviceAccess) => update(id, { access })),
+    rejectDevice: vi.fn(async (id: string) => update(id, { approval: 'rejected' })),
+    getAuthenticatedDeviceId: () => null,
+    getAuthenticatedDeviceAccess: () => null,
+    onEvent: (name: string, handler: (payload: unknown) => void) => {
+      handlers.set(name, handler)
+      return () => handlers.delete(name)
+    }
+  }
+  /** A phone signs in and asks to join, showing `code`. */
+  const asks = (device: DevicePublic, code: string): void => {
+    devices = [...devices, device]
+    act(() => handlers.get('device.paired')?.({ device, approvalCode: code }))
+  }
+  return { transport: transport as Partial<AcpTransport> & typeof transport, asks }
+}
+
 function renderFlow(
-  props: {
-    startStep?: 'sign-in' | 'access' | 'open' | null
-    transport?: Partial<AcpTransport>
-  } = {}
+  props: { startStep?: 'sign-in' | 'open' | null; transport?: Partial<AcpTransport> } = {}
 ): { onClose: ReturnType<typeof vi.fn> } {
   const onClose = vi.fn()
   render(
@@ -149,18 +191,37 @@ function renderFlow(
       open
       startStep={props.startStep ?? null}
       onClose={onClose}
-      transport={props.transport ?? deviceTransport(() => [])}
+      transport={props.transport ?? host().transport}
     />
   )
   return { onClose }
 }
 
 const dialog = (): HTMLElement => screen.getByTestId('remote-access-setup')
+const stepLine = (text: string): HTMLElement =>
+  within(dialog()).getByText(text, { selector: 'span' })
+const WAITING = 'Waiting for your phone. This updates by itself.'
 
-describe('Set up remote access (#2840 spec section 3.2)', () => {
+/** The dialog's Tab stops in order, by the words a user reads on each. */
+function tabOrder(): string[] {
+  return [...dialog().querySelectorAll<HTMLElement>('input, button, a[href]')]
+    .filter((el) => !el.hasAttribute('disabled'))
+    .map(
+      (el) =>
+        el.getAttribute('aria-label') ??
+        (el.id ? document.querySelector(`label[for="${el.id}"]`)?.textContent : null) ??
+        el.querySelector('span.block')?.textContent ??
+        el.textContent ??
+        ''
+    )
+}
+
+describe('Set up remote access: two steps, then allow on join', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    desktop.current = true
     hostWritesRef.current = false
+    writesSavingRef.current = false
     setAllowWrites.mockResolvedValue(true)
     remoteStart.mockImplementation(async ({ allowWrites }: { allowWrites: boolean }) => ({
       success: true,
@@ -180,18 +241,84 @@ describe('Set up remote access (#2840 spec section 3.2)', () => {
       }
     })
   })
+  afterEach(() => vi.restoreAllMocks())
 
   describe('step 1: sign in', () => {
-    it('signed out: Step 1 of 3, Open {name} from anywhere, and Sign in with GitHub', () => {
+    it("signed out: Step 1 of 2, the computer's name to edit, and Sign in with GitHub", () => {
       connect({})
       renderFlow()
       expect(dialog()).toHaveAttribute('data-step', 'sign-in')
-      expect(within(dialog()).getByText('Step 1 of 3', { selector: 'span' })).toBeInTheDocument()
+      expect(stepLine('Step 1 of 2')).toBeInTheDocument()
       expect(screen.getByRole('heading', { name: 'Open HOME from anywhere' })).toBeInTheDocument()
       expect(dialog()).toHaveTextContent(
-        'Sign in with GitHub to reach this computer from your phone or another computer. Traffic between them is end-to-end encrypted.'
+        "Sign in with GitHub so your phone and your other computers can find HOME. Connections are end-to-end encrypted, and GitHub is only used to know it's you."
       )
+      expect(screen.getByLabelText("This computer's name")).toHaveValue('HOME')
+      expect(screen.getByLabelText("This computer's name")).toHaveFocus()
+      expect(tabOrder()).toEqual([
+        "This computer's name",
+        'Sign in with GitHub',
+        'Not now',
+        'I run my own server',
+        'Close'
+      ])
       expect(actions.initialize).toHaveBeenCalled()
+    })
+
+    it('Enter in the name field signs in, and the computer links under the typed name', async () => {
+      connect({})
+      renderFlow()
+      const field = screen.getByLabelText("This computer's name")
+      fireEvent.change(field, { target: { value: 'studio' } })
+      fireEvent.submit(field.closest('form')!)
+      expect(actions.signInViaSystemBrowser).toHaveBeenCalled()
+      act(() => useTroupeConnectStore.setState({ session: SESSION }))
+      await waitFor(() =>
+        expect(actions.linkCurrentHost).toHaveBeenCalledWith({ displayName: 'studio' })
+      )
+    })
+
+    it('signed in before the host status arrives: links under its name, not "This computer"', async () => {
+      // A web sign-in's return, or a saved session landing on #setup=remote-access.
+      connect({ signedIn: true })
+      useTroupeConnectStore.setState({ hostStatus: null })
+      renderFlow()
+      expect(actions.linkCurrentHost).not.toHaveBeenCalled()
+      act(() => useTroupeConnectStore.setState({ hostStatus: HOST }))
+      await waitFor(() => expect(actions.linkCurrentHost).toHaveBeenCalled())
+      expect(actions.linkCurrentHost.mock.calls).toEqual([[{ displayName: 'HOME' }]])
+    })
+
+    it('a name typed before a web sign-in redirect is kept, and the computer links under it on return', async () => {
+      window.sessionStorage.clear()
+      desktop.current = false
+      // jsdom does not navigate; the redirect is only its remembered state.
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      connect({})
+      useTroupeConnectStore.setState({
+        meta: {
+          connectPublicUrl: 'https://connect.usetroupe.dev',
+          appPublicUrl: window.location.origin,
+          issuerPublicSpki: 's',
+          defaultMaxHosts: 3,
+          proMaxHosts: 15,
+          devAuthEnabled: false
+        }
+      })
+      renderFlow()
+      fireEvent.change(screen.getByLabelText("This computer's name"), {
+        target: { value: 'studio' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in with GitHub' }))
+
+      // The page comes back signed in, and the flow opens again.
+      cleanup()
+      useRemoteAccessSetupStore.setState({ open: false, startStep: null, source: null })
+      connect({ signedIn: true })
+      render(<RemoteAccessSetupHost />)
+      await waitFor(() => expect(actions.linkCurrentHost).toHaveBeenCalled())
+      expect(actions.linkCurrentHost.mock.calls).toEqual([[{ displayName: 'studio' }]])
+      expect(screen.getByLabelText("This computer's name")).toHaveValue('studio')
     })
 
     it('waits for the browser with Cancel', async () => {
@@ -202,8 +329,8 @@ describe('Set up remote access (#2840 spec section 3.2)', () => {
       })
       renderFlow()
       fireEvent.click(screen.getByRole('button', { name: 'Sign in with GitHub' }))
-      expect(actions.signInViaSystemBrowser).toHaveBeenCalled()
       expect(await screen.findByText('Finish signing in in your browser…')).toBeInTheDocument()
+      expect(screen.queryByLabelText("This computer's name")).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
       expect(actions.cancelSignIn).toHaveBeenCalled()
     })
@@ -221,7 +348,6 @@ describe('Set up remote access (#2840 spec section 3.2)', () => {
       expect(link).toHaveAttribute('href', url)
       expect(link).toHaveAttribute('target', '_blank')
       expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-      expect(screen.getByText('Finish signing in in your browser…')).toBeInTheDocument()
       // The opened tab spent the single-use start ticket, so the link goes away.
       fireEvent.click(link)
       await waitFor(() =>
@@ -230,19 +356,17 @@ describe('Set up remote access (#2840 spec section 3.2)', () => {
       expect(screen.getByText('Finish signing in in your browser…')).toBeInTheDocument()
     })
 
-    it('opened while a sign-in started elsewhere still waits: Continue, and closing cancels it', async () => {
+    it('opened while a sign-in started elsewhere still waits, and Not now cancels it', () => {
       connect({})
-      const url = 'https://connect.usetroupe.dev/v1/auth/github/start?poll_ticket=t2'
-      useTroupeConnectStore.setState({ signingIn: true, signInContinueUrl: url })
+      useTroupeConnectStore.setState({ signingIn: true })
       renderFlow()
       expect(screen.getByText('Finish signing in in your browser…')).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: 'Continue to GitHub' })).toHaveAttribute('href', url)
       expect(screen.queryByRole('button', { name: 'Sign in with GitHub' })).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
       expect(actions.cancelSignIn).toHaveBeenCalled()
     })
 
-    it('D14: once signed in, this computer links automatically, then the flow moves on', async () => {
+    it('D14: once signed in, this computer links automatically, then step 2 shows', async () => {
       connect({ signedIn: true })
       actions.linkCurrentHost.mockImplementationOnce(async () => {
         useTroupeConnectStore.setState({ linkingHost: true })
@@ -259,9 +383,8 @@ describe('Set up remote access (#2840 spec section 3.2)', () => {
           hostStatus: { ...HOST, linked: true, relayConnected: true }
         })
       })
-      expect(
-        await screen.findByRole('heading', { name: 'What can your devices do?' })
-      ).toBeVisible()
+      expect(await screen.findByRole('heading', { name: 'Connect your phone' })).toBeVisible()
+      expect(stepLine('Step 2 of 2')).toBeInTheDocument()
       expect(actions.linkCurrentHost).toHaveBeenCalledTimes(1)
     })
 
@@ -291,10 +414,10 @@ describe('Set up remote access (#2840 spec section 3.2)', () => {
       expect(actions.clearError).toHaveBeenCalled()
     })
 
-    it('I run my own Troupe Connect server expands a URL field', () => {
+    it('I run my own server expands a URL field', () => {
       connect({})
       renderFlow()
-      fireEvent.click(screen.getByRole('button', { name: 'I run my own Troupe Connect server' }))
+      fireEvent.click(screen.getByRole('button', { name: 'I run my own server' }))
       fireEvent.change(screen.getByLabelText('Troupe Connect server'), {
         target: { value: 'https://connect.example.com' }
       })
@@ -302,131 +425,48 @@ describe('Set up remote access (#2840 spec section 3.2)', () => {
       expect(actions.saveConnectUrl).toHaveBeenCalledWith('https://connect.example.com')
     })
 
-    it('Not now cancels and never unlinks', () => {
-      connect({ signedIn: true, host: { linked: true } })
-      const { onClose } = renderFlow()
-      fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
-      expect(onClose).toHaveBeenCalled()
-      expect(actions.unlinkCurrentHost).not.toHaveBeenCalled()
-    })
-
-    it('Esc cancels at any step', () => {
+    it('Not now closes and never unlinks; Esc closes too', () => {
       connect({})
       const { onClose } = renderFlow()
+      fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+      expect(onClose).toHaveBeenCalledTimes(1)
       fireEvent.keyDown(dialog(), { key: 'Escape' })
-      expect(onClose).toHaveBeenCalled()
+      expect(onClose).toHaveBeenCalledTimes(2)
+      expect(actions.unlinkCurrentHost).not.toHaveBeenCalled()
     })
   })
 
-  describe('step 2: name and access', () => {
-    it('is where an already linked computer starts; Make changes is preselected', () => {
-      connect({ signedIn: true, host: { linked: true } })
+  describe('step 2: connect your phone', () => {
+    it('is where a linked computer starts: the QR, the three steps, and it waits', async () => {
+      reachable()
       renderFlow()
-      expect(dialog()).toHaveAttribute('data-step', 'access')
-      expect(within(dialog()).getByText('Step 2 of 3', { selector: 'span' })).toBeInTheDocument()
-      expect(screen.getByLabelText('Computer name')).toHaveValue('HOME')
-      expect(screen.getByRole('radio', { name: /Make changes/ })).toBeChecked()
-      expect(dialog()).toHaveTextContent(
-        'Prompt agents, run commands and edit files. You approve each new device once.'
+      expect(dialog()).toHaveAttribute('data-step', 'open')
+      expect(stepLine('Step 2 of 2')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Connect your phone' })).toBeInTheDocument()
+      expect(screen.getByTestId('qr-value')).toHaveAttribute(
+        'data-value',
+        'https://app.usetroupe.dev/c/host-local'
       )
-      expect(dialog()).toHaveTextContent('Watch chats and terminals, and browse files.')
+      const lines = within(dialog())
+        .getAllByRole('listitem')
+        .map((li) => li.textContent)
+      expect(lines).toEqual([
+        "1Point your phone's camera at the code, or open app.usetroupe.dev",
+        '2Sign in as @ana-dev',
+        '3Tap HOME'
+      ])
+      expect(await screen.findByText(WAITING)).toBeVisible()
+      expect(tabOrder()).toEqual(['Copy link', "I'll do this later", 'Close'])
+      expect(screen.queryByText('What can your devices do?')).toBeNull()
     })
 
-    it('Continue renames and sets Let my devices make changes, then shows the QR', async () => {
-      connect({ signedIn: true, host: { linked: true } })
-      renderFlow()
-      fireEvent.change(screen.getByLabelText('Computer name'), { target: { value: 'studio' } })
-      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-      await waitFor(() =>
-        expect(actions.updateCurrentHostSettings).toHaveBeenCalledWith({ displayName: 'studio' })
-      )
-      expect(setAllowWrites).toHaveBeenCalledWith(true)
-      expect(await screen.findByText('Step 3 of 3', { selector: 'span' })).toBeInTheDocument()
-      // Desktop: the relay runs with remote access, so setup starts it.
-      expect(remoteStart).toHaveBeenCalledWith({ allowWrites: true })
-      expect(useRemoteStatusStore.getState().status?.running).toBe(true)
-    })
-
-    it('a failed rename keeps step 2 with the error (#2859 review)', async () => {
-      connect({ signedIn: true, host: { linked: true } })
-      actions.updateCurrentHostSettings.mockImplementationOnce(async () => {
-        useTroupeConnectStore.setState({ error: 'Name taken' })
-      })
-      renderFlow()
-      fireEvent.change(screen.getByLabelText('Computer name'), { target: { value: 'studio' } })
-      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-      expect(await screen.findByText('Name taken')).toBeInTheDocument()
-      expect(dialog()).toHaveAttribute('data-step', 'access')
-      expect(screen.getByLabelText('Computer name')).toHaveValue('studio')
-      expect(setAllowWrites).not.toHaveBeenCalled()
-    })
-
-    it('a failed access change keeps step 2 (#2859 review)', async () => {
-      hostWritesRef.current = true
-      setAllowWrites.mockResolvedValueOnce(false)
-      connect({ signedIn: true, host: { linked: true } })
-      renderFlow()
-      fireEvent.click(screen.getByRole('radio', { name: /View only/ }))
-      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-      await waitFor(() => expect(setAllowWrites).toHaveBeenCalledWith(false))
-      expect(dialog()).toHaveAttribute('data-step', 'access')
-      expect(remoteStart).not.toHaveBeenCalled()
-    })
-
-    it('desktop: a refused start keeps step 2 with the reason', async () => {
-      remoteStart.mockResolvedValueOnce({ success: false, error: 'Port in use', code: 'X' })
-      connect({ signedIn: true, host: { linked: true } })
-      renderFlow()
-      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-      expect(await screen.findByText('Port in use')).toBeInTheDocument()
-      expect(dialog()).toHaveAttribute('data-step', 'access')
-    })
-
-    it('desktop: running remote access is not restarted by setup', async () => {
-      useRemoteStatusStore.setState((st) => ({
-        status: st.status ? { ...st.status, running: true } : st.status
-      }))
-      connect({ signedIn: true, host: { linked: true } })
-      renderFlow()
-      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-      await screen.findByText('Step 3 of 3', { selector: 'span' })
-      expect(remoteStart).not.toHaveBeenCalled()
-    })
-
-    it('View only leaves a view-only host alone', async () => {
-      connect({ signedIn: true, host: { linked: true } })
-      renderFlow()
-      fireEvent.click(screen.getByRole('radio', { name: /View only/ }))
-      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-      await screen.findByText('Step 3 of 3', { selector: 'span' })
-      expect(setAllowWrites).not.toHaveBeenCalled()
-      expect(actions.updateCurrentHostSettings).not.toHaveBeenCalled()
-    })
-
-    it('administrator view only: Make changes is disabled with the reason', () => {
-      useRemoteStatusStore.setState((s) => ({
-        status: s.status ? { ...s.status, remotePolicy: 'view-only' } : s.status
-      }))
-      connect({ signedIn: true, host: { linked: true } })
-      renderFlow()
-      expect(screen.getByRole('radio', { name: /Make changes/ })).toBeDisabled()
-      expect(screen.getByRole('radio', { name: /View only/ })).toBeChecked()
-      expect(dialog()).toHaveTextContent('Set to view only by your administrator.')
-    })
-  })
-
-  describe('step 3: open it on another device', () => {
-    afterEach(() => vi.useRealTimers())
-
-    it('shows no code until the relay is up, then the QR (#2859 review)', async () => {
+    it('shows no code until the relay is up, then the QR', () => {
       connect({ signedIn: true, host: { linked: true, relayConnected: false } })
-      renderFlow({ startStep: 'open' })
+      renderFlow()
       expect(screen.getByTestId('setup-connecting')).toHaveTextContent('Connecting HOME…')
-      expect(dialog()).toHaveTextContent(
-        'The code shows once Troupe Connect reaches this computer.'
-      )
+      expect(dialog()).toHaveTextContent('This takes a few seconds.')
       expect(screen.queryByTestId('qr-value')).toBeNull()
-      expect(screen.getByText('Waiting for a device…')).not.toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Copy link' })).toBeNull()
       act(() => {
         useTroupeConnectStore.setState({
           hostStatus: { ...HOST, linked: true, relayConnected: true }
@@ -436,8 +476,8 @@ describe('Set up remote access (#2840 spec section 3.2)', () => {
       expect(screen.queryByTestId('setup-connecting')).toBeNull()
     })
 
-    it('a self-hosted Connect app address is the QR link and the typed address', () => {
-      connect({ signedIn: true, host: { linked: true, relayConnected: true } })
+    it('a self-hosted Connect app address is the QR link and the address to open', () => {
+      reachable()
       useTroupeConnectStore.setState({
         meta: {
           connectPublicUrl: 'https://connect.example.com',
@@ -448,97 +488,339 @@ describe('Set up remote access (#2840 spec section 3.2)', () => {
           devAuthEnabled: false
         }
       })
-      renderFlow({ startStep: 'open' })
+      renderFlow()
       expect(screen.getByTestId('qr-value')).toHaveAttribute(
         'data-value',
         'https://app.example.com/c/host-local'
       )
-      expect(dialog()).toHaveTextContent('Scan the code, or go to app.example.com.')
+      expect(dialog()).toHaveTextContent('open app.example.com')
     })
 
-    it('shows the QR for app.usetroupe.dev/c/{hostId}, the three lines, and waits', async () => {
-      connect({ signedIn: true, host: { linked: true, relayConnected: true } })
-      renderFlow({ startStep: 'open' })
-      expect(screen.getByRole('heading', { name: 'Open HOME on your phone' })).toBeInTheDocument()
-      expect(screen.getByTestId('qr-value')).toHaveAttribute(
-        'data-value',
-        'https://app.usetroupe.dev/c/host-local'
+    it("I'll do this later closes", () => {
+      reachable()
+      const { onClose } = renderFlow()
+      fireEvent.click(screen.getByRole('button', { name: "I'll do this later" }))
+      expect(onClose).toHaveBeenCalled()
+    })
+
+    it('a first setup lets devices make changes and starts remote access, once', async () => {
+      linksHere()
+      renderFlow()
+      expect(await screen.findByRole('heading', { name: 'Connect your phone' })).toBeVisible()
+      await waitFor(() => expect(remoteStart).toHaveBeenCalledWith({ allowWrites: true }))
+      expect(setAllowWrites).toHaveBeenCalledWith(true)
+      expect(useRemoteStatusStore.getState().status?.running).toBe(true)
+      expect(remoteStart).toHaveBeenCalledTimes(1)
+    })
+
+    it('reopened on a linked computer: Let my devices make changes stays off when the user turned it off', async () => {
+      hostWritesRef.current = false
+      reachable()
+      renderFlow()
+      await screen.findByText(WAITING)
+      await waitFor(() => expect(remoteStart).toHaveBeenCalledWith({ allowWrites: false }))
+      expect(setAllowWrites).not.toHaveBeenCalled()
+    })
+
+    it('a first setup waits for a writes change already out, then lets devices make changes', async () => {
+      // Turning "Let my devices make changes" off is still out; the host still reads on.
+      hostWritesRef.current = true
+      writesSavingRef.current = true
+      linksHere()
+      renderFlow()
+      expect(await screen.findByRole('heading', { name: 'Connect your phone' })).toBeVisible()
+      expect(setAllowWrites).not.toHaveBeenCalled()
+
+      // It lands: devices may no longer make changes.
+      hostWritesRef.current = false
+      writesSavingRef.current = false
+      act(() => useTroupeConnectStore.setState({ error: null }))
+      await waitFor(() => expect(setAllowWrites).toHaveBeenCalledWith(true))
+    })
+
+    it('desktop: running remote access with changes allowed is left alone', async () => {
+      hostWritesRef.current = true
+      useRemoteStatusStore.setState((st) => ({
+        status: st.status ? { ...st.status, running: true, allowWrites: true } : st.status
+      }))
+      reachable()
+      renderFlow()
+      await screen.findByText(WAITING)
+      expect(setAllowWrites).not.toHaveBeenCalled()
+      expect(remoteStart).not.toHaveBeenCalled()
+    })
+
+    it('desktop: a refused start shows the reason with Try again, which starts it again', async () => {
+      remoteStart.mockResolvedValueOnce({ success: false, error: 'Port in use', code: 'X' })
+      connect({ signedIn: true, host: { linked: true } })
+      renderFlow()
+      expect(await screen.findByText('Port in use')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      await waitFor(() => expect(remoteStart).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(screen.queryByText('Port in use')).toBeNull())
+    })
+
+    it('administrator view only: devices stay view only and remote access starts so', async () => {
+      useRemoteStatusStore.setState((s) => ({
+        status: s.status ? { ...s.status, remotePolicy: 'view-only' } : s.status
+      }))
+      reachable()
+      renderFlow()
+      await waitFor(() => expect(remoteStart).toHaveBeenCalledWith({ allowWrites: false }))
+      expect(setAllowWrites).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('a device asks to join', () => {
+    it('the same dialog asks: the code to check, Full control or View only, Allow and Deny', async () => {
+      reachable()
+      const { transport, asks } = host()
+      renderFlow({ transport })
+      await screen.findByText(WAITING)
+
+      asks(phoneDevice(), '482913')
+      expect(
+        await screen.findByRole('heading', { name: 'Pixel 8 wants to open HOME' })
+      ).toBeVisible()
+      expect(stepLine('Step 2 of 2')).toBeInTheDocument()
+      expect(dialog()).toHaveTextContent('Check that it shows 482 913, then choose what it can do.')
+      expect(screen.getByTestId('setup-approval-code')).toHaveTextContent('482 913')
+      const full = screen.getByRole('button', { name: /^Full control/ })
+      expect(full).toHaveAttribute('aria-pressed', 'true')
+      expect(full).toHaveTextContent('Prompt agents, run commands and edit files.')
+      expect(full).toHaveFocus()
+      expect(screen.getByRole('button', { name: /^View only/ })).toHaveTextContent(
+        'Watch chats and terminals, browse files.'
       )
-      expect(dialog()).toHaveTextContent('app.usetroupe.dev/c/host-local')
-      const lines = within(dialog())
-        .getAllByRole('listitem')
-        .map((li) => li.textContent)
-      expect(lines).toEqual([
-        '1Scan the code, or go to app.usetroupe.dev.',
-        '2Sign in as @ana-dev.',
-        '3Tap HOME.'
-      ])
-      expect(await screen.findByText('Waiting for a device…')).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: "I'll do this later" })).toBeInTheDocument()
+      expect(tabOrder()).toEqual(['Full control', 'View only', 'Allow', 'Deny', 'Close'])
     })
 
-    it('a device that joins shows, with the approval row and its code, then Done', async () => {
-      connect({ signedIn: true, host: { linked: true, relayConnected: true } })
-      let devices: DevicePublic[] = []
-      const transport = deviceTransport(() => devices)
-      renderFlow({ startStep: 'open', transport })
-      await screen.findByText('Waiting for a device…')
-
-      devices = [
-        {
-          id: 'pixel',
-          name: 'Pixel 8',
-          platform: 'Android',
-          firstSeen: Date.now(),
-          lastSeen: Date.now(),
-          access: 'view-only',
-          approval: 'approved',
-          revoked: false,
-          origin: 'connect',
-          changesRequested: true
-        }
-      ]
-      recordPendingApprovalCode('pixel', '482913')
-      expect(await screen.findByText('Pixel 8 connected', {}, { timeout: 5_000 })).toBeVisible()
-      const approval = screen.getByTestId('setup-approval')
-      expect(approval).toHaveTextContent('Does Pixel 8 show 482 913?')
-      expect(dialog()).toHaveTextContent('View only')
-      expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument()
-
-      fireEvent.click(within(approval).getByRole('button', { name: 'Approve' }))
-      await waitFor(() =>
-        expect(transport.approveDevice).toHaveBeenCalledWith('pixel', '482913', 'full-control')
+    it('Allow with View only lets it in view only: approved, never raised, then Done', async () => {
+      reachable()
+      const { transport, asks } = host()
+      const { onClose } = renderFlow({ transport })
+      await screen.findByText(WAITING)
+      asks(phoneDevice(), '482913')
+      fireEvent.click(await screen.findByRole('button', { name: /^View only/ }))
+      expect(screen.getByRole('button', { name: /^View only/ })).toHaveAttribute(
+        'aria-pressed',
+        'true'
       )
-    })
+      fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
 
-    it('Not now hides the approval row; Done closes', async () => {
-      connect({ signedIn: true, host: { linked: true, relayConnected: true } })
-      const joined: DevicePublic = {
-        id: 'pixel',
-        name: 'Pixel 8',
-        platform: 'Android',
-        firstSeen: Date.now() + 1_000,
-        lastSeen: Date.now(),
-        access: 'view-only',
-        approval: 'approved',
-        revoked: false,
-        origin: 'connect',
-        changesRequested: true
-      }
-      const { onClose } = renderFlow({
-        startStep: 'open',
-        transport: deviceTransport(() => [joined])
-      })
-      const approval = await screen.findByTestId('setup-approval')
-      fireEvent.click(within(approval).getByRole('button', { name: 'Not now' }))
-      expect(screen.queryByTestId('setup-approval')).toBeNull()
+      expect(await screen.findByRole('heading', { name: 'Pixel 8 is connected' })).toBeVisible()
+      expect(transport.approveDevice).toHaveBeenCalledWith('pixel', '482913', 'view-only')
+      expect(transport.setDeviceAccess).not.toHaveBeenCalled()
+      expect(dialog()).toHaveTextContent(
+        'It can open HOME whenever Troupe runs here, view only. Change that or remove it any time in Remote access settings.'
+      )
+      expect(screen.getByRole('button', { name: 'Done' })).toHaveFocus()
+      expect(tabOrder()).toEqual(['Done', 'Connect another device', 'Close'])
       fireEvent.click(screen.getByRole('button', { name: 'Done' }))
       expect(onClose).toHaveBeenCalled()
+    })
+
+    it('Allow with Full control lets it in, then raises it to full control', async () => {
+      reachable()
+      const { transport, asks } = host()
+      renderFlow({ transport })
+      await screen.findByText(WAITING)
+      asks(phoneDevice(), '482913')
+      fireEvent.click(await screen.findByRole('button', { name: 'Allow' }))
+
+      expect(await screen.findByRole('heading', { name: 'Pixel 8 is connected' })).toBeVisible()
+      expect(transport.approveDevice).toHaveBeenCalledWith('pixel', '482913', 'view-only')
+      expect(transport.setDeviceAccess).toHaveBeenCalledWith('pixel', 'full-control')
+      expect(dialog()).toHaveTextContent(
+        'It can open HOME whenever Troupe runs here, with full control. Change that or remove it any time in Remote access settings.'
+      )
+    })
+
+    it('a failed raise leaves it connected view only, and says why', async () => {
+      reachable()
+      const { transport, asks } = host()
+      transport.setDeviceAccess.mockRejectedValueOnce(new Error('The host refused the change'))
+      renderFlow({ transport })
+      await screen.findByText(WAITING)
+      asks(phoneDevice(), '482913')
+      fireEvent.click(await screen.findByRole('button', { name: 'Allow' }))
+
+      expect(await screen.findByRole('heading', { name: 'Pixel 8 is connected' })).toBeVisible()
+      expect(dialog()).toHaveTextContent('It can open HOME whenever Troupe runs here, view only.')
+      expect(within(dialog()).getByRole('alert')).toBeInTheDocument()
+    })
+
+    it('a failed raise still shows a device that enrolled before setup as connected, view only', async () => {
+      reachable()
+      const { transport } = host([phoneDevice({ firstSeen: 1 })])
+      transport.setDeviceAccess.mockRejectedValueOnce(new Error('The host refused the change'))
+      renderFlow({ transport })
+      fireEvent.change(await screen.findByLabelText('Code shown on Pixel 8'), {
+        target: { value: '482913' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+
+      expect(await screen.findByRole('heading', { name: 'Pixel 8 is connected' })).toBeVisible()
+      expect(dialog()).toHaveTextContent('It can open HOME whenever Troupe runs here, view only.')
+      expect(within(dialog()).getByRole('alert')).toBeInTheDocument()
+    })
+
+    it('Done waits until Full control is set', async () => {
+      reachable()
+      const { transport, asks } = host()
+      const raiseNow = transport.setDeviceAccess.getMockImplementation()!
+      let raise = (): void => {}
+      transport.setDeviceAccess.mockImplementationOnce(
+        (id, access) =>
+          new Promise((resolve) => {
+            raise = () => resolve(raiseNow(id, access))
+          })
+      )
+      renderFlow({ transport })
+      await screen.findByText(WAITING)
+      asks(phoneDevice(), '482913')
+      fireEvent.click(await screen.findByRole('button', { name: 'Allow' }))
+      await waitFor(() => expect(transport.setDeviceAccess).toHaveBeenCalled())
+
+      // The list reads the device approved, View only, while Full control is still out.
+      const reads = transport.listDevices.mock.calls.length
+      act(() => window.dispatchEvent(new Event('focus')))
+      await waitFor(() => expect(transport.listDevices).toHaveBeenCalledTimes(reads + 1))
+      await act(async () => {})
+      expect(screen.getByRole('heading', { name: 'Pixel 8 wants to open HOME' })).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled()
+
+      await act(async () => raise())
+      expect(await screen.findByRole('heading', { name: 'Pixel 8 is connected' })).toBeVisible()
+      expect(dialog()).toHaveTextContent('with full control')
+    })
+
+    it('a refused Allow does not count: approved elsewhere later, it is not shown as connected here', async () => {
+      reachable()
+      const { transport } = host([phoneDevice({ firstSeen: 1 })])
+      transport.approveDevice.mockRejectedValueOnce(
+        new AcpTransportError('INVALID_CODE', 'wrong code')
+      )
+      renderFlow({ transport })
+      fireEvent.change(await screen.findByLabelText('Code shown on Pixel 8'), {
+        target: { value: '000000' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+      expect(await within(dialog()).findByRole('alert')).toBeInTheDocument()
+
+      // Another window approves it with the right code.
+      transport.listDevices.mockResolvedValue([phoneDevice({ firstSeen: 1, approval: 'approved' })])
+      act(() => window.dispatchEvent(new Event('focus')))
+      expect(await screen.findByRole('heading', { name: 'Connect your phone' })).toBeVisible()
+      expect(screen.queryByRole('heading', { name: 'Pixel 8 is connected' })).toBeNull()
+    })
+
+    it('Deny rejects it, and the dialog waits for a phone again', async () => {
+      reachable()
+      const { transport, asks } = host()
+      renderFlow({ transport })
+      await screen.findByText(WAITING)
+      asks(phoneDevice(), '482913')
+      fireEvent.click(await screen.findByRole('button', { name: 'Deny' }))
+
+      await waitFor(() => expect(transport.rejectDevice).toHaveBeenCalledWith('pixel'))
+      expect(await screen.findByRole('heading', { name: 'Connect your phone' })).toBeVisible()
+      expect(screen.getByText(WAITING)).toBeVisible()
+      expect(transport.approveDevice).not.toHaveBeenCalled()
+    })
+
+    it('without a live code it asks for the six digits; Enter in the field allows', async () => {
+      reachable()
+      const { transport } = host([phoneDevice({ firstSeen: 1 })])
+      renderFlow({ transport })
+      const field = await screen.findByLabelText('Code shown on Pixel 8')
+      expect(field).toHaveFocus()
+      expect(dialog()).toHaveTextContent('Check that it shows …, then choose what it can do.')
+      expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled()
+      fireEvent.change(field, { target: { value: '48-29 13' } })
+      expect(field).toHaveValue('482913')
+      fireEvent.submit(field.closest('form')!)
+      await waitFor(() =>
+        expect(transport.approveDevice).toHaveBeenCalledWith('pixel', '482913', 'view-only')
+      )
+    })
+
+    it('administrator view only: Full control is locked with the reason', async () => {
+      useRemoteStatusStore.setState((s) => ({
+        status: s.status ? { ...s.status, remotePolicy: 'view-only' } : s.status
+      }))
+      reachable()
+      const { transport, asks } = host()
+      renderFlow({ transport })
+      await screen.findByText(WAITING)
+      asks(phoneDevice(), '482913')
+      const full = await screen.findByRole('button', { name: /^Full control/ })
+      expect(full).toBeDisabled()
+      expect(full).toHaveTextContent('Set to view only by your administrator.')
+      expect(screen.getByRole('button', { name: /^View only/ })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      )
+    })
+
+    it('Connect another device goes back to the code and waits for the next one', async () => {
+      reachable()
+      const { transport, asks } = host()
+      renderFlow({ transport })
+      await screen.findByText(WAITING)
+      asks(phoneDevice(), '482913')
+      fireEvent.click(await screen.findByRole('button', { name: /^View only/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Connect another device' }))
+
+      expect(await screen.findByRole('heading', { name: 'Connect your phone' })).toBeVisible()
+      expect(screen.getByTestId('qr-value')).toBeInTheDocument()
+      asks(phoneDevice({ id: 'ipad', name: 'Safari on iPad' }), '111222')
+      expect(
+        await screen.findByRole('heading', { name: 'Safari on iPad wants to open HOME' })
+      ).toBeVisible()
+      // Each device starts on Full control again.
+      expect(screen.getByRole('button', { name: /^Full control/ })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      )
+    })
+
+    it('Connect another device shows a second phone that already joined', async () => {
+      reachable()
+      const opened = Date.now()
+      const { transport } = host([
+        phoneDevice({ approval: 'approved', firstSeen: opened + 1_000 }),
+        phoneDevice({
+          id: 'ipad',
+          name: 'Safari on iPad',
+          approval: 'approved',
+          firstSeen: opened + 2_000
+        })
+      ])
+      renderFlow({ transport })
+      expect(await screen.findByRole('heading', { name: 'Pixel 8 is connected' })).toBeVisible()
+      // A minute later.
+      vi.spyOn(Date, 'now').mockReturnValue(opened + 60_000)
+      fireEvent.click(screen.getByRole('button', { name: 'Connect another device' }))
+      expect(
+        await screen.findByRole('heading', { name: 'Safari on iPad is connected' })
+      ).toBeVisible()
+    })
+
+    it('a device that joins without asking shows as connected with its access', async () => {
+      reachable()
+      const { transport } = host([
+        phoneDevice({ approval: 'approved', access: 'full-control', firstSeen: Date.now() + 1_000 })
+      ])
+      renderFlow({ transport })
+      expect(await screen.findByRole('heading', { name: 'Pixel 8 is connected' })).toBeVisible()
+      expect(dialog()).toHaveTextContent('with full control')
     })
   })
 })
 
-describe('newestJoinedDevice', () => {
+describe('setupPhoneState', () => {
   const base: DevicePublic = {
     id: 'a',
     name: 'A',
@@ -549,31 +831,46 @@ describe('newestJoinedDevice', () => {
     approval: 'approved',
     revoked: false
   }
+  const watch = { since: 1_000_000, allowed: [] as string[], settled: [] as string[] }
+  const idle = new Set<string>()
 
-  it('picks the first device that joined after step 3 opened, never this one', () => {
-    const old = { ...base, id: 'old', firstSeen: 900_000 }
-    const mine = { ...base, id: 'mine', firstSeen: 1_000_500 }
-    const revoked = { ...base, id: 'gone', firstSeen: 1_000_100, revoked: true }
-    const rejected = { ...base, id: 'no', firstSeen: 1_000_100, approval: 'rejected' as const }
-    const second = { ...base, id: 'second', firstSeen: 1_002_000 }
-    const first = { ...base, id: 'first', firstSeen: 1_001_000 }
-    expect(
-      newestJoinedDevice([old, mine, revoked, rejected, second, first], 1_000_000, 'mine')?.id
-    ).toBe('first')
-    expect(newestJoinedDevice([old], 1_000_000, null)).toBeNull()
+  it('a device asking to join comes first, whenever it enrolled, never this one', () => {
+    const fresh = { ...base, id: 'fresh', firstSeen: 1_001_000 }
+    const asking = { ...base, id: 'asking', firstSeen: 100, approval: 'pending' as const }
+    const mine = { ...base, id: 'mine', firstSeen: 50, approval: 'pending' as const }
+    expect(setupPhoneState([fresh, asking, mine], watch, 'mine', idle)).toEqual({
+      kind: 'asking',
+      device: asking
+    })
   })
 
-  it('an earlier device that asks to make changes counts, whenever it enrolled', () => {
-    const asking = { ...base, id: 'asking', firstSeen: 100, changesRequested: true }
-    const pending = { ...base, id: 'pending', firstSeen: 200, approval: 'pending' as const }
-    const fresh = { ...base, id: 'fresh', firstSeen: 1_001_000 }
-    expect(newestJoinedDevice([fresh, asking], 1_000_000, null)?.id).toBe('asking')
-    expect(newestJoinedDevice([fresh, pending], 1_000_000, null)?.id).toBe('pending')
+  it('else the first one allowed here or joined since step 2 opened; denied ones drop out', () => {
+    const old = { ...base, id: 'old', firstSeen: 900_000 }
+    const rejected = { ...base, id: 'no', firstSeen: 1_000_100, approval: 'rejected' as const }
+    const revoked = { ...base, id: 'gone', firstSeen: 1_000_100, revoked: true }
+    const second = { ...base, id: 'second', firstSeen: 1_002_000 }
+    const first = { ...base, id: 'first', firstSeen: 1_001_000 }
+    const all = [old, rejected, revoked, second, first]
+    expect(setupPhoneState(all, watch, null, idle)).toEqual({ kind: 'done', device: first })
+    expect(setupPhoneState(all, { ...watch, allowed: ['old'] }, null, idle)).toEqual({
+      kind: 'done',
+      device: old
+    })
+    expect(setupPhoneState([old, rejected, revoked], watch, null, idle)).toEqual({
+      kind: 'waiting'
+    })
+  })
+
+  it('Connect another device moves past the one shown', () => {
+    const first = { ...base, id: 'first', firstSeen: 1_001_000 }
+    expect(setupPhoneState([first], { ...watch, settled: ['first'] }, null, idle)).toEqual({
+      kind: 'waiting'
+    })
   })
 })
 
 describe('setup intent across a page load', () => {
-  afterEach(() => {
+  beforeEach(() => {
     window.history.replaceState(null, '', '/')
     window.sessionStorage.clear()
     closeRemoteAccessSetup()

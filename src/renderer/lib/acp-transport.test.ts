@@ -1485,6 +1485,31 @@ describe('WsAcpTransport', () => {
     transport.dispose()
   })
 
+  it('sends no cwd for a new quick chat and the folder for a quick chat agent switch', async () => {
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    const sock = (transport as unknown as { socket: FakeWebSocket }).socket
+
+    await transport.newSession('a1', '', undefined, { kind: 'quick' })
+    await transport.newSession('a1', '/home/u/.troupe/quick-chats/q1', undefined, { kind: 'quick' })
+
+    const creates = sock.sent
+      .map((raw) => JSON.parse(raw) as { type: string; payload: Record<string, unknown> })
+      .filter((frame) => frame.type === 'create_session')
+      .map((frame) => frame.payload)
+    expect(creates[0]).toEqual({ agentId: 'a1', kind: 'quick', ephemeral: false })
+    expect(creates[1]).toEqual({
+      agentId: 'a1',
+      kind: 'quick',
+      cwd: '/home/u/.troupe/quick-chats/q1',
+      ephemeral: false
+    })
+    transport.dispose()
+  })
+
   it('authenticates on auth_required and correlates request/reply by id', async () => {
     const transport = new WsAcpTransport({
       url: 'ws://test/ws',

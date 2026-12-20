@@ -190,6 +190,7 @@ fn lenses() -> Lenses<S> {
         keeps_notes: |_, _| false,
         has_selection: |_, _| false,
         save_selection: |_, _| false,
+        chat_scope: |_, _| None,
         exit_select: |_| {},
     }
 }
@@ -285,4 +286,16 @@ fn a_stop_confirm_for_a_subagent_that_settled_goes_away() {
     assert!(!rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("Stop agent?")), "no Stop for a finished subagent");
     let p = pill(&rt.state.acp, "c1");
     assert!(!p.stoppable("sub-a") && !p.stoppable("sub-zz"));
+}
+
+#[test]
+fn a_steer_into_the_turn_keeps_its_subagents_in_the_turn() {
+    let s = state(
+        vec![message("u1", "user", 1.0, json!({})), message("s1", "user", 5.0, json!({ "steered": true }))],
+        vec![dispatch("a1", 2.0, json!({}))],
+        true,
+    );
+    let tool = &s.tool_calls["c1"][0];
+    assert_eq!(parent_turn_of(&s, "c1", tool), ParentTurn::Active, "a steer is not a new turn");
+    assert_eq!(ids(&pill(&s, "c1")), ["a1"]);
 }

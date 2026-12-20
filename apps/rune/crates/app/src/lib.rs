@@ -17,6 +17,10 @@
 
 #![forbid(unsafe_code)]
 
+mod add_computer;
+#[cfg(test)]
+mod add_computer_tests;
+mod add_computer_view;
 mod agent_auth;
 #[cfg(test)]
 mod agent_auth_tests;
@@ -92,6 +96,9 @@ mod chat_snapshot;
 #[cfg(test)]
 mod chat_snapshot_tests;
 mod chat_start;
+mod chat_steer;
+#[cfg(test)]
+mod chat_steer_tests;
 mod chat_start_pick;
 #[cfg(test)]
 mod chat_start_pick_tests;
@@ -133,6 +140,12 @@ mod composer_fold;
 #[cfg(test)]
 mod composer_fold_tests;
 mod composer_keys;
+mod composer_launch_focus;
+#[cfg(test)]
+mod composer_launch_focus_tests;
+mod composer_suggestion;
+#[cfg(test)]
+mod composer_suggestion_tests;
 mod composer_mention_contexts;
 #[cfg(test)]
 mod composer_mention_contexts_tests;
@@ -165,6 +178,9 @@ mod controls;
 mod controls_tests;
 mod device_trust;
 mod device_trust_access;
+mod device_trust_allow;
+#[cfg(test)]
+mod device_trust_allow_tests;
 mod device_trust_changes;
 #[cfg(test)]
 mod device_trust_changes_tests;
@@ -217,6 +233,10 @@ mod host_switcher_tests;
 mod host_switcher_view;
 mod host_switcher_writes;
 mod offline_host_view;
+mod opening;
+#[cfg(test)]
+mod opening_tests;
+mod opening_view;
 pub use remote_hosts::{WebBaseUrlResolution, resolve_web_launch_route};
 mod first_run;
 #[cfg(test)]
@@ -319,6 +339,7 @@ mod sidebar_sync;
 mod mcp_icons;
 mod mcp_install;
 mod mcp_install_view;
+mod media_read;
 mod model_sheet;
 #[cfg(test)]
 mod model_sheet_tests;
@@ -360,6 +381,8 @@ mod phone_terminals;
 mod plan_motion_tests;
 #[cfg(test)]
 mod poll_idle_tests;
+#[cfg(test)]
+mod pointer_cursor_tests;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]
@@ -439,7 +462,6 @@ mod settings_troupe_connect_restore_tests;
 mod settings_troupe_connect_session_tests;
 #[cfg(test)]
 mod settings_troupe_connect_tests;
-mod settings_troupe_connect_view;
 mod settings_lan;
 #[cfg(test)]
 mod settings_lan_tests;
@@ -455,8 +477,13 @@ mod settings_remote_access;
 mod settings_remote_access_approval;
 #[cfg(test)]
 mod settings_remote_access_approval_tests;
+mod settings_remote_access_computers_view;
+#[cfg(test)]
+mod settings_remote_access_computers_view_tests;
 mod settings_remote_access_connection_view;
 mod settings_remote_access_devices_view;
+#[cfg(test)]
+mod settings_remote_access_devices_view_tests;
 #[cfg(test)]
 mod settings_remote_access_tests;
 mod settings_remote_access_view;
@@ -515,10 +542,10 @@ mod term_select;
 mod connection;
 mod link_open;
 mod tool_strip;
-mod strip_qr;
 mod remote_access_popover;
 #[cfg(test)]
 mod toast_pile_tests;
+mod remote_access_popover_open_view;
 mod remote_access_popover_view;
 mod project_switch;
 mod project_switch_view;
@@ -530,8 +557,6 @@ mod connection_tests;
 mod link_open_tests;
 #[cfg(test)]
 mod tool_strip_tests;
-#[cfg(test)]
-mod strip_qr_tests;
 #[cfg(test)]
 mod remote_access_popover_tests;
 mod terminal;
@@ -641,8 +666,7 @@ pub struct State {
     pub link_menu: Option<(String, rune::PointerPress)>,
     /// The tool strip terminal button's shell menu.
     pub strip_menu: Option<rune::PointerPress>,
-    pub(crate) strip_qr: strip_qr::StripQr,
-    /// The desktop strip's Remote access popover.
+    /// The tool strip's Remote button and popover.
     pub(crate) remote_popover: remote_access_popover::RemoteAccessPopover,
     /// The "Switching project…" pill's clock.
     pub(crate) project_switch: project_switch::SwitchUi,
@@ -696,6 +720,10 @@ pub struct State {
     pub remote_access: settings_remote_access::RemoteAccessUi,
     /// "Set up remote access", the guided flow (#2840 spec section 3).
     pub remote_access_setup: remote_access_setup::SetupUi,
+    /// Add a computer's steps (screen, server, link), wherever a surface shows them.
+    pub add_computer: add_computer::AddComputerUi,
+    /// Your computers on the token screen and the computer it is opening.
+    pub home: first_run_fleet::Home,
     /// Settings → Troupe MCP: the host's status, its refresh and the copy labels.
     pub troupe_mcp: settings_troupe_mcp::TroupeMcpUi,
     /// The browser-auth paste-back and device-code prompts.
@@ -818,7 +846,6 @@ impl Default for State {
             device_trust: device_trust::DeviceTrustUi::default(),
             link_menu: None,
             strip_menu: None,
-            strip_qr: strip_qr::StripQr::default(),
             remote_popover: remote_access_popover::RemoteAccessPopover::default(),
             project_switch: project_switch::SwitchUi::default(),
             layout: shell_layout::State::default(),
@@ -854,6 +881,8 @@ impl Default for State {
             troupe_connect: settings_troupe_connect::TroupeConnectUi::default(),
             remote_access: settings_remote_access::RemoteAccessUi::default(),
             remote_access_setup: remote_access_setup::SetupUi::default(),
+            add_computer: add_computer::AddComputerUi::default(),
+            home: first_run_fleet::Home::default(),
             troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
             bug: bug_report::BugReportUi::default(),
@@ -1112,8 +1141,6 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_terminals(now);
     let (connection_changed, next_connection) = state.connection_tick();
     changed |= connection_changed;
-    let (qr_changed, next_qr) = state.strip_qr_tick();
-    changed |= qr_changed;
     let (shell_changed, next_shell) = state.shell_ticks(now, tx);
     changed |= shell_changed;
     state.refocus_after_close(tx);
@@ -1124,6 +1151,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     // Before `sync_new_chat`, so the launcher New chat opened gets its focus this poll.
     changed |= state.run_workspace_requests();
     state.sync_new_chat(tx);
+    state.launch_focus_tick(tx);
     state.launcher_warm();
     state.selector_rejected_tick();
     state.link_previews_tick();
@@ -1209,6 +1237,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= troupe_connect_changed;
     let (remote_access_changed, next_remote_access) = state.remote_access_tick(now, tx);
     changed |= remote_access_changed;
+    let (add_computer_changed, next_add_computer) = state.add_computer_tick(now);
+    changed |= add_computer_changed;
     let next_accounts = state.accounts_tick(now);
     let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
@@ -1292,6 +1322,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_troupe_mcp,
         next_troupe_connect,
         next_remote_access,
+        next_add_computer,
         next_accounts,
         next_codex_auth,
         next_chips,
@@ -1315,7 +1346,6 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_lifecycle,
         next_connection,
         next_parked,
-        next_qr,
         next_shell,
     ];
     for due in waits.into_iter().flatten() {

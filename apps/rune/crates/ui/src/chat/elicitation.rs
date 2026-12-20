@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::Event;
 use model::acp::approvals::PendingElicitation;
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text};
 use serde_json::{Map, Value, json};
 use theme::Tokens;
 use theme::icons as i;
@@ -365,26 +365,32 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
                     })
                 }
                 "enum" => {
-                    // A select with an empty "Select" row first, so the field can go back to empty.
+                    // "Select" is the empty trigger's placeholder, never a row to check. An
+                    // optional field leads its list with "None", so it can go back to empty.
                     let values: Vec<String> = f.options.iter().map(|(v, _, _)| v.clone()).collect();
-                    let labels: Vec<String> = std::iter::once("Select".to_owned())
+                    let lead = usize::from(!f.required);
+                    let labels: Vec<String> = (!f.required)
+                        .then(|| "None".to_owned())
+                        .into_iter()
                         .chain(f.options.iter().map(|(_, l, d)| match d {
                             Some(d) => format!("{l} \u{2014} {d}"),
                             None => l.clone(),
                         }))
                         .collect();
                     let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-                    let at = form.picks.get(&f.name).and_then(|p| p.first()).and_then(|v| values.iter().position(|x| x == v)).map(|n| n + 1);
+                    let at = form.picks.get(&f.name).and_then(|p| p.first()).and_then(|v| values.iter().position(|x| x == v)).map(|n| n + lead);
+                    let at = at.or((lead == 1).then_some(0));
                     let (oid, oname, pid, pname, cid) = (rid.clone(), name.clone(), rid.clone(), name.clone(), rid.clone());
                     Select::new(format!("elicitation-field-{name}"), &refs)
-                        .value(Some(at.unwrap_or(0)))
+                        .value(at)
+                        .placeholder("Select")
                         .label(f.label().to_owned())
                         .touch(phone)
                         .wrap_options(true)
                         .open(form.select_open.as_deref() == Some(f.name.as_str()))
                         .on_open(move |s: &mut S| (hooks.form)(s, &oid).select_open = Some(oname.clone()))
                         .on_pick(move |s: &mut S, n: usize| {
-                            let value = n.checked_sub(1).and_then(|n| values.get(n)).cloned();
+                            let value = n.checked_sub(lead).and_then(|n| values.get(n)).cloned();
                             (hooks.form)(s, &pid).select(&pname, value.as_deref());
                         })
                         .on_close(move |s: &mut S| (hooks.form)(s, &cid).select_open = None)
@@ -455,19 +461,20 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
             (lenses.step)(s, Event::RespondElicitation(id.clone(), action.to_owned(), content));
         }
     };
-    let button = |label: &'static str, action: &'static str, primary: bool| {
-        let b = Button::new(label).size(size);
-        let b = if primary { b } else { b.variant(ButtonVariant::Outline) };
-        b.build(t).key(format!("elicitation-{action}-{id}")).on_press(answer(action))
+    let button = |label: &'static str, action: &'static str, variant: ButtonVariant| {
+        Button::new(label).size(size).variant(variant).build(t).key(format!("elicitation-{action}-{id}")).on_press(answer(action))
     };
+    // Three answers, three weights: Cancel (dismiss, the agent may ask again) is a quiet ghost
+    // on its own at the start; Decline (a refusal) is the secondary beside the primary answer.
     body = body.child(
         row()
             .w_full()
-            .justify_end()
+            .items_center()
             .gap(if phone { 12.0 } else { 8.0 })
-            .child(button("Cancel", "cancel", false))
-            .child(button("Decline", "decline", false))
-            .child(button(if mode == "url" { "Done" } else { "Submit" }, "accept", true)),
+            .child(button("Cancel", "cancel", ButtonVariant::Ghost))
+            .child(el().grow(1.0))
+            .child(button("Decline", "decline", ButtonVariant::Outline))
+            .child(button(if mode == "url" { "Done" } else { "Submit" }, "accept", ButtonVariant::Default)),
     );
     let card = col()
         .key(format!("elicitation-{}", p.request_id))

@@ -77,7 +77,8 @@ import type {
   PushSubscribeReply,
   PushUnsubscribePayload,
   PushUnsubscribeReply,
-  Route
+  Route,
+  SteerPromptReply
 } from '@shared/types/generated/protocol'
 import type {
   McpCatalogIconPayload,
@@ -1917,7 +1918,9 @@ export class WsAcpTransport implements AcpTransport {
       'create_session',
       {
         agentId,
-        ...(options?.kind === 'quick' ? { kind: 'quick' } : { cwd }),
+        // A new quick chat sends no cwd: the host mints its folder. An agent
+        // switch in a quick chat sends the chat's folder, which the host keeps.
+        ...(options?.kind === 'quick' ? { kind: 'quick', ...(cwd ? { cwd } : {}) } : { cwd }),
         mcpServers,
         ephemeral: options?.ephemeral ?? false,
         // Additive (story 8): sent only when set, so the wire shape is unchanged
@@ -2163,6 +2166,23 @@ export class WsAcpTransport implements AcpTransport {
 
   async cancelPrompt(agentId: AgentId, sessionId: SessionId): Promise<void> {
     await this.request('cancel_prompt', { agentId, sessionId })
+  }
+
+  async steerPrompt(
+    agentId: AgentId,
+    sessionId: SessionId,
+    content: ContentBlock[],
+    steerId: string,
+    options?: CommandCallOptions
+  ): Promise<SteerPromptReply> {
+    await this.subscribeSession(sessionId)
+    // Ledgered on the host: the frame needs the caller's `command_id`.
+    return this.request<SteerPromptReply>(
+      'steer_prompt',
+      { agentId, sessionId, content, steerId },
+      undefined,
+      options
+    )
   }
 
   async stopSubagent(

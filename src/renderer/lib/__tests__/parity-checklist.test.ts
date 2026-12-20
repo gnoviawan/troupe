@@ -1467,7 +1467,7 @@ describe('Parity Checklist Automation', () => {
       // second implementation).
       expect(content).toMatch(/build_file_name_search_args/)
       expect(content).toMatch(/collect_file_hits\(/)
-      expect(content).toMatch(/assemble_final_batch\(/)
+      expect(content).toMatch(/start_dir_search\(/)
       // IpcBody contract + spawn_blocking + tracing boundary logs.
       expect(content).toMatch(/IpcBody/)
       expect(content).toMatch(/spawn_blocking/)
@@ -1496,7 +1496,7 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/isTauriContext\(\)/)
       expect(content).toMatch(/invoke<ArrayBuffer>\('read_media_bytes'/)
       expect(content).toMatch(/\/fs\/raw\?path=/)
-      expect(content).toMatch(/deviceFetch\(/)
+      expect(content).toMatch(/fetchServerWithAuth\(/)
       expect(content).toMatch(/boundedFsRequest\(/)
     })
 
@@ -2264,7 +2264,9 @@ describe('Host-owned chat activity parity (chat list status on every surface)', 
   })
 
   it('the protocol declares the watch and its payloads', () => {
-    expect(protocol).toMatch(/'chat_activity'\n\] as const/)
+    expect(protocol).toMatch(
+      /export const WsWatchNameValues = \[[^\]]*'chat_activity'[^\]]*\] as const/
+    )
     expect(protocol).toMatch(/type ChatActivityRecord = \{/)
     expect(protocol).toMatch(/type ChatActivityWatchState = \{/)
   })
@@ -3809,14 +3811,16 @@ describe('Sidebar V2 shell parity (tool strip, palette Chats, Projects menu)', (
   const components = join(LIB_DIR, '..', 'components')
   const read = (...parts: string[]): string => readFileSync(join(components, ...parts), 'utf-8')
 
-  it('the tool strip gates Remote access and the Browser button to the desktop app', () => {
+  it('the tool strip gates the Browser button to the desktop app and ends on one Remote button', () => {
     const strip = read('shell', 'tool-strip', 'ShellToolStrip.tsx')
     expect(strip).toMatch(/const desktop = isTauriContext\(\)/)
     // Browser tabs are native webviews: no button on the web.
     expect(strip).toMatch(/\{desktop && \(\s*<ToolStrip\.Button\s+label="New browser tab"/)
-    // The shared-live host is desktop only; the web shows its connection lamp.
-    expect(strip).toMatch(/\{desktop \? \(\s*<RemoteAccessPopover \/>\s*\) : \(/)
-    expect(strip).toMatch(/<ConnectionStatusIndicator \/>/)
+    // One Remote button on every surface (build contract 2026-12-18): no host
+    // picker, server QR or connection dot beside it.
+    expect(strip).toMatch(/<RemoteAccessPopover \/>\s*<\/ToolStrip\.Group>/)
+    expect(strip).not.toMatch(/desktop \? \(\s*<RemoteAccessPopover/)
+    expect(strip).not.toMatch(/HostSwitcher|ServerQrPopover|ConnectionStatusIndicator/)
     // The other ways to open a browser tab are gated the same way.
     expect(read('CommandPalette.tsx')).toMatch(/onNewBrowserTab && isTauriContext\(\)/)
     expect(
@@ -3926,10 +3930,9 @@ describe('Standalone troupe-server QR parity (CLI, Web tool strip, Settings -> S
     expect(readRust('server_qr.rs')).toMatch(/target\.has_token && !is_tty/)
   })
 
-  it('the Web UI mounts ServerQrPopover in the tool strip (explicitly desktop-gated) and ServerQrPanel in Settings -> Remote access', () => {
-    const popover = readUi('ServerQrPopover.tsx')
-    expect(popover).toMatch(/if \(isTauriContext\(\) \|\| !isStandalone\) return null/)
-    expect(readUi('shell', 'tool-strip', 'ShellToolStrip.tsx')).toMatch(/<ServerQrPopover \/>/)
+  it('the Web UI pairs a device from Settings -> Remote access (ServerQrPanel), which the Remote popover opens', () => {
+    expect(existsSync(join(LIB_DIR, '..', 'components', 'ServerQrPopover.tsx'))).toBe(false)
+    expect(readUi('RemoteAccessPopover.tsx')).toMatch(/openPage\(\{ kind: 'add-device' \}\)/)
     const serverSection = readFileSync(
       join(LIB_DIR, '..', 'pages', 'app-preferences', 'server-section.tsx'),
       'utf-8'
@@ -4147,15 +4150,17 @@ describe('Saved host switcher parity (desktop, web, mobile)', () => {
   const components = join(LIB_DIR, '..', 'components')
   const readUi = (...parts: string[]): string => readFileSync(join(components, ...parts), 'utf-8')
 
-  it('mounts HostSwitcher in the shared tool strip (both roots) and mobile drawer without killing PTYs', () => {
-    expect(readUi('shell', 'tool-strip', 'ShellToolStrip.tsx')).toMatch(/<HostSwitcher \/>/)
-    expect(readUi('mobile', 'MobileShellDrawer.tsx')).toMatch(/<HostSwitcher variant="row" \/>/)
+  it('lists computers in the Remote popover (both roots) and the mobile drawer without killing PTYs', () => {
+    expect(readUi('RemoteAccessPopover.tsx')).toMatch(/useHostPicker\(open\)/)
+    expect(readUi('mobile', 'MobileShellDrawer.tsx')).toMatch(/<HostSwitcher \/>/)
 
-    const switcher = readUi('HostSwitcher.tsx')
-    expect(switcher).toContain("from '@/lib/host-context'")
-    expect(switcher).toContain('switchHost(')
-    expect(switcher).not.toContain('terminalApi')
-    expect(switcher).not.toContain('.kill(')
+    const picker = readUi('use-host-picker.ts')
+    expect(picker).toContain("from '@/lib/host-context'")
+    expect(picker).toContain('switchHost(')
+    for (const file of ['use-host-picker.ts', 'HostSwitcher.tsx', 'RemoteAccessPopover.tsx']) {
+      expect(readUi(file)).not.toContain('terminalApi')
+      expect(readUi(file)).not.toContain('.kill(')
+    }
 
     const management = readFileSync(join(LIB_DIR, 'host-management.ts'), 'utf-8')
     expect(management).toContain("export const LOCAL_HOST_LABEL = 'This computer'")
@@ -4231,19 +4236,22 @@ describe('Remote access copy and status parity (React, Rune)', () => {
       const { REMOTE_ACCESS_COPY } = await import(
         '../../components/settings/remote-access/remote-access-copy'
       )
-      // The tool-strip popover is React desktop only (spec section 7): Rune
-      // reaches its actions from the status card.
-      const reactOnly = new Set(['popover.writes.description'])
+      // Every key the redesign's slices added is drawn (build contract 2026-12-18).
       const added = Object.keys(REMOTE_ACCESS_COPY).filter(
         (key) =>
-          (key.startsWith('setup.') ||
-            key.startsWith('firstRun.phone.') ||
-            key.startsWith('picker.') ||
-            key.startsWith('popover.')) &&
-          !reactOnly.has(key)
+          key.startsWith('setup.') ||
+          key.startsWith('firstRun.phone.') ||
+          key.startsWith('picker.') ||
+          key.startsWith('popover.')
       )
-      expect(added).toHaveLength(31)
-      const rune = ['remote_access_setup_view.rs', 'host_switcher_view.rs']
+      expect(added).toHaveLength(37)
+      const rune = [
+        'remote_access_setup_view.rs',
+        'host_switcher_view.rs',
+        'remote_access_popover.rs',
+        'remote_access_popover_view.rs',
+        'remote_access_popover_open_view.rs'
+      ]
         .map((file) => readFileSync(join(RUNE_APP, file), 'utf-8'))
         .join('\n')
       for (const key of added) expect(rune, key).toContain(`"${key}"`)

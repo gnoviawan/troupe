@@ -1,7 +1,6 @@
-use super::search_dirs::{
-    assemble_final_batch, dir_search_registry_key, root_prefix_for, start_dir_search, DirSearch,
-};
+use super::search_dirs::{dir_search_registry_key, root_prefix_for, start_dir_search, DirSearch};
 use super::search_file_hits::{collect_file_hits, FileHitWalk};
+use super::search_rank::subsequence_glob;
 use super::IpcResult;
 use crate::path_validation;
 use serde::{Deserialize, Serialize};
@@ -124,10 +123,10 @@ pub struct SearchFileHit {
 pub struct SearchFileNamesBatchEvent {
     pub search_id: String,
     pub files: Vec<SearchFileHit>,
-    /// `None` on mid-stream batches (final truncation state is not yet known).
-    /// `Some(true)` is set on the trailing batch if the result was capped, and
-    /// `Some(false)` otherwise. `serde` skips `None` so the field is omitted
-    /// on the wire when not set.
+    /// `Some(true)` when matches were left out (the caps or the candidate
+    /// pool), `Some(false)` otherwise. The stream now sends one ranked batch;
+    /// `None` (omitted on the wire) was the mid-stream value and stays
+    /// readable for older listeners.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub truncated: Option<bool>,
 }
@@ -463,12 +462,12 @@ pub(crate) fn rank_search_hits(
 /// Build the ripgrep argv for a streaming filename search.
 ///
 /// We rely on `rg --files --iglob` so we get the same multi-threaded tree walk
-/// that powers content search. The glob form is `**/*{escaped_query}*` to
-/// match the previous "filename contains query" behavior at any directory
-/// depth. `-i` keeps the match case-insensitive on every platform (ripgrep's
-/// default is already case-insensitive on Windows, but Linux/macOS would
-/// otherwise be sensitive). Glob metacharacters in the query are escaped so
-/// they match literally, mirroring the old `contains` semantics.
+/// that powers content search. The glob `**/*u*s*e*c*h*a*t*` keeps every file
+/// whose name holds the query as a subsequence, at any directory depth
+/// (`search_rank::subsequence_glob`, metacharacters escaped); the walk then
+/// scores and ranks them. `-i` keeps the match case-insensitive on every
+/// platform (ripgrep's default is already case-insensitive on Windows, but
+/// Linux/macOS would otherwise be sensitive).
 ///
 /// When `include_ignored` is true, the common-ignore exclusions are dropped
 /// and `--no-ignore --hidden` are added so ignored/hidden files surface;
@@ -479,25 +478,11 @@ pub(crate) fn build_file_name_search_args(
     root_path: &str,
     include_ignored: bool,
 ) -> Vec<String> {
-    // Escape glob metacharacters that ripgrep would otherwise interpret as
-    // wildcards (`*`, `?`, `[`, `]`, `{`, `}`, `\`) so the query is matched
-    // as a substring of the basename. `{`/`}` are alternation in globset.
-    let mut escaped = String::with_capacity(query.len());
-    for ch in query.chars() {
-        match ch {
-            '*' | '?' | '[' | ']' | '{' | '}' | '\\' => {
-                escaped.push('\\');
-                escaped.push(ch);
-            }
-            _ => escaped.push(ch),
-        }
-    }
-
     let mut args = vec![
         "--files".to_string(),
         "-i".to_string(),
         "--iglob".to_string(),
-        format!("**/*{}*", escaped),
+        format!("**/*{}*", subsequence_glob(query)),
     ];
 
     if include_ignored {
@@ -1027,26 +1012,16 @@ pub async fn search_file_names_stream(
 
     tauri::async_runtime::spawn_blocking(move || {
         let FileHitWalk {
-            result: walk,
+            hits: file_hits,
+            truncated: files_truncated,
             mut stream_error,
             stopped_early: stdout_stopped_early,
             skipped_lines,
         } = collect_file_hits(
             BufReader::new(stdout),
             &root_prefix,
+            &trimmed_query,
             include_ignored,
-            |files| {
-                // Mid-stream batch: final truncation is not known yet, so the
-                // field is `None` (serde omits it). The final batch carries it.
-                let _ = app_handle.emit(
-                    "search-file-names-batch",
-                    SearchFileNamesBatchEvent {
-                        search_id: search_id.clone(),
-                        files: files.to_vec(),
-                        truncated: None,
-                    },
-                );
-            },
         );
         if skipped_lines > 0 {
             log::warn!(
@@ -1076,25 +1051,20 @@ pub async fn search_file_names_stream(
             );
         }
 
-        // Publish the authoritative final batch (pure assembly in
-        // `search_dirs`). For `include_ignored`, a single ranked batch
-        // (non-ignored first) so the picker never flickers between mid-stream
-        // order and the ranked order. For the default path, skip if the count
-        // matches the last mid-stream batch and there are no folder hits to
-        // append. Batches are cumulative snapshots: files first, then folders.
-        let batch = assemble_final_batch(walk, dir_outcome.hits, dir_outcome.truncated);
-        let truncated = batch.truncated;
-        if batch.emit {
-            let _ = app_handle.emit(
-                "search-file-names-batch",
-                SearchFileNamesBatchEvent {
-                    search_id: search_id.clone(),
-                    files: batch.files.clone(),
-                    truncated: Some(truncated),
-                },
-            );
-        }
-        let final_files = batch.files;
+        // One ranked batch once both passes end: ranking needs the whole
+        // walk, so a mid-stream batch would show an order the final one
+        // reshuffles. Files first, then folders.
+        let truncated = files_truncated || dir_outcome.truncated;
+        let mut final_files = file_hits;
+        final_files.extend(dir_outcome.hits);
+        let _ = app_handle.emit(
+            "search-file-names-batch",
+            SearchFileNamesBatchEvent {
+                search_id: search_id.clone(),
+                files: final_files.clone(),
+                truncated: Some(truncated),
+            },
+        );
 
         // Reap the child and propagate a non-zero exit status (other than 1,
         // which rg uses for "no matches") as a surfaced error. The previous
@@ -1114,9 +1084,12 @@ pub async fn search_file_names_stream(
             guard.remove(&search_id);
         }
 
+        // A walk that stopped at the candidate pool killed rg on purpose, so
+        // its signal exit is not a failure.
         let final_error = stream_error.or_else(|| {
             exit_status
                 .as_ref()
+                .filter(|_| !stdout_stopped_early)
                 .filter(|s| !s.success() && s.code() != Some(1))
                 .map(|s| format!("rg exited with status: {:?}", s))
         });

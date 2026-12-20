@@ -1,19 +1,18 @@
-//! Settings → Remote access view (#2840 spec section 2; React `RemoteAccessSettings.tsx`):
-//! the status card, Account, This computer, Devices (`settings_remote_access_devices_view`),
-//! Your computers, How devices connect (`settings_remote_access_connection_view`) and the
-//! collapsed Advanced disclosure, in that order. Every string comes from
-//! `model::remote_access`, React's table.
+//! Settings → Remote access view (build contract 2026-12-18, mockup `Settings.dc.html`; React
+//! `RemoteAccessSettings.tsx`): the hero (status, Connect a device, the Share switch), Devices
+//! (`settings_remote_access_devices_view`), Your computers
+//! (`settings_remote_access_computers_view`), Account and the collapsed Advanced disclosure, in
+//! that order. Every string comes from `model::remote_access`, React's table.
 //!
-//! Design: semantic tokens only, no coloured left bars, neutral selection; the status card holds
-//! the page's single default button (D12).
+//! Design: semantic tokens only, no coloured left bars, neutral selection; the hero holds the
+//! page's single default button (D12).
 
 use model::connect::{DEFAULT_MAX_HOSTS, plan_summary_label};
-use model::remote_access::{Card, Lamp, anchor, computer_order, copy, fill};
+use model::remote_access::{Card, Lamp, anchor, copy, fill};
 use rune::{El, TextEdit, Tx, col, el, icon, row, text};
 use serde_json::json;
 use theme::Tokens;
-use ui::overlay::{Menu, MenuItem, Placement};
-use ui::settings::{Tone, card, described, group_with_meta, toned_notice, toned_notice_with};
+use ui::settings::{Tone, card, toned_notice, toned_notice_with};
 use ui::type_::{mono, sans};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
@@ -37,13 +36,29 @@ pub(crate) fn lamp(t: &Tokens, lamp: Lamp) -> Option<El> {
     }
 }
 
-/// A `variant="link"` `size="xs"` button.
+/// A quiet in-text link (React `InlineLink`): 12 px foreground text, underlined, no padding.
 pub(crate) fn link(t: &'static Tokens, label: &str, key: impl Into<String>) -> El {
-    Button::new(label).variant(ButtonVariant::Link).size(ButtonSize::Xs).build(t).key(key.into())
+    let c = &t.colors;
+    text(label.to_owned())
+        .key(key.into())
+        .role("button")
+        .label(label.to_owned())
+        .font(sans(12.0, 400.0, 16.0))
+        .color(c.foreground)
+        .spans(vec![rune::Span::new(0, label.len()).underline(c.foreground)])
+        .single_line()
+        .focusable(true)
+        .focus_ring(2.0, 2.0, c.focus_ring)
+        .press_on_return()
 }
 
-fn small(t: &'static Tokens, label: &str, variant: ButtonVariant, key: impl Into<String>) -> El {
+pub(crate) fn small(t: &'static Tokens, label: &str, variant: ButtonVariant, key: impl Into<String>) -> El {
     Button::new(label).variant(variant).size(ButtonSize::Xs).build(t).key(key.into())
+}
+
+/// `button` running `press` unless `disabled`: a disabled element still takes presses.
+pub(crate) fn pressable<F: Fn(&mut State) + 'static>(button: El, disabled: bool, press: F) -> El {
+    if disabled { button } else { button.on_press(press) }
 }
 
 /// "Continue to GitHub" while a web poll sign-in waits on a GitHub tab the browser blocked
@@ -127,75 +142,117 @@ pub(crate) fn row_with(
     r
 }
 
-fn field(t: &'static Tokens, edit: &TextEdit, label: &str, phone: bool) -> El {
+pub(crate) fn field(t: &'static Tokens, edit: &TextEdit, label: &str, phone: bool) -> El {
     ui::panel_field(t, edit, label, phone).h(if phone { 44.0 } else { 28.0 }).grow(1.0).min_w(0.0)
 }
 
-/// Section 1: the status card. One sentence of status and the one next action.
-fn status_card(s: &State, t: &'static Tokens, phone: bool) -> El {
+/// The Share switch, with its words: this computer linked to the account. Its row keeps the
+/// old Reachable anchor, so search and "Change" links still land on it. Off while a link or
+/// unlink is out, before this computer's state is read, and at the computer limit.
+fn share_switch(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
+    let m = &s.troupe_connect.model;
+    let linked = m.host_status.as_ref().is_some_and(|h| h.linked);
+    let at_limit = !linked && s.remote_access_limit().is_some();
+    let disabled = m.linking_host || m.host_status.is_none() || at_limit || (!linked && m.session.is_none());
+    let words = copy("popover.share.toggle");
+    let toggle = ui::Switch::new(linked).label(words).disabled(disabled).build(t).key("remote-access-reachable-switch");
+    let toggle = if disabled {
+        toggle
+    } else {
+        toggle.on_press(move |s: &mut State| if linked { s.troupe_connect_unlink() } else { s.troupe_connect_link() })
+    };
+    let mut r = row()
+        .key(anchor::REACHABLE)
+        .role("group")
+        .label(words)
+        .px(6.0)
+        .py(4.0)
+        .gap(8.0)
+        .items_center()
+        .child(text(words).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line())
+        .child(toggle);
+    if s.remote_access_pulsing(anchor::REACHABLE) {
+        r = r.radius(8.0).border(1.0, c.foreground.alpha(0.12)).fill(c.foreground.alpha(0.02));
+    }
+    r
+}
+
+/// The hero: this computer's status in one line, a line under it, and its one action (the
+/// contract's status table). Shared, it offers Connect a device and the Share switch.
+fn hero(s: &State, t: &'static Tokens, phone: bool) -> El {
+    let c = &t.colors;
+    let m = &s.troupe_connect.model;
     let state = s.remote_access_card();
     let name = s.remote_access_name();
-    let mut title = row().gap(8.0).items_center();
-    if let Some(lamp) = lamp(t, state.lamp()) {
-        title = title.child(lamp);
-    }
-    title = title.child(
-        text(state.title(&name)).key("remote-access-status-title").font(sans(14.0, 500.0, 20.0)).color(c.foreground).wrap(),
-    );
-    let mut body = row().gap(6.0).items_center().flex_wrap().child(
-        text(state.body()).key("remote-access-status-body").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap(),
-    );
-    let mut action: Option<El> = None;
-    match state {
-        Card::NotSetUp => {
-            let busy = s.troupe_connect.model.loading || s.troupe_connect.model.linking_host || s.troupe_connect.oauth_poll.is_some();
-            action = Some(
-                Button::new(copy("status.notSetUp.action"))
-                    .size(ButtonSize::Sm)
-                    .disabled(busy)
-                    .build(t)
-                    .key("remote-access-set-up")
-                    .on_press(|s: &mut State| s.remote_access_set_up()),
-            );
-        }
-        Card::OnlineViewOnly => {
-            body = body.child(
-                link(t, copy("status.onlineViewOnly.link"), "remote-access-status-writes-link")
-                    .on_press(|s: &mut State| s.remote_access_focus(anchor::DEVICE_WRITES)),
-            );
-            action = Some(open_on_another_device(t));
-        }
-        Card::Online | Card::OnlineChanges | Card::OnlineWebOnly { .. } => action = Some(open_on_another_device(t)),
+    let vars = [("name", name.as_str())];
+    let shares = m.session.is_some() || m.host_status.as_ref().is_some_and(|h| h.linked);
+    let (title, body) = match &state {
+        Card::AdminOff => (copy("status.adminOff.title").to_owned(), Some(copy("status.adminOff.action").to_owned())),
+        Card::SignedOut => (copy("status.signedOut.title").to_owned(), None),
+        Card::LinkLost => (fill("status.linkLost.title", &vars), Some(copy("status.linkLost.body").to_owned())),
+        Card::Limit { n, max } => (fill("status.limit.title", &[("n", &n.to_string()), ("max", &max.to_string())]), None),
+        Card::NotSetUp => (copy("status.notSetUp.title").to_owned(), Some(fill("popover.share.off.body", &vars))),
+        Card::Connecting => (fill("status.connecting.title", &vars), Some(copy("status.connecting.body").to_owned())),
+        Card::Online | Card::OnlineViewOnly | Card::OnlineChanges => (fill("popover.share.online.title", &vars), Some(s.remote_access_shared_body())),
+        Card::OnlineWebOnly { url } => (fill("popover.share.online.title", &vars), Some(fill("status.onlineWebOnly.body", &[("url", url)]))),
+    };
+    // A phone's buttons are 44 px tall.
+    let tall = |button: El| if phone { button.h(44.0) } else { button };
+    let mut actions = Vec::new();
+    match &state {
         Card::SignedOut => {
-            action = Some(
-                Button::new(copy("status.signedOut.action"))
-                    .size(ButtonSize::Sm)
-                    .disabled(s.troupe_connect.oauth_poll.is_some())
-                    .build(t)
-                    .key("remote-access-status-sign-in")
-                    .on_press(|s: &mut State| s.troupe_connect_sign_in_oauth()),
-            );
+            let busy = s.troupe_connect.oauth_poll.is_some();
+            let button = Button::new(copy("status.signedOut.action")).size(ButtonSize::Sm).disabled(busy).build(t).key("remote-access-status-sign-in");
+            actions.push(tall(pressable(button, busy, |s: &mut State| s.troupe_connect_sign_in_oauth())));
         }
         Card::LinkLost => {
-            action = Some(
-                Button::new(copy("status.linkLost.action"))
+            let button = Button::new(copy("status.linkLost.action")).size(ButtonSize::Sm).disabled(m.linking_host).build(t).key("remote-access-status-link-again");
+            actions.push(tall(pressable(button, m.linking_host, |s: &mut State| s.troupe_connect_link())));
+        }
+        Card::Limit { .. } => actions.push(tall(
+            Button::new(copy("status.limit.action"))
+                .variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Sm)
+                .build(t)
+                .key("remote-access-status-computers-link")
+                .on_press(|s: &mut State| s.remote_access_focus(anchor::COMPUTERS)),
+        )),
+        Card::NotSetUp => {
+            let busy = m.loading || m.linking_host || s.troupe_connect.oauth_poll.is_some();
+            let button = Button::new(copy("popover.share.off.action")).size(ButtonSize::Sm).disabled(busy).build(t).key("remote-access-set-up");
+            // Set up stands in for the Share switch a "Change" link points at (React gives the
+            // button the Reachable anchor).
+            let mut set_up = row().key(anchor::REACHABLE).radius(8.0).child(tall(pressable(button, busy, |s: &mut State| s.remote_access_set_up())));
+            if s.remote_access_pulsing(anchor::REACHABLE) {
+                set_up = set_up.border(1.0, c.foreground.alpha(0.12)).fill(c.foreground.alpha(0.02));
+            }
+            actions.push(set_up);
+        }
+        Card::Connecting => actions.extend(shares.then(|| share_switch(s, t))),
+        Card::Online | Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. } => {
+            actions.push(tall(
+                Button::new(copy("popover.connectDevice"))
                     .size(ButtonSize::Sm)
-                    .disabled(s.troupe_connect.model.linking_host)
+                    .icon(glyph("QrCode"))
                     .build(t)
-                    .key("remote-access-status-link-again")
-                    .on_press(|s: &mut State| s.troupe_connect_link()),
-            );
+                    .key(anchor::ADD_DEVICE)
+                    .on_press(|s: &mut State| s.remote_access_open_sheet()),
+            ));
+            actions.extend(shares.then(|| share_switch(s, t)));
         }
-        Card::Limit { .. } => {
-            body = body.child(
-                link(t, copy("status.limit.link"), "remote-access-status-computers-link")
-                    .on_press(|s: &mut State| s.remote_access_focus(anchor::COMPUTERS)),
-            );
-        }
-        Card::Connecting | Card::AdminOff => {}
+        Card::AdminOff => {}
     }
-    let mut r = row()
+    let mut head = row().gap(8.0).items_center();
+    if let Some(lamp) = lamp(t, state.lamp()) {
+        head = head.child(lamp);
+    }
+    head = head.child(text(title).key("remote-access-status-title").font(sans(14.0, 500.0, 20.0)).color(c.foreground).wrap());
+    let mut words = col().grow(1.0).min_w(0.0).gap(4.0).child(head);
+    if let Some(body) = body {
+        words = words.child(text(body).key("remote-access-status-body").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+    }
+    let r = row()
         .key(anchor::STATUS)
         .role("status")
         .w_full()
@@ -204,21 +261,17 @@ fn status_card(s: &State, t: &'static Tokens, phone: bool) -> El {
         .gap(16.0)
         .flex_wrap()
         .items_center()
-        .child(col().grow(1.0).min_w(0.0).gap(4.0).child(title).child(body));
-    if let Some(action) = action {
-        r = r.child(if phone { action.h(44.0) } else { action });
-    }
+        .child(words)
+        .child(row().key("remote-access-status-actions").gap(12.0).flex_wrap().items_center().children(actions));
     card(t, "remote-access-status-card", vec![r])
 }
 
-fn open_on_another_device(t: &'static Tokens) -> El {
-    Button::new(copy("status.openOnAnotherDevice"))
-        .variant(ButtonVariant::Secondary)
-        .size(ButtonSize::Sm)
-        .icon(glyph("QrCode"))
-        .build(t)
-        .key("remote-access-open-on-another-device")
-        .on_press(|s: &mut State| s.remote_access_open_sheet())
+/// The account's error while it holds this computer (signed in or linked), under the hero.
+fn account_error(s: &State, t: &'static Tokens) -> Option<El> {
+    let m = &s.troupe_connect.model;
+    let linked = m.host_status.as_ref().is_some_and(|h| h.linked);
+    let error = m.error.as_ref().filter(|_| m.session.is_some() || linked)?;
+    Some(toned_notice(t, "remote-access-error", Tone::Danger, error))
 }
 
 /// The plan's computer cap.
@@ -231,7 +284,7 @@ pub(crate) fn max_hosts(s: &State) -> u32 {
         .unwrap_or(DEFAULT_MAX_HOSTS)
 }
 
-/// Section 2: Account.
+/// Account: sign in, signing in, or the signed-in login with its plan and Sign out.
 fn account(s: &State, t: &'static Tokens) -> El {
     let m = &s.troupe_connect.model;
     let max = max_hosts(s);
@@ -290,92 +343,7 @@ fn account(s: &State, t: &'static Tokens) -> El {
             .on_press(|s: &mut State| s.troupe_connect_sign_in_oauth());
         content.push(toned_notice_with(t, "remote-access-account-error", Tone::Danger, copy("account.error"), Some(retry)));
     }
-    described(t, "remote-access-account-group", copy("account.title"), copy("account.description"), vec![], content)
-}
-
-/// Section 3: This computer: its one name, and whether Troupe Connect reaches it.
-fn this_computer(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let m = &s.troupe_connect.model;
-    let name = s.remote_access_name();
-    let saved = m.host_status.as_ref().map(|h| h.display_name.trim().to_owned()).unwrap_or_default();
-    let typed = s.troupe_connect.name_edit.text.trim().to_owned();
-    let mut name_control = row().gap(8.0).items_center().w(if phone { 200.0 } else { 280.0 }).child(
-        field(t, &s.troupe_connect.name_edit, copy("thisComputer.name"), phone)
-            .key("remote-access-name-input")
-            .on_edit(|s: &mut State| &mut s.troupe_connect.name_edit),
-    );
-    if !typed.is_empty() && typed != saved {
-        name_control = name_control.child(
-            small(t, copy("thisComputer.save"), ButtonVariant::Secondary, "remote-access-save-name").on_press(|s: &mut State| {
-                let name = s.troupe_connect.name_edit.text.trim().to_owned();
-                log::info!("[remote-access] renaming this computer");
-                s.troupe_connect_update_settings(json!({ "displayName": name }));
-            }),
-        );
-    }
-    let name_row = row_with(s, t, anchor::NAME, copy("thisComputer.name"), None, vec![muted(t, copy("thisComputer.name.description"))], Some(name_control));
-
-    let linked = m.host_status.as_ref().is_some_and(|h| h.linked);
-    let signed_in = m.session.is_some();
-    let limit = m.quota_exceeded.as_ref().filter(|_| !linked);
-    let mut lines = Vec::new();
-    if !signed_in && !linked {
-        lines.push(
-            row().gap(6.0).items_center().child(muted(t, copy("thisComputer.reachable.signedOut"))).child(
-                link(t, copy("thisComputer.reachable.signIn"), "remote-access-reachable-sign-in")
-                    .on_press(|s: &mut State| s.troupe_connect_sign_in_oauth()),
-            ),
-        );
-    } else {
-        lines.push(muted(t, fill("thisComputer.reachable.on", &[("name", &name)])));
-    }
-    if linked && let Some(status) = &m.host_status {
-        let word = match (status.link_lost, status.relay_connected) {
-            (true, _) => model::remote_access::Status::LinkLost,
-            (false, true) => model::remote_access::Status::Online,
-            (false, false) => model::remote_access::Status::Connecting,
-        };
-        let route = match s.about.tunnel.status.as_ref().and_then(|v| v["tunnel"].as_str()).filter(|_| s.about.tunnel.running) {
-            Some(url) => fill("thisComputer.route.url", &[("url", url)]),
-            None => copy("thisComputer.route.connect").to_owned(),
-        };
-        let mut status_line = row().key("remote-access-reachable-status").gap(6.0).items_center();
-        if let Some(lamp) = lamp(t, word.lamp()) {
-            status_line = status_line.child(lamp);
-        }
-        lines.push(status_line.child(muted(t, format!("{} · {route}", word.word()))));
-    }
-    let disabled = m.linking_host || (!signed_in && !linked) || limit.is_some() || m.host_status.is_none();
-    let toggle = ui::Switch::new(linked && limit.is_none())
-        .label(copy("thisComputer.reachable"))
-        .disabled(disabled)
-        .build(t)
-        .key("remote-access-reachable-switch");
-    let toggle = if disabled {
-        toggle
-    } else {
-        toggle.on_press(move |s: &mut State| if linked { s.troupe_connect_unlink() } else { s.troupe_connect_link() })
-    };
-    let reachable = row_with(s, t, anchor::REACHABLE, copy("thisComputer.reachable"), None, lines, Some(toggle));
-
-    let mut content = vec![card(t, anchor::THIS_COMPUTER, vec![name_row, reachable])];
-    if let Some(quota) = limit {
-        let show = link(t, copy("status.limit.link"), "remote-access-limit-show-computers")
-            .on_press(|s: &mut State| s.remote_access_focus(anchor::COMPUTERS));
-        content.push(toned_notice_with(
-            t,
-            "remote-access-limit-notice",
-            Tone::Warning,
-            &fill("thisComputer.reachable.limit", &[("n", &quota.active_hosts.to_string()), ("max", &quota.max_hosts.to_string())]),
-            Some(show),
-        ));
-    } else if let Some(error) = m.error.as_ref().filter(|_| signed_in || linked) {
-        content.push(toned_notice(t, "remote-access-error", Tone::Danger, error));
-    }
-    if let Some(error) = &s.troupe_connect.full_control_error {
-        content.push(toned_notice(t, "remote-access-writes-error", Tone::Danger, error));
-    }
-    described(t, "remote-access-this-computer-group", copy("thisComputer.title"), "", vec![], content)
+    stacked(t, "remote-access-account-group", copy("account.title"), "", content)
 }
 
 /// A neutral tag (`This computer`, `This device`).
@@ -388,152 +356,6 @@ pub(crate) fn tag(t: &Tokens, key: impl Into<String>, words: &str) -> El {
         .radius(4.0)
         .fill(c.foreground.alpha(0.08))
         .child(text(words.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line())
-}
-
-/// Headless servers asking to join the account (`pendingRequests`), at the top of the list.
-fn join_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
-    let c = &t.colors;
-    s.troupe_connect
-        .model
-        .pending_requests
-        .iter()
-        .map(|req| {
-            let id = req.request_id.clone();
-            let edit = s.troupe_connect.approval_codes.get(&id).unwrap_or(&s.session.composer.empty.edit);
-            let code_ok = edit.text.trim().len() == 6;
-            let input = ui::panel_field(t, edit, &format!("Verification code for {}", req.display_name), phone)
-                .h(if phone { 44.0 } else { 28.0 })
-                .w(120.0)
-                .key(format!("remote-access-join-code-{id}"))
-                .on_edit({
-                    let id = id.clone();
-                    move |s: &mut State| s.troupe_connect.approval_codes.entry(id.clone()).or_insert_with(|| TextEdit::new(""))
-                });
-            let approving = s.troupe_connect.approving_requests.contains(&id);
-            let approve = small(t, copy("computers.join.approve"), ButtonVariant::Secondary, format!("remote-access-join-approve-{id}"))
-                .disabled(!code_ok || approving)
-                .on_press({
-                    let id = id.clone();
-                    move |s: &mut State| s.troupe_connect_approve_pending(&id)
-                });
-            row()
-                .key(format!("remote-access-join-{id}"))
-                .w_full()
-                .px(16.0)
-                .py(12.0)
-                .gap(12.0)
-                .flex_wrap()
-                .items_center()
-                .fill(c.warning.alpha(0.06))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(row().gap(6.0).items_center().child(icon(glyph("AlertTriangle"), 14.0).color(c.warning).a11y_hidden()).child(
-                            text(fill("computers.join.title", &[("server", &req.display_name)])).font(sans(12.0, 500.0, 16.0)).color(c.foreground),
-                        ))
-                        .child(muted(t, copy("computers.join.body"))),
-                )
-                .child(row().gap(8.0).items_center().child(input).child(approve))
-        })
-        .collect()
-}
-
-/// Section 5: Your computers. Signed in only; this computer first and once.
-fn computers(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Option<El> {
-    let c = &t.colors;
-    let m = &s.troupe_connect.model;
-    let session = m.session.as_ref()?;
-    let this_id = m.host_status.as_ref().map(|h| h.host_id.as_str());
-    let max = max_hosts(s);
-    let mut rows = join_rows(s, t, phone);
-    let keyed: Vec<(bool, bool, &str)> =
-        m.fleet_hosts.iter().map(|h| (this_id == Some(h.host_id.as_str()), h.online, h.display_name.as_str())).collect();
-    let now_ms = s.device_trust_now_ms();
-    for index in computer_order(&keyed) {
-        let host = &m.fleet_hosts[index];
-        let is_this = keyed[index].0;
-        let id = host.host_id.clone();
-        let status = s.remote_access_host_status(host);
-        let mut title = row().gap(8.0).items_center().child(text(host.display_name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground));
-        if is_this {
-            title = title.child(tag(t, format!("remote-access-this-computer-tag-{id}"), copy("thisComputer.tag")));
-        }
-        if host.e2ee_only {
-            title = title.child(icon(glyph("Lock"), 12.0).color(c.muted_foreground).label(copy("computers.lock")));
-        }
-        let mut detail = status.word().to_owned();
-        if !host.online && host.last_seen_at_ms > 0 {
-            let rel = model::device_trust::format_device_last_seen_with(host.last_seen_at_ms, now_ms, |ms| crate::ids::short_date_with_year(ms as f64));
-            detail = format!("{detail} · {}", fill("devices.lastSeen", &[("rel", &rel)]));
-        }
-        if !host.repos.is_empty() {
-            let noun = if host.repos.len() == 1 { "project" } else { "projects" };
-            detail = format!("{detail} · {} {noun}", host.repos.len());
-        }
-        let mut status_line = row().gap(6.0).items_center();
-        if let Some(lamp) = lamp(t, status.lamp()) {
-            status_line = status_line.child(lamp);
-        }
-        status_line = status_line.child(muted(t, detail).key(format!("remote-access-computer-status-{id}")));
-        let mut actions = row().gap(6.0).items_center();
-        if !is_this && host.online {
-            let open_id = id.clone();
-            actions = actions.child(
-                small(t, copy("computers.open"), ButtonVariant::Secondary, format!("remote-access-computer-open-{id}"))
-                    .on_press(move |s: &mut State| s.troupe_connect_switch_to_host(&open_id)),
-            );
-        }
-        let menu_key = format!("remote-access-computer-menu-{id}");
-        let trigger = Button::icon_only(glyph("MoreHorizontal"), format!("More for {}", host.display_name), ButtonSize::IconXs)
-            .variant(ButtonVariant::Ghost)
-            .disabled(s.troupe_connect.removing_hosts.contains(&id))
-            .build(t)
-            .key(format!("remote-access-computer-more-{id}"))
-            .on_press({
-                let menu_key = menu_key.clone();
-                move |s: &mut State| s.overlays.open(menu_key.clone())
-            });
-        let remove_id = id.clone();
-        let close_key = menu_key.clone();
-        let select_key = menu_key.clone();
-        let menu = Menu::new(menu_key.clone())
-            .width(220.0)
-            .placement(Placement::BottomEnd)
-            .open(s.overlays.is_open(&menu_key))
-            .on_close(move |s: &mut State| s.close(&close_key))
-            .item(MenuItem::new(copy("computers.disconnect")).destructive().on_select(move |s: &mut State| {
-                s.close(&select_key);
-                s.troupe_connect_remove_fleet_host(&remove_id);
-            }))
-            .build(t, layer, trigger);
-        actions = actions.child(menu);
-        let monitor = if host.managed_hostname.is_none() && host.repos.is_empty() && !host.online { "Server" } else { "Monitor" };
-        rows.push(
-            row()
-                .key(format!("remote-access-computer-{id}"))
-                .w_full()
-                .px(16.0)
-                .py(if phone { 14.0 } else { 12.0 })
-                .gap(12.0)
-                .items_center()
-                .child(icon_tile(t, monitor))
-                .child(col().grow(1.0).min_w(0.0).gap(2.0).child(title).child(status_line))
-                .child(actions),
-        );
-    }
-    let only_this = m.fleet_hosts.iter().all(|h| this_id == Some(h.host_id.as_str()));
-    if only_this {
-        let login = session.user.as_ref().map_or("you", |u| u.github_login.as_str());
-        rows.push(col().key("remote-access-computers-empty").w_full().px(16.0).py(16.0).child(muted_with_code(t, &fill("computers.empty", &[("login", login)]))));
-    }
-    let meta = fill("computers.meta", &[("n", &m.fleet_hosts.len().to_string()), ("max", &max.to_string())]);
-    let mut list = card(t, anchor::COMPUTERS, rows);
-    if s.remote_access_pulsing(anchor::COMPUTERS) {
-        list = list.border(1.0, c.foreground.alpha(0.24));
-    }
-    Some(group_with_meta(t, "remote-access-computers-group", copy("computers.title"), &meta, vec![], vec![list]))
 }
 
 /// The 32 px rounded tile a device or computer row leads with.
@@ -549,12 +371,17 @@ pub(crate) fn icon_tile(t: &Tokens, name: &str) -> El {
         .child(icon(glyph(name), 14.0).color(c.muted_foreground))
 }
 
-/// Section 7: Advanced, collapsed: your own Troupe Connect server, token sign-in, and the
-/// downloaded repositories folder.
-fn advanced(s: &State, t: &'static Tokens, phone: bool) -> El {
+/// Advanced, collapsed: Web address, Same Wi-Fi and End-to-end encrypted only, your own Troupe
+/// Connect server, token sign-in, the downloaded repositories folder and "Let my devices make
+/// changes", then a note on when to change them. Its rows build only while it is open.
+fn advanced(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
+    let summary = copy("advanced.summary");
+    if !s.settings_ui.open.contains(&ADVANCED) {
+        return advanced_card(s, t, summary, vec![]);
+    }
     let m = &s.troupe_connect.model;
     let name = s.remote_access_name();
-    let mut rows = Vec::new();
+    let mut rows = crate::settings_remote_access_connection_view::rows(s, t, phone, layer);
     let url = row()
         .gap(8.0)
         .items_center()
@@ -611,18 +438,34 @@ fn advanced(s: &State, t: &'static Tokens, phone: bool) -> El {
             Some(folder),
         ));
     }
-    crate::settings_pages::disclosure(s, t, ADVANCED, copy("advanced.title"), "", copy("advanced.summary"), rows)
+    rows.push(crate::settings_remote_access_devices_view::writes_row(s, t));
+    rows.push(col().key("remote-access-advanced-note").w_full().px(16.0).py(12.0).child(muted(t, copy("advanced.connection.note"))));
+    advanced_card(s, t, summary, rows)
 }
 
+/// The Advanced disclosure as one full-width card with its title inside, as React's
+/// `layout="stacked"` draws it: built as on a narrow column, so it never splits.
+fn advanced_card(s: &State, t: &'static Tokens, summary: &str, rows: Vec<El>) -> El {
+    ui::settings::page(0.0, || crate::settings_pages::disclosure(s, t, ADVANCED, copy("advanced.title"), "", summary, rows))
+}
+
+/// A group of this page: its heading above its content, as React's `layout="stacked"` and the
+/// mockup draw it, never in the split heading column.
+pub(crate) fn stacked(t: &Tokens, key: &str, title: &str, meta: &str, content: Vec<El>) -> El {
+    let heading = ui::settings::Heading { title, meta, ..Default::default() };
+    ui::settings::section(t, key, heading, ui::settings::Layout::Stacked, vec![], content)
+}
+
+/// The page, top to bottom: the hero, Devices, Your computers, Account and Advanced.
 pub fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
-    let mut out = vec![status_card(s, t, phone)];
+    let mut out = vec![hero(s, t, phone)];
+    out.extend(account_error(s, t));
     ui::settings::after_lead();
-    out.push(account(s, t));
-    out.push(this_computer(s, t, phone));
     out.push(crate::settings_remote_access_devices_view::devices(s, t, phone, layer));
-    out.extend(computers(s, t, phone, layer));
-    out.push(crate::settings_remote_access_connection_view::connection(s, t, phone, layer));
-    out.push(advanced(s, t, phone));
+    out.extend(crate::settings_remote_access_computers_view::computers(s, t, phone, layer));
+    out.push(account(s, t));
+    out.push(advanced(s, t, phone, layer));
+    crate::settings_remote_access_computers_view::add_computer_dialog(s, t, phone, layer);
     out
 }
 

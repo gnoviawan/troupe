@@ -79,7 +79,7 @@ export function AddDeviceSheet(props: AddDeviceSheetProps): React.JSX.Element {
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg [&>*]:min-w-0">
         <DialogHeader>
           <DialogTitle>{REMOTE_ACCESS_COPY['addDevice.title']}</DialogTitle>
           <DialogDescription className="sr-only">

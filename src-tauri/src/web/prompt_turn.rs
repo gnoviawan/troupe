@@ -17,10 +17,14 @@
 //! Turnless callers (desktop/older clients) skip the dedupe and keep the
 //! pre-receipt behaviour. Logs carry session context only — never prompt
 //! content.
+//!
+//! Every turn, whoever starts it, passes here, so this is where a crew
+//! member's chat gets its role and where a paused member refuses the
+//! host's turns (see [`crate::crew::turns`]).
 
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{ContentBlock, StopReason};
+use agent_client_protocol::schema::v1::{ContentBlock, StopReason, TextContent};
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::oneshot;
@@ -63,6 +67,16 @@ impl PromptReply {
     }
 }
 
+/// Who started a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnOrigin {
+    /// A person, through a client's `send_prompt`.
+    User,
+    /// The host: a tool such as `send_to_chat`, a sub-agent wake, a
+    /// continuation after an account move, a routine.
+    Host,
+}
+
 /// Why a prompt was not accepted.
 #[derive(Debug)]
 pub enum PromptTurnError {
@@ -70,6 +84,9 @@ pub enum PromptTurnError {
     NotOwned,
     /// A different turn is running for this session.
     Busy { session_id: String },
+    /// A host turn to a crew member's chat while the member or the crew is
+    /// paused.
+    Paused(crate::crew::PausedTurn),
     /// The driver/manager rejected or failed the prompt (carries the manager
     /// error string, e.g. `ACP_TURN_IN_PROGRESS: …` or an RPC failure).
     Failed(String),
@@ -83,6 +100,7 @@ impl PromptTurnError {
         match self {
             Self::NotOwned => "not_owned",
             Self::Busy { .. } => "busy",
+            Self::Paused(_) => "paused",
             Self::Failed(_) => "failed",
         }
     }
@@ -94,6 +112,7 @@ impl PromptTurnError {
         match self {
             Self::NotOwned => "session does not belong to the supplied live agent".to_string(),
             Self::Busy { session_id } => format!("ACP_TURN_IN_PROGRESS: session {session_id}"),
+            Self::Paused(paused) => format!("{}: {paused}", crate::crew::PausedTurn::CODE),
             Self::Failed(message) => message,
         }
     }
@@ -111,6 +130,7 @@ pub struct PromptTurnRequest {
     /// Client turn id (`None` for callers that omit it: no dedupe). An empty
     /// string is normalized to `None` by [`accept_prompt_turn`].
     pub turn_id: Option<String>,
+    pub origin: TurnOrigin,
 }
 
 /// Holds the session turn claim while the prompt runs.
@@ -171,9 +191,10 @@ pub async fn accept_prompt_turn(
     let PromptTurnRequest {
         agent_id,
         session_id,
-        content,
+        mut content,
         record_content,
         turn_id,
+        origin,
     } = request;
     // An empty `turnId` names no turn: treat it exactly like an omitted one
     // (no dedupe, nothing recorded) rather than claiming a turn called "".
@@ -183,6 +204,18 @@ pub async fn accept_prompt_turn(
         Ok(true) => {}
         Ok(false) => return Err(PromptTurnError::NotOwned),
         Err(error) => return Err(PromptTurnError::Failed(error)),
+    }
+
+    // A crew member's chat: the role rides as a hidden block the agent
+    // reads; `record_content`, what the transcript shows, stays as sent.
+    if let Some(crew) = crate::crew::installed() {
+        if let Some(role) = crew
+            .admit_turn(&session_id.0, origin)
+            .await
+            .map_err(PromptTurnError::Paused)?
+        {
+            content.push(ContentBlock::Text(TextContent::new(role)));
+        }
     }
 
     // After a host restart the completed turns exist only on disk: restore

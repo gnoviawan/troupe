@@ -247,6 +247,8 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                     s.archive_project(&archive_id);
                 },
             ))
+            // The destructive item sits in its own group, apart from Archive above it.
+            .separator()
             .item(
                 MenuItem::new("Delete")
                     .icon(glyph("Trash2"))

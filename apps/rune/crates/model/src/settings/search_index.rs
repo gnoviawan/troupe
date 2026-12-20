@@ -58,12 +58,15 @@ pub const APP: [Entry; 73] = [
         &["troupe connect", "include this computer", "link computer", "remote access", "zero qr", "host", "relay"],
         Some("remote-access-reachable"),
     ),
-    e(
-        "remote-access",
-        "Let my devices make changes",
-        "Prompt agents, run commands and edit files. When off, devices can only watch.",
-        &["allow full control", "full control", "remote writes", "view only", "make changes", "let other devices make changes", "permissions"],
-        Some("remote-access-device-writes"),
+    inside(
+        e(
+            "remote-access",
+            "Let my devices make changes",
+            "Prompt agents, run commands and edit files. When off, devices can only watch.",
+            &["allow full control", "full control", "remote writes", "view only", "make changes", "let other devices make changes", "permissions"],
+            Some("remote-access-device-writes"),
+        ),
+        "remote-access-advanced",
     ),
     e(
         "remote-access",
@@ -86,19 +89,25 @@ pub const APP: [Entry; 73] = [
         &["computers", "fleet", "troupe connect", "disconnect", "server", "join"],
         Some("remote-access-computers"),
     ),
-    e(
-        "remote-access",
-        "End-to-end encrypted only",
-        "Every connection goes through Troupe Connect's encrypted relay. Web addresses are turned off.",
-        &["end-to-end encrypted relay only", "e2ee", "encrypted", "relay", "privacy", "security", "troupe connect"],
-        Some("remote-access-e2ee-only"),
+    inside(
+        e(
+            "remote-access",
+            "End-to-end encrypted only",
+            "Every connection goes through Troupe Connect's encrypted relay. Web addresses are turned off.",
+            &["end-to-end encrypted relay only", "e2ee", "encrypted", "relay", "privacy", "security", "troupe connect"],
+            Some("remote-access-e2ee-only"),
+        ),
+        "remote-access-advanced",
     ),
-    e(
-        "remote-access",
-        "Web address",
-        "Quick address, Cloudflare named tunnel, your own HTTPS address, or the Troupe Connect address.",
-        &["tunnel address", "tunnel", "cloudflare", "url", "stable", "hostname", "https"],
-        Some("remote-access-web-address"),
+    inside(
+        e(
+            "remote-access",
+            "Web address",
+            "Quick address, Cloudflare named tunnel, your own HTTPS address, or the Troupe Connect address.",
+            &["tunnel address", "tunnel", "cloudflare", "url", "stable", "hostname", "https"],
+            Some("remote-access-web-address"),
+        ),
+        "remote-access-advanced",
     ),
     on(
         e(

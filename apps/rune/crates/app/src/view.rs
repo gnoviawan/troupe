@@ -9,7 +9,7 @@
 
 use client::link::Status;
 use model::shell_layout::{self, Event as LayoutEvent, Tab};
-use rune::{Cx, Drag, El, Phase, Tx, col, el, row, text};
+use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
@@ -128,6 +128,15 @@ fn overlay_open(layer: &[El]) -> bool {
     layer.len() > FLOATING.with(std::cell::Cell::get) || ui::overlay::take_modal_built()
 }
 
+/// The app-wide pointer and focus look, set on every run: every pressable shows the pointing
+/// hand and a disabled control the default arrow, and keyboard focus draws the theme's ring
+/// inside the border box (an outset ring clips in scroll areas) instead of Rune's system blue.
+pub(crate) fn pointer_look<S>(t: &'static Tokens, cx: &mut Cx<S>) {
+    cx.press_cursor(Cursor::Pointer);
+    cx.disabled_cursor(Cursor::Default);
+    cx.focus_ring(2.0, 0.0, t.colors.focus_ring);
+}
+
 /// The screen, keyed `ROOT`; its overlays go onto `layer`.
 fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, layer: &mut Vec<El>) -> El {
     // The composers this frame draws record themselves: a page drop lands only in one of them.
@@ -139,6 +148,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     s.session.html_previews.shown_now.borrow_mut().clear();
     s.browser.embedded_now.borrow_mut().clear();
     s.zoom.apply(cx);
+    pointer_look(t, cx);
     FLOATING.with(|f| f.set(0));
     ui::overlay::history::sync(s.overlays.depth());
     let size = cx.layout_size(ROOT);
@@ -226,8 +236,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::term_menu::build(s, t, layer);
     ui::editor::layer(s, editors, editors_mut, t, layer);
     crate::tool_strip::menu(s, t, layer);
-    crate::strip_qr::overlay(s, t, layer);
-    crate::remote_access_popover_view::overlay(s, t, layer);
+    crate::remote_access_popover_view::overlay(s, t, phone, window.1, layer);
+    crate::remote_access_popover_open_view::add_computer_sheet(s, t, phone, layer);
     crate::term_close::build(s, t, phone, layer);
     crate::command_history::build(s, t, phone, window.1, layer);
     crate::git_view::dialogs(s, t, layer);
@@ -281,15 +291,26 @@ fn toaster(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     layer.push(toaster_el(s, t, !phone));
 }
 
-/// The toasts' region, pinned to the bottom-right of what holds it.
+/// Where the toast stack sits, `[right, bottom]`: the phone shell keeps the plain inset; the
+/// desktop clears the tool strip and rises above a composer docked under the stack
+/// ([`ui::overlay::toast::inset_clear_of`]), from last frame's layout.
+fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
+    use ui::overlay::toast::{INSET, inset_clear_of};
+    let (Some(window), true) = (rune::memo::layout_size("overlay-root"), desktop) else { return [INSET, INSET] };
+    let composers: Vec<[f32; 4]> = s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))).collect();
+    inset_clear_of(window, INSET + ui::shell::TOOL_STRIP, &composers)
+}
+
+/// The toasts' region, pinned to the bottom-right of what holds it ([`toast_inset`]). The
+/// region is the one positioned element: nothing wraps it with an offset of its own. `collapse`
+/// is the desktop's (the phone shell keeps its stack spread), so it also picks the desktop's
+/// inset.
 pub(crate) fn toaster_el(s: &State, t: &'static Tokens, collapse: bool) -> El {
-    row()
-            .key("toaster-layer")
-            .paint_order(1)
-            .pin(None, None, Some(16.0), Some(16.0))
-            .child(s.toasts.build_stacked(
+    s.toasts
+            .build_stacked_at(
                 t,
                 collapse,
+                toast_inset(s, collapse),
                 |id| {
                     Box::new(move |s: &mut State| {
                         s.forget_fs_reload(id);
@@ -317,7 +338,8 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens, collapse: bool) -> El {
                         s.updater_toast_cancel(id);
                     }) as Box<dyn Fn(&mut State)>)
                 },
-            ))
+            )
+            .paint_order(1)
 }
 
 fn workspace(s: &mut State) -> &mut ui::workspace::Workspace {
@@ -376,7 +398,7 @@ fn desktop_frame(
         .min_w(0.0)
         .pl(DIVIDER)
         .border_sides([0.0, 0.0, 0.0, DIVIDER], t.colors.border)
-        .child(main_area(s, t, !expanded, cx, if side { 0.0 } else { caption }, layer));
+        .child(main_area(s, t, cx, if side { 0.0 } else { caption }, layer));
     if glass {
         shell_row = shell_row.fill(t.colors.background);
     }
@@ -448,7 +470,7 @@ fn rail(
     } else {
         nav.fill(t.colors.rail_ground)
     };
-    let mut nav = nav.child(crate::rail_view::body(s, t, collapsed, still, (!collapsed).then(|| rail_toggle(t, true)), lights, layer));
+    let mut nav = nav.child(crate::rail_view::body(s, t, collapsed, still, Some(rail_toggle(t, !collapsed)), lights, layer));
     if !collapsed {
         nav = nav.child(
             shell::resize_handle(t, "Resize projects rail")
@@ -490,7 +512,6 @@ pub(crate) fn workspace_chat_tab(s: &State, session_id: &str) -> ui::workspace::
 fn main_area(
     s: &State,
     t: &'static Tokens,
-    rail_collapsed: bool,
     cx: &Cx<State>,
     caption: f32,
     layer: &mut Vec<El>,
@@ -501,16 +522,17 @@ fn main_area(
     if s.ssh.model.workspace_open && s.ssh_available() {
         return crate::ssh_view::workspace(s, t, caption);
     }
-    let start = if rail_collapsed {
-        vec![rail_toggle(t, false)]
-    } else {
-        Vec::new()
-    };
+    // The rail keeps its own toggle in its header, collapsed or not, so it never moves.
+    let start: Vec<El> = Vec::new();
     let main = col()
         .key("shell-main")
         .grow(1.0)
         .h_full()
         .min_w(0.0);
+    // A project switch swaps the main area whole (another project's tabs or its launcher): that
+    // commit lands at once instead of cross-fading the two projects.
+    let shown = s.active_project().map(|p| p.id.clone()).unwrap_or_default();
+    let main = if ui::workspace::swapped("shell-main", shown) { main.instant_changes() } else { main };
     if s.new_chat.quick.is_some() {
         return main
             .child(shell::top_row(t, start, shell::controls_inset(caption).into_iter().collect()))
@@ -704,7 +726,10 @@ fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) 
     };
     actions.push(close);
     actions.extend(shell::controls_inset(caption));
-    col()
+    // Switching side panel views swaps its header and body whole, as a tab switch does.
+    let panel = col();
+    let panel = if ui::workspace::swapped("side-panel", tab.label().to_string()) { panel.instant_changes() } else { panel };
+    panel
         .key("side-panel")
         .role("complementary")
         .label("Side panel")
@@ -712,7 +737,7 @@ fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) 
         .h_full()
         .border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border)
         .child(shell::panel_header_badge(t, tab.label(), badge, actions))
-        .child(body)
+        .child(body.transition(rune::Transition::none()))
         .child(
             shell::resize_handle(t, "Resize side panel")
                 .key("side-panel-resize")

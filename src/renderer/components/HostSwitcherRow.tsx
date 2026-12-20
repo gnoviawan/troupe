@@ -83,6 +83,60 @@ export function statusMeta(
   }
 }
 
+export interface HostRenameFormProps {
+  hostName: string
+  value: string
+  error: string | null
+  onValueChange: (value: string) => void
+  onSave: (event: FormEvent) => void
+  onCancel: () => void
+}
+
+/**
+ * A saved computer's name as a field with Cancel and Save, in place of its
+ * row: Enter saves, Escape cancels. The host picker and the Remote popover
+ * rename with it.
+ */
+export function HostRenameForm({
+  hostName,
+  value,
+  error,
+  onValueChange,
+  onSave,
+  onCancel
+}: HostRenameFormProps): React.JSX.Element {
+  return (
+    <form onSubmit={onSave} className="space-y-1.5" aria-label={`Rename ${hostName}`}>
+      <Input
+        value={value}
+        onChange={(event) => onValueChange(event.target.value)}
+        aria-label="Host name"
+        autoFocus
+        className="h-8 text-xs"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            onCancel()
+          }
+        }}
+      />
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-1.5">
+        <Button type="button" variant="ghost" size="xs" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" size="xs">
+          Save
+        </Button>
+      </div>
+    </form>
+  )
+}
+
 export interface HostSwitcherRowProps {
   host: DisplayHost
   savedRecord: SavedHost | null
@@ -125,38 +179,14 @@ export function HostSwitcherRow({
   if (isRenaming) {
     return (
       <li className="rounded-lg bg-foreground/[0.06] p-2">
-        <form
-          onSubmit={(event) => onSaveRename(event, host.id)}
-          className="space-y-1.5"
-          aria-label={`Rename ${host.displayName}`}
-        >
-          <Input
-            value={renameValue}
-            onChange={(event) => onRenameValueChange(event.target.value)}
-            aria-label="Host name"
-            autoFocus
-            className="h-8 text-xs"
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.stopPropagation()
-                onCancelRename()
-              }
-            }}
-          />
-          {renameError && (
-            <p role="alert" className="text-xs text-destructive">
-              {renameError}
-            </p>
-          )}
-          <div className="flex justify-end gap-1.5">
-            <Button type="button" variant="ghost" size="xs" onClick={onCancelRename}>
-              Cancel
-            </Button>
-            <Button type="submit" size="xs">
-              Save
-            </Button>
-          </div>
-        </form>
+        <HostRenameForm
+          hostName={host.displayName}
+          value={renameValue}
+          error={renameError}
+          onValueChange={onRenameValueChange}
+          onSave={(event) => onSaveRename(event, host.id)}
+          onCancel={onCancelRename}
+        />
       </li>
     )
   }

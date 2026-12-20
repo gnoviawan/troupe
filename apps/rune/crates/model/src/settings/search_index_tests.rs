@@ -120,7 +120,9 @@ fn rows_inside_a_closed_disclosure_name_it() {
     assert_eq!(reveal("Longest one answer"), Some("agents-limits"));
     assert_eq!(reveal("Font size"), None);
     assert_eq!(reveal("Troupe Connect server"), Some("remote-access-advanced"));
-    assert_eq!(reveal("Web address"), None, "How devices connect is never collapsed");
+    // How devices connect moved into Remote access > Advanced (build contract 2026-12-18).
+    assert_eq!(reveal("Web address"), Some("remote-access-advanced"));
+    assert_eq!(reveal("Let my devices make changes"), Some("remote-access-advanced"));
 }
 
 #[test]

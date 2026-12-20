@@ -63,9 +63,6 @@ pub(crate) enum Pending {
     WriteSidebarLayout(Box<(model::sidebar_layout::Layout, crate::sidebar_sync::Write)>),
     /// The sidebar layout read again after a lost race, with the next attempt of the oldest op.
     RereadSidebarLayout(u32),
-    /// The tool strip's `pairing.create`. The generation drops a reply from an
-    /// earlier opening or request.
-    StripPairing(u64),
     ReadActiveProject,
     ReadPrefs,
     /// `project-prefs` read again on a new link after they were unreadable (`sidebar_sync`).
@@ -151,6 +148,9 @@ pub(crate) enum Pending {
         session_id: String,
         turn_id: String,
     },
+    /// A queued prompt the model steered into the running turn; its reply
+    /// settles that steer: `(session_id, steer_id)`.
+    Steer(String, String),
     /// The user's answer to a permission request, question or elicitation.
     Answer(Box<model::acp::answer::Answer>),
     /// A set command a model pick sent; its reply goes back to the model.
@@ -232,6 +232,8 @@ pub(crate) enum Pending {
     StopTunnel,
     /// Remote access > Same Wi-Fi (`listeners_set_lan`).
     SetLan,
+    /// Remote access > Devices > Rotate token (`listeners_rotate_token`).
+    RotateToken,
 }
 
 /// A device read: not answered yet, or answered (`None` when the key is empty).
@@ -245,6 +247,8 @@ enum Read<T> {
 #[derive(Default)]
 pub struct Sync {
     pub(crate) pending: HashMap<CallId, Pending>,
+    /// The pending calls sent ledgered (mutating commands): a replaced link settles them.
+    ledgered: std::collections::HashSet<CallId>,
     /// Device-key requests sent since `begin` and before the socket authenticated, kept so
     /// they can go again under the id a signed authenticate gives (`adopt_host_device_id`).
     pre_auth_device: Option<Vec<(CallId, WsRequestType, Value, bool)>>,
@@ -374,16 +378,47 @@ impl State {
         host.set_relay_auth(self.relay_connect_auth());
         self.publish_relay_bearer();
         self.session.chat.previews.borrow_mut().requeue_inflight();
-        if self.session.host.is_some() {
+        // The old link's client holds its ledger: replacing it drops the commands still
+        // waiting on it, and their replies never come. (Reads are asked again by `begin`.)
+        let orphaned: Vec<CallId> = if self.session.host.is_some() {
             self.new_project_link_replaced();
             self.skill_index_host_replaced();
-        }
+            std::mem::take(&mut self.session.sync.ledgered).into_iter().collect()
+        } else {
+            Vec::new()
+        };
         self.session.host = Some(host);
         self.acp_catalog_link_replaced();
         self.reset_host_probe();
         self.whats_new_start();
         self.begin();
+        self.settle_orphaned_calls(orphaned);
         self.link_previews_tick();
+    }
+
+    /// Settle the commands the replaced link took with it as `closed`, the code a lost reply
+    /// carries: each owner runs its lost-reply path (a prompt or steer that may have landed is
+    /// held as outcome-uncertain) instead of waiting forever. Runs after `begin`, so any retry
+    /// goes to the new link.
+    fn settle_orphaned_calls(&mut self, orphaned: Vec<CallId>) {
+        let mut orphaned: Vec<CallId> =
+            orphaned.into_iter().filter(|call| self.session.sync.pending.contains_key(call)).collect();
+        // In the order they were made.
+        orphaned.sort_unstable();
+        if orphaned.is_empty() {
+            return;
+        }
+        log::warn!("[app] the link was replaced with {} command(s) unanswered; settling them as closed", orphaned.len());
+        for call in orphaned {
+            self.reply(
+                call,
+                Err(WsError {
+                    code: CLOSED.into(),
+                    message: "The connection was replaced before the host answered".into(),
+                    details: None,
+                }),
+            );
+        }
     }
 
     /// The requests a fresh link sends: the projects and chat watches, then the device and
@@ -641,6 +676,9 @@ impl State {
 
     fn request(&mut self, kind: WsRequestType, payload: Value, pending: Pending, ledgered: bool) {
         let call = self.next_ws_call_id(pending);
+        if ledgered {
+            self.session.sync.ledgered.insert(call);
+        }
         if let Some(early) = &mut self.session.sync.pre_auth_device
             && payload["key"].as_str().is_some_and(|k| k.starts_with("device/"))
         {
@@ -952,11 +990,11 @@ impl State {
     }
 
     fn reply(&mut self, call: CallId, result: Result<Option<Value>, WsError>) {
+        self.session.sync.ledgered.remove(&call);
         let Some(pending) = self.session.sync.pending.remove(&call) else {
             return;
         };
         match pending {
-            Pending::StripPairing(generation) => self.strip_pairing_replied(generation, result),
             Pending::ReadSidebarLayout => self.sidebar_read(result),
             Pending::WriteSidebarLayout(write) => {
                 let (next, write) = *write;
@@ -1156,6 +1194,7 @@ impl State {
                 session_id,
                 turn_id,
             } => self.prompt_settled(session_id, turn_id, result),
+            Pending::Steer(session_id, steer_id) => self.steer_settled(session_id, steer_id, result),
             Pending::Answer(answer) => self.answer_settled(*answer, result),
             Pending::StopSubagent(id) => self.subagent_stop_settled(id, result),
             Pending::DiscardEmptyChat(id) => self.empty_chat_discard_settled(&id, result),
@@ -1210,6 +1249,7 @@ impl State {
             Pending::DeviceTrust(call) => self.device_trust_replied(call, result),
             Pending::StopTunnel => self.tunnel_stopped(result),
             Pending::SetLan => self.lan_set_replied(result),
+            Pending::RotateToken => self.server_token_rotated(result),
             Pending::AgentAuthRedirect(agent_id) => {
                 self.agent_auth_redirect_settled(agent_id, result)
             }

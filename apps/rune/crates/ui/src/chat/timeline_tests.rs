@@ -213,3 +213,54 @@ fn the_idle_emptiness_check_agrees_with_the_full_build() {
         );
     }
 }
+
+/// Each activity row's parent turn, in order.
+fn parent_turns(rows: &[Row]) -> Vec<ParentTurn> {
+    rows.iter()
+        .filter_map(|row| match &row.kind {
+            RowKind::Activity(a) => Some(a.parent_turn),
+            _ => None,
+        })
+        .collect()
+}
+
+fn steered(id: &str, seq: f64) -> ChatMessage {
+    let mut m = message(id, "user", id, seq, seq);
+    m.rest.insert("steered".into(), serde_json::Value::Bool(true));
+    m
+}
+
+#[test]
+fn a_running_turn_stays_active_on_both_sides_of_a_steer() {
+    let messages = [message("u1", "user", "go", 1.0, 1.0), message("a1", "agent", "1 2 3", 3.0, 3.0), steered("s1", 4.0)];
+    let tools = [tool("first", 2.0, 2.0, "completed"), tool("second", 5.0, 5.0, "in_progress")];
+    let out = rows(&messages, &tools, &[], true);
+    assert_eq!(parent_turns(&out), [ParentTurn::Active, ParentTurn::Active]);
+}
+
+#[test]
+fn both_sides_of_a_steer_end_with_their_turn() {
+    let messages = [
+        message("u1", "user", "go", 1.0, 1.0),
+        message("a1", "agent", "1 2 3", 3.0, 3.0),
+        steered("s1", 4.0),
+        message("a2", "agent", "PINEAPPLE", 6.0, 6.0),
+    ];
+    let tools = [tool("first", 2.0, 2.0, "completed"), tool("second", 5.0, 5.0, "completed")];
+    let out = rows(&messages, &tools, &[], false);
+    assert_eq!(parent_turns(&out), [ParentTurn::Ended, ParentTurn::Ended]);
+}
+
+#[test]
+fn a_steered_turn_is_superseded_by_a_newer_prompt() {
+    let messages = [
+        message("u1", "user", "go", 1.0, 1.0),
+        message("a1", "agent", "1 2 3", 3.0, 3.0),
+        steered("s1", 4.0),
+        message("a2", "agent", "PINEAPPLE", 6.0, 6.0),
+        message("u3", "user", "next", 7.0, 7.0),
+    ];
+    let tools = [tool("first", 2.0, 2.0, "completed"), tool("second", 5.0, 5.0, "completed")];
+    let out = rows(&messages, &tools, &[], true);
+    assert_eq!(parent_turns(&out), [ParentTurn::Superseded, ParentTurn::Superseded, ParentTurn::Active]);
+}

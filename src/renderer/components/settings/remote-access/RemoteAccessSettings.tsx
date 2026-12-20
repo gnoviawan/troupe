@@ -1,5 +1,6 @@
+import { remoteAccessStatus } from '@shared/remote-access/status'
 import type { RemoteBindMode, TunnelMode } from '@shared/types/ipc.types'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { SettingsSection, useSettingsSectionVisible } from '@/components/settings/SettingsLayout'
 import { SettingsNotice } from '@/components/settings/SettingsNotice'
 import { DEVICE_TRUST_COPY } from '@/hooks/use-device-trust'
@@ -39,7 +40,6 @@ import {
   takeRemoteAccessPageIntent,
   useRemoteAccessSetupStore
 } from './setup-store'
-import { ThisComputerGroup } from './ThisComputerGroup'
 import { useConflictFocus } from './use-conflict-focus'
 import { startRemoteAccessSignIn } from './use-remote-access-summary'
 
@@ -138,10 +138,22 @@ export interface RemoteAccessSettingsProps {
   transport?: Partial<AcpTransport>
 }
 
+/** Rows inside the collapsed Advanced card: a "Change" link opens it first. */
+const ADVANCED_ANCHORS: ReadonlySet<string> = new Set([
+  REMOTE_ACCESS_ANCHORS.webAddress,
+  REMOTE_ACCESS_ANCHORS.lan,
+  REMOTE_ACCESS_ANCHORS.e2eeOnly,
+  REMOTE_ACCESS_ANCHORS.serverUrl,
+  REMOTE_ACCESS_ANCHORS.tokenSignIn,
+  REMOTE_ACCESS_ANCHORS.workspaceFolder,
+  REMOTE_ACCESS_ANCHORS.deviceWrites
+])
+
 /**
- * Settings > App > Remote access (#2840): one page for opening this computer
- * from other devices and choosing what they can do. It replaces the Troupe
- * Connect page and the remote rows that were in About.
+ * Settings > App > Remote access (build contract 2026-12-18, mockup
+ * `Settings.dc.html`): the hero with this computer's status and its one
+ * action, Devices, Your computers, Account, and Advanced, collapsed. The Rune
+ * twin is `settings_remote_access_view.rs`.
  */
 export function RemoteAccessSettings({
   transport
@@ -177,8 +189,9 @@ export function RemoteAccessSettings({
   const requireApproval = useHostDeviceApproval(visible)
   const approval = useSetHostDeviceApproval()
   const tunnel = useTunnelAddress(visible)
-  const focus = useConflictFocus()
+  const focusTarget = useConflictFocus()
   const [addOpen, setAddOpen] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [devLogin, setDevLogin] = useState('gnoviawan')
   const [savingName, setSavingName] = useState(false)
   const [savingE2ee, setSavingE2ee] = useState(false)
@@ -191,6 +204,21 @@ export function RemoteAccessSettings({
     loading: loading || connect.signingIn,
     hasError: Boolean(error)
   })
+
+  // A "Change" link to a row in the closed Advanced card opens it first.
+  const advancedOpenRef = useRef(advancedOpen)
+  advancedOpenRef.current = advancedOpen
+  const focus = useCallback(
+    (anchorId: string): void => {
+      if (advancedOpenRef.current || !ADVANCED_ANCHORS.has(anchorId)) {
+        focusTarget(anchorId)
+        return
+      }
+      setAdvancedOpen(true)
+      window.setTimeout(() => focusTarget(anchorId), 0)
+    },
+    [focusTarget]
+  )
 
   useEffect(() => {
     if (visible) void initialize()
@@ -237,13 +265,23 @@ export function RemoteAccessSettings({
       : null
     : stripFragment(tunnel.publicUrl)
   const lanOn = isDesktop && remoteStatus?.running === true && remoteStatus.bindMode === 'all'
+  const directRoute = Boolean(webUrl) || lanOn
+  const thisStatus = remoteAccessStatus({
+    isThisComputer: true,
+    adminOff,
+    linked,
+    online: (linked && relayConnected) || directRoute,
+    directRoute,
+    needsYou: false,
+    linkLost: linked && linkLost
+  })
 
   const signIn = (): void => {
     account.startSignIn()
     startRemoteAccessSignIn({ devLogin })
   }
 
-  // The status card's "Set up remote access" opens the guided flow (spec 3.1).
+  // The hero's "Set up" opens the guided flow (spec 3.1).
   const setUp = (): void => openRemoteAccessSetup('status-card')
 
   const rename = async (next: string): Promise<void> => {
@@ -293,6 +331,12 @@ export function RemoteAccessSettings({
     } finally {
       setSavingLan(false)
     }
+  }
+
+  const setShared = (shared: boolean): void => {
+    log('info', `Share this computer -> ${shared}`)
+    if (shared) void connect.linkCurrentHost({ displayName: name })
+    else void connect.unlinkCurrentHost()
   }
 
   // Spec section 4: why "Pair without GitHub" is off, and what fixes it. A
@@ -347,6 +391,7 @@ export function RemoteAccessSettings({
         <StatusCard
           adminOff={adminOff}
           signedIn={signedIn || !isDesktop}
+          accountSignedIn={signedIn}
           linked={linked}
           relayConnected={relayConnected}
           linkLost={linkLost}
@@ -354,16 +399,20 @@ export function RemoteAccessSettings({
           webUrl={webUrl}
           hostWrites={writesOn}
           name={name}
-          e2eeOnly={e2eeOnly}
+          app={appUrl.replace(/^https?:\/\//, '')}
+          askFirst={requireApproval}
           limit={limit}
           busy={loading || linkingHost}
+          linking={linkingHost}
+          shareReady={hostStatus !== null}
           onSetUp={setUp}
           onSignIn={signIn}
           onLinkAgain={() => {
             log('info', 'Link again')
             void connect.linkCurrentHost({ displayName: name })
           }}
-          onOpenOnAnotherDevice={() => setAddOpen(true)}
+          onShareChange={setShared}
+          onConnectDevice={() => setAddOpen(true)}
           onFocus={focus}
         />
         {showStoreError && (
@@ -372,6 +421,50 @@ export function RemoteAccessSettings({
           </SettingsNotice>
         )}
       </div>
+
+      <DevicesGroup
+        enabled={visible}
+        remotePolicy={remotePolicy}
+        hostWrites={hostWrites}
+        approval={
+          approval.supported
+            ? {
+                value: requireApproval,
+                saving: approval.saving,
+                error: approval.error,
+                unavailableReason: approval.unavailableReason,
+                onChange: (require) => void approval.setRequireApproval(require)
+              }
+            : null
+        }
+        login={login}
+        onFocus={focus}
+        transport={transport}
+      />
+
+      {!adminOff && (
+        <ComputersGroup
+          hosts={signedIn ? fleetHosts : []}
+          pendingRequests={signedIn ? pendingRequests : []}
+          signedIn={signedIn}
+          thisHostId={hostStatus?.hostId ?? null}
+          thisName={name}
+          thisStatus={thisStatus}
+          thisE2eeOnly={e2eeOnly}
+          linked={linked}
+          linking={linkingHost}
+          savingName={savingName}
+          max={maxHosts}
+          onRename={rename}
+          onOpen={(hostId) => switchHost(hostId)}
+          onDisconnect={(hostId) => {
+            log('info', 'disconnecting a computer from the account')
+            if (hostId === null || hostId === hostStatus?.hostId) void connect.unlinkCurrentHost()
+            else void connect.removeFleetHost(hostId)
+          }}
+          onApproveRequest={(requestId, code) => void connect.approvePendingHost(requestId, code)}
+        />
+      )}
 
       <AccountGroup
         state={account.state}
@@ -394,110 +487,59 @@ export function RemoteAccessSettings({
         onSignOut={() => void connect.signOut()}
       />
 
-      <ThisComputerGroup
-        name={name}
-        signedIn={signedIn}
-        linked={linked}
-        relayConnected={relayConnected}
-        linkLost={linkLost}
-        adminOff={adminOff}
-        limit={limit}
-        webUrl={webUrl}
-        lanReachable={lanOn}
-        linking={linkingHost}
-        saving={savingName}
-        onRename={rename}
-        onReachableChange={(on) => {
-          log('info', `Reachable through Troupe Connect -> ${on}`)
-          if (on) void connect.linkCurrentHost({ displayName: name })
-          else void connect.unlinkCurrentHost()
-        }}
-        onSignIn={signIn}
-        onFocus={focus}
-      />
-
-      <DevicesGroup
-        enabled={visible}
-        remotePolicy={remotePolicy}
-        hostWrites={writesOn}
-        writesSaving={writes.saving}
-        writesError={writes.error}
-        writesUnavailable={writes.unavailableReason}
-        onWritesChange={(allow) => void writes.setAllowWrites(allow)}
-        approval={
-          approval.supported
-            ? {
-                value: requireApproval,
-                saving: approval.saving,
-                error: approval.error,
-                unavailableReason: approval.unavailableReason,
-                onChange: (require) => void approval.setRequireApproval(require)
-              }
-            : null
-        }
-        login={login}
-        onAddDevice={() => setAddOpen(true)}
-        transport={transport}
-      />
-
-      {signedIn && (
-        <ComputersGroup
-          hosts={fleetHosts}
-          pendingRequests={pendingRequests}
-          thisHostId={hostStatus?.hostId ?? null}
-          thisName={name}
-          login={login ?? 'you'}
-          max={maxHosts}
-          onOpen={(hostId) => switchHost(hostId)}
-          onDisconnect={(hostId) => {
-            log('info', 'disconnecting a computer from the account')
-            if (hostId === hostStatus?.hostId) void connect.unlinkCurrentHost()
-            else void connect.removeFleetHost(hostId)
-          }}
-          onApproveRequest={(requestId, code) => void connect.approvePendingHost(requestId, code)}
-        />
-      )}
-
-      {adminOff ? (
-        <SettingsNotice>{REMOTE_ACCESS_COPY['conflict.adminOff']}</SettingsNotice>
-      ) : (
-        <ConnectionGroup
-          name={name}
-          signedIn={signedIn}
-          adminOff={adminOff}
-          addressLocked={remotePolicy !== 'unrestricted'}
-          lockReason={
-            remotePolicy === 'view-only' ? REMOTE_ACCESS_COPY['conflict.adminViewOnly'] : null
-          }
-          e2eeOnly={e2eeOnly}
-          e2eeSaving={savingE2ee || !hostStatus}
-          onE2eeChange={(on) => void setE2ee(on)}
-          onSignIn={signIn}
-          currentMode={isDesktop && !webUrl ? 'off' : tunnel.saved.mode}
-          savedTunnel={tunnel.saved}
-          canTurnOff={isDesktop}
-          connectTunnel={tunnel.connectTunnel}
-          currentUrl={webUrl}
-          loading={tunnel.loading && !tunnel.error}
-          loadError={tunnel.error}
-          onRetry={tunnel.retry}
-          onSaveWebAddress={saveWebAddress}
-          lanError={lanError}
-          lan={
-            isDesktop && remoteStatus?.running
-              ? {
-                  url: lanOn ? remoteStatus.url : null,
-                  on: lanOn,
-                  saving: savingLan,
-                  onChange: (on) => void setLan(on)
-                }
-              : null
-          }
-          onFocus={focus}
-        />
-      )}
-
       <AdvancedGroup
+        open={advancedOpen}
+        onOpenChange={setAdvancedOpen}
+        connection={
+          adminOff ? (
+            <div className="px-4 py-3">
+              <SettingsNotice>{REMOTE_ACCESS_COPY['conflict.adminOff']}</SettingsNotice>
+            </div>
+          ) : (
+            <ConnectionGroup
+              name={name}
+              signedIn={signedIn}
+              adminOff={adminOff}
+              addressLocked={remotePolicy !== 'unrestricted'}
+              lockReason={
+                remotePolicy === 'view-only' ? REMOTE_ACCESS_COPY['conflict.adminViewOnly'] : null
+              }
+              e2eeOnly={e2eeOnly}
+              e2eeSaving={savingE2ee || !hostStatus}
+              onE2eeChange={(on) => void setE2ee(on)}
+              onSignIn={signIn}
+              currentMode={isDesktop && !webUrl ? 'off' : tunnel.saved.mode}
+              savedTunnel={tunnel.saved}
+              canTurnOff={isDesktop}
+              connectTunnel={tunnel.connectTunnel}
+              currentUrl={webUrl}
+              loading={tunnel.loading && !tunnel.error}
+              loadError={tunnel.error}
+              onRetry={tunnel.retry}
+              onSaveWebAddress={saveWebAddress}
+              lanError={lanError}
+              lan={
+                isDesktop && remoteStatus?.running
+                  ? {
+                      url: lanOn ? remoteStatus.url : null,
+                      on: lanOn,
+                      saving: savingLan,
+                      onChange: (on) => void setLan(on)
+                    }
+                  : null
+              }
+              onFocus={focus}
+            />
+          )
+        }
+        writes={{
+          remotePolicy,
+          value: hostWrites,
+          saving: writes.saving,
+          error: writes.error,
+          unavailableReason: writes.unavailableReason,
+          onChange: (allow) => void writes.setAllowWrites(allow)
+        }}
         name={name}
         signedIn={signedIn}
         busy={loading}

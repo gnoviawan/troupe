@@ -72,6 +72,7 @@ import {
   type PermissionResolvedEvent,
   type PlanUpdateEvent,
   type PromptCompleteEvent,
+  type PromptSuggestionsEvent,
   type QuestionCancelledEvent,
   type SessionClosedEvent,
   type SessionCreatedEvent,
@@ -83,7 +84,8 @@ import {
   type ToolCallUpdate,
   type ToolCallUpdateEvent,
   type UsageUpdateEvent,
-  type UserPromptEvent
+  type UserPromptEvent,
+  type UserSteerEvent
 } from '@/lib/acp-api'
 import { AcpConnectionCoordinator, type AcpRecovery } from '@/lib/acp-connection'
 import { getAcpTransport, isTransientAcpTransportError } from '@/lib/acp-transport'
@@ -99,6 +101,7 @@ import { useChatStartPickStore } from '@/stores/chat-start-pick-store'
 import { useComuControlStore } from '@/stores/comu-control-store'
 import { getAgentChatSessionIdsInAllTrees, useWorkspaceStore } from '@/stores/workspace-store'
 import type { QueuedPrompt } from '../prompt-queue-orchestration'
+import { usePromptSuggestionStore } from '../prompt-suggestion-store'
 import { attachAgentRosterWatch } from './agent-roster-watch'
 import { persistComposerOptions } from './composer-options'
 import {
@@ -374,6 +377,28 @@ async function installTransportRecovery(
         ...(subagentUpdate ? { subagentUpdate } : {})
       }
       messages.push(message)
+    } else if (event.type === 'user_steer') {
+      // Steered input: a user bubble inside the running turn (host fold
+      // parity: `steer:<steerId>`, else `steer:seq-<seq>`). It closes the
+      // open run and leaves the turn open.
+      openRole = null
+      const rawSteerId = payload.steerId
+      const steerId = typeof rawSteerId === 'string' && rawSteerId.length > 0 ? rawSteerId : null
+      const guarded = splitReadOnlyGuard(
+        Array.isArray(payload.content) ? (payload.content as ContentBlock[]) : []
+      )
+      const blocks = wireBlocksToDisplay(guarded.blocks)
+      if (blocks.length === 0) continue
+      messages.push({
+        id: steerId ? `steer:${steerId}` : `steer:seq-${event.seq}`,
+        role: 'user',
+        blocks,
+        streaming: false,
+        timestamp: Date.now(),
+        seq: event.seq,
+        steered: true,
+        ...(guarded.guard ? { readOnlyGuard: guarded.guard } : {})
+      })
     } else if (event.type === 'message_chunk') {
       // Subagent text is transparent to the run (host fold parity) and
       // belongs to its dispatch card.
@@ -697,6 +722,9 @@ export function initAcpEventListeners(): () => void {
     acpApi.onEvent<UserPromptEvent>(ACP_EVENTS.userPrompt, (e, eventSeq) =>
       useAcpStore.getState()._onUserPrompt(e, eventSeq)
     ),
+    acpApi.onEvent<UserSteerEvent>(ACP_EVENTS.userSteer, (e, eventSeq) =>
+      useAcpStore.getState()._onUserSteer(e, eventSeq)
+    ),
     acpApi.onEvent<MessageChunkEvent>(ACP_EVENTS.messageChunk, (e, eventSeq) =>
       useAcpStore.getState()._onMessageChunk(e, eventSeq)
     ),
@@ -738,6 +766,9 @@ export function initAcpEventListeners(): () => void {
     ),
     acpApi.onEvent<BackgroundCommandsEvent>(ACP_EVENTS.backgroundCommands, (e) =>
       useAcpStore.getState()._onBackgroundCommands(e)
+    ),
+    acpApi.onEvent<PromptSuggestionsEvent>(ACP_EVENTS.promptSuggestions, (e) =>
+      usePromptSuggestionStore.getState().receive(e, useAcpStore.getState().sessions[e.sessionId])
     ),
     acpApi.onEvent<PermissionRequestEvent>(ACP_EVENTS.permissionRequest, (e, eventSeq) =>
       useAcpStore.getState()._onPermissionRequest(e, eventSeq)

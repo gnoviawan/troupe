@@ -548,6 +548,8 @@ impl GitTracker {
 }
 
 #[cfg(test)]
+mod checkout_props_tests;
+#[cfg(test)]
 mod commit_detail_tests;
 #[cfg(test)]
 mod diff_stat_tests;

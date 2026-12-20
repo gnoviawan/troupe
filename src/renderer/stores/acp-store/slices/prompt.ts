@@ -103,6 +103,7 @@ import {
   clearPromptReconcile,
   recheckPendingPrompt
 } from './prompt-reconcile'
+import { parkSteer, steerQueuedPrompt, takeLandedSteer, takeParkedSteers } from './prompt-steer'
 import { clampLiveToolCallFields, flushCoalescedSync } from './transcript'
 
 /** Send the next queued prompt after the current turn closes. */
@@ -112,7 +113,17 @@ export function flushNextQueuedPrompt(set: TurnEndSetter, sessionId: SessionId):
   const session = state.sessions[sessionId]
   if (!session || session.status === 'closed' || sessionTurnBusy(session)) return
 
-  const queue = state.promptQueues[sessionId] ?? []
+  // Steers whose reply was uncertain and that never landed go first, in order.
+  const parked = takeParkedSteers(sessionId)
+  if (parked.length > 0) {
+    set((s) => ({
+      promptQueues: {
+        ...s.promptQueues,
+        [sessionId]: [...parked, ...(s.promptQueues[sessionId] ?? [])]
+      }
+    }))
+  }
+  const queue = useAcpStore.getState().promptQueues[sessionId] ?? []
   if (queue.length === 0) {
     // Nothing is left to retry, so the busy-retry ladder starts over.
     clearBusyQueueRetry(sessionId)
@@ -446,9 +457,12 @@ export async function runPromptTurn(
         // `switch-splice:` record is projected history, never this turn's
         // reusable optimistic draft bubble (rebranding one would hide the
         // draft and corrupt the copied transcript).
+        // A steered row joined a turn rather than opening one: it is never
+        // the prompt a resend reuses (it stays its own row).
         if (
           list[i].role === 'user' &&
           !list[i].subagentUpdate &&
+          !list[i].steered &&
           !list[i].id.startsWith(SWITCH_SPLICE_ID_PREFIX)
         ) {
           userIndex = i
@@ -1019,9 +1033,28 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       suppressQueueFlush: { ...s.suppressQueueFlush, [sessionId]: true }
     }))
 
+    // A steer the agent took leaves the rest of the queue to the turn end;
+    // when the turn ended while the steer was out, that flush was suppressed.
+    let steered = false
+    let steering = false
     try {
       if (sessionTurnBusy(session)) {
-        await acpApi.cancelPrompt(session.agentId, sessionId)
+        // An agent that steers takes the prompt into the running turn; the
+        // host's `user_steer` renders it. `promptRequired`: the turn already
+        // ended on the host, so wait for it locally and send a prompt.
+        steering = true
+        const steer = await steerQueuedPrompt(
+          get,
+          sessionId,
+          item,
+          readOnlyGuardOf(get(), sessionId)
+        )
+        steering = false
+        if (steer === 'injected') {
+          steered = true
+          return
+        }
+        if (steer === 'unavailable') await acpApi.cancelPrompt(session.agentId, sessionId)
         await waitForTurnClear(sessionId, get, useAcpStore.subscribe)
       }
       await runPromptTurn(
@@ -1035,6 +1068,28 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         item.displayBlocks ? { displayBlocks: item.displayBlocks } : undefined
       )
     } catch (err) {
+      // A steer whose reply was lost may still have landed: its `user_steer`
+      // already showed it, so putting it back would send it twice.
+      if (takeLandedSteer(sessionId, item.id)) {
+        steered = true
+        return
+      }
+      // The steer may have landed and its `user_steer` may still be on the
+      // way: neither a failure to show nor an item to Steer again. Its turn
+      // end puts it back if it never landed.
+      if (steering && isOutcomeUncertainError(err)) {
+        void logFrontendError({
+          level: 'info',
+          source: 'acp-store:prompt-steer',
+          message: `Steer into chat ${sessionId} has an uncertain outcome; held until its turn ends`
+        })
+        // A chat closed meanwhile discarded its queue: this goes with it.
+        if (get().sessions[sessionId]?.status !== 'closed') parkSteer(sessionId, item)
+        // A turn that already ended skipped its flush: the host sends
+        // `user_steer` before the turn end, so the flush puts it back now.
+        steered = true
+        return
+      }
       set((s) => ({
         promptQueues: {
           ...s.promptQueues,
@@ -1046,6 +1101,8 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       set((s) => ({
         suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
       }))
+      // No-op while the turn still runs; its own end flushes then.
+      if (steered) flushNextQueuedPrompt(set, sessionId)
     }
   },
 

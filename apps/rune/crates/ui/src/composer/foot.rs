@@ -274,6 +274,7 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
         let mut repo_menu = Menu::new(format!("{key}-repo-menu"))
             .name("GitHub repository")
             .width(280.0)
+            .max_height(384.0)
             .placement(placement);
         if let Some(current) = &w.current_project_label {
             repo_menu = repo_menu.item(

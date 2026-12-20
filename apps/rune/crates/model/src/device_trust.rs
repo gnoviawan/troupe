@@ -681,7 +681,15 @@ impl DeviceListModel {
 
     pub fn begin_action(&mut self, device_id: &str) {
         self.busy_device_ids.insert(device_id.to_owned());
-        self.action_error = None;
+        self.clear_action_error(device_id);
+    }
+
+    /// Drop `device_id`'s refusal. Another device's stays (React `runAction`), so a batch such
+    /// as Remove all keeps each failure until that device is tried again.
+    fn clear_action_error(&mut self, device_id: &str) {
+        if self.action_error.as_ref().is_some_and(|(id, _)| id == device_id) {
+            self.action_error = None;
+        }
     }
 
     /// Put a device the host returned (a `devices.set_access` reply) into its row at once, so
@@ -694,7 +702,7 @@ impl DeviceListModel {
 
     pub fn apply_action_ok(&mut self, device_id: &str) {
         self.busy_device_ids.remove(device_id);
-        self.action_error = None;
+        self.clear_action_error(device_id);
         self.pending_approval_codes.remove(device_id);
     }
 
@@ -780,3 +788,7 @@ impl ThisDeviceGate {
 #[cfg(test)]
 #[path = "device_trust_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "device_trust_props_tests.rs"]
+mod props_tests;

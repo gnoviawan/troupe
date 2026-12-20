@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3908b5c71f47b6bb8c8f6545c345e1a786b1a3add222e8e1ff8197ad5782d0e1 # shrinks to messages = [(Object {"role": String("user"), "blocks": Array [Object {"type": String("resource_link"), "name": String("a")}]}, Some(CachedChatMessage { role: User, content: "a" }))]

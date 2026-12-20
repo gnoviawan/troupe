@@ -484,7 +484,6 @@ pub(super) fn panel<S: 'static>(
                 .hover(c.secondary)
                 .focusable(true)
                 .focus_ring(2.0, 0.0, c.focus_ring)
-                .cursor(Cursor::Pointer)
                 .on_press(jump(lens, path.to_owned(), 0))
                 .child(icon(&theme::icons::ARROW_UP, 12.0).color(c.muted_foreground).a11y_hidden())
                 .child(

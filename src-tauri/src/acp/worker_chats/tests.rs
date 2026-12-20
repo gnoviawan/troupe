@@ -162,3 +162,22 @@ fn account_choice_reads_auto_from_nothing_blank_or_auto() {
         AccountChoice::Account("a1b2".to_string())
     );
 }
+
+#[test]
+fn a_paused_crew_member_keeps_its_own_code_on_send_to_chat() {
+    let chat = crate::acp::config::SessionId("chat-paused".to_string());
+    let paused = crate::crew::PausedTurn::Member {
+        member: "ana".into(),
+    };
+    let error = super::turn_refusal(
+        &chat,
+        crate::web::prompt_turn::PromptTurnError::Paused(paused.clone()),
+    );
+    assert_eq!(error, WorkerChatError::Paused(paused));
+    assert_eq!(error.code(), "CREW_PAUSED");
+    assert!(
+        error.message().contains("crew member ana"),
+        "{}",
+        error.message()
+    );
+}

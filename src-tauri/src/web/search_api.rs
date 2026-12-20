@@ -31,7 +31,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use crate::commands::search_dirs::{assemble_final_batch, root_prefix_for, start_dir_search};
+use crate::commands::search_dirs::{root_prefix_for, start_dir_search};
 use crate::commands::search_file_hits::{collect_file_hits, FileHitWalk};
 use crate::commands::{
     build_file_name_search_args, build_search_args, configure_background_command, detect_rg_path,
@@ -294,11 +294,11 @@ pub async fn content(
 /// one-shot filename search (issue #848). Reuses the SAME ripgrep walk the
 /// desktop `#[tauri::command] search_file_names_stream` runs
 /// (`validated_search_root` + `build_file_name_search_args` +
-/// `detect_rg_path` + `collect_file_hits` + `assemble_final_batch`), but instead of
+/// `detect_rg_path` + `collect_file_hits`), but instead of
 /// emitting `search-file-names-batch`/`-done` Tauri events it returns the
-/// full ranked result list in one `IpcBody`. The web composer mention hook
-/// debounces queries client-side, so a single batch is an acceptable
-/// substitute for the desktop's streaming batches.
+/// same ranked result list the desktop's single batch carries, in one
+/// `IpcBody`. Names fuzzy-match the query and rank best first
+/// (`commands::search_rank`).
 ///
 /// A concurrent directory-name pass (`commands::search_dirs`, gh-896) appends
 /// folder hits (`kind: "dir"`, root-relative, no trailing slash) after the file
@@ -429,18 +429,18 @@ pub async fn file_names(
                 }
             };
 
-            // The desktop stream's file walk; this route answers with one
-            // final batch, so mid-stream batches are dropped.
+            // The desktop stream's file walk, ranked best first.
             let FileHitWalk {
-                result: walk,
+                hits: file_hits,
+                truncated: files_truncated,
                 stream_error,
                 stopped_early,
                 skipped_lines,
             } = collect_file_hits(
                 std::io::BufReader::new(stdout),
                 &root_prefix,
+                &trimmed_query,
                 include_ignored,
-                |_| {},
             );
             reap_rg_child_after_stdout(&mut child, stopped_early);
             if skipped_lines > 0 {
@@ -476,10 +476,11 @@ pub async fn file_names(
 
             // Files first, then folder hits (the picker renders a separate
             // "Folders" section after "Files").
-            let batch = assemble_final_batch(walk, dir_outcome.hits, dir_outcome.truncated);
+            let mut files = file_hits;
+            files.extend(dir_outcome.hits);
             Ok(FileNameSearchResponse {
-                files: batch.files,
-                truncated: batch.truncated,
+                files,
+                truncated: files_truncated || dir_outcome.truncated,
             })
         },
     )

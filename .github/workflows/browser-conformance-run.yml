@@ -54,8 +54,8 @@ jobs:
         if: runner.os == 'Windows'
         uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc # v1.5
         with:
-          minimum-size: 24GB
-          maximum-size: 32GB
+          minimum-size: 32GB
+          maximum-size: 48GB
           disk-root: "D:"
 
       - name: Setup Rust
