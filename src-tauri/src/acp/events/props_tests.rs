@@ -25,8 +25,9 @@ fn plain(len: std::ops::Range<usize>) -> impl Strategy<Value = String> {
 }
 
 /// A unique secret: `Q` and 15 to 30 digits and capitals. It leaves out lower case and the
-/// capitals of `[REDACTED]`, `Authorization` and the other text around a secret, so no 8 of
-/// its characters in a row can appear in what is sent unless the secret leaked.
+/// capitals of `[REDACTED]`, `Authorization` and the other text around a secret. What is sent
+/// besides a secret never holds two of these characters in a row (the only digits are single
+/// ones), so [`LEAK_WINDOW`] of them in a row appear only if the secret leaked.
 fn secret() -> impl Strategy<Value = String> {
     "[0-9BFGHJKLMNPQSUVWXYZ]{15,30}".prop_map(|s| format!("Q{s}"))
 }
@@ -45,10 +46,13 @@ fn carrying(secret: String) -> impl Strategy<Value = String> {
     .prop_map(move |shape| shape.replace("{}", &secret))
 }
 
-/// Whether `sent` holds any 8 characters of `secret` in a row: a leak cut by the cap keeps
-/// its start, and a mask that misses part of a value leaves its end or its middle.
+/// The shortest run of a secret's characters that counts as a leak.
+const LEAK_WINDOW: usize = 4;
+
+/// Whether `sent` holds any [`LEAK_WINDOW`] characters of `secret` in a row: a leak cut by the
+/// cap keeps its start, and a mask that misses part of a value leaves its end or its middle.
 fn leaks(sent: &str, secret: &str) -> bool {
-    (0..=secret.len() - 8).any(|at| sent.contains(&secret[at..at + 8]))
+    (0..=secret.len() - LEAK_WINDOW).any(|at| sent.contains(&secret[at..at + LEAK_WINDOW]))
 }
 
 fn first(text: &str, n: usize) -> String {
