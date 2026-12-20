@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 32, tested 19, todo 810.
+Progress on rows that aren't skipped: no property 2, partial 33, tested 20, todo 808.
 
 ## Rows
 
@@ -479,7 +479,7 @@ Progress on rows that aren't skipped: no property 2, partial 32, tested 19, todo
 | `28227a548` | 2026-10-17 | #1229 | acp | needs Rune check | todo |  |  | fix(acp): stop desktop scroll-up from skipping messages after a stale cached copy (#1229) |
 | `9e60ff873` | 2026-10-17 | #1305 | worktree | in scope | todo |  |  | fix(worktree): preview merges with git merge-tree (#1305) |
 | `05cc50779` | 2026-10-17 | #913 | agents | needs Rune check | todo |  |  | fix(agents): stack welcome sign-in actions above the prompt (#913) |
-| `284c9ba73` | 2026-10-17 | #1248 | chat | in scope | todo |  |  | fix(chat): match restored Changed files counts to the live diff on large rewrites (#1248) |
+| `284c9ba73` | 2026-10-17 | #1248 | chat | in scope | tested | a large rewrite past MAX_LCS_CELLS is counted by unique-line anchors, and for distinct lines with sparse edits the counts equal the exact LCS counts, as the live diff shows | `a_large_rewrite_of_distinct_lines_counts_exactly` in `src-tauri/src/acp/session_persistence/diff_stat_props_tests.rs` | fix(chat): match restored Changed files counts to the live diff on large rewrites (#1248) |
 | `eeb92153a` | 2026-10-17 | #1296 | acp | in scope | partial | Rune model: within one log, the newest record's command list wins in any order through either path; another log or an unpointed list always installs (tested). Host newest_command_list carrying its seq: P1.4 | `the_newest_records_list_wins_in_any_order`, `a_new_log_or_an_unpointed_list_always_installs` in `apps/rune/crates/model/src/acp/commands_props_tests.rs` | fix(acp): skip slash-command lists older than the one a session holds (#1296) |
 | `ff6da6fa4` | 2026-10-17 | #1241 | search | in scope | todo |  |  | fix(search): return root-relative file-name hits on desktop and open them in the explorer (#1241) |
 | `df527b900` | 2026-10-17 | #1249 | acp | in scope | todo |  |  | fix(acp): check the agent registry on every surface and warn when the check fell back to the cache (#1249) |
@@ -583,7 +583,7 @@ Progress on rows that aren't skipped: no property 2, partial 32, tested 19, todo
 | `781a1bcf3` | 2026-10-11 | #1056 | git | needs Rune check | todo |  |  | fix(git): import the write-gate hook from its new path in the Diff tab (#1056) |
 | `06bc870ec` | 2026-10-11 | #1049 | chat | needs Rune check | todo |  |  | fix(chat): keep claude question prompts in the stepper when they carry \_custom companions (#1049) |
 | `3e61d885a` | 2026-10-10 | #991 | chat | needs Rune check | todo |  |  | fix(chat): keep agent chats in their own project across switches and needs-you opens (#991) |
-| `790aa0ced` | 2026-10-10 | #990 | chat | in scope | todo |  |  | fix(chat): persist changed-files panel across reload and reconnect (#990) |
+| `790aa0ced` | 2026-10-10 | #990 | chat | in scope | partial | a file-changing call's added and removed counts are the lines outside a longest common subsequence of the old and new text (any line endings, absent or empty sides), reversing an edit swaps them, and a call's stat sums its diff items (tested). Persisting the panel across reload and reconnect: P1.4 | `small_edits_count_the_lines_outside_a_longest_common_subsequence`, `reversing_an_edit_swaps_its_counts`, `a_calls_diff_stat_sums_its_diff_items` in `src-tauri/src/acp/session_persistence/diff_stat_props_tests.rs` | fix(chat): persist changed-files panel across reload and reconnect (#990) |
 | `b5cec9b9c` | 2026-10-10 | #988 | acp | in scope | todo |  |  | fix(acp): launch claude-code mode without an OS keychain (#988) |
 | `e6c831cd4` | 2026-10-10 | #986 | mobile | needs Rune check | todo |  |  | fix(mobile): clip over-long drawer row titles and marquee overflow (#986) |
 | `199ebc8d7` | 2026-10-10 | #983 | web,server | in scope | todo |  |  | fix(web,server): attribute project-switch sessions server-side and clear stale trackers (#983) |
