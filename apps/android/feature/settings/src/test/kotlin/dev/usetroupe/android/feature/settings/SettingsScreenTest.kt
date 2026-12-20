@@ -133,7 +133,7 @@ class SettingsScreenTest {
         show(signedIn.copy(logCopied = true))
         composeRule.onNodeWithText(SettingsCopy.COPIED).assertExists()
         composeRule.onNodeWithContentDescription(SettingsCopy.COPY_CONNECTION_LOG).performScrollTo().performClick()
-        composeRule.onNodeWithContentDescription(SettingsCopy.BACK).performClick()
+        composeRule.onNodeWithContentDescription(SettingsCopy.BACK).performScrollTo().performClick()
 
         assertEquals(listOf(SettingsEvent.CopyConnectionLog, SettingsEvent.Back), events)
     }
