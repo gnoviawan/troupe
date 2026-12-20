@@ -76,6 +76,17 @@ describe('RailViewMenu', () => {
     expect(screen.getByTestId('header-mark-all-read')).toHaveAttribute('data-disabled')
   })
 
+  it('sizes the menu to its widest row (at least w-52), so a row never wraps', async () => {
+    sharedLayout()
+    renderMenu()
+    await openMenu()
+    // A fixed `w-52` wrapped "Sort chats · Recent activity" onto two lines; Rune sizes its
+    // menu the same way (`min_width(208.0)` in `rail_view_options.rs`).
+    const menu = screen.getByTestId('rail-view-menu')
+    expect(menu).toHaveClass('min-w-52')
+    expect(menu).not.toHaveClass('w-52')
+  })
+
   it('picks a sort in its submenu (the picked row is checked) and saves it in the layout', async () => {
     const sent = sharedLayout()
     renderMenu()

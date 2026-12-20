@@ -109,7 +109,9 @@ export function RailViewMenu({
           </button>
         </DropdownMenuTrigger>
       </RailTooltip>
-      <DropdownMenuContent align="end" className="w-52">
+      {/* At least `w-52`, and as wide as its widest row: "Sort projects · Recent activity"
+          never wraps (Rune's menu is sized the same way). */}
+      <DropdownMenuContent align="end" className="min-w-52" data-testid="rail-view-menu">
         <DropdownMenuSub>
           <DropdownMenuSubTrigger
             trailing={labelOf(PROJECT_SORTS, view.projectSort)}

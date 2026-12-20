@@ -375,8 +375,10 @@ pub(crate) fn view_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) -> Option<El
             s.set_rail_view(View { show: Some(show), ..View::default() });
         }));
     }
+    // At least 208 (`min-w-52`) and as wide as its widest row, so "Sort projects · Recent
+    // activity" is never cut (React's menu is sized the same way).
     let menu = Menu::new(VIEW_MENU)
-        .width(208.0)
+        .min_width(208.0)
         .placement(ui::overlay::Placement::BottomEnd)
         .open(open)
         .item(

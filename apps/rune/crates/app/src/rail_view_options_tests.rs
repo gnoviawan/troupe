@@ -324,3 +324,31 @@ fn the_submenus_open_one_at_a_time_as_the_pointer_moves_down_the_menu() {
     assert!(rt.state.overlays.is_open(VIEW_MENU), "the View options menu stays open");
 }
 
+#[test]
+fn a_long_value_widens_the_menu_instead_of_cutting_the_row_label() {
+    // The width a row's label is drawn at, and the menu's.
+    let widths = |rt: &Runtime<State>, row: usize| -> (f32, f32) {
+        let item = format!("{VIEW_MENU}-item{row}");
+        let label = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("label") && e.path.contains(&item) && !e.exiting)
+            .unwrap_or_else(|| panic!("the label of {item}"));
+        let menu = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("rail-view-menu-menu") && !e.exiting).expect("the menu");
+        (label.rect[2], menu.rect[2])
+    };
+    let measure = |view: View| {
+        let mut rt = runtime(2, Vec::new());
+        set_view(&mut rt, view);
+        tap(&mut rt, VIEW_TOGGLE);
+        (widths(&rt, 0), widths(&rt, 1))
+    };
+    // Short values: Name and Name.
+    let ((projects, narrow), (chats, _)) = measure(View { project_sort: Some(ProjectSort::Name), chat_sort: Some(ChatSort::Name), ..View::default() });
+    assert!((narrow - 208.0).abs() < 0.5, "at least 208, as React's min-w-52: {narrow}");
+    // Recent activity on both rows: the labels keep their whole width, the menu grows.
+    let ((projects_long, wide), (chats_long, _)) = measure(View { project_sort: Some(ProjectSort::Activity), ..View::default() });
+    assert_eq!(projects_long, projects, "Sort projects is not cut by \"Recent activity\"");
+    assert_eq!(chats_long, chats, "Sort chats is not cut by \"Recent activity\"");
+    assert!(wide > narrow, "the menu grows to its widest row: {wide} vs {narrow}");
+}
