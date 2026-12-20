@@ -14,6 +14,7 @@ import dev.usetroupe.android.core.data.host.HostRepository
 import dev.usetroupe.android.core.data.identity.InstallIdStore
 import dev.usetroupe.android.core.data.session.ConnectSessionStore
 import dev.usetroupe.android.core.data.session.ConnectivityNetworkMonitor
+import dev.usetroupe.android.core.data.session.DataStoreConnectionSettings
 import dev.usetroupe.android.core.data.session.HostConnectionFactory
 import dev.usetroupe.android.core.data.session.HostSessionManager
 import dev.usetroupe.android.core.data.session.ProcessForegroundSignal
@@ -65,6 +66,9 @@ class AppContainer(context: Context) : AppGraph {
     /** One small DataStore read at start: the socket needs the install id before any connect. */
     private val installId = DeviceId(runBlocking(Dispatchers.IO) { InstallIdStore.create(app).installId() })
     private val clientInstanceId = UUID.randomUUID().toString()
+
+    /** Read before the manager starts, so the first socket already follows the user's choice. */
+    override val settings = runBlocking(Dispatchers.IO) { DataStoreConnectionSettings.create(app) }
     private val deviceName = (Build.MODEL ?: "Android").take(80)
 
     private val credentials = RepositoryHostCredentialStore(hostRepository, db, hostKeys, installId)
@@ -102,6 +106,7 @@ class AppContainer(context: Context) : AppGraph {
                 ?.takeUnless { it.isExpiredAt(System.currentTimeMillis()) }
                 ?.let { RelayBearer(it.sessionToken, it.connectUrl) }
         },
+        allowCleartextDirect = settings.allowCleartextDirect,
     )
 
     private val gateway = ClientConnectGateway(ConnectClient(httpClient = http))

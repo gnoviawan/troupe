@@ -6,6 +6,8 @@ import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.data.host.StoredRoute
+import dev.usetroupe.android.core.data.session.ConnectionSettings
+import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
@@ -52,6 +54,7 @@ internal class BenchGraph : AppGraph {
     override val sessions: SessionPort = BenchSessions(workspace)
     override val signIn: SignInPort = BenchSignIn()
     override val signInUrls: Flow<String> = emptyFlow()
+    override val settings: ConnectionSettings = InMemoryConnectionSettings()
     override val appState: LastPlaceStore =
         InMemoryLastPlaceStore(LastPlace(hostId = BenchFixture.HOST_ID, projectId = BenchFixture.PROJECT_ID))
 

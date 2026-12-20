@@ -1,0 +1,27 @@
+# Lane 2 (the X1 regression): tap a host row in the Computers sheet.
+# Pass: the sheet closes and the drawer header names the host (host-select.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/state.js
+- tapOn: "Open menu.*"
+- waitForAnimationToEnd
+- tapOn: "(?s)${output.state.hostName}.*"
+- extendedWaitUntil:
+    visible: "Computers"
+    timeout: 10000
+- takeScreenshot: host-select-sheet
+# The row itself (its status line), not the section label above it that repeats the name.
+- tapOn:
+    text: "Online.*"
+    below: "Computers"
+- extendedWaitUntil:
+    notVisible: "Computers"
+    timeout: 10000
+# Choosing a host closes the sheet and the drawer. The drawer's header row names the host.
+- tapOn: "Open menu.*"
+- waitForAnimationToEnd
+- assertVisible: "(?s)${output.state.hostName}.*"
+- assertNotVisible: "Computers"
+- takeScreenshot: host-select

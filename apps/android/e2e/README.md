@@ -1,0 +1,101 @@
+# Android E2E harness
+
+The Android app runs end to end on an emulator against a real troupe-server. The server
+uses the fake ACP agent and a seeded project. Each user journey is a Maestro flow in
+`flows/`. The workflow is `.github/workflows/android-e2e.yml`.
+
+## What runs
+
+1. The workflow builds three things in parallel: a debug `troupe-server`
+   (`--features standalone-server`), the staging APK (`:app:assembleStaging`), and an
+   API 34 x86_64 emulator with KVM. The emulator settings match `android-perf.yml`.
+2. `run-suite.sh` starts `server-fixture.ts` on the runner. The fixture does the following:
+   - Starts the server on port 8188 with an empty state directory. The server cannot
+     use the runner's GitHub login, because `GH_CONFIG_DIR` points at an empty
+     temporary directory.
+   - Registers the fake agent (`tests/e2e/fake-longrun-agent.ts`) and seeds two
+     projects, `alpha-app` and `beta-service`.
+   - Seeds one chat in `alpha-app` named "Seeded chat from the fixture". It already
+     has one answered turn.
+   - Serves a small control API on `127.0.0.1:8190`. The flows call it from
+     `runScript`, because the emulator shares the runner's network:
+
+     | Call                                  | What it does                                                      |
+     | ------------------------------------- | ----------------------------------------------------------------- |
+     | `GET /state`                          | Host id and name, the projects and the seeded chat                |
+     | `POST /pair`                          | Gets a fresh pairing link on `http://10.0.2.2:8188`               |
+     | `POST /server/restart?downMs=N`       | Kills the server, waits N ms, then starts it on the same state    |
+     | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
+     | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
+     | `POST /mark?flow=F&name=N`            | Adds a timestamp to `marks.jsonl` for the suite timers            |
+3. The app is installed, then each flow runs in its own directory. Every flow starts from
+   a cleared app: it turns on "Allow plain LAN connections" in Settings, then pairs by
+   code. Lane 10 leaves that setting off. The emulator reaches the host at `10.0.2.2`,
+   so the server sees a loopback peer.
+4. `summarize.py` writes `summary.md`, which becomes the job summary. It has one row per
+   flow with PASS or FAIL, the suite wall time against 20 minutes, and the cold start
+   to the workspace against 10 s.
+
+## Run it for a branch
+
+The workflow runs on every pull request to `feat/android` that touches `apps/android/**`.
+To run it on any branch:
+
+```sh
+gh workflow run android-e2e.yml --ref <branch>                          # every flow
+gh workflow run android-e2e.yml --ref <branch> -f flows="send stop"    # some flows
+gh run list --workflow android-e2e.yml --branch <branch> -L 3
+gh run download <run-id> -n android-e2e-screenshots -D evidence/
+```
+
+## Artifacts
+
+| Artifact                  | Contents                                                                                                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `android-e2e-screenshots` | `<flow>/<step>.png`: every `takeScreenshot` of every flow                                                                                                                      |
+| `android-e2e-logs`        | `summary.md`, `results.tsv`, `marks.jsonl`, `server.log`, `fixture.log`, and per flow `<flow>/logcat.txt` (tag `TroupeConn`), `<flow>/report.xml` and `<flow>/maestro/` (Maestro's command log, failure screenshot and view hierarchy) |
+
+Each lane screenshot in `android-e2e-screenshots`:
+
+| Lane | Flow             | Pass screenshot                    | Also                                                        |
+| ---- | ---------------- | ---------------------------------- | ----------------------------------------------------------- |
+| 1    | `pair`           | `pair/pair.png`                    | `pair/pair-cold-start.png`, `pair/settings-cleartext-on.png` |
+| 2    | `host-select`    | `host-select/host-select.png`      | `host-select/host-select-sheet.png`                         |
+| 3    | `chat-open`      | `chat-open/chat-open.png`          |                                                             |
+| 4    | `send`           | `send/send.png`                    |                                                             |
+| 5    | `stop`           | `stop/stop.png`                    | `stop/stop-running.png`                                     |
+| 6    | `permission`     | `permission/permission.png`        | `permission/permission-asked.png`                           |
+| 7    | `switch-project` | `switch-project/switch-project.png`| `switch-project/switch-project-beta.png`                    |
+| 8    | `resume`         | `resume/resume.png`                | `resume/resume-answered.png`                                |
+| 9    | `reconnect`      | `reconnect/reconnect.png`          | `reconnect/reconnect-down.png`, `reconnect/reconnect-answered.png` |
+| 10   | `cleartext-off`  | `cleartext-off/cleartext-off.png`  | `cleartext-off/cleartext-off-cover.png`                     |
+
+Every flow that pairs also saves `<flow>/settings-cleartext-on.png`.
+
+## Add a flow
+
+1. Create `flows/<name>.yaml` with `appId: ${APP_ID}`. Start it with
+   `- runFlow: common/paired.yaml` to get a paired workspace. Add
+   `- runFlow: common/open-seeded-chat.yaml` to open the seeded chat with an idle
+   composer.
+2. To drive the agent, send a prompt through `common/send.yaml` with a `PROMPT` env. The
+   fake agent reads markers in the prompt:
+   - `[REPLY:n]` replies with about n characters ending in `Replied to: <prompt>`.
+   - `[DURATION:n]` keeps the turn running for n seconds.
+   - `[ASK:permission]` asks a permission question with the options Reject,
+     Always allow and Allow once.
+   See `tests/e2e/fake-longrun-agent.ts` for the full list.
+3. Take a `takeScreenshot: <step>` at each step you want as evidence. The file lands in
+   `<name>/<step>.png` in the screenshots artifact.
+4. Optional: list forbidden logcat lines in `flows/<name>.logcheck`, one extended regex
+   per line. The flow fails if its `TroupeConn` log matches one.
+5. Any flow in `flows/` runs by default, after the ten lanes. To run only the new
+   flow, use `-f flows=<name>`.
+
+Selector notes:
+- Maestro text selectors are regular expressions. They match an element's whole text
+  or content description, so use `(?s).*word.*` for "contains".
+- Use the accessibility labels from the Compose screens: "Open menu", "Message",
+  "Send message", "Cancel turn", "<project>, switch project", "Back" and "Settings".
+- A `runScript` path is relative to the flow file. That is `scripts/…` in a lane flow
+  and `../scripts/…` in a file under `common/`.

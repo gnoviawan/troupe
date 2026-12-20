@@ -32,6 +32,9 @@ jobs:
     name: Assemble, test and lint
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      staging-version-name: ${{ steps.staging-version.outputs.version-name }}
+      staging-version-code: ${{ steps.staging-version.outputs.version-code }}
     defaults:
       run:
         working-directory: apps/android
@@ -65,8 +68,65 @@ jobs:
       - name: Assemble staging APK and Compose reports
         # Staging is the R8-minified, debug-signed build to test on a phone. The same compile
         # writes Compose stability reports; no build cache so every compile task runs and
-        # writes them.
-        run: ./gradlew :app:assembleStaging -Ptroupe.composeReports=true --no-build-cache
+        # writes them. A push or manual run numbers the APK (see app/build.gradle.kts): versionCode
+        # 1000 + run number, versionName 0.1.0-staging.<run number>+<short commit>. A pull request
+        # keeps versionCode 1 and 0.1.0-staging.
+        env:
+          NUMBER_BUILD: ${{ github.event_name != 'pull_request' }}
+          # Pull requests never see the staging key; their APK keeps the debug key.
+          STAGING_KEYSTORE_B64: ${{ github.event_name != 'pull_request' && secrets.ANDROID_STAGING_KEYSTORE_B64 || '' }}
+          TROUPE_STAGING_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_STAGING_KEYSTORE_PASSWORD || '' }}
+          TROUPE_STAGING_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_STAGING_KEY_ALIAS || '' }}
+        run: |
+          if [ -n "$STAGING_KEYSTORE_B64" ]; then
+            export TROUPE_STAGING_KEYSTORE="$RUNNER_TEMP/staging.p12"
+            base64 -d <<<"$STAGING_KEYSTORE_B64" > "$TROUPE_STAGING_KEYSTORE"
+          fi
+          version_args=()
+          if [ "$NUMBER_BUILD" = true ]; then
+            version_args=(
+              "-Ptroupe.versionCode=$((1000 + GITHUB_RUN_NUMBER))"
+              "-Ptroupe.buildNumber=${GITHUB_RUN_NUMBER}"
+              "-Ptroupe.commit=${GITHUB_SHA:0:7}"
+            )
+          fi
+          ./gradlew :app:assembleStaging -Ptroupe.composeReports=true --no-build-cache "${version_args[@]}"
+
+      - name: Read staging APK version
+        # The version Android shows in App info; the nightly release notes quote it.
+        id: staging-version
+        run: |
+          set -euo pipefail
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$build_tools/aapt2" dump badging app/build/outputs/apk/staging/app-staging.apk > "$RUNNER_TEMP/badging.txt"
+          package="$(grep -m 1 '^package:' "$RUNNER_TEMP/badging.txt")"
+          version_name="$(sed -n "s/.* versionName='\([^']*\)'.*/\1/p" <<<"$package")"
+          version_code="$(sed -n "s/.* versionCode='\([^']*\)'.*/\1/p" <<<"$package")"
+          if [ -z "$version_name" ] || [ -z "$version_code" ]; then
+            echo "No version in: $package" >&2
+            exit 1
+          fi
+          echo "version-name=$version_name" >> "$GITHUB_OUTPUT"
+          echo "version-code=$version_code" >> "$GITHUB_OUTPUT"
+          echo "Staging APK: versionName \`$version_name\`, versionCode $version_code" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check staging APK signer
+        # A feat/android push must carry the fixed staging key, or the nightly would not install over
+        # the previous one.
+        env:
+          EXPECT_STAGING_KEY: ${{ github.event_name != 'pull_request' }}
+          STAGING_CERT_SHA256: ec0cdb815682e362935de0bbda3105a14ed27d72bca8e6a576df6c47ffbc7dec
+        run: |
+          set -euo pipefail
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$build_tools/apksigner" verify --print-certs app/build/outputs/apk/staging/app-staging.apk > "$RUNNER_TEMP/signer.txt" 2>&1
+          cat "$RUNNER_TEMP/signer.txt"
+          digest="$(sed -n 's/^.*Signer.* certificate SHA-256 digest: //p' "$RUNNER_TEMP/signer.txt" | head -n 1)"
+          echo "Staging APK signer SHA-256: $digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$EXPECT_STAGING_KEY" = true ] && [ "$digest" != "$STAGING_CERT_SHA256" ]; then
+            echo "::error::The staging APK is not signed with the fixed staging key."
+            exit 1
+          fi
 
       - name: Upload staging APK
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
@@ -127,6 +187,16 @@ jobs:
       group: android-nightly-publish
       cancel-in-progress: false
     steps:
+      - name: Checkout history
+        # Full commit history and tags, no file contents: the release notes list the commits
+        # since the commit the `android-nightly` tag points at before this run moves it.
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+          persist-credentials: false
+
       - name: Download staging APK
         uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
         with:
@@ -138,6 +208,8 @@ jobs:
           SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REPO: ${{ github.repository }}
+          VERSION_NAME: ${{ needs.build.outputs.staging-version-name }}
+          VERSION_CODE: ${{ needs.build.outputs.staging-version-code }}
         run: |
           set -euo pipefail
           apk="$(find dist -name '*.apk' -print -quit)"
@@ -152,13 +224,34 @@ jobs:
           date_utc="$(date -u +%Y-%m-%d)"
           echo "DATE_UTC=$date_utc" >> "$GITHUB_ENV"
           echo "TITLE=Troupe Android nightly ${date_utc} (${SHA:0:7})" >> "$GITHUB_ENV"
+          # What's new: the first-parent commits (squash-merged PR titles) since the commit the
+          # android-nightly tag still points at. This step runs before the publish step moves the
+          # tag. With no previous tag, or nothing new since it, list this commit only.
+          prev="$(git rev-parse -q --verify 'refs/tags/android-nightly^{commit}' || true)"
+          whats_new=""
+          if [ -n "$prev" ] && [ "$prev" != "$SHA" ]; then
+            whats_new="$(git log --first-parent --format='- %s' "${prev}..${SHA}")"
+          fi
+          if [ -z "$whats_new" ]; then
+            whats_new="$(git log -1 --format='- %s' "$SHA")"
+          fi
           cat > release-notes.md <<EOF
           Staging build of the Android app from \`feat/android\`, republished on
           every push to that branch.
 
+          - Version: \`${VERSION_NAME}\` (versionCode ${VERSION_CODE})
           - Commit: ${SHA}
           - Date: ${date_utc}
           - Build: ${RUN_URL}
+
+          What's new:
+
+          ${whats_new}
+
+          How to test: install \`troupe-staging.apk\` over the previous nightly, then check that
+          Android's App info for Troupe Staging shows version \`${VERSION_NAME}\`. Each CI run
+          signs with its own debug key, so if Android reports a signature conflict, uninstall the
+          previous staging app first; that removes its paired hosts.
 
           Assets:
 
