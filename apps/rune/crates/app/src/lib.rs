@@ -183,6 +183,8 @@ mod crew_tests;
 mod crew_members_tests;
 #[cfg(test)]
 mod crew_code_rail_tests;
+#[cfg(test)]
+mod crew_fidelity_tests;
 mod device_trust;
 mod device_trust_access;
 mod device_trust_allow;
@@ -1407,6 +1409,8 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),
             ("crew-let-go", crew::let_go_scene),
+            ("crew-about", crew::about_scene),
+            ("crew-member-working", crew::working_scene),
             ("crew-switch", crew::switch_scene),
             ("crew-shell", crew::shell_scene),
             ("crew-shell-phone", crew::shell_phone_scene),

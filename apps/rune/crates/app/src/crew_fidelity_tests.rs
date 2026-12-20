@@ -1,0 +1,314 @@
+//! Second Crew design pass: the review's bugs and the frames' visible states.
+use client::ws::{Command, Output};
+use rune::Runtime;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsRequestType};
+
+use crate::tests::{present, runtime_with, showing_alpha, tap};
+use crate::{State, crew};
+
+fn text_of(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .and_then(|e| e.text.clone())
+}
+
+fn label_of(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .and_then(|e| e.label.clone())
+}
+
+fn shows_text(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements()
+        .iter()
+        .any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+fn last_upsert(s: &State) -> Value {
+    s.session
+        .sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Call {
+                kind: WsRequestType::CrewMemberUpsert,
+                payload,
+                ..
+            } => Some(payload.clone()),
+            _ => None,
+        })
+        .expect("an upsert was sent")
+}
+
+fn refuse_last_call(s: &mut State) {
+    let call = s.session.sync.last_call();
+    s.apply(Output::Reply {
+        call,
+        result: Err(WsError {
+            code: "CONFLICT".into(),
+            message: "The crew record changed".into(),
+            details: None,
+        }),
+    });
+}
+
+#[test]
+fn clicking_a_rail_row_leaves_the_hire_page() {
+    let mut s = State::default();
+    crew::hire_scene(&mut s);
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    assert!(present(&rt, "crew-hire-dialog"));
+    tap(&mut rt, "crew-member-leo");
+    assert!(rt.state.crew_ui.editor.is_none());
+    assert!(!present(&rt, "crew-hire-dialog"));
+    assert!(present(&rt, "crew-member-chat"));
+}
+
+#[test]
+fn each_what_i_did_group_opens_on_its_own() {
+    let mut s = State::default();
+    crew::simple_scene(&mut s);
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    assert!(present(&rt, "crew-steps-crew-mia-search"));
+    assert!(present(&rt, "crew-steps-crew-mia-draft"));
+    assert!(!present(&rt, "crew-step-crew-mia-search"));
+    tap(&mut rt, "crew-steps-crew-mia-search");
+    assert!(present(&rt, "crew-step-crew-mia-search"));
+    assert!(present(&rt, "crew-step-crew-mia-label"), "the same group");
+    assert!(
+        !present(&rt, "crew-step-crew-mia-draft"),
+        "the other group stays folded"
+    );
+}
+
+#[test]
+fn detailed_shows_how_long_a_call_took_once_it_settles() {
+    let mut s = State::default();
+    crew::detailed_scene(&mut s);
+    let started = ui::chat::subagents::now_ms() - 2_000.0;
+    s.session.chat.acp.tool_calls.insert(
+        "crew-mia".into(),
+        vec![
+            serde_json::from_value(json!({"toolCallId":"send","title":"Send the reply","status":"in_progress","timestamp":started}))
+                .unwrap(),
+        ],
+    );
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    let key = "crew-step-time-crew-mia-send";
+    assert_eq!(text_of(&rt, key).as_deref(), Some("Working"));
+    rt.update(|s, _| {
+        s.session.chat.acp.tool_calls.get_mut("crew-mia").unwrap()[0]
+            .insert("status".into(), json!("completed"));
+    });
+    rt.frame(0.05);
+    let time = text_of(&rt, key).expect("a duration");
+    let seconds: f64 = time.trim_end_matches('s').parse().unwrap();
+    assert!((2.0..10.0).contains(&seconds), "{time}");
+}
+
+#[test]
+fn badges_count_what_needs_you() {
+    let mut s = State::default();
+    crew::members_scene(&mut s);
+    s.rail
+        .live
+        .activity
+        .replace(json!({"sessions":{"crew-mia":{"needsYou":true},"code-chat":{"needsYou":true}}}))
+        .unwrap();
+    let rt = runtime_with(s, (1440.0, 900.0));
+    assert_eq!(
+        label_of(&rt, "crew-nav-Today-count").as_deref(),
+        Some("2 things need you")
+    );
+    assert_eq!(
+        label_of(&rt, "crew-member-mia-count").as_deref(),
+        Some("1 thing needs you")
+    );
+    assert!(present(&rt, "crew-member-leo-paused"));
+    assert!(!shows_text(&rt, "● 1"));
+}
+
+#[test]
+fn a_busy_member_shows_a_spinner_and_a_quiet_one_shows_nothing() {
+    let mut s = State::default();
+    crew::members_scene(&mut s);
+    s.rail
+        .live
+        .activity
+        .replace(json!({"sessions":{"crew-mia":{"busy":true}}}))
+        .unwrap();
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    assert!(present(&rt, "crew-member-mia-busy"));
+    assert!(!present(&rt, "crew-nav-Today-count"));
+    rt.update(|s, _| {
+        s.rail.live.activity.sessions.clear();
+    });
+    rt.frame(0.05);
+    assert!(!present(&rt, "crew-member-mia-busy"));
+}
+
+#[test]
+fn a_refused_pause_toasts_its_own_words_and_leaves_the_hire_form_alone() {
+    let mut s = State::default();
+    crew::hire_scene(&mut s);
+    s.set_crew_paused(true);
+    refuse_last_call(&mut s);
+    let editor = s.crew_ui.editor.as_ref().expect("the hire form stays");
+    assert_eq!(editor.error, None);
+    let titles: Vec<_> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert_eq!(titles, ["Could not pause the crew"]);
+    s.set_crew_paused(false);
+    refuse_last_call(&mut s);
+    assert!(
+        s.toasts
+            .visible()
+            .iter()
+            .any(|t| t.title == "Could not resume the crew")
+    );
+}
+
+#[test]
+fn a_replying_member_shows_the_working_row() {
+    let mut s = State::default();
+    crew::working_scene(&mut s);
+    let rt = runtime_with(s, (1440.0, 900.0));
+    assert!(present(&rt, "crew-working-crew-mia"));
+    assert!(shows_text(&rt, "Mia is working…"));
+    let mut s = State::default();
+    crew::simple_scene(&mut s);
+    let rt = runtime_with(s, (1440.0, 900.0));
+    assert!(!present(&rt, "crew-working-crew-mia"));
+}
+
+#[test]
+fn the_desktop_chat_header_has_modes_and_about_but_no_back() {
+    let mut s = State::default();
+    crew::simple_scene(&mut s);
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    assert!(!present(&rt, "crew-member-back"));
+    assert!(present(&rt, "crew-mode/0") && present(&rt, "crew-mode/1"));
+    assert!(!shows_text(&rt, "Copy"), "Simple has no Copy rows");
+    tap(&mut rt, "crew-mode/1");
+    assert!(rt.state.crew.detailed);
+    assert!(shows_text(&rt, "Copy"), "Detailed keeps them");
+    tap(&mut rt, "crew-member-about");
+    assert!(present(&rt, "crew-about-page"));
+}
+
+#[test]
+fn about_is_a_page_with_only_job_live() {
+    let mut s = State::default();
+    crew::about_scene(&mut s);
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    let tab = |rt: &Runtime<State>, n: usize| {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(format!("crew-about-tab-{n}").as_str()))
+            .map(|e| e.disabled)
+    };
+    assert_eq!(tab(&rt, 0), Some(false));
+    assert_eq!(tab(&rt, 1), Some(true));
+    assert_eq!(
+        text_of(&rt, "crew-about-role").as_deref(),
+        Some("Help customers. Ask before sending replies.")
+    );
+    tap(&mut rt, "crew-about-back");
+    assert!(!present(&rt, "crew-about-page"));
+    assert!(present(&rt, "crew-member-head"));
+}
+
+#[test]
+fn let_go_offers_a_pause_instead() {
+    let mut s = State::default();
+    crew::let_go_scene(&mut s);
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    assert!(present(&rt, "crew-let-go-list"));
+    tap(&mut rt, "crew-let-go-pause");
+    assert_eq!(rt.state.crew_ui.let_go, None);
+    let sent = last_upsert(&rt.state);
+    assert_eq!(sent["member"]["id"], json!("mia"));
+    assert_eq!(sent["member"]["paused"], json!(true));
+}
+
+#[test]
+fn the_paused_banner_names_the_deadline_and_resumes() {
+    let mut s = State::default();
+    crew::paused_scene(&mut s);
+    let rt = runtime_with(s, (1440.0, 900.0));
+    assert!(present(&rt, "crew-resume-now"));
+    assert!(
+        rt.elements().iter().any(|e| e
+            .text
+            .as_deref()
+            .is_some_and(|t| t.starts_with("Your crew is paused until "))),
+        "the deadline is named"
+    );
+}
+
+#[test]
+fn the_hire_form_has_one_runs_on_control_and_tucks_title_away() {
+    let mut s = State::default();
+    crew::hire_scene(&mut s);
+    // Tall enough that the face pickers leave the disclosure in view without scrolling.
+    let mut rt = runtime_with(s, (1440.0, 1200.0));
+    assert!(present(&rt, "crew-hire-bar"));
+    assert!(present(&rt, "crew-hire-job-bar"));
+    assert!(present(&rt, "crew-runs-on"));
+    assert!(!present(&rt, "crew-hire-model"));
+    assert!(!present(&rt, "crew-hire-title"));
+    rt.try_click("crew-hire-more")
+        .expect("More options in view");
+    assert!(present(&rt, "crew-hire-title"));
+    assert!(present(&rt, "crew-hire-model"));
+    assert_eq!(
+        label_of(&rt, "crew-runs-on").as_deref(),
+        Some("Runs on Assistant · Agent default")
+    );
+}
+
+#[test]
+fn a_long_crew_scrolls_inside_the_code_rail_band() {
+    let mut s = showing_alpha();
+    crew::code_expanded_scene(&mut s);
+    let members: Vec<_> = (0..12)
+        .map(|n| json!({"id":format!("m{n}"),"name":format!("Member {n}"),"title":"Helper","brain":{"agentId":"assistant"}}))
+        .collect();
+    s.crew.apply_watch(json!({ "members": members })).unwrap();
+    let rt = runtime_with(s, (1280.0, 800.0));
+    let band = rt
+        .elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some("code-crew-rows"))
+        .map(|e| e.rect[3])
+        .expect("the member band");
+    assert!(band <= 5.0 * 44.0 + 0.5, "band is {band} tall");
+    assert!(present(&rt, "project-item-p-a"), "Projects keeps its rows");
+}
+
+#[test]
+fn leaving_a_hire_that_is_saving_keeps_the_form_for_the_reply() {
+    let mut s = State::default();
+    crew::hire_scene(&mut s);
+    s.save_crew_member(false);
+    let save = s.session.sync.last_call();
+    s.open_crew_page(model::crew::CrewPage::Today);
+    assert!(s.crew_ui.editor.is_some(), "a saving form stays");
+    s.apply(Output::Reply {
+        call: save,
+        result: Err(WsError {
+            code: "CONFLICT".into(),
+            message: "The crew record changed".into(),
+            details: None,
+        }),
+    });
+    assert_eq!(
+        s.crew_ui.editor.as_ref().unwrap().error.as_deref(),
+        Some("CONFLICT: The crew record changed")
+    );
+    s.open_crew_page(model::crew::CrewPage::Today);
+    assert!(s.crew_ui.editor.is_none(), "an idle form closes");
+}

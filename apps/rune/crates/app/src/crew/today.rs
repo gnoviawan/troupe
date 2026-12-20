@@ -82,7 +82,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         text(if board.needs_you.is_empty() {
             "Your crew is settling in".to_owned()
         } else {
-            format!("{} things need you", board.needs_you.len())
+            model::crew::needs_you_title(board.needs_you.len())
         })
         .font(sans(title_size, 500.0, 28.0))
         .color(t.colors.foreground)
