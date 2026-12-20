@@ -118,11 +118,7 @@ fun TroupeApp(
     val gate by vms.hosts.gate.collectAsStateWithLifecycle()
     val shellState by vms.shell.state.collectAsStateWithLifecycle()
 
-    fun set(next: List<Route>) {
-        if (next == stack.toList()) return
-        stack.clear()
-        stack.addAll(next)
-    }
+    fun set(next: List<Route>) = BackStack.replace(stack, next)
 
     LaunchedEffect(gate) {
         set(BackStack.forGate(stack, gate))
