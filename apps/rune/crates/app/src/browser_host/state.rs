@@ -201,11 +201,11 @@ pub struct PaneRuntime {
     /// A later view of that same address is stale. Any other address is a
     /// real navigation (Back, a redirect, an agent) and replaces the page.
     pub stale_host_url: Option<String>,
-    /// Pointer or touch moves to this tab awaiting their reply. A move goes out
-    /// only when none is outstanding, so a press never queues behind a backlog
-    /// of hover moves. A press that flushes the queued move can make it 2.
-    pub moves_in_flight: u8,
-    /// The newest move made while one was in flight, sent when none is.
+    /// A pointer or touch move to this tab awaits its reply. Moves go one at a
+    /// time so a press never queues behind a backlog of hover moves.
+    pub move_in_flight: bool,
+    /// The newest move made while one was in flight, sent when it settles.
+    /// Any other input drops it: that event carries its own position.
     pub queued_move: Option<Value>,
     /// The newest screencast frame of this pump, still encoded: a newer frame
     /// replaces it, so only the one that gets shown is decoded.
@@ -257,10 +257,17 @@ impl PaneRuntime {
             probe_inflight: false,
             next_probe_at: 0.0,
             stale_host_url: None,
-            moves_in_flight: 0,
+            move_in_flight: false,
             queued_move: None,
             pending_frame: None,
         }
+    }
+
+    /// Forgets the moves sent to a host tab that is gone or unreachable: their
+    /// replies may never come, and a queued one must not reach the next page.
+    pub fn forget_moves(&mut self) {
+        self.move_in_flight = false;
+        self.queued_move = None;
     }
 }
 

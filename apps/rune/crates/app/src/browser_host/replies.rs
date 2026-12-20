@@ -138,6 +138,7 @@ impl State {
                         rt.watching = false;
                         rt.has_frame = false;
                         rt.pending_frame = None;
+                        rt.forget_moves();
                     }
                     step_session(
                         &mut self.browser.session,
