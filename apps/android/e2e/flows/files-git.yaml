@@ -108,7 +108,7 @@ appId: ${APP_ID}
 - takeScreenshot: history
 - tapOn: "(?s).*U08 edit README from the phone.*"
 - extendedWaitUntil:
-    visible: "Commit [0-9a-f]{7}"
+    visible: "Commit [0-9a-f]{7}.*"
     timeout: 15000
 - extendedWaitUntil:
     visible: "README.md, Modified.*"
