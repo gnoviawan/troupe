@@ -8,7 +8,7 @@ import {
 import { PRIVACY_LAST_UPDATED } from '../lib/legal';
 import { DOCS, GITHUB_REPO_URL, ISSUES_URL } from '../lib/links';
 
-const docsLinkClass = 'text-foreground underline underline-offset-4 hover:text-white';
+const inlineLinkClass = 'text-foreground underline underline-offset-4 hover:text-white';
 
 export function PrivacyPage() {
   return (
@@ -34,7 +34,7 @@ export function PrivacyPage() {
           menyalakannya. Kode, prompt, dan path file Anda tidak pernah
           dikirim. Situs ini memakai Google Tag Manager dan menyimpan testimoni
           yang dikirim lewat formulir. Lihat{' '}
-          <a href="#apa-yang-kami-kumpulkan" className={docsLinkClass}>
+          <a href="#apa-yang-kami-kumpulkan" className={inlineLinkClass}>
             Apa yang kami kumpulkan
           </a>
           .
@@ -117,7 +117,7 @@ export function PrivacyPage() {
           </LegalList>
           <p>
             The full event list is on the docs page{' '}
-            <a href={DOCS.telemetry} className={docsLinkClass}>
+            <a href={DOCS.telemetry} className={inlineLinkClass}>
               What Troupe sends
             </a>
             . If an event is not on that list, Troupe does not send it.
@@ -206,7 +206,7 @@ export function PrivacyPage() {
           </LegalList>
           <p>
             Daftar lengkap peristiwa ada di halaman dokumentasi{' '}
-            <a href={DOCS.telemetry} className={docsLinkClass}>
+            <a href={DOCS.telemetry} className={inlineLinkClass}>
               What Troupe sends
             </a>
             . Peristiwa yang tidak ada di daftar itu tidak dikirim Troupe.
@@ -297,7 +297,7 @@ export function PrivacyPage() {
         <LegalList>
           <li>
             Telemetry is described in{' '}
-            <a href="#what-we-collect" className={docsLinkClass}>
+            <a href="#what-we-collect" className={inlineLinkClass}>
               What we collect
             </a>{' '}
             above. The source is public at{' '}
