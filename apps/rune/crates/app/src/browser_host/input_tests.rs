@@ -155,10 +155,30 @@ fn a_reconnect_frees_a_move_whose_reply_was_lost() {
     );
 }
 
+#[test]
+fn a_move_flushed_by_a_press_keeps_the_next_move_queued_until_it_settles() {
+    let (mut s, tab) = state_with_open_tab();
+    s.browser_send_input(&tab, pointer("move", 1.0));
+    s.browser_send_input(&tab, pointer("move", 2.0));
+    s.browser_send_input(&tab, pointer("down", 2.0));
+    let (first, second) = (inputs(&s)[0].0, inputs(&s)[1].0);
+
+    answer(&mut s, first, true);
+    s.browser_send_input(&tab, pointer("move", 3.0));
+    assert_eq!(sent(&s), ["move@1", "move@2", "down@2"]);
+
+    answer(&mut s, second, true);
+    assert_eq!(sent(&s), ["move@1", "move@2", "down@2", "move@3"]);
+}
+
 fn frame(jpeg: &[u8]) -> Output {
+    frame_for("host-tab-1", jpeg)
+}
+
+fn frame_for(host_tab: &str, jpeg: &[u8]) -> Output {
     Output::WatchDelta {
         watch: WsWatchName::BrowserScreencast,
-        scope: "host-tab-1".into(),
+        scope: host_tab.into(),
         delta: json!({
             "format": "jpeg",
             "data": base64::engine::general_purpose::STANDARD.encode(jpeg),
@@ -196,6 +216,58 @@ fn a_frame_batched_before_its_tab_closed_is_not_shown() {
         },
     ]);
     let pane = &s.browser.panes[&tab];
+    assert!(!pane.has_frame);
+    assert_eq!(pane.pixels.size(), (0, 0));
+}
+
+#[test]
+fn a_superseded_frame_is_never_decoded_even_when_the_newest_fails() {
+    let (mut s, tab) = state_with_open_tab();
+    s.browser.panes.get_mut(&tab).unwrap().measured = (800.0, 600.0);
+    s.apply_all([frame(RED_32X16), frame(b"not a jpeg")]);
+    let pane = &s.browser.panes[&tab];
+    assert!(!pane.has_frame);
+    assert_eq!(pane.pixels.size(), (0, 0));
+}
+
+#[test]
+fn a_frame_batched_with_a_failed_reattach_is_not_shown() {
+    let mut s = state_with_project();
+    s.apply(Output::RawEvent {
+        sid: Some("sess-1".into()),
+        seq: 1,
+        kind: "browser_agent_tab".into(),
+        payload: json!({
+            "action": "opened",
+            "tabId": "agent-tab-9",
+            "sessionId": "sess-1",
+            "projectId": "proj-1",
+            "url": "https://example.com"
+        }),
+    });
+    let attach = s
+        .session
+        .sync
+        .sent
+        .iter()
+        .find_map(|c| match c {
+            Command::RawCall { call, kind, .. } if kind == "browser_tab_attach" => Some(*call),
+            _ => None,
+        })
+        .expect("browser_tab_attach sent");
+    s.browser.panes.get_mut("agent-tab-9").unwrap().measured = (800.0, 600.0);
+    s.apply_all([
+        frame_for("agent-tab-9", RED_32X16),
+        Output::Reply {
+            call: attach,
+            result: Err(WsError {
+                code: "closed".into(),
+                message: "gone".into(),
+                details: None,
+            }),
+        },
+    ]);
+    let pane = &s.browser.panes["agent-tab-9"];
     assert!(!pane.has_frame);
     assert_eq!(pane.pixels.size(), (0, 0));
 }

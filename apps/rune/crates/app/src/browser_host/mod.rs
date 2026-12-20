@@ -401,12 +401,13 @@ impl State {
         };
         let is_move = is_move(&event);
         if is_move {
-            if rt.move_in_flight {
+            if rt.moves_in_flight > 0 {
                 rt.queued_move = Some(event);
                 return;
             }
-            rt.move_in_flight = true;
+            rt.moves_in_flight += 1;
         } else if let Some(queued) = rt.queued_move.take() {
+            rt.moves_in_flight += 1;
             self.browser_send_tab_input(tab_id, &host_tab_id, queued, true);
         }
         self.browser_send_tab_input(tab_id, &host_tab_id, event, is_move);
@@ -430,18 +431,24 @@ impl State {
         );
     }
 
-    /// A move's reply (or its failure) frees the slot for the move queued behind it.
+    /// A move's reply (or its failure). Once no move is outstanding, the queued
+    /// move goes out.
     pub(crate) fn browser_move_settled(&mut self, tab_id: &str) {
         let Some(rt) = self.browser.panes.get_mut(tab_id) else {
             return;
         };
-        let next = rt.queued_move.take();
-        match (next, rt.host_tab_id.clone()) {
-            (Some(event), Some(host_tab_id)) => {
-                self.browser_send_tab_input(tab_id, &host_tab_id, event, true);
-            }
-            _ => rt.move_in_flight = false,
+        rt.moves_in_flight = rt.moves_in_flight.saturating_sub(1);
+        if rt.moves_in_flight > 0 {
+            return;
         }
+        let Some(event) = rt.queued_move.take() else {
+            return;
+        };
+        let Some(host_tab_id) = rt.host_tab_id.clone() else {
+            return;
+        };
+        rt.moves_in_flight = 1;
+        self.browser_send_tab_input(tab_id, &host_tab_id, event, true);
     }
 
     /// Builds a pane request payload carrying `tabId`, optional `projectId`, and optional `sessionId`.
@@ -565,7 +572,7 @@ impl State {
                         rt.annotation_injected = false;
                         rt.annotation_outbox_inflight = false;
                         rt.page_takes_text = None;
-                        rt.move_in_flight = false;
+                        rt.moves_in_flight = 0;
                         rt.queued_move = None;
                         rt.pending_frame = None;
                     }
@@ -710,6 +717,7 @@ impl State {
             rt.project_id = project_id.clone();
             rt.watching = false;
             rt.has_frame = false;
+            rt.pending_frame = None;
         }
         if known.is_some() {
             step_session(
@@ -757,7 +765,7 @@ impl State {
             .collect();
         // Replies of the moves sent on the old link may never come.
         for rt in self.browser.panes.values_mut() {
-            rt.move_in_flight = false;
+            rt.moves_in_flight = 0;
             rt.queued_move = None;
         }
         for (tab_id, host_tab_id) in tabs {

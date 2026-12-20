@@ -201,10 +201,11 @@ pub struct PaneRuntime {
     /// A later view of that same address is stale. Any other address is a
     /// real navigation (Back, a redirect, an agent) and replaces the page.
     pub stale_host_url: Option<String>,
-    /// A pointer or touch move to this tab awaits its reply. Moves go one at a
-    /// time so a press never queues behind a backlog of hover moves.
-    pub move_in_flight: bool,
-    /// The newest move made while one was in flight, sent when it settles.
+    /// Pointer or touch moves to this tab awaiting their reply. A move goes out
+    /// only when none is outstanding, so a press never queues behind a backlog
+    /// of hover moves. A press that flushes the queued move can make it 2.
+    pub moves_in_flight: u8,
+    /// The newest move made while one was in flight, sent when none is.
     pub queued_move: Option<Value>,
     /// The newest screencast frame of this pump, still encoded: a newer frame
     /// replaces it, so only the one that gets shown is decoded.
@@ -256,7 +257,7 @@ impl PaneRuntime {
             probe_inflight: false,
             next_probe_at: 0.0,
             stale_host_url: None,
-            move_in_flight: false,
+            moves_in_flight: 0,
             queued_move: None,
             pending_frame: None,
         }

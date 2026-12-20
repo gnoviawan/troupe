@@ -137,6 +137,7 @@ impl State {
                         rt.host_tab_id = None;
                         rt.watching = false;
                         rt.has_frame = false;
+                        rt.pending_frame = None;
                     }
                     step_session(
                         &mut self.browser.session,
