@@ -1,5 +1,5 @@
 # M4: a chat row's Rename, Close and Delete, and "Set as host default" (plan-v2 M4 lanes).
-# The flow starts a chat of its own, so the seeded chat the other flows open stays as it is.
+# The flow makes a chat of its own, so the seeded chat the other flows open stays as it is.
 # Pass screenshots: rename (lane 1), delete and delete-open (lanes 2 and 7), close (lane 3),
 # default (lane 4), rename-empty (lane 5), rename-offline (lane 6), viewonly (lane 8),
 # remote-rename (lane 9), undo (lane 10: the PWA offers no undo; its confirm says so).
@@ -7,10 +7,17 @@
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
-- tapOn: "New chat"
-- tapOn: "Agent prompt"
-- inputText: "[REPLY:40] M4 actions target"
-- tapOn: "Start agent chat"
+# The fixture makes the chat on the fake agent (the launcher's first ready agent is a
+# registry one), then the drawer opens it.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A40%5D%20M4%20actions%20target
+- tapOn: "Open menu.*"
+- extendedWaitUntil:
+    visible: "(?s).*M4 actions target, .*"
+    timeout: 30000
+- tapOn: "(?s).*M4 actions target, .*"
 - extendedWaitUntil:
     visible: "(?s).*Replied to:.*M4 actions target.*"
     timeout: 60000
@@ -19,6 +26,9 @@ appId: ${APP_ID}
     env:
       ACTION: find
       MATCH: M4 actions target
+
+# The review video (M4-review.mp4) covers lanes 1, 5, 9 and 3.
+- startRecording: M4-review
 
 # Lane 1: rename from the row's actions. The drawer shows it and the host stores it.
 - tapOn: "Open menu.*"
@@ -84,6 +94,7 @@ appId: ${APP_ID}
     visible: "(?s).*Replied to:.*M4 actions target.*"
     timeout: 30000
 - takeScreenshot: close
+- stopRecording
 
 # Lanes 7, 2 and 10: delete the chat on screen. The confirm says it cannot be undone (the
 # PWA has no undo), the app returns to the launcher, the row leaves, and the host lists the
