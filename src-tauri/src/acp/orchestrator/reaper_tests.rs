@@ -95,6 +95,7 @@ fn seed_run(engine: &OrchestratorEngine, body: impl FnOnce(&RunId) -> RunBody) -
         waiters: Vec::new(),
         capture: Arc::new(RunCapture::default()),
         queued_prompts: std::collections::VecDeque::new(),
+        durability: Default::default(),
     };
     engine.ledger.lock().insert(entry);
     run

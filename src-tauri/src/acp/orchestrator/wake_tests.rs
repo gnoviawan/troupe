@@ -125,6 +125,7 @@ impl WakeHarness {
             waiters: Vec::new(),
             capture,
             queued_prompts: std::collections::VecDeque::new(),
+            durability: Default::default(),
         };
         self.engine.ledger.lock().insert(entry);
         run
