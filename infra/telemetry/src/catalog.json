@@ -5,7 +5,7 @@
     "channel": ["stable", "nightly"],
     "os": ["macos", "windows", "linux", "other"],
     "surface": ["desktop", "server"],
-    "version": "string"
+    "version": "semver"
   },
   "telemetry_opted_out": {
     "$process_person_profile": "boolean"

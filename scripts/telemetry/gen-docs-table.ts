@@ -4,38 +4,44 @@ import { fileURLToPath } from 'node:url'
 
 export type PropertyType = string | readonly string[]
 export type Catalog = Record<string, Record<string, PropertyType>>
+export type EventDocs = Record<string, { tier: string; sent_when: string }>
 
-export const START_MARKER = '<!-- telemetry-events:start -->'
-export const END_MARKER = '<!-- telemetry-events:end -->'
+export const START_MARKER = '{/* telemetry-events:start */}'
+export const END_MARKER = '{/* telemetry-events:end */}'
 
 const SYSTEM_PREFIX = '$'
 
-function describeType(type: PropertyType): string {
-  return typeof type === 'string'
-    ? type
-    : `one of ${type.map((value) => `\`${value}\``).join(', ')}`
+function describeProperty(key: string, type: PropertyType): string {
+  if (typeof type === 'string') return `\`${key}\``
+  const values = type.map((value) => `\`${value}\``)
+  const last = values.pop()
+  const choices = values.length === 0 ? last : `${values.join(', ')} or ${last}`
+  return `\`${key}\` (${choices})`
 }
 
-export function renderTable(catalog: Catalog): string {
-  const rows = Object.keys(catalog)
-    .sort()
-    .map((event) => {
-      const keys = Object.keys(catalog[event])
-        .filter((key) => !key.startsWith(SYSTEM_PREFIX))
-        .sort()
-      const properties =
-        keys.length === 0
-          ? 'none'
-          : keys.map((key) => `\`${key}\` (${describeType(catalog[event][key])})`).join(', ')
-      return `| \`${event}\` | ${properties} |`
-    })
-  return [
-    '| Event | Properties |',
-    '| --- | --- |',
-    ...rows,
-    '',
-    'Every event also sets `$process_person_profile: false`, so no person profile is ever created.'
-  ].join('\n')
+export function renderTable(catalog: Catalog, docs: EventDocs): string {
+  const events = Object.keys(catalog).sort()
+  const undocumented = events.filter((event) => !docs[event])
+  const unknown = Object.keys(docs).filter((event) => !catalog[event])
+  if (undocumented.length > 0 || unknown.length > 0) {
+    throw new Error(
+      `catalog.json and event-docs.json disagree: missing docs [${undocumented.join(', ')}], unknown docs [${unknown.join(', ')}]`
+    )
+  }
+  const rows = events.map((event) => {
+    const keys = Object.keys(catalog[event])
+      .filter((key) => !key.startsWith(SYSTEM_PREFIX))
+      .sort()
+    const properties =
+      keys.length === 0
+        ? 'None'
+        : keys.map((key) => describeProperty(key, catalog[event][key])).join(', ')
+    const { tier, sent_when } = docs[event]
+    return `| \`${event}\` | ${tier} | ${sent_when} | ${properties} |`
+  })
+  return ['| Event | Tier | Sent when | Properties |', '| --- | --- | --- | --- |', ...rows].join(
+    '\n'
+  )
 }
 
 export function replaceBetweenMarkers(doc: string, table: string): string {
@@ -54,8 +60,14 @@ function main(argv: string[]): number {
     const index = argv.indexOf(name)
     return index === -1 ? undefined : argv[index + 1]
   }
-  const catalogPath = flag('--catalog') ?? join(repoRoot, 'infra/telemetry/src/catalog.json')
-  const table = renderTable(JSON.parse(readFileSync(catalogPath, 'utf-8')) as Catalog)
+  const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, 'utf-8')) as T
+  const catalog = readJson<Catalog>(
+    flag('--catalog') ?? join(repoRoot, 'infra/telemetry/src/catalog.json')
+  )
+  const docs = readJson<EventDocs>(
+    flag('--docs') ?? join(repoRoot, 'scripts/telemetry/event-docs.json')
+  )
+  const table = renderTable(catalog, docs)
   const write = flag('--write')
   const check = flag('--check')
   const target = write ?? check

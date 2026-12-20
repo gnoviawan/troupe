@@ -4,24 +4,32 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import catalog from '../../infra/telemetry/src/catalog.json'
+import eventDocs from './event-docs.json'
 import { END_MARKER, renderTable, replaceBetweenMarkers, START_MARKER } from './gen-docs-table'
 import { eventLines, startIngest } from './mock-ingest'
 
 describe('gen-docs-table', () => {
-  it('renders the blessed catalog without the system flag', () => {
-    expect(renderTable(catalog)).toBe(
+  it('renders the blessed catalog and event docs in the docs table shape', () => {
+    expect(renderTable(catalog, eventDocs)).toBe(
       [
-        '| Event | Properties |',
-        '| --- | --- |',
-        '| `daily_ping` | `arch` (one of `x86_64`, `aarch64`, `other`), `channel` (one of `stable`, `nightly`), `os` (one of `macos`, `windows`, `linux`, `other`), `surface` (one of `desktop`, `server`), `version` (string) |',
-        '| `telemetry_opted_out` | none |',
-        '',
-        'Every event also sets `$process_person_profile: false`, so no person profile is ever created.'
+        '| Event | Tier | Sent when | Properties |',
+        '| --- | --- | --- | --- |',
+        '| `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |',
+        '| `telemetry_opted_out` | Usage stats | Once, when you turn usage stats off | None |'
       ].join('\n')
     )
   })
 
-  it('replaces only the text between the markers', () => {
+  it('refuses an event without docs and docs without an event', () => {
+    expect(() => renderTable({ a: {} }, {})).toThrow('missing docs [a], unknown docs []')
+    expect(() => renderTable({}, { b: { tier: 'Usage stats', sent_when: 'never' } })).toThrow(
+      'missing docs [], unknown docs [b]'
+    )
+  })
+
+  it('uses MDX comment markers and replaces only the text between them', () => {
+    expect(START_MARKER).toBe('{/* telemetry-events:start */}')
+    expect(END_MARKER).toBe('{/* telemetry-events:end */}')
     const doc = `# What Troupe sends\n\n${START_MARKER}\nold table\n${END_MARKER}\n\nMore text.\n`
     expect(replaceBetweenMarkers(doc, 'NEW')).toBe(
       `# What Troupe sends\n\n${START_MARKER}\n\nNEW\n\n${END_MARKER}\n\nMore text.\n`

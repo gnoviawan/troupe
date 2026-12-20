@@ -5,21 +5,20 @@ use chrono::{TimeZone, Utc};
 use serde_json::{json, Value};
 
 use super::catalog::{
-    catalog_json, Arch, Channel, DailyPing, Os, Surface, TelemetryEvent, Tier, Version, CATALOG,
-    NO_PERSON_PROFILE,
+    catalog_json, event_docs_json, Arch, Channel, DailyPing, Os, Surface, TelemetryEvent, Tier,
+    Version, CATALOG, NO_PERSON_PROFILE,
 };
 use super::sender::{batch_body, Queued};
 use super::state::InstallId;
 
-fn catalog_file() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../infra/telemetry/src/catalog.json")
+fn repo_file(path: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(path)
 }
 
-/// Compares parsed JSON, since Biome owns the file's formatting.
-#[test]
-fn the_blessed_catalog_matches_the_event_enum() {
-    let expected = catalog_json();
-    let path = catalog_file();
+/// Compares parsed JSON, since Biome owns the files' formatting.
+fn assert_blessed(path: PathBuf, expected: Value) {
     if std::env::var_os("TROUPE_TELEMETRY_BLESS").is_some() {
         let text = format!("{}\n", serde_json::to_string_pretty(&expected).unwrap());
         std::fs::write(&path, text).unwrap();
@@ -37,6 +36,36 @@ fn the_blessed_catalog_matches_the_event_enum() {
 }
 
 #[test]
+fn the_blessed_catalog_matches_the_event_enum() {
+    assert_blessed(
+        repo_file("infra/telemetry/src/catalog.json"),
+        catalog_json(),
+    );
+}
+
+#[test]
+fn the_blessed_event_docs_match_the_event_enum() {
+    assert_blessed(
+        repo_file("scripts/telemetry/event-docs.json"),
+        event_docs_json(),
+    );
+}
+
+#[test]
+fn the_event_docs_name_each_tier_and_when_it_is_sent() {
+    assert_eq!(
+        event_docs_json(),
+        json!({
+            "daily_ping": { "tier": "Anonymous ping", "sent_when": "Once per day (UTC)" },
+            "telemetry_opted_out": {
+                "tier": "Usage stats",
+                "sent_when": "Once, when you turn usage stats off",
+            },
+        })
+    );
+}
+
+#[test]
 fn the_catalog_lists_the_ping_with_exactly_its_five_properties() {
     assert_eq!(
         catalog_json(),
@@ -47,7 +76,7 @@ fn the_catalog_lists_the_ping_with_exactly_its_five_properties() {
                 "channel": ["stable", "nightly"],
                 "os": ["macos", "windows", "linux", "other"],
                 "surface": ["desktop", "server"],
-                "version": "string",
+                "version": "semver",
             },
             "telemetry_opted_out": {
                 "$process_person_profile": "boolean",

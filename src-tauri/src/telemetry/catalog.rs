@@ -9,9 +9,19 @@ pub enum Tier {
     Errors,
 }
 
+impl Tier {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Anonymous => "Anonymous ping",
+            Self::Usage => "Usage stats",
+            Self::Errors => "Error reports",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PropType {
-    String,
+    Semver,
     Boolean,
     OneOf(&'static [&'static str]),
 }
@@ -19,7 +29,7 @@ pub enum PropType {
 impl PropType {
     fn to_catalog(self) -> Value {
         match self {
-            Self::String => "string".into(),
+            Self::Semver => "semver".into(),
             Self::Boolean => "boolean".into(),
             Self::OneOf(values) => values.iter().copied().collect(),
         }
@@ -52,6 +62,7 @@ pub const NO_PERSON_PROFILE: &str = "$process_person_profile";
 pub struct EventSpec {
     pub name: &'static str,
     pub tier: Tier,
+    pub sent_when: &'static str,
     pub sample_rate: f64,
     pub milestone: bool,
     pub properties: &'static [(&'static str, PropType)],
@@ -60,10 +71,11 @@ pub struct EventSpec {
 const DAILY_PING: EventSpec = EventSpec {
     name: "daily_ping",
     tier: Tier::Anonymous,
+    sent_when: "Once per day (UTC)",
     sample_rate: 1.0,
     milestone: true,
     properties: &[
-        ("version", PropType::String),
+        ("version", PropType::Semver),
         ("os", PropType::OneOf(Os::VALUES)),
         ("arch", PropType::OneOf(Arch::VALUES)),
         ("channel", PropType::OneOf(Channel::VALUES)),
@@ -74,6 +86,7 @@ const DAILY_PING: EventSpec = EventSpec {
 const TELEMETRY_OPTED_OUT: EventSpec = EventSpec {
     name: "telemetry_opted_out",
     tier: Tier::Usage,
+    sent_when: "Once, when you turn usage stats off",
     sample_rate: 1.0,
     milestone: true,
     properties: &[],
@@ -216,6 +229,20 @@ pub fn catalog_json() -> Value {
                 .collect();
             keys.insert(NO_PERSON_PROFILE, PropType::Boolean.to_catalog());
             (spec.name, keys)
+        })
+        .collect();
+    serde_json::to_value(events).unwrap_or_default()
+}
+
+pub fn event_docs_json() -> Value {
+    let events: BTreeMap<&str, Value> = CATALOG
+        .iter()
+        .map(|spec| {
+            let docs = serde_json::json!({
+                "tier": spec.tier.label(),
+                "sent_when": spec.sent_when,
+            });
+            (spec.name, docs)
         })
         .collect();
     serde_json::to_value(events).unwrap_or_default()
