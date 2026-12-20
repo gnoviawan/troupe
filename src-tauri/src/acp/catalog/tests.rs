@@ -793,6 +793,13 @@ fn overlay_installed_no_op_when_empty() {
 
 // ---- Local Antigravity CLI detection (#2402) ----
 
+fn antigravity_probe(path: &str, version: &str) -> AntigravityProbe {
+    AntigravityProbe {
+        path: PathBuf::from(path),
+        version: version.to_string(),
+    }
+}
+
 fn antigravity_agent(version: &str, installed: Option<InstalledCatalogInfo>) -> CatalogAgent {
     CatalogAgent {
         id: "antigravity-acp".to_string(),
@@ -822,7 +829,7 @@ fn external_antigravity_cli_marks_the_row_ready() {
     };
     apply_external_antigravity_binary(
         &mut catalog,
-        Some(&(PathBuf::from("/home/u/.gemini/bin/agy"), "1.5.2".to_string())),
+        Some(antigravity_probe("/home/u/.gemini/bin/agy", "1.5.2")),
     );
     let agent = &catalog.agents[0];
     assert_eq!(agent.status, SupportedAcpAgentStatus::Ready);
@@ -856,7 +863,7 @@ fn external_antigravity_no_op_when_agent_absent() {
     };
     apply_external_antigravity_binary(
         &mut catalog,
-        Some(&(PathBuf::from("/usr/bin/agy"), "1.5.0".to_string())),
+        Some(antigravity_probe("/usr/bin/agy", "1.5.0")),
     );
     assert!(catalog.agents[0].installed.is_none());
 }
@@ -874,7 +881,7 @@ fn managed_antigravity_install_wins_over_external_cli() {
     };
     apply_external_antigravity_binary(
         &mut catalog,
-        Some(&(PathBuf::from("/usr/bin/agy"), "1.5.2".to_string())),
+        Some(antigravity_probe("/usr/bin/agy", "1.5.2")),
     );
     let info = catalog.agents[0]
         .installed

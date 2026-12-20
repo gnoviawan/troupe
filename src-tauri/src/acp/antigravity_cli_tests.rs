@@ -34,10 +34,14 @@ fn acp_floor_rejects_pre_1_5() {
 }
 
 #[test]
-fn parse_handles_multi_line_output_uses_first_non_empty_line() {
+fn parse_scans_multi_line_output_for_a_version_token() {
     assert!(is_agy_with_acp("Antigravity CLI\n1.5.0\n"));
     assert_eq!(
         parse_agy_version("Antigravity CLI\nversion v1.5.0\n"),
+        Some((1, 5, 0))
+    );
+    assert_eq!(
+        parse_agy_version("1.5.0\ncommit 6473668667244544\n"),
         Some((1, 5, 0))
     );
 }

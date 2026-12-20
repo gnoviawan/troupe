@@ -47,6 +47,7 @@ use futures::future::{BoxFuture, FutureExt, Shared};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 
+use crate::acp::antigravity_cli::AntigravityProbe;
 use crate::acp::atomic_file::{self, NewerSchema};
 use crate::acp::troupe_overlay::{AgentOverlayPresentation, TroupeOverlayService};
 use crate::acp_registry_snapshot::{
@@ -242,6 +243,10 @@ struct CachedCatalog {
 /// `refresh=true` force-refresh invalidates the cache and re-probes.
 const PROBE_TTL: Duration = Duration::from_secs(60);
 
+/// A probe cache slot: when the probe ran, plus its hit (`Some`) or miss
+/// (`None`) result.
+type TimedProbeCache<T> = Mutex<Option<(Instant, Option<T>)>>;
+
 /// Minimum interval between non-forced CDN snapshot fetch attempts after a
 /// failure (1h). Bounds the offline stall: without it, each probe-cache
 /// expiry would block up to the 15s fetch timeout before the stale fallback.
@@ -334,13 +339,13 @@ pub struct AcpCatalogService {
     /// means the last probe found no v2 binary. Shares [`PROBE_TTL`] with the
     /// catalog probe cache so a catalog list does not spawn `--version` on
     /// every call.
-    opencode_probe: Mutex<Option<(Instant, Option<PathBuf>)>>,
+    opencode_probe: TimedProbeCache<PathBuf>,
     /// Cached Antigravity CLI PATH/`~/.gemini/bin` probe, carrying the
-    /// resolved path plus the probed CLI version. `None` inside the pair
+    /// resolved path plus the probed CLI version. `None` inside the slot
     /// means the last probe found no `agy` with an `acp` subcommand. Shares
     /// [`PROBE_TTL`] with the catalog probe cache so a catalog list does not
     /// spawn `--version` on every call.
-    antigravity_probe: Mutex<Option<(Instant, Option<(PathBuf, String)>)>>,
+    antigravity_probe: TimedProbeCache<AntigravityProbe>,
     forced_snapshot_fetch: ForcedSnapshotFetch,
     overlay: TroupeOverlayService,
 }
@@ -513,10 +518,10 @@ impl AcpCatalogService {
             return;
         }
         let probe = self.cached_external_antigravity().await;
-        apply_external_antigravity_binary(catalog, probe.as_ref());
+        apply_external_antigravity_binary(catalog, probe);
     }
 
-    async fn cached_external_antigravity(&self) -> Option<(PathBuf, String)> {
+    async fn cached_external_antigravity(&self) -> Option<AntigravityProbe> {
         {
             let guard = self.antigravity_probe.lock();
             if let Some((probed_at, cached)) = guard.as_ref() {
@@ -1238,9 +1243,9 @@ pub(crate) fn apply_external_opencode_binary(catalog: &mut AcpCatalog, binary: O
 /// the binary on disk.
 pub(crate) fn apply_external_antigravity_binary(
     catalog: &mut AcpCatalog,
-    probe: Option<&(PathBuf, String)>,
+    probe: Option<AntigravityProbe>,
 ) {
-    let Some((binary, cli_version)) = probe else {
+    let Some(AntigravityProbe { path, version }) = probe else {
         return;
     };
     let Some(agent) = catalog
@@ -1255,9 +1260,9 @@ pub(crate) fn apply_external_antigravity_binary(
     }
     agent.status = SupportedAcpAgentStatus::Ready;
     agent.installed = Some(InstalledCatalogInfo {
-        command: binary.to_string_lossy().into_owned(),
+        command: path.to_string_lossy().into_owned(),
         args: vec!["acp".to_string()],
-        version: cli_version.clone(),
+        version,
     });
 }
 

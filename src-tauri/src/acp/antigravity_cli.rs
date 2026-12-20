@@ -19,22 +19,37 @@ const AGY_ACP_MINOR_FLOOR: (u64, u64) = (1, 5);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(2);
 const VERSION_MAX_BYTES: usize = 4_096;
 
-/// `(major, minor, patch)` from `agy --version` text.
-///
-/// Reads the LAST non-empty line's last token, so a banner line
-/// (`Antigravity CLI`) ahead of the version does not win. Accepts `1.5.0`,
-/// `v1.5.0`, and a prefixed line whose last token is the version
-/// (`agy 1.5.0`). Returns `None` for empty or unparseable text.
-#[must_use]
-pub(crate) fn parse_agy_version(output: &str) -> Option<(u64, u64, u64)> {
-    let token = output.lines().rev().find(|line| !line.trim().is_empty())?;
-    let token = token.split_whitespace().next_back()?.trim();
-    let token = token.strip_prefix('v').unwrap_or(token);
+/// A local `agy` binary whose version probe passed the `acp` floor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AntigravityProbe {
+    pub(crate) path: PathBuf,
+    pub(crate) version: String,
+}
+
+fn parse_version_token(token: &str) -> Option<(u64, u64, u64)> {
+    let token = token
+        .strip_prefix('v')
+        .or_else(|| token.strip_prefix('V'))
+        .unwrap_or(token);
     let mut parts = token.split(['.', '-', '+']);
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;
     let patch = parts.next().unwrap_or("0").parse().ok()?;
     Some((major, minor, patch))
+}
+
+/// `(major, minor, patch)` from `agy --version` text.
+///
+/// Scans the output for the first version-shaped token, so neither a banner
+/// line (`Antigravity CLI`) nor trailing commit/metadata lines hide the
+/// version. Accepts `1.5.0`, `v1.5.0`, and a prefixed line whose tokens
+/// include the version (`agy 1.5.0`). Returns `None` for empty or
+/// unparseable text.
+#[must_use]
+pub(crate) fn parse_agy_version(output: &str) -> Option<(u64, u64, u64)> {
+    output
+        .lines()
+        .find_map(|line| line.split_whitespace().find_map(parse_version_token))
 }
 
 /// `true` when the CLI reports a version whose `acp` subcommand exists
@@ -161,7 +176,7 @@ fn probe_log_warn(message: &str) {
 ///
 /// Failures and pre-1.5.0 binaries are skipped. The path itself is not logged.
 #[must_use]
-pub(crate) fn probe_external_antigravity_cli() -> Option<(PathBuf, String)> {
+pub(crate) fn probe_external_antigravity_cli() -> Option<AntigravityProbe> {
     let candidates = agy_candidates();
     if candidates.is_empty() {
         probe_log_info("[acp-catalog] antigravity cli probe miss reason=absent");
@@ -177,7 +192,10 @@ pub(crate) fn probe_external_antigravity_cli() -> Option<(PathBuf, String)> {
                             "[acp-catalog] antigravity cli probe hit version={major}.{minor}.{patch}"
                         ));
                         let version = format!("{major}.{minor}.{patch}");
-                        return Some((candidate, version));
+                        return Some(AntigravityProbe {
+                            path: candidate,
+                            version,
+                        });
                     }
                     probe_log_info(
                         "[acp-catalog] antigravity probe skipped reason=no-acp-subcommand",
