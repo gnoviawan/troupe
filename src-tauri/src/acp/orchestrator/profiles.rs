@@ -173,7 +173,7 @@ impl Launchable {
 /// model (`model`: the start's, else the profile's), then the mode, then
 /// each config option, after the model since an option such as a thinking
 /// level depends on it. Returns the model the session took.
-pub(super) async fn apply_to_session(
+pub(crate) async fn apply_to_session(
     manager: &AcpManager,
     child_agent: &AgentId,
     session: &SessionId,

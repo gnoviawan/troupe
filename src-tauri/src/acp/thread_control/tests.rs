@@ -137,6 +137,7 @@ fn every_error_has_a_stable_code_and_a_next_step() {
         ThreadControlError::UnknownApproval("r".into()),
         ThreadControlError::ApprovalOption("o".into()),
         ThreadControlError::AnswerInTroupe("r".into()),
+        ThreadControlError::Paused(crate::crew::PausedTurn::Member { member: "m".into() }),
         ThreadControlError::Failed("boom".into()),
     ];
     let codes: HashSet<_> = errors.iter().map(ThreadControlError::code).collect();
@@ -401,4 +402,24 @@ fn respond_approval_clears_needs_you_and_notifies_subscribed_clients() {
             "tombstone remembers who answered for late-click feedback"
         );
     });
+}
+
+#[test]
+fn a_paused_crew_member_keeps_its_own_code_on_thread_control() {
+    let chat = SessionId("chat-paused".to_string());
+    let paused = crate::crew::PausedTurn::Crew {
+        member: "ana".into(),
+        until: 2_000,
+    };
+    let error = turn_refusal(
+        &chat,
+        crate::web::prompt_turn::PromptTurnError::Paused(paused.clone()),
+    );
+    assert_eq!(error, ThreadControlError::Paused(paused));
+    assert_eq!(error.code(), "CREW_PAUSED");
+    assert!(
+        error.message().contains("crew member ana"),
+        "{}",
+        error.message()
+    );
 }

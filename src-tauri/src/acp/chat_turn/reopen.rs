@@ -171,8 +171,24 @@ async fn reopen_on_new_agent(
     persistence: &Arc<SessionPersistence>,
     chat: &SessionId,
     moving: &HostMove,
-    metadata: SessionMetadata,
+    mut metadata: SessionMetadata,
 ) -> Result<AgentId, String> {
+    // A crew chat reopens where the crew says (its member's home, or a
+    // let-go member's parked folder), never where it was first recorded.
+    // The answer stays bound to the member it was worked out for, and is
+    // checked again right before the chat is restored in that folder.
+    let crew = crate::crew::reopen_home(&chat.0, &metadata.cwd)
+        .await
+        .inspect_err(|_| {
+            log::warn!(
+                "[chat-send] chat {} has no crew home to reopen in",
+                redact_session_id(&chat.0)
+            );
+        })?;
+    let crew_cwd = crew.as_ref().map(|crew| crew.cwd.clone());
+    if let Some(cwd) = &crew_cwd {
+        metadata.cwd.clone_from(cwd);
+    }
     // The saved controls, read before the reopen: resume/load records the
     // model the agent reports, which a failed restore must not leave behind.
     let saved_model = (metadata.model_id.clone(), metadata.model_name.clone());
@@ -213,7 +229,12 @@ async fn reopen_on_new_agent(
     let agent = spawned.agent_id;
     let reopened = async {
         let recipe = match previous {
-            Some(recipe) => recipe,
+            Some(mut recipe) => {
+                if let Some(cwd) = &crew_cwd {
+                    recipe.cwd.clone_from(cwd);
+                }
+                recipe
+            }
             None => LaunchRecipe {
                 agent_id: agent.clone(),
                 launch: acp
@@ -230,6 +251,10 @@ async fn reopen_on_new_agent(
                 mcp_servers: Some(Vec::new()),
             },
         };
+        if let Some(crew) = &crew {
+            crew.verify()
+                .map_err(|detail| refuse(chat, ReopenStep::Restore, &detail))?;
+        }
         crate::acp::limit_runtime::reopen(acp, moving, &agent, chat, &recipe, "chat-send")
             .await
             .map_err(|detail| refuse(chat, ReopenStep::Restore, &detail))?;

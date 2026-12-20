@@ -121,6 +121,9 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_group_upsert", CommandClass::idempotent()),
     ("crew_group_delete", CommandClass::idempotent()),
     ("crew_set_paused", CommandClass::idempotent()),
+    // Answers the member's one home chat; a repeat finds the chat the first
+    // opened.
+    ("crew_member_open_chat", CommandClass::idempotent()),
     ("set_config_option", CommandClass::idempotent()),
     ("set_mode", CommandClass::idempotent()),
     ("set_model", CommandClass::idempotent()),

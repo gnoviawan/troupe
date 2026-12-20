@@ -240,6 +240,7 @@ impl WakeHarness {
             content: blocks.clone(),
             record_content: blocks,
             turn_id: Some(turn_id.to_string()),
+            origin: crate::web::prompt_turn::TurnOrigin::Host,
         };
         let PromptAdmission::Running(running) = accept_prompt_turn(&self.acp, &self.relay, request)
             .await

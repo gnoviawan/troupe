@@ -31,6 +31,9 @@ pub const MAX_MEMBERS: usize = 100;
 pub const MAX_GROUPS: usize = 50;
 /// Maximum unresolved let-go moves.
 pub const MAX_PENDING_MOVES: usize = 100;
+/// Let-go members' chats whose parked home is kept; past it the oldest is
+/// forgotten, and that chat can no longer reopen.
+pub const MAX_RETAINED_CHATS: usize = 1000;
 /// 48-byte id plus separators and two u64 decimal fields.
 pub const MAX_PARKED_NAME_BYTES: usize = MAX_ID_CHARS + 1 + 20 + 1 + 20;
 /// The bounds of a group's hand-off hop cap.
@@ -71,6 +74,19 @@ pub struct PendingMove {
     pub id: String,
     pub from: String,
     pub to: String,
+}
+
+/// The home chat of a member who was let go. The chat stays, and reopens
+/// in the member's parked folder `.let-go/<home>`. While it is kept, no new
+/// member takes its id. `home` is `None` when the member had no folder to
+/// park.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetainedChat {
+    pub chat_id: String,
+    pub member_id: String,
+    #[serde(default)]
+    pub home: Option<String>,
 }
 
 /// Which of a member's events reach the user.
@@ -185,6 +201,9 @@ pub struct CrewState {
     /// Let-go folder moves to finish at the next boot or write.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_moves: Vec<PendingMove>,
+    /// Let-go members' chats and where they reopen, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retained_chats: Vec<RetainedChat>,
 }
 
 impl Default for CrewState {
@@ -195,6 +214,7 @@ impl Default for CrewState {
             groups: Vec::new(),
             paused_until: None,
             pending_moves: Vec::new(),
+            retained_chats: Vec::new(),
         }
     }
 }

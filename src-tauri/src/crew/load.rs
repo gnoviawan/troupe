@@ -21,7 +21,8 @@ use serde_json::Value;
 use super::home::{is_parked_name, CrewHomes, LET_GO_DIR};
 use super::model::{
     newer_schema_reason, validate_group, validate_member, validate_member_fields, CrewState,
-    MemberId, PendingMove, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS, MAX_PENDING_MOVES,
+    MemberId, PendingMove, RetainedChat, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
+    MAX_PENDING_MOVES, MAX_RETAINED_CHATS,
 };
 
 /// The record as boot found it.
@@ -218,6 +219,7 @@ pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
         groups: Vec::new(),
         paused_until: state.paused_until,
         pending_moves: Vec::new(),
+        retained_chats: Vec::new(),
     };
     let mut group_ids = BTreeSet::new();
     for mut group in state.groups {
@@ -243,8 +245,48 @@ pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
             Err(why) => dropped.push(format!("pending move {pending:?}: {why}")),
         }
     }
+    let skip = state
+        .retained_chats
+        .len()
+        .saturating_sub(MAX_RETAINED_CHATS);
+    if skip > 0 {
+        dropped.push(format!("retained chats: over {MAX_RETAINED_CHATS} entries"));
+    }
+    let mut retained_ids = BTreeSet::new();
+    for retained in state.retained_chats.into_iter().skip(skip) {
+        match check_retained(&retained, &next) {
+            Ok(()) if !retained_ids.insert(retained.chat_id.clone()) => {
+                dropped.push(format!("retained chat {retained:?}: a duplicate chat"));
+            }
+            Ok(()) => next.retained_chats.push(retained),
+            Err(why) => dropped.push(format!("retained chat {retained:?}: {why}")),
+        }
+    }
     (next, dropped)
 }
+
+fn check_retained(retained: &RetainedChat, state: &CrewState) -> Result<(), String> {
+    let id = MemberId::parse(&retained.member_id).map_err(|error| error.to_string())?;
+    if retained.chat_id.is_empty() || retained.chat_id.len() > MAX_CHAT_ID_BYTES {
+        return Err("chatId is empty or too long".into());
+    }
+    if let Some(home) = &retained.home {
+        if !is_parked_name(&id, home) {
+            return Err(format!("home is not a {LET_GO_DIR} folder for the member"));
+        }
+    }
+    if state
+        .members
+        .iter()
+        .any(|member| member.chat_id.as_deref() == Some(retained.chat_id.as_str()))
+    {
+        return Err("the chat is a current member's home chat".into());
+    }
+    Ok(())
+}
+
+/// The longest chat id a retained entry may hold.
+const MAX_CHAT_ID_BYTES: usize = 200;
 
 fn check_move(pending: &PendingMove, state: &CrewState) -> Result<(), String> {
     let id = MemberId::parse(&pending.id).map_err(|error| error.to_string())?;
