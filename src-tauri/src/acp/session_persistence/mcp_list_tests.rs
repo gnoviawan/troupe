@@ -211,5 +211,11 @@ fn a_client_list_is_trimmed_deduplicated_and_bounded() {
         checked_ids(over),
         Err(McpListError::TooMany(MAX_CHAT_MCP_SERVER_IDS + 1))
     );
+    // Repeats count against the bound: it is checked before any work.
+    let repeated = vec!["gh".to_string(); MAX_CHAT_MCP_SERVER_IDS + 1];
+    assert_eq!(
+        checked_ids(repeated),
+        Err(McpListError::TooMany(MAX_CHAT_MCP_SERVER_IDS + 1))
+    );
     assert!(usable_ids(Vec::new()).is_empty());
 }

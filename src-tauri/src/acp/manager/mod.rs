@@ -413,9 +413,11 @@ enum AcpCommand {
     /// Promote a backend-ephemeral session to durable: register the
     /// persistence metadata captured at `session/new` and clear the ephemeral
     /// mark. Idempotent for already-durable sessions; unknown sessions error.
+    /// Replies whether the session went from ephemeral to durable just now
+    /// (`false` for an idempotent promote of a durable session).
     PromoteSession {
         session_id: SessionId,
-        reply: oneshot::Sender<Result<(), String>>,
+        reply: oneshot::Sender<Result<bool, String>>,
     },
     IsTurnActive {
         session_id: SessionId,
@@ -1012,6 +1014,7 @@ impl AcpManager {
                 SubagentSessions::Advertise,
             )
             .await?;
+        crate::automation::service::record_spawned_agent(&launch_config);
         self.record_agent_launch(
             &outcome.agent_id,
             AgentLaunch {
@@ -1865,8 +1868,10 @@ impl AcpManager {
         let directories = filter_additional_directories(&caps, &cwd, &additional_directories);
         let session_key = session_id.0.clone();
         // No client list: the chat's saved list (`chat_mcp`), so a reopen the
-        // host starts keeps the servers the user picked.
-        let client_list = mcp_servers.is_some();
+        // host starts keeps the servers the user picked. A host move (account
+        // switch, reopen on send) passes the recipe's list or a fallback, and
+        // only a client's list replaces the saved one.
+        let client_list = mcp_servers.is_some() && moving.is_none();
         let mcp_servers = match mcp_servers {
             Some(list) => Some(list),
             None => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
@@ -1908,7 +1913,8 @@ impl AcpManager {
 
     /// Reload an orchestrated subagent's private session on a newly spawned
     /// child agent (`session/load`), injecting the host `troupe` MCP server
-    /// routed to the child's chat and seeding its child route once the load
+    /// routed to the child's chat plus the servers the child inherits (see
+    /// `mcp_servers_for_child`), and seeding its child route once the load
     /// succeeds.
     pub(crate) async fn load_child_session(
         &self,
@@ -1922,12 +1928,17 @@ impl AcpManager {
         let caps = self.capabilities(agent_id)?;
         gate_load_session(&caps)?;
         let tx = self.command_tx(agent_id)?;
+        let inherited = self
+            .mcp_servers_for_child(&origin.parent_session_id, &origin.root_session_id, agent_id)
+            .await;
         let (port, token, provisional_sid) = self.host_plan_server.register_session(&agent_id.0);
         self.host_plan_server
             .route_cards_to_chat(&token, &origin.root_session_id);
         self.host_plan_server
             .bind_reopen_session(&token, &session_id.0);
-        let combined = build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
+        let mut combined = build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
+        combined.extend(inherited);
+        let combined = inject_oauth_tokens(combined).await;
         if let Err(error) = gate_mcp_servers(&caps, &combined) {
             self.settle_reopen_plan_token(&session_id.0, Some(&token), false);
             return Err(error);
@@ -2022,8 +2033,10 @@ impl AcpManager {
         let directories = filter_additional_directories(&caps, &cwd, &additional_directories);
         let session_key = session_id.0.clone();
         // No client list: the chat's saved list (`chat_mcp`), so a reopen the
-        // host starts keeps the servers the user picked.
-        let client_list = mcp_servers.is_some();
+        // host starts keeps the servers the user picked. A host move (account
+        // switch, reopen on send) passes the recipe's list or a fallback, and
+        // only a client's list replaces the saved one.
+        let client_list = mcp_servers.is_some() && moving.is_none();
         let mcp_servers = match mcp_servers {
             Some(list) => Some(list),
             None => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
@@ -2231,11 +2244,15 @@ impl AcpManager {
     ) -> Result<(), String> {
         let tx = self.command_tx(agent_id)?;
         let session_key = session_id.0.clone();
-        send_command(&tx, |reply| AcpCommand::PromoteSession {
+        let promoted = send_command(&tx, |reply| AcpCommand::PromoteSession {
             session_id,
             reply,
         })
         .await?;
+        if !promoted {
+            // Already durable: its saved list may be newer than the recipe.
+            return Ok(());
+        }
         // A warm chat had no record when it opened; save its list now.
         let opened_with = self
             .recipes
@@ -3025,7 +3042,7 @@ impl AcpManager {
                     // is ephemeral in this harness, and idempotent Ok is the
                     // contract for an already-durable session.
                     AcpCommand::PromoteSession { reply, .. } => {
-                        let _ = reply.send(Ok(()));
+                        let _ = reply.send(Ok(false));
                     }
                     AcpCommand::SendPrompt {
                         session_id,

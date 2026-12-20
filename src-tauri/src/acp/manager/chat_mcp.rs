@@ -14,10 +14,10 @@
 //! transport gate as a client list.
 
 use agent_client_protocol::schema::v1::McpServer;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::{gate_mcp_servers, AcpManager};
-use crate::acp::config::AgentId;
+use crate::acp::config::{AgentId, SessionId};
 use crate::acp::session_persistence::{
     checked_mcp_server_ids, SessionPersistenceError, MAX_CHAT_MCP_SERVER_IDS,
 };
@@ -26,17 +26,23 @@ use crate::automation::mcp::{find_server, McpServerEntry, ProjectMcpServers};
 /// Name of the host's own MCP server (`gates::build_internal_plan_stdio`).
 const HOST_SERVER_NAME: &str = "troupe";
 
-/// How a server is reached: its transport and command line or url. Env and
-/// headers are left out, so a server whose OAuth header the host injected
-/// still matches its registry entry.
+/// Header the host adds for an OAuth login (`gates::inject_oauth_tokens`).
+/// Left out of a launch, so a server with or without it is the same one.
+const OAUTH_HEADER: &str = "authorization";
+
+/// Which server a config reaches, as the host list's import compares two
+/// entries (`web::mcp_registry::launch_shape`): the transport, its command
+/// and args or its url, and the env or header names. Values are left out:
+/// they hold secrets and the host may add an OAuth header.
 #[derive(Debug, PartialEq, Eq)]
 struct Launch {
-    name: String,
     transport: String,
     target: Value,
+    credentials: Vec<String>,
 }
 
-fn launch_of(server: &McpServer) -> Option<Launch> {
+/// The name and launch of `server`.
+fn identity_of(server: &McpServer) -> Option<(String, Launch)> {
     let value = serde_json::to_value(server).ok()?;
     let name = value.get("name")?.as_str()?.trim().to_string();
     let transport = value
@@ -44,49 +50,122 @@ fn launch_of(server: &McpServer) -> Option<Launch> {
         .and_then(Value::as_str)
         .unwrap_or("stdio")
         .to_string();
-    let target = if transport == "stdio" {
-        serde_json::json!([value.get("command"), value.get("args")])
-    } else {
-        value.get("url").cloned().unwrap_or(Value::Null)
+    let names = |field: &str| -> Vec<String> {
+        let mut names: Vec<String> = value
+            .get(field)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|pair| pair.get("name")?.as_str().map(str::to_string))
+            .filter(|name| !name.eq_ignore_ascii_case(OAUTH_HEADER))
+            .collect();
+        names.sort();
+        names
     };
-    Some(Launch {
+    let (target, credentials) = if transport == "stdio" {
+        let args = value.get("args").cloned().unwrap_or_else(|| json!([]));
+        (json!([value.get("command"), args]), names("env"))
+    } else {
+        (
+            value.get("url").cloned().unwrap_or(Value::Null),
+            names("headers"),
+        )
+    };
+    Some((
         name,
-        transport,
-        target,
-    })
+        Launch {
+            transport,
+            target,
+            credentials,
+        },
+    ))
 }
 
-/// The registry ids of `servers`, in order, each once. A server matches the
-/// entry with its name and launch, else the one entry with its name. The
-/// host's `troupe` server and a server no entry matches (a project's own
-/// legacy server) are left out.
-pub(crate) fn registry_ids_of(servers: &[McpServer], registry: &[McpServerEntry]) -> Vec<String> {
-    let entries: Vec<(&McpServerEntry, Option<Launch>)> = registry
+/// The registry ids a client's MCP list maps to, and how many of its servers
+/// map to none.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Mapping {
+    pub(crate) ids: Vec<String>,
+    pub(crate) unmatched: usize,
+}
+
+/// The registry ids of `servers`, in order, each once. A server maps to the
+/// one entry with its launch; when several entries share that launch, to
+/// the one of them with its name. A name alone never maps (another entry
+/// may have taken it after an import renamed a server), and an ambiguous
+/// launch maps to nothing. The host's `troupe` server is left out; every
+/// other server that maps to nothing (a project's own server, a disabled or
+/// renamed entry) counts as unmatched.
+pub(crate) fn registry_ids_of(servers: &[McpServer], registry: &[McpServerEntry]) -> Mapping {
+    let entries: Vec<(&McpServerEntry, Option<(String, Launch)>)> = registry
         .iter()
-        .map(|entry| (entry, entry.acp_server().as_ref().and_then(launch_of)))
+        .map(|entry| (entry, entry.acp_server().as_ref().and_then(identity_of)))
         .collect();
-    let mut ids: Vec<String> = Vec::new();
-    for launch in servers.iter().filter_map(launch_of) {
-        if launch.name == HOST_SERVER_NAME {
+    let mut mapping = Mapping::default();
+    let mut dropped = 0usize;
+    for (name, launch) in servers.iter().filter_map(identity_of) {
+        if name == HOST_SERVER_NAME {
             continue;
         }
-        let exact = entries
+        let same_launch: Vec<(&McpServerEntry, &str)> = entries
             .iter()
-            .find(|(_, entry)| entry.as_ref() == Some(&launch))
-            .map(|(entry, _)| *entry);
-        let by_name = || {
-            let mut named = registry.iter().filter(|entry| entry.name == launch.name);
-            match (named.next(), named.next()) {
-                (Some(only), None) => Some(only),
+            .filter_map(|(entry, identity)| match identity {
+                Some((entry_name, entry_launch)) if *entry_launch == launch => {
+                    Some((*entry, entry_name.as_str()))
+                }
                 _ => None,
+            })
+            .collect();
+        let picked = match same_launch.as_slice() {
+            [(only, _)] => Some(*only),
+            several => {
+                let mut named = several.iter().filter(|(_, entry_name)| *entry_name == name);
+                match (named.next(), named.next()) {
+                    (Some((only, _)), None) => Some(*only),
+                    _ => None,
+                }
             }
         };
-        let Some(entry) = exact.or_else(by_name) else {
+        let Some(entry) = picked else {
+            mapping.unmatched += 1;
             continue;
         };
-        if !ids.contains(&entry.server_id) && ids.len() < MAX_CHAT_MCP_SERVER_IDS {
-            ids.push(entry.server_id.clone());
+        if mapping.ids.contains(&entry.server_id) {
+            continue;
         }
+        if mapping.ids.len() == MAX_CHAT_MCP_SERVER_IDS {
+            dropped += 1;
+            continue;
+        }
+        mapping.ids.push(entry.server_id.clone());
+    }
+    if dropped > 0 {
+        log::warn!(
+            "[acp] an MCP list maps to more than {MAX_CHAT_MCP_SERVER_IDS} servers; {dropped} are not saved"
+        );
+    }
+    mapping
+}
+
+/// `first`, then the ids of `rest` it lacks, at most
+/// [`MAX_CHAT_MCP_SERVER_IDS`].
+fn union(first: Vec<String>, rest: Vec<String>) -> Vec<String> {
+    let mut ids = first;
+    let mut dropped = 0usize;
+    for id in rest {
+        if ids.contains(&id) {
+            continue;
+        }
+        if ids.len() == MAX_CHAT_MCP_SERVER_IDS {
+            dropped += 1;
+            continue;
+        }
+        ids.push(id);
+    }
+    if dropped > 0 {
+        log::warn!(
+            "[acp] a merged MCP server list is past {MAX_CHAT_MCP_SERVER_IDS} ids; {dropped} are not saved"
+        );
     }
     ids
 }
@@ -136,10 +215,13 @@ impl AcpManager {
     }
 
     /// Save the registry ids of the MCP list a client opened `session_id`
-    /// with. Skipped for a chat with no record (ephemeral or a sub-agent
-    /// child), on a host without a list, and when the client sent servers of
-    /// which none is in the list, so a list the host cannot read right now
-    /// does not wipe the saved one.
+    /// with. Only a client's own list is saved, never one the host built.
+    /// When every server the client sent maps to an entry, the ids replace
+    /// the saved list. When some do not (a project's own server, an entry
+    /// renamed or switched off for now), the identified ids are added to the
+    /// saved list and none is dropped: only a complete mapping, or
+    /// `set_chat_mcp_servers`, removes one. Skipped for a chat with no record
+    /// (ephemeral or a sub-agent child) and on a host without a list.
     pub(super) async fn remember_chat_mcp(&self, session_id: &str, servers: &[McpServer]) {
         let Some(persistence) = self.persistence.as_deref() else {
             return;
@@ -148,19 +230,25 @@ impl AcpManager {
             log::debug!("[acp] no MCP server list on this host; the chat's list is not saved");
             return;
         };
-        let ids = registry_ids_of(servers, &registry);
-        let sent = servers
-            .iter()
-            .filter_map(launch_of)
-            .filter(|launch| launch.name != HOST_SERVER_NAME)
-            .count();
-        if ids.is_empty() && sent > 0 {
+        let mapping = registry_ids_of(servers, &registry);
+        let ids = if mapping.unmatched == 0 {
+            mapping.ids
+        } else {
+            let saved = match persistence.chat_mcp_server_ids(session_id) {
+                Ok(saved) => saved,
+                Err(_) => return,
+            };
             log::info!(
-                "[acp] none of the {sent} MCP servers session {} opened with is in the host list; its saved list stays",
+                "[acp] {} MCP servers session {} opened with are not in the host list; its saved ids are kept",
+                mapping.unmatched,
                 crate::logging::redact_session_id(session_id)
             );
-            return;
-        }
+            match saved {
+                Some(saved) => union(mapping.ids, saved),
+                None if mapping.ids.is_empty() => return,
+                None => mapping.ids,
+            }
+        };
         match persistence
             .set_chat_mcp_server_ids(session_id, Some(ids))
             .await
@@ -203,16 +291,8 @@ impl AcpManager {
                 missing.len()
             );
         }
-        if let Some(caps) = agent_id.and_then(|agent| self.capabilities(agent).ok()) {
-            let before = servers.len();
-            servers.retain(|server| gate_mcp_servers(&caps, std::slice::from_ref(server)).is_ok());
-            if servers.len() < before {
-                log::warn!(
-                    "[acp] session {} skips {} saved MCP servers whose transport the agent does not support",
-                    crate::logging::redact_session_id(session_id),
-                    before - servers.len()
-                );
-            }
+        if let Some(agent) = agent_id {
+            self.keep_supported(session_id, agent, &mut servers);
         }
         log::info!(
             "[acp] session {} opens with {} saved MCP servers",
@@ -222,22 +302,64 @@ impl AcpManager {
         Some(servers)
     }
 
-    /// The MCP servers a sub-agent child of `parent` starts with: the
-    /// parent chat's saved list, else the root chat's (a nested child's
-    /// parent is itself a child, which has no record), else none. A
-    /// sub-agent profile has no MCP list of its own yet; one would replace
-    /// this inherited list at the orchestrator's call.
+    /// Drop the servers whose transport `agent_id` cannot take, logged.
+    fn keep_supported(&self, session_id: &str, agent_id: &AgentId, servers: &mut Vec<McpServer>) {
+        let Ok(caps) = self.capabilities(agent_id) else {
+            return;
+        };
+        let before = servers.len();
+        servers.retain(|server| gate_mcp_servers(&caps, std::slice::from_ref(server)).is_ok());
+        if servers.len() < before {
+            log::warn!(
+                "[acp] session {} skips {} MCP servers whose transport the agent does not support",
+                crate::logging::redact_session_id(session_id),
+                before - servers.len()
+            );
+        }
+    }
+
+    /// The servers a child of `session_id` inherits: the chat's saved list
+    /// when it has a record, else the list the live session was opened with
+    /// (a sub-agent child, or a chat on a host without history). `None` when
+    /// it has neither.
+    async fn inheritable(&self, session_id: &str, child_agent: &AgentId) -> Option<Vec<McpServer>> {
+        let recorded = self
+            .persistence
+            .as_deref()
+            .is_some_and(|persistence| persistence.chat_mcp_server_ids(session_id).is_ok());
+        if recorded {
+            return self
+                .mcp_servers_for_chat(session_id, Some(child_agent))
+                .await;
+        }
+        let mut servers = self
+            .recipes
+            .lock()
+            .get(&SessionId(session_id.to_string()))?
+            .mcp_servers
+            .clone()?;
+        servers
+            .retain(|server| identity_of(server).is_none_or(|(name, _)| name != HOST_SERVER_NAME));
+        self.keep_supported(session_id, child_agent, &mut servers);
+        Some(servers)
+    }
+
+    /// The MCP servers a sub-agent child of `parent` starts or reloads
+    /// with: what `parent` passes on (its saved list, or for a parent with
+    /// no record the list its live session opened with), else the root
+    /// chat's, else none. A sub-agent profile has no MCP list of its own
+    /// yet; one would replace this inherited list at the orchestrator's call.
     pub(crate) async fn mcp_servers_for_child(
         &self,
         parent: &str,
         root: &str,
         child_agent: &AgentId,
     ) -> Vec<McpServer> {
-        if let Some(list) = self.mcp_servers_for_chat(parent, Some(child_agent)).await {
+        if let Some(list) = self.inheritable(parent, child_agent).await {
             return list;
         }
         if root != parent {
-            if let Some(list) = self.mcp_servers_for_chat(root, Some(child_agent)).await {
+            if let Some(list) = self.inheritable(root, child_agent).await {
                 return list;
             }
         }

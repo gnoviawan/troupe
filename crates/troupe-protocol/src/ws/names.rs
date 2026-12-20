@@ -204,8 +204,9 @@ wire_enum! {
         // server list, never configs. `get` `{ sessionId }` and `set`
         // `{ sessionId, serverIds: [id] | null }` both answer `{ sessionId,
         // serverIds, maxServers }`. A new list applies on the chat's next
-        // launch or reopen. `VALIDATION_ERROR` for more than 64 ids, an empty
-        // id or one past 200 characters; `not_found` for an unknown chat.
+        // launch or reopen. `VALIDATION_ERROR` for a missing `serverIds`,
+        // more than 64 ids sent (repeats count), an empty id or one past 200
+        // characters; `not_found` for an unknown chat.
         GetChatMcpServers = "get_chat_mcp_servers",
         SetChatMcpServers = "set_chat_mcp_servers",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose

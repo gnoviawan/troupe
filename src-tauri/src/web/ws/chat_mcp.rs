@@ -18,9 +18,20 @@ struct GetChatMcpPayload {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SetChatMcpPayload {
     session_id: String,
-    /// `null` forgets the list: the chat then opens as before, with the
-    /// servers its client sends.
+    /// Required; `null` forgets the list: the chat then opens as before,
+    /// with the servers its client sends. An omitted field is refused, so a
+    /// client with no selection cannot clear the saved one by accident.
+    #[serde(deserialize_with = "present")]
     server_ids: Option<Vec<String>>,
+}
+
+/// Reads `serverIds` as given. Used through `deserialize_with`, which makes
+/// serde refuse a payload without the field instead of reading `None`.
+fn present<'de, D>(deserializer: D) -> std::result::Result<Option<Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<Vec<String>>::deserialize(deserializer)
 }
 
 fn view(session_id: &str, server_ids: Option<Vec<String>>) -> Value {

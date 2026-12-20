@@ -213,7 +213,7 @@ async fn release(
         .map_err(|error| format!("the chat did not close on its old agent ({error})"))
 }
 
-async fn reopen(
+pub(crate) async fn reopen(
     acp: &AcpManager,
     moving: &HostMove,
     agent_id: &AgentId,

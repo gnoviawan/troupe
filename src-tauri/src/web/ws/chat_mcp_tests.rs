@@ -115,6 +115,57 @@ async fn refusals_have_stable_codes() {
     let reply = handle_get_chat_mcp_servers("r4".into(), &json!({ "session": CHAT }), &acp);
     assert_eq!(code(&reply), "VALIDATION_ERROR");
 
+    persistence.shutdown().await.unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn an_omitted_list_is_refused_and_null_or_empty_are_kept_apart() {
+    let root = temp_dir("presence");
+    let (acp, persistence) = host(&root).await;
+    // `None` sends no `serverIds` field at all.
+    let set = |ids: Option<Value>| {
+        let acp = Arc::clone(&acp);
+        async move {
+            let mut payload = json!({ "sessionId": CHAT });
+            if let Some(ids) = ids {
+                payload["serverIds"] = ids;
+            }
+            handle_set_chat_mcp_servers("r".into(), &payload, &acp).await
+        }
+    };
+    let saved = || {
+        handle_get_chat_mcp_servers("g".into(), &json!({ "sessionId": CHAT }), &acp)
+            .payload
+            .unwrap()["serverIds"]
+            .clone()
+    };
+
+    assert!(set(Some(json!(["gh"]))).await.ok);
+    let omitted = set(None).await;
+    assert_eq!(code(&omitted), "VALIDATION_ERROR");
+    assert_eq!(
+        saved(),
+        json!(["gh"]),
+        "an omitted list keeps the saved one"
+    );
+
+    assert!(set(Some(json!([]))).await.ok);
+    assert_eq!(saved(), json!([]), "an empty list is a choice of none");
+
+    assert!(set(Some(Value::Null)).await.ok);
+    assert_eq!(saved(), Value::Null, "null forgets the list");
+
+    persistence.shutdown().await.unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn unknown_chats_are_not_found() {
+    let root = temp_dir("unknown");
+    let (acp, persistence) = host(&root).await;
+    assert_eq!(code(&reply), "VALIDATION_ERROR");
+
     let reply = handle_get_chat_mcp_servers("r5".into(), &json!({ "sessionId": "gone" }), &acp);
     assert_eq!(code(&reply), "not_found");
     let reply = handle_set_chat_mcp_servers(

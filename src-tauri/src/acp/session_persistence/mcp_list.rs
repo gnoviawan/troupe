@@ -42,11 +42,14 @@ impl std::fmt::Display for McpListError {
 }
 
 /// A list a client sent, trimmed and with repeats dropped in order, or why
-/// it is refused: more than [`MAX_CHAT_MCP_SERVER_IDS`] ids after the
-/// repeats are dropped, an empty id, or one longer than
-/// [`MAX_CHAT_MCP_SERVER_ID_CHARS`].
+/// it is refused: more than [`MAX_CHAT_MCP_SERVER_IDS`] ids sent (repeats
+/// count, so the check is bounded before any work), an empty id, or one
+/// longer than [`MAX_CHAT_MCP_SERVER_ID_CHARS`].
 pub fn checked_ids(ids: Vec<String>) -> std::result::Result<Vec<String>, McpListError> {
-    let mut kept: Vec<String> = Vec::with_capacity(ids.len().min(MAX_CHAT_MCP_SERVER_IDS));
+    if ids.len() > MAX_CHAT_MCP_SERVER_IDS {
+        return Err(McpListError::TooMany(ids.len()));
+    }
+    let mut kept: Vec<String> = Vec::with_capacity(ids.len());
     for id in ids {
         let id = id.trim();
         if id.is_empty() {
@@ -59,9 +62,6 @@ pub fn checked_ids(ids: Vec<String>) -> std::result::Result<Vec<String>, McpList
         if !kept.iter().any(|k| k == id) {
             kept.push(id.to_string());
         }
-    }
-    if kept.len() > MAX_CHAT_MCP_SERVER_IDS {
-        return Err(McpListError::TooMany(kept.len()));
     }
     Ok(kept)
 }

@@ -133,6 +133,7 @@ fn every_error_has_a_stable_code_and_a_next_step() {
         ThreadControlError::UnknownThread("t".into()),
         ThreadControlError::Busy("t".into()),
         ThreadControlError::Stopped("t".into()),
+        ThreadControlError::ReopenFailed("t".into(), "authentication required".into()),
         ThreadControlError::UnknownApproval("r".into()),
         ThreadControlError::ApprovalOption("o".into()),
         ThreadControlError::AnswerInTroupe("r".into()),

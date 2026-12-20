@@ -86,8 +86,11 @@ pub(super) async fn run_command_loop(
             return Err(agent_client_protocol::Error::internal_error().data(error));
         }
     };
-    let init_outcome =
-        tokio::time::timeout(profile.init_timeout, cx.send_request(init_message).block_task()).await;
+    let init_outcome = tokio::time::timeout(
+        profile.init_timeout,
+        cx.send_request(init_message).block_task(),
+    )
+    .await;
     let (supports_session_close, supports_session_list, api_key_shapes) = match init_outcome {
         Ok(Ok(value)) => {
             let mut response: InitializeResponse = match serde_json::from_value(value) {
@@ -151,7 +154,11 @@ pub(super) async fn run_command_loop(
                 capabilities: response.agent_capabilities,
                 auth_methods,
             }));
-            (supports_session_close, supports_session_list, api_key_shapes)
+            (
+                supports_session_close,
+                supports_session_list,
+                api_key_shapes,
+            )
         }
         Ok(Err(e)) => {
             let _ = init_tx.send(Err(e.to_string()));
@@ -456,13 +463,18 @@ pub(super) async fn run_command_loop(
                     // non-fatal (unknown/ephemeral id surfaces SessionNotFound,
                     // logged + skipped). Orchestrated child sessions are
                     // ephemeral and skip durable writer reinstall.
+                    let mut writer_claim = None;
                     if child_origin.is_none() {
                         if let Some(persistence) = &req_persistence {
-                            if let Err(error) = persistence.reopen_writer(&session_id.0).await {
-                                log::warn!(
+                            match persistence
+                                .reopen_writer_for(&session_id.0, Some(req_agent_id.0.as_str()))
+                                .await
+                            {
+                                Ok(claim) => writer_claim = Some(claim),
+                                Err(error) => log::warn!(
                                     "[acp] session {} reopen_writer failed: {error} (continuing load)",
                                     crate::logging::redact_session_id(&session_id.0)
-                                );
+                                ),
                             }
                         }
                     }
@@ -491,6 +503,13 @@ pub(super) async fn run_command_loop(
                             "[acp] session {} load rejected: prompt turn active or history import open (ACP_REOPEN_TURN_ACTIVE)",
                             crate::logging::redact_session_id(&session_id.0)
                         );
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_agent_id.0,
+                            writer_claim,
+                        )
+                        .await;
                         send_reply(
                             &task_slot,
                             Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
@@ -577,6 +596,15 @@ pub(super) async fn run_command_loop(
                     // `ACP_TURN_IN_PROGRESS`.
                     drop(replay_guard);
                     drop(reopen_reservation);
+                    if result.is_err() {
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_agent_id.0,
+                            writer_claim,
+                        )
+                        .await;
+                    }
                     send_reply(&task_slot, result);
                 });
             }
@@ -593,6 +621,7 @@ pub(super) async fn run_command_loop(
                 let req_cx = cx.clone();
                 let req_state = driver_state.clone();
                 let req_persistence = persistence.clone();
+                let req_owner = agent_id.0.clone();
                 // Story 3 replay contract: same admission split as
                 // session/load above — reserve the session synchronously in
                 // the command loop, BEFORE the request task is spawned, so a
@@ -622,12 +651,17 @@ pub(super) async fn run_command_loop(
                     // serves POST-window live events; replayed history arriving
                     // during resume is dropped before fan-out by the replay
                     // window below (story 3), never persisted.
+                    let mut writer_claim = None;
                     if let Some(persistence) = &req_persistence {
-                        if let Err(error) = persistence.reopen_writer(&session_id.0).await {
-                            log::warn!(
+                        match persistence
+                            .reopen_writer_for(&session_id.0, Some(req_owner.as_str()))
+                            .await
+                        {
+                            Ok(claim) => writer_claim = Some(claim),
+                            Err(error) => log::warn!(
                                 "[acp] session {} reopen_writer failed: {error} (continuing resume)",
                                 crate::logging::redact_session_id(&session_id.0)
-                            );
+                            ),
                         }
                     }
                     if answer_reopen_of_held_session(
@@ -649,6 +683,13 @@ pub(super) async fn run_command_loop(
                             "[acp] session {} resume rejected: prompt turn active (ACP_REOPEN_TURN_ACTIVE)",
                             crate::logging::redact_session_id(&session_id.0)
                         );
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_owner,
+                            writer_claim,
+                        )
+                        .await;
                         send_reply(
                             &task_slot,
                             Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
@@ -693,6 +734,15 @@ pub(super) async fn run_command_loop(
                         persistence
                             .record_session_model(&session_id.0, outcome.models.as_ref())
                             .await;
+                    }
+                    if result.is_err() {
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_owner,
+                            writer_claim,
+                        )
+                        .await;
                     }
                     send_reply(&task_slot, result);
                 });
@@ -1282,7 +1332,7 @@ pub(super) async fn run_command_loop(
                             );
                         }
                     }
-                    send_reply(&task_slot, result.map(|_| ()));
+                    send_reply(&task_slot, result.map(|outcome| outcome.promoted));
                 });
             }
 
