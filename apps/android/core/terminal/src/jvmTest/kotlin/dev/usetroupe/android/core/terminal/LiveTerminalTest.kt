@@ -154,8 +154,10 @@ class LiveTerminalTest {
         } finally {
             socket.close(1000, null)
         }
-        val digest = MessageDigest.getInstance("SHA-256").digest(Base64.getDecoder().decode(spki)).copyOf(16)
+        // The SPKI travels as base64url (core:net `Base64Url`); the link key may use either alphabet.
         fun normal(value: String) = value.replace('-', '+').replace('_', '/').trimEnd('=')
+        val der = Base64.getDecoder().decode(normal(spki).let { it + "=".repeat((4 - it.length % 4) % 4) })
+        val digest = MessageDigest.getInstance("SHA-256").digest(der).copyOf(16)
         assertEquals(normal(linkKey), normal(Base64.getEncoder().encodeToString(digest)), "the challenge key matches the pairing link")
         return spki
     }
