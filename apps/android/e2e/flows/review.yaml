@@ -45,16 +45,13 @@ onFlowComplete:
     visible: "Offline - showing saved chats"
     timeout: 45000
 - tapOn: "(?s).*Seeded chat from the fixture.*"
-# The reader opens oldest first; the long reply under the prompt can carry the prompt past
-# the top on the way down, so the second pass comes back up to it.
+# The reader opens oldest first; the review turn's reply ("[DONE after N chunks over 6-7s]")
+# is the newest cached message. Its prompt can be missing: the cache keeps only the frames
+# the host streamed live, and the phone's own prompt is not always among them (M5 report,
+# follow-ups).
 - scrollUntilVisible:
-    element: "(?s).*review turn.*"
+    element: "(?s).*DONE after \\d+ chunks over [5-8]s.*"
     direction: DOWN
-    timeout: 20000
-    optional: true
-- scrollUntilVisible:
-    element: "(?s).*review turn.*"
-    direction: UP
     timeout: 20000
 - waitForAnimationToEnd
 - stopRecording
