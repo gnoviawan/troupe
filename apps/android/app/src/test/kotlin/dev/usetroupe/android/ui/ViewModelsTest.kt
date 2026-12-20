@@ -570,7 +570,7 @@ class ViewModelsTest {
 
     @Test
     fun aChangedFileRowOpensItsDiff() = runTest(main.dispatcher) {
-        val ws = FakeWorkspace().apply { live(WorkFixtures.CHAT) }
+        val ws = FakeWorkspace().apply { live(WorkFixtures.CHAT); transcript(WorkFixtures.CHAT, WorkFixtures.transcript()) }
         val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
         val navs = mutableListOf<ChatNav>()
         backgroundScope.launch { vm.nav.collect { navs += it } }
