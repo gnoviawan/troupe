@@ -10,7 +10,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -18,7 +21,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeHairline
@@ -85,7 +90,9 @@ fun ChatActionsSheet(
 
 /**
  * The inline rename field (`Input`, `min-h-11 text-base` inside `px-2`): 44dp, an `input` edge,
- * 8dp radius, 16sp text, focus on entry. Done commits; the caller stores the title.
+ * 8dp radius, 16sp text, focus on entry with the caret after the title, so backspace edits it.
+ * Done commits; the caller stores the title. The field owns its text while it is shown: [value]
+ * only seeds it, since the draft changes nowhere else.
  */
 @Composable
 private fun RenameField(
@@ -97,6 +104,7 @@ private fun RenameField(
     val colors = TroupeTheme.colors
     val style = TroupeTheme.typography.field.copy(color = colors.foreground, textAlign = TextAlign.Start)
     val focus = remember { FocusRequester() }
+    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Box(Modifier.padding(horizontal = 8.dp)) {
         Box(
@@ -108,8 +116,12 @@ private fun RenameField(
             contentAlignment = Alignment.CenterStart,
         ) {
             BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
+                value = field,
+                onValueChange = { next ->
+                    val changed = next.text != field.text
+                    field = next
+                    if (changed) onValueChange(next.text)
+                },
                 singleLine = true,
                 textStyle = style,
                 cursorBrush = SolidColor(colors.foreground),
