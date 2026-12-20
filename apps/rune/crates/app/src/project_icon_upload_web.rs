@@ -8,9 +8,9 @@ use std::rc::Rc;
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use web_sys::{CanvasRenderingContext2d, Event, File, HtmlCanvasElement, HtmlImageElement, HtmlInputElement, Url};
+use web_sys::{Blob, BlobPropertyBag, CanvasRenderingContext2d, Event, File, HtmlCanvasElement, HtmlImageElement, HtmlInputElement, Url};
 
-use crate::project_icon_upload::{ICON_PX, Inbox, UNREADABLE, file_error};
+use crate::project_icon_upload::{ICON_PX, Inbox, UNREADABLE, file_error, svg_with_size};
 
 const INPUT_ID: &str = "troupe-project-icon-input";
 const ACCEPT: &str = ".png,.jpg,.jpeg,.webp,.svg,.ico,image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon,image/vnd.microsoft.icon";
@@ -69,10 +69,25 @@ async fn resize(file: &File) -> Result<String, String> {
     if let Some(error) = file_error(&file.name(), &file.type_(), file.size() as u64) {
         return Err(error.to_owned());
     }
-    let url = Url::create_object_url_with_blob(file).map_err(|_| UNREADABLE.to_owned())?;
+    let blob = decodable(file).await;
+    let url = Url::create_object_url_with_blob(&blob).map_err(|_| UNREADABLE.to_owned())?;
     let drawn = draw(&url).await;
     let _ = Url::revoke_object_url(&url);
     drawn.ok_or_else(|| UNREADABLE.to_owned())
+}
+
+/// What the browser decodes: an SVG with an explicit size (`svg_with_size`), else the file.
+async fn decodable(file: &File) -> Blob {
+    let svg = file.type_() == "image/svg+xml" || file.name().to_ascii_lowercase().ends_with(".svg");
+    if !svg {
+        return file.clone().into();
+    }
+    let text = wasm_bindgen_futures::JsFuture::from(file.text()).await.ok().and_then(|t| t.as_string());
+    let Some(sized) = text.and_then(|markup| svg_with_size(&markup, ICON_PX)) else { return file.clone().into() };
+    let parts = js_sys::Array::of1(&wasm_bindgen::JsValue::from_str(&sized));
+    let options = BlobPropertyBag::new();
+    options.set_type("image/svg+xml");
+    Blob::new_with_str_sequence_and_options(&parts, &options).unwrap_or_else(|_| file.clone().into())
 }
 
 async fn draw(url: &str) -> Option<String> {
@@ -80,7 +95,7 @@ async fn draw(url: &str) -> Option<String> {
     let image = HtmlImageElement::new().ok()?;
     image.set_src(url);
     wasm_bindgen_futures::JsFuture::from(image.decode()).await.ok()?;
-    // An SVG without intrinsic size decodes at 0×0: draw it to the full square.
+    // An SVG is given its size before decoding; one that still decodes at 0×0 fills the square.
     let px = f64::from(ICON_PX);
     let width = if image.natural_width() > 0 { f64::from(image.natural_width()) } else { px };
     let height = if image.natural_height() > 0 { f64::from(image.natural_height()) } else { px };

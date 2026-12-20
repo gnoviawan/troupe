@@ -39,8 +39,62 @@ export function customIconFileError(file: Pick<File, 'name' | 'type' | 'size'>):
   return null
 }
 
+/** `width`/`height` as a plain px length, or null (absent, a percentage, another unit). */
+function pxLength(value: string | null): number | null {
+  const match = value?.trim().match(/^(\d*\.?\d+(?:e[+-]?\d+)?)(px)?$/i)
+  const px = match ? Number(match[1]) : Number.NaN
+  return Number.isFinite(px) && px > 0 ? px : null
+}
+
+/** The `viewBox` width over its height, or null when it is not a usable box. */
+function viewBoxAspect(value: string | null): number | null {
+  const parts = (value ?? '')
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number)
+  if (parts.length !== 4 || !parts.every(Number.isFinite)) return null
+  const [, , width, height] = parts as [number, number, number, number]
+  return width > 0 && height > 0 ? width / height : null
+}
+
+/**
+ * An SVG with no px `width` and `height` (a `viewBox` alone) has no intrinsic
+ * size, and Chromium rasterizes it at a default size that `drawImage`'s source
+ * rectangle does not match: the icon landed in 85% of the tile, shifted up
+ * and left. The markup with an explicit size instead (the `viewBox` aspect,
+ * the short side {@link CUSTOM_ICON_PX}), or null when it has one already or
+ * is not an SVG document. The Rune client sizes it the same way
+ * (`svg_with_size` in `project_icon_upload.rs`).
+ */
+export function svgWithIntrinsicSize(markup: string): string | null {
+  const document = new DOMParser().parseFromString(markup, 'image/svg+xml')
+  const root = document.documentElement
+  if (root.localName !== 'svg' || document.getElementsByTagName('parsererror').length > 0) {
+    return null
+  }
+  if (pxLength(root.getAttribute('width')) && pxLength(root.getAttribute('height'))) return null
+  const aspect = viewBoxAspect(root.getAttribute('viewBox')) ?? 1
+  const [width, height] =
+    aspect >= 1
+      ? [CUSTOM_ICON_PX * aspect, CUSTOM_ICON_PX]
+      : [CUSTOM_ICON_PX, CUSTOM_ICON_PX / aspect]
+  root.setAttribute('width', String(width))
+  root.setAttribute('height', String(height))
+  return new XMLSerializer().serializeToString(document)
+}
+
+const isSvg = (file: Pick<File, 'name' | 'type'>): boolean =>
+  file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)
+
+/** What the browser decodes: an SVG with an explicit size ({@link svgWithIntrinsicSize}). */
+async function decodable(file: File): Promise<Blob> {
+  if (!isSvg(file)) return file
+  const sized = svgWithIntrinsicSize(await file.text())
+  return sized === null ? file : new Blob([sized], { type: 'image/svg+xml' })
+}
+
 async function decode(file: File): Promise<HTMLImageElement> {
-  const url = URL.createObjectURL(file)
+  const url = URL.createObjectURL(await decodable(file))
   try {
     const image = new Image()
     image.decoding = 'async'
@@ -63,7 +117,7 @@ export async function customIconDataUri(file: File): Promise<string> {
   } catch {
     throw new Error(CUSTOM_ICON_ERRORS.unreadable)
   }
-  // An SVG without intrinsic size decodes at 0×0: draw it to the full square.
+  // An SVG is given its size before decoding; one that still decodes at 0×0 fills the square.
   const width = image.naturalWidth || CUSTOM_ICON_PX
   const height = image.naturalHeight || CUSTOM_ICON_PX
   const side = Math.min(width, height)

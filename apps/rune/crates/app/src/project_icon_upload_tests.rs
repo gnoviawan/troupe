@@ -87,3 +87,50 @@ fn a_web_pick_error_in_the_inbox_repaints_the_field() {
         assert_eq!(s.session.project_ui.icon_error.as_deref(), Some(error));
     }
 }
+
+/// QA's `star.svg`: a `viewBox` alone, a full-bleed rounded rect
+/// (`project-icon-image.test.ts` reads the same file).
+const STAR: &str = include_str!("../../../../../tools/parity/fixtures/project-icons/star-viewbox-only.svg");
+
+fn root_size(markup: &str) -> (String, String) {
+    let tag = &markup[markup.find("<svg").expect("an svg root")..];
+    let tag = &tag[..tag.find('>').expect("a tag end")];
+    let value = |name: &str| {
+        let from = tag.find(&format!(" {name}=\"")).unwrap_or_else(|| panic!("{name} in {tag}")) + name.len() + 3;
+        tag[from..from + tag[from..].find('"').expect("a closing quote")].to_owned()
+    };
+    (value("width"), value("height"))
+}
+
+#[test]
+fn a_viewbox_only_svg_gets_the_icon_size_so_the_browser_fills_the_tile() {
+    use super::svg_with_size;
+    let sized = svg_with_size(STAR, ICON_PX).expect("sized");
+    assert_eq!(root_size(&sized), ("128".to_owned(), "128".to_owned()));
+    assert!(sized.contains(r#"viewBox="0 0 24 24""#) && sized.contains("<path"), "the drawing is untouched: {sized}");
+    // The viewBox aspect, the short side 128, for the centre crop; any non-px size is replaced.
+    let wide = r#"<?xml version="1.0"?><!-- logo --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0,0,48,24"/>"#;
+    let sized = svg_with_size(wide, ICON_PX).expect("sized");
+    assert_eq!(root_size(&sized), ("256".to_owned(), "128".to_owned()));
+    assert!(sized.starts_with(r#"<?xml version="1.0"?><!-- logo --><svg width="256""#) && sized.ends_with("/>"), "{sized}");
+    let tall = r#"<svg width="100%" data-x='a>b' viewBox="0 0 10 40"><g/></svg>"#;
+    assert_eq!(svg_with_size(tall, ICON_PX).as_deref(), Some(r#"<svg width="128" height="512" data-x='a>b' viewBox="0 0 10 40"><g/></svg>"#));
+    assert_eq!(root_size(&svg_with_size("<svg>", ICON_PX).expect("sized")), ("128".to_owned(), "128".to_owned()));
+    // A px size already, or no svg root: left as it is.
+    assert_eq!(svg_with_size(r#"<svg width="64" height="32px"/>"#, ICON_PX), None);
+    assert_eq!(svg_with_size("<html/>", ICON_PX), None);
+    assert_eq!(svg_with_size("not markup", ICON_PX), None);
+    assert_eq!(svg_with_size(r#"<svg " = '"#, ICON_PX), None, "an unterminated tag");
+}
+
+#[test]
+fn a_viewbox_only_svg_fills_the_whole_desktop_icon() {
+    use base64::Engine as _;
+    let uri = icon_data_uri("star.svg", STAR.as_bytes()).expect("rasterized");
+    let payload = uri.strip_prefix("data:image/png;base64,").expect("a PNG data URI");
+    let image = image::load_from_memory(&base64::engine::general_purpose::STANDARD.decode(payload).expect("base64")).expect("decodes").to_rgba8();
+    // The rect's rounded corners aside, every edge of the tile is painted.
+    for (x, y) in [(127, 64), (64, 127), (0, 64), (64, 0)] {
+        assert!(image.get_pixel(x, y)[3] > 128, "({x}, {y}) is painted");
+    }
+}

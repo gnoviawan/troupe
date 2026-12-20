@@ -45,6 +45,125 @@ pub fn file_error(name: &str, mime: &str, size: u64) -> Option<&'static str> {
     }
 }
 
+/// `svgWithIntrinsicSize`: an SVG with no px `width` and `height` (a `viewBox` alone) has no
+/// intrinsic size, and the browser rasterizes it at a default size the canvas crop does not
+/// match (the icon filled 85% of the tile, shifted up and left). The markup with an explicit
+/// size on its root instead, the `viewBox` aspect with the short side `px`; `None` when it has a
+/// px size already or no `<svg>` root.
+#[must_use]
+pub fn svg_with_size(markup: &str, px: u32) -> Option<String> {
+    let (start, end) = svg_root_tag(markup)?;
+    // Between `<svg` and `>` (a self-closing root keeps its `/`).
+    let body = &markup[start + 4..end - 1];
+    let attrs = tag_attributes(body);
+    let attr = |name: &str| attrs.iter().find(|(n, ..)| *n == name).map(|(_, v, _)| *v);
+    if attr("width").and_then(px_length).is_some() && attr("height").and_then(px_length).is_some() {
+        return None;
+    }
+    let aspect = attr("viewBox").and_then(view_box_aspect).unwrap_or(1.0);
+    let short = f64::from(px);
+    let (width, height) = if aspect >= 1.0 { (short * aspect, short) } else { (short, short / aspect) };
+    // The root's own width and height go; the size goes first.
+    let mut kept = String::new();
+    let mut at = 0;
+    for (name, _, (from, to)) in &attrs {
+        if *name == "width" || *name == "height" {
+            // With the space before it.
+            kept.push_str(body[at..*from].trim_end());
+            at = *to;
+        }
+    }
+    kept.push_str(&body[at..]);
+    Some(format!(r#"{}<svg width="{width}" height="{height}"{kept}>{}"#, &markup[..start], &markup[end..]))
+}
+
+/// The byte range of the root `<svg …>` start tag, past a prolog, comments and a doctype.
+fn svg_root_tag(markup: &str) -> Option<(usize, usize)> {
+    let mut at = 0;
+    loop {
+        at += markup[at..].find('<')?;
+        let rest = &markup[at..];
+        if rest.starts_with("<?") {
+            at += rest.find("?>")? + 2;
+        } else if rest.starts_with("<!--") {
+            at += rest.find("-->")? + 3;
+        } else if rest.starts_with("<!") {
+            at += rest.find('>')? + 1;
+        } else {
+            let named_svg = rest.starts_with("<svg") && rest[4..].starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/');
+            if !named_svg {
+                return None;
+            }
+            // The tag ends at the first `>` outside a quoted value.
+            let mut quote = None;
+            for (i, c) in rest.char_indices() {
+                match (quote, c) {
+                    (None, '"' | '\'') => quote = Some(c),
+                    (Some(q), c) if c == q => quote = None,
+                    (None, '>') => return Some((at, at + i + 1)),
+                    _ => {}
+                }
+            }
+            return None;
+        }
+    }
+}
+
+/// `name="value"` pairs of a start tag's body, with each pair's byte span in `body`.
+fn tag_attributes(body: &str) -> Vec<(&str, &str, (usize, usize))> {
+    let bytes = body.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        let from = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' && bytes[i] != b'/' {
+            i += 1;
+        }
+        let name = &body[from..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            if name.is_empty() {
+                // A stray character: step over it.
+                i += 1;
+            } else {
+                out.push((name, "", (from, i)));
+            }
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let Some(&q) = bytes.get(i).filter(|q| **q == b'"' || **q == b'\'') else { break };
+        let Some(len) = body[i + 1..].find(q as char) else { break };
+        let value = &body[i + 1..i + 1 + len];
+        i += len + 2;
+        out.push((name, value, (from, i)));
+    }
+    out
+}
+
+/// A `width`/`height` as plain px, or `None` (a percentage, another unit, not positive).
+fn px_length(value: &str) -> Option<f64> {
+    let value = value.trim();
+    let number = value.strip_suffix("px").unwrap_or(value);
+    number.parse::<f64>().ok().filter(|n| n.is_finite() && *n > 0.0)
+}
+
+/// The `viewBox` width over its height.
+fn view_box_aspect(value: &str) -> Option<f64> {
+    let parts: Vec<f64> = value.split(|c: char| c.is_whitespace() || c == ',').filter(|p| !p.is_empty()).map(str::parse).collect::<Result<_, _>>().ok()?;
+    match parts.as_slice() {
+        [_, _, w, h] if *w > 0.0 && *h > 0.0 && w.is_finite() && h.is_finite() => Some(w / h),
+        _ => None,
+    }
+}
+
 /// The file's bytes as the stored icon: a 128 px PNG `data:` URI.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn icon_data_uri(name: &str, bytes: &[u8]) -> Result<String, &'static str> {
