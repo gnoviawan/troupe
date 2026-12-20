@@ -435,7 +435,8 @@ impl HostPlanServer {
     /// Drop `agent_id`'s auth entries for a session (on close, dispose or
     /// agent exit). Another agent can hold the same session: a reopen moves a
     /// chat to a new agent while the old one stays alive. Its tokens survive,
-    /// and the session's own state clears only once no agent holds it.
+    /// and the session's own state clears only once no agent holds it. A
+    /// reopen still pending does not count: it may fail and leave no token.
     pub fn unregister_session(&self, agent_id: &str, real_session_id: &str) {
         self.unregister_agent_session(agent_id, real_session_id, None);
     }
@@ -489,7 +490,7 @@ impl HostPlanServer {
             });
             sessions
                 .values()
-                .any(|auth| auth.agent_id != agent_id && bound_here(auth))
+                .any(|auth| auth.agent_id != agent_id && !auth.reopen_pending && bound_here(auth))
         };
         self.active_turns.forget(agent_id, real_session_id);
         if held_by_other_agent {
@@ -697,7 +698,10 @@ impl HostPlanServer {
         // work); multiple are ambiguous and must never cross-route.
         // This host registry tracks successfully bound sessions and is evicted
         // on close/dispose/driver teardown. Persisted chat history alone is not
-        // evidence that a session is still loaded on this host.
+        // evidence that a session is still loaded on this host. Two agents can
+        // hold the same session after a reopen; each one's binding stays open
+        // while that agent has the session routable.
+        let routable = self.active_turns.routable(&auth.agent_id);
         let bound_is_open = {
             let sessions = self.sessions.lock();
             let Some(current) = sessions.get(&req.token) else {
@@ -714,16 +718,17 @@ impl HostPlanServer {
             }
             current.agent_id == auth.agent_id
                 && current.real_session_id.as_deref() == Some(&bound_session_id)
-                && sessions
-                    .values()
-                    .filter(|entry| {
-                        !entry.reopen_pending
-                            && entry.real_session_id.as_deref() == Some(&bound_session_id)
-                    })
-                    .all(|entry| entry.agent_id == auth.agent_id)
+                && (routable.contains(&bound_session_id)
+                    || sessions
+                        .values()
+                        .filter(|entry| {
+                            !entry.reopen_pending
+                                && entry.real_session_id.as_deref() == Some(&bound_session_id)
+                        })
+                        .all(|entry| entry.agent_id == auth.agent_id))
         };
         let real_session_id = {
-            let sessions = self.active_turns.routable(&auth.agent_id);
+            let sessions = routable;
             match sessions.len() {
                 _ if bound_is_open => bound_session_id.clone(),
                 1 => {
