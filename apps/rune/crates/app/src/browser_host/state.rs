@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use model::browser::{ControlState, LocalDevServer, SessionState};
 use rune::{Pixels, PointerPress, TextEdit};
 use serde_json::Value;
+use ui::browser::DragBox;
 
+use super::annotate_drag::AnnotateDrag;
 use super::console_gate::ReloadGate;
 /// One CSS-pixel rectangle selected in the page overlay, with the viewport data needed to scale it into screenshot pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -209,6 +211,10 @@ pub struct PaneRuntime {
     /// The newest screencast frame of this pump, still encoded: a newer frame
     /// replaces it, so only the one that gets shown is decoded.
     pub pending_frame: Option<String>,
+    /// The drag of a box-drawing annotation tool, while one is held.
+    pub annotate_drag: Option<AnnotateDrag>,
+    /// Where the pane draws `annotate_drag`'s box.
+    pub drag_box: DragBox,
 }
 
 impl PaneRuntime {
@@ -259,6 +265,8 @@ impl PaneRuntime {
             move_in_flight: false,
             queued_move: None,
             pending_frame: None,
+            annotate_drag: None,
+            drag_box: DragBox::default(),
         }
     }
 }

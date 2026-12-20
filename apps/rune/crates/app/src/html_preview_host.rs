@@ -331,7 +331,7 @@ impl State {
                     .min_w(0.0)
                     .min_h(0.0)
                     .fill(rune::Color::WHITE)
-                    .child(Self::pane_surface(t, &p.tab, &rt.pixels, phone, false, None));
+                    .child(Self::pane_surface(t, &p.tab, &rt.pixels, phone, false, None, None));
                 if let Some(overlay) = self.browser_dialog_overlay(t, &p.tab, phone) {
                     stage = stage.child(overlay);
                 }
