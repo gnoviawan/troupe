@@ -67,10 +67,17 @@ fn names(s: &State) -> Vec<String> {
         .collect()
 }
 
-/// The project order the stored value lists.
-fn host_order(value: &Value, ids: &[String]) -> Vec<String> {
+/// The project order the stored value lists, `None` unless it places every one of `ids` (an
+/// unplaced project lists in the order given, so its order would prove nothing).
+fn host_order(value: &Value, ids: &[String]) -> Option<Vec<String>> {
     let layout = sidebar_layout::parse(&value["data"]);
-    sidebar_layout::project_arrangement(&layout, ids).ungrouped
+    let placed = ids.iter().all(|id| {
+        layout
+            .projects
+            .get(id)
+            .is_some_and(|entry| entry.key.is_some())
+    });
+    placed.then(|| sidebar_layout::project_arrangement(&layout, ids).ungrouped)
 }
 
 #[derive(Clone, Debug)]
@@ -255,7 +262,7 @@ proptest! {
             Ok(())
         })?;
         prop_assert_eq!(names(&s), latest.clone(), "after the host went quiet");
-        prop_assert_eq!(host_order(&host.value, &latest), latest);
+        prop_assert_eq!(host_order(&host.value, &latest), Some(latest));
     }
 
     /// With another device writing too, once the host goes quiet the device shows what the
@@ -283,6 +290,6 @@ proptest! {
         host.drain(&mut s, |_| Ok(()))?;
         let shown = names(&s);
         prop_assert!(!host.value.is_null(), "the host holds a record");
-        prop_assert_eq!(host_order(&host.value, &shown), shown.clone(), "steps {:?}", steps);
+        prop_assert_eq!(host_order(&host.value, &shown), Some(shown.clone()), "steps {:?}", steps);
     }
 }
