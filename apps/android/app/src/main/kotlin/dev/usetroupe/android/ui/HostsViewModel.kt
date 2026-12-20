@@ -209,6 +209,14 @@ class HostsViewModel(
 
     private val coverLocal = MutableStateFlow(ConnectMapping.CoverLocal())
 
+    private val _coverPicker = MutableStateFlow(false)
+
+    /**
+     * The computer picker over a cover (offline, remote access off). A cover hides the shell, and
+     * with it the shell's own picker, so the cover asks for this one instead.
+     */
+    val coverPicker: StateFlow<Boolean> = _coverPicker.asStateFlow()
+
     /** The cached-chat reader and the archive error of the offline screen. */
     private val offlineLocal = MutableStateFlow(OfflineLocal())
 
@@ -384,14 +392,6 @@ class HostsViewModel(
     }
 
     // ---- picker --------------------------------------------------------------------------
-
-    private val _coverPicker = MutableStateFlow(false)
-
-    /**
-     * The computer picker over a cover (offline, remote access off). A cover hides the shell, and
-     * with it the shell's own picker, so the cover asks for this one instead.
-     */
-    val coverPicker: StateFlow<Boolean> = _coverPicker.asStateFlow()
 
     private fun switchComputer() {
         if (cover.value != HostCover.None) _coverPicker.value = true else _nav.tryEmit(HostsNav.SwitchComputer)
