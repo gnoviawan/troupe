@@ -108,8 +108,10 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/feat/android' }}
 
+      # --rerun: the captures are side files the test task does not declare as
+      # outputs, so a build-cache hit would restore the task but no PNGs.
       - name: Capture the Android screens
-        run: ./gradlew :app:testDebugUnitTest --tests 'dev.usetroupe.android.parity.ParityScreensTest' -Proborazzi.test.record=true
+        run: ./gradlew :app:testDebugUnitTest --rerun --tests 'dev.usetroupe.android.parity.ParityScreensTest' -Proborazzi.test.record=true
 
       - name: Upload the Android captures
         if: ${{ !cancelled() }}
