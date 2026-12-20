@@ -5,8 +5,9 @@ import { logRailEvent } from '@/components/shell/shell-log'
 import { Button } from '@/components/ui/button'
 
 /**
- * Show only matched no chat: says so, with Show all to drop the filter. In
- * the list's place, so nothing below it moves when the list empties.
+ * Show only matched no chat anywhere: says so, with Show all to drop the
+ * filter. Under the Projects header, in the list's place. Show all is a quiet
+ * ghost button that hugs its label (Rune's `empty_state` matches).
  */
 export function RailViewEmpty({ show }: { show: Exclude<SidebarShow, 'all'> }): React.JSX.Element {
   return (
@@ -17,7 +18,7 @@ export function RailViewEmpty({ show }: { show: Exclude<SidebarShow, 'all'> }): 
     >
       <p className="text-xs text-muted-foreground">{SHOW_EMPTY[show]}</p>
       <Button
-        variant="secondary"
+        variant="ghost"
         size="xs"
         onClick={() => setRailView({ show: 'all' })}
         data-testid="rail-view-show-all"

@@ -65,6 +65,7 @@ import {
   RAIL_COLLAPSED_ROW_CLASS,
   RAIL_LABEL_FADE_CLASS
 } from './rail-motion'
+import { useQuickChatShowHits, useRailView } from './rail-view'
 
 /** Newest first. A missing time sorts last. */
 function newestFirst(entries: SessionIndexEntry[]): SessionIndexEntry[] {
@@ -467,7 +468,13 @@ function ChatsSectionMarks({
 /** Quick chats under Projects. The header `+` starts one, so the header shows with no chats. */
 export function QuickChatsGroup(): React.JSX.Element | null {
   const sessionIndex = useAcpStore((state) => state.sessionIndex)
-  const chats = useMemo(() => newestFirst(quickSessions(sessionIndex)), [sessionIndex])
+  // Show only filters these too; with none kept the header (and its `+`) stays, rowless.
+  const kept = useQuickChatShowHits(useRailView().show)
+  const chats = useMemo(
+    () =>
+      newestFirst(quickSessions(sessionIndex)).filter((chat) => kept === null || kept.has(chat.id)),
+    [sessionIndex, kept]
+  )
   const fold = useRailSectionFold('quick-chats')
   return (
     <UnassignedSection

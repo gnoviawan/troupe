@@ -1,6 +1,7 @@
 import type { SidebarLayoutRecord, SidebarShow } from '@shared/types/sidebar-layout.types'
 import { useEffect, useMemo, useRef } from 'react'
 import { create } from 'zustand'
+import { quickSessions } from '@/lib/acp-history-persistence'
 import { chatNeedsYou } from '@/lib/agent-chat-attention'
 import { markChatRead } from '@/lib/chat-read-sync'
 import {
@@ -18,6 +19,7 @@ import {
 import { type AcpSession, isEphemeralAcpSession, useAcpStore } from '@/stores/acp-store'
 import { useChatActivityStore } from '@/stores/chat-activity-store'
 import { sessionTurnBusy } from '@/stores/prompt-queue-orchestration'
+import { useQuickChatStore } from '@/stores/quick-chat-store'
 import { useShellLayoutStore } from '@/stores/shell-layout-store'
 import { dispatchSidebarOp, useSidebarLayout } from '@/stores/sidebar-layout-store'
 import type { Project } from '@/types/project'
@@ -124,6 +126,28 @@ export function useRailShowHits(
     }
     return hits
   }, [projects, show, openChatId, sessionIndex, sessions, agentStatus, activity, picks, layout])
+}
+
+/**
+ * What Show only keeps of the Quick chats, by id, with the open quick chat
+ * always kept: `null` while it shows all, empty when none matches.
+ */
+export function useQuickChatShowHits(show: SidebarShow): Set<string> | null {
+  const sessionIndex = useAcpStore((s) => s.sessionIndex)
+  const sessions = useAcpStore((s) => s.sessions)
+  const agentStatus = useAcpStore((s) => s.agentStatus) as Record<string, string> | undefined
+  const activity = useChatActivityStore()
+  const openId = useQuickChatStore((s) =>
+    s.view.mode === 'chat' && s.view.readOnly !== true ? s.view.sessionId : null
+  )
+  return useMemo(() => {
+    if (show === 'all') return null
+    const chats = quickSessions(sessionIndex).map((chat) => ({
+      id: chat.id,
+      state: railChatState(chat.id, sessions, agentStatus, activity)
+    }))
+    return new Set(matchRailShow(show, chats, openId) ?? [])
+  }, [show, sessionIndex, sessions, agentStatus, activity, openId])
 }
 
 function isArchivedChat(layout: SidebarLayoutRecord | null, id: string): boolean {

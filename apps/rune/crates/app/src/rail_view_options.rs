@@ -239,6 +239,22 @@ pub(crate) fn show_hits(ix: &RailIndex, show: Show) -> Option<BTreeMap<String, V
     Some(hits)
 }
 
+/// `useQuickChatShowHits`: what Show only keeps of the Quick chats, by id (the open quick chat
+/// always among them); `None` while it shows all, empty when none matches.
+pub(crate) fn quick_show_hits(ix: &RailIndex, show: Show) -> Option<Vec<String>> {
+    if show == Show::All {
+        return None;
+    }
+    let s = ix.s;
+    let read: Vec<ShowChat> =
+        s.session.chats.quick().map(|c| ShowChat { id: c.session_id.clone(), state: chat_state(ix.live_state(&c.session_id)) }).collect();
+    let open = match &s.new_chat.quick {
+        Some(crate::new_chat::QuickView::Chat(id)) => Some(id.as_str()),
+        _ => None,
+    };
+    vo::match_show(show, &read, open)
+}
+
 /// `combineRailHits`: the text filter's hits and Show only's together (both must keep a chat).
 pub(crate) fn combine_hits(
     text: Option<BTreeMap<String, FilterHit>>,
@@ -262,10 +278,11 @@ pub(crate) fn combine_hits(
     Some(out)
 }
 
-/// `RailViewEmpty`: Show only matched no chat.
+/// `RailViewEmpty`: Show only matched no chat anywhere (under the Projects header). Show all
+/// is a quiet ghost button that hugs its label, at the start of the line.
 pub(crate) fn empty_state(t: &Tokens, show: Show) -> El {
     let show_all = Button::new("Show all")
-        .variant(ButtonVariant::Secondary)
+        .variant(ButtonVariant::Ghost)
         .size(ButtonSize::Xs)
         .build(t)
         .key("rail-view-show-all")
@@ -274,6 +291,7 @@ pub(crate) fn empty_state(t: &Tokens, show: Show) -> El {
         .key("rail-view-empty")
         .role("status")
         .w_full()
+        .items_start()
         .px(16.0)
         .pt(4.0)
         .pb(8.0)
