@@ -30,6 +30,8 @@ import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.TimelineItem
 import dev.usetroupe.android.feature.chat.work.TurnActivityItem
 import dev.usetroupe.android.feature.chat.work.WorkTranscriptItem
+import dev.usetroupe.android.feature.chat.work.formatToolDuration
+import dev.usetroupe.android.feature.chat.work.turnActivityLabel
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -100,6 +102,70 @@ class WorkMappingTest {
             activity.items.map { it.key },
         )
         assertTrue(activity.items[0] is TimelineItem.ThoughtGroup)
+    }
+
+    @Test
+    fun aFinishedTurnReadsWorkedForItsSpanAndASettledCardItsDuration() {
+        val model = TranscriptModel(
+            chatId = SessionId(WorkFixtures.CHAT),
+            items = listOf(
+                TranscriptItem.UserMessage("turn:t1", 1, TurnId("t1"), listOf(ContentBlock.Text("go")), "go", atMs = 1_000),
+                TranscriptItem.ToolCall(
+                    key = "tool:run-1",
+                    seq = 2,
+                    toolCallId = "run-1",
+                    title = "Run the tests",
+                    kind = ToolKind.Execute,
+                    status = ToolCallStatus.Completed,
+                    atMs = 20_000,
+                    endedAtMs = 24_200,
+                ),
+                TranscriptItem.AssistantText("msg:agent:3", 3, null, "All green.", streaming = false, atMs = 66_000),
+            ),
+            completedTurns = setOf(TurnId("t1")),
+        )
+
+        val activity = WorkMapping.rows(model)
+            .filterIsInstance<TranscriptRow.AgentWork>()
+            .single()
+            .payload()
+            .item as TurnActivityItem
+
+        assertEquals(65_000L, activity.durationMs)
+        assertEquals("Worked for 1m 5s", turnActivityLabel(activity.active, activity.durationMs))
+        val card = WorkMapping.toolCalls(model).single()
+        assertEquals("4.2s", formatToolDuration(card.observedEndedAt!! - card.timestamp!!))
+    }
+
+    @Test
+    fun aTurnWithoutStampsReadsWorkedAndARestoredCardHasNoDuration() {
+        val model = TranscriptModel(
+            chatId = SessionId(WorkFixtures.CHAT),
+            items = listOf(
+                TranscriptItem.UserMessage("turn:t1", 1, TurnId("t1"), listOf(ContentBlock.Text("go")), "go"),
+                TranscriptItem.ToolCall(
+                    key = "tool:run-1",
+                    seq = 2,
+                    toolCallId = "run-1",
+                    title = "Run the tests",
+                    kind = ToolKind.Execute,
+                    status = ToolCallStatus.Completed,
+                    atMs = 20_000,
+                ),
+                TranscriptItem.AssistantText("msg:agent:3", 3, null, "All green.", streaming = false),
+            ),
+            completedTurns = setOf(TurnId("t1")),
+        )
+
+        val activity = WorkMapping.rows(model)
+            .filterIsInstance<TranscriptRow.AgentWork>()
+            .single()
+            .payload()
+            .item as TurnActivityItem
+
+        assertNull(activity.durationMs)
+        assertEquals("Worked", turnActivityLabel(activity.active, activity.durationMs))
+        assertNull(WorkMapping.toolCalls(model).single().observedEndedAt)
     }
 
     @Test

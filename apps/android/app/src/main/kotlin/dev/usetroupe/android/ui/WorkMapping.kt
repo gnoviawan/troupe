@@ -164,13 +164,14 @@ object WorkMapping {
      */
     fun messages(model: TranscriptModel): List<WorkMessage> = model.items.mapNotNull { item ->
         when (item) {
-            is TranscriptItem.UserMessage -> WorkMessage(item.key, MessageRole.User, userBlocks(item), seq = item.seq)
+            is TranscriptItem.UserMessage -> WorkMessage(item.key, MessageRole.User, userBlocks(item), timestamp = item.atMs, seq = item.seq)
             is TranscriptItem.AssistantText -> if (item.key.startsWith(ORPHAN_SUBAGENT_TEXT)) {
                 null
             } else {
-                WorkMessage.text(item.key, MessageRole.Agent, item.text, seq = item.seq, streaming = item.streaming)
+                WorkMessage.text(item.key, MessageRole.Agent, item.text, timestamp = item.atMs, seq = item.seq, streaming = item.streaming)
             }
-            is TranscriptItem.Thought -> WorkMessage.text(item.key, MessageRole.Thought, item.text, seq = item.seq, streaming = item.streaming)
+            is TranscriptItem.Thought ->
+                WorkMessage.text(item.key, MessageRole.Thought, item.text, timestamp = item.atMs, seq = item.seq, streaming = item.streaming)
             else -> null
         }
     }
@@ -216,11 +217,13 @@ object WorkMapping {
             rawInput = item.rawInput,
             rawOutput = item.rawOutput,
             meta = item.meta,
+            timestamp = item.atMs.takeIf { it > 0 },
             seq = item.seq,
             subagentControl = meta?.get(SUBAGENT_CONTROL_META) is JsonObject,
             diffStat = if (restoredStat) LineStat(item.added.toInt(), item.removed.toInt()) else null,
             parentToolCallId = parentToolUseId(meta)?.takeIf { it != item.toolCallId },
             restoredSummary = item.restored,
+            observedEndedAt = item.endedAtMs,
         )
         val answer = askUserAnswer(call)
         return call.copy(

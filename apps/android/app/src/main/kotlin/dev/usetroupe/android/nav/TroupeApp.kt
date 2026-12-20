@@ -39,7 +39,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
-import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
@@ -93,8 +92,7 @@ class AppViewModels(
     val shell: ShellViewModel,
     val chat: ChatViewModel,
     val launcher: LauncherViewModel,
-    /** Defaults to an in-memory store so screen tests that never open Settings need not build one. */
-    val settings: SettingsViewModel = SettingsViewModel(InMemoryConnectionSettings()),
+    val settings: SettingsViewModel,
 )
 
 /** Copy the app adds around the feature screens. */
@@ -126,11 +124,7 @@ fun TroupeApp(
     val gate by vms.hosts.gate.collectAsStateWithLifecycle()
     val shellState by vms.shell.state.collectAsStateWithLifecycle()
 
-    fun set(next: List<Route>) {
-        if (next == stack.toList()) return
-        stack.clear()
-        stack.addAll(next)
-    }
+    fun set(next: List<Route>) = BackStack.replace(stack, next)
 
     LaunchedEffect(gate) {
         set(BackStack.forGate(stack, gate))
@@ -185,9 +179,12 @@ fun TroupeApp(
             vms.settings.nav.collect { nav ->
                 when (nav) {
                     SettingsNav.Back -> set(BackStack.pop(stack))
+                    // The gate moves to sign in; from the sign-in screen it already is there.
+                    SettingsNav.SignedOut -> set(BackStack.toRoot(stack))
                 }
             }
         }
+        launch { vms.settings.clipboard.collect { copy(context, it) } }
         launch {
             vms.launcher.nav.collect { nav ->
                 when (nav) {
@@ -265,27 +262,27 @@ private fun Workspace(vms: AppViewModels, route: Route, activeProjectId: String?
     val shell by vms.shell.state.collectAsStateWithLifecycle()
     val cover by vms.hosts.cover.collectAsStateWithLifecycle()
     val picker by vms.hosts.picker.collectAsStateWithLifecycle()
-    Box(Modifier.fillMaxSize()) {
-        MobileShellScreen(
-            shell,
-            vms.shell::onEvent,
-            hostPicker = { anchor ->
-                HostPickerPopover(visible = shell.sheet == ShellSheet.Hosts, anchor = anchor, state = picker) { event ->
-                    if (vms.hosts.onPicker(event)) vms.shell.closeHostPicker(keepDrawer = event == HostPickerEvent.Close)
-                }
-            },
-        ) {
-            when (route) {
-                is Route.Chat -> ChatPane(vms.chat)
-                is Route.Launcher -> LauncherPane(vms.launcher, route.projectId)
-                else -> LauncherPane(vms.launcher, activeProjectId)
+    MobileShellScreen(
+        shell,
+        vms.shell::onEvent,
+        hostPicker = { anchor ->
+            HostPickerPopover(visible = shell.sheet == ShellSheet.Hosts, anchor = anchor, state = picker) { event ->
+                if (vms.hosts.onPicker(event)) vms.shell.closeHostPicker(keepDrawer = event == HostPickerEvent.Close)
             }
-        }
-        when (val c = cover) {
-            HostCover.None -> Unit
-            is HostCover.Pending -> DevicePendingScreen(c.state, vms.hosts::onPending)
-            is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, vms.hosts::onPolicyOff)
-            is HostCover.Offline -> OfflineHostScreen(c.state, picker, vms.hosts::onPicker, vms.hosts::onOffline)
+        },
+        cover = {
+            when (val c = cover) {
+                HostCover.None -> Unit
+                is HostCover.Pending -> DevicePendingScreen(c.state, vms.hosts::onPending)
+                is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, vms.hosts::onPolicyOff)
+                is HostCover.Offline -> OfflineHostScreen(c.state, picker, vms.hosts::onPicker, vms.hosts::onOffline)
+            }
+        },
+    ) {
+        when (route) {
+            is Route.Chat -> ChatPane(vms.chat)
+            is Route.Launcher -> LauncherPane(vms.launcher, route.projectId)
+            else -> LauncherPane(vms.launcher, activeProjectId)
         }
     }
 }
@@ -384,7 +381,7 @@ private fun SignInRoute(hosts: HostsViewModel, onPair: () -> Unit, onSettings: (
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            for ((label, onClick) in listOf(AppCopy.PAIR_INSTEAD to onPair, SettingsCopy.TITLE to onSettings)) {
+            for ((label, onClick) in listOf(AppCopy.PAIR_INSTEAD to onPair, SettingsCopy.ENTRY to onSettings)) {
                 Text(
                     text = label,
                     color = colors.mutedForeground,

@@ -1,0 +1,31 @@
+# M5 lane 5: copy the connection log. Pass: the clipboard holds the report with its secrets
+# masked; it is pasted into the composer to read it (copylog.png), then erased.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "Copy connection log"
+    direction: DOWN
+- tapOn: "Copy connection log"
+- extendedWaitUntil:
+    visible: "Copied"
+    timeout: 5000
+- takeScreenshot: copylog-copied
+- back
+- runFlow: common/open-seeded-chat.yaml
+- longPressOn: "Message"
+- tapOn: "Paste"
+- extendedWaitUntil:
+    visible: "(?s).*Troupe connection log.*"
+    timeout: 5000
+- assertVisible: "(?s).*State: connected.*"
+- assertNotVisible: "(?s).*(tcs_[A-Za-z0-9]|[Bb]earer [^<]).*"
+- takeScreenshot: copylog
+# Clear the draft so later lanes start from an empty composer.
+- longPressOn: "(?s).*Troupe connection log.*"
+- tapOn: "Select all"
+- pressKey: Backspace
+# The keyboard's clipboard chip keeps the copied text, so the empty composer is checked.
+- assertVisible: "Ask anything.*"
+- hideKeyboard

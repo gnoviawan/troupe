@@ -1,0 +1,9 @@
+# Drawer footer > Settings (the gear), ending on the Preferences page.
+appId: ${APP_ID}
+---
+- tapOn: "Open menu.*"
+- waitForAnimationToEnd
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "Preferences"
+    timeout: 10000

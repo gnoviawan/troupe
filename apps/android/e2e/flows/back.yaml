@@ -1,0 +1,12 @@
+# M5 lane 10: the system back gesture on Settings. Pass: it returns to the shell (back.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-settings.yaml
+- back
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "(?s).*switch project.*"
+    timeout: 10000
+- assertNotVisible: "Preferences"
+- takeScreenshot: back

@@ -42,6 +42,7 @@ fun MobileShellScreen(
     onEvent: (ShellEvent) -> Unit,
     modifier: Modifier = Modifier,
     hostPicker: @Composable BoxScope.(PopoverAnchor) -> Unit = {},
+    cover: @Composable BoxScope.() -> Unit = {},
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val colors = TroupeTheme.colors
@@ -67,6 +68,10 @@ fun MobileShellScreen(
                 destructive = true,
             )
         }
+
+        // A host cover (offline, pending, remote access off) hides the workspace but not the
+        // toasts: the PWA's toaster sits above every screen.
+        cover()
 
         ShellToastHost(state.toast, onEvent)
 

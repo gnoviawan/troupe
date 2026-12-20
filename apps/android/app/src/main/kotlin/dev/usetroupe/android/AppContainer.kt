@@ -1,7 +1,6 @@
 package dev.usetroupe.android
 
 import android.content.Context
-import android.os.Build
 import dev.usetroupe.android.connect.ClientConnectGateway
 import dev.usetroupe.android.connect.SignInCoordinator
 import dev.usetroupe.android.core.data.cache.ChatCache
@@ -9,11 +8,13 @@ import dev.usetroupe.android.core.data.crypto.AesGcmSecretCipher
 import dev.usetroupe.android.core.data.crypto.AndroidKeystoreSecretKeys
 import dev.usetroupe.android.core.data.crypto.KeystoreHostKeys
 import dev.usetroupe.android.core.data.db.TroupeDb
+import dev.usetroupe.android.core.data.domain.CachedOfflineChats
 import dev.usetroupe.android.core.data.domain.ChatCacheTranscriptCache
 import dev.usetroupe.android.core.data.host.HostRepository
 import dev.usetroupe.android.core.data.identity.InstallIdStore
 import dev.usetroupe.android.core.data.session.ConnectSessionStore
 import dev.usetroupe.android.core.data.session.ConnectivityNetworkMonitor
+import dev.usetroupe.android.core.data.session.DataStoreAppearanceSettings
 import dev.usetroupe.android.core.data.session.DataStoreConnectionSettings
 import dev.usetroupe.android.core.data.session.HostConnectionFactory
 import dev.usetroupe.android.core.data.session.HostSessionManager
@@ -62,15 +63,18 @@ class AppContainer(context: Context) : AppGraph {
     val hostRepository = HostRepository(db, AesGcmSecretCipher(AndroidKeystoreSecretKeys()), hostKeys)
     val connectSessions = ConnectSessionStore.create(app)
     private val chatCache = ChatCache(db)
+    override val offlineChats = CachedOfflineChats(chatCache)
     override val appState = AppStateStore.create(app)
 
     /** One small DataStore read at start: the socket needs the install id before any connect. */
     private val installId = DeviceId(runBlocking(Dispatchers.IO) { InstallIdStore.create(app).installId() })
     private val clientInstanceId = UUID.randomUUID().toString()
 
+    /** Read before the first frame, so the app opens in the chosen theme. */
+    override val appearance = runBlocking(Dispatchers.IO) { DataStoreAppearanceSettings.create(app) }
+
     /** Read before the manager starts, so the first socket already follows the user's choice. */
     override val settings = runBlocking(Dispatchers.IO) { DataStoreConnectionSettings.create(app) }
-    private val deviceName = (Build.MODEL ?: "Android").take(80)
 
     private val credentials = RepositoryHostCredentialStore(hostRepository, db, hostKeys, installId)
     val enrollments = PendingEnrollments()

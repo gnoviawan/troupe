@@ -51,7 +51,7 @@ object SubagentLens {
         val reply = dispatch.subagentText?.ifBlank { null } ?: readableOutput(dispatch.rawOutput).ifBlank { null }
         val lastSeq = calls.maxOfOrNull { it.seq } ?: dispatch.seq
         val items = buildList<TranscriptItem> {
-            add(TranscriptItem.UserMessage("subagent-task:$dispatchId", dispatch.seq, null, listOf(ContentBlock.Text(task)), task))
+            add(TranscriptItem.UserMessage("subagent-task:$dispatchId", dispatch.seq, null, listOf(ContentBlock.Text(task)), task, atMs = dispatch.atMs))
             addAll(calls)
             if (reply != null) {
                 add(TranscriptItem.AssistantText("subagent-reply:$dispatchId", lastSeq + 1, null, reply, streaming = running))

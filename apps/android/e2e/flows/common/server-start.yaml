@@ -1,0 +1,10 @@
+# Starts the fixture's server again and waits for the workspace to come back.
+appId: ${APP_ID}
+---
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/start
+- extendedWaitUntil:
+    notVisible: "Offline - showing saved chats"
+    timeout: 90000

@@ -1,0 +1,28 @@
+# M5 lane 9: rotate on Settings with the theme picker open. Pass: the page and the open picker
+# survive the rotation (rotate.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-settings.yaml
+- tapOn: "Change theme"
+- extendedWaitUntil:
+    visible: "Color themes"
+    timeout: 10000
+- setOrientation: LANDSCAPE_LEFT
+- waitForAnimationToEnd
+- takeScreenshot: rotate-landscape-first-frame
+- extendedWaitUntil:
+    visible: "Color themes"
+    timeout: 15000
+- takeScreenshot: rotate
+- setOrientation: PORTRAIT
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Color themes"
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible: "Preferences"
+    timeout: 10000
+- takeScreenshot: rotate-portrait
+- back

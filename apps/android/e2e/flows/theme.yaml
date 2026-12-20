@@ -1,0 +1,27 @@
+# M5 lane 3: switch the theme to Troupe Light. Pass: the app redraws in light (theme.png).
+# Ends back on the dark default, so later lanes keep their look.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-settings.yaml
+- tapOn: "Change theme"
+- extendedWaitUntil:
+    visible: "Color themes"
+    timeout: 10000
+- tapOn: "Troupe Light"
+- waitForAnimationToEnd
+- takeScreenshot: theme-picker-light
+- back
+- waitForAnimationToEnd
+- takeScreenshot: theme
+- back
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "(?s).*switch project.*"
+    timeout: 10000
+- takeScreenshot: theme-shell
+- runFlow: common/open-settings.yaml
+- tapOn: "Change theme"
+- tapOn: "Troupe"
+- back
+- back

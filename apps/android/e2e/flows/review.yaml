@@ -1,0 +1,58 @@
+# M5 review video (review.mp4, about 45 s): a short turn ends with its duration, Settings
+# in dark then light, then the server stops and a cached chat opens read-only.
+appId: ${APP_ID}
+onFlowComplete:
+  # The server comes back even when a step fails, so later lanes find it up.
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/start
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- startRecording: review
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DURATION:6] [TOOL_AT_END] review turn"
+- extendedWaitUntil:
+    visible: "(?s).*Worked for \\d+s.*"
+    timeout: 30000
+- waitForAnimationToEnd
+- back
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "Copy connection log"
+    direction: DOWN
+- scrollUntilVisible:
+    element: "Change theme"
+    direction: UP
+- tapOn: "Change theme"
+- tapOn: "Troupe Light"
+- waitForAnimationToEnd
+- back
+- waitForAnimationToEnd
+- tapOn: "Change theme"
+- tapOn: "Troupe"
+- back
+- back
+- waitForAnimationToEnd
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/stop
+- extendedWaitUntil:
+    visible: "Offline - showing saved chats"
+    timeout: 45000
+- tapOn: "(?s).*Seeded chat from the fixture.*"
+# The reader opens oldest first; the review turn's reply ("[DONE after N chunks over 6-7s]")
+# is the newest cached message. Its prompt can be missing: the cache keeps only the frames
+# the host streamed live, and the phone's own prompt is not always among them (M5 report,
+# follow-ups).
+- scrollUntilVisible:
+    element: "(?s).*DONE after \\d+ chunks over [5-8]s.*"
+    direction: DOWN
+    timeout: 20000
+- waitForAnimationToEnd
+- stopRecording
+- tapOn: "Back"
