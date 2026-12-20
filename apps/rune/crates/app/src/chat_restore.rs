@@ -22,6 +22,8 @@ pub const RESTORE_WATCHDOG_S: f64 = 30.0;
 pub const NOT_FINISHED: &str = "The chat did not finish opening.";
 /// The watchdog ran out.
 pub const TOO_LONG: &str = "Restoring this chat is taking longer than expected.";
+/// The toast of a press whose open of a stopped chat failed (`useChatCardActions`).
+pub const OPEN_FAILED: &str = "Could not open that chat. Try again.";
 /// `AUTO_RESUME_FAILED_QUEUED_TOAST`.
 pub const AUTO_RESUME_FAILED_QUEUED: &str = "Could not resume this chat. Your message is still queued — use Resume chat.";
 
@@ -57,6 +59,8 @@ enum Why {
     Restore(String),
     /// A stopped chat's first keystroke or send.
     AutoResume(String),
+    /// A press that opens a stopped chat.
+    Open,
 }
 
 #[derive(Default)]
@@ -258,6 +262,12 @@ impl State {
         match self.session.chat.restore.opens.remove(&request) {
             Some(Why::Restore(session_id)) => self.restore_settled(session_id, rejected),
             Some(Why::AutoResume(session_id)) => self.auto_resume_settled(&session_id, rejected),
+            Some(Why::Open) => {
+                if let Some(message) = rejected {
+                    log::warn!("[chat] opening a stopped chat failed: {message}");
+                    self.toasts.push(self.now, ui::overlay::ToastKind::Error, OPEN_FAILED, None);
+                }
+            }
             None => {}
         }
     }
@@ -338,6 +348,18 @@ impl State {
         }
         self.session.chat.restore.empty_drafts.borrow_mut().remove(session_id);
         self.start_auto_resume(session_id);
+    }
+
+    /// The open a press on a stopped (closed or crashed) chat starts before its tab shows. A
+    /// live or unloaded chat needs none: the tab's restore loads an unloaded one.
+    pub(crate) fn open_stopped_chat(&mut self, session_id: &str) {
+        let stopped = self.session.chat.acp.sessions.get(session_id).is_some_and(|s| matches!(s.status, SessionStatus::Closed | SessionStatus::Error));
+        if !stopped {
+            return;
+        }
+        log::info!("[chat] reopen a stopped chat on open");
+        let request = self.open_request(Why::Open);
+        self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), None, request)));
     }
 
     /// `startAutoResume`: the first keystroke or a send into a resumable stopped chat reopens
