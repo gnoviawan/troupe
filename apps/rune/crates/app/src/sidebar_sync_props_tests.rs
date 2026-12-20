@@ -184,17 +184,23 @@ impl Host {
     }
 
     /// Handles every call and delivers everything, oldest first, until nothing is left.
-    fn drain(&mut self, s: &mut State) {
+    /// `check` runs after each delivery.
+    fn drain(
+        &mut self,
+        s: &mut State,
+        mut check: impl FnMut(&State) -> Result<(), TestCaseError>,
+    ) -> Result<(), TestCaseError> {
         for _ in 0..64 {
             self.collect(s);
             if self.inbox.is_empty() && self.outstanding.is_empty() {
-                return;
+                return Ok(());
             }
             while !self.outstanding.is_empty() {
                 self.handle(0);
             }
             while !self.inbox.is_empty() {
                 self.deliver(s);
+                check(s)?;
             }
         }
         panic!("the sync never went quiet");
@@ -244,7 +250,10 @@ proptest! {
             }
             prop_assert_eq!(names(&s), latest.clone(), "after step {} {:?} of {:?}", n, step, steps);
         }
-        host.drain(&mut s);
+        host.drain(&mut s, |s| {
+            prop_assert_eq!(names(s), latest.clone(), "while the host went quiet, after {:?}", steps);
+            Ok(())
+        })?;
         prop_assert_eq!(names(&s), latest.clone(), "after the host went quiet");
         prop_assert_eq!(host_order(&host.value, &latest), latest);
     }
@@ -271,7 +280,7 @@ proptest! {
                 }
             }
         }
-        host.drain(&mut s);
+        host.drain(&mut s, |_| Ok(()))?;
         let shown = names(&s);
         prop_assert!(!host.value.is_null(), "the host holds a record");
         prop_assert_eq!(host_order(&host.value, &shown), shown.clone(), "steps {:?}", steps);
