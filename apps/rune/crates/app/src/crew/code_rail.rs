@@ -5,10 +5,6 @@ use rune::{El, col, icon, row, text};
 use theme::{Tokens, icons as i};
 use ui::type_::sans;
 
-fn glyph(name: &str) -> &'static rune::Icon {
-    theme::icons::named(name).unwrap_or(&i::X)
-}
-
 impl State {
     pub fn toggle_code_crew(&mut self) {
         self.crew.code_rail_collapsed = !self.crew.code_rail_collapsed;
@@ -57,9 +53,9 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
         .child(
             icon(
                 if collapsed {
-                    glyph("ChevronRight")
+                    &i::CHEVRON_RIGHT
                 } else {
-                    glyph("ChevronDown")
+                    &i::CHEVRON_DOWN
                 },
                 14.0,
             )
@@ -71,16 +67,9 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
                 .color(t.colors.muted_foreground)
         }))
         .on_press(|s: &mut State| s.toggle_code_crew());
-    let open = ui::shell::rail_button(
-        t,
-        glyph("ArrowUpRight"),
-        "Open Crew workspace",
-        size,
-        14.0,
-        false,
-    )
-    .key("code-crew-workspace")
-    .on_press(|s: &mut State| s.switch_workspace(WorkspaceMode::Crew));
+    let open = ui::shell::rail_button(t, &i::ARROW_RIGHT, "Open Crew workspace", size, 14.0, false)
+        .key("code-crew-workspace")
+        .on_press(|s: &mut State| s.switch_workspace(WorkspaceMode::Crew));
     let mut section = col()
         .key("code-crew-section")
         .w_full()

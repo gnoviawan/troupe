@@ -6,6 +6,11 @@ use model::crew::{MemberChat, WorkspaceMode};
 use serde_json::json;
 use troupe_protocol::ws::{WsError, WsWatchName};
 
+fn set(rt: &mut rune::Runtime<State>, change: impl FnOnce(&mut State)) {
+    rt.update(|s, _| change(s));
+    rt.frame(0.016);
+}
+
 fn code() -> State {
     let mut s = showing_alpha();
     crew::code_expanded_scene(&mut s);
@@ -27,10 +32,10 @@ fn code_crew_requires_a_successful_host_watch_including_on_phone() {
         });
         let mut rt = runtime_with(s, size);
         if size.0 < 400.0 {
-            rt.update(|s, _| s.open_drawer());
+            set(&mut rt, |s| s.open_drawer());
         }
         assert!(!present(&rt, "code-crew-section"));
-        rt.update(|s, _| s.crew_watched(json!({"members":[]})));
+        set(&mut rt, |s| s.crew_watched(json!({"members":[]})));
         assert!(
             present(&rt, "code-crew-section"),
             "supported empty host is discoverable"
@@ -101,8 +106,8 @@ fn code_open_error_can_retry_and_a_late_reply_cannot_switch_workspaces() {
     tap(&mut rt, "code-crew-retry");
     assert!(present(&rt, "code-crew-opening"));
     let call = rt.state.session.sync.last_call();
-    rt.update(|s, _| s.switch_workspace(WorkspaceMode::Crew));
-    rt.update(|s, _| {
+    set(&mut rt, |s| s.switch_workspace(WorkspaceMode::Crew));
+    set(&mut rt, |s| {
         s.apply(Output::Reply {
             call,
             result: Ok(Some(json!({"memberId":"mia","chatId":"crew-mia"}))),
@@ -115,11 +120,11 @@ fn code_open_error_can_retry_and_a_late_reply_cannot_switch_workspaces() {
 #[test]
 fn code_crew_header_opens_crew_and_phone_member_closes_the_drawer_on_success() {
     let mut rt = runtime_with(code(), (390.0, 844.0));
-    rt.update(|s, _| s.open_drawer());
+    set(&mut rt, |s| s.open_drawer());
     assert!(present(&rt, "code-crew-section"));
     tap(&mut rt, "crew-member-mia");
     let call = rt.state.session.sync.last_call();
-    rt.update(|s, _| {
+    set(&mut rt, |s| {
         s.apply(Output::Reply {
             call,
             result: Ok(Some(json!({"memberId":"mia","chatId":"crew-mia"}))),
@@ -127,7 +132,7 @@ fn code_crew_header_opens_crew_and_phone_member_closes_the_drawer_on_success() {
     });
     assert!(!rt.state.overlays.is_open(crate::DRAWER));
     assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
-    rt.update(|s, _| s.open_drawer());
+    set(&mut rt, |s| s.open_drawer());
     tap(&mut rt, "code-crew-workspace");
     assert!(rt.state.in_crew());
 }
