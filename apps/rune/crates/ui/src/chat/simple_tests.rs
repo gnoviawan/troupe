@@ -17,3 +17,26 @@ fn simple_keeps_user_and_every_agent_message_with_original_indices() {
     assert!(matches!(rows[2].kind, RowKind::Reply { index: 3, .. }));
     assert!(!rows.iter().any(|r| matches!(r.kind, RowKind::Activity(_))));
 }
+
+#[test]
+fn plan_only_rows_are_hidden_and_final_copy_keeps_the_whole_turn() {
+    let messages = [
+        ("u", "user", "Please check"),
+        ("p", "agent", "```termul-plan\n{}\n```"),
+        ("n", "agent", "Checking files"),
+        ("a", "agent", "Done"),
+    ].into_iter().enumerate().map(|(i,(id,role,words))| serde_json::from_value(json!({"id":id,"role":role,"blocks":[{"type":"text","text":words}],"streaming":false,"timestamp":i as f64})).unwrap()).collect::<Vec<_>>();
+    let rows = simple::rows(&messages);
+    assert_eq!(
+        rows.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(),
+        ["u", "n", "a"]
+    );
+    let RowKind::Reply { tail, turn, .. } = &rows[2].kind else {
+        panic!("final reply")
+    };
+    assert!(*tail);
+    assert_eq!(
+        super::timeline::turn_text(&messages, turn).as_deref(),
+        Some("Checking files\n\nDone")
+    );
+}

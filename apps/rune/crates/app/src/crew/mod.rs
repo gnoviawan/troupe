@@ -46,6 +46,11 @@ impl State {
         self.close(SWITCH_MENU);
         self.close_drawer_raw();
         self.persist_crew();
+        if mode == WorkspaceMode::Crew && self.crew.loaded {
+            if let CrewPage::Member { id } = self.crew.crew_page.clone() {
+                self.open_crew_member(&id);
+            }
+        }
     }
 
     /// Open a Crew page (Today, a chat, Settings).

@@ -98,6 +98,7 @@ pub struct State {
     pub loaded: bool,
     pub detailed: bool,
     pub member_chat: MemberChat,
+    pub open_attempt: u64,
 }
 
 impl Default for State {
@@ -117,6 +118,7 @@ impl Default for State {
             loaded: false,
             detailed: false,
             member_chat: MemberChat::Idle,
+            open_attempt: 0,
         }
     }
 }
@@ -227,15 +229,24 @@ impl State {
         Ok(())
     }
 
-    pub fn begin_member_chat(&mut self, id: &str) {
+    /// The host keeps an expired deadline in the record; only future deadlines pause work.
+    pub fn paused_at(&self, now_ms: u64) -> bool {
+        self.paused_until.is_some_and(|until| until > now_ms)
+    }
+
+    pub fn begin_member_chat(&mut self, id: &str) -> u64 {
+        self.open_attempt += 1;
         self.member_chat = MemberChat::Opening {
             member_id: id.into(),
+            attempt: self.open_attempt,
         };
+        self.open_attempt
     }
 
     /// Ignore replies for a member the user has since left.
-    pub fn settle_member_chat(&mut self, id: &str, result: Result<String, String>) {
-        if !matches!(&self.member_chat, MemberChat::Opening { member_id } if member_id == id) {
+    pub fn settle_member_chat(&mut self, id: &str, attempt: u64, result: Result<String, String>) {
+        if !matches!(&self.member_chat, MemberChat::Opening { member_id, attempt: current } if member_id == id && *current == attempt)
+        {
             return;
         }
         self.member_chat = match result {
@@ -257,6 +268,7 @@ pub enum MemberChat {
     Idle,
     Opening {
         member_id: String,
+        attempt: u64,
     },
     Open {
         member_id: String,

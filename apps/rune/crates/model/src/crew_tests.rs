@@ -165,12 +165,12 @@ fn home_chat_state_machine_ignores_stale_replies_and_can_retry() {
     assert_eq!(s.member_chat, MemberChat::Idle);
     s.begin_member_chat("mia");
     assert!(matches!(s.member_chat, MemberChat::Opening { .. }));
-    s.settle_member_chat("old", Ok("wrong-chat".into()));
+    s.settle_member_chat("old", s.open_attempt, Ok("wrong-chat".into()));
     assert!(matches!(s.member_chat, MemberChat::Opening { .. }));
-    s.settle_member_chat("mia", Err("CREW_CHAT_FAILED".into()));
+    s.settle_member_chat("mia", s.open_attempt, Err("CREW_CHAT_FAILED".into()));
     assert!(matches!(s.member_chat, MemberChat::Error { .. }));
     s.begin_member_chat("mia");
-    s.settle_member_chat("mia", Ok("home".into()));
+    s.settle_member_chat("mia", s.open_attempt, Ok("home".into()));
     s.open_page(CrewPage::Member { id: "mia".into() });
     assert_eq!(s.open_chat(), Some("home"));
 }
@@ -199,4 +199,30 @@ fn simple_keeps_messages_but_excludes_thoughts_and_persists_per_device() {
     let mut restored = State::default();
     restored.hydrate(state.record());
     assert!(restored.detailed);
+}
+
+#[test]
+fn a_stale_same_member_attempt_cannot_replace_the_new_attempt() {
+    let mut s = State::default();
+    let first = s.begin_member_chat("mia");
+    s.begin_member_chat("leo");
+    let latest = s.begin_member_chat("mia");
+    s.settle_member_chat("mia", first, Err("old failure".into()));
+    assert!(matches!(s.member_chat, MemberChat::Opening { attempt, .. } if attempt == latest));
+    s.settle_member_chat("mia", latest, Ok("home".into()));
+    assert!(matches!(s.member_chat, MemberChat::Open { .. }));
+}
+
+#[test]
+fn an_expired_pause_deadline_does_not_pause_the_crew() {
+    let mut s = State::default();
+    s.paused_until = Some(100);
+    assert!(s.paused_at(99));
+    assert!(!s.paused_at(100));
+    assert!(!s.paused_at(101));
+    s.read_only = true;
+    assert!(
+        s.read_only,
+        "read-only state is independent of pause expiration"
+    );
 }

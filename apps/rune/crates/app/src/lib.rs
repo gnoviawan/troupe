@@ -1286,6 +1286,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.end_unseen_history();
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
+    changed |= state.crew_pause_tick(now, tx);
     let waits = [
         next_saved_draft,
         next_terminal_layout,

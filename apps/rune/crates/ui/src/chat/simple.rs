@@ -1,23 +1,44 @@
-//! Simple keeps every user and agent message in arrival order, including narration.
-use super::timeline::{Row, RowKind};
+//! Simple keeps substantive user and agent messages, including narration.
+use super::timeline::{self, Row, RowKind};
 use model::acp::types::{ChatMessage, Role};
 
 pub(super) fn rows(messages: &[ChatMessage]) -> Vec<Row> {
-    messages
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| model::crew::simple_message(&m.role))
-        .map(|(index, m)| Row {
-            key: m.id.clone(),
-            kind: if m.role == Role::User {
-                RowKind::User(index)
-            } else {
-                RowKind::Reply {
+    let mut rows = Vec::new();
+    let mut replies = Vec::new();
+    for (index, m) in messages.iter().enumerate() {
+        if !model::crew::simple_message(&m.role) {
+            continue;
+        }
+        if model::acp::queries::opens_turn(m) {
+            finish_turn(&mut rows, &mut replies);
+        }
+        if m.role == Role::User {
+            rows.push(Row {
+                key: m.id.clone(),
+                kind: RowKind::User(index),
+            });
+        } else if timeline::has_visible_message(std::slice::from_ref(m)) {
+            replies.push((rows.len(), index));
+            rows.push(Row {
+                key: m.id.clone(),
+                kind: RowKind::Reply {
                     index,
-                    tail: true,
+                    tail: false,
                     turn: vec![index],
-                }
-            },
-        })
-        .collect()
+                },
+            });
+        }
+    }
+    finish_turn(&mut rows, &mut replies);
+    rows
+}
+
+fn finish_turn(rows: &mut [Row], replies: &mut Vec<(usize, usize)>) {
+    if let Some(&(row, _)) = replies.last() {
+        if let RowKind::Reply { tail, turn, .. } = &mut rows[row].kind {
+            *tail = true;
+            *turn = replies.iter().map(|(_, index)| *index).collect();
+        }
+    }
+    replies.clear();
 }

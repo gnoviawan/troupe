@@ -7,7 +7,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonVariant};
 
 pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
-    if !s.crew.read_only && s.crew.paused_until.is_none() {
+    if !s.crew.read_only && !s.crew.paused_at(crate::ids::now_ms() as u64) {
         return col();
     }
     let message = if s.crew.read_only {

@@ -9,6 +9,7 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 pub struct Ui {
     pub editor: Option<Editor>,
     pub place_loaded: bool,
+    pub pause_banner_shown: bool,
     pub let_go: Option<String>,
     pub mutation_pending: bool,
 }
@@ -27,16 +28,31 @@ pub struct Editor {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Call {
-    Open(String),
+    Open(String, u64),
     Save { id: String, editor: bool },
     LetGo(String),
 }
 
 impl State {
+    pub(crate) fn crew_pause_tick(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        let wall = crate::ids::now_ms() as u64;
+        let paused = self.crew.paused_at(wall);
+        if let Some(until) = self.crew.paused_until.filter(|_| paused) {
+            tx.wake_at(now + (until - wall).min(60_000) as f64 / 1000.0);
+        }
+        let changed = self.crew_ui.pause_banner_shown != paused;
+        self.crew_ui.pause_banner_shown = paused;
+        changed
+    }
+
     pub(crate) fn crew_watched(&mut self, value: Value) {
         if let Err(e) = self.crew.apply_watch(value) {
             log::warn!("[crew] invalid host view: {e}");
             self.toast_error("Could not read the crew", "Reconnect to try again.");
+            return;
+        }
+        if self.crew.mode != model::crew::WorkspaceMode::Crew {
+            return;
         }
         if let CrewPage::Member { id } = &self.crew.crew_page {
             let id = id.clone();
@@ -50,16 +66,17 @@ impl State {
     }
 
     pub fn open_crew_member(&mut self, id: &str) {
-        if matches!(&self.crew.member_chat, MemberChat::Opening { member_id } if member_id == id) {
+        self.open_crew_page(CrewPage::Member { id: id.into() });
+        if matches!(&self.crew.member_chat, MemberChat::Opening { member_id, .. } if member_id == id)
+        {
             return;
         }
-        self.open_crew_page(CrewPage::Member { id: id.into() });
-        self.crew.begin_member_chat(id);
+        let attempt = self.crew.begin_member_chat(id);
         log::info!("[crew] opening member home chat");
         self.call(
             WsRequestType::CrewMemberOpenChat,
             json!({"memberId": id}),
-            Pending::Crew(Call::Open(id.into())),
+            Pending::Crew(Call::Open(id.into(), attempt)),
         );
     }
 
@@ -110,6 +127,22 @@ impl State {
             return;
         };
         if e.saving {
+            return;
+        }
+        if e.id
+            .as_ref()
+            .is_some_and(|id| self.crew.truncated_roles.contains(id))
+        {
+            e.error = Some(
+                "Role is too long to edit here. The host only sent the start of ROLE.md.".into(),
+            );
+            return;
+        }
+        if e.id
+            .as_ref()
+            .is_some_and(|id| !self.crew.members.iter().any(|m| &m.id == id))
+        {
+            e.error = Some("This teammate is no longer on the crew.".into());
             return;
         }
         if e.name.text.trim().is_empty()
@@ -199,7 +232,7 @@ impl State {
     }
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
-        if let Call::Open(id) = call {
+        if let Call::Open(id, attempt) = call {
             let result = result
                 .map_err(|e| format!("{}: {}", e.code, e.message))
                 .and_then(|v| {
@@ -213,7 +246,7 @@ impl State {
             if result.is_err() {
                 log::warn!("[crew] home chat failed to open");
             }
-            self.crew.settle_member_chat(&id, result);
+            self.crew.settle_member_chat(&id, attempt, result);
             return;
         }
         self.crew_ui.mutation_pending = false;
