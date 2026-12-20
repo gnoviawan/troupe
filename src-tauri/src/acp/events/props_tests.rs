@@ -42,10 +42,10 @@ fn carrying(secret: String) -> impl Strategy<Value = String> {
     .prop_map(move |shape| shape.replace("{}", &secret))
 }
 
-/// Whether `sent` holds the first or the last 8 characters of `secret`: a leak cut by the cap
-/// keeps its start, a mask that misses part of a value leaves its end.
+/// Whether `sent` holds any 8 characters of `secret` in a row: a leak cut by the cap keeps
+/// its start, and a mask that misses part of a value leaves its end or its middle.
 fn leaks(sent: &str, secret: &str) -> bool {
-    sent.contains(&secret[..8]) || sent.contains(&secret[secret.len() - 8..])
+    (0..=secret.len() - 8).any(|at| sent.contains(&secret[at..at + 8]))
 }
 
 fn first(text: &str, n: usize) -> String {
