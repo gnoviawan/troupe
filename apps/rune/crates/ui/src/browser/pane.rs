@@ -110,7 +110,8 @@ pub fn surface<S: 'static>(
     })
     .on_pointer_move_local(move |s: &mut S, e: PointerEvent, tx: &mut Tx| {
         tx.live_only();
-        if read_only || touch_mode {
+        // While a button is held, `on_drag` forwards the move with its button mask.
+        if read_only || touch_mode || e.pressing {
             return;
         }
         let mods = cdp_modifiers(tx.mods());

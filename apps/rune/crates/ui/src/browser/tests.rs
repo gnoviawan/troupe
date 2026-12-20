@@ -174,6 +174,8 @@ struct SurfaceState {
     read_only: bool,
     focus_calls: usize,
     inputs: usize,
+    /// The `buttons` mask of each forwarded move.
+    moves: Vec<u64>,
     focused: Option<String>,
 }
 
@@ -191,7 +193,12 @@ fn surface_view(s: &SurfaceState, _cx: &mut rune::Cx<SurfaceState>) -> rune::El 
         t,
         super::PaneCallbacks {
             on_focus: |s: &mut SurfaceState, _| s.focus_calls += 1,
-            on_input: |s: &mut SurfaceState, _, _| s.inputs += 1,
+            on_input: |s: &mut SurfaceState, _, event| {
+                s.inputs += 1;
+                if event["action"] == "move" {
+                    s.moves.push(event["buttons"].as_u64().unwrap_or_default());
+                }
+            },
             on_key: |_, _, _, _, _| super::KeyDisposition::Forward,
             on_context_menu: |_, _, _, _, _| {},
             on_layout: |_, _, _, _| {},
@@ -246,4 +253,26 @@ fn hovering_the_surface_forwards_moves_without_rebuilding_the_view() {
         (rt.stats.commits - commits, rt.live_only_events() - live_only),
         (0, 3)
     );
+}
+
+#[test]
+fn each_drag_step_forwards_one_move_with_the_held_button() {
+    let mut rt = rune::Runtime::new(
+        SurfaceState::default(),
+        surface_view,
+        (400.0, 300.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    rt.pointer_move(100.0, 150.0);
+    rt.frame(0.016);
+    rt.pointer_down(100.0, 150.0);
+    rt.frame(0.032);
+    for x in [140.0, 180.0] {
+        rt.pointer_move(x, 150.0);
+        rt.frame(0.016);
+    }
+    rt.pointer_up(180.0, 150.0);
+    rt.frame(0.016);
+    assert_eq!(rt.state.moves, [0, 1, 1]);
 }
