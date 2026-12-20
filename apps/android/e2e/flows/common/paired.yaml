@@ -1,12 +1,12 @@
 # A fresh install paired over http://10.0.2.2 with plain LAN connections allowed,
-# ending in the workspace (the header's project switcher is on screen).
+# ending on Home (the computer chip is on screen).
 appId: ${APP_ID}
 ---
 - runFlow: launch-fresh.yaml
 - runFlow: enable-cleartext.yaml
 - runFlow: pair-with-link.yaml
 - extendedWaitUntil:
-    visible: "(?s).*switch project.*"
+    visible: "(?s).*switch computer.*"
     timeout: 60000
 - runScript:
     file: ../scripts/mark.js

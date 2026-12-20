@@ -1,8 +1,7 @@
-# Drawer footer > Settings (the gear), ending on the Preferences page.
+# Home > the avatar (Settings), ending on the Preferences page.
 appId: ${APP_ID}
 ---
-- tapOn: "Open menu.*"
-- waitForAnimationToEnd
+- runFlow: home.yaml
 - tapOn: "Settings"
 - extendedWaitUntil:
     visible: "Preferences"

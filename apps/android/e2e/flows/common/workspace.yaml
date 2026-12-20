@@ -1,6 +1,6 @@
-# The paired workspace. Reuses the pairing an earlier flow left (the suite runs the lanes
-# in order), and pairs a fresh install when there is none, so each lane also runs alone.
-# It also pairs afresh when the earlier pairing cannot connect because plain LAN
+# The paired workspace, ending on Home. Reuses the pairing an earlier flow left (the suite
+# runs the lanes in order), and pairs a fresh install when there is none, so each lane also
+# runs alone. It also pairs afresh when the earlier pairing cannot connect because plain LAN
 # connections are off (cleartext-off leaves the app that way).
 appId: ${APP_ID}
 ---
@@ -8,7 +8,7 @@ appId: ${APP_ID}
     appId: ${APP_ID}
     stopApp: true
 - extendedWaitUntil:
-    visible: "(?s).*switch project.*|Pair a computer with a code instead|.*only reachable over plain http.*"
+    visible: "(?s).*switch computer.*|More options|Pair a computer with a code instead|.*only reachable over plain http.*"
     timeout: 30000
 - runFlow:
     when:
@@ -18,3 +18,4 @@ appId: ${APP_ID}
     when:
       visible: "(?s).*only reachable over plain http.*"
     file: paired.yaml
+- runFlow: home.yaml

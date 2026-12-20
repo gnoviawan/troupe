@@ -22,5 +22,5 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Pair a computer with a code instead"
     timeout: 30000
-- assertNotVisible: "(?s).*switch project.*"
+- assertNotVisible: "(?s).*switch computer.*"
 - takeScreenshot: signout-restart

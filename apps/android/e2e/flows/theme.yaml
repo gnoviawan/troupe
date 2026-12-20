@@ -17,7 +17,7 @@ appId: ${APP_ID}
 - back
 - waitForAnimationToEnd
 - extendedWaitUntil:
-    visible: "(?s).*switch project.*"
+    visible: "(?s).*switch computer.*"
     timeout: 10000
 - takeScreenshot: theme-shell
 - runFlow: common/open-settings.yaml

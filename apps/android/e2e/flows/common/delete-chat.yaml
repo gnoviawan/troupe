@@ -1,0 +1,13 @@
+# Deletes the chat whose Home row starts with MATCH (a regex): a long press on the row, Delete
+# chat, then the confirm. Ends on Home once the row is gone.
+appId: ${APP_ID}
+---
+- longPressOn: "(?s).*${MATCH}, .*"
+- tapOn: "Delete chat"
+- extendedWaitUntil:
+    visible: "(?s).*This action cannot be undone.*"
+    timeout: 5000
+- tapOn: "Delete"
+- extendedWaitUntil:
+    notVisible: "(?s).*${MATCH}, .*"
+    timeout: 15000

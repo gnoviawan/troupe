@@ -1,4 +1,4 @@
-# M5 lane 2: open Settings from the drawer footer. Pass: every item is on the page
+# M5 lane 2: open Settings from the avatar on Home. Pass: every item is on the page
 # (settings.png).
 appId: ${APP_ID}
 ---
