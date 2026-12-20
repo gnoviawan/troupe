@@ -26,13 +26,13 @@ internal const val SHEET_COPY_TICK_MS = 400L
 internal enum class SheetAction { Copy, SelectText, SaveToNotes, Edit, Retry }
 
 /** The rows for [row], in order (`MessageActions.tsx:415-495`). */
-internal fun sheetActions(row: TranscriptRow, notesEnabled: Boolean): List<SheetAction> = buildList {
+internal fun sheetActions(row: TranscriptRow, notesEnabled: Boolean, editEnabled: Boolean = true): List<SheetAction> = buildList {
     add(SheetAction.Copy)
     add(SheetAction.SelectText)
     when (row) {
         is TranscriptRow.User -> {
             if (notesEnabled && row.text.isNotBlank()) add(SheetAction.SaveToNotes)
-            if (row.text.isNotBlank()) add(SheetAction.Edit)
+            if (editEnabled && row.text.isNotBlank()) add(SheetAction.Edit)
         }
         is TranscriptRow.Assistant -> {
             if (notesEnabled && row.markdown.isNotBlank()) add(SheetAction.SaveToNotes)
@@ -50,6 +50,7 @@ internal fun sheetActions(row: TranscriptRow, notesEnabled: Boolean): List<Sheet
 internal fun MessageActionsSheet(
     row: TranscriptRow?,
     notesEnabled: Boolean,
+    editEnabled: Boolean,
     onDismiss: () -> Unit,
     onSelectText: (TranscriptRow) -> Unit,
     onEvent: (TranscriptEvent) -> Unit,
@@ -72,7 +73,7 @@ internal fun MessageActionsSheet(
     ) {
         if (target == null) return@TroupeMobileSheet
         SheetGroup {
-            sheetActions(target, notesEnabled).forEach { action ->
+            sheetActions(target, notesEnabled, editEnabled).forEach { action ->
                 when (action) {
                     SheetAction.Copy -> SheetRow(
                         title = if (copied) "Copied" else "Copy",

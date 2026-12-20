@@ -228,6 +228,20 @@ class ChatActions(
         flow.value = flow.value.copy(queued = flow.value.queued.filterNot { it.id == queuedId })
     }
 
+    /**
+     * Moves a queued prompt to [toIndex] (`moveQueued`, `PromptQueuePanel.tsx` drag). The queue sends
+     * top to bottom, so the head goes next. An unknown id leaves the queue as it is.
+     */
+    fun moveQueued(chatId: SessionId, queuedId: String, toIndex: Int) {
+        val flow = prompts[chatId.value] ?: return
+        val queue = flow.value.queued.toMutableList()
+        val from = queue.indexOfFirst { it.id == queuedId }
+        if (from < 0) return
+        val item = queue.removeAt(from)
+        queue.add(toIndex.coerceIn(0, queue.size), item)
+        flow.value = flow.value.copy(queued = queue)
+    }
+
     /** `cancel_prompt`: the turn then ends with `prompt_complete` `cancelled`. Queued prompts stay. */
     suspend fun stop(chatId: SessionId): StopResult {
         val flow = promptFlow(chatId)

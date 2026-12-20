@@ -27,6 +27,7 @@ import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
+import dev.usetroupe.android.feature.chat.work.FileDiffUiState
 import dev.usetroupe.android.feature.chat.work.ToolReveal
 import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.hosts.ConnectionBannerUiState
@@ -74,7 +75,21 @@ sealed interface ChatNav {
     data object NewChat : ChatNav
 
     data object CloseChat : ChatNav
+
+    /** A subagent row or card: the subagent's own chat screen. */
+    data class OpenSubagent(val chatId: String, val toolCallId: String) : ChatNav
+
+    /** A changed-file row: that file's diff, among the files of [subagentId] when set. */
+    data class OpenDiff(val chatId: String, val path: String, val subagentId: String?) : ChatNav
 }
+
+/** The subagent screen: the main chat's transcript and work chrome over the subagent's part of the chat. */
+data class SubagentScreenState(
+    val title: String,
+    val parentTitle: String,
+    val transcript: ChatTranscriptUiState,
+    val work: ChatWorkUiState,
+)
 
 /** The composer state this device owns: the draft and the sheet/picker navigation. */
 private data class ComposerLocal(
@@ -88,6 +103,7 @@ private data class ComposerLocal(
     val viewingAgentId: String? = null,
     val sending: Boolean = false,
     val dismissedError: String? = null,
+    val errorDetailsOpen: Boolean = false,
     val localError: String? = null,
     val localErrorTitle: String = ChatViewModel.SEND_FAILED,
 )
@@ -241,6 +257,50 @@ class ChatViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ConnectionBannerUiState())
 
+    /**
+     * The subagent dispatched by [dispatchId], as a chat of its own ([SubagentLens]). It has no
+     * composer: nothing on the wire sends to a subagent, only its parent agent does.
+     */
+    fun subagent(dispatchId: String): Flow<SubagentScreenState> = combine(projected, opening, link, workLocal, ticks) { p, open, link, w, now ->
+        val i = p.inputs
+        val lens = i.model?.let { SubagentLens.of(it, dispatchId) }
+        val projection = lens?.model?.let(WorkMapping::project)
+        val id = i.chat?.id ?: chatId.value?.let(::SessionId)
+        val agentLive = id != null && i.workspace?.agentFor(id) != null
+        val opened = when {
+            open != ChatMapping.Opening.Open -> open
+            i.model != null && lens == null -> ChatMapping.Opening.Failed(SUBAGENT_GONE)
+            else -> open
+        }
+        val work = WorkMapping.work(
+            model = lens?.model,
+            chat = i.chat,
+            agentLive = agentLive,
+            canControl = agentLive && (link as? LinkState.Connected)?.write == true,
+            nowMs = now,
+            stopping = w.stopping,
+            projection = projection,
+        )
+        SubagentScreenState(
+            title = lens?.title ?: "Subagent",
+            parentTitle = i.chat?.displayTitle ?: i.model?.title ?: "this chat",
+            transcript = ChatMapping.transcript(lens?.model, opened, OlderHistoryPhase.Idle, projectName = null, quick = false, projection = projection)
+                .copy(editEnabled = false),
+            work = work.copy(rail = work.rail.copy(changes = work.rail.changes.copy(hasNew = false))),
+        )
+    }.flowOn(compute)
+
+    /** One changed file's diff, among the chat's files or, with [subagentId], that subagent's. */
+    fun diff(path: String, subagentId: String?): Flow<FileDiffUiState?> = projected.map { p ->
+        val model = p.inputs.model ?: return@map null
+        val calls = if (subagentId == null) {
+            p.projection?.calls ?: WorkMapping.toolCalls(model)
+        } else {
+            SubagentLens.of(model, subagentId)?.let { WorkMapping.toolCalls(it.model) } ?: return@map null
+        }
+        DiffMapping.file(calls, p.inputs.chat?.cwd.orEmpty(), path)
+    }.flowOn(compute)
+
     init {
         // A chat that turns unread while it is on screen is read.
         viewModelScope.launch {
@@ -296,15 +356,20 @@ class ChatViewModel(
             is TranscriptEvent.OpenExternalLink -> _nav.tryEmit(ChatNav.OpenUrl(event.url))
             TranscriptEvent.RetryRestore -> reload()
             TranscriptEvent.CloseChat -> _nav.tryEmit(ChatNav.CloseChat)
-            TranscriptEvent.ReachedLiveEdge, is TranscriptEvent.SaveToNotes, is TranscriptEvent.OpenFilePath,
-            is TranscriptEvent.OpenImage, is TranscriptEvent.Download,
-            -> Unit
+            // A web image opens in the browser, as a link does; this client has no image viewer.
+            is TranscriptEvent.OpenImage -> event.urls.getOrNull(event.index)
+                ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                ?.let { _nav.tryEmit(ChatNav.OpenUrl(it)) }
+            // Notes and file links are off in this client (`notesEnabled`, `filePathLinks`).
+            TranscriptEvent.ReachedLiveEdge, is TranscriptEvent.SaveToNotes, is TranscriptEvent.OpenFilePath -> Unit
         }
     }
 
-    fun onWork(event: WorkEvent) {
+    /** The work chrome's taps; [subagentId] is set on a subagent's screen. */
+    fun onWork(event: WorkEvent, subagentId: String? = null) {
         when (event) {
             WorkEvent.ChangesSeen -> {
+                if (subagentId != null) return
                 val id = chatId.value ?: return
                 val print = WorkMapping.changesFingerprint(work.value.rail.changes.files)
                 workLocal.update { it.copy(seen = it.seen + (id to print)) }
@@ -313,12 +378,12 @@ class ChatViewModel(
                 it.copy(reveal = ToolReveal(event.toolCallId, (it.reveal?.nonce ?: 0L) + 1))
             }
             is WorkEvent.StopSubagent -> stopSubagent(event.toolCallId)
-            // This client has no editor, no Git sheet and no subagent panel, and the domain has no
-            // Git status or discard request: those controls are hidden (`canOpenFiles`,
-            // `gitAvailable`, `canDiscard` are false), and a tap that still arrives does nothing.
-            is WorkEvent.OpenFile, is WorkEvent.OpenChangedFile, WorkEvent.OpenGit, is WorkEvent.DiscardAll,
-            WorkEvent.RetryGitStatus, is WorkEvent.OpenSubagent,
-            -> Unit
+            is WorkEvent.OpenChangedFile -> chatId.value?.let { _nav.tryEmit(ChatNav.OpenDiff(it, event.path, subagentId)) }
+            is WorkEvent.OpenSubagent -> chatId.value?.let { _nav.tryEmit(ChatNav.OpenSubagent(it, event.toolCallId)) }
+            // This client has no editor and no Git sheet, and the domain has no Git status or discard
+            // request: those controls are hidden (`canOpenFiles`, `gitAvailable`, `canDiscard` are
+            // false), so these taps never arrive.
+            is WorkEvent.OpenFile, WorkEvent.OpenGit, is WorkEvent.DiscardAll, WorkEvent.RetryGitStatus -> Unit
         }
     }
 
@@ -360,6 +425,11 @@ class ChatViewModel(
                 providerQuery = next.picker.providerQuery,
                 viewingAgentId = next.picker.viewingAgentId,
                 dismissedError = if (event == ComposerEvent.DismissError) (current.notice as? ComposerNotice.TurnError)?.message else l.dismissedError,
+                errorDetailsOpen = when (event) {
+                    ComposerEvent.ToggleErrorDetails -> !l.errorDetailsOpen
+                    ComposerEvent.DismissError -> false
+                    else -> l.errorDetailsOpen
+                },
                 localError = if (event == ComposerEvent.DismissError) null else l.localError,
             )
         }
@@ -368,13 +438,19 @@ class ChatViewModel(
         when (event) {
             ComposerEvent.Send -> send(ws, id, current.draft.sendableText)
             ComposerEvent.Stop -> viewModelScope.launch { ws.stop(id) }
+            // Steer: with a turn running, put this prompt at the head of the queue and stop the turn;
+            // the queue sends its head when the turn ends (`onSendNow`, `PromptQueuePanel.tsx`).
             is ComposerEvent.SendQueuedNow -> {
                 val queued = ws.prompt(id).value.queued.firstOrNull { it.id == event.id } ?: return
-                if (!current.busy) {
+                if (current.busy) {
+                    ws.moveQueued(id, queued.id, 0)
+                    viewModelScope.launch { ws.stop(id) }
+                } else {
                     ws.cancelQueued(id, queued.id)
                     send(ws, id, queued.text)
                 }
             }
+            is ComposerEvent.MoveQueued -> ws.prompt(id).value.queued.getOrNull(event.from)?.let { ws.moveQueued(id, it.id, event.to) }
             is ComposerEvent.EditQueued -> ws.cancelQueued(id, event.id)
             is ComposerEvent.RemoveQueued -> ws.cancelQueued(id, event.id)
             ComposerEvent.ClearQueue -> ws.prompt(id).value.queued.forEach { ws.cancelQueued(id, it.id) }
@@ -479,10 +555,15 @@ class ChatViewModel(
         val viewOnly = link is LinkState.Connected && !link.write
         // A view-only device cannot stop a turn: the button stays a disabled Send, not Stop.
         val busy = !viewOnly && (i.prompt.running || i.model?.busy == true || chat?.busy == true)
-        val notice = l.localError?.let { ComposerNotice.TurnError(message = it, title = l.localErrorTitle) }
-            ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
+        val notice = (
+            l.localError?.let { ComposerNotice.TurnError(message = it, title = l.localErrorTitle) }
+                ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
+            ).let { if (it is ComposerNotice.TurnError) it.copy(detailsOpen = l.errorDetailsOpen) else it }
         val emptyChat = i.model?.items?.none { it is TranscriptItem.UserMessage } ?: true
+        // An open chat stays on its agent: this client cannot switch it, so the sheet offers no
+        // other provider to pick.
         val picker = ChatMapping.picker(agentKey, agentName, i.controls, i.entries, enabled = !viewOnly, emptyChat = emptyChat)
+            .let { it.copy(agents = it.agents.filter { agent -> agent.id == agentKey }) }
             .copy(
                 sheetOpen = l.pickerOpen,
                 path = l.pickerPath,
@@ -511,6 +592,7 @@ class ChatViewModel(
         const val READ_ONLY = "This agent cannot resume chats, so this chat is read only."
         const val SEND_FAILED = "The message was not sent."
         const val STOP_FAILED = "Couldn't stop the subagent"
+        const val SUBAGENT_GONE = "This subagent is not in the part of the chat loaded on this phone."
         const val TICK_MS = 1_000L
         const val STOP_CONFIRM_TIMEOUT_MS = 15_000L
 

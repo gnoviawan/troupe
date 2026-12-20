@@ -40,7 +40,7 @@ import dev.usetroupe.android.core.design.hairlineBottom
 /**
  * `MobileShellHeader` (`components/mobile/MobileShellHeader.tsx:81-230`): 56dp, 4dp gap, a 60%
  * bottom hairline; ☰, the title block (title + subtitle with a 12dp chevron), the attention pill,
- * ✎ new chat and ⋯ more, each a 44dp square. Icons draw at 16dp because the web `Button` clamps
+ * ✎ new chat and ⋯ more (with a chat on screen), each a 44dp square. Icons draw at 16dp because the web `Button` clamps
  * every svg to `size-4` (`ui/button.tsx:33`).
  */
 @Composable
@@ -130,12 +130,15 @@ fun MobileShellHeader(
             iconSize = 16.dp,
             enabled = state.canNewChat,
         )
-        TroupeIconButton(
-            icon = TroupeIcons.MoreHorizontal,
-            contentDescription = "More",
-            onClick = { onEvent(ShellEvent.OpenMoreSheet) },
-            iconSize = 16.dp,
-        )
+        // Every ⋯ row acts on the chat on screen, so with none there is no ⋯.
+        if (state.chatOnScreen) {
+            TroupeIconButton(
+                icon = TroupeIcons.MoreHorizontal,
+                contentDescription = "More",
+                onClick = { onEvent(ShellEvent.OpenMoreSheet) },
+                iconSize = 16.dp,
+            )
+        }
     }
 }
 

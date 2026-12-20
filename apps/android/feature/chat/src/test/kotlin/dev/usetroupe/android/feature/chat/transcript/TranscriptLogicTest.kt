@@ -189,6 +189,8 @@ class TranscriptLogicTest {
             sheetActions(user, notesEnabled = true),
         )
         assertEquals(listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.Edit), sheetActions(user, notesEnabled = false))
+        // A subagent's prompt has no composer to go back to: no Edit.
+        assertEquals(listOf(SheetAction.Copy, SheetAction.SelectText), sheetActions(user, notesEnabled = false, editEnabled = false))
         assertEquals(
             listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.SaveToNotes, SheetAction.Retry),
             sheetActions(reply, notesEnabled = true),

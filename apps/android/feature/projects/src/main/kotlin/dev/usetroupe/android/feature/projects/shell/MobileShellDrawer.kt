@@ -43,7 +43,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,9 +52,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -75,7 +71,6 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.fadeEnd
 import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.popoverAnchor
-import dev.usetroupe.android.core.design.troupeShadow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -241,7 +236,6 @@ fun MobileShellDrawerOverlay(
                 Column(Modifier.fillMaxSize().statusBarsPadding()) {
                     DrawerHeader(state = state, onEvent = onEvent)
                     DrawerHostRow(state = state, anchor = hostAnchor, onEvent = onEvent)
-                    DrawerSectionTrack()
                     DrawerSearch(
                         query = state.search,
                         onQueryChange = { onEvent(ShellEvent.SetSearch(it)) },
@@ -384,73 +378,6 @@ private fun DrawerHostRow(state: ShellUiState, anchor: PopoverAnchor, onEvent: (
     }
 }
 
-/** One section tab of the drawer's track (`SECTION_NAV`, `MobileShellDrawer.tsx:94-104`). */
-private enum class DrawerSection(val label: String, val icon: ImageVector, val onAndroid: Boolean) {
-    Chats("Chats", TroupeIcons.MessageSquare, onAndroid = true),
-    Terminals("Terminals", TroupeIcons.Terminal, onAndroid = false),
-    Editors("Editors", TroupeIcons.FileCode, onAndroid = false),
-    GitHub("GitHub", TroupeIcons.Github, onAndroid = false),
-}
-
-/**
- * The section track (`MobileShellDrawer.tsx:419-458`): four equal 44dp icon tabs in a `secondary`
- * pill with 4dp padding, the current one on `background` with `shadow-sm`. Chats is the only
- * section this app lists, so it is always current; the other three show where the PWA keeps them
- * but are disabled at half opacity rather than tappable with nothing behind them.
- */
-@Composable
-private fun DrawerSectionTrack() {
-    val colors = TroupeTheme.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .testTag("drawer-sections")
-            .padding(horizontal = 8.dp)
-            .padding(bottom = 8.dp)
-            .background(colors.secondary, TroupeRadii.Full)
-            .padding(4.dp)
-            .semantics { contentDescription = "Sections" },
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        DrawerSection.entries.forEach { section ->
-            val current = section == DrawerSection.Chats
-            Box(
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = 44.dp)
-                    .then(
-                        if (current) {
-                            Modifier.troupeShadow(TroupeTheme.shadows.sm, TroupeRadii.Full, fill = colors.background)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .alpha(if (section.onAndroid) 1f else DISABLED_ALPHA)
-                    .semantics {
-                        contentDescription = section.label
-                        if (current) selected = true
-                        if (!section.onAndroid) {
-                            disabled()
-                            stateDescription = "Not available on Android"
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    section.icon,
-                    contentDescription = null,
-                    tint = if (current) colors.foreground else colors.mutedForeground,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-    }
-}
-
-/** `disabled:opacity-50`, the web's disabled control. */
-private const val DISABLED_ALPHA = 0.5f
-
 /** The search field: 44dp, `secondary`, fully rounded, 16sp text, a 14dp glyph and a clear ✕. */
 @Composable
 private fun DrawerSearch(
@@ -558,7 +485,7 @@ private fun DrawerFooter(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
 /** A footer ghost icon button that shares the row's width, 44dp tall (`FOOTER_ICON_CLASS`). */
 @Composable
 private fun FooterIconButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,

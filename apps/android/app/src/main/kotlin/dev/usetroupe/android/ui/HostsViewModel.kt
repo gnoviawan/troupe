@@ -349,8 +349,13 @@ class HostsViewModel(
         }
     }
 
+    /** Cancel on the pending cover: another saved computer, or Add host when this is the only one. */
     private suspend fun pickOther(hostId: String) {
-        val other = hosts.hosts.value.orEmpty().firstOrNull { !it.archived && it.hostId != hostId } ?: return
+        val other = hosts.hosts.value.orEmpty().firstOrNull { !it.archived && it.hostId != hostId }
+        if (other == null) {
+            _nav.tryEmit(HostsNav.AddHost)
+            return
+        }
         hosts.open(other.hostId)
     }
 

@@ -10,7 +10,8 @@ import androidx.compose.ui.graphics.Color
 @Immutable
 class MarkdownActions(
     val onCopy: (String) -> Unit = {},
-    val onDownload: (fileName: String, content: String) -> Unit = { _, _ -> },
+    /** Saves a code block or table as a file; null hides the Download buttons (this app saves no files yet). */
+    val onDownload: ((fileName: String, content: String) -> Unit)? = null,
     /** An `https://` link or chip: the screen confirms before it opens. */
     val onExternalLink: (String) -> Unit = {},
     val onFilePath: (path: String, line: Int?) -> Unit = { _, _ -> },

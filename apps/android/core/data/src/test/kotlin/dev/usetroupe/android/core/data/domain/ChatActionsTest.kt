@@ -440,6 +440,24 @@ class ChatActionsTest {
     }
 
     @Test
+    fun `moving a queued prompt to the head sends it next`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val gate = PromptGate()
+        link.promptReply = { gate.await() }
+        val actions = actions(link)
+        runCurrent()
+        actions.submit(chat, agent, "first")
+        runCurrent()
+        actions.submit(chat, agent, "second")
+        val third = actions.submit(chat, agent, "third") as SubmitResult.Queued
+
+        actions.moveQueued(chat, third.id, 0)
+
+        assertEquals(listOf("third", "second"), actions.prompt(chat).value.queued.map { it.text })
+        gate.release()
+    }
+
+    @Test
     fun `a rename shows at once and keeps the title the host stored`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         val chats = chatList(link)

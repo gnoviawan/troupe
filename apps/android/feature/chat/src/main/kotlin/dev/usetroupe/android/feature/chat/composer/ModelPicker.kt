@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -373,36 +372,19 @@ private fun FadingText(text: String, style: TextStyle, color: Color) {
     Text(text, style = style, color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip, modifier = Modifier.fillMaxWidth().fadeEnd())
 }
 
-/** A model row with its star aside: 44dp wide, `Star` 16 (`MobileModelSheet.tsx:90-114`). */
+/**
+ * A model row (`MobileModelSheet.tsx:90-114`). The web's favourite star is left out: this app
+ * stores no favourites, so a star would toggle and forget.
+ */
 @Composable
 private fun ModelRow(model: ModelChoice, selected: Boolean, enabled: Boolean, onEvent: (ModelPickerEvent) -> Unit) {
-    val colors = TroupeTheme.colors
     SheetLikeRow(
         title = model.name,
         subtitle = model.description,
         selected = selected,
         enabled = enabled,
-        endPadding = 0.dp,
         onClick = { onEvent(ModelPickerEvent.SelectModel(model.id)) },
-    ) {
-        Box(
-            Modifier
-                .width(44.dp)
-                .heightIn(min = 48.dp)
-                .clickable(interactionSource = null, indication = null, role = Role.Button) {
-                    onEvent(ModelPickerEvent.ToggleFavorite(model.id, !model.favorite))
-                }
-                .semantics { contentDescription = if (model.favorite) "Remove from favorites" else "Add to favorites" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                TroupeIcons.Star,
-                contentDescription = null,
-                tint = if (model.favorite) colors.foreground else colors.mutedForeground.copy(alpha = 0.6f),
-                modifier = Modifier.size(16.dp),
-            )
-        }
-    }
+    )
 }
 
 /**
