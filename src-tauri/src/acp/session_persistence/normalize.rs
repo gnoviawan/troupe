@@ -903,3 +903,7 @@ mod skill_title_props_tests;
 #[cfg(test)]
 #[path = "normalize_subagent_props_tests.rs"]
 mod subagent_props_tests;
+
+#[cfg(test)]
+#[path = "normalize_fold_props_tests.rs"]
+mod fold_props_tests;
