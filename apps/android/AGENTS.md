@@ -27,7 +27,7 @@ The native Android client: Kotlin, Jetpack Compose, one activity, minSdk 26, JDK
 - Every dependency coordinate lives in `gradle/libs.versions.toml`.
 - Keep blocking I/O and heavy work off the main thread. A coroutine scope must not outlive its owner, and a flow collector must stop with its lifecycle.
 - Read Compose state in the narrowest scope that needs it. Lazy lists use stable keys.
-- Secrets (tokens, grants, pairing codes, device keys) live in Keystore-backed storage in `:core:data`. They never reach logs, crash reports, screenshots or plain `SharedPreferences`.
+- Secrets (tokens, grants, pairing codes, device keys) live in Keystore-backed storage (Keychain on iOS) in `:core:data`. They never reach logs, crash reports, screenshots or plain `SharedPreferences`.
 - Log connection steps through `ConnectionLog` in `:core:net`. Log what happened (route, status, stage, close code), never what a secret contained.
 
 ## Proof
