@@ -209,6 +209,21 @@ wire_enum! {
         // characters; `not_found` for an unknown chat.
         GetChatMcpServers = "get_chat_mcp_servers",
         SetChatMcpServers = "set_chat_mcp_servers",
+        // Crew (host-owned members and groups, `src-tauri/src/crew`): `list`
+        // `{}` reads the Crew view `{ version, members, groups, pausedUntil,
+        // roles, readOnly }`; every change answers the new view and sends it
+        // to each `crew` watcher. `member_upsert` `{ member, role? }` (role
+        // writes the member's ROLE.md), `member_let_go` `{ memberId }`,
+        // `group_upsert` `{ group }`, `group_delete` `{ groupId }`,
+        // `set_paused` `{ pausedUntil | null }`. A refused change is
+        // `VALIDATION_ERROR`, `not_found`, `CREW_READ_ONLY` or
+        // `CREW_WRITE_FAILED`.
+        CrewList = "crew_list",
+        CrewMemberUpsert = "crew_member_upsert",
+        CrewMemberLetGo = "crew_member_let_go",
+        CrewGroupUpsert = "crew_group_upsert",
+        CrewGroupDelete = "crew_group_delete",
+        CrewSetPaused = "crew_set_paused",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose
         // the Default `{ accountId }` → `{}` or a Project Account `{ projectId,
         // accountId | null, expectedAccountId? }` → `{ applied }`, where
@@ -444,6 +459,9 @@ wire_enum! {
         Ssh = "ssh",
         BrowserScreencast = "browser_screencast",
         ChatActivity = "chat_activity",
+        // The Crew view (host-wide, empty scope); state and every delta are
+        // the whole view.
+        Crew = "crew",
     }
 }
 

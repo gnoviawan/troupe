@@ -3468,6 +3468,12 @@
         "subagent_settings_set",
         "get_chat_mcp_servers",
         "set_chat_mcp_servers",
+        "crew_list",
+        "crew_member_upsert",
+        "crew_member_let_go",
+        "crew_group_upsert",
+        "crew_group_delete",
+        "crew_set_paused",
         "list_claude_accounts",
         "list_claude_usage",
         "set_default_claude_account",
@@ -3638,7 +3644,8 @@
         "terminals",
         "ssh",
         "browser_screencast",
-        "chat_activity"
+        "chat_activity",
+        "crew"
       ],
       "type": "string"
     },

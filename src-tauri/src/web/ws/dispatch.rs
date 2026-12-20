@@ -379,6 +379,13 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "stop_subagent" => handle_stop_subagent(id, &req.payload, acp).await,
         "subagent_settings_get" => handle_subagent_settings_get(id),
         "subagent_settings_set" => handle_subagent_settings_set(id, &req.payload),
+        // Crew: the host-owned record of members and groups (`crate::crew`).
+        "crew_list" => handle_crew_list(id),
+        "crew_member_upsert" => handle_crew_member_upsert(id, &req.payload),
+        "crew_member_let_go" => handle_crew_member_let_go(id, &req.payload),
+        "crew_group_upsert" => handle_crew_group_upsert(id, &req.payload),
+        "crew_group_delete" => handle_crew_group_delete(id, &req.payload),
+        "crew_set_paused" => handle_crew_set_paused(id, &req.payload),
         "set_mode" => handle_set_mode(id, &req.payload, acp).await,
         "set_model" => handle_set_model(id, &req.payload, acp).await,
         "set_config_option" => handle_set_config_option(id, &req.payload, acp).await,

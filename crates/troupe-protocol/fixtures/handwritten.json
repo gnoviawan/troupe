@@ -1969,6 +1969,688 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_list",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-1",
+      "type": "crew_list",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_member_upsert",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-2",
+      "type": "crew_member_upsert",
+      "payload": {
+        "member": {
+          "id": "ana",
+          "name": "Ana",
+          "avatar": "avatar-07",
+          "title": "Customer care",
+          "brain": {
+            "agentId": "claude-acp",
+            "model": null,
+            "mode": null,
+            "configOptions": {}
+          },
+          "approvals": "ask",
+          "fromProfile": null,
+          "worksIn": ["fixture-proj-a"],
+          "mcpServers": [],
+          "canAsk": [],
+          "notify": "needsMe",
+          "initiative": "suggest",
+          "paused": false
+        },
+        "role": "You answer customer email kindly.\n"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_member_let_go",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-3",
+      "type": "crew_member_let_go",
+      "payload": {
+        "memberId": "ben"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_group_upsert",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-4",
+      "type": "crew_group_upsert",
+      "payload": {
+        "group": {
+          "id": "front-desk",
+          "name": "Front desk",
+          "members": ["ana", "ben"],
+          "lead": "ana",
+          "brief": "Answer customers within a day.",
+          "hopCap": 3
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_group_delete",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-5",
+      "type": "crew_group_delete",
+      "payload": {
+        "groupId": "front-desk"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_set_paused",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-6",
+      "type": "crew_set_paused",
+      "payload": {
+        "pausedUntil": 1766106000000
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_list",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-1",
+      "ok": true,
+      "payload": {
+        "version": 1,
+        "members": [
+          {
+            "id": "ana",
+            "name": "Ana",
+            "avatar": "avatar-07",
+            "title": "Customer care",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": ["fixture-proj-a"],
+            "mcpServers": [],
+            "canAsk": [],
+            "notify": "needsMe",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102400000
+          },
+          {
+            "id": "ben",
+            "name": "Ben",
+            "avatar": null,
+            "title": "Bookkeeper",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": [],
+            "mcpServers": [],
+            "canAsk": ["ana"],
+            "notify": "all",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102460000
+          }
+        ],
+        "groups": [
+          {
+            "id": "front-desk",
+            "name": "Front desk",
+            "members": ["ana", "ben"],
+            "lead": "ana",
+            "brief": "Answer customers within a day.",
+            "hopCap": 3
+          }
+        ],
+        "pausedUntil": null,
+        "roles": {
+          "ana": "You answer customer email kindly.\n",
+          "ben": ""
+        },
+        "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_member_upsert",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-2",
+      "ok": true,
+      "payload": {
+        "version": 1,
+        "members": [
+          {
+            "id": "ana",
+            "name": "Ana",
+            "avatar": "avatar-07",
+            "title": "Customer care",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": ["fixture-proj-a"],
+            "mcpServers": [],
+            "canAsk": [],
+            "notify": "needsMe",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102400000
+          },
+          {
+            "id": "ben",
+            "name": "Ben",
+            "avatar": null,
+            "title": "Bookkeeper",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": [],
+            "mcpServers": [],
+            "canAsk": ["ana"],
+            "notify": "all",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102460000
+          }
+        ],
+        "groups": [
+          {
+            "id": "front-desk",
+            "name": "Front desk",
+            "members": ["ana", "ben"],
+            "lead": "ana",
+            "brief": "Answer customers within a day.",
+            "hopCap": 3
+          }
+        ],
+        "pausedUntil": null,
+        "roles": {
+          "ana": "You answer customer email kindly.\n",
+          "ben": ""
+        },
+        "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_member_let_go",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-3",
+      "ok": true,
+      "payload": {
+        "version": 1,
+        "members": [
+          {
+            "id": "ana",
+            "name": "Ana",
+            "avatar": "avatar-07",
+            "title": "Customer care",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": ["fixture-proj-a"],
+            "mcpServers": [],
+            "canAsk": [],
+            "notify": "needsMe",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102400000
+          }
+        ],
+        "groups": [
+          {
+            "id": "front-desk",
+            "name": "Front desk",
+            "members": ["ana"],
+            "lead": "ana",
+            "brief": "Answer customers within a day.",
+            "hopCap": 3
+          }
+        ],
+        "pausedUntil": null,
+        "roles": {
+          "ana": "You answer customer email kindly.\n"
+        },
+        "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_group_upsert",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-4",
+      "ok": true,
+      "payload": {
+        "version": 1,
+        "members": [
+          {
+            "id": "ana",
+            "name": "Ana",
+            "avatar": "avatar-07",
+            "title": "Customer care",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": ["fixture-proj-a"],
+            "mcpServers": [],
+            "canAsk": [],
+            "notify": "needsMe",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102400000
+          },
+          {
+            "id": "ben",
+            "name": "Ben",
+            "avatar": null,
+            "title": "Bookkeeper",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": [],
+            "mcpServers": [],
+            "canAsk": ["ana"],
+            "notify": "all",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102460000
+          }
+        ],
+        "groups": [
+          {
+            "id": "front-desk",
+            "name": "Front desk",
+            "members": ["ana", "ben"],
+            "lead": "ana",
+            "brief": "Answer customers within a day.",
+            "hopCap": 3
+          }
+        ],
+        "pausedUntil": null,
+        "roles": {
+          "ana": "You answer customer email kindly.\n",
+          "ben": ""
+        },
+        "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_group_delete",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-5",
+      "ok": true,
+      "payload": {
+        "version": 1,
+        "members": [
+          {
+            "id": "ana",
+            "name": "Ana",
+            "avatar": "avatar-07",
+            "title": "Customer care",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": ["fixture-proj-a"],
+            "mcpServers": [],
+            "canAsk": [],
+            "notify": "needsMe",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102400000
+          },
+          {
+            "id": "ben",
+            "name": "Ben",
+            "avatar": null,
+            "title": "Bookkeeper",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": [],
+            "mcpServers": [],
+            "canAsk": ["ana"],
+            "notify": "all",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102460000
+          }
+        ],
+        "groups": [],
+        "pausedUntil": null,
+        "roles": {
+          "ana": "You answer customer email kindly.\n",
+          "ben": ""
+        },
+        "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_set_paused",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-6",
+      "ok": true,
+      "payload": {
+        "version": 1,
+        "members": [
+          {
+            "id": "ana",
+            "name": "Ana",
+            "avatar": "avatar-07",
+            "title": "Customer care",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": ["fixture-proj-a"],
+            "mcpServers": [],
+            "canAsk": [],
+            "notify": "needsMe",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102400000
+          },
+          {
+            "id": "ben",
+            "name": "Ben",
+            "avatar": null,
+            "title": "Bookkeeper",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": [],
+            "mcpServers": [],
+            "canAsk": ["ana"],
+            "notify": "all",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102460000
+          }
+        ],
+        "groups": [
+          {
+            "id": "front-desk",
+            "name": "Front desk",
+            "members": ["ana", "ben"],
+            "lead": "ana",
+            "brief": "Answer customers within a day.",
+            "hopCap": 3
+          }
+        ],
+        "pausedUntil": 1766106000000,
+        "roles": {
+          "ana": "You answer customer email kindly.\n",
+          "ben": ""
+        },
+        "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.state",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/watch.rs handle_watch",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "",
+      "revision": {
+        "hostEpoch": "b1c572ea-d855-41f1-99b8-bf68415f970d",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "version": 1,
+        "members": [
+          {
+            "id": "ana",
+            "name": "Ana",
+            "avatar": "avatar-07",
+            "title": "Customer care",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": ["fixture-proj-a"],
+            "mcpServers": [],
+            "canAsk": [],
+            "notify": "needsMe",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102400000
+          },
+          {
+            "id": "ben",
+            "name": "Ben",
+            "avatar": null,
+            "title": "Bookkeeper",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": [],
+            "mcpServers": [],
+            "canAsk": ["ana"],
+            "notify": "all",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102460000
+          }
+        ],
+        "groups": [
+          {
+            "id": "front-desk",
+            "name": "Front desk",
+            "members": ["ana", "ben"],
+            "lead": "ana",
+            "brief": "Answer customers within a day.",
+            "hopCap": 3
+          }
+        ],
+        "pausedUntil": null,
+        "roles": {
+          "ana": "You answer customer email kindly.\n",
+          "ben": ""
+        },
+        "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.delta",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/mod.rs install",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "",
+      "revision": {
+        "hostEpoch": "b1c572ea-d855-41f1-99b8-bf68415f970d",
+        "n": 2
+      },
+      "delta": {
+        "version": 1,
+        "members": [
+          {
+            "id": "ana",
+            "name": "Ana",
+            "avatar": "avatar-07",
+            "title": "Customer care",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": ["fixture-proj-a"],
+            "mcpServers": [],
+            "canAsk": [],
+            "notify": "needsMe",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102400000
+          },
+          {
+            "id": "ben",
+            "name": "Ben",
+            "avatar": null,
+            "title": "Bookkeeper",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": [],
+            "mcpServers": [],
+            "canAsk": ["ana"],
+            "notify": "all",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102460000
+          }
+        ],
+        "groups": [
+          {
+            "id": "front-desk",
+            "name": "Front desk",
+            "members": ["ana", "ben"],
+            "lead": "ana",
+            "brief": "Answer customers within a day.",
+            "hopCap": 3
+          }
+        ],
+        "pausedUntil": 1766106000000,
+        "roles": {
+          "ana": "You answer customer email kindly.\n",
+          "ben": ""
+        },
+        "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "get_chat_mcp_servers",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/chat_mcp.rs handle_get_chat_mcp_servers",
