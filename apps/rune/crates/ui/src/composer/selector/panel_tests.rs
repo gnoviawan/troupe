@@ -31,19 +31,22 @@ impl Default for PanelState {
     }
 }
 
+/// The higher-ranked bound a field lens needs, as in `composer::edit_access`.
+fn edit_access<F: for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit>(f: F) -> F {
+    f
+}
+
 fn hooks() -> SelectorHooks<PanelState> {
+    let field = |f: fn(&mut PanelState) -> &mut TextEdit| {
+        Rc::new(edit_access(f)) as Rc<dyn for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit>
+    };
     SelectorHooks {
         act: Rc::new(|_, _, _| {}),
-        search_edit: Rc::new(|s: &mut PanelState| &mut s.search)
-            as Rc<dyn for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit>,
-        api_key_edit: Rc::new(|s: &mut PanelState| &mut s.api_key)
-            as Rc<dyn for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit>,
-        gateway_url_edit: Rc::new(|s: &mut PanelState| &mut s.gateway_url)
-            as Rc<dyn for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit>,
-        gateway_key_edit: Rc::new(|s: &mut PanelState| &mut s.gateway_key)
-            as Rc<dyn for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit>,
-        factory_key_edit: Rc::new(|s: &mut PanelState| &mut s.factory_key)
-            as Rc<dyn for<'a> Fn(&'a mut PanelState) -> &'a mut TextEdit>,
+        search_edit: field(|s| &mut s.search),
+        api_key_edit: field(|s| &mut s.api_key),
+        gateway_url_edit: field(|s| &mut s.gateway_url),
+        gateway_key_edit: field(|s| &mut s.gateway_key),
+        factory_key_edit: field(|s| &mut s.factory_key),
     }
 }
 
