@@ -56,3 +56,23 @@ fn hovering_the_project_menus_submenu_rows_opens_one_submenu_at_a_time() {
     assert!(open_subs(&rt).is_empty(), "resting on a plain row closes the open submenu");
     assert_eq!(rt.state.overlays.top(), Some(PROJECT_MENU), "and the project menu stays open");
 }
+
+/// QA 2026-12-20: on a right-click menu, closing one submenu (Move to group → Default shell)
+/// dropped the press point, so the still-open project menu jumped under the row's "…".
+#[test]
+fn swapping_submenus_keeps_a_right_click_menu_where_it_opened() {
+    let mut rt = project_menu();
+    let menu_at = |rt: &Runtime<State>| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some("project-menu-menu") && !e.exiting).expect("the project menu").rect
+    };
+    let before = menu_at(&rt);
+    let (shell, moves, settings) = (row_key(&rt, "Default shell"), row_key(&rt, "Move to group"), row_key(&rt, "Settings"));
+    rest_on(&mut rt, &moves);
+    rest_on(&mut rt, &shell);
+    assert_eq!(open_subs(&rt), [SHELL_MENU]);
+    rest_on(&mut rt, &settings);
+    assert!(open_subs(&rt).is_empty());
+    let after = menu_at(&rt);
+    assert_eq!((after[0], after[1]), (before[0], before[1]), "the menu stays at the press point");
+    assert!(rt.state.rail.at.is_some(), "the press point is kept while the project menu is open");
+}

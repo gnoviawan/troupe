@@ -283,7 +283,14 @@ impl State {
             }
             crate::ssh::HOST_MENU => self.ssh.host_menu = None,
             crate::worktree_switcher::ROW_MENU => self.session.worktrees.switcher.menu = None,
-            PROJECT_MENU | MOVE_MENU | SHELL_MENU => r.at = r.at.filter(|_| self.overlays.is_open(COLOUR)),
+            // The press point belongs to the project menu: a submenu closing under it (one
+            // submenu swapping for another) keeps it, or the open menu jumps to the row's "…".
+            PROJECT_MENU => r.at = r.at.filter(|_| self.overlays.is_open(COLOUR)),
+            MOVE_MENU | SHELL_MENU => {
+                if !self.overlays.is_open(PROJECT_MENU) {
+                    r.at = r.at.filter(|_| self.overlays.is_open(COLOUR));
+                }
+            }
             COLOUR => r.paint = None,
             NEW_PROJECT => self.new_project_reset(),
             crate::new_project::PICKER => self.folder_picker_closed(),
