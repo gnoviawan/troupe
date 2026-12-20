@@ -14,6 +14,7 @@
    "lastColumnTabByProject": {},
    "worktreePickByProject": {},
    "chatsHiddenByProject": {},
+   "quickChatsCollapsed": false,
    "status": "idle"
   },
   "steps": [
@@ -38,6 +39,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "idle"
     }
    },
@@ -62,6 +64,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "idle"
     }
    },
@@ -95,6 +98,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "idle"
     }
    },
@@ -120,7 +124,8 @@
        "gitHistoryDetailWidth": 400,
        "lastColumnTabByProject": {},
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": true
      },
@@ -143,6 +148,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -168,7 +174,8 @@
        "gitHistoryDetailWidth": 400,
        "lastColumnTabByProject": {},
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -185,6 +192,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -210,7 +218,8 @@
        "gitHistoryDetailWidth": 400,
        "lastColumnTabByProject": {},
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -227,6 +236,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -252,7 +262,8 @@
        "gitHistoryDetailWidth": 400,
        "lastColumnTabByProject": {},
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -269,6 +280,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -294,7 +306,8 @@
        "gitHistoryDetailWidth": 400,
        "lastColumnTabByProject": {},
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -311,6 +324,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -336,7 +350,8 @@
        "gitHistoryDetailWidth": 400,
        "lastColumnTabByProject": {},
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -353,6 +368,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -377,6 +393,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -402,7 +419,8 @@
        "gitHistoryDetailWidth": 400,
        "lastColumnTabByProject": {},
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -419,6 +437,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    }
@@ -439,6 +458,7 @@
    "lastColumnTabByProject": {},
    "worktreePickByProject": {},
    "chatsHiddenByProject": {},
+   "quickChatsCollapsed": false,
    "status": "idle"
   },
   "steps": [
@@ -468,6 +488,7 @@
          "p1": true,
          "p2": false
         },
+        "quickChatsCollapsed": "yes",
         "extra": 1
        }
       }
@@ -500,6 +521,7 @@
      "chatsHiddenByProject": {
       "p1": true
      },
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -531,7 +553,8 @@
        },
        "chatsHiddenByProject": {
         "p1": true
-       }
+       },
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -554,6 +577,7 @@
      "chatsHiddenByProject": {
       "p1": true
      },
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    }
@@ -574,6 +598,7 @@
    "lastColumnTabByProject": {},
    "worktreePickByProject": {},
    "chatsHiddenByProject": {},
+   "quickChatsCollapsed": false,
    "status": "idle"
   },
   "steps": [
@@ -606,7 +631,8 @@
        "gitHistoryDetailWidth": 400,
        "lastColumnTabByProject": {},
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      },
@@ -629,6 +655,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    }
@@ -649,6 +676,7 @@
    "lastColumnTabByProject": {},
    "worktreePickByProject": {},
    "chatsHiddenByProject": {},
+   "quickChatsCollapsed": false,
    "status": "idle"
   },
   "steps": [
@@ -687,7 +715,8 @@
         "p2": "github"
        },
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      },
@@ -713,6 +742,7 @@
      },
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    }
@@ -733,6 +763,7 @@
    "lastColumnTabByProject": {},
    "worktreePickByProject": {},
    "chatsHiddenByProject": {},
+   "quickChatsCollapsed": false,
    "status": "idle"
   },
   "steps": [
@@ -760,7 +791,8 @@
        "gitHistoryDetailWidth": 400,
        "lastColumnTabByProject": {},
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      },
@@ -783,6 +815,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    }
@@ -803,6 +836,7 @@
    "lastColumnTabByProject": {},
    "worktreePickByProject": {},
    "chatsHiddenByProject": {},
+   "quickChatsCollapsed": false,
    "status": "idle"
   },
   "steps": [
@@ -836,6 +870,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "unavailable"
     }
    },
@@ -860,6 +895,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "unavailable"
     }
    },
@@ -884,6 +920,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "unavailable"
     }
    }
@@ -904,6 +941,7 @@
    "lastColumnTabByProject": {},
    "worktreePickByProject": {},
    "chatsHiddenByProject": {},
+   "quickChatsCollapsed": false,
    "status": "idle"
   },
   "steps": [
@@ -940,6 +978,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "unavailable"
     }
    },
@@ -964,6 +1003,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "unavailable"
     }
    }
@@ -984,6 +1024,7 @@
    "lastColumnTabByProject": {},
    "worktreePickByProject": {},
    "chatsHiddenByProject": {},
+   "quickChatsCollapsed": false,
    "status": "idle"
   },
   "steps": [
@@ -1009,7 +1050,8 @@
        "gitHistoryDetailWidth": 400,
        "lastColumnTabByProject": {},
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": true
      },
@@ -1032,6 +1074,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -1060,7 +1103,8 @@
         "p1": "changes"
        },
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -1079,6 +1123,7 @@
      },
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -1106,6 +1151,7 @@
      },
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -1133,6 +1179,7 @@
      },
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -1160,6 +1207,7 @@
      },
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -1189,7 +1237,8 @@
         "p2": "github"
        },
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -1209,6 +1258,7 @@
      },
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -1240,7 +1290,8 @@
        "worktreePickByProject": {
         "p1": "/repo/wt"
        },
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -1262,6 +1313,7 @@
       "p1": "/repo/wt"
      },
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -1292,6 +1344,7 @@
       "p1": "/repo/wt"
      },
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -1321,7 +1374,8 @@
         "p2": "github"
        },
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -1341,6 +1395,7 @@
      },
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -1369,6 +1424,7 @@
      },
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -1400,7 +1456,8 @@
        "worktreePickByProject": {},
        "chatsHiddenByProject": {
         "p1": true
-       }
+       },
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -1422,6 +1479,7 @@
      "chatsHiddenByProject": {
       "p1": true
      },
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -1454,7 +1512,8 @@
        "chatsHiddenByProject": {
         "p1": true,
         "p2": true
-       }
+       },
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -1477,6 +1536,7 @@
       "p1": true,
       "p2": true
      },
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    },
@@ -1508,7 +1568,8 @@
        "worktreePickByProject": {},
        "chatsHiddenByProject": {
         "p2": true
-       }
+       },
+       "quickChatsCollapsed": false
       },
       "immediate": false
      }
@@ -1530,6 +1591,199 @@
      "chatsHiddenByProject": {
       "p2": true
      },
+     "quickChatsCollapsed": false,
+     "status": "ready"
+    }
+   },
+   {
+    "event": {
+     "action": "setQuickChatsCollapsed",
+     "args": [
+      true
+     ]
+    },
+    "ids": [],
+    "effects": [
+     {
+      "kind": "writeShellLayout",
+      "record": {
+       "version": 3,
+       "railExpanded": true,
+       "railWidth": 248,
+       "sidePanelVisible": false,
+       "sidePanelWidth": 340,
+       "sshSectionVisible": true,
+       "sshSectionHeight": 140,
+       "gitHistoryDetailWidth": 400,
+       "lastColumnTabByProject": {
+        "p1": "changes",
+        "p2": "github"
+       },
+       "worktreePickByProject": {},
+       "chatsHiddenByProject": {
+        "p2": true
+       },
+       "quickChatsCollapsed": true
+      },
+      "immediate": false
+     }
+    ],
+    "state": {
+     "version": 3,
+     "railExpanded": true,
+     "railWidth": 248,
+     "sidePanelVisible": false,
+     "sidePanelWidth": 340,
+     "sshSectionVisible": true,
+     "sshSectionHeight": 140,
+     "gitHistoryDetailWidth": 400,
+     "lastColumnTabByProject": {
+      "p1": "changes",
+      "p2": "github"
+     },
+     "worktreePickByProject": {},
+     "chatsHiddenByProject": {
+      "p2": true
+     },
+     "quickChatsCollapsed": true,
+     "status": "ready"
+    }
+   },
+   {
+    "event": {
+     "action": "setQuickChatsCollapsed",
+     "args": [
+      false
+     ]
+    },
+    "ids": [],
+    "effects": [
+     {
+      "kind": "writeShellLayout",
+      "record": {
+       "version": 3,
+       "railExpanded": true,
+       "railWidth": 248,
+       "sidePanelVisible": false,
+       "sidePanelWidth": 340,
+       "sshSectionVisible": true,
+       "sshSectionHeight": 140,
+       "gitHistoryDetailWidth": 400,
+       "lastColumnTabByProject": {
+        "p1": "changes",
+        "p2": "github"
+       },
+       "worktreePickByProject": {},
+       "chatsHiddenByProject": {
+        "p2": true
+       },
+       "quickChatsCollapsed": false
+      },
+      "immediate": false
+     }
+    ],
+    "state": {
+     "version": 3,
+     "railExpanded": true,
+     "railWidth": 248,
+     "sidePanelVisible": false,
+     "sidePanelWidth": 340,
+     "sshSectionVisible": true,
+     "sshSectionHeight": 140,
+     "gitHistoryDetailWidth": 400,
+     "lastColumnTabByProject": {
+      "p1": "changes",
+      "p2": "github"
+     },
+     "worktreePickByProject": {},
+     "chatsHiddenByProject": {
+      "p2": true
+     },
+     "quickChatsCollapsed": false,
+     "status": "ready"
+    }
+   },
+   {
+    "event": {
+     "action": "setQuickChatsCollapsed",
+     "args": [
+      true
+     ]
+    },
+    "ids": [],
+    "effects": [
+     {
+      "kind": "writeShellLayout",
+      "record": {
+       "version": 3,
+       "railExpanded": true,
+       "railWidth": 248,
+       "sidePanelVisible": false,
+       "sidePanelWidth": 340,
+       "sshSectionVisible": true,
+       "sshSectionHeight": 140,
+       "gitHistoryDetailWidth": 400,
+       "lastColumnTabByProject": {
+        "p1": "changes",
+        "p2": "github"
+       },
+       "worktreePickByProject": {},
+       "chatsHiddenByProject": {
+        "p2": true
+       },
+       "quickChatsCollapsed": true
+      },
+      "immediate": false
+     }
+    ],
+    "state": {
+     "version": 3,
+     "railExpanded": true,
+     "railWidth": 248,
+     "sidePanelVisible": false,
+     "sidePanelWidth": 340,
+     "sshSectionVisible": true,
+     "sshSectionHeight": 140,
+     "gitHistoryDetailWidth": 400,
+     "lastColumnTabByProject": {
+      "p1": "changes",
+      "p2": "github"
+     },
+     "worktreePickByProject": {},
+     "chatsHiddenByProject": {
+      "p2": true
+     },
+     "quickChatsCollapsed": true,
+     "status": "ready"
+    }
+   },
+   {
+    "event": {
+     "action": "setQuickChatsCollapsed",
+     "args": [
+      "yes"
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "version": 3,
+     "railExpanded": true,
+     "railWidth": 248,
+     "sidePanelVisible": false,
+     "sidePanelWidth": 340,
+     "sshSectionVisible": true,
+     "sshSectionHeight": 140,
+     "gitHistoryDetailWidth": 400,
+     "lastColumnTabByProject": {
+      "p1": "changes",
+      "p2": "github"
+     },
+     "worktreePickByProject": {},
+     "chatsHiddenByProject": {
+      "p2": true
+     },
+     "quickChatsCollapsed": true,
      "status": "ready"
     }
    },
@@ -1560,7 +1814,8 @@
        "worktreePickByProject": {},
        "chatsHiddenByProject": {
         "p2": true
-       }
+       },
+       "quickChatsCollapsed": true
       },
       "immediate": false
      }
@@ -1582,6 +1837,7 @@
      "chatsHiddenByProject": {
       "p2": true
      },
+     "quickChatsCollapsed": true,
      "status": "ready"
     }
    },
@@ -1611,6 +1867,7 @@
      "chatsHiddenByProject": {
       "p2": true
      },
+     "quickChatsCollapsed": true,
      "status": "ready"
     }
    },
@@ -1641,7 +1898,8 @@
        "worktreePickByProject": {},
        "chatsHiddenByProject": {
         "p2": true
-       }
+       },
+       "quickChatsCollapsed": true
       },
       "immediate": false
      }
@@ -1663,6 +1921,7 @@
      "chatsHiddenByProject": {
       "p2": true
      },
+     "quickChatsCollapsed": true,
      "status": "ready"
     }
    },
@@ -1693,7 +1952,8 @@
        "worktreePickByProject": {},
        "chatsHiddenByProject": {
         "p2": true
-       }
+       },
+       "quickChatsCollapsed": true
       },
       "immediate": false
      }
@@ -1715,6 +1975,7 @@
      "chatsHiddenByProject": {
       "p2": true
      },
+     "quickChatsCollapsed": true,
      "status": "ready"
     }
    }
@@ -1735,6 +1996,7 @@
    "lastColumnTabByProject": {},
    "worktreePickByProject": {},
    "chatsHiddenByProject": {},
+   "quickChatsCollapsed": false,
    "status": "idle"
   },
   "steps": [
@@ -1761,7 +2023,8 @@
         },
         "chatsHiddenByProject": {
          "p1": true
-        }
+        },
+        "quickChatsCollapsed": true
        }
       }
      ]
@@ -1794,6 +2057,7 @@
      "chatsHiddenByProject": {
       "p1": true
      },
+     "quickChatsCollapsed": true,
      "status": "ready"
     }
    },
@@ -1821,7 +2085,8 @@
         "p2": "github"
        },
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": true
       },
       "immediate": false
      },
@@ -1848,6 +2113,7 @@
      },
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": true,
      "status": "ready"
     }
    },
@@ -1883,6 +2149,7 @@
      },
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": true,
      "status": "ready"
     }
    }
@@ -1903,6 +2170,7 @@
    "lastColumnTabByProject": {},
    "worktreePickByProject": {},
    "chatsHiddenByProject": {},
+   "quickChatsCollapsed": false,
    "status": "idle"
   },
   "steps": [
@@ -1936,6 +2204,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "idle"
     }
    },
@@ -1962,7 +2231,8 @@
         },
         "chatsHiddenByProject": {
          "p1": true
-        }
+        },
+        "quickChatsCollapsed": true
        }
       }
      ]
@@ -1984,7 +2254,8 @@
         "p2": "github"
        },
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": true
       },
       "immediate": false
      },
@@ -2009,6 +2280,7 @@
      },
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": true,
      "status": "ready"
     }
    }
@@ -2029,6 +2301,7 @@
    "lastColumnTabByProject": {},
    "worktreePickByProject": {},
    "chatsHiddenByProject": {},
+   "quickChatsCollapsed": false,
    "status": "idle"
   },
   "steps": [
@@ -2062,6 +2335,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "idle"
     }
    },
@@ -2087,7 +2361,8 @@
        "gitHistoryDetailWidth": 400,
        "lastColumnTabByProject": {},
        "worktreePickByProject": {},
-       "chatsHiddenByProject": {}
+       "chatsHiddenByProject": {},
+       "quickChatsCollapsed": false
       },
       "immediate": true
      },
@@ -2110,6 +2385,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "ready"
     }
    }
@@ -2130,6 +2406,7 @@
    "lastColumnTabByProject": {},
    "worktreePickByProject": {},
    "chatsHiddenByProject": {},
+   "quickChatsCollapsed": false,
    "status": "idle"
   },
   "steps": [
@@ -2163,6 +2440,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "idle"
     }
    },
@@ -2196,6 +2474,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "unavailable"
     }
    },
@@ -2229,6 +2508,7 @@
      "lastColumnTabByProject": {},
      "worktreePickByProject": {},
      "chatsHiddenByProject": {},
+     "quickChatsCollapsed": false,
      "status": "unavailable"
     }
    }

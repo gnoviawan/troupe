@@ -1,7 +1,7 @@
 /**
  * Shell-layout store (shell revamp AD-4, CAP-16/CAP-18): the one persisted
- * owner of rail, side panel, SSH section and Git History detail layout plus the per-project
- * last column tab and worktree pick.
+ * owner of rail, side panel, SSH section and Git History detail layout plus the Quick chats
+ * fold, the per-project last column tab and worktree pick.
  *
  * Persistence runs only through `persistenceApi` under `PersistenceKeys.shellLayout`
  * (the host store on every surface). A hydration gate protects the saved
@@ -65,6 +65,8 @@ interface ShellLayoutState extends ShellLayoutRecord {
   setWorktreePick: (projectId: string, path: string | null) => void
   /** Collapses or expands the chat list under a project's Rail row. */
   setProjectChatsHidden: (projectId: string, hidden: boolean) => void
+  /** Collapses or expands the Quick chats section on this device. */
+  setQuickChatsCollapsed: (collapsed: boolean) => void
   /** Drops everything remembered for a Project that no longer exists. */
   removeProject: (projectId: string) => Promise<void>
 }
@@ -92,7 +94,8 @@ function snapshotOf(state: ShellLayoutRecord): ShellLayoutRecord {
     gitHistoryDetailWidth: state.gitHistoryDetailWidth,
     lastColumnTabByProject: { ...state.lastColumnTabByProject },
     worktreePickByProject: { ...state.worktreePickByProject },
-    chatsHiddenByProject: { ...state.chatsHiddenByProject }
+    chatsHiddenByProject: { ...state.chatsHiddenByProject },
+    quickChatsCollapsed: state.quickChatsCollapsed
   }
 }
 
@@ -298,6 +301,10 @@ export const useShellLayoutStore = create<ShellLayoutState>((_set, get) => ({
         : withoutKey(state.chatsHiddenByProject, projectId)
     }))
   },
+  setQuickChatsCollapsed: (collapsed) => {
+    if (typeof collapsed !== 'boolean') return
+    mutate('setQuickChatsCollapsed', () => ({ quickChatsCollapsed: collapsed }))
+  },
 
   removeProject: async (projectId) => {
     if (!projectId || projectId === '__proto__') return
@@ -363,3 +370,5 @@ export const useWorktreePick = (projectId: string): string | undefined =>
   useShellLayoutStore((state) => state.worktreePickByProject[projectId])
 export const useProjectChatsHidden = (projectId: string): boolean =>
   useShellLayoutStore((state) => state.chatsHiddenByProject[projectId] === true)
+export const useQuickChatsCollapsed = (): boolean =>
+  useShellLayoutStore((state) => state.quickChatsCollapsed)

@@ -82,7 +82,8 @@ describe('shell-layout-store', () => {
         sshSectionHeight: 140,
         gitHistoryDetailWidth: 400,
         lastColumnTabByProject: {},
-        worktreePickByProject: {}
+        worktreePickByProject: {},
+        quickChatsCollapsed: false
       })
     })
   })
@@ -106,12 +107,14 @@ describe('shell-layout-store', () => {
         railWidth: '300',
         sidePanelWidth: Number.NaN,
         railExpanded: 'yes',
-        sidePanelVisible: 1
+        sidePanelVisible: 1,
+        quickChatsCollapsed: 'yes'
       })
       expect(record.railWidth).toBe(248)
       expect(record.sidePanelWidth).toBe(340)
       expect(record.railExpanded).toBe(true)
       expect(record.sidePanelVisible).toBe(false)
+      expect(record.quickChatsCollapsed).toBe(false)
     })
 
     it('drops invalid map entries, SSH and the retired chats view, and unknown fields', () => {
@@ -329,7 +332,8 @@ describe('shell-layout-store', () => {
         gitHistoryDetailWidth: 400,
         lastColumnTabByProject: {},
         worktreePickByProject: { p1: 'c:/repo/.termul/worktrees/feat' },
-        chatsHiddenByProject: {}
+        chatsHiddenByProject: {},
+        quickChatsCollapsed: false
       })
       expect(mockWriteDebounced).not.toHaveBeenCalled()
       const message = mockLog.mock.calls.map(([payload]) => payload.message).join('\n')
@@ -441,6 +445,21 @@ describe('shell-layout-store', () => {
       )
       state().setProjectChatsHidden('p1', false)
       expect(state().chatsHiddenByProject).toEqual({})
+    })
+
+    it('collapses and expands Quick chats on this device', () => {
+      state().setQuickChatsCollapsed(true)
+      expect(state().quickChatsCollapsed).toBe(true)
+      expect(mockWriteDebounced).toHaveBeenLastCalledWith(
+        PersistenceKeys.shellLayout,
+        expect.objectContaining({ quickChatsCollapsed: true })
+      )
+      state().setQuickChatsCollapsed(false)
+      expect(state().quickChatsCollapsed).toBe(false)
+      expect(mockWriteDebounced).toHaveBeenLastCalledWith(
+        PersistenceKeys.shellLayout,
+        expect.objectContaining({ quickChatsCollapsed: false })
+      )
     })
 
     it('logs a failed persist without throwing', async () => {

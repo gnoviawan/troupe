@@ -1,6 +1,7 @@
 //! The shell's layout record: rail and side-panel sizes and visibility, the SSH
-//! section, the Git History detail width, and per project the side panel's last
-//! view, the worktree pick and whether the rail hides the project's chats.
+//! section, the Git History detail width, whether Quick chats are folded, and per
+//! project the side panel's last view, the worktree pick and whether the rail hides
+//! the project's chats.
 //! Port of `src/renderer/stores/shell-layout-store.ts` over
 //! `lib/shell-layout-record.ts`.
 //!
@@ -113,6 +114,8 @@ pub struct Record {
     pub worktree_pick_by_project: BTreeMap<String, String>,
     /// Only `true` is stored.
     pub chats_hidden_by_project: BTreeMap<String, bool>,
+    /// The Quick chats section is collapsed on this device.
+    pub quick_chats_collapsed: bool,
 }
 
 impl Default for Record {
@@ -130,6 +133,7 @@ impl Default for Record {
             last_column_tab_by_project: BTreeMap::new(),
             worktree_pick_by_project: BTreeMap::new(),
             chats_hidden_by_project: BTreeMap::new(),
+            quick_chats_collapsed: false,
         }
     }
 }
@@ -193,6 +197,7 @@ pub enum Event {
     SetLastColumnTab(String, Value),
     SetWorktreePick(String, Option<Value>),
     SetProjectChatsHidden(String, Value),
+    SetQuickChatsCollapsed(Value),
     RemoveProject(String),
 }
 
@@ -248,6 +253,7 @@ pub fn sanitize(raw: &Value) -> Record {
         chats_hidden_by_project: sanitize_map(raw.get("chatsHiddenByProject"), |v| {
             (v == &Value::Bool(true)).then_some(true)
         }),
+        quick_chats_collapsed: flag("quickChatsCollapsed", defaults.quick_chats_collapsed),
     }
 }
 
@@ -471,6 +477,11 @@ pub fn step(state: &mut State, event: Event) -> Vec<Effect> {
                         r.chats_hidden_by_project.remove(&project_id);
                     }
                 });
+            }
+        }
+        Event::SetQuickChatsCollapsed(collapsed) => {
+            if let Some(collapsed) = collapsed.as_bool() {
+                mutate(state, fx, |r| r.quick_chats_collapsed = collapsed);
             }
         }
         Event::RemoveProject(project_id) => {

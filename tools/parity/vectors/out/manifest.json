@@ -95,8 +95,8 @@
     },
     "shell-layout": {
       "sources": {
-        "src/renderer/stores/shell-layout-store.ts": "b3b21628023f847158ed5958d57d8af006b5644d",
-        "src/renderer/lib/shell-layout-record.ts": "94edc3c7032e9d469e3507a5eb71850f7bcb8004",
+        "src/renderer/stores/shell-layout-store.ts": "552912453c81712903ba26f4fa88387e7dc3a9a8",
+        "src/renderer/lib/shell-layout-record.ts": "68f941fb56c88d771ee23c7aa17d9d236e989455",
         "src/renderer/lib/shell-layout-migration.ts": "b4206d6a3565e40b7fec7e4b328225cbe8eea610"
       },
       "vectors": [

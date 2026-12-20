@@ -27,7 +27,8 @@ const SAVED = {
   gitHistoryDetailWidth: 400,
   lastColumnTabByProject: { p1: 'changes', p2: 'github' },
   worktreePickByProject: { p1: '/repo/wt' },
-  chatsHiddenByProject: { p1: true }
+  chatsHiddenByProject: { p1: true },
+  quickChatsCollapsed: true
 }
 
 /** Mirrors the cases of `stores/shell-layout-store.test.ts` that need no legacy source. */
@@ -62,6 +63,7 @@ export const shellLayoutScenarios: Scenario[] = [
           lastColumnTabByProject: { p1: 'changes', p2: 'ssh', p3: 'chats', '': 'explorer' },
           worktreePickByProject: { p1: '/x', p2: '' },
           chatsHiddenByProject: { p1: true, p2: false },
+          quickChatsCollapsed: 'yes',
           extra: 1
         }
       }),
@@ -115,6 +117,10 @@ export const shellLayoutScenarios: Scenario[] = [
       ev('setProjectChatsHidden', 'p1', true),
       ev('setProjectChatsHidden', 'p2', true),
       ev('setProjectChatsHidden', 'p1', false),
+      ev('setQuickChatsCollapsed', true),
+      ev('setQuickChatsCollapsed', false),
+      ev('setQuickChatsCollapsed', true),
+      ev('setQuickChatsCollapsed', 'yes'),
       ev('setSshSectionVisible', false),
       ev('setSshSectionVisible', 1),
       ev('setSshSectionHeight', 10),

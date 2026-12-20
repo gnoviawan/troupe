@@ -52,6 +52,8 @@ export interface ShellLayoutRecord {
   worktreePickByProject: Record<string, string>
   /** Projects whose chat list under the Rail row is collapsed (only `true` is stored). */
   chatsHiddenByProject: Record<string, true>
+  /** The Quick chats section is collapsed on this device. */
+  quickChatsCollapsed: boolean
 }
 
 export function defaultShellLayoutRecord(): ShellLayoutRecord {
@@ -67,7 +69,8 @@ export function defaultShellLayoutRecord(): ShellLayoutRecord {
     gitHistoryDetailWidth: SHELL_LAYOUT_BOUNDS.gitHistoryDetailWidth.default,
     lastColumnTabByProject: {},
     worktreePickByProject: {},
-    chatsHiddenByProject: {}
+    chatsHiddenByProject: {},
+    quickChatsCollapsed: false
   }
 }
 
@@ -133,6 +136,7 @@ export function sanitizeShellLayout(raw: unknown): ShellLayoutRecord {
     ),
     lastColumnTabByProject: sanitizeMap(raw.lastColumnTabByProject, isShellLastColumnTab),
     worktreePickByProject: sanitizeMap(raw.worktreePickByProject, isNonEmptyString),
-    chatsHiddenByProject: sanitizeMap(raw.chatsHiddenByProject, isTrue)
+    chatsHiddenByProject: sanitizeMap(raw.chatsHiddenByProject, isTrue),
+    quickChatsCollapsed: booleanOr(raw.quickChatsCollapsed, defaults.quickChatsCollapsed)
   }
 }
