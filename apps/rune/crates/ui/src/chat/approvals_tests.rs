@@ -28,8 +28,9 @@ fn forgetting_a_question_clears_its_picks_text_and_fold() {
     assert!(picks.other_of("q-1").is_none(), "the typed answer goes");
 }
 
-/// The command a permission asks for truncates inside its card instead of widening the card
-/// or painting past it. The command here is far wider than the 300 pt column the reporter measured.
+/// The command a permission asks for wraps inside its card, as React's `break-all` code element
+/// does, instead of widening the card or painting past it. The command here is far wider than the
+/// 300 pt column the reporter measured.
 #[test]
 fn a_long_permission_command_stays_inside_a_narrow_card() {
     use model::acp;
@@ -142,6 +143,11 @@ fn a_long_permission_command_stays_inside_a_narrow_card() {
         .collect();
     assert!(!command_texts.is_empty(), "the command text draws");
     for e in command_texts {
+        assert!(
+            e.rect[3] > 20.0,
+            "the command wraps onto more than one line instead of staying one long row: {:?}",
+            e.rect
+        );
         assert!(
             e.rect[0] + e.rect[2] <= card[0] + card[2] + 0.5,
             "the command stays inside its card: text {:?} rect {:?} card {card:?}",

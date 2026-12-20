@@ -133,7 +133,9 @@ pub fn selector_panel<S: 'static>(
                     ))
                     .font(sans(12.0, 400.0, 16.0))
                     .color(c.muted_foreground)
-                    .wrap(),
+                    .wrap_anywhere()
+                    .shrink()
+                    .min_w(0.0),
                 ),
         );
     }

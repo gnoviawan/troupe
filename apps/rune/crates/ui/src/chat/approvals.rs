@@ -148,16 +148,18 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         .gap(4.0)
         .items_center()
         .flex_wrap()
-        .child(text(lead).font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground).wrap().min_w(0.0))
+        .child(text(lead).font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground).wrap_anywhere().shrink().min_w(0.0))
         .child(
             row()
                 .min_w(0.0)
+                .max_w_full()
+                .shrink()
                 .px(6.0)
                 .py(2.0)
                 .radius(4.0)
                 .border(1.0, c.border.alpha(0.5))
                 .fill(c.muted.alpha(0.6))
-                .child(text(title).font(mono(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0)),
+                .child(text(title).font(mono(12.0, 400.0, 16.0)).color(c.foreground).wrap_anywhere().shrink().min_w(0.0)),
         )
         .child(text(end).font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground));
     let mut heading = row().min_w(0.0).gap(6.0).items_center().child(text("Approval needed").font(sans(12.0, 600.0, 20.0)).color(c.foreground));
@@ -190,6 +192,7 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         .child(
             col()
                 .grow(1.0)
+                .shrink()
                 .min_w(0.0)
                 .gap(2.0)
                 .child(heading)
