@@ -85,7 +85,7 @@ pub(super) fn run_agent(
     // completion cleanup runs. Remove every surviving session's auth, cache,
     // and route so stale MCP children cannot target a later session.
     for session_id in &active_sessions {
-        host_plan_server.unregister_session(session_id);
+        host_plan_server.unregister_session(&agent_id.0, session_id);
     }
     for permission in leaked {
         let _ = permission.responder.respond(RequestPermissionResponse::new(

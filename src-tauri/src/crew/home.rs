@@ -118,8 +118,14 @@ impl CrewHomes {
     ) -> Result<bool, atomic_file::ReplaceError> {
         let home = self.checked_home(id)?;
         let memory_path = home.join(MEMORY_FILE);
-        if !memory_path.exists() {
-            atomic_file::replace(&memory_path, b"")?;
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&memory_path)
+        {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
         }
         let role_path = home.join(ROLE_FILE);
         match role {
@@ -146,6 +152,19 @@ impl CrewHomes {
                 RoleText::default()
             }
         }
+    }
+
+    /// The real path of the member's existing home, for removing it.
+    /// Refused like [`Self::checked_home`], and also when the crew root
+    /// itself is a link or a file, so nothing outside Crew is removed.
+    pub fn removable_home(&self, id: &MemberId) -> io::Result<PathBuf> {
+        if !std::fs::symlink_metadata(&self.root)?.is_dir() {
+            return Err(io::Error::other(format!(
+                "{} is a link or a file, not a folder",
+                self.root.display()
+            )));
+        }
+        contained(&self.home_dir(id), &std::fs::canonicalize(&self.root)?)
     }
 
     /// A free name below `.let-go/` for the member's folder, or `None`
@@ -180,18 +199,26 @@ impl CrewHomes {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
-        let parked_root = contained(&parked_root, &root)?;
-        std::fs::rename(self.home_dir(id), parked_root.join(name))?;
+        contained(&parked_root, &root)?;
+        let home_real = contained(&self.home_dir(id), &root)?;
+        let parked_real = contained(&parked_root, &root)?;
+        std::fs::rename(home_real, parked_real.join(name))?;
         self.sync_parked()
     }
 
-    /// The names of the folders under `.let-go/`; none when it is missing.
+    /// The names of the folders under `.let-go/`; none when it is missing,
+    /// a link, or not a folder.
     pub fn parked_names(&self) -> io::Result<Vec<String>> {
-        let entries = match std::fs::read_dir(self.root.join(LET_GO_DIR)) {
-            Ok(entries) => entries,
+        let parked_root = self.root.join(LET_GO_DIR);
+        let metadata = match std::fs::symlink_metadata(&parked_root) {
+            Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
+        if !metadata.is_dir() {
+            return Ok(Vec::new());
+        }
+        let entries = std::fs::read_dir(&parked_root)?;
         let mut names = Vec::new();
         for entry in entries {
             if let Ok(name) = entry?.file_name().into_string() {
@@ -208,7 +235,9 @@ impl CrewHomes {
 }
 
 /// Whether `name` is a let-go folder name this build makes for `id`:
-/// `<id>-<digits>` with an optional `-<digits>` suffix.
+/// `<id>-<digits>` with an optional `-<digits>` suffix. The stamp has no
+/// minimum length, so `ana-2-17` is a name for both `ana` and `ana-2`: each
+/// is kept from being hired again.
 #[must_use]
 pub fn is_parked_name(id: &MemberId, name: &str) -> bool {
     name.len() <= MAX_PARKED_NAME_BYTES
@@ -223,6 +252,24 @@ pub fn is_parked_name(id: &MemberId, name: &str) -> bool {
                     && parts.next().is_none_or(numeric)
                     && parts.next().is_none()
             })
+}
+
+/// Whether a let-go folder (or a record naming one) called `name` keeps
+/// `id` from being hired again. A name that is no let-go name for any id
+/// blocks every id it starts with, so a folder whose owner cannot be told
+/// is never handed to a new hire.
+#[must_use]
+pub fn parked_name_blocks(id: &MemberId, name: &str) -> bool {
+    let starts_with_id = name
+        .strip_prefix(id.as_str())
+        .is_some_and(|rest| rest.starts_with('-'));
+    starts_with_id && (is_parked_name(id, name) || !has_parked_owner(name))
+}
+
+/// Whether `name` is a let-go name for some valid member id.
+fn has_parked_owner(name: &str) -> bool {
+    name.match_indices('-')
+        .any(|(at, _)| MemberId::parse(&name[..at]).is_ok_and(|owner| is_parked_name(&owner, name)))
 }
 
 /// `path` as its real path when it is a real folder (not a link) whose
@@ -284,3 +331,7 @@ fn open_regular(path: &Path) -> io::Result<std::fs::File> {
     }
     Ok(file)
 }
+
+#[cfg(test)]
+#[path = "home_tests.rs"]
+mod home_tests;

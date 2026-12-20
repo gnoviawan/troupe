@@ -171,9 +171,10 @@ pub(super) fn copy_aside(path: &Path, bytes: &[u8], tag: &str) -> io::Result<Pat
     ))
 }
 
-/// Check every member and group with the upsert rules and every pending
-/// move against the paths this build makes. Answers the kept record and
-/// one line per dropped entry.
+/// Check every member and group with the upsert rules, and every pending
+/// move and let-go chat for its member id. An entry is never dropped for a
+/// let-go folder name this build would not make: it keeps its id from being
+/// hired again. Answers the kept record and one line per dropped entry.
 pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
     let mut dropped = Vec::new();
     let mut seen = BTreeSet::new();
@@ -266,14 +267,9 @@ pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
 }
 
 fn check_retained(retained: &RetainedChat, state: &CrewState) -> Result<(), String> {
-    let id = MemberId::parse(&retained.member_id).map_err(|error| error.to_string())?;
+    MemberId::parse(&retained.member_id).map_err(|error| error.to_string())?;
     if retained.chat_id.is_empty() || retained.chat_id.len() > MAX_CHAT_ID_BYTES {
         return Err("chatId is empty or too long".into());
-    }
-    if let Some(home) = &retained.home {
-        if !is_parked_name(&id, home) {
-            return Err(format!("home is not a {LET_GO_DIR} folder for the member"));
-        }
     }
     if state
         .members
@@ -289,17 +285,9 @@ fn check_retained(retained: &RetainedChat, state: &CrewState) -> Result<(), Stri
 const MAX_CHAT_ID_BYTES: usize = 200;
 
 fn check_move(pending: &PendingMove, state: &CrewState) -> Result<(), String> {
-    let id = MemberId::parse(&pending.id).map_err(|error| error.to_string())?;
+    MemberId::parse(&pending.id).map_err(|error| error.to_string())?;
     if pending.from != pending.id {
         return Err("from is not the member id".into());
-    }
-    let parked = pending
-        .to
-        .strip_prefix(LET_GO_DIR)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .filter(|name| is_parked_name(&id, name));
-    if parked.is_none() {
-        return Err(format!("to is not a {LET_GO_DIR} folder for the member"));
     }
     if state.member(&pending.id).is_some() {
         return Err("the member is still on the crew".into());
@@ -322,7 +310,10 @@ pub(super) fn settle_moves(moves: &mut Vec<PendingMove>, homes: &CrewHomes) -> b
             .and_then(|rest| rest.strip_prefix('/'))
             .filter(|name| is_parked_name(&id, name))
         else {
-            return false;
+            log::warn!(
+                "[crew] the pending move of {id} names no {LET_GO_DIR} folder for it; kept, not moved"
+            );
+            return true;
         };
         let probes = (homes.home_dir(&id).try_exists(), homes.parked_dir(name).try_exists());
         let (Ok(at_home), Ok(parked)) = probes else {

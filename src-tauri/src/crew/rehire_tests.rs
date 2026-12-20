@@ -92,6 +92,22 @@ fn the_oldest_let_go_chat_is_forgotten_past_the_cap() {
         .is_ok_and(|view| view.state.member("old-0").is_some()));
 }
 
+#[test]
+fn letting_go_a_numeric_suffixed_id_reserves_its_prefix_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_member(member("ana-2"), None).unwrap();
+    store.let_go("ana-2").unwrap();
+
+    for reserved in ["ana-2", "ana"] {
+        assert!(
+            store.upsert_member(member(reserved), None).is_err(),
+            "ana-2-<stamp> could be ana's folder, so {reserved} stays reserved"
+        );
+    }
+    store.upsert_member(member("ana-3"), None).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn parking_refuses_a_let_go_folder_that_is_a_link() {

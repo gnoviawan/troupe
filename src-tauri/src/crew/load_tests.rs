@@ -91,7 +91,12 @@ fn invalid_loaded_entries_are_dropped_and_the_file_is_kept_aside() {
     assert_eq!(ids, ["ana", "ben"]);
     let groups: Vec<_> = state.groups.iter().map(|g| g.id.as_str()).collect();
     assert_eq!(groups, ["desk"]);
-    assert!(state.pending_moves.is_empty());
+    let moves: Vec<_> = state.pending_moves.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(
+        moves,
+        ["zed"],
+        "a bad target keeps the move, not the bad id"
+    );
     let view = store.view();
     assert!(!view.read_only);
     assert!(view.roles.values().all(|role| role != "not a crew role"));
@@ -141,22 +146,28 @@ fn a_valid_record_makes_no_copies() {
 fn a_finished_move_is_cleared_at_boot() {
     let dir = tempfile::tempdir().unwrap();
     let homes = CrewHomes::new(dir.path().join(HOMES_DIR));
-    std::fs::create_dir_all(homes.parked_dir("ana-5")).unwrap();
+    std::fs::create_dir_all(homes.parked_dir("ana-1700000000000")).unwrap();
     let mut moves = vec![PendingMove {
         id: "ana".into(),
         from: "ana".into(),
-        to: ".let-go/ana-5".into(),
+        to: ".let-go/ana-1700000000000".into(),
     }];
     assert!(settle_moves(&mut moves, &homes));
     assert!(moves.is_empty());
-    assert!(homes.parked_dir("ana-5").exists());
+    assert!(homes.parked_dir("ana-1700000000000").exists());
 }
 
 #[test]
 fn parked_names_match_only_what_let_go_makes() {
     let ana = MemberId::parse("ana").unwrap();
-    assert!(is_parked_name(&ana, "ana-17"));
-    assert!(is_parked_name(&ana, "ana-17-2"));
+    for good in [
+        "ana-1700000000000",
+        "ana-1700000000000-2",
+        "ana-17",
+        "ana-017-0",
+    ] {
+        assert!(is_parked_name(&ana, good), "{good}");
+    }
     for bad in [
         "ana",
         "ana-",
@@ -177,7 +188,7 @@ fn oversized_loaded_journal_is_backed_up_and_keeps_first_hundred() {
     let moves: Vec<_> = (0..=MAX_PENDING_MOVES)
         .map(|n| {
             json!({
-                "id": format!("m{n}"), "from": format!("m{n}"), "to": format!(".let-go/m{n}-1")
+                "id": format!("m{n}"), "from": format!("m{n}"), "to": format!(".let-go/m{n}-1700000000000")
             })
         })
         .collect();
@@ -215,9 +226,40 @@ fn destination_length_bound_includes_the_numeric_suffix_on_load_and_create() {
     .unwrap();
     std::fs::write(dir.path().join(FILE_NAME), &bytes).unwrap();
     let loaded = load(&dir.path().join(FILE_NAME));
-    assert!(loaded.state.pending_moves.is_empty());
     assert_eq!(
-        std::fs::read(&copies(dir.path(), "invalid")[0]).unwrap(),
-        bytes
+        loaded.state.pending_moves.len(),
+        1,
+        "an over-long target keeps the move"
+    );
+    assert!(copies(dir.path(), "invalid").is_empty());
+}
+
+#[test]
+fn a_let_go_record_whose_folder_name_does_not_parse_survives_a_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let raw = json!({
+        "version": 1,
+        "retainedChats": [{ "memberId": "ana", "chatId": "chat-ana", "home": "ana-old" }],
+        "pendingMoves": [{ "id": "bob", "from": "bob", "to": ".let-go/bob-old" }],
+    });
+    std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+    let loaded = load(&path);
+    assert!(loaded.read_only.is_none());
+    assert_eq!(loaded.state.retained_chats.len(), 1);
+    assert_eq!(
+        loaded.state.retained_chats[0].home.as_deref(),
+        Some("ana-old")
+    );
+    assert_eq!(loaded.state.pending_moves.len(), 1);
+    assert_eq!(loaded.state.pending_moves[0].to, ".let-go/bob-old");
+    assert!(copies(dir.path(), "invalid").is_empty());
+
+    let store = CrewStore::open(dir.path());
+    assert_eq!(store.state().retained_chats.len(), 1);
+    assert_eq!(
+        store.state().pending_moves.len(),
+        1,
+        "never moved, never dropped"
     );
 }
