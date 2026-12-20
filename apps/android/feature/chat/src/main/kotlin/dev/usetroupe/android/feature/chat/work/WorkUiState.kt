@@ -86,27 +86,10 @@ data class ChangedFile(
     val unseen: Boolean = false,
 )
 
-/** What the Changed files panel shows (`ChangesPanel.tsx:197-202,280-284`). */
-enum class ChangesPhase {
-    /** The first Git read takes over 400ms with no files yet: four skeleton rows. */
-    Loading,
-    Ready,
-}
-
+/** The files the chat changed; a quick chat has no Changes tab. */
 @Immutable
 data class ChangesUiState(
     val files: List<ChangedFile> = emptyList(),
-    val phase: ChangesPhase = ChangesPhase.Ready,
-    /** Git status or a discard failed: the alert replaces the rows. */
-    val error: String? = null,
-    /** Git is available (`onOpenGit`): "Open in Git" and the 4-row cap. Quick chats have none. */
-    val gitAvailable: Boolean = true,
-    /** Git source, remote writes allowed, repo not write-blocked: "Discard all" shows. */
-    val canDiscard: Boolean = false,
-    /** The agent turn runs: "Discard all" is disabled. */
-    val turnActive: Boolean = false,
-    val discarding: Boolean = false,
-    /** Quick chats have no Changes tab. */
     val hidden: Boolean = false,
 )
 
@@ -115,17 +98,8 @@ sealed interface WorkEvent {
     /** Open [path] in the editor, at [line] when known (tool card, diff header). */
     data class OpenFile(val path: String, val line: Int? = null) : WorkEvent
 
-    /** A Changed files row: the sheet closed, open the file (`openChangedFile`). */
+    /** A changed-file row or an edit step: open that file's full-screen diff. */
     data class OpenChangedFile(val path: String) : WorkEvent
-
-    /** "Open in Git" or "Show N more": the sheet closed, open the Git sheet. */
-    data object OpenGit : WorkEvent
-
-    /** Confirmed "Discard N files". */
-    data class DiscardAll(val paths: List<String>) : WorkEvent
-
-    /** "Try again" on the Git status alert. */
-    data object RetryGitStatus : WorkEvent
 
     /** "Retry" on a failed step: send the turn's prompt again. */
     data object RetryTurn : WorkEvent
@@ -145,7 +119,7 @@ sealed interface WorkEvent {
 
 /**
  * What every work row reads besides its own item: the clock, the agent's liveness, background
- * commands by tool call, and the pending reveal. [ChatWorkScreen] provides it from its state; a
+ * commands by tool call, and the agent's name. [ChatWorkScreen] provides it from its state; a
  * transcript that draws work rows elsewhere provides its own.
  */
 @Immutable
