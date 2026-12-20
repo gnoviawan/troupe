@@ -51,6 +51,9 @@ pub mod mention_transcript;
 #[cfg(test)]
 mod mention_transcript_tests;
 mod history;
+mod history_owner;
+#[cfg(test)]
+mod history_owner_tests;
 mod history_install;
 mod host_error;
 mod import;

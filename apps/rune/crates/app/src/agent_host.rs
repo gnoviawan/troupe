@@ -84,6 +84,10 @@ impl State {
                 }
                 return None;
             }
+            Effect::ListHostAgents { .. } => {
+                self.call(WsRequestType::ListAgents, json!({}), Pending::Agent(Box::new(effect)));
+                return None;
+            }
             // `acpListSessions`: a read, outside the ledger.
             Effect::ListSessions { agent_id, cwd, cursor, project_id, .. } => {
                 let payload = json!({ "agentId": agent_id, "cwd": cwd, "cursor": cursor, "projectId": project_id });
