@@ -28,7 +28,7 @@ fn caller(
     parts: &Parts,
     peer: SocketAddr,
     write: bool,
-) -> Result<std::sync::Arc<Telemetry>, Json<IpcBody<TelemetryView>>> {
+) -> Result<std::sync::Arc<Telemetry>, Box<Json<IpcBody<TelemetryView>>>> {
     let admitted = parts.extensions.get::<BearerVerified>().is_some()
         || (!state.token_gated
             && crate::web::capabilities::transport_peer(parts, peer)
@@ -36,10 +36,10 @@ fn caller(
                 .is_loopback());
     if !admitted {
         tracing::warn!(target: "telemetry", %peer, "consent request refused: no verified bearer token");
-        return Err(Json(IpcBody::err(
+        return Err(Box::new(Json(IpcBody::err(
             "telemetry consent needs the host token",
             "FORBIDDEN",
-        )));
+        ))));
     }
     if write {
         if let Some(forbidden) = check_local_only(
@@ -48,14 +48,14 @@ fn caller(
             state.write_flags.shared_live_writes_denied,
             "/api/telemetry",
         ) {
-            return Err(Json(forbidden));
+            return Err(Box::new(Json(forbidden)));
         }
     }
     crate::telemetry::installed().ok_or_else(|| {
-        Json(IpcBody::err(
+        Box::new(Json(IpcBody::err(
             "telemetry is not running",
             "TELEMETRY_UNAVAILABLE",
-        ))
+        )))
     })
 }
 
@@ -66,7 +66,7 @@ async fn get_consent(
 ) -> Json<IpcBody<TelemetryView>> {
     match caller(&state, &parts, peer, false) {
         Ok(telemetry) => Json(IpcBody::ok(telemetry.view())),
-        Err(refused) => refused,
+        Err(refused) => *refused,
     }
 }
 
@@ -78,7 +78,7 @@ async fn put_consent(
 ) -> Json<IpcBody<TelemetryView>> {
     let telemetry = match caller(&state, &parts, peer, true) {
         Ok(telemetry) => telemetry,
-        Err(refused) => return refused,
+        Err(refused) => return *refused,
     };
     let Ok(Json(change)) = change else {
         return Json(IpcBody::err("malformed consent change", "INVALID_CONSENT"));
