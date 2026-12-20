@@ -2,8 +2,8 @@ name: Android E2E
 
 # Live E2E for apps/android: the staging APK on an API 34 x86_64 emulator against a real
 # troupe-server with the fake ACP agent (tests/e2e/fake-longrun-agent.ts). Input goes only
-# through the Maestro flows in apps/android/e2e/flows/. Boot recipe and artifacts:
-# apps/android/e2e/README.md.
+# through the Maestro flows in apps/android/e2e/flows/, split across emulator jobs by
+# apps/android/e2e/shards.txt. Boot recipe, shards and artifacts: apps/android/e2e/README.md.
 #
 # Run one flow (one plan lane) on a branch:
 #   gh workflow run android-e2e.yml --ref <branch> -f flows=send
@@ -206,13 +206,46 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # The flows run on several emulators at once, split by apps/android/e2e/shards.txt so each
+  # job stays under its 20 min budget. A dispatch that names flows runs them in one job.
+  plan:
+    name: Split the flows into shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/android/e2e
+
+      - name: Plan the shards
+        id: plan
+        env:
+          FLOWS: ${{ inputs.flows }}
+        run: |
+          matrix="$(python3 -I apps/android/e2e/shards.py plan $FLOWS)"
+          echo "$matrix"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          if [ "$(echo "$matrix" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["include"]))')" = 0 ]; then
+            echo "any=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          fi
+
   flows:
-    name: Maestro flows on the emulator
-    needs: [server, apk]
-    if: ${{ inputs.flows != 'terminal-live' }}
+    name: Maestro flows (${{ matrix.name }})
+    needs: [plan, server, apk]
+    if: ${{ needs.plan.outputs.any == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     # The server binary links the same WebKit libraries it was built against.
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -264,7 +297,7 @@ jobs:
           TROUPE_SERVER_BIN: ${{ runner.temp }}/server/troupe-server
           APK: ${{ runner.temp }}/apk/app-staging.apk
           E2E_OUT: ${{ runner.temp }}/android-e2e-out
-          FLOWS: ${{ inputs.flows }}
+          FLOWS: ${{ matrix.flows }}
         with:
           api-level: 34
           arch: x86_64
@@ -287,8 +320,68 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
-          name: android-e2e-screenshots
+          name: android-e2e-screenshots-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/android-e2e-out/*/*.png
+          if-no-files-found: warn
+
+      - name: Upload logs and reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: android-e2e-logs-shard-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/android-e2e-out/
+            !${{ runner.temp }}/android-e2e-out/*/*.png
+          if-no-files-found: warn
+
+  # One table of every flow across the shards, and the evidence under the artifact names the
+  # live lanes read (android-e2e-screenshots, android-e2e-logs). Fails when any shard failed or
+  # left no results.
+  summary:
+    name: Maestro flows summary
+    needs: [plan, flows]
+    if: ${{ !cancelled() && needs.plan.outputs.any == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/android/e2e
+
+      - name: Download every shard's logs and screenshots
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          pattern: android-e2e-*-shard-*
+          path: ${{ runner.temp }}/shards
+
+      - name: Merge the shards
+        env:
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+        run: |
+          merged="$RUNNER_TEMP/merged"
+          dirs=()
+          for shard in $(echo "$MATRIX" | python3 -c 'import json,sys; print(" ".join(e["shard"] for e in json.load(sys.stdin)["include"]))'); do
+            dir="$merged/shard-$shard"
+            mkdir -p "$dir"
+            for kind in logs screenshots; do
+              src="$RUNNER_TEMP/shards/android-e2e-$kind-shard-$shard"
+              [ -d "$src" ] && cp -r "$src"/. "$dir"/
+            done
+            dirs+=("$dir")
+          done
+          status=0
+          python3 -I apps/android/e2e/summarize.py --shards "${dirs[@]}" >"$merged/summary.md" || status=$?
+          cat "$merged/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: android-e2e-screenshots
+          path: ${{ runner.temp }}/merged/*/*/*.png
           if-no-files-found: warn
 
       - name: Upload logs and reports
@@ -297,6 +390,6 @@ jobs:
         with:
           name: android-e2e-logs
           path: |
-            ${{ runner.temp }}/android-e2e-out/
-            !${{ runner.temp }}/android-e2e-out/*/*.png
+            ${{ runner.temp }}/merged/
+            !${{ runner.temp }}/merged/*/*/*.png
           if-no-files-found: warn

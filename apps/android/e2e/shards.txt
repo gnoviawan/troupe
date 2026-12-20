@@ -1,0 +1,35 @@
+# Which emulator job of android-e2e.yml runs each Maestro flow: <flow> <shard> <seconds>.
+# Seconds are the flow's last measured CI time. A shard runs its flows in this order.
+# A flow missing here still runs, on the shard with the fewest listed seconds.
+# Rebalance from the results.tsv of a green run (the logs artifacts):
+#   python3 -I apps/android/e2e/shards.py balance results.tsv... > apps/android/e2e/shards.txt
+
+# shard 1: 559 s
+chat-actions 1 278
+pair 1 68
+duration 1 62
+reconnect 1 58
+cleartext-off 1 42
+chat-open 1 27
+host-select 1 24
+
+# shard 2: 559 s
+connect 2 180
+resume 2 104
+offline-chat 2 66
+back 2 59
+stop 2 54
+permission 2 50
+rotate 2 26
+settings 2 20
+
+# shard 3: 561 s
+dead-ui 3 122
+review 3 105
+theme 3 70
+restored 3 64
+copylog 3 58
+offline 3 52
+send 3 39
+switch-project 3 27
+signout 3 24
