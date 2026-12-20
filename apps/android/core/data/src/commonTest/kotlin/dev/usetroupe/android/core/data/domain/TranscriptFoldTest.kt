@@ -38,7 +38,7 @@ class TranscriptFoldTest : PlatformTest() {
         TranscriptFold.applyAll(empty(), frames.map(Fixtures::at))
 
     @Test
-    fun `a recorded turn folds to one prompt turn with text, plan, tool card and permission`() {
+    fun `a recorded turn folds to one prompt turn with text plan tool card and permission`() {
         val model = fold(
             Fixtures.SESSION_CREATED,
             Fixtures.USER_PROMPT,
@@ -411,7 +411,7 @@ class TranscriptFoldTest : PlatformTest() {
     }
 
     @Test
-    fun `a card that arrives settled, or settles in a replay, has no settle stamp`() {
+    fun `a card that arrives settled or settles in a replay has no settle stamp`() {
         val settled = TranscriptFold.apply(empty(), 1, tool("call-1", ToolCallStatus.Completed), atMs = 5_000)
         assertNull(settled.items.filterIsInstance<TranscriptItem.ToolCall>().single().endedAtMs)
 

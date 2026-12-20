@@ -229,7 +229,7 @@ class ChatActionsTest : PlatformTest() {
     }
 
     @Test
-    fun `permission answers carry a command id and the option, and denial omits it`() = runTest(UnconfinedTestDispatcher()) {
+    fun `permission answers carry a command id and the option and denial omits it`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.RespondPermission, Empty)
         val actions = actions(link)
@@ -255,7 +255,7 @@ class ChatActionsTest : PlatformTest() {
     }
 
     @Test
-    fun `a new project chat spawns, creates, applies the picked model and sends the draft`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a new project chat spawns creates applies the picked model and sends the draft`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.ListAgents, emptyList<dev.usetroupe.android.core.model.WsAgentSummary>())
         link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY))
