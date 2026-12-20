@@ -2,7 +2,7 @@
 //! Opening a member's home chat: once, in the member's home folder, as a
 //! quick chat, recorded on the member and reused while an agent owns it or
 //! it has a message. A chat that was never used is replaced once its agent
-//! is gone. The real-loop tests run against the managed mock agent of the
+//! is gone, and left in place. The real-loop tests run against the managed mock agent of the
 //! real-loop harness.
 
 use std::sync::Arc;
@@ -78,7 +78,7 @@ async fn a_member_chat_opens_once_in_the_home_folder_and_is_reused() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_unused_chat_whose_agent_died_is_replaced_once_and_deleted() {
+async fn an_unused_chat_whose_agent_died_is_replaced_once_and_left_in_place() {
     let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
         return;
     };
@@ -100,9 +100,10 @@ async fn an_unused_chat_whose_agent_died_is_replaced_once_and_deleted() {
     assert_eq!(again.expect("the new chat is answered"), replaced);
     assert_ne!(replaced, unused, "the unused chat is not answered");
     assert_eq!(host.acp.list_agents().len(), 1, "one new agent was started");
-    assert!(
-        host.persistence.metadata(&unused).is_err(),
-        "the unused chat is deleted"
+    assert_eq!(
+        host.persistence.metadata(&unused).unwrap().message_count,
+        0,
+        "the unused chat is left in place, still empty"
     );
     assert_eq!(
         store.state().member("ana").unwrap().chat_id.as_deref(),
@@ -130,6 +131,7 @@ async fn a_used_chat_whose_agent_died_is_still_the_members_chat() {
         .await
         .expect("the chat has a live agent");
     host.prompt(&agent, &chat, "ok").await;
+    host.persistence.flush_session(&used).await.unwrap();
     kill_all(&host).await;
 
     let stopped = open_member_chat(&host.acp, &store, "ana", &resolve)

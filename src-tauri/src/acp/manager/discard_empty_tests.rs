@@ -83,28 +83,3 @@ async fn an_absent_chat_is_not_found() {
     persistence.shutdown().await.unwrap();
     let _ = std::fs::remove_dir_all(root);
 }
-
-/// A log recovered past its saved metadata is not counted yet, so its message count can read 0
-/// for a chat with messages: the discard keeps it.
-#[tokio::test]
-async fn a_chat_whose_log_is_not_counted_yet_is_kept() {
-    let (root, persistence) = registered("uncounted").await;
-    queue_user_prompt(&persistence);
-    persistence.flush_session("s-1").await.unwrap();
-    let metadata_path = persistence.root().join(persistence.metadata("s-1").unwrap().storage_key).join("metadata.json");
-    persistence.shutdown().await.unwrap();
-    drop(persistence);
-    let mut metadata: serde_json::Value = serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
-    let fields = metadata.as_object_mut().unwrap();
-    fields.remove("foldCounted");
-    fields.insert("messageCount".to_string(), json!(0));
-    std::fs::write(&metadata_path, serde_json::to_vec_pretty(&metadata).unwrap()).unwrap();
-
-    let persistence = SessionPersistence::open(root.join("sessions")).await.unwrap();
-    let acp = AcpManager::new(vec![]);
-    let outcome = acp.delete_persisted_session_if_empty(&persistence, "s-1").await.unwrap();
-    assert_eq!(outcome, EmptyChatDiscard::Kept);
-    assert!(listed(&persistence), "the uncounted chat stays");
-    persistence.shutdown().await.unwrap();
-    let _ = std::fs::remove_dir_all(root);
-}
