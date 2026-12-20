@@ -9,8 +9,10 @@
 //! While the member is paused, or the whole crew is paused until a time
 //! still ahead, the host starts no turn on the chat; a person still can.
 //!
-//! Admission decides from the in-memory index; only the ROLE.md read
-//! touches the disk, on a blocking thread.
+//! Admission decides from the in-memory index and binds the turn to the
+//! member's hire; only the ROLE.md read touches the disk, on a blocking
+//! thread, and its text is used only when the chat is still on that hire
+//! after the read.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,6 +35,8 @@ pub(super) struct ChatIndex {
 #[derive(Debug, Clone)]
 struct IndexedMember {
     id: MemberId,
+    /// The member's `createdAt`: which hire of `id` owns the chat.
+    hire: u64,
     paused: bool,
 }
 
@@ -48,6 +52,7 @@ impl ChatIndex {
                     chat,
                     IndexedMember {
                         id,
+                        hire: member.created_at,
                         paused: member.paused,
                     },
                 ))
@@ -73,10 +78,26 @@ impl ChatIndex {
         self.members.get(chat).map(|member| member.id.clone())
     }
 
+    /// The member whose home chat `chat` is, and its hire.
+    pub(super) fn member_hire(&self, chat: &str) -> Option<(MemberId, u64)> {
+        self.members
+            .get(chat)
+            .map(|member| (member.id.clone(), member.hire))
+    }
+
     /// The let-go member whose chat `chat` was, and its parked folder name.
     pub(super) fn retained(&self, chat: &str) -> Option<(MemberId, Option<String>)> {
         self.retained.get(chat).cloned()
     }
+}
+
+/// A turn admitted on a member's home chat: the member whose role it
+/// carries, bound to the hire that owned the chat when it was admitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdmittedTurn {
+    pub chat: String,
+    pub member: MemberId,
+    pub hire: u64,
 }
 
 /// Why the host may not start a turn on a member's chat.
@@ -135,11 +156,11 @@ impl CrewStore {
         chat: &str,
         origin: TurnOrigin,
     ) -> Result<Option<String>, PausedTurn> {
-        let Some(member) = self.admit_turn_at(chat, origin, now_ms())? else {
+        let Some(admitted) = self.admit_turn_at(chat, origin, now_ms())? else {
             return Ok(None);
         };
         let store = Arc::clone(self);
-        match tokio::task::spawn_blocking(move || store.role_block(&member)).await {
+        match tokio::task::spawn_blocking(move || store.role_block(&admitted)).await {
             Ok(role) => Ok(role),
             Err(error) => {
                 log::warn!("[crew] the role read of a member turn did not finish: {error}");
@@ -149,13 +170,13 @@ impl CrewStore {
     }
 
     /// The admission decision of [`Self::admit_turn`] at `now` (epoch ms),
-    /// with no disk read: the member whose role the turn carries.
+    /// with no disk read: the member and hire whose role the turn carries.
     pub fn admit_turn_at(
         &self,
         chat: &str,
         origin: TurnOrigin,
         now: u64,
-    ) -> Result<Option<MemberId>, PausedTurn> {
+    ) -> Result<Option<AdmittedTurn>, PausedTurn> {
         let (member, paused_until) = {
             let index = self.chat_index();
             let Some(member) = index.members.get(chat).cloned() else {
@@ -184,20 +205,37 @@ impl CrewStore {
                 });
             }
         }
-        Ok(Some(member.id))
+        Ok(Some(AdmittedTurn {
+            chat: chat.to_string(),
+            member: member.id,
+            hire: member.hire,
+        }))
     }
 
-    /// The role block for `member`'s turn, or `None` when its ROLE.md is
-    /// blank or unreadable. Blocking. Read by id: a member let go after the
-    /// turn was admitted has no home left there, and the id is never hired
-    /// again while its chat remains, so no later hire's role is read.
+    /// The role block for an admitted turn, or `None` when its ROLE.md is
+    /// blank or unreadable, or the chat left the hire it was admitted on
+    /// (the member was let go) before the read finished. Hires only move
+    /// forward, so a chat still on the same hire after the read was on it
+    /// for the whole read: the text is that hire's, never a later one's.
+    /// Blocking.
     #[must_use]
-    pub fn role_block(&self, member: &MemberId) -> Option<String> {
-        let role = self.homes().read_role(member);
+    pub fn role_block(&self, admitted: &AdmittedTurn) -> Option<String> {
+        let role = self.homes().read_role(&admitted.member);
+        let still_on_hire = self
+            .chat_index()
+            .member_hire(&admitted.chat)
+            .is_some_and(|(id, hire)| id == admitted.member && hire == admitted.hire);
+        if !still_on_hire {
+            log::info!(
+                "[crew] {} left its hire while a turn was admitted; the turn carries no role",
+                admitted.member
+            );
+            return None;
+        }
         if role.text.trim().is_empty() {
             return None;
         }
-        Some(role_envelope(member, &role.text))
+        Some(role_envelope(&admitted.member, &role.text))
     }
 }
 

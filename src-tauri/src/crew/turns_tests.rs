@@ -299,3 +299,26 @@ async fn a_role_that_is_a_link_or_a_pipe_is_never_read() {
     .expect("a pipe never stalls a turn");
     assert_eq!(admitted, Ok(None));
 }
+
+/// A turn is bound to the hire it was admitted on: once that hire ends, a
+/// ROLE.md read from the old path is dropped, whatever the file now says.
+#[test]
+fn a_role_read_after_the_admitted_hire_ended_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir);
+    hire(&store, "ana", "First Ana.", "chat-ana");
+    let admitted = store
+        .admit_turn_at("chat-ana", TurnOrigin::User, 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(admitted.hire, hired_at(&store, "ana"));
+    assert!(store
+        .role_block(&admitted)
+        .is_some_and(|block| block.contains("First Ana.")));
+
+    store.let_go("ana").unwrap();
+    let old_home = store.homes().home_dir(&id("ana"));
+    std::fs::create_dir_all(&old_home).unwrap();
+    std::fs::write(old_home.join(ROLE_FILE), "Someone else's role.").unwrap();
+    assert_eq!(store.role_block(&admitted), None);
+}

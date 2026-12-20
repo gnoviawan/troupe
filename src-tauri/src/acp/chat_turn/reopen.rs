@@ -175,7 +175,9 @@ async fn reopen_on_new_agent(
 ) -> Result<AgentId, String> {
     // A crew chat reopens where the crew says (its member's home, or a
     // let-go member's parked folder), never where it was first recorded.
-    let crew_cwd = crate::crew::reopen_cwd(&chat.0, &metadata.cwd)
+    // The answer stays bound to the member it was worked out for, and is
+    // checked again right before the chat is restored in that folder.
+    let crew = crate::crew::reopen_home(&chat.0, &metadata.cwd)
         .await
         .inspect_err(|_| {
             log::warn!(
@@ -183,6 +185,7 @@ async fn reopen_on_new_agent(
                 redact_session_id(&chat.0)
             );
         })?;
+    let crew_cwd = crew.as_ref().map(|crew| crew.cwd.clone());
     if let Some(cwd) = &crew_cwd {
         metadata.cwd.clone_from(cwd);
     }
@@ -248,6 +251,10 @@ async fn reopen_on_new_agent(
                 mcp_servers: Some(Vec::new()),
             },
         };
+        if let Some(crew) = &crew {
+            crew.verify()
+                .map_err(|detail| refuse(chat, ReopenStep::Restore, &detail))?;
+        }
         crate::acp::limit_runtime::reopen(acp, moving, &agent, chat, &recipe, "chat-send")
             .await
             .map_err(|detail| refuse(chat, ReopenStep::Restore, &detail))?;

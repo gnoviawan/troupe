@@ -32,7 +32,7 @@ pub use model::{
     CrewError, CrewGroup, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
     PendingMove, RetainedChat,
 };
-pub use reopen::{reopen_cwd, ChatHome};
+pub use reopen::{reopen_cwd, reopen_home, CrewReopen};
 pub use store::{CrewStore, CrewView};
 pub use turns::PausedTurn;
 

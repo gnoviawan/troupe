@@ -33,17 +33,41 @@ pub struct RoleText {
 #[derive(Debug, Clone)]
 pub struct CrewHomes {
     root: PathBuf,
+    /// The root's real path, worked out once from its parent (which exists
+    /// before the root does), so a recorded path is matched against it with
+    /// no disk read. `None` when the parent could not be resolved.
+    real_root: Option<PathBuf>,
 }
 
 impl CrewHomes {
     #[must_use]
     pub fn new(root: PathBuf) -> Self {
-        Self { root }
+        let real_root = root
+            .parent()
+            .zip(root.file_name())
+            .and_then(|(parent, name)| {
+                let real = std::fs::canonicalize(parent).ok()?;
+                let text = crate::path_validation::strip_verbatim_prefix(&real.to_string_lossy())
+                    .into_owned();
+                Some(PathBuf::from(text).join(name))
+            });
+        Self { root, real_root }
     }
 
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Whether `path` is in the crew folder, by its text alone (as given, or
+    /// below the root's real path): no disk read.
+    #[must_use]
+    pub fn holds_path(&self, path: &Path) -> bool {
+        path.starts_with(&self.root)
+            || self
+                .real_root
+                .as_ref()
+                .is_some_and(|real| path.starts_with(real))
     }
 
     /// The member's home folder.
