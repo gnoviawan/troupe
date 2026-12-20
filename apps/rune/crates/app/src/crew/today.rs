@@ -84,6 +84,9 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             .child(zero_members(s, t, phone, pad));
     }
 
+    if let Some(reason) = &s.crew.unavailable {
+        body = body.child(super::member_view::unavailable(t, reason, phone));
+    }
     if !board.needs_you.is_empty() {
         body = body.child(section(t, "Needs you", &board.needs_you, phone, body_size));
     }

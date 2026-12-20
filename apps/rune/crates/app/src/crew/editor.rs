@@ -9,8 +9,9 @@ use ui::{Button, ButtonVariant, Input, Textarea};
 pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     if let Some(e) = &s.crew_ui.editor {
         let locked = e.saving || s.crew.read_only;
-        let role_locked =
-            e.id.as_ref()
+        let role_locked = e.role_locked
+            || e.id
+                .as_ref()
                 .is_some_and(|id| s.crew.truncated_roles.contains(id));
         let label = |title: &str| {
             text(title.to_owned())

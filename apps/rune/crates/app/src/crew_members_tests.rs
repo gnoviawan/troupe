@@ -211,3 +211,70 @@ fn the_empty_members_row_opens_the_hire_sheet() {
         .expect("the hire sheet is open");
     assert_eq!(editor.id, None);
 }
+
+#[test]
+fn a_save_cut_off_by_a_closed_link_leaves_the_sheet_usable() {
+    let mut s = State::default();
+    crate::crew::hire_scene(&mut s);
+    s.save_crew_member(false);
+    let call = s.session.sync.last_call();
+    s.apply(Output::Reply {
+        call,
+        result: Err(WsError {
+            code: crate::sync::CLOSED.into(),
+            message: "socket closed".into(),
+            details: None,
+        }),
+    });
+    let editor = s.crew_ui.editor.as_ref().expect("the sheet stays open");
+    assert!(!editor.saving);
+    assert_eq!(
+        editor.error.as_deref(),
+        Some("The change may not have finished. It will show when the crew reloads.")
+    );
+}
+
+#[test]
+fn a_sheet_opened_from_a_truncated_role_never_sends_the_role() {
+    let mut s = State::default();
+    crate::crew::members_scene(&mut s);
+    let member = json!([{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"assistant"}}]);
+    s.crew
+        .apply_watch(
+            json!({"members": member, "roles": {"mia": "Help"}, "truncatedRoles": ["mia"]}),
+        )
+        .unwrap();
+    s.edit_crew_member(Some("mia"));
+    s.crew
+        .apply_watch(json!({"members": member, "roles": {"mia": "Short role"}}))
+        .unwrap();
+    s.crew_ui.editor.as_mut().unwrap().role = rune::TextEdit::new("Help with everything.");
+    s.save_crew_member(false);
+    assert_eq!(last_upsert(&s).get("role"), None);
+}
+
+#[test]
+fn today_names_an_unavailable_crew_even_with_activity_rows() {
+    let mut s = State::default();
+    crate::crew::shell_scene(&mut s);
+    s.rail
+        .live
+        .activity
+        .replace(json!({"sessions":{"chat-1":{"busy":true,"needsYou":true}}}))
+        .unwrap();
+    s.apply(Output::WatchRefused {
+        watch: WsWatchName::Crew,
+        scope: String::new(),
+        error: WsError {
+            code: "unsupported".into(),
+            message: "Unknown watch: crew".into(),
+            details: None,
+        },
+    });
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(
+        present(&rt, "crew-today-needs-you"),
+        "the activity rows stay"
+    );
+    assert!(present(&rt, "crew-unavailable"), "and the reason shows");
+}

@@ -80,7 +80,7 @@ pub fn body(
             )),
     );
     if s.crew.members.is_empty() {
-        nav = nav.child(hire_row(s, t, collapsed && !phone));
+        nav = nav.child(hire_row(s, t, collapsed && !phone, phone));
     } else {
         for member in &s.crew.members {
             let id = member.id.clone();
@@ -354,12 +354,16 @@ pub(super) fn hire_help(s: &State, hire: El) -> El {
 }
 
 /// The empty Members row opens the hire sheet, as "+" does.
-fn hire_row(s: &State, t: &Tokens, collapsed: bool) -> El {
+fn hire_row(s: &State, t: &Tokens, collapsed: bool, phone: bool) -> El {
     let row = zero_row(t, "Hire someone", collapsed);
     if collapsed {
         return row;
     }
-    let row = row.role("button").label("Hire a teammate").radius(8.0);
+    let row = row
+        .h(if phone { 44.0 } else { 32.0 })
+        .role("button")
+        .label("Hire a teammate")
+        .radius(8.0);
     if s.crew.hire_blocked().is_some() {
         return hire_help(s, row);
     }

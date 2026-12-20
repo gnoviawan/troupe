@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 const NEW_ROLE: &str = "You are a helpful teammate.\n\nResponsibilities:\n- Help with the work described in your title.\n- Ask before saving learned memory or taking external actions.";
+const UNFINISHED: &str = "The change may not have finished";
+const UNFINISHED_DETAIL: &str = "It will show when the crew reloads.";
 pub(crate) const ROLE_TOO_LONG: &str =
     "Role is too long to edit here. The host only sent the start of ROLE.md.";
 
@@ -29,6 +31,8 @@ pub struct Editor {
     pub role: TextEdit,
     /// The role text the sheet opened with. An edit sends `role` only when it differs.
     pub role_opened: String,
+    /// The sheet opened with only the start of ROLE.md, so its role is never sent.
+    pub role_locked: bool,
     pub agent: String,
     pub error: Option<String>,
     pub suggestion: Option<String>,
@@ -143,6 +147,7 @@ impl State {
             model: TextEdit::new(model),
             role: TextEdit::new(&role),
             role_opened: role,
+            role_locked: id.is_some_and(|id| self.crew.truncated_roles.iter().any(|x| x == id)),
             agent,
             error: None,
             suggestion: None,
@@ -163,7 +168,7 @@ impl State {
         }
         // An edit sends `role` only when the user changed it, so a title-only edit never
         // overwrites a newer ROLE.md, and a truncated one is never replaced by its start.
-        let role_changed = e.role.text != e.role_opened;
+        let role_changed = !e.role_locked && e.role.text != e.role_opened;
         let truncated =
             e.id.as_ref()
                 .is_some_and(|id| self.crew.truncated_roles.contains(id));
@@ -311,15 +316,20 @@ impl State {
                 }
                 log::info!("[crew] member change saved");
             }
-            // The link was replaced before the host answered: the change may have landed.
+            // The link closed before the host answered: the change may have landed.
             Err(e) if e.code == CLOSED => {
-                log::warn!("[crew] member change unanswered: the link was replaced");
-                self.toasts.push(
-                    self.now,
-                    ui::overlay::ToastKind::Warning,
-                    "The change may not have finished",
-                    Some("It will show when the crew reloads."),
-                );
+                log::warn!("[crew] member change unanswered: the link closed");
+                if let Some(editor) = &mut self.crew_ui.editor {
+                    editor.saving = false;
+                    editor.error = Some(format!("{UNFINISHED}. {UNFINISHED_DETAIL}"));
+                } else {
+                    self.toasts.push(
+                        self.now,
+                        ui::overlay::ToastKind::Warning,
+                        UNFINISHED,
+                        Some(UNFINISHED_DETAIL),
+                    );
+                }
             }
             Err(e) => {
                 log::warn!("[crew] member change refused: {}", e.code);
