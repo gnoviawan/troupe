@@ -5,7 +5,9 @@
 //! entry in the host's MCP server list and saves only the entry ids on the
 //! chat's record (`SessionPersistence::set_chat_mcp_server_ids`): env and
 //! headers can hold secrets. The built-in `troupe` server and OAuth headers
-//! are added by the host when a session opens and are never saved.
+//! are added by the host when a session opens and are never saved. A config
+//! maps only to an entry with the same credential values, compared in
+//! memory, so a chat never picks up another account's server.
 //!
 //! [`AcpManager::mcp_servers_for_chat`] turns the saved ids back into
 //! configs from the current list. A reopen without a client list
@@ -26,19 +28,40 @@ use crate::automation::mcp::{find_server, McpServerEntry, ProjectMcpServers};
 /// Name of the host's own MCP server (`gates::build_internal_plan_stdio`).
 const HOST_SERVER_NAME: &str = "troupe";
 
-/// Header the host adds for an OAuth login (`gates::inject_oauth_tokens`).
-/// Left out of a launch, so a server with or without it is the same one.
+/// Header the host adds for an OAuth login (`gates::oauth_header`), only to
+/// an http or sse server that has no header of that name.
 const OAUTH_HEADER: &str = "authorization";
 
-/// Which server a config reaches, as the host list's import compares two
-/// entries (`web::mcp_registry::launch_shape`): the transport, its command
-/// and args or its url, and the env or header names. Values are left out:
-/// they hold secrets and the host may add an OAuth header.
-#[derive(Debug, PartialEq, Eq)]
+/// Which server a config reaches: the transport, its command and args or its
+/// url, and its env or headers by name and value. Values hold secrets, so a
+/// `Launch` lives in memory only, to compare two configs: it is never saved
+/// or logged, and has no `Debug`.
 struct Launch {
     transport: String,
     target: Value,
-    credentials: Vec<String>,
+    credentials: Vec<(String, String)>,
+}
+
+impl Launch {
+    /// The credentials other than an OAuth header.
+    fn without_oauth(&self) -> impl Iterator<Item = &(String, String)> {
+        self.credentials
+            .iter()
+            .filter(|(name, _)| !name.eq_ignore_ascii_case(OAUTH_HEADER))
+    }
+
+    /// Whether a client's config with this launch is `entry`'s server. Every
+    /// env var or header must match by name and value: the same command with
+    /// another account's token is another server. The one exception is the
+    /// OAuth header the host adds to an http or sse entry without one.
+    fn reaches(&self, entry: &Launch) -> bool {
+        self.transport == entry.transport
+            && self.target == entry.target
+            && (self.credentials == entry.credentials
+                || (self.transport != "stdio"
+                    && entry.without_oauth().count() == entry.credentials.len()
+                    && self.without_oauth().eq(entry.credentials.iter())))
+    }
 }
 
 /// The name and launch of `server`.
@@ -50,25 +73,28 @@ fn identity_of(server: &McpServer) -> Option<(String, Launch)> {
         .and_then(Value::as_str)
         .unwrap_or("stdio")
         .to_string();
-    let names = |field: &str| -> Vec<String> {
-        let mut names: Vec<String> = value
+    let pairs = |field: &str| -> Vec<(String, String)> {
+        let mut pairs: Vec<(String, String)> = value
             .get(field)
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|pair| pair.get("name")?.as_str().map(str::to_string))
-            .filter(|name| !name.eq_ignore_ascii_case(OAUTH_HEADER))
+            .filter_map(|pair| {
+                let name = pair.get("name")?.as_str()?.to_string();
+                let secret = pair.get("value").and_then(Value::as_str).unwrap_or("");
+                Some((name, secret.to_string()))
+            })
             .collect();
-        names.sort();
-        names
+        pairs.sort();
+        pairs
     };
     let (target, credentials) = if transport == "stdio" {
         let args = value.get("args").cloned().unwrap_or_else(|| json!([]));
-        (json!([value.get("command"), args]), names("env"))
+        (json!([value.get("command"), args]), pairs("env"))
     } else {
         (
             value.get("url").cloned().unwrap_or(Value::Null),
-            names("headers"),
+            pairs("headers"),
         )
     };
     Some((
@@ -90,10 +116,10 @@ pub(crate) struct Mapping {
 }
 
 /// The registry ids of `servers`, in order, each once. A server maps to the
-/// one entry with its launch; when several entries share that launch, to
-/// the one of them with its name. A name alone never maps (another entry
-/// may have taken it after an import renamed a server), and an ambiguous
-/// launch maps to nothing. The host's `troupe` server is left out; every
+/// one entry its launch reaches (credential values included); when several
+/// entries share that launch, to the one of them with its name. A name alone
+/// never maps (another entry may have taken it after an import renamed a
+/// server), and an ambiguous launch maps to nothing. The host's `troupe` server is left out; every
 /// other server that maps to nothing (a project's own server, a disabled or
 /// renamed entry) counts as unmatched.
 pub(crate) fn registry_ids_of(servers: &[McpServer], registry: &[McpServerEntry]) -> Mapping {
@@ -110,7 +136,7 @@ pub(crate) fn registry_ids_of(servers: &[McpServer], registry: &[McpServerEntry]
         let same_launch: Vec<(&McpServerEntry, &str)> = entries
             .iter()
             .filter_map(|(entry, identity)| match identity {
-                Some((entry_name, entry_launch)) if *entry_launch == launch => {
+                Some((entry_name, entry_launch)) if launch.reaches(entry_launch) => {
                     Some((*entry, entry_name.as_str()))
                 }
                 _ => None,
@@ -147,7 +173,7 @@ pub(crate) fn registry_ids_of(servers: &[McpServer], registry: &[McpServerEntry]
     mapping
 }
 
-/// `first`, then the ids of `rest` it lacks, at most
+/// `first`, then the ids of `rest` it lacks while there is room under
 /// [`MAX_CHAT_MCP_SERVER_IDS`].
 fn union(first: Vec<String>, rest: Vec<String>) -> Vec<String> {
     let mut ids = first;
@@ -218,10 +244,11 @@ impl AcpManager {
     /// with. Only a client's own list is saved, never one the host built.
     /// When every server the client sent maps to an entry, the ids replace
     /// the saved list. When some do not (a project's own server, an entry
-    /// renamed or switched off for now), the identified ids are added to the
-    /// saved list and none is dropped: only a complete mapping, or
-    /// `set_chat_mcp_servers`, removes one. Skipped for a chat with no record
-    /// (ephemeral or a sub-agent child) and on a host without a list.
+    /// renamed or switched off for now), the identified ids are added after
+    /// the saved list while there is room, and no saved id is dropped: only a
+    /// complete mapping, or `set_chat_mcp_servers`, removes one. Skipped for
+    /// a chat with no record (ephemeral or a sub-agent child) and on a host
+    /// without a list.
     pub(super) async fn remember_chat_mcp(&self, session_id: &str, servers: &[McpServer]) {
         let Some(persistence) = self.persistence.as_deref() else {
             return;
@@ -244,7 +271,7 @@ impl AcpManager {
                 crate::logging::redact_session_id(session_id)
             );
             match saved {
-                Some(saved) => union(mapping.ids, saved),
+                Some(saved) => union(saved, mapping.ids),
                 None if mapping.ids.is_empty() => return,
                 None => mapping.ids,
             }

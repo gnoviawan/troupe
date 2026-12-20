@@ -224,13 +224,10 @@ async fn reopen_on_new_agent(
                     .clone()
                     .unwrap_or(metadata.cwd.clone()),
                 additional_directories: Vec::new(),
-                // The chat's saved servers; `Some` even when it has none, so
-                // the session still gets the host's own server.
-                mcp_servers: Some(
-                    acp.mcp_servers_for_chat(&chat.0, Some(&agent))
-                        .await
-                        .unwrap_or_default(),
-                ),
+                // The list of a chat with no saved MCP selection (`reopen`
+                // launches a saved one instead); `Some` so the session still
+                // gets the host's own server.
+                mcp_servers: Some(Vec::new()),
             },
         };
         crate::acp::limit_runtime::reopen(acp, moving, &agent, chat, &recipe, "chat-send")

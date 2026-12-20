@@ -64,6 +64,15 @@ fn client_list() -> Vec<McpServer> {
     ]
 }
 
+/// The client's copy of the host list's `linear` entry.
+fn linear() -> McpServer {
+    McpServer::Http(
+        McpServerHttp::new("linear", "https://mcp.example.test/mcp").headers(vec![
+            HttpHeader::new("Authorization", format!("Bearer {SECRET}")),
+        ]),
+    )
+}
+
 fn names(servers: &[McpServer]) -> Vec<String> {
     servers
         .iter()
@@ -199,12 +208,13 @@ fn configs_map_back_to_registry_ids_without_the_host_server() {
         },
         "the project's own server maps to nothing"
     );
-    // The host's OAuth header does not change which server it is.
-    let with_oauth = vec![McpServer::Http(
+    // Linear's own `Authorization` header with another value is another
+    // account: the host adds an OAuth header only where there is none.
+    let other_account = vec![McpServer::Http(
         McpServerHttp::new("linear", "https://mcp.example.test/mcp")
-            .headers(vec![HttpHeader::new("authorization", "Bearer oauth")]),
+            .headers(vec![HttpHeader::new("Authorization", "Bearer other")]),
     )];
-    assert_eq!(registry_ids_of(&with_oauth, &registry).ids, vec!["lin"]);
+    assert!(registry_ids_of(&other_account, &registry).ids.is_empty());
     // A name alone never maps: the same name launched elsewhere is another
     // server.
     let moved = vec![McpServer::Stdio(McpServerStdio::new(
@@ -259,6 +269,80 @@ fn a_server_maps_to_the_entry_with_its_launch_never_its_name_alone() {
         McpServerStdio::new("twin", "/opt/twin").env(vec![EnvVariable::new("TOKEN", "x")]),
     )];
     assert!(registry_ids_of(&other_env, &registry).ids.is_empty());
+}
+
+#[test]
+fn another_accounts_credentials_are_another_server() {
+    let registry = parse_registry(&json!({ "_version": 1, "data": [
+        { "id": "prod", "name": "production", "command": "/opt/server",
+          "env": [{ "name": "TOKEN", "value": "production-secret" }] },
+        { "id": "api", "name": "api", "type": "http", "url": "https://api.example.test/mcp",
+          "headers": [{ "name": "X-Api-Key", "value": "production-key" }] },
+        { "id": "oauth", "name": "oauth", "type": "http", "url": "https://oauth.example.test/mcp" },
+        { "id": "env-auth", "name": "env-auth", "command": "/opt/env-auth",
+          "env": [{ "name": "AUTHORIZATION", "value": "production" }] }
+    ]}));
+    let stdio = |name: &str, token: &str| {
+        vec![McpServer::Stdio(
+            McpServerStdio::new(name, "/opt/server").env(vec![EnvVariable::new("TOKEN", token)]),
+        )]
+    };
+    let unmatched = Mapping {
+        ids: Vec::new(),
+        unmatched: 1,
+    };
+    // A project's `staging` server launches the same command with its own
+    // token: it never takes the production entry and its credentials.
+    assert_eq!(
+        registry_ids_of(&stdio("staging", "staging-secret"), &registry),
+        unmatched
+    );
+    assert_eq!(
+        registry_ids_of(&stdio("production", "staging-secret"), &registry),
+        unmatched,
+        "the entry's name does not make another token match"
+    );
+    // The same token under another name is the entry's own server.
+    assert_eq!(
+        registry_ids_of(&stdio("staging", "production-secret"), &registry).ids,
+        vec!["prod"]
+    );
+
+    let api = |key: &str| {
+        vec![McpServer::Http(
+            McpServerHttp::new("api", "https://api.example.test/mcp")
+                .headers(vec![HttpHeader::new("X-Api-Key", key)]),
+        )]
+    };
+    assert_eq!(registry_ids_of(&api("staging-key"), &registry), unmatched);
+    assert_eq!(
+        registry_ids_of(&api("production-key"), &registry).ids,
+        vec!["api"]
+    );
+
+    // The OAuth header the host adds to an entry without one is ignored.
+    let oauth = vec![McpServer::Http(
+        McpServerHttp::new("oauth", "https://oauth.example.test/mcp")
+            .headers(vec![HttpHeader::new("Authorization", "Bearer token")]),
+    )];
+    assert_eq!(registry_ids_of(&oauth, &registry).ids, vec!["oauth"]);
+    // A stdio env var of that name is a credential like any other.
+    let env_auth = |value: &str| {
+        vec![McpServer::Stdio(
+            McpServerStdio::new("env-auth", "/opt/env-auth")
+                .env(vec![EnvVariable::new("AUTHORIZATION", value)]),
+        )]
+    };
+    assert_eq!(registry_ids_of(&env_auth("staging"), &registry), unmatched);
+    assert_eq!(
+        registry_ids_of(&env_auth("production"), &registry).ids,
+        vec!["env-auth"]
+    );
+    let without_env = vec![McpServer::Stdio(McpServerStdio::new(
+        "env-auth",
+        "/opt/env-auth",
+    ))];
+    assert_eq!(registry_ids_of(&without_env, &registry), unmatched);
 }
 
 #[test]
@@ -359,24 +443,20 @@ async fn a_list_that_only_partly_maps_adds_ids_and_drops_none() {
     // `renamed` is switched off for now, so the client's copy of it maps to
     // nothing; its saved id stays and the mapped one is added.
     let partial = vec![
-        McpServer::Http(McpServerHttp::new("linear", "https://mcp.example.test/mcp")),
+        linear(),
         McpServer::Stdio(McpServerStdio::new("renamed", "/opt/renamed")),
     ];
     acp.remember_chat_mcp(CHAT, &partial).await;
     assert_eq!(
         acp.chat_mcp_server_ids(CHAT).unwrap(),
         Some(vec![
-            "lin".to_string(),
             "gh".to_string(),
-            "renamed".to_string()
+            "renamed".to_string(),
+            "lin".to_string()
         ])
     );
     // A list that fully maps is the user's whole choice.
-    let complete = vec![McpServer::Http(McpServerHttp::new(
-        "linear",
-        "https://mcp.example.test/mcp",
-    ))];
-    acp.remember_chat_mcp(CHAT, &complete).await;
+    acp.remember_chat_mcp(CHAT, &[linear()]).await;
     assert_eq!(
         acp.chat_mcp_server_ids(CHAT).unwrap(),
         Some(vec!["lin".to_string()])
@@ -384,6 +464,95 @@ async fn a_list_that_only_partly_maps_adds_ids_and_drops_none() {
 
     persistence.shutdown().await.unwrap();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_partial_mapping_at_the_cap_keeps_every_saved_id() {
+    let root = temp_dir("cap");
+    let persistence = open(&root).await;
+    register(&persistence, &root, CHAT).await;
+    let acp = manager(&persistence, Arc::new(Mutex::new(host_list())));
+    let saved: Vec<String> = (0..MAX_CHAT_MCP_SERVER_IDS)
+        .map(|n| format!("s{n}"))
+        .collect();
+    acp.set_chat_mcp_server_ids(CHAT, Some(saved.clone()))
+        .await
+        .unwrap();
+
+    // One new server maps (`lin`), one maps to nothing: there is no room
+    // for `lin`, and no saved id makes way for it.
+    let partial = vec![
+        linear(),
+        McpServer::Stdio(McpServerStdio::new("project-only", "/opt/project/server")),
+    ];
+    acp.remember_chat_mcp(CHAT, &partial).await;
+    assert_eq!(acp.chat_mcp_server_ids(CHAT).unwrap(), Some(saved));
+
+    persistence.shutdown().await.unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A host reopen (reopen on send, an account move) of a chat whose launch
+/// recipe is still in memory and holds GitHub, after its saved selection
+/// was set to `saved`. Returns the servers the reopen sent the agent,
+/// without the host's own.
+async fn host_reopen_with_a_retained_recipe(saved: Option<Vec<String>>) -> Vec<String> {
+    let root = temp_dir("retained");
+    let persistence = open(&root).await;
+    register(&persistence, &root, CHAT).await;
+    let list = json!({ "_version": 1, "data": [
+        { "id": "gh", "name": "github", "command": "/opt/gh/server" },
+        { "id": "notes", "name": "notes", "command": "/opt/notes/server" }
+    ]});
+    let acp = manager(&persistence, Arc::new(Mutex::new(list)));
+    let agent = AgentId("agent-reopen".to_string());
+    let mut loaded = install_loading_agent(&acp, &agent);
+    acp.record_agent_launch(&agent, test_launch());
+    let chat = SessionId(CHAT.to_string());
+    let cwd = root.join("cwd").to_string_lossy().to_string();
+    let github = McpServer::Stdio(McpServerStdio::new("github", "/opt/gh/server"));
+    acp.record_launch_recipe(&agent, CHAT, cwd, Some(vec![github]), Vec::new());
+    acp.set_chat_mcp_server_ids(CHAT, saved.clone())
+        .await
+        .unwrap();
+
+    let recipe = acp.launch_recipe(&chat).unwrap();
+    let moving = acp.begin_host_move(&chat).await;
+    crate::acp::limit_runtime::reopen(&acp, &moving, &agent, &chat, &recipe, "test")
+        .await
+        .unwrap();
+    drop(moving);
+    let sent = loaded.recv().await.unwrap().unwrap();
+    assert_eq!(
+        acp.chat_mcp_server_ids(CHAT).unwrap(),
+        saved,
+        "a host reopen never replaces the saved selection"
+    );
+
+    persistence.shutdown().await.unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    names(&sent)
+        .into_iter()
+        .filter(|name| name != HOST_SERVER_NAME)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_host_reopen_uses_a_replaced_selection_over_the_retained_recipe() {
+    let sent = host_reopen_with_a_retained_recipe(Some(vec!["notes".to_string()])).await;
+    assert_eq!(sent, vec!["notes"]);
+}
+
+#[tokio::test]
+async fn a_host_reopen_keeps_an_explicitly_empty_selection() {
+    let sent = host_reopen_with_a_retained_recipe(Some(Vec::new())).await;
+    assert!(sent.is_empty(), "the recipe's GitHub is not launched");
+}
+
+#[tokio::test]
+async fn a_host_reopen_without_a_saved_selection_keeps_the_recipes_list() {
+    let sent = host_reopen_with_a_retained_recipe(None).await;
+    assert_eq!(sent, vec!["github"]);
 }
 
 #[tokio::test]

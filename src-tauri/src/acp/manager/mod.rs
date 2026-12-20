@@ -1869,8 +1869,9 @@ impl AcpManager {
         let session_key = session_id.0.clone();
         // No client list: the chat's saved list (`chat_mcp`), so a reopen the
         // host starts keeps the servers the user picked. A host move (account
-        // switch, reopen on send) passes the recipe's list or a fallback, and
-        // only a client's list replaces the saved one.
+        // switch, reopen on send) passes the saved list itself, else the
+        // recipe's list or a fallback, and only a client's list replaces the
+        // saved one.
         let client_list = mcp_servers.is_some() && moving.is_none();
         let mcp_servers = match mcp_servers {
             Some(list) => Some(list),
@@ -2034,8 +2035,9 @@ impl AcpManager {
         let session_key = session_id.0.clone();
         // No client list: the chat's saved list (`chat_mcp`), so a reopen the
         // host starts keeps the servers the user picked. A host move (account
-        // switch, reopen on send) passes the recipe's list or a fallback, and
-        // only a client's list replaces the saved one.
+        // switch, reopen on send) passes the saved list itself, else the
+        // recipe's list or a fallback, and only a client's list replaces the
+        // saved one.
         let client_list = mcp_servers.is_some() && moving.is_none();
         let mcp_servers = match mcp_servers {
             Some(list) => Some(list),
