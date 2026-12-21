@@ -8,8 +8,8 @@ pub mod input;
 pub mod pane;
 
 pub use pane::{
-    CONTEXT_MENU, ContextAction, ContextMenuProps, KeyDisposition, PaneCallbacks, PaneSurfaceProps,
-    build_context_menu, surface, surface_key,
+    CONTEXT_MENU, ContextAction, ContextMenuProps, DragBox, KeyDisposition, PaneCallbacks,
+    PaneSurfaceProps, build_context_menu, drag_box_key, surface, surface_key,
 };
 
 /// One decoded frame: straight-alpha sRGB RGBA, top row first, `width * 4` bytes per row.

@@ -1,6 +1,7 @@
 //! Connects the Rune browser pane (`ui::browser` + `model::browser`) to the server's
 //! browser host (`browser_tab_*` `/ws` requests and the `browser_screencast` watch).
 
+mod annotate_drag;
 mod capture;
 mod capture_chrome;
 mod chrome;
@@ -396,6 +397,7 @@ impl State {
         else {
             return;
         };
+        self.browser_track_annotate_drag(tab_id, &event);
         let Some(rt) = self.browser.panes.get_mut(tab_id) else {
             return;
         };
@@ -506,6 +508,7 @@ impl State {
         self.browser_dialog_changed(tab_id);
         if new_document && let Some(rt) = self.browser.panes.get_mut(tab_id) {
             rt.annotation_injected = false;
+            rt.annotate_drag = None;
             rt.annotation_outbox_inflight = false;
             rt.page_takes_text = None;
             rt.guide_revision = None;
@@ -573,6 +576,7 @@ impl State {
                         rt.page_takes_text = None;
                         rt.forget_moves();
                         rt.pending_frame = None;
+                        rt.annotate_drag = None;
                     }
                     step_session(
                         &mut self.browser.session,
@@ -855,6 +859,8 @@ impl State {
     }
 }
 
+#[cfg(test)]
+mod annotate_drag_tests;
 #[cfg(test)]
 mod annotate_keys_tests;
 #[cfg(test)]

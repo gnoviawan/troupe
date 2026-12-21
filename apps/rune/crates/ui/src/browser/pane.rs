@@ -3,8 +3,8 @@
 //! back to the host via callbacks.
 
 use rune::{
-    Drag, El, KeyEvent, Phase, Pixels, PointerButton, PointerEvent, PointerPress, Tx, WheelEvent,
-    el,
+    Drag, El, KeyEvent, Live, Phase, Pixels, PointerButton, PointerEvent, PointerPress, Tx,
+    WheelEvent, el,
 };
 use serde_json::Value;
 use theme::Tokens;
@@ -30,6 +30,48 @@ pub enum KeyDisposition {
     Bubble,
 }
 
+/// The box a box-drawing annotation tool drags, drawn by the pane over the page so it follows
+/// the pointer instead of waiting for a screencast frame. Its values are live: moving it
+/// repaints the box without rebuilding the view.
+#[derive(Clone, Debug)]
+pub struct DragBox {
+    origin: Live<[f32; 2]>,
+    width: Live<f32>,
+    height: Live<f32>,
+}
+
+impl Default for DragBox {
+    fn default() -> Self {
+        Self {
+            origin: Live::new([0.0, 0.0]),
+            width: Live::new(0.0),
+            height: Live::new(0.0),
+        }
+    }
+}
+
+impl DragBox {
+    /// Places the box at `[x, y, w, h]` in the surface's own points.
+    pub fn set(&self, [x, y, w, h]: [f32; 4]) {
+        self.origin.set([x, y]);
+        self.width.set(w);
+        self.height.set(h);
+    }
+
+    /// The box's `[x, y, w, h]` in the surface's own points.
+    #[must_use]
+    pub fn rect(&self) -> [f32; 4] {
+        let [x, y] = self.origin.get();
+        [x, y, self.width.get(), self.height.get()]
+    }
+}
+
+/// Element key of a browser pane's drag box.
+#[must_use]
+pub fn drag_box_key(tab_id: &str) -> String {
+    format!("browser-drag-box-{tab_id}")
+}
+
 /// Props describing one rendered browser viewport.
 pub struct PaneSurfaceProps<'a> {
     pub tab_id: &'a str,
@@ -40,6 +82,8 @@ pub struct PaneSurfaceProps<'a> {
     pub read_only: bool,
     /// Optional explicit width/height in points (responsive viewport mode).
     pub fixed_size: Option<(f32, f32)>,
+    /// The drag box to draw over the page, while a box tool drags.
+    pub drag_box: Option<&'a DragBox>,
 }
 
 /// Host callbacks invoked by the viewport element.
@@ -47,8 +91,8 @@ pub struct PaneCallbacks<S> {
     /// Focuses the pane on pointer interaction.
     pub on_focus: fn(&mut S, &str),
     /// Sends one `PaneInput` JSON payload to `browser_tab_input`. For a move or
-    /// wheel payload it must change nothing the view reads: those events are
-    /// `Tx::live_only` and skip the view rebuild.
+    /// wheel payload it must change nothing the view reads but a [`DragBox`]:
+    /// those events are `Tx::live_only` and skip the view rebuild.
     pub on_input: fn(&mut S, &str, Value),
     /// Decides whether a key event is handled locally, forwarded to Chromium, or bubbled.
     pub on_key: fn(&mut S, &str, &KeyEvent, bool, &mut Tx) -> KeyDisposition,
@@ -98,6 +142,21 @@ pub fn surface<S: 'static>(
         Some((w, h)) => view.size(w.max(1.0), h.max(1.0)),
         None => view.w_full().grow(1.0).min_w(0.0).min_h(0.0),
     };
+    if let Some(drag_box) = props.drag_box {
+        let blue = t.colors.glow_blue;
+        view = view.clip_soft(0.0).child(
+            el().key(drag_box_key(props.tab_id))
+                .absolute(0.0, 0.0)
+                .live_offset(&drag_box.origin)
+                .live_width(&drag_box.width)
+                .live_height(&drag_box.height)
+                .radius(6.0)
+                .fill(blue.alpha(0.10))
+                .border(1.5, blue)
+                .border_dash(4.5, 4.5)
+                .a11y_hidden(),
+        );
+    }
 
     let on_focus = cb.on_focus;
     let on_input = cb.on_input;

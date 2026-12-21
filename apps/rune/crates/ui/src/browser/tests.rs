@@ -177,6 +177,26 @@ struct SurfaceState {
     /// The `buttons` mask of each forwarded move.
     moves: Vec<u64>,
     focused: Option<String>,
+    /// Drags draw a box, as the app does for a box-drawing annotation tool.
+    boxes: bool,
+    drag_start: Option<(f32, f32)>,
+    drag_box: super::DragBox,
+}
+
+/// Moves the drag box with a forwarded pointer event, as the app does.
+fn track_drag(s: &mut SurfaceState, event: &serde_json::Value) {
+    let coord = |k: &str| event[k].as_f64().unwrap_or_default() as f32;
+    let at = (coord("x"), coord("y"));
+    s.drag_start = match (event["action"].as_str(), s.drag_start) {
+        (Some("down"), _) => Some(at),
+        (Some("move"), Some(start)) => Some(start),
+        _ => None,
+    };
+    if let Some((x0, y0)) = s.drag_start {
+        let (x1, y1) = at;
+        s.drag_box
+            .set([x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs()]);
+    }
 }
 
 fn surface_view(s: &SurfaceState, _cx: &mut rune::Cx<SurfaceState>) -> rune::El {
@@ -189,12 +209,16 @@ fn surface_view(s: &SurfaceState, _cx: &mut rune::Cx<SurfaceState>) -> rune::El 
             touch_mode: false,
             read_only: s.read_only,
             fixed_size: Some((400.0, 300.0)),
+            drag_box: s.drag_start.is_some().then_some(&s.drag_box),
         },
         t,
         super::PaneCallbacks {
             on_focus: |s: &mut SurfaceState, _| s.focus_calls += 1,
             on_input: |s: &mut SurfaceState, _, event| {
                 s.inputs += 1;
+                if s.boxes {
+                    track_drag(s, &event);
+                }
                 if event["action"] == "move" {
                     s.moves.push(event["buttons"].as_u64().unwrap_or_default());
                 }
@@ -278,4 +302,40 @@ fn each_drag_step_forwards_one_move_with_the_held_button() {
     let (drag, after_release) = rt.state.moves.split_at(3);
     assert_eq!(drag, [0, 1, 1]);
     assert!(after_release.iter().all(|&mask| mask == 0), "{:?}", rt.state.moves);
+}
+
+#[test]
+fn a_drag_box_follows_drag_moves_without_rebuilding_the_view() {
+    let state = SurfaceState {
+        boxes: true,
+        ..SurfaceState::default()
+    };
+    let mut rt = rune::Runtime::new(
+        state,
+        surface_view,
+        (400.0, 300.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.check_live_only(false);
+    rt.frame(0.0);
+    rt.pointer_move(10.0, 20.0);
+    rt.frame(0.016);
+    rt.pointer_down(10.0, 20.0);
+    rt.frame(0.032);
+    let commits = rt.stats.commits;
+    for (x, y) in [(60.0, 45.0), (110.0, 70.0)] {
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+    }
+    let key = super::drag_box_key("t1");
+    assert_eq!(
+        rt.presented(&key).map(|(rect, _)| rect),
+        Some([10.0, 20.0, 100.0, 50.0])
+    );
+    assert_eq!(rt.stats.commits - commits, 0, "moves only repaint the box");
+    assert_eq!(rt.state.moves, [0, 1, 1], "every move still reaches the page");
+
+    rt.pointer_up(110.0, 70.0);
+    rt.frame(0.016);
+    assert_eq!(rt.find(&key), None);
 }

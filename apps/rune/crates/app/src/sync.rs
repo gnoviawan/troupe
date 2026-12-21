@@ -757,8 +757,7 @@ impl State {
         let outputs = host.drain(now);
         let fetched = host.fetched();
         let streamed = host.streamed();
-        let changed = !outputs.is_empty() || !fetched.is_empty() || !streamed.is_empty();
-        self.apply_all(outputs);
+        let changed = self.apply_all(outputs) || !fetched.is_empty() || !streamed.is_empty();
         for (tag, frame) in streamed {
             if let crate::host::Fetch::Worktree(tag) = tag {
                 self.worktree_frame(&tag, &frame);
@@ -837,13 +836,17 @@ impl State {
         self.apply_all([output]);
     }
 
-    /// A batch of `/ws` outputs, such as one pump's. Screencast frames a newer
-    /// frame of the same tab replaced within the batch are never decoded.
-    pub fn apply_all(&mut self, outputs: impl IntoIterator<Item = Output>) {
+    /// A batch of `/ws` outputs, such as one pump's; true when one may change
+    /// what the view shows. Screencast frames a newer frame of the same tab
+    /// replaced within the batch are never decoded.
+    pub fn apply_all(&mut self, outputs: impl IntoIterator<Item = Output>) -> bool {
+        let mut changed = false;
         for output in outputs {
+            changed |= !self.browser_reply_is_quiet(&output);
             self.apply_one(output);
         }
         self.browser_decode_pending_frames();
+        changed
     }
 
     fn apply_one(&mut self, output: Output) {
