@@ -16,7 +16,7 @@ cleartext-off 1 54
 signout 1 92
 github 1 163
 
-# shard 2: 1190 s
+# shard 2: 1135 s
 chat-open 2 148
 shell 2 157
 offline-chat 2 103
@@ -28,7 +28,7 @@ rotate 2 42
 back 2 34
 files-git 2 106
 decisions-composer 2 241
-terminal 2 145
+terminal 2 90
 
 # shard 3: 1069 s
 connect 3 176
