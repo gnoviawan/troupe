@@ -106,8 +106,8 @@ class QuestionFoldTest : PlatformTest() {
     @Test
     fun `a snapshot reply's list is the questions after a reset`() {
         val snapshot: SessionSnapshot = Fixtures.snapshot(
-            """{"sessionId":"${Fixtures.CHAT}","watermark":31,"headSeq":31,"logEpoch":"e1","events":[$QUESTION_REQUEST],""" +
-                """"pendingPermissions":[],"pendingQuestions":[],"pendingElicitations":[],"pendingMcpInstalls":[]}""",
+            """{"id":"req-41","ok":true,"payload":{"sessionId":"${Fixtures.CHAT}","watermark":31,"headSeq":31,"logEpoch":"e1","events":[$QUESTION_REQUEST],""" +
+                """"pendingPermissions":[],"pendingQuestions":[],"pendingElicitations":[],"pendingMcpInstalls":[]}}""",
         )
         val rebuilt = TranscriptFold.fromSnapshot(empty(), snapshot.logEpoch, snapshot.watermark, snapshot.events.map { it.seq to it.decode() })
         assertEquals(listOf(QUESTION_ID), ids(rebuilt), "the replayed request alone would bring the question back")

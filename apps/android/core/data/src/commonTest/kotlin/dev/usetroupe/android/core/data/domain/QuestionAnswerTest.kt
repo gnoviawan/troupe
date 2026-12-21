@@ -118,8 +118,8 @@ class QuestionAnswerTest : PlatformTest() {
     fun `a snapshot's pending list is the questions after a reset`() = runTest(UnconfinedTestDispatcher()) {
         val opened = openWithQuestion()
         val snapshot = Fixtures.snapshot(
-            """{"sessionId":"${Fixtures.CHAT}","watermark":40,"headSeq":40,"logEpoch":"e2","events":[],""" +
-                """"pendingPermissions":[],"pendingQuestions":[${questionPayload("q-after-reset")}],"pendingElicitations":[],"pendingMcpInstalls":[]}""",
+            """{"id":"req-41","ok":true,"payload":{"sessionId":"${Fixtures.CHAT}","watermark":40,"headSeq":40,"logEpoch":"e2","events":[],""" +
+                """"pendingPermissions":[],"pendingQuestions":[${questionPayload("q-after-reset")}],"pendingElicitations":[],"pendingMcpInstalls":[]}}""",
         )
 
         opened.link.stream(chat.value).push(SessionUpdate.Reset(snapshot, emptyList()))
