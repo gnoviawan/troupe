@@ -1,0 +1,159 @@
+# U07b: the Terminal tab against the fixture's real shell in alpha-app's folder.
+# Pass screenshots:
+# - terminal-list (the Terminal tab lists the project's terminals under New terminal),
+#   terminal-snapshots (the Snapshots row opens the project's snapshots on this phone),
+#   terminal-new (the New terminal sheet, Shell picked);
+# - terminal-hello (Open terminal spawns a shell and opens "Terminal 1" full screen with no tab
+#   bar; a tap on the output raises the keyboard and the extra keys; `echo hello` prints
+#   `hello` on its own row; `pwd` then prints alpha-app's folder);
+# - terminal-ctrl-c (Ctrl then c interrupts `sleep 300`: the tty echoes ^C and the next command
+#   runs, long before the sleep could end on its own);
+# - terminal-flood (`seq 1 40000` reaches its last line; gfxinfo-flood.txt and perf.jsonl in the
+#   logs artifact hold the frame stats from the command to the last line);
+# - terminal-exited (`exit` ends the shell with code 0: Exited and Restart, keyboard closed),
+#   terminal-actions (its actions sheet offers Restart, not Stop process),
+#   terminal-list-after (back returns to the list, which still lists Terminal 1).
+# The review videos (U07b-review.mp4 up to Ctrl-C, U07b-review-exit.mp4 from exit to the list,
+# in the logs artifact) leave out the flood: screenrecord encodes on the emulator's CPU and would
+# skew its frame stats.
+# The fixture's shell shows no prompt, and each typed line shows twice (tty echo, then
+# readline), so a command's output is matched as a whole row: the output node's text is the
+# visible rows joined with newlines.
+# Ends on Home. The exited terminal stays listed: shell.yaml only waits for New terminal.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+# A terminal opens in the active project's folder. The alpha-app chip makes alpha-app the active
+# project, and All lists every chat again without changing it (as in shell.yaml).
+- tapOn: "alpha-app, \\d+ chats?"
+- tapOn: "All"
+
+- startRecording: U07b-review
+- tapOn: "Terminal"
+- extendedWaitUntil:
+    visible: "New terminal"
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: terminal-list
+
+- tapOn: "Snapshots"
+- extendedWaitUntil:
+    visible: "Save snapshot"
+    timeout: 10000
+- takeScreenshot: terminal-snapshots
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "New terminal"
+    timeout: 10000
+
+- tapOn: "New terminal"
+- extendedWaitUntil:
+    visible: "Open terminal"
+    timeout: 10000
+- assertVisible: "Shell.*"
+- takeScreenshot: terminal-new
+- tapOn: "Open terminal"
+- extendedWaitUntil:
+    visible: "Terminal output"
+    timeout: 60000
+- assertVisible: "(?s)Terminal 1\\b.*"
+- assertVisible: "Terminal actions"
+- extendedWaitUntil:
+    notVisible: "Chats.*"
+    timeout: 10000
+
+- tapOn: "Terminal output"
+- extendedWaitUntil:
+    visible: "Ctrl"
+    timeout: 15000
+- assertVisible: "Escape"
+- inputText: "echo hello"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "(.*\\n)?hello *(\\n.*)?"
+    timeout: 30000
+- takeScreenshot: terminal-hello
+# The shell starts in the project's folder, not the host's home folder.
+- inputText: "pwd"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "(.*\\n)?/.*/alpha-app *(\\n.*)?"
+    timeout: 15000
+
+# A sleep far longer than every wait below, so only Ctrl-C can bring the shell back in time.
+- inputText: "sleep 300"
+- pressKey: Enter
+- runScript:
+    file: scripts/wait.js
+    env:
+      SECONDS: 2
+- tapOn: "Ctrl"
+- inputText: "c"
+- extendedWaitUntil:
+    visible: "(?s).*\\^C.*"
+    timeout: 15000
+- inputText: "echo after-ctrl-c"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "(.*\\n)?after-ctrl-c *(\\n.*)?"
+    timeout: 30000
+- takeScreenshot: terminal-ctrl-c
+- stopRecording
+
+# Output flood: the app's frame stats from the command to its last line. Evidence, not a gate.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /gfx?action=reset
+- inputText: "seq 1 40000"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "(.*\\n)?40000 *(\\n.*)?"
+    timeout: 180000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /gfx?action=dump&flow=terminal&name=flood
+      OUTPUT: gfx
+- takeScreenshot: terminal-flood
+
+- startRecording: U07b-review-exit
+- inputText: "exit"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "Restart"
+    timeout: 30000
+- assertVisible: "(?s).*Exited.*"
+- assertNotVisible: "(?s).*Exited · code.*"
+# Nothing is left to type into, so the keyboard closes with the shell. Left open, its own back
+# button would also answer to "Back" below.
+- extendedWaitUntil:
+    notVisible:
+      id: "android:id/input_method_nav_back"
+    timeout: 10000
+- takeScreenshot: terminal-exited
+- tapOn: "Terminal actions"
+- extendedWaitUntil:
+    visible: "(?s)Copy all output.*"
+    timeout: 10000
+- takeScreenshot: terminal-actions
+- back
+- extendedWaitUntil:
+    notVisible: "(?s)Copy all output.*"
+    timeout: 10000
+
+- tapOn: "Back"
+- extendedWaitUntil:
+    notVisible: "Terminal output"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "(?s).*Terminal 1\\b.*"
+    timeout: 15000
+- assertVisible: "New terminal"
+- takeScreenshot: terminal-list-after
+- stopRecording
+
+- tapOn: "Chats.*"
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 10000

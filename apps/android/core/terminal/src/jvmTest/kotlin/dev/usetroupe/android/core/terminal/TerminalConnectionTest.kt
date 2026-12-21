@@ -99,6 +99,26 @@ class TerminalConnectionTest {
     }
 
     @Test
+    fun aRestoredTerminalDrawsItsSavedOutputFirstAndClearKeepsOnlyTheCursorRow() = runTest {
+        val connection = connect()
+        advanceUntilIdle()
+        val result = async { connection.spawn("e2e-alpha", 80, 24, preface = "saved one\r\nsaved two\r\n") }
+        advanceUntilIdle()
+        val session = result.await().ok().also { advanceUntilIdle() }
+        host.emit("$ ")
+        advanceUntilIdle()
+        assertEquals(listOf("saved one", "saved two", "$"), session.rowTexts().take(3))
+        assertEquals("/bin/bash", session.screen.value.shell)
+
+        session.clear()
+        advanceUntilIdle()
+        assertEquals("$", session.rowTexts().first())
+        assertEquals(0, session.screen.value.cursor.row)
+        assertEquals(0, session.screen.value.scrollbackLines)
+        connection.close()
+    }
+
+    @Test
     fun reconnectReattachesFromTheCursorAndResendsTheUnansweredWrite() = runTest {
         val connection = connect()
         advanceUntilIdle()

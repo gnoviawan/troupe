@@ -33,6 +33,9 @@ import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellViewModel
 import kotlinx.coroutines.Dispatchers
+import dev.usetroupe.android.terminal.InMemoryTerminalNotes
+import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.ui.TerminalViewModel
 import dev.usetroupe.android.feature.chat.work.WorkEvent
 import org.junit.Rule
 import org.junit.Test
@@ -58,9 +61,10 @@ class AppRoutesScreenshotTest {
         place: LastPlace = LastPlace(),
     ) {
         val places = InMemoryLastPlaceStore(place)
+        private val shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW })
         val vms = AppViewModels(
             hosts = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { Fixtures.NOW }),
-            shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW }),
+            shell = shell,
             chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             launcher = LauncherViewModel(sessions),
             settings = SettingsViewModel(
@@ -71,6 +75,7 @@ class AppRoutesScreenshotTest {
             ) { "" },
             files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
             github = GithubViewModel(sessions, clock = { Fixtures.NOW }),
+            terminal = TerminalViewModel(sessions, TerminalPort.None, InMemoryTerminalNotes(), shell.state, clock = { Fixtures.NOW }),
         )
     }
 

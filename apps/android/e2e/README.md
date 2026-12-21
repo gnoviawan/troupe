@@ -30,6 +30,8 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
      | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
      | `POST /mark?flow=F&name=N`            | Adds a timestamp to `marks.jsonl` for the suite timers            |
+     | `POST /gfx?action=reset`              | Runs `adb shell dumpsys gfxinfo <APP_ID> reset` on the runner, so frame stats start now |
+     | `POST /gfx?action=dump&flow=F&name=N` | Saves `dumpsys gfxinfo <APP_ID>` as `F/gfxinfo-N.txt` and appends one summary line to `perf.jsonl` |
 3. The app is installed, then each flow runs in its own directory. Every flow starts from
    a cleared app: it turns on "Allow plain LAN connections" in Settings, then pairs by
    code. Lane 10 leaves that setting off. The emulator reaches the host at `10.0.2.2`,
@@ -55,7 +57,7 @@ gh run download <run-id> -n android-e2e-screenshots -D evidence/
 | Artifact                  | Contents                                                                                                                                                                       |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `android-e2e-screenshots` | `shard-<n>/<flow>/<step>.png`: every `takeScreenshot` of every flow, all shards                                                                                                 |
-| `android-e2e-logs`        | `shard-<n>/` per shard: `summary.md`, `results.tsv`, `suite-seconds.txt`, `marks.jsonl`, `server.log`, `fixture.log`, and per flow `<flow>/logcat.txt` (tag `TroupeConn`), `<flow>/report.xml` and `<flow>/maestro/` (Maestro's command log, failure screenshot and view hierarchy); `summary.md` at the top covers every shard |
+| `android-e2e-logs`        | `shard-<n>/` per shard: `summary.md`, `results.tsv`, `suite-seconds.txt`, `marks.jsonl`, `perf.jsonl`, `server.log`, `fixture.log`, and per flow `<flow>/logcat.txt` (tag `TroupeConn`), `<flow>/report.xml` and `<flow>/maestro/` (Maestro's command log, failure screenshot and view hierarchy); `summary.md` at the top covers every shard |
 | `android-e2e-*-shard-<n>` | The same, for one shard, as its emulator job uploaded it                                                                                                                       |
 
 ## Shards
@@ -107,7 +109,43 @@ Flows after the lanes:
 | -------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `chat-actions` | A chat row's Rename, Close and Delete; host default (M4)  | see the flow's header comment                                                                   |
 | `dead-ui`      | U01: a changed file opens its diff, a subagent opens as a chat, no row that does nothing | `diff`, `diff-next`, `subagent`, `subagent-back`, `more-sheet`, `switcher`, `drawer`; video `U01-review.mp4` in the logs artifact |
+| `terminal`     | U07b: the Terminal tab opens a real shell in alpha-app's folder, takes keys, Ctrl-C, an output flood and the exit | `terminal-list`, `terminal-snapshots`, `terminal-new`, `terminal-hello`, `terminal-ctrl-c`, `terminal-flood`, `terminal-exited`, `terminal-actions`, `terminal-list-after`; videos `U07b-review.mp4` and `U07b-review-exit.mp4` and `terminal/gfxinfo-flood.txt` in the logs artifact |
 | `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (saved chats), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
+
+### Terminal flow
+
+Each screenshot proves one step:
+
+- `terminal-list` shows that the Terminal tab lists the project's terminals under "New terminal".
+- `terminal-snapshots` shows that the Snapshots row opens the project's snapshots on this phone.
+- `terminal-new` shows the New terminal sheet with Shell picked.
+- `terminal-hello` shows that "Open terminal" spawned a shell and opened "Terminal 1" full screen
+  with no tab bar. A tap on the output raised the keyboard and the extra keys, and `echo hello`
+  printed `hello` on its own row.
+- `terminal-ctrl-c` shows that "Ctrl" then `c` interrupted `sleep 300`. The tty echoed `^C`
+  and the next command ran long before the sleep could end on its own.
+- `terminal-flood` shows that `seq 1 40000` reached its last line.
+- `terminal-exited` shows that `exit` ended the shell with code 0, with "Exited" and "Restart",
+  and closed the keyboard.
+- `terminal-actions` shows the exited terminal's actions sheet, with Restart and no Stop process.
+- `terminal-list-after` shows that back returned to the list, which still lists Terminal 1.
+
+The output node's text is the visible rows joined with newlines. The fixture's shell shows no
+prompt, and each typed line shows twice (tty echo, then readline). So the flow matches a
+command's output as a whole row, for example `(.*\n)?hello *(\n.*)?`.
+
+The flood records frame stats. The flow calls `/gfx?action=reset` right before it types
+`seq 1 40000`, and `/gfx?action=dump&flow=terminal&name=flood` once `40000` shows. The full
+dump lands in `terminal/gfxinfo-flood.txt`. One line lands in `perf.jsonl`, with `totalFrames`,
+`jankyFrames`, `jankyPercent` and `p50Ms`, `p90Ms`, `p95Ms`, `p99Ms`. The numbers are evidence,
+not a gate:
+
+- An adb failure answers 200 with `error` and is recorded the same way.
+- The emulator renders with SwiftShader on the CPU, so the numbers compare runs of this
+  workflow, not phones.
+- Maestro reads the view hierarchy while it waits for `40000`, and those reads fall inside the
+  window.
+- Screen recording is off during the flood, because screenrecord encodes on the same CPU.
 
 ## Add a flow
 
