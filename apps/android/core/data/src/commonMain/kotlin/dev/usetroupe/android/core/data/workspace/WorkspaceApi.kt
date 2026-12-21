@@ -37,6 +37,9 @@ interface WorkspaceApi {
 
     suspend fun searchText(root: String, query: String): WorkspaceResult<TextResults>
 
+    /** The agent skills installed for [projectRoot] plus the user's own; null lists the user's only. */
+    suspend fun skills(projectRoot: String?): WorkspaceResult<List<AgentSkill>>
+
     suspend fun status(cwd: String): WorkspaceResult<List<GitStatusEntry>>
 
     suspend fun diffStat(cwd: String): WorkspaceResult<GitDiffStat>
@@ -120,6 +123,12 @@ class HttpWorkspaceApi(
     override suspend fun findFiles(root: String, query: String): WorkspaceResult<FileNameResults> =
         get("/search/file-names", listOf("root" to root, "query" to query), FileNameSearchDto.serializer()) { dto ->
             FileNameResults(dto.files.map { FileNameHit(it.path, it.kind == "dir", it.ignored) }, dto.truncated)
+        }
+
+    /** `GET /skills?projectRoot=` (`web/skills_api.rs` `list`): a listing failure on the host answers an empty list. */
+    override suspend fun skills(projectRoot: String?): WorkspaceResult<List<AgentSkill>> =
+        get("/skills", listOfNotNull(projectRoot?.let { "projectRoot" to it }), ListSerializer(SkillDto.serializer())) { skills ->
+            skills.map { AgentSkill(it.name, it.description, it.scope, it.path) }
         }
 
     override suspend fun searchText(root: String, query: String): WorkspaceResult<TextResults> {
@@ -262,6 +271,10 @@ private data class FileNameSearchDto(val files: List<FileNameHitDto> = emptyList
 
 @Serializable
 private data class FileNameHitDto(val path: String, val ignored: Boolean = false, val kind: String? = null)
+
+/** `skills/mod.rs` `AgentSkillSummary`. */
+@Serializable
+private data class SkillDto(val name: String, val description: String = "", val scope: String = "", val path: String)
 
 /** `commands/search.rs:15-36`. */
 @Serializable

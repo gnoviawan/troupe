@@ -84,8 +84,10 @@ fun ChatComposer(
         state.permission?.let { PermissionPrompt(it, onEvent) }
         state.question?.let { question -> QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }) }
         if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
+        state.menu?.let { menu -> InlineMenuPanel(menu, state.assist, onAssist = { onEvent(ComposerEvent.Assist(it)) }) }
         ComposerCard {
             state.notice?.let { NoticeDock(it, onEvent) }
+            AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled) { onEvent(ComposerEvent.Assist(it)) }
             ComposerInput(
                 draft = state.draft,
                 placeholder = state.placeholder,
@@ -117,10 +119,18 @@ fun ChatComposer(
 /** The composer's sheets and dialogs. Place last in a full-screen Box so they cover the screen. */
 @Composable
 fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
-    ComposerAddSheet(
+    val onAssist: (AssistEvent) -> Unit = { onEvent(ComposerEvent.Assist(it)) }
+    val pick = rememberAttachmentPickers(onAssist)
+    AddToChatSheet(
         visible = state.sheet == ComposerSheet.Add,
         enabled = state.enabled,
-        onEvent = onEvent,
+        assist = state.assist,
+        onDismiss = { onEvent(ComposerEvent.CloseSheet) },
+        onPick = { source ->
+            onEvent(ComposerEvent.CloseSheet)
+            pick(source)
+        },
+        onAssist = onAssist,
     )
     ModelSheet(state.picker, onEvent = { onEvent(ComposerEvent.Picker(it)) })
     val confirm = state.sheet as? ComposerSheet.ConfirmAlways

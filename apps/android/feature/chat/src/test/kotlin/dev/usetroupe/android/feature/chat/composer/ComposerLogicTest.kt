@@ -143,9 +143,9 @@ class ComposerLogicTest {
         assertEquals("Also cover the logout path", s.draft.text)
         // Prompts with attachments cannot be edited back into the draft.
         assertEquals(s.draft, s.reduce(ComposerEvent.EditQueued("q3")).draft)
-        s = s.reduce(ComposerEvent.OpenAddSheet).reduce(ComposerEvent.InsertTrigger("/"))
+        s = s.reduce(ComposerEvent.OpenAddSheet).reduce(ComposerEvent.Assist(AssistEvent.StartMention))
         assertNull(s.sheet)
-        assertTrue(s.draft.text.endsWith("/"))
+        assertTrue(s.draft.text.endsWith(" @"))
         val err = ComposerFakes.composerError.reduce(ComposerEvent.ToggleErrorDetails)
         assertFalse((err.notice as ComposerNotice.TurnError).detailsOpen)
         assertNull(err.reduce(ComposerEvent.DismissError).notice)

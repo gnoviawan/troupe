@@ -46,7 +46,6 @@ import dev.usetroupe.android.feature.chat.github.GithubItemScreen
 import dev.usetroupe.android.feature.chat.files.FileSearchScreen
 import dev.usetroupe.android.feature.chat.files.FileViewScreen
 import dev.usetroupe.android.feature.chat.files.HistoryScreen
-import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
@@ -510,7 +509,7 @@ private fun HomeRoute(vms: AppViewModels, shell: ShellUiState, onShell: (ShellEv
         composer = composer,
         onComposer = { event ->
             when (event) {
-                is QuickComposerEvent.TextChanged -> vms.launcher.onEvent(LauncherEvent.DraftChanged(ComposerDraft(event.text)))
+                is QuickComposerEvent.TextChanged -> vms.launcher.onEvent(LauncherEvent.DraftChanged(vms.launcher.state.value.draft.withText(event.text)))
                 QuickComposerEvent.Send ->
                     if (vms.launcher.state.value.canLaunch) {
                         vms.launcher.onEvent(LauncherEvent.Launch)

@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.AvailableCommand
 import dev.usetroupe.android.core.model.BackgroundCommand
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.PermissionOption
@@ -54,6 +55,11 @@ data class TranscriptModel(
     val backgroundCommands: HeldBackgroundCommands? = null,
     /** Agent questions waiting for an answer, oldest first. Not drawn in the timeline. */
     val pendingQuestions: List<QuestionCard> = emptyList(),
+    /**
+     * The agent's slash commands: the newest `commands_update`, else the restored
+     * `MaterializedSessionPayload.commands`. Null until either says, so "none" and "not heard yet" differ.
+     */
+    val commands: List<AvailableCommand>? = null,
 ) {
     /** The transcript split at each user message; items before the first prompt form a leading turn. */
     val turns: List<Turn>

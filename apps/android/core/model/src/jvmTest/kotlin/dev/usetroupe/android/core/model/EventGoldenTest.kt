@@ -56,6 +56,22 @@ class EventGoldenTest {
     }
 
     @Test
+    fun commandsUpdateEvent() {
+        val update = event("commands_update") as SessionEvent.CommandsUpdated
+        assertEquals(AgentId("agent-fixture"), update.agentId)
+        assertEquals(SessionId("sess-fixture"), update.sessionId)
+        assertEquals(listOf(AvailableCommand("review", "Review the current diff")), update.availableCommands)
+        assertNull(update.availableCommands.single().hint)
+    }
+
+    @Test
+    fun commandHintReadsTheUnstructuredInput() {
+        val command = TroupeJson.decodeFromString(AvailableCommand.serializer(), """{"name":"init","input":{"hint":" path "}}""")
+        assertEquals("path", command.hint)
+        assertEquals("", command.description)
+    }
+
+    @Test
     fun authEvents() {
         assertEquals(SessionEvent.AuthRequired, event("auth_required"))
         val challenge = (event("authChallenge") as SessionEvent.AuthChallengeReceived).challenge

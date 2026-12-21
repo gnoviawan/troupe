@@ -133,11 +133,16 @@ data class LauncherUiState(
     val sheet: LauncherSheet? = null,
     /** The target's latest chats, newest first. Empty shows the hero instead. */
     val recent: List<LauncherRecentChat> = emptyList(),
+    /** What the `+` sheet and the `@` and `/` menus offer; before Send there is no session, so skills only. */
+    val assist: ComposerAssist = ComposerAssist(beforeSession = true),
 ) {
     val heroText: String get() = if (projectName != null) "What should we do in $projectName?" else "What should we do?"
     val recentTitle: String get() = if (projectName != null) "Recent in $projectName" else "Recent quick chats"
     val placeholder: String get() = if (enabled) ComposerUiState.PLACEHOLDER else "Composer unavailable"
     val canLaunch: Boolean get() = canLaunch(this)
+
+    /** The `@` or `/` menu open above the composer, if any. */
+    val menu: InlineMenu? get() = if (enabled) assist.inlineMenu(draft) else null
 }
 
 /**
@@ -164,7 +169,7 @@ sealed interface LauncherEvent {
     data object OpenProjects : LauncherEvent
     data object OpenWorkspace : LauncherEvent
     data object CloseSheet : LauncherEvent
-    data class InsertTrigger(val trigger: String) : LauncherEvent
+    data class Assist(val event: AssistEvent) : LauncherEvent
     data class PickProject(val projectId: String) : LauncherEvent
     data class PickWorkspace(val mode: WorkspaceMode) : LauncherEvent
     data class BannerActionTapped(val label: String) : LauncherEvent
@@ -176,12 +181,15 @@ sealed interface LauncherEvent {
 
 /** Applies the local part of [event]; host intents return the state unchanged. */
 fun LauncherUiState.reduce(event: LauncherEvent): LauncherUiState = when (event) {
-    is LauncherEvent.DraftChanged -> copy(draft = event.draft)
-    LauncherEvent.OpenAddSheet -> copy(sheet = LauncherSheet.Add)
+    is LauncherEvent.DraftChanged -> copy(draft = event.draft, assist = assist.copy(local = assist.afterEdit(event.draft)))
+    LauncherEvent.OpenAddSheet -> copy(sheet = LauncherSheet.Add, assist = assist.copy(local = assist.local.copy(sheetQuery = "")))
     LauncherEvent.OpenProjects -> copy(sheet = LauncherSheet.Projects)
     LauncherEvent.OpenWorkspace -> copy(sheet = LauncherSheet.Workspace)
     LauncherEvent.CloseSheet -> copy(sheet = null)
-    is LauncherEvent.InsertTrigger -> copy(sheet = null, draft = draft.insert(event.trigger))
+    is LauncherEvent.Assist -> {
+        val result = assist.reduce(draft, event.event)
+        copy(draft = result.draft, assist = assist.copy(local = result.local), sheet = if (event.event.closesSheet) null else sheet)
+    }
     is LauncherEvent.PickProject -> copy(sheet = null)
     is LauncherEvent.PickWorkspace -> if (workspace == null || event.mode in workspace.disabledReasons) {
         this

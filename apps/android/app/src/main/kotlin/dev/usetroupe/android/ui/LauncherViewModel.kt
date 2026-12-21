@@ -2,13 +2,18 @@ package dev.usetroupe.android.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.workspace.AgentSkill
+import dev.usetroupe.android.feature.chat.composer.AssistLocal
+import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.DEFAULT_MODEL_LABEL
+import dev.usetroupe.android.feature.chat.composer.FileSearch
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherProject
@@ -36,6 +41,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -67,6 +73,7 @@ private data class LauncherLocal(
     val providerQuery: String = "",
     val launching: Boolean = false,
     val error: String? = null,
+    val assist: AssistLocal = AssistLocal(),
 )
 
 private data class LauncherData(
@@ -95,8 +102,18 @@ class LauncherViewModel(
         if (ws == null) flowOf(LauncherData()) else combine(ws.projects, ws.agentEntries, ws.chats) { p, e, c -> LauncherData(p, e, c) }
     }
 
-    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace) { d, l, ws ->
-        stateOf(d, l, connected = ws != null)
+    /** Before Send there is no chat, so `@` searches the picked project and skills are the project's. */
+    private val assistSource = ComposerAssistSource(
+        viewModelScope,
+        combine(sessions.workspace, data, local.map { it.projectId }) { ws, d, projectId ->
+            val path = projectId?.let { id -> d.projects.projects.firstOrNull { it.id.value == id } }?.path
+            AssistTarget(ws, searchRoot = path, skillsRoot = path)
+        },
+        local.map { it.draft },
+    )
+
+    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, assistSource.skills, assistSource.files) { d, l, ws, skills, files ->
+        stateOf(d, l, connected = ws != null, skills = skills, files = files)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LauncherUiState(projectName = null, picker = ChatViewModel.emptyPicker()))
 
     /**
@@ -124,6 +141,7 @@ class LauncherViewModel(
                 pickerPath = next.picker.path,
                 pickerQuery = next.picker.query,
                 providerQuery = next.picker.providerQuery,
+                assist = next.assist.local,
             )
         }
         when (event) {
@@ -134,21 +152,21 @@ class LauncherViewModel(
                 is ModelPickerEvent.SelectModel -> local.update { it.copy(modelId = e.modelId) }
                 else -> Unit
             }
-            LauncherEvent.Launch -> if (current.canLaunch) launch(current.draft.sendableText)
+            LauncherEvent.Launch -> if (current.canLaunch) current.draft.prompt()?.let(::launch)
             is LauncherEvent.BannerActionTapped -> if (event.label == "Retry") viewModelScope.launch { sessions.workspace.value?.refresh() }
             is LauncherEvent.OpenRecent -> _nav.tryEmit(LauncherNav.OpenChat(event.chatId))
             else -> Unit
         }
     }
 
-    private fun launch(text: String) {
+    private fun launch(prompt: OutgoingPrompt) {
         val ws = sessions.workspace.value ?: return
         val l = local.value
         val entry = selectedEntry(ws.agentEntries.value, l.agentKey) ?: return
         val project = l.projectId?.let { id -> ws.projects.value.projects.firstOrNull { it.id.value == id } }
         local.update { it.copy(launching = true, error = null) }
         viewModelScope.launch {
-            when (val result = ws.newChat(project, entry, text, l.modelId)) {
+            when (val result = ws.newChat(project, entry, prompt.text, l.modelId, prompt.blocks)) {
                 is NewChatResult.Started -> {
                     local.update { it.copy(launching = false, draft = ComposerDraft()) }
                     _nav.emit(LauncherNav.Started(result.chatId.value))
@@ -161,7 +179,7 @@ class LauncherViewModel(
         }
     }
 
-    private fun stateOf(d: LauncherData, l: LauncherLocal, connected: Boolean): LauncherUiState {
+    private fun stateOf(d: LauncherData, l: LauncherLocal, connected: Boolean, skills: List<AgentSkill>, files: FileSearch): LauncherUiState {
         val projects = d.projects
         val entries = d.entries
         val entry = selectedEntry(entries, l.agentKey)
@@ -197,6 +215,14 @@ class LauncherViewModel(
             projectId = project?.id?.value,
             sheet = l.sheet,
             recent = recentChats(d.chats, entries, project?.id?.value, clock()),
+            assist = ComposerAssist(
+                projectName = project?.name,
+                canMention = project?.path != null,
+                skills = skills,
+                beforeSession = true,
+                files = files,
+                local = l.assist,
+            ),
         )
     }
 

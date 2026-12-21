@@ -3,6 +3,7 @@ package dev.usetroupe.android.core.data.domain
 import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentSessionPayload
+import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.DeleteSessionPayload
 import dev.usetroupe.android.core.model.DeleteSessionReply
 import dev.usetroupe.android.core.model.Empty
@@ -108,6 +109,61 @@ class ChatActionsTest : PlatformTest() {
         assertTrue(result is SubmitResult.Queued)
         assertTrue(link.sentPrompts.isEmpty())
         assertEquals(listOf("wait your turn"), actions.prompt(chat).value.queued.map { it.text })
+    }
+
+    @Test
+    fun `a prompt with blocks sends them as content with the display copy and no text`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val actions = actions(link)
+        runCurrent()
+        val wire = listOf(ContentBlock.Text("see (a.ts)"), ContentBlock.ResourceLink(uri = "file:///w/a.ts", name = "a.ts"))
+        val display = listOf(ContentBlock.Text("see @a.ts"))
+
+        actions.submit(chat, agent, "see @a.ts", PromptBlocks(wire, display))
+        runCurrent()
+
+        val sent = link.sentPrompts.single()
+        assertNull(sent.text)
+        assertEquals(wire, sent.content)
+        assertEquals(display, sent.displayContent)
+    }
+
+    @Test
+    fun `a prompt of only an image is not blank`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val actions = actions(link)
+        runCurrent()
+        val image = ContentBlock.Image(data = "aGk=", mimeType = "image/png")
+
+        val result = actions.submit(chat, agent, "", PromptBlocks(listOf(image)))
+        runCurrent()
+
+        assertTrue(result is SubmitResult.Sent)
+        assertEquals(listOf<ContentBlock>(image), link.sentPrompts.single().content)
+        assertNull(link.sentPrompts.single().displayContent)
+    }
+
+    @Test
+    fun `a queued prompt keeps its attachments and hides Edit and sends them when the turn ends`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val gate = PromptGate()
+        link.promptReply = { gate.await() }
+        val actions = actions(link)
+        runCurrent()
+        actions.submit(chat, agent, "first")
+        runCurrent()
+        val blocks = PromptBlocks(listOf(ContentBlock.Text("look"), ContentBlock.Image(data = "aGk=", mimeType = "image/jpeg")))
+
+        actions.submit(chat, agent, "look", blocks)
+        val queued = actions.prompt(chat).value.queued.single()
+        assertEquals("look", queued.text)
+        assertFalse(queued.textOnly)
+
+        gate.release()
+        runCurrent()
+
+        assertEquals(blocks.wire, link.sentPrompts.last().content)
+        assertNull(link.sentPrompts.last().text)
     }
 
     @Test

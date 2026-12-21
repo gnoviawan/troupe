@@ -8,6 +8,7 @@ import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentSessionPayload
 import dev.usetroupe.android.core.model.AnswerQuestionPayload
 import dev.usetroupe.android.core.model.CommandId
+import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.CreateSessionPayload
 import dev.usetroupe.android.core.model.DeleteSessionPayload
 import dev.usetroupe.android.core.model.ProjectId
@@ -33,8 +34,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 
-/** A prompt waiting for the running turn to finish. The queue is client-side only (protocol.md §3.7). */
-data class QueuedPrompt(val id: String, val text: String, val createdAt: Long) {
+/**
+ * A prompt's ACP blocks (`components/chat/composer-send-blocks.ts` `ComposerSend` `blocks`): [wire]
+ * goes out as `send_prompt.content`, and [display], when set, as `displayContent`, the copy the
+ * host records as the user's message (`src-tauri/src/web/ws/prompts.rs:84-88`).
+ */
+data class PromptBlocks(val wire: List<ContentBlock>, val display: List<ContentBlock>? = null)
+
+/**
+ * A prompt waiting for the running turn to finish. The queue is client-side only (protocol.md §3.7).
+ * [text] is what the user typed; [blocks] is set when the prompt carries attachments, mentions or
+ * skills, and then it is what goes out.
+ */
+data class QueuedPrompt(val id: String, val text: String, val createdAt: Long, val blocks: PromptBlocks? = null) {
+    /** The queue's Edit puts the text back into the draft, so it is offered only when nothing else would be lost. */
+    val textOnly: Boolean get() = blocks == null
+
     /** The bubble the timeline shows above the composer: one line, at most [PREVIEW_CHARS]. */
     val preview: String
         get() = text.lineSequence().firstOrNull().orEmpty().take(PREVIEW_CHARS).let {
@@ -224,23 +239,25 @@ class ChatActions(
         prompts.computeIfAbsent(chatId.value) { MutableStateFlow(PromptState()) }.asStateFlow()
 
     /**
-     * Sends [text], or queues it when the chat is busy. A blank prompt is rejected before any
-     * frame goes out. The send itself runs in [scope]: `send_prompt` answers only when the turn
-     * ends, so blocking the caller until then would freeze the composer.
+     * Sends [text], or [blocks] when the prompt carries more than text, or queues it when the chat
+     * is busy. A prompt with neither is rejected before any frame goes out. The send itself runs in
+     * [scope]: `send_prompt` answers only when the turn ends, so blocking the caller until then
+     * would freeze the composer.
      */
-    fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult {
+    fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult {
         val body = text.trim()
-        if (body.isEmpty()) return SubmitResult.Rejected("empty_prompt", "Type a message first.")
+        val wire = blocks?.takeIf { it.wire.isNotEmpty() }
+        if (body.isEmpty() && wire == null) return SubmitResult.Rejected("empty_prompt", "Type a message first.")
         val flow = promptFlow(chatId)
         val current = flow.value
         if (current.running || hostBusy(chatId)) {
-            val queued = QueuedPrompt(idFactory(), body, clock())
+            val queued = QueuedPrompt(idFactory(), body, clock(), wire)
             flow.value = current.copy(queued = current.queued + queued)
             return SubmitResult.Queued(queued.id, current.queued.size)
         }
         val turn = TurnId(idFactory())
         flow.value = current.copy(running = true, turnId = turn, agentId = agentId, lastError = null)
-        scope.launch { dispatch(chatId, flow, agentId, body, turn) }
+        scope.launch { dispatch(chatId, flow, agentId, body, wire, turn) }
         return SubmitResult.Sent(turn)
     }
 
@@ -403,7 +420,7 @@ class ChatActions(
     }
 
     /**
-     * Starts a chat on [entry]'s agent and, when [draft] is not blank, sends it.
+     * Starts a chat on [entry]'s agent and, when [draft] is not blank or [blocks] carry content, sends it.
      *
      * A project chat needs the project's [Project.path] as `cwd`; a quick chat ([project] null)
      * omits it and lets the host pick a folder. A pre-picked [modelId], [modeId] or
@@ -414,6 +431,7 @@ class ChatActions(
         entry: ComposerAgentEntry,
         draft: String? = null,
         modelId: String? = null,
+        blocks: PromptBlocks? = null,
         modeId: String? = null,
         configOption: Pair<String, JsonPrimitive>? = null,
     ): NewChatResult {
@@ -451,7 +469,8 @@ class ChatActions(
             ?: return NewChatResult.Failed(createReply.failureCode(), createReply.failureMessage())
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
         applyPicks(created.sessionId, agentId, modelId, modeId, configOption)
-        val prompt = draft?.takeIf { it.isNotBlank() }?.let { submit(created.sessionId, agentId, it) }
+        val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true
+        val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks) else null
         return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt)
     }
 
@@ -534,9 +553,15 @@ class ChatActions(
         flow: MutableStateFlow<PromptState>,
         agentId: AgentId,
         text: String,
+        blocks: PromptBlocks?,
         turn: TurnId,
     ) {
-        val reply = link.sendPrompt(SendPromptPayload(agentId, chatId, text = text, turnId = turn))
+        val payload = if (blocks == null) {
+            SendPromptPayload(agentId, chatId, text = text, turnId = turn)
+        } else {
+            SendPromptPayload(agentId, chatId, content = blocks.wire, turnId = turn, displayContent = blocks.display?.takeIf { it.isNotEmpty() })
+        }
+        val reply = link.sendPrompt(payload)
         if (reply.okOrNull() != null) {
             // The reply arrives when the turn ends, or as a receipt for a resend.
             finish(chatId, flow, turn)
@@ -545,7 +570,7 @@ class ChatActions(
         val error = reply.errOrNull()
         if (error != null) {
             if (isTurnBusy(error)) {
-                requeue(chatId, flow, turn, text)
+                requeue(chatId, flow, turn, text, blocks)
             } else {
                 fail(flow, turn, error.code.value, error.message)
             }
@@ -564,10 +589,10 @@ class ChatActions(
             error.message.contains(ACP_TURN_IN_PROGRESS) ||
             error.message.contains("prompt turn is already in progress")
 
-    private fun requeue(chatId: SessionId, flow: MutableStateFlow<PromptState>, turn: TurnId, text: String) {
+    private fun requeue(chatId: SessionId, flow: MutableStateFlow<PromptState>, turn: TurnId, text: String, blocks: PromptBlocks?) {
         val current = flow.value
         if (current.turnId != turn) return
-        val head = QueuedPrompt(idFactory(), text, clock())
+        val head = QueuedPrompt(idFactory(), text, clock(), blocks)
         // Back to the head of the queue; it goes out when the turn that refused it ends
         // (`prompt_complete`), not now: an immediate retry would spin against a busy host.
         flow.value = current.copy(
@@ -607,7 +632,7 @@ class ChatActions(
             queued = current.queued.drop(1),
             lastError = null,
         )
-        scope.launch { dispatch(chatId, flow, agentId, next.text, turn) }
+        scope.launch { dispatch(chatId, flow, agentId, next.text, next.blocks, turn) }
     }
 
     private fun promptFlow(chatId: SessionId): MutableStateFlow<PromptState> =
