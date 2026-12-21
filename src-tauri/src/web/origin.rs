@@ -384,3 +384,5 @@ fn matches_request_host(origin: &ParsedOrigin, host_header: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod props_tests;
