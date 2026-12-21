@@ -65,11 +65,15 @@ fn combinations(v: &Vectors) -> Vec<(String, String, bool)> {
 fn rune_allows_exactly_the_returns_the_connect_worker_allows() {
     let v = vectors();
     let all = combinations(&v);
+    // The generator's fixed count: a fixture emptied or shrunk consistently (parts and total
+    // together) would otherwise pass while checking fewer cases, or none.
     assert_eq!(
         all.len(),
-        v.total,
-        "the parts build the generator's combinations"
+        54_000,
+        "the fixture covers the generator's combinations"
     );
+    assert_eq!(all.len(), v.total, "the parts build the total");
+    assert!(!v.allowed.is_empty(), "the fixture lists allowed returns");
     let allowed: BTreeSet<&(String, String, bool)> = v.allowed.iter().collect();
     let differ: Vec<String> = all
         .iter()
