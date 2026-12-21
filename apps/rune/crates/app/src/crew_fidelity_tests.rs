@@ -268,9 +268,9 @@ fn truncated_memory_says_the_newest_end_is_shown_and_disables_writes() {
     s.crew_ui.memory.stale = false;
     let rt = runtime_with(s, (1440.0, 900.0));
     assert!(shows_text(&rt, "Showing the newest part of MEMORY.md. Open it in Code to trim it."));
+    let elements = rt.elements();
     for key in ["crew-memory-add", "crew-memory-remove-note-1"] {
-        let element = rt
-            .elements()
+        let element = elements
             .iter()
             .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
             .unwrap_or_else(|| panic!("{key} is on screen"));
