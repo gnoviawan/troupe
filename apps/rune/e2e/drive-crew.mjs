@@ -417,6 +417,8 @@ async function run() {
     // agent by many seconds. Wait for it; never click Send again on a stale
     // tree, which would stack a click behind the busy frame.
     await poll('the completed fake-agent reply', { contains: '[DONE after' }, 90_000)
+    // The new reply fades in after it lands in the tree; the shot waits it out.
+    await sleep(1_500)
     return await snap('member-chat-reply')
   })
 
@@ -480,6 +482,9 @@ async function run() {
 
   await step('open the member chat at phone width', async () => {
     await clickKey('crew-member-ana-2')
+    // The chat behind the drawer is already in the tree, so the drawer closing
+    // is what shows the click opened it.
+    await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
     await waitForComposerReady()
     return await snap('phone-member-chat')
   })
