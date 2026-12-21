@@ -146,9 +146,8 @@ fn drag<S>(s: &mut S, d: &mut Drag, tx: &mut rune::Tx, actions: &Actions<S>) {
         }
         Phase::Move => {
             // A sideways swipe carries the picture with the finger; a press stays a press.
-            if viewer.images.len() > 1 && travel[0].abs() > travel[1].abs() && travel[0].abs() > CLICK_SLOP {
-                viewer.swipe = travel[0];
-            }
+            // A move that turns mostly vertical lets go of the swipe, so the release stays put.
+            viewer.swipe = if viewer.images.len() > 1 && travel[0].abs() > travel[1].abs() && travel[0].abs() > CLICK_SLOP { travel[0] } else { 0.0 };
         }
         Phase::Up => {
             viewer.grabbing = false;
@@ -210,13 +209,20 @@ fn stage<S: 'static>(viewer: &Lightbox, picture: Option<Image>, alt: &str, phone
         })
         .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut rune::Tx| drag(s, d, tx, &drag_actions))
         .on_wheel(move |s: &mut S, e: rune::WheelEvent, tx: &mut rune::Tx| {
-            // Ctrl or Cmd + wheel reaches `on_magnify` as a pinch; a plain wheel moves a zoomed
-            // picture and is the viewer's either way, so the chat under it stays put.
-            if e.mods.ctrl || e.mods.cmd {
+            // Ctrl + wheel reaches `on_magnify` as a pinch. Rune leaves Cmd + wheel a wheel, so it
+            // zooms here about the pointer (`exp(-deltaY / 100)`, a turn away zooming in). A
+            // plain wheel moves a zoomed picture and is the viewer's either way, so the chat
+            // under it stays put.
+            if e.mods.ctrl {
                 return false;
             }
             if let Some(viewer) = wheel_lens(s) {
-                viewer.zoom.pan_by(e.dx, e.dy);
+                if e.mods.cmd {
+                    let at = centred(viewer, e.x, e.y);
+                    viewer.zoom.zoom_by(at, (e.dy.clamp(-30.0, 30.0) / 100.0).exp());
+                } else {
+                    viewer.zoom.pan_by(e.dx, e.dy);
+                }
             }
             tx.instant();
             true
@@ -234,8 +240,7 @@ fn stage<S: 'static>(viewer: &Lightbox, picture: Option<Image>, alt: &str, phone
             viewer.zoom.toggle_at(at);
             tx.animated();
             true
-        })
-        .a11y_hidden();
+        });
     if zoomed {
         let [w, h] = zoom.stage();
         area = area.clip_soft(0.0).mask_fade_x(EDGE_FADE / w.max(1.0), EDGE_FADE / w.max(1.0)).mask_fade_y(EDGE_FADE / h.max(1.0), EDGE_FADE / h.max(1.0));
@@ -353,6 +358,11 @@ pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option
         .h_full()
         // `bg-overlay/80`: the chat stays faintly in view behind the picture.
         .fill(t.colors.overlay.alpha(0.8))
+        // The margins around the stage are beside the picture too: a press there closes.
+        .on_background_press({
+            let close = actions.close.clone();
+            move |s: &mut S| close(s)
+        })
         // The keys reach the viewer wherever focus is inside it, and before the modal's Escape.
         .key_layer(move |s: &mut S, k: &KeyEvent, _tx: &mut rune::Tx| {
             let shortcut = zoom_key(s, k);

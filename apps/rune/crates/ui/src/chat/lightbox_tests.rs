@@ -231,3 +231,52 @@ fn a_phones_pill_fits_its_window_with_touch_sized_buttons() {
     }
     assert!(!rt.elements().iter().any(|e| e.label.as_deref() == Some("Zoom in")), "a pinch zooms on a phone");
 }
+
+#[test]
+fn a_swipe_that_turns_away_does_not_page() {
+    let mut rt = open(2);
+    let c = centre(&rt);
+    rt.pointer_move(c.0, c.1);
+    rt.pointer_down(c.0, c.1);
+    rt.pointer_move(c.0 - 80.0, c.1);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(c.0, c.1 + 100.0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(c.0, c.1 + 100.0);
+    settle(&mut rt);
+    assert_eq!(viewer(&rt).index(), 0, "the last move was no swipe");
+}
+
+#[test]
+fn a_press_in_the_margin_beside_the_stage_closes() {
+    let mut rt = open(1);
+    let (_, y) = centre(&rt);
+    rt.pointer_move(18.0, y);
+    rt.pointer_down(18.0, y);
+    rt.pointer_up(18.0, y);
+    settle(&mut rt);
+    assert!(rt.state.viewer.is_none());
+}
+
+#[test]
+fn cmd_and_the_wheel_zoom_about_the_pointer() {
+    let mut rt = open(1);
+    let c = centre(&rt);
+    rt.wheel_event(WheelEvent::new(0.0, 30.0).at(c.0, c.1).mods(Mods { cmd: true, ..Mods::default() }));
+    settle(&mut rt);
+    assert!(close(viewer(&rt).zoom.scale(), 0.3f32.exp()), "{}", viewer(&rt).zoom.scale());
+}
+
+fn a11y_find<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    if node.get("key").and_then(serde_json::Value::as_str) == Some(key) {
+        return Some(node);
+    }
+    node.get("children")?.as_array()?.iter().find_map(|child| a11y_find(child, key))
+}
+
+#[test]
+fn the_picture_stays_in_the_accessibility_tree() {
+    let rt = open(1);
+    let tree = rt.accessibility_json();
+    assert!(a11y_find(&tree, "image-lightbox-image-0").is_some(), "a screen reader reaches the picture: {tree}");
+}
