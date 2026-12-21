@@ -12,7 +12,7 @@ use crate::State;
 
 mod view;
 
-pub(crate) use view::{group_frame, preview_ids, project_frame};
+pub(crate) use view::{group_frame, hinted, preview_ids, project_frame};
 
 /// The React lift fallback (`DRAG_LIFT_FALLBACK_MS`). Rune has no spring-completion callback,
 /// so the ordinary settle below is an estimate and this remains the backstop.
@@ -136,16 +136,16 @@ pub(crate) struct VisibleProject {
     pub group: Option<String>,
 }
 
-/// The project rows the current rail density draws, without group headers or archived rows.
+/// The project rows the rail draws, without group headers or archived rows: a folded group's
+/// projects are hidden on either density (the collapsed rail draws its groups too).
 pub(crate) fn visible_projects(
     projects: &[Project],
     groups: &[Group],
-    collapsed: bool,
 ) -> Vec<VisibleProject> {
     let project = |id: &str| projects.iter().filter(open).find(|p| p.id == id);
     let mut out = Vec::new();
     for group in groups {
-        if !collapsed && group.is_collapsed == Some(true) {
+        if group.is_collapsed == Some(true) {
             continue;
         }
         for id in &group.project_ids {
@@ -369,24 +369,21 @@ fn inside_rail(geometry: &DragGeometry, point: [f32; 2]) -> bool {
     geometry.rail.is_none_or(|rect| contains(rect, point))
 }
 
-/// Forget group rects a drag can no longer hit: the group went away, or the density now draws
-/// no group containers. Layout reports only add and update rects, so the hit test prunes the
-/// stale half of that stream before it reads it.
+/// Forget group rects a drag can no longer hit: the group went away. Both densities draw the
+/// group containers, so a density change re-reports every rect. Layout reports only add and
+/// update rects, so the hit test prunes the stale half of that stream before it reads it.
 fn prune_group_rects(s: &mut State) {
-    let drawn = s.layout.record.rail_expanded;
     let live: Vec<String> = s.session.projects.store.groups.iter().map(|g| g.id.clone()).collect();
     s.rail
         .project_drag_geometry
         .groups
-        .retain(|id, _| drawn && live.iter().any(|group| group == id));
+        .retain(|id, _| live.iter().any(|group| group == id));
 }
 
-/// Forget project rows the current density does not draw. A collapsed rail flattens folded
-/// groups, while the expanded rail hides them, so a density change otherwise leaves hit-test
+/// Forget project rows the rail does not draw (a folded group's), so a fold leaves no hit-test
 /// rows with no on-screen counterpart.
 fn prune_project_rects(s: &mut State) {
-    let collapsed = !s.layout.record.rail_expanded;
-    let drawn: BTreeSet<String> = visible_projects(&s.session.projects.store.projects, &s.session.projects.store.groups, collapsed)
+    let drawn: BTreeSet<String> = visible_projects(&s.session.projects.store.projects, &s.session.projects.store.groups)
         .into_iter()
         .map(|project| project.id)
         .collect();
@@ -416,8 +413,8 @@ fn cancel_density_changed_drag(s: &mut State) -> bool {
     true
 }
 
-/// The container a collapsed-rail insertion belongs to. The flattened rows have no group
-/// containers to hit-test, so membership follows the row under the point as React's
+/// The container a collapsed-rail insertion between project rows belongs to: membership follows
+/// the row under the point as React's
 /// `elementFromPoint` lookup does: crossing the previous row's midpoint is not enough to enter
 /// the next container while the point is still inside (or above the top of) the previous row.
 fn container_at_visual_insertion(
@@ -467,11 +464,22 @@ pub(crate) fn update_target(s: &mut State) {
     let inside = inside_rail(&geometry, point);
     let (target_group, target_index, target_visual) = match &subject {
         Subject::Project { id, group: source_group } => {
-            let visual = visible_projects(projects, groups, collapsed);
+            let visual = visible_projects(projects, groups);
             let visual_ids: Vec<String> = visual.iter().map(|p| p.id.clone()).collect();
             let visual_fallback = visual_ids.iter().position(|mine| mine == id).unwrap_or(0);
             let target_visual = insertion_by_rects(&visual_ids, &geometry.projects, point[1], visual_fallback);
-            if collapsed {
+            // A folded group's icon row on the collapsed rail takes the project at its end, as
+            // its `data-group-id` does in React; its projects draw no rows to insert between.
+            let folded_hit = geometry
+                .groups
+                .iter()
+                .find(|(_, rect)| contains(**rect, point))
+                .map(|(id, _)| id.clone())
+                .filter(|id| groups.iter().any(|g| &g.id == id && g.is_collapsed == Some(true)));
+            if collapsed && let Some(group) = folded_hit {
+                let index = container_ids(Some(&group), projects, groups).len();
+                (Some(group), index, target_visual)
+            } else if collapsed {
                 let (group, index) = container_at_visual_insertion(
                     &visual,
                     target_visual,
@@ -536,7 +544,7 @@ fn begin_drag(s: &mut State, subject: Subject, press: [f32; 2]) {
     let groups = &s.session.projects.store.groups;
     let (target_group, target_index, target_visual) = match &subject {
         Subject::Project { id, group } => {
-            let visual = visible_projects(projects, groups, collapsed);
+            let visual = visible_projects(projects, groups);
             let visual_index = visual.iter().position(|p| &p.id == id).unwrap_or(0);
             (
                 group.clone(),
@@ -671,12 +679,13 @@ fn drag_event(s: &mut State, start: Start, d: &mut Drag, tx: &mut Tx) {
     }
 }
 
-// While the filter narrows the rail, rows do not drag: a reorder of a filtered list would drop
-// the rest (React's `drag={filtering ? false : 'y'}`). The collapsed rail lists every project
-// whatever the query, so its rows drag.
+// While the filter or Show only narrows the rail, rows do not drag: a reorder of a filtered
+// list would drop the rest (React's `drag={canDrag ? 'y' : false}`). The collapsed rail lists
+// every project whatever the query, so its rows drag. Under a project sort other than Manual
+// they do not drag either: a drag past the slop shows "Switch to Manual to reorder" on the row.
 pub(crate) fn project_drag(id: String) -> impl Fn(&mut State, &mut Drag, &mut Tx) + 'static {
     move |s, d, tx| {
-        if !s.rail_filter_applied() {
+        if reorder_allowed(s, &id, d) {
             drag_event(s, Start::Project(id.clone()), d, tx);
         }
     }
@@ -684,10 +693,25 @@ pub(crate) fn project_drag(id: String) -> impl Fn(&mut State, &mut Drag, &mut Tx
 
 pub(crate) fn group_drag(id: String) -> impl Fn(&mut State, &mut Drag, &mut Tx) + 'static {
     move |s, d, tx| {
-        if !s.rail_filter_applied() {
+        if reorder_allowed(s, &format!("group:{id}"), d) {
             drag_event(s, Start::Group(id.clone()), d, tx);
         }
     }
+}
+
+/// Whether a project or group row drags now; a drag the project sort refuses hints on `hint_id`.
+fn reorder_allowed(s: &mut State, hint_id: &str, d: &Drag) -> bool {
+    let view = s.rail_view();
+    if s.rail_filter_applied() || view.show != model::sidebar_layout::view_options::Show::All {
+        return false;
+    }
+    if view.project_sort == model::sidebar_layout::view_options::ProjectSort::Manual {
+        return true;
+    }
+    if matches!(d.phase, Phase::Move) && past_slop(d.dx, d.dy) {
+        s.refuse_reorder(hint_id);
+    }
+    false
 }
 
 fn apply_commit(s: &mut State, commit: Commit) {

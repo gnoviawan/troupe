@@ -163,7 +163,7 @@ fn parked_row(t: &'static Tokens, host_id: &str, parked: &State, project: &Proje
     let host = host_id.to_owned();
     let id = project.id.clone();
     let lead = crate::project_icons::view(parked, t, project, 16.0);
-    shell::project_row(t, &project.name, lead, false, collapsed, None, None, |_: &mut State| {})
+    shell::project_row(t, &project.name, lead, false, collapsed, None, None, None, |_: &mut State| {})
         .key(format!("computer-{host_id}-project-{}", project.id))
         .on_press(move |s: &mut State| s.show_project_on(&host, &id))
 }

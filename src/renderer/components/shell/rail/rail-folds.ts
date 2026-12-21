@@ -1,9 +1,12 @@
 import { useState } from 'react'
+import { create } from 'zustand'
 import { isProjectExpanded, ownEntry } from '@/lib/sidebar-layout'
 import { useActiveProjectId } from '@/stores/project-store'
 import { useProjectChatsHidden, useShellLayoutStore } from '@/stores/shell-layout-store'
 import { dispatchSidebarOp, useSidebarLayout } from '@/stores/sidebar-layout-store'
 import { logRailEvent } from '../shell-log'
+import { useRailCollapsed } from './rail-density'
+import { useRailFilterStore } from './rail-filter'
 
 /**
  * Rail folds from the shared sidebar layout (issue #2957). While the record
@@ -62,6 +65,67 @@ export function useShowAllChats(section: string | undefined): [boolean, (next: b
     setLocal(next)
   }
   return [shared ?? local, set]
+}
+
+/**
+ * A Rail section whose header folds its whole list: `groups`, `projects` and
+ * `quick-chats` are also its key in the shared layout's `sections`.
+ */
+export type RailSectionId = 'groups' | 'projects' | 'quick-chats'
+
+/**
+ * The section folds this device keeps until the shared record is read (or
+ * when it cannot be). Shared by every header and list of one section, so the
+ * Projects header outside the list and the list itself agree.
+ */
+export const useLocalSectionFolds = create<{ folded: Partial<Record<RailSectionId, boolean>> }>(
+  () => ({ folded: {} })
+)
+
+export interface RailSectionFold {
+  /** The list shows: not folded, or held open (collapsed Rail, active filter). */
+  open: boolean
+  /** Held open by the collapsed Rail or the filter: a press saves nothing. */
+  forced: boolean
+  /** Fold (`false`) or unfold (`true`) the section; nothing while held open. */
+  setOpen: (open: boolean) => void
+}
+
+/**
+ * Whether a Rail section's list shows. The shared layout's
+ * `sections[section].collapsed` decides, else this device's own fold. The
+ * collapsed (icon) Rail shows every section: its headers are dividers with no
+ * button. While the filter is open every section shows its matches, as a
+ * folded group does, and a press saves nothing (the fold would show only once
+ * the filter clears).
+ */
+export function useRailSectionFold(section: RailSectionId): RailSectionFold {
+  const layout = useSidebarLayout()
+  const local = useLocalSectionFolds((state) => state.folded[section])
+  const railCollapsed = useRailCollapsed()
+  const filtering = useRailFilterStore((state) => state.open) && !railCollapsed
+  const shared = layout ? ownEntry(layout.sections, section)?.collapsed : undefined
+  const folded = shared ?? local ?? false
+  const forced = railCollapsed || filtering
+  const setOpen = (next: boolean): void => {
+    if (forced) return
+    setRailSectionFolded(section, !next)
+  }
+  return { open: forced || !folded, forced, setOpen }
+}
+
+/** Fold or unfold a Rail section, on every device once the shared record is read. */
+export function setRailSectionFolded(section: RailSectionId, folded: boolean): void {
+  logRailEvent(`${folded ? 'collapse' : 'expand'} section ${section}`)
+  const shared = dispatchSidebarOp({
+    op: 'setCollapsed',
+    target: 'section',
+    id: section,
+    collapsed: folded
+  })
+  // Kept here too, so a record that never set the fold keeps this device's choice.
+  useLocalSectionFolds.setState((state) => ({ folded: { ...state.folded, [section]: folded } }))
+  if (!shared) logRailEvent(`section ${section} fold kept on this device (no shared layout)`)
 }
 
 /** The `sections` key of a project's Archived shelf. */

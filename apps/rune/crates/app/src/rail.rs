@@ -21,8 +21,6 @@ pub const COLOUR: &str = "colour-picker";
 pub const DELETE_PROJECT: &str = "delete-project";
 /// The Projects header's `+` menu (`AddProjectMenu`).
 pub const ADD_MENU: &str = "add-project-menu";
-/// The Projects header's fold menu: Collapse all, Expand all, Focus mode (`RailFoldMenu`).
-pub const FOLD_MENU: &str = "fold-project-chats-menu";
 pub const NEW_PROJECT: &str = "new-project";
 pub const NEW_GROUP: &str = "new-group";
 /// A group row's context menu (`GroupContextMenuContent`).
@@ -117,12 +115,19 @@ pub struct RailUi {
     pub focused_project: Option<String>,
     /// The chat lists opened past their first rows ("Show N more"), by list key.
     pub shown_all: std::collections::BTreeSet<String>,
+    /// The rail sections folded on this device (`rail_sections`), until the shared layout
+    /// holds their fold.
+    pub folded_sections: std::collections::BTreeSet<String>,
     /// The Archived section is open (`showArchived` in `ProjectSidebar`).
     pub show_archived: bool,
     /// The project logos asked for this session (`project_icons`).
     pub icon_attempts: crate::project_icons::Attempts,
+    /// The shared custom-icon keys of the listed projects (`project_custom_icons`).
+    pub custom_icons: crate::project_custom_icons::CustomIcons,
     /// Live work: the host's chat activity and recent terminal output (`rail_live`).
     pub live: crate::rail_live::Live,
+    /// The order hold and a refused drag's hint (`rail_view_options`).
+    pub hold: crate::rail_view_options::Hold,
     /// The read markers this client sent (`chat-read-sync.ts`).
     pub read: crate::rail_read::ReadMarks,
     /// The collapsed rail's hover panels (`rail_peek`).
@@ -278,7 +283,14 @@ impl State {
             }
             crate::ssh::HOST_MENU => self.ssh.host_menu = None,
             crate::worktree_switcher::ROW_MENU => self.session.worktrees.switcher.menu = None,
-            PROJECT_MENU | MOVE_MENU | SHELL_MENU => r.at = r.at.filter(|_| self.overlays.is_open(COLOUR)),
+            // The press point belongs to the project menu: a submenu closing under it (one
+            // submenu swapping for another) keeps it, or the open menu jumps to the row's "…".
+            PROJECT_MENU => r.at = r.at.filter(|_| self.overlays.is_open(COLOUR)),
+            MOVE_MENU | SHELL_MENU => {
+                if !self.overlays.is_open(PROJECT_MENU) {
+                    r.at = r.at.filter(|_| self.overlays.is_open(COLOUR));
+                }
+            }
             COLOUR => r.paint = None,
             NEW_PROJECT => self.new_project_reset(),
             crate::new_project::PICKER => self.folder_picker_closed(),

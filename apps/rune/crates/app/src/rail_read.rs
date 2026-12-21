@@ -92,6 +92,35 @@ impl State {
         self.rail.read.retries.push(Retry { session_id, point, attempt, due: None });
     }
 
+    /// Mark all as read (the rail's View options): every chat the host calls unread is reported
+    /// read up to its newest turn end (`markAllChatsRead`). A point already sent is not sent
+    /// again. Returns how many chats it marked.
+    pub(crate) fn mark_all_chats_read(&mut self) -> usize {
+        let unread: Vec<(String, TurnEnd)> = self
+            .rail
+            .live
+            .activity
+            .sessions
+            .iter()
+            .filter(|(_, r)| r.unread)
+            .filter_map(|(id, r)| Some((id.clone(), r.turn_end.clone()?)))
+            .collect();
+        log::info!("[rail] mark all read ({} chats)", unread.len());
+        for (session_id, point) in &unread {
+            if !is_after(point, self.rail.read.sent.get(session_id)) {
+                continue;
+            }
+            self.rail.read.sent.insert(session_id.clone(), point.clone());
+            self.send_chat_read(session_id.clone(), point.clone(), 0);
+        }
+        unread.len()
+    }
+
+    /// Whether any chat is unread (Mark all as read has something to do).
+    pub(crate) fn any_unread_chat(&self) -> bool {
+        self.rail.live.activity.sessions.values().any(|r| r.unread)
+    }
+
     /// Resends the due retries, unless a newer point was sent or the host no longer calls the
     /// chat unread. The next resend's time, for the frame's wake.
     pub(crate) fn rail_read_tick(&mut self, now: f64) -> Option<f64> {

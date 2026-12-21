@@ -97,5 +97,6 @@ pub fn parse(value: &Value) -> Layout {
         chats: table(raw.get("chats"), chat),
         sections: table(raw.get("sections"), section),
         focus_mode: flag(raw, "focusMode").unwrap_or(true),
+        view: super::view_options::parse_view(raw.get("view")),
     }
 }

@@ -4,6 +4,7 @@
 
 use model::Effect;
 use model::sidebar_layout::ops::ChatBlock;
+use model::sidebar_layout::view_options;
 use model::sidebar_layout::{
     self, Chat, Layout, Live, Op, PrefsGroup, StoreGroup, arrangement_from_groups, chat_drop_bounds, chat_move_blocks, from_project_prefs,
     implied_key, is_project_expanded, key_between, layout_chats, layout_projects, ordered_chat_ids, plan_chat_move,
@@ -117,6 +118,26 @@ impl Store for SidebarLayout {
             "chatMoveBlocks" => {
                 json!(chat_move_blocks(&layout_chats(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?)))
             }
+            "railView" => to_value(&view_options::rail_view(Some(state))),
+            "compareNames" => json!(view_options::compare_names(&text(event, 0)?, &text(event, 1)?) as i8),
+            "sortProjectIds" => json!(view_options::sort_project_ids(
+                &parse::<Vec<view_options::SortableProject>>(arg(event, 0))?,
+                parse::<view_options::ProjectSort>(arg(event, 1))?,
+            )),
+            "sortChatLayout" => to_value(&view_options::sort_chat_layout(
+                layout_chats(state, &text(event, 0)?, &parse::<Vec<Chat>>(arg(event, 1))?),
+                parse::<view_options::ChatSort>(arg(event, 2))?,
+                &parse::<Vec<view_options::SortableChat>>(arg(event, 1))?,
+            )),
+            "holdOrder" => json!(view_options::hold_order(
+                &parse::<Vec<String>>(arg(event, 0))?,
+                &parse::<Vec<String>>(arg(event, 1))?,
+            )),
+            "matchShow" => to_value(&view_options::match_show(
+                parse::<view_options::Show>(arg(event, 0))?,
+                &parse::<Vec<view_options::ShowChat>>(arg(event, 1))?,
+                arg(event, 2).as_str(),
+            )),
             #[allow(clippy::cast_possible_truncation)]
             "dropBounds" => to_value(&chat_drop_bounds(
                 state,

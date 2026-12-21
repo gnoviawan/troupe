@@ -41,6 +41,8 @@ pub mod text_menu;
 pub mod toast;
 
 #[cfg(test)]
+mod menu_tests;
+#[cfg(test)]
 mod tests;
 
 use std::cell::Cell;
