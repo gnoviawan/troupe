@@ -63,9 +63,11 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     notVisible: "Mention docs/guide.md"
     timeout: 5000
+# [REPLY:20] makes the fake agent answer at once and echo the prompt text it got.
+- inputText: "[REPLY:20]"
 - tapOn: "Send message"
 - extendedWaitUntil:
-    visible: "(?s).*/review.*"
+    visible: "(?s).*Replied to:.*/review.*"
     timeout: 30000
 - takeScreenshot: menus-sent
 - stopRecording
