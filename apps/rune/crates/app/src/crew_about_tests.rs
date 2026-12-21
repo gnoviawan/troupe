@@ -8,6 +8,7 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 
 use crate::State;
 use crate::crew::about_state::{AboutTab, MemoryStatus};
+use crate::tests::{present, runtime_with};
 
 /// Mia on her member page with About open, the role seeded from the host watch.
 fn about() -> State {
@@ -416,6 +417,45 @@ fn saving_the_editor_from_brain_keeps_about_open() {
     assert!(s.crew_ui.editor.is_none(), "the editor closes after its save");
     assert!(s.crew_ui.about, "About does not close behind the editor");
     assert_eq!(s.crew_ui.about_tab, AboutTab::Brain);
+}
+
+#[test]
+fn rehiring_after_letting_go_from_about_lands_on_the_chat() {
+    let mut s = about();
+    s.crew_ui.let_go = Some("mia".into());
+    s.let_go_crew_member();
+    let call = s.session.sync.last_call();
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(json!({"members": [], "groups": [], "roles": {}}))),
+    });
+    assert_eq!(s.crew.crew_page, model::crew::CrewPage::Today);
+    assert!(!s.crew_ui.about, "leaving the member page closes About");
+
+    s.edit_crew_member(None);
+    {
+        let editor = s.crew_ui.editor.as_mut().expect("the hire page opens");
+        editor.name = rune::TextEdit::new("Ana");
+        editor.title = rune::TextEdit::new("Writer");
+        editor.agent = "assistant".into();
+    }
+    s.save_crew_member(false);
+    settle_last_upsert(&mut s);
+
+    assert!(
+        matches!(&s.crew.crew_page, model::crew::CrewPage::Member { id } if id == "ana"),
+        "the saved hire opens its member page"
+    );
+    assert!(!s.crew_ui.about, "a new hire starts on its chat, not stale About state");
+    let open_call = s.session.sync.last_call();
+    s.apply(Output::Reply {
+        call: open_call,
+        result: Ok(Some(json!({"memberId": "ana", "chatId": "home-ana"}))),
+    });
+    assert_eq!(s.crew.open_chat(), Some("home-ana"));
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "crew-member-head"));
+    assert!(!present(&rt, "crew-about-page"));
 }
 
 /// The memory tab's first read for Mia, still unanswered.

@@ -512,7 +512,11 @@ impl State {
                     Call::Save { id, editor: true } => {
                         // Brain's Change opens this editor over About. A save returns to the
                         // member, but not out of the tab the user was editing from.
-                        let was_about = self.crew_ui.about;
+                        let was_about = self.crew_ui.about
+                            && matches!(
+                                &self.crew.crew_page,
+                                CrewPage::Member { id: open } if open == &id
+                            );
                         super::editor::close_editor(self);
                         self.open_crew_member(&id);
                         if was_about
