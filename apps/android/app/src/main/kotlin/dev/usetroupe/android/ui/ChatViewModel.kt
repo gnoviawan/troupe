@@ -25,6 +25,7 @@ import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
+import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
@@ -73,7 +74,11 @@ sealed interface ChatNav {
 
     data class OpenUrl(val url: String) : ChatNav
 
-    data object NewChat : ChatNav
+    /** New chat, its composer seeded with [draft] when set (the chat error screen's secondary). */
+    data class NewChat(val draft: String? = null) : ChatNav
+
+    /** The system share sheet with [text] (a message's Share). */
+    data class Share(val text: String) : ChatNav
 
     data object CloseChat : ChatNav
 
@@ -209,10 +214,20 @@ class ChatViewModel(
 
     private val link: Flow<LinkState?> = combine(sessions.links, sessions.activeHostId) { links, id -> id?.let { links[it] } }
 
-    val transcript: StateFlow<ChatTranscriptUiState> = combine(projected, opening, older) { p, open, olderPhase ->
+    val transcript: StateFlow<ChatTranscriptUiState> = combine(projected, opening, older, link) { p, open, olderPhase, linkState ->
         val i = p.inputs
         val projectName = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid }?.name }
-        ChatMapping.transcript(i.model, open, olderPhase, projectName, quick = i.chat?.quick == true, projection = p.projection)
+        ChatMapping.transcript(
+            i.model,
+            open,
+            olderPhase,
+            projectName,
+            quick = i.chat?.quick == true,
+            projection = p.projection,
+            agent = agentEntry(i)?.let { TranscriptAgent(it.name, ChatMapping.logo(it)) },
+            canWrite = ShellMapping.canWrite(linkState),
+            chatTitle = i.chat?.displayTitle,
+        )
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = dev.usetroupe.android.feature.chat.transcript.ChatPhase.Restoring))
 
     val composer: StateFlow<ComposerUiState> = combine(inputs, local, link) { i, l, link -> composerOf(i, l, link) }
@@ -381,6 +396,8 @@ class ChatViewModel(
             is TranscriptEvent.OpenExternalLink -> _nav.tryEmit(ChatNav.OpenUrl(event.url))
             TranscriptEvent.RetryRestore -> reload()
             TranscriptEvent.CloseChat -> _nav.tryEmit(ChatNav.CloseChat)
+            is TranscriptEvent.Share -> _nav.tryEmit(ChatNav.Share(event.text))
+            is TranscriptEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat(event.draft))
             // A web image opens in the browser, as a link does; this client has no image viewer.
             is TranscriptEvent.OpenImage -> event.urls.getOrNull(event.index)
                 ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
@@ -498,7 +515,7 @@ class ChatViewModel(
             }
             ComposerEvent.RetryTurn -> retryLastTurn()
             ComposerEvent.ResumeChat -> viewModelScope.launch { ensureAgent(ws, id) }
-            ComposerEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat)
+            ComposerEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat())
             is ComposerEvent.Picker -> onPicker(ws, id, event.event)
             else -> Unit
         }

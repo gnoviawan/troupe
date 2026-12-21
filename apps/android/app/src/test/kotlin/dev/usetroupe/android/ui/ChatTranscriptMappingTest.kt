@@ -1,0 +1,126 @@
+package dev.usetroupe.android.ui
+
+import dev.usetroupe.android.core.data.domain.TranscriptItem
+import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.model.ToolKind
+import dev.usetroupe.android.core.model.TurnId
+import dev.usetroupe.android.feature.chat.transcript.ChatPhase
+import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
+import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
+import dev.usetroupe.android.feature.chat.transcript.Thinking
+import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
+import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The model onto the transcript's thinking row, Retry and Edit gating, and the new-chat draft. */
+class ChatTranscriptMappingTest {
+    private val agent = TranscriptAgent("Claude Code", AgentLogoSpec(templateId = "claude-acp"))
+
+    private fun prompt(turn: String, seq: Long, text: String, atMs: Long = 0) =
+        TranscriptItem.UserMessage("turn:$turn", seq, TurnId(turn), listOf(ContentBlock.Text(text)), text, atMs = atMs)
+
+    private fun reply(seq: Long, text: String, streaming: Boolean = false) =
+        TranscriptItem.AssistantText("agent:$seq", seq, "agent:$seq", text, streaming = streaming)
+
+    private val settled = TranscriptModel(
+        chatId = SessionId("c1"),
+        title = "Fix the flaky login test",
+        items = listOf(
+            prompt("t1", 1, "The login test fails one run in five."),
+            reply(2, "The test waits for the redirect with a fixed sleep."),
+        ),
+        completedTurns = setOf(TurnId("t1")),
+        hasOlder = false,
+    )
+
+    /** The open turn `t2`: its prompt arrived at 5 s and nothing else yet. */
+    private val justSent = settled.copy(
+        items = settled.items + prompt("t2", 3, "Now fix the signup test too.", atMs = 5_000),
+        openTurn = TurnId("t2"),
+    ).recomputed()
+
+    private fun map(model: TranscriptModel?, canWrite: Boolean = true, opening: ChatMapping.Opening = ChatMapping.Opening.Open): ChatTranscriptUiState =
+        ChatMapping.transcript(model, opening, OlderHistoryPhase.Idle, projectName = "troupe-web", quick = false, agent = agent, canWrite = canWrite, chatTitle = "Fix the flaky login test")
+
+    @Test
+    fun theThinkingRowStandsInUntilTheFirstOutputArrives() {
+        val waiting = map(justSent)
+        assertEquals(Thinking(startedAtMs = 5_000), waiting.thinking)
+        assertEquals(agent, waiting.agent)
+        assertTrue("the prompt is the last row", waiting.rows.last() is TranscriptRow.User)
+
+        val emptyCaret = map(justSent.copy(items = justSent.items + reply(4, "", streaming = true)))
+        assertNotNull("an empty streaming reply is not output", emptyCaret.thinking)
+        assertTrue(emptyCaret.rows.last() is TranscriptRow.User)
+
+        val firstWords = map(justSent.copy(items = justSent.items + reply(4, "I'll start with", streaming = true)))
+        assertNull(firstWords.thinking)
+        assertEquals("I'll start with", (firstWords.rows.last() as TranscriptRow.Assistant).markdown)
+
+        val firstStep = map(
+            justSent.copy(
+                items = justSent.items + TranscriptItem.ToolCall(key = "tool:r1", seq = 4, toolCallId = "r1", title = "Read signup.spec.ts", kind = ToolKind.Read, status = ToolCallStatus.InProgress),
+            ),
+        )
+        assertNull("a step ends it too", firstStep.thinking)
+    }
+
+    @Test
+    fun aSettledChatHasNoThinkingRow() {
+        assertNull(map(settled).thinking)
+    }
+
+    @Test
+    fun retryAndEditAreOfferedOnlyOnAWritableIdleChat() {
+        val idle = map(settled)
+        val lastReply = idle.rows.filterIsInstance<TranscriptRow.Assistant>().single()
+        assertTrue(lastReply.retryOffered)
+        assertTrue(idle.editEnabled)
+
+        val viewOnly = map(settled, canWrite = false)
+        assertFalse(viewOnly.rows.filterIsInstance<TranscriptRow.Assistant>().single().retryOffered)
+        assertFalse(viewOnly.editEnabled)
+
+        val running = map(justSent.copy(items = justSent.items + reply(4, "Working on it", streaming = true)))
+        assertFalse(running.rows.filterIsInstance<TranscriptRow.Assistant>().any { it.retryOffered })
+        assertFalse(running.editEnabled)
+    }
+
+    @Test
+    fun anOlderReplyDoesNotOfferRetryForANewerPrompt() {
+        // The newest turn ended without a reply: Retry would re-send its prompt, not the reply's.
+        val unanswered = settled.copy(
+            items = settled.items + prompt("t2", 3, "And the signup test?"),
+            completedTurns = setOf(TurnId("t1"), TurnId("t2")),
+        )
+        assertFalse(map(unanswered).rows.filterIsInstance<TranscriptRow.Assistant>().any { it.retryOffered })
+    }
+
+    @Test
+    fun theErrorScreensNewChatDraftQuotesTheTitleAndLastPrompt() {
+        val gone = map(settled.copy(gone = true))
+        assertEquals(ChatPhase.SessionGone, gone.phase)
+        assertEquals(
+            "Pick up from the chat \"Fix the flaky login test\". Its last prompt was:\n\n> The login test fails one run in five.\n\n",
+            gone.newChatDraft,
+        )
+
+        val failedBeforeAnyModel = map(null, opening = ChatMapping.Opening.Failed("connection closed"))
+        assertEquals(ChatPhase.RestoreFailed("connection closed"), failedBeforeAnyModel.phase)
+        assertEquals("Pick up from the chat \"Fix the flaky login test\".\n\n", failedBeforeAnyModel.newChatDraft)
+        assertNull(ChatMapping.newChatDraft(title = " ", lastPrompt = null))
+    }
+
+    /** Runs the fold's run-state rule: an open turn is running. */
+    private fun TranscriptModel.recomputed(): TranscriptModel =
+        copy(runState = if (openTurn != null) dev.usetroupe.android.core.data.domain.RunState.Running else runState)
+}

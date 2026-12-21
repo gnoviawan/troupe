@@ -44,6 +44,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
+import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
 import dev.usetroupe.android.feature.chat.work.BackTopBar
 import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
@@ -200,7 +201,12 @@ fun TroupeApp(
                 when (nav) {
                     is ChatNav.Copy -> copy(context, nav.text)
                     is ChatNav.OpenUrl -> onOpenUrl(nav.url)
-                    ChatNav.NewChat -> tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Launcher(vms.shell.state.value.project?.id)) }
+                    is ChatNav.NewChat -> {
+                        val project = vms.shell.state.value.project?.id
+                        if (nav.draft != null) vms.launcher.open(project, nav.draft)
+                        tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Launcher(project)) }
+                    }
+                    is ChatNav.Share -> share(context, nav.text)
                     ChatNav.CloseChat -> tabs = tabs.edit(Tab.Chats, BackStack::toRoot)
                     is ChatNav.OpenSubagent -> tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Subagent(nav.chatId, nav.toolCallId)) }
                     is ChatNav.OpenDiff ->
@@ -438,11 +444,14 @@ internal fun initials(login: String?): String? =
 @Composable
 private fun ChatRoute(vms: AppViewModels, onShell: (ShellEvent) -> Unit, onBack: () -> Unit) {
     val shell by vms.shell.state.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
-        ChatTopBar(state = shell, onBack = onBack, onEvent = onShell)
-        LinkStrip(vms)
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            ChatPane(vms.chat)
+    // The transcript's actions sheet draws over the top bar too.
+    TranscriptOverlayBox {
+        Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
+            ChatTopBar(state = shell, onBack = onBack, onEvent = onShell)
+            LinkStrip(vms)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                ChatPane(vms.chat)
+            }
         }
     }
 }
