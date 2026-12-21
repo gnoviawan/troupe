@@ -7,7 +7,8 @@
 //! the documented rule set of `load_with`:
 //!
 //! * `Strict` fails on the first root that is not an existing folder, naming its project, and
-//!   otherwise keeps every root, canonicalized, in order;
+//!   otherwise keeps every root, canonicalized in its everyday spelling (no Windows `\\?\`
+//!   prefix), in order;
 //! * `Lenient` keeps every root exactly as stored, in order;
 //! * the default project survives only when it names a loaded, unarchived root with a path;
 //! * a schema newer than this build is refused before parsing and is not backed up as corrupt.
@@ -19,6 +20,7 @@ use proptest::sample::select;
 use serde_json::json;
 
 use super::{FileProjectRegistry, ProjectRegistryError, RootCheck, SCHEMA_VERSION};
+use crate::path_validation::strip_verbatim_path;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Root {
@@ -150,7 +152,7 @@ proptest! {
         match (FileProjectRegistry::load_with(&file, RootCheck::Strict), first_bad) {
             (Err(ProjectRegistryError::InvalidRoot { id: bad, .. }), Some(i)) => prop_assert_eq!(bad, format!("p{i}")),
             (Ok(strict), None) => {
-                let canonical: Vec<(String, PathBuf)> = stored.iter().map(|(id, p)| (id.clone(), p.canonicalize().expect("a folder"))).collect();
+                let canonical: Vec<(String, PathBuf)> = stored.iter().map(|(id, p)| (id.clone(), strip_verbatim_path(p.canonicalize().expect("a folder")))).collect();
                 prop_assert_eq!(ids_and_paths(&strict), canonical, "strict keeps every root, canonicalized");
                 prop_assert_eq!(strict.default_project_id().map(str::to_owned), surviving_default(&id, &projects, &paths));
             }
