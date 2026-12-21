@@ -679,6 +679,41 @@ fn a_host_owned_live_turn_waits_for_a_switch_source_walk_before_following() {
 }
 
 #[test]
+fn a_live_turn_follows_when_a_switch_source_walk_ends_without_an_owner_lookup() {
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        s.session.chat.loaded.remove("chat-1");
+        s.session.chat.acp.agent_status.insert("agent-1".into(), json!("connected"));
+        s.open_chat("chat-1");
+    });
+    let subscribes = |s: &State| s.session.sync.sent.iter().filter(|c| matches!(c, Command::Subscribe { session_id, .. } if session_id == "chat-1")).count();
+    let before = subscribes(&rt.state);
+    let metadata = json!({ "id": "chat-1", "agentId": "agent-1", "continuedFrom": "chat-0",
+        "lastSeq": 9, "logEpoch": "epoch-1", "turnActive": true });
+    let tail = json!({ "metadata": metadata, "messages": [row("m1", "user", 5), row("m2", "agent", 9)] });
+    let call = read_of(&rt.state, "chat-1").expect("the tail read");
+    answer(&mut rt, call, &Ok(Some(tail)));
+    assert_eq!(subscribes(&rt.state), before, "the source walk decides the replay cursor first");
+    let source_call = reads(&rt.state, WsRequestType::GetSessionPayload).into_iter().rev().find_map(|(call, session)| {
+        (session == "chat-0").then_some(call)
+    }).expect("the reopen walks the continued-from source");
+    let source = json!({
+        "metadata": { "id": "chat-0", "agentId": "agent-1", "lastSeq": 2, "turnActive": false },
+        "messages": [row("s1", "user", 1), row("s2", "agent", 2)],
+        "toolCalls": [],
+        "switches": [],
+    });
+    answer(&mut rt, source_call, &Ok(Some(source)));
+    assert_eq!(subscribes(&rt.state), before + 1, "no owner lookup is needed for the connected agent");
+    let cursor = rt.state.session.sync.sent.iter().rev().find_map(|c| match c {
+        Command::Subscribe { session_id, cursor } if session_id == "chat-1" => Some((cursor.log_epoch.clone(), cursor.last_seq)),
+        _ => None,
+    }).expect("the follow");
+    assert_eq!(cursor, (Some("epoch-1".to_owned()), 4), "the log replays the running turn's tool calls in full");
+    assert_eq!(rt.state.session.chat.acp.book.live_turn_replay_floors.get("chat-1"), Some(&4.0));
+}
+
+#[test]
 fn a_superseded_live_turn_open_does_not_follow_when_the_owner_lookup_answers() {
     let mut rt = stopped_chat();
     set(&mut rt, |s| {
