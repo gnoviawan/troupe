@@ -21,11 +21,20 @@
  *   POST /mark?flow=&name= record a timestamp in marks.jsonl (the suite's timers)
  *   GET  /state            {serverUp, port, hostId, hostName, projects, seededChat}
  *   POST /wait?ms=5000     answer after ms (at most 8000): the flows' clock for long waits
+ *   POST /github/mode?mode=connected|signed_out|cli_missing   what the server's `gh` reports:
+ *                          signed in as gn, signed out, or not installed. Leaving `connected`
+ *                          restarts the server first, since it trusts a signed-in answer for 60 s
+ *                          (`github/service.rs` INVENTORY_TTL): {mode, restarted}
+ *   POST /github/reset     the GitHub data as seeded and mode `connected`; restarts a running
+ *                          server so its 30 s read cache is dropped: {mode, restarted}
  *
- * alpha-app is seeded as a git repository with one commit (README.md, docs/guide.md, src/main.ts).
+ * alpha-app is seeded as a git repository with one commit (README.md, docs/guide.md, src/main.ts)
+ * and an `origin` of https://github.com/troupe-e2e/alpha-app.git; beta-service is no repository.
  *
  * Everything is throwaway (mkdtemp state and workspace). The server never sees the host's
- * GitHub login: GH_CONFIG_DIR points at an empty directory.
+ * GitHub login: GH_CONFIG_DIR points at an empty directory and the server runs the fake `gh`
+ * in `fake-gh/` (the repository, items and checks are in `fake-gh/scenario.ts`; every call it
+ * gets lands in E2E_OUT/fake-gh.log).
  *
  * Env: TROUPE_SERVER_BIN (required), E2E_PORT (8188), E2E_CONTROL_PORT (8190),
  * E2E_PUBLIC_BASE (http://10.0.2.2:<port>), E2E_OUT (logs, default ./android-e2e-out).
@@ -48,7 +57,7 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, type WriteStream } from 'node:fs'
-import { appendFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -56,6 +65,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { WS_PROTOCOL_VERSION } from '../../../src/shared/types/generated/protocol'
 import { seededServerArgs } from '../../../tests/e2e/seeded-server-args'
+import { freshState, type Mode } from './fake-gh/scenario'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..')
 const SERVER_BIN = resolve(REPO_ROOT, required('TROUPE_SERVER_BIN'))
@@ -65,6 +75,8 @@ const PUBLIC_BASE = process.env.E2E_PUBLIC_BASE ?? `http://10.0.2.2:${PORT}`
 const OUT = resolve(process.env.E2E_OUT ?? 'android-e2e-out')
 const TOKEN = 'android-e2e-token'
 const FAKE_AGENT = join(REPO_ROOT, 'tests/e2e/fake-longrun-agent.ts')
+const FAKE_GH = join(REPO_ROOT, 'apps/android/e2e/fake-gh/gh')
+const GITHUB_REMOTE = 'https://github.com/troupe-e2e/alpha-app.git'
 
 const run = promisify(execFile)
 
@@ -89,6 +101,67 @@ async function seedRepo(dir: string): Promise<void> {
   await git('config', 'commit.gpgsign', 'false')
   await git('add', '-A')
   await git('commit', '-q', '-m', 'Initial commit')
+  await git('remote', 'add', 'origin', GITHUB_REMOTE)
+}
+
+type GithubMode = Mode | 'cli_missing'
+
+/**
+ * The fake `gh` the server runs, through a launcher in a directory that leads the server's PATH.
+ * The host looks `gh` up on its login shell's PATH, then the inherited one (`github/runner.rs`
+ * gh_search_path, `pty/env_refresh.rs` apply_fresh_path); a login shell starts from the inherited
+ * PATH and only adds to it, so the launcher stays ahead of a real gh in /usr/bin. `setup` checks
+ * that the server really ran it.
+ */
+class FakeGh {
+  mode: GithubMode = 'connected'
+
+  private constructor(
+    private readonly binDir: string,
+    private readonly statePath: string,
+    readonly logPath: string
+  ) {}
+
+  static async create(): Promise<FakeGh> {
+    const dir = await mkdtemp(join(tmpdir(), 'android-e2e-fake-gh-'))
+    await mkdir(join(dir, 'bin'))
+    const gh = new FakeGh(join(dir, 'bin'), join(dir, 'state.json'), join(OUT, 'fake-gh.log'))
+    await gh.reset()
+    return gh
+  }
+
+  env(): Record<string, string> {
+    return { PATH: `${this.binDir}:${process.env.PATH ?? ''}`, FAKE_GH_STATE: this.statePath, FAKE_GH_LOG: this.logPath }
+  }
+
+  async reset(): Promise<void> {
+    await writeFile(this.statePath, JSON.stringify(freshState(), null, 1))
+    await this.writeLauncher(true)
+    this.mode = 'connected'
+  }
+
+  async setMode(mode: GithubMode): Promise<void> {
+    if (mode !== 'cli_missing') {
+      const state = JSON.parse(await readFile(this.statePath, 'utf8')) as ReturnType<typeof freshState>
+      await writeFile(this.statePath, JSON.stringify({ ...state, mode }, null, 1))
+    }
+    await this.writeLauncher(mode !== 'cli_missing')
+    this.mode = mode
+  }
+
+  /**
+   * `gh` runs the fake with the fixture's bun. Not installed is a `gh` whose interpreter is
+   * missing: spawning it fails with ENOENT, the error the host reads as no gh at all.
+   */
+  private async writeLauncher(installed: boolean): Promise<void> {
+    const temp = join(this.binDir, '.gh.tmp')
+    await writeFile(
+      temp,
+      installed ? `#!/bin/sh\nexec '${process.execPath}' '${FAKE_GH}' "$@"\n` : '#!/nonexistent/gh-is-not-installed\n'
+    )
+    await chmod(temp, 0o755)
+    await rename(temp, join(this.binDir, 'gh'))
+  }
 }
 
 /** What the flows match on. Keep in sync with `flows/*.yaml`. */
@@ -202,6 +275,7 @@ class Fixture {
   workspace = ''
   hostId = ''
   seededChat: { sessionId: string; title: string } | null = null
+  gh: FakeGh | null = null
   private tunnelSet = false
 
   async setup(): Promise<void> {
@@ -211,6 +285,7 @@ class Fixture {
     this.workspace = await mkdtemp(join(tmpdir(), 'android-e2e-work-'))
     for (const project of SEED.projects) await mkdir(join(this.workspace, project.dir), { recursive: true })
     await seedRepo(join(this.workspace, SEED.projects[0].dir))
+    this.gh = await FakeGh.create()
     // An existing host's registry that admits new devices without approval, as the
     // remote-access suite seeds it; a fresh install would hold each pairing for approval.
     const remote = join(this.stateDir, 'remote')
@@ -234,7 +309,30 @@ class Fixture {
       })
     )
     await this.start()
+    await this.checkFakeGh()
     await this.seed()
+  }
+
+  /** The server answers GitHub from the fake: signed in as the scenario's viewer. */
+  private async checkFakeGh(): Promise<void> {
+    const response = await fetch(`http://127.0.0.1:${PORT}/github/context`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ cwd: join(this.workspace, SEED.projects[0].dir) })
+    })
+    const reply = (await response.json()) as { data?: { auth?: { account?: string } } }
+    if (reply.data?.auth?.account !== freshState().viewer) {
+      throw new Error(`troupe-server did not run the fake gh: /github/context answered ${JSON.stringify(reply)} (calls in ${this.gh?.logPath})`)
+    }
+    note('server runs the fake gh')
+  }
+
+  /** A restart drops what the host cached from gh (its auth answer, its reads). */
+  async restart(): Promise<boolean> {
+    if (!this.up) return false
+    await this.stop()
+    await this.start()
+    return true
   }
 
   get up(): boolean {
@@ -250,6 +348,7 @@ class Fixture {
         ...process.env,
         TERMUL_WEB_AUTH_TOKEN: TOKEN,
         TROUPE_REMOTE_POLICY: 'allow',
+        ...this.gh?.env(),
         GH_CONFIG_DIR: ghConfig,
         GH_TOKEN: '',
         GITHUB_TOKEN: '',
@@ -469,7 +568,9 @@ async function main(): Promise<void> {
               hostId: fixture.hostId,
               hostName: await fixture.hostName(),
               projects: SEED.projects,
-              seededChat: fixture.seededChat
+              workspace: fixture.workspace,
+              seededChat: fixture.seededChat,
+              githubMode: fixture.gh?.mode
             })
           case 'POST /pair':
             return json(
@@ -505,6 +606,24 @@ async function main(): Promise<void> {
             const ms = Math.min(Number(url.searchParams.get('ms') ?? 5_000), 8_000)
             await sleep(ms)
             return json({ waited: ms })
+          }
+          case 'POST /github/mode': {
+            const mode = url.searchParams.get('mode') ?? ''
+            if (mode !== 'connected' && mode !== 'signed_out' && mode !== 'cli_missing') {
+              return json({ error: 'mode is connected, signed_out or cli_missing' }, 400)
+            }
+            const gh = fixture.gh!
+            const leaving = gh.mode === 'connected' && mode !== 'connected'
+            await gh.setMode(mode)
+            const restarted = leaving ? await fixture.restart() : false
+            note(`github mode ${mode}${restarted ? ' (server restarted)' : ''}`)
+            return json({ mode, restarted })
+          }
+          case 'POST /github/reset': {
+            await fixture.gh!.reset()
+            const restarted = await fixture.restart()
+            note(`github reset${restarted ? ' (server restarted)' : ''}`)
+            return json({ mode: fixture.gh!.mode, restarted })
           }
           case 'POST /mark': {
             const mark = { flow: url.searchParams.get('flow'), name: url.searchParams.get('name'), at: Date.now() }

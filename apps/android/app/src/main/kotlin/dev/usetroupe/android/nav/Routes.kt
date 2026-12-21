@@ -61,10 +61,17 @@ sealed interface Route {
 
     data class CommitDiff(val hash: String, val path: String) : Route
 
+    /** A PR or an issue of the GitHub tab; [kind] is the host's word (`pr`, `issue`). */
+    data class GithubItem(val kind: String, val number: Long) : Route
+
+    /** A PR's checks and its failed job's log. */
+    data class GithubChecks(val number: Long) : Route
+
     /** A screen of the shell: the chat on screen follows it ([chatOnScreen], null for none). */
     val inWorkspace: Boolean
         get() = this is TabRoot || this is Chat || this is Launcher || this == Search || this is FileView ||
-            this == FileSearch || this is GitDiff || this == GitHistory || this is Commit || this is CommitDiff
+            this == FileSearch || this is GitDiff || this == GitHistory || this is Commit || this is CommitDiff ||
+            this is GithubItem || this is GithubChecks
 
     /** The chat this route shows or sits on: the chat screen keeps it open underneath. */
     val chatOnScreen: String?
@@ -104,6 +111,8 @@ sealed interface Route {
             GitHistory -> "git-history"
             is Commit -> "commit:${route.hash}"
             is CommitDiff -> "commit-diff:${parts(route.hash, route.path)}"
+            is GithubItem -> "github-item:${parts(route.kind, route.number.toString())}"
+            is GithubChecks -> "github-checks:${route.number}"
         }
 
         fun decode(value: String): Route? = when {
@@ -127,6 +136,10 @@ sealed interface Route {
             value == "git-history" -> GitHistory
             value.startsWith("commit:") -> value.removePrefix("commit:").takeIf { it.isNotEmpty() }?.let(::Commit)
             value.startsWith("commit-diff:") -> split(value.removePrefix("commit-diff:"), 2)?.let { (hash, path) -> CommitDiff(hash, path) }
+            value.startsWith("github-item:") -> split(value.removePrefix("github-item:"), 2)?.let { (kind, number) ->
+                number.toLongOrNull()?.let { GithubItem(kind, it) }
+            }
+            value.startsWith("github-checks:") -> value.removePrefix("github-checks:").toLongOrNull()?.let(::GithubChecks)
             else -> null
         }
 
