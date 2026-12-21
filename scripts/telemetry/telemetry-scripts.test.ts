@@ -14,8 +14,12 @@ describe('gen-docs-table', () => {
       [
         '| Event | Tier | Sent when | Properties |',
         '| --- | --- | --- | --- |',
+        '| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$exception_list` (error message and stack trace) |',
+        '| `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |',
         '| `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |',
-        '| `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |'
+        '| `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |',
+        '| `update_failed` | Error reports | When troupe-server fails to check for, download or install an update | `stage` (`check`, `download` or `install`), `surface` (`desktop` or `server`) |',
+        '| `writer_unhealthy` | Error reports | When Troupe can no longer save a chat to disk | `reason` (`disk_full`, `io` or `other`) |'
       ].join('\n')
     )
   })

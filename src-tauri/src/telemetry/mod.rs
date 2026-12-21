@@ -1,4 +1,6 @@
 pub mod catalog;
+pub mod crash;
+pub mod exception;
 pub mod policy;
 pub mod scrub;
 pub mod sender;
@@ -7,6 +9,10 @@ pub mod state;
 
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(test)]
+mod crash_tests;
+#[cfg(test)]
+mod exception_tests;
 #[cfg(test)]
 mod policy_tests;
 #[cfg(test)]
@@ -29,7 +35,7 @@ use tokio::sync::Notify;
 use catalog::{DailyPing, EventSpec, Surface, TelemetryEvent, Tier};
 use policy::{DisabledBy, EnvSwitches};
 use sender::{Backoff, Limiter, Queued, SendOutcome, Transport};
-use state::{Choice, TelemetryState};
+use state::{Choice, InstallId, TelemetryState};
 
 static INSTALLED: OnceLock<Arc<Telemetry>> = OnceLock::new();
 
@@ -109,6 +115,18 @@ pub fn record(event: TelemetryEvent) {
     }
 }
 
+pub fn record_agent_failure(
+    agent: catalog::AgentKind,
+    class: catalog::AgentFailureClass,
+    stage: catalog::AgentStage,
+) {
+    record(TelemetryEvent::AgentFailed(catalog::AgentFailure {
+        agent,
+        class,
+        stage,
+    }));
+}
+
 fn utc_day(now: DateTime<Utc>) -> i64 {
     now.timestamp().div_euclid(86_400)
 }
@@ -165,6 +183,22 @@ impl Telemetry {
                 .and_then(policy::OffSwitch::variable)
                 .map(str::to_string),
         }
+    }
+
+    /// The install id and whether error reports are allowed, for a crash
+    /// record. `try_lock`: the panic may have struck while this thread held
+    /// a lock, and blocking on it inside the hook would hang the process.
+    fn crash_stamp(&self) -> Option<(InstallId, bool)> {
+        let state = self.state.try_lock()?;
+        let env = self.env.try_lock()?;
+        Some((
+            state.install_id,
+            policy::allowed(Tier::Errors, &state, &env),
+        ))
+    }
+
+    fn errors_allowed(&self) -> bool {
+        policy::allowed(Tier::Errors, &self.state.lock(), &self.env.lock())
     }
 
     fn spooled_event_allowed(&self, name: &str) -> bool {
@@ -246,6 +280,7 @@ impl Telemetry {
     pub async fn run(self: Arc<Self>) {
         let config_off = self.config_off;
         let env = tokio::task::spawn_blocking(move || {
+            scrub::warm();
             EnvSwitches::resolve(
                 |name| process_var(name).or_else(|| crate::pty::env_refresh::login_shell_var(name)),
                 config_off,
@@ -276,9 +311,12 @@ impl Telemetry {
                 Flushed::Spooled => next_spool_try = now + backoff.next_delay(),
                 flushed if flushed == Flushed::Delivered || now >= next_spool_try => {
                     let keep = |name: &str| self.spooled_event_allowed(name);
-                    if spool::drain(&self.spool_dir(), &transport, keep)
-                        .await
-                        .stalled
+                    let crashes =
+                        crash::drain(&self.spool_dir(), &transport, self.errors_allowed()).await;
+                    if crashes.stalled
+                        || spool::drain(&self.spool_dir(), &transport, keep)
+                            .await
+                            .stalled
                     {
                         next_spool_try = now + backoff.next_delay();
                     } else {
@@ -325,11 +363,7 @@ impl Telemetry {
     async fn flush(&self, transport: &Transport) -> Flushed {
         let mut flushed = Flushed::Empty;
         loop {
-            let batch: Vec<Queued> = {
-                let mut pending = self.pending.lock();
-                let take = pending.queue.len().min(sender::BATCH_MAX);
-                pending.queue.drain(..take).collect()
-            };
+            let batch: Vec<Queued> = sender::take_batch(&mut self.pending.lock().queue);
             if batch.is_empty() {
                 return flushed;
             }

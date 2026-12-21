@@ -1,0 +1,183 @@
+use serde_json::json;
+
+use super::exception::{ExceptionReport, FrontendError, FrontendFrame, MAX_FRAMES};
+
+const BACKTRACE: &str = "   0: std::backtrace_rs::backtrace::libunwind::trace
+             at /rustc/90b35a6239c3d8bdabc530a6a0816f7ff89a0aaf/library/std/src/../../backtrace/src/backtrace/libunwind.rs:116:5
+   1: termul_manager_lib::telemetry::crash::Panic::capture
+             at /home/runner/work/troupe/troupe/src-tauri/src/telemetry/crash.rs:60:24
+   2: std::panicking::rust_panic_with_hook
+             at /rustc/90b35a6239c3d8bdabc530a6a0816f7ff89a0aaf/library/std/src/panicking.rs:841:13
+   3: core::panicking::panic_fmt
+             at /rustc/90b35a6239c3d8bdabc530a6a0816f7ff89a0aaf/library/core/src/panicking.rs:75:14
+   4: termul_manager_lib::acp::open_project
+             at /Users/alice/code/troupe/src-tauri/src/acp/mod.rs:42:9
+   5: tokio::runtime::task::harness::poll
+             at /Users/alice/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.47.1/src/runtime/task/harness.rs:10:3
+   6: std::panicking::try
+             at /rustc/90b35a6239c3d8bdabc530a6a0816f7ff89a0aaf/library/std/src/panicking.rs:500:1
+";
+
+#[test]
+fn a_panic_with_home_paths_becomes_a_scrubbed_exception_list() {
+    let report = ExceptionReport::panic(
+        "failed to open /Users/alice/code/secret-repo/notes.md for alice@example.com",
+        "/Users/alice/code/troupe/src-tauri/src/acp/mod.rs:42:9",
+        BACKTRACE,
+    );
+
+    assert_eq!(
+        report.exception_list(),
+        json!([{
+            "type": "panic",
+            "value": "failed to open <home> for <email>",
+            "mechanism": { "handled": false, "synthetic": false },
+            "stacktrace": {
+                "type": "raw",
+                "frames": [
+                    {
+                        "platform": "custom",
+                        "lang": "rust",
+                        "function": "std::panicking::try",
+                        "filename": "rustc/library/std/src/panicking.rs",
+                        "lineno": 500,
+                        "colno": 1,
+                        "resolved": true,
+                        "in_app": false,
+                    },
+                    {
+                        "platform": "custom",
+                        "lang": "rust",
+                        "function": "tokio::runtime::task::harness::poll",
+                        "filename": "tokio-1.47.1/src/runtime/task/harness.rs",
+                        "lineno": 10,
+                        "colno": 3,
+                        "resolved": true,
+                        "in_app": false,
+                    },
+                    {
+                        "platform": "custom",
+                        "lang": "rust",
+                        "function": "termul_manager_lib::acp::open_project",
+                        "filename": "src-tauri/src/acp/mod.rs",
+                        "lineno": 42,
+                        "colno": 9,
+                        "resolved": true,
+                        "in_app": true,
+                    },
+                ],
+            },
+        }])
+    );
+}
+
+#[test]
+fn a_panic_without_a_backtrace_reports_its_location() {
+    let report = ExceptionReport::panic("boom", "src/telemetry/mod.rs:40:9", "");
+
+    assert_eq!(
+        report.exception_list()[0]["stacktrace"]["frames"],
+        json!([{
+            "platform": "custom",
+            "lang": "rust",
+            "function": "<panic location>",
+            "filename": "src/telemetry/mod.rs",
+            "lineno": 40,
+            "colno": 9,
+            "resolved": true,
+            "in_app": true,
+        }])
+    );
+}
+
+#[test]
+fn a_deep_panic_keeps_only_the_innermost_frames() {
+    let backtrace: String = (0..40)
+        .map(|n| format!("  {n}: app::f{n}\n             at src/app.rs:{n}:1\n"))
+        .collect();
+    let report = ExceptionReport::panic("deep", "src/app.rs:0:1", &backtrace);
+    let frames = report.exception_list()[0]["stacktrace"]["frames"]
+        .as_array()
+        .unwrap()
+        .clone();
+
+    assert_eq!(frames.len(), MAX_FRAMES);
+    assert_eq!(frames[0]["function"], "app::f29");
+    assert_eq!(frames[MAX_FRAMES - 1]["function"], "app::f0");
+}
+
+#[test]
+fn a_frontend_error_keeps_asset_paths_and_drops_hosts() {
+    let frames = [
+        FrontendFrame {
+            function: Some("onClick".into()),
+            filename: Some("https://my.host.internal:8443/assets/index-abc.js?v=2#top".into()),
+            lineno: Some(12.0),
+            colno: Some(-1.0),
+        },
+        FrontendFrame {
+            function: None,
+            filename: Some("chrome-extension://abcdefghijkl/content.js".into()),
+            lineno: Some(3.0),
+            colno: Some(4.0),
+        },
+    ];
+    let report = ExceptionReport::frontend(&FrontendError {
+        source: Some("window.onerror"),
+        error_type: Some("TypeError"),
+        message: "Cannot read properties of undefined (reading 'x') at https://my.host.internal/api",
+        frames: &frames,
+    });
+
+    assert_eq!(
+        report.exception_list(),
+        json!([{
+            "type": "TypeError",
+            "value": "Cannot read properties of undefined (reading 'x') at https://<host>/api",
+            "mechanism": { "handled": false, "synthetic": false },
+            "stacktrace": {
+                "type": "raw",
+                "frames": [
+                    {
+                        "platform": "custom",
+                        "lang": "javascript",
+                        "function": "<anonymous>",
+                        "filename": "chrome-extension://<host>/content.js",
+                        "lineno": 3,
+                        "colno": 4,
+                        "resolved": true,
+                        "in_app": false,
+                    },
+                    {
+                        "platform": "custom",
+                        "lang": "javascript",
+                        "function": "onClick",
+                        "filename": "assets/index-abc.js",
+                        "lineno": 12,
+                        "resolved": true,
+                        "in_app": true,
+                    },
+                ],
+            },
+        }])
+    );
+}
+
+#[test]
+fn an_error_boundary_report_is_handled_and_may_have_no_frames() {
+    let report = ExceptionReport::frontend(&FrontendError {
+        source: Some("ErrorBoundary:Terminal Pane"),
+        error_type: None,
+        message: "render failed",
+        frames: &[],
+    });
+
+    assert_eq!(
+        report.exception_list(),
+        json!([{
+            "type": "Error",
+            "value": "render failed",
+            "mechanism": { "handled": true, "synthetic": false },
+        }])
+    );
+}

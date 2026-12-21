@@ -238,3 +238,77 @@ fn a_long_running_host_pings_at_start_and_spreads_the_next_day_over_an_hour() {
     restarted.queue_daily_ping(midnight + chrono::Duration::minutes(60));
     assert_eq!(queued_names(&restarted), vec!["daily_ping"]);
 }
+
+fn an_exception() -> TelemetryEvent {
+    TelemetryEvent::Exception(super::exception::ExceptionReport::panic(
+        "boom",
+        "src/lib.rs:1:1",
+        "",
+    ))
+}
+
+#[test]
+fn error_reports_are_recorded_only_after_they_are_granted() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    telemetry.record(an_exception());
+    assert!(queued_names(&telemetry).is_empty(), "undecided records nothing");
+
+    telemetry
+        .update(&ConsentChange {
+            errors: Some(Choice::Granted),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    telemetry.record(an_exception());
+    assert_eq!(queued_names(&telemetry), vec!["$exception"]);
+
+    telemetry
+        .update(&ConsentChange {
+            errors: Some(Choice::Denied),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    assert!(
+        queued_names(&telemetry).is_empty(),
+        "denying drops queued reports"
+    );
+}
+
+#[test]
+fn the_limiter_caps_each_error_event_per_minute() {
+    let mut limiter = super::sender::Limiter::default();
+    let spec = an_exception().spec();
+    let admitted = (0..40).filter(|_| limiter.admit(spec, 120)).count();
+    assert_eq!(admitted, super::sender::PER_NAME_PER_MINUTE as usize);
+    assert!(limiter.admit(spec, 180), "a new minute admits again");
+}
+
+#[test]
+fn a_crash_is_stamped_with_the_error_consent_at_capture() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    let install_id = telemetry.state.lock().install_id;
+    assert_eq!(telemetry.crash_stamp(), Some((install_id, false)));
+
+    telemetry
+        .update(&ConsentChange {
+            errors: Some(Choice::Granted),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    assert_eq!(telemetry.crash_stamp(), Some((install_id, true)));
+
+    *telemetry.env.lock() = EnvSwitches {
+        off: Some(OffSwitch::DoNotTrack),
+    };
+    assert_eq!(telemetry.crash_stamp(), Some((install_id, false)));
+}
+
+#[test]
+fn a_panic_while_the_state_lock_is_held_writes_no_crash_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    let _held = telemetry.state.lock();
+    assert_eq!(telemetry.crash_stamp(), None);
+}

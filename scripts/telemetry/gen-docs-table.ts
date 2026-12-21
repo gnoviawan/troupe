@@ -10,9 +10,14 @@ export const START_MARKER = '{/* telemetry-events:start */}'
 export const END_MARKER = '{/* telemetry-events:end */}'
 
 const SYSTEM_PREFIX = '$'
+const EXCEPTION_LIST = 'exception_list'
+/** Longer value lists are summarised so one row stays readable. */
+const LISTED_CHOICES = 8
 
 function describeProperty(key: string, type: PropertyType): string {
+  if (type === EXCEPTION_LIST) return `\`${key}\` (error message and stack trace)`
   if (typeof type === 'string') return `\`${key}\``
+  if (type.length > LISTED_CHOICES) return `\`${key}\` (one of ${type.length} fixed values)`
   const values = type.map((value) => `\`${value}\``)
   const last = values.pop()
   const choices = values.length === 0 ? last : `${values.join(', ')} or ${last}`
@@ -30,7 +35,7 @@ export function renderTable(catalog: Catalog, docs: EventDocs): string {
   }
   const rows = events.map((event) => {
     const keys = Object.keys(catalog[event])
-      .filter((key) => !key.startsWith(SYSTEM_PREFIX))
+      .filter((key) => !key.startsWith(SYSTEM_PREFIX) || catalog[event][key] === EXCEPTION_LIST)
       .sort()
     const properties =
       keys.length === 0

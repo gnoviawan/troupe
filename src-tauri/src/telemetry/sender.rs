@@ -14,6 +14,8 @@ pub const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 pub const BATCH_INTERVAL: Duration = Duration::from_secs(60);
 pub const BATCH_FLUSH_AT: usize = 20;
 pub const BATCH_MAX: usize = 50;
+/// Under the ingest Worker's 256 KB body cap, with room for the envelope.
+pub const BATCH_MAX_BYTES: usize = 192 * 1024;
 pub const PER_NAME_PER_MINUTE: u32 = 30;
 pub const PER_RUN: u32 = 1_000;
 
@@ -39,7 +41,7 @@ impl Queued {
         }
     }
 
-    fn to_wire(&self) -> Value {
+    pub fn to_wire(&self) -> Value {
         json!({
             "event": self.event.name(),
             "uuid": self.uuid.to_string(),
@@ -48,6 +50,22 @@ impl Queued {
             "properties": self.event.properties(),
         })
     }
+}
+
+/// Takes the next batch off the front of `queue`: at most [`BATCH_MAX`]
+/// events and [`BATCH_MAX_BYTES`], but always at least one event.
+pub fn take_batch(queue: &mut Vec<Queued>) -> Vec<Queued> {
+    let mut bytes = 0;
+    let mut take = 0;
+    for queued in queue.iter().take(BATCH_MAX) {
+        let size = serde_json::to_vec(&queued.to_wire()).map_or(0, |wire| wire.len() + 1);
+        if take > 0 && bytes + size > BATCH_MAX_BYTES {
+            break;
+        }
+        bytes += size;
+        take += 1;
+    }
+    queue.drain(..take).collect()
 }
 
 pub fn batch_body(events: &[Queued]) -> Vec<u8> {

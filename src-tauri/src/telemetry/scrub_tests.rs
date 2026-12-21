@@ -1,4 +1,4 @@
-use super::scrub::scrub_with_home;
+use super::scrub::{message, scrub_with_home, MAX_CHARS};
 
 #[test]
 fn home_paths_become_the_home_placeholder() {
@@ -68,4 +68,55 @@ fn bearer_and_github_tokens_become_fixed_placeholders() {
 fn text_without_secrets_is_unchanged() {
     let text = "thread 'tokio-runtime-worker' panicked at src/telemetry/mod.rs:40:9";
     assert_eq!(scrub_with_home(text, None), text);
+}
+
+#[test]
+fn an_error_message_loses_paths_hosts_ids_and_secrets() {
+    let cases = [
+        (
+            "failed to open /Users/alice/code/secret-repo/notes.md for alice@example.com",
+            "failed to open <home> for <email>",
+        ),
+        (
+            "open /srv/repos/secret-proj/src/main.rs failed",
+            "open <path> failed",
+        ),
+        (r"D:\work\secret\main.rs missing", "<path> missing"),
+        (
+            "GET https://my.host.internal:8443/api/x failed",
+            "GET https://<host>/api/x failed",
+        ),
+        ("connect 192.168.1.20:22 refused", "connect <ip>:22 refused"),
+        (
+            "session 6f1c2a52-6f2e-4e43-9d4b-3f1f0e6e2a11 gone",
+            "session <id> gone",
+        ),
+        (
+            "api_key=sk-abcdefghijklmnop1234 rejected",
+            "api_key=[redacted] rejected",
+        ),
+        ("token abcd1234efgh5678ijkl9012mnop3456qrst", "token <token>"),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(message(input).as_str(), expected, "{input}");
+    }
+}
+
+#[test]
+fn source_names_and_relative_paths_survive_the_message_scrub() {
+    for text in [
+        "termul_manager_lib::acp::manager::driver::run_agent::{{closure}}",
+        "src-tauri/src/acp/mod.rs",
+        "tokio-1.47.1/src/runtime/task/harness.rs",
+        "assets/index-abc.js",
+        "called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound }",
+    ] {
+        assert_eq!(message(text).as_str(), text);
+    }
+}
+
+#[test]
+fn an_error_message_is_cut_to_the_worker_string_limit() {
+    let long = "x".repeat(MAX_CHARS + 100);
+    assert_eq!(message(&long).as_str(), "x".repeat(MAX_CHARS));
 }

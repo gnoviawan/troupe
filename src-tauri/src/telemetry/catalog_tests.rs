@@ -5,8 +5,9 @@ use chrono::{TimeZone, Utc};
 use serde_json::{json, Value};
 
 use super::catalog::{
-    catalog_json, event_docs_json, Arch, Channel, DailyPing, Os, Surface, TelemetryEvent, Tier,
-    Version, CATALOG,
+    catalog_json, event_docs_json, AgentFailure, AgentFailureClass, AgentKind, AgentStage, Arch,
+    Channel, DailyPing, ExceptionReport, Os, Surface, TelemetryEvent, Tier, UpdateStage, Version,
+    WriterFailure, CATALOG,
 };
 use super::sender::{batch_body, Queued};
 use super::state::InstallId;
@@ -61,14 +62,34 @@ fn the_event_docs_name_each_tier_and_when_it_is_sent() {
                 "tier": "Usage stats",
                 "sent_when": "Each time you turn usage stats off after the notice",
             },
+            "$exception": {
+                "tier": "Error reports",
+                "sent_when": "When Troupe crashes or hits an error, including in the app window",
+            },
+            "agent_failed": {
+                "tier": "Error reports",
+                "sent_when": "When an agent fails to start or stops unexpectedly",
+            },
+            "writer_unhealthy": {
+                "tier": "Error reports",
+                "sent_when": "When Troupe can no longer save a chat to disk",
+            },
+            "update_failed": {
+                "tier": "Error reports",
+                "sent_when": "When troupe-server fails to check for, download or install an update",
+            },
         })
     );
 }
 
 #[test]
 fn the_catalog_lists_the_ping_with_exactly_its_five_properties() {
+    let catalog = catalog_json();
     assert_eq!(
-        catalog_json(),
+        json!({
+            "daily_ping": catalog["daily_ping"],
+            "telemetry_opted_out": catalog["telemetry_opted_out"],
+        }),
         json!({
             "daily_ping": {
                 "arch": ["x86_64", "aarch64", "other"],
@@ -86,7 +107,97 @@ fn samples() -> Vec<TelemetryEvent> {
     vec![
         TelemetryEvent::DailyPing(DailyPing::current(Surface::Server)),
         TelemetryEvent::TelemetryOptedOut,
+        TelemetryEvent::Exception(ExceptionReport::panic("boom", "src/lib.rs:1:1", "")),
+        TelemetryEvent::AgentFailed(AgentFailure {
+            agent: AgentKind::ClaudeAcp,
+            class: AgentFailureClass::Timeout,
+            stage: AgentStage::Initialize,
+        }),
+        TelemetryEvent::WriterUnhealthy {
+            reason: WriterFailure::DiskFull,
+        },
+        TelemetryEvent::UpdateFailed {
+            stage: UpdateStage::Check,
+            surface: Surface::Server,
+        },
     ]
+}
+
+#[test]
+fn the_error_events_are_error_reports_keyed_by_the_install_id() {
+    let install_id = InstallId::mint();
+    for event in samples().into_iter().skip(2) {
+        assert_eq!(event.tier(), Tier::Errors, "{}", event.name());
+        assert!(
+            !event.spec().milestone,
+            "{} must pass the limiter",
+            event.name()
+        );
+        let queued = Queued::new(event, install_id, Utc::now());
+        assert_eq!(queued.distinct_id, install_id.to_wire());
+    }
+}
+
+#[test]
+fn the_error_rows_list_their_property_types() {
+    let catalog = catalog_json();
+    assert_eq!(
+        catalog["$exception"],
+        json!({ "$exception_list": "exception_list" })
+    );
+    assert_eq!(catalog["agent_failed"]["fingerprint"], json!("string"));
+    assert_eq!(
+        catalog["agent_failed"]["stage"],
+        json!(["spawn", "initialize", "session_new", "running"])
+    );
+    assert_eq!(
+        catalog["writer_unhealthy"],
+        json!({ "reason": ["disk_full", "io", "other"] })
+    );
+    assert_eq!(
+        catalog["update_failed"],
+        json!({
+            "stage": ["check", "download", "install"],
+            "surface": ["desktop", "server"],
+        })
+    );
+}
+
+#[test]
+fn an_agent_failure_carries_its_kind_class_stage_and_fingerprint() {
+    let event = TelemetryEvent::AgentFailed(AgentFailure {
+        agent: AgentKind::CodexAcp,
+        class: AgentFailureClass::Unavailable,
+        stage: AgentStage::Spawn,
+    });
+    assert_eq!(
+        Value::Object(event.properties()),
+        json!({
+            "agent": "codex-acp",
+            "class": "unavailable",
+            "stage": "spawn",
+            "fingerprint": "codex-acp:unavailable:spawn",
+        })
+    );
+}
+
+#[test]
+fn an_agent_kind_names_listed_registry_agents_only() {
+    let cases = [
+        (Some("acp-registry:claude-acp"), AgentKind::ClaudeAcp),
+        (Some("acp-registry:oh-my-pi"), AgentKind::OhMyPi),
+        (Some("acp-registry:not-listed"), AgentKind::RegistryOther),
+        (Some("acp-registry:custom"), AgentKind::RegistryOther),
+        (Some("3f2b9a2e-my-own-agent"), AgentKind::Custom),
+        (None, AgentKind::Custom),
+    ];
+    for (config_id, expected) in cases {
+        assert_eq!(
+            AgentKind::of_config_id(config_id),
+            expected,
+            "{config_id:?}"
+        );
+    }
 }
 
 #[test]
