@@ -372,13 +372,18 @@ fn detail_body(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> E
                         .key("automation-enabled")
                         .role("switch")
                         .label("Enabled")
+                        .checked(a.enabled)
+                        .focusable(true)
+                        .focus_ring(2.0, 0.0, c.focus_ring)
                         .min_h(if phone { 44.0 } else { 36.0 })
                         .pr(8.0)
                         .gap(8.0)
                         .items_center()
                         .child(
+                            // The row is the switch: the mark only draws it.
                             Switch::new(a.enabled)
                                 .disabled(busy == Some(&crate::automations::Act::Enable))
+                                .decorative()
                                 .build(t),
                         )
                         .child(text("Enabled").font(TEXT_SM).color(c.foreground))

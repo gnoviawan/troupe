@@ -54,6 +54,8 @@ function termulLightChrome(): ThemeChrome {
     secondaryForeground: SECONDARY_INK,
     mutedForeground: MUTED_INK,
     brandFill: TERMUL_BLUE.fill,
+    // Disabled 1.52:1 away from muted ink (was 1.33:1), 3.15:1 on recessed.
+    disabledMix: 0.6,
     tokens: {
       ...TERMUL_LIGHT_BRAND_TOKENS,
       /** One step above the hover wash because animate-pulse dips to 50%. */

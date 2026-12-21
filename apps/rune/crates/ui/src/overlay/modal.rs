@@ -7,7 +7,7 @@
 use rune::{El, col, row, text};
 use theme::Tokens;
 
-use super::{Close, scrim};
+use super::{Close, OverlayMotion, animate, centred_layer, scrim_animated, window_height};
 use crate::paint::shadows;
 use crate::type_::sans;
 
@@ -51,7 +51,8 @@ impl Modal {
         self
     }
     /// A card taller than the window (`window_h`) scrolls in its layer instead of running off
-    /// screen; one that fits stays centred.
+    /// screen; one that fits stays centred. Unset, the overlay root's last laid-out height is
+    /// used.
     pub fn max_height(mut self, window_h: f32) -> Self {
         self.max_h = Some(window_h);
         self
@@ -118,14 +119,8 @@ impl Modal {
                     .children(self.footer),
             );
         }
-        let card = close.surface(shadows(card, &t.shadows.elevation_2xl));
-        layer.push(scrim(format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
-        let layer_el = col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full();
-        layer.push(match self.max_h {
-            Some(h) => layer_el
-                .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(col().key("fit").w_full().min_h(h).padding(16.0).center().child(card)),
-            None => layer_el.padding(16.0).center().child(card),
-        });
+        let card = close.surface(animate(shadows(card, &t.shadows.elevation_lg), OverlayMotion::Dialog, t));
+        layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
+        layer.push(centred_layer(format!("{}-layer", self.key), card, self.max_h.or_else(window_height)));
     }
 }

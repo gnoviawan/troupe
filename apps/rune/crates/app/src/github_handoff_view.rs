@@ -173,6 +173,8 @@ pub fn resolve_dialog(s: &State, t: &'static Tokens, at: &ItemRef, phone: bool, 
                 .role("switch")
                 .label(format!("Hand off {}", thread.path))
                 .checked(on)
+                .focusable(true)
+                .focus_ring(2.0, 0.0, c.focus_ring)
                 .w_full()
                 .min_h(if phone { 44.0 } else { 0.0 })
                 .px(12.0)
@@ -183,7 +185,7 @@ pub fn resolve_dialog(s: &State, t: &'static Tokens, at: &ItemRef, phone: bool, 
                 .border(1.0, c.border)
                 .hover(c.foreground.alpha(0.03))
                 .child(words)
-                .child(ui::Switch::new(on).build(t).a11y_hidden())
+                .child(ui::Switch::new(on).decorative().build(t))
                 .on_press(move |s: &mut State| s.github_toggle_resolve(&id)),
         );
     }

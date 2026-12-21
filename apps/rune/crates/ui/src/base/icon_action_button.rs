@@ -1,12 +1,15 @@
 //! `IconActionButton` and `IconActionGroup` (`components/ui/icon-action-button.tsx`): compact
 //! chat and code-block icon controls. Hover changes only the ink; there is no press scale. The
-//! default slot is the 44 px touch target; `sm` is a 24 px slot for dense chrome. The web
-//! client's tooltip is the overlay layer's (R4c); until then the label is Rune's help text.
+//! default slot is the 44 px touch target; `sm` is a 24 px slot for dense chrome, which a coarse
+//! pointer reaches through an invisible 44 px hit area. On a coarse pointer a press also washes
+//! the slot in `row-hover`, since a finger has no hover. The web client's tooltip is the overlay
+//! layer's (R4c); until then the label is Rune's help text.
 
 use rune::{El, Icon, icon, row};
 use theme::Tokens;
 
 use crate::paint::pad;
+use crate::pointer::{TOUCH_TARGET, coarse, hit_area};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IconActionSize {
@@ -64,36 +67,49 @@ impl IconActionButton {
                 glyph
             }
         };
-        let e = row()
-            .role("button")
-            .label(self.label.clone())
-            .w(side)
-            .h(side)
-            .center()
-            .radius(6.0)
-            .focusable(!self.disabled)
-            .disabled(self.disabled)
-            .focus_ring(2.0, 0.0, c.focus_ring)
-            .child(glyph);
-        if self.disabled {
-            e
-        } else {
-            e.hover_group().press_color(c.foreground).help(self.label)
+        let touch = coarse();
+        // A dense slot on a coarse pointer is reached through an invisible 44 px box, which
+        // holds the role, focus and press (Rune hit-tests the element with the handler).
+        let wrapped = touch && side < TOUCH_TARGET;
+        let mut v = row().w(side).h(side).center().radius(6.0).child(glyph);
+        if touch && !self.disabled && !wrapped {
+            // A finger has no hover: the press washes the slot as well as brightening the ink.
+            v = v.press(c.row_hover);
         }
+        let mut e = if wrapped {
+            let d = (TOUCH_TARGET - side) / 2.0;
+            // The ring stays at the slot's edge. A press fill would draw on the 44 px box, so a
+            // wrapped slot answers with its ink alone.
+            hit_area(v, side, side, TOUCH_TARGET, TOUCH_TARGET).focus_ring(2.0, -d, c.focus_ring).focus_ring_radius(8.0)
+        } else {
+            v.focus_ring(2.0, 0.0, c.focus_ring)
+        };
+        e = e.role("button").label(self.label.clone()).focusable(!self.disabled).disabled(self.disabled);
+        if !self.disabled {
+            e = e.hover_group().press_color(c.foreground).help(self.label);
+        }
+        e
     }
 }
 
 /// The pill around a row of icon actions: a `sidebar` edge on a 70 % `sidebar` wash. `dense`
-/// is the tight variant for `sm` buttons.
+/// is the tight variant for `sm` buttons. Gaps follow the web defaults with a mouse: 4 px
+/// between 44 px slots, 2 px between dense 24 px slots; on a coarse pointer dense slots sit
+/// 20 px apart, so their 44 px hit areas don't overlap.
 pub fn icon_action_group(t: &Tokens, dense: bool, buttons: Vec<El>) -> El {
     let c = &t.colors;
-    let padding = if dense { [3.0, 5.0, 3.0, 5.0] } else { [5.0, 7.0, 5.0, 7.0] };
+    let dense_gap = if coarse() { 20.0 } else { 2.0 };
+    let (padding, gap) = if dense { ([3.0, 5.0, 3.0, 5.0], dense_gap) } else { ([5.0, 7.0, 5.0, 7.0], 4.0) };
     pad(row(), padding)
         .role("group")
         .items_center()
-        .gap(8.0)
+        .gap(gap)
         .radius(6.0)
         .fill(c.sidebar_background.alpha(0.7))
         .border(1.0, c.sidebar_background)
         .children(buttons)
 }
+
+#[cfg(test)]
+#[path = "icon_action_button_tests.rs"]
+mod tests;

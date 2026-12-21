@@ -574,9 +574,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
                 .items_center()
                 .justify_end()
                 .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
-                .child(hint(t, "↑↓", "Move"))
-                .child(hint(t, "↵", "Run"))
-                .child(hint(t, "Esc", "Close")),
+                .child(hint(t, "up+down", "Move"))
+                .child(hint(t, "enter", "Run"))
+                .child(hint(t, "esc", "Close")),
         );
     }
     let card = ui::paint::shadows(card, &t.shadows.elevation_2xl).modal_surface(true, |s: &mut State| s.close(KEY));

@@ -153,11 +153,7 @@ export function RailHoverTooltipContent({
       >
         <span className="text-foreground">{label}</span>
         {hint && <span className="text-muted-foreground">{hint}</span>}
-        {shortcut && (
-          <Kbd className="keycap inline-flex h-4.5 shrink-0 items-center border-0 px-1.25 text-xs leading-4">
-            {shortcut}
-          </Kbd>
-        )}
+        {shortcut && <Kbd keys={shortcut} surface="keycap" />}
       </TooltipPrimitive.Content>
     </TooltipPrimitive.Portal>
   )

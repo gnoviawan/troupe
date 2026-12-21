@@ -1,13 +1,15 @@
 {
+  "role": "window",
   "children": [
     {
-      "actions": ["focus"],
-      "role": "splitter"
+      "role": "splitter",
+      "name": "Resize panels",
+      "orientation": "vertical",
+      "actions": ["focus"]
     },
     {
       "role": "status",
       "states": ["live-polite"]
     }
-  ],
-  "role": "window"
+  ]
 }

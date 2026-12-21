@@ -103,14 +103,26 @@ pub(super) fn agent_glyph_or_bot(t: &Tokens, icons: Option<&AgentIcons>, data: &
 }
 
 /// `PICKER_EDIT_MOTION`: a pick brings Edit onto its new row 6 points from the right as it fades
-/// in (200 ms), and the old row's Edit slides 4 points right as it fades out (150 ms); Rune's
-/// smooth springs stand in for the CSS curves, as `flyout_motion` does. Reduced motion: neither.
-fn edit_motion() -> Transition {
-    if crate::base::shimmer_text::reduced_motion() {
+/// in, and the old row's Edit slides 4 points right as it fades out. The exit reads
+/// `--duration-quick`; the entrance keeps React's 200 ms (`PICKER_EDIT_MOTION`), which no token
+/// holds, so the two clients move alike. A `Transition` runs on springs only, so critically
+/// damped smooth springs of those durations stand in for the CSS curves, as `flyout_motion`
+/// does. Reduced motion: neither.
+fn edit_motion(t: &Tokens) -> Transition {
+    if crate::motion::reduced_motion() {
         return Transition::none();
     }
     let slide = |x: f32| Transition::offset(x, 0.0).combined(Transition::opacity());
-    Transition::asymmetric(slide(6.0), slide(4.0)).springs(SpringPair::new(Spring::smooth(0.2, 0.0), Spring::smooth(0.15, 0.0)))
+    Transition::asymmetric(slide(6.0), slide(4.0))
+        .springs(SpringPair::new(Spring::smooth(EDIT_IN_SECS, 0.0), Spring::smooth(secs(t.numbers.duration_quick), 0.0)))
+}
+
+/// React's `PICKER_EDIT_MOTION` entrance, 200 ms: between `--duration-quick` and `--duration-fast`.
+const EDIT_IN_SECS: f32 = 0.2;
+
+/// A token's milliseconds as a spring's seconds.
+fn secs(ms: f32) -> f32 {
+    (ms / 1000.0).max(0.001)
 }
 
 /// The agent, model and option values a star toggles.
@@ -302,7 +314,7 @@ pub(super) fn dense_model_row<S: 'static>(
             .radius(6.0)
             .focusable(!args.disabled)
             .disabled(args.disabled)
-            .transition(edit_motion())
+            .transition(edit_motion(t))
             .child(
                 text(thinking.unwrap_or_else(|| "Edit".to_owned()))
                     .font(sans(12.0, 400.0, 16.0))

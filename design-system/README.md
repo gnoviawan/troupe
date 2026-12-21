@@ -9,8 +9,11 @@ bun run design:build      # static build to design-system/dist
 bun run typecheck:design
 ```
 
+- Scope: foundations (tokens, type, space, motion, icons) and every primitive in `src/renderer/components/ui`. Product surfaces are not shown here.
 - Registry: `src/registry/index.tsx`. Every entry is a typed `CanvasEntry`, grouped into sections and columns.
 - Previews: `src/previews/*`. These import production components and never fork them.
+- Coverage: `src/registry/coverage.test.ts` fails when a module in `components/ui` (hooks and tests aside) has no preview. Add one when you add a primitive.
+- Rune gallery: `apps/rune/crates/gallery` has one scene per registry entry. After changing the registry, rewrite its list with `bun apps/rune/tools/dump-registry.ts --registry apps/rune/crates/gallery/registry.json` and update `registry.rs` to match.
 - Themes: the toolbar selector calls the real `applyColorTheme`.
 - Layout: item positions and the camera persist in localStorage (`termul.design-system-canvas.layout`, v1). **Reset layout** clears them.
 

@@ -23,6 +23,10 @@ use super::{Lenses, Reader};
 use crate::type_::{MICRO, sans};
 
 /// `CHAT_SPRING_SOFT`: stiffness 420, damping 38, mass 0.9.
+///
+/// A physical spring, not a `--duration-*` tween: React's plan card runs framer's
+/// `CHAT_SPRING_SOFT` (`chat/chat-motion.ts`), which has no duration token, and a spring keeps
+/// its velocity when an entry arrives mid-flight instead of restarting a fixed-length curve.
 pub fn spring_soft() -> Spring {
     Spring::from_stiffness_damping(420.0, 38.0, 0.9)
 }

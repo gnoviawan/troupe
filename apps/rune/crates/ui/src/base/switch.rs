@@ -1,11 +1,18 @@
 //! `Switch` (`components/ui/switch.tsx`): a pill track with a round thumb, colours from the
 //! per-theme `--switch-*` tokens. `default` is 36x20, `sm` 28x16 for dense rows, `ios` the
-//! phone sheet's 51x31 with a 23 px knob.
+//! phone sheet's 51x31 with a 23 px knob. The knob slides over `--duration-quick` on
+//! `--ease-out` (it lands at once under reduced motion); a coarse pointer reaches the track
+//! through an invisible 12 px margin all round.
 
-use rune::{El, el, row};
+use rune::{Anim, El, el, row};
 use theme::Tokens;
 
+use crate::motion::{quick, reduced_motion};
 use crate::paint::PILL;
+use crate::pointer::{coarse, hit_area};
+
+/// The invisible margin a coarse pointer gets round the track (36x20 reads as 60x44).
+pub const TOUCH_SLOP: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SwitchSize {
@@ -42,6 +49,7 @@ pub struct Switch {
     disabled: bool,
     label: Option<String>,
     pin: SwitchPin,
+    decorative: bool,
 }
 
 impl Switch {
@@ -52,6 +60,7 @@ impl Switch {
             disabled: false,
             label: None,
             pin: SwitchPin::None,
+            decorative: false,
         }
     }
     pub fn size(mut self, s: SwitchSize) -> Self {
@@ -72,6 +81,16 @@ impl Switch {
         self
     }
 
+    /// Only the drawing, for a row that is itself the switch (`SheetSwitchRow`, a settings row
+    /// with `role="switch"` and its own press): no hit box on a coarse pointer, no hover or press
+    /// of its own, not focusable and hidden from assistive tech, so a tap anywhere on it reaches
+    /// the row and Tab stops once, on the row. The track still lights through an enclosing
+    /// hover group.
+    pub fn decorative(mut self) -> Self {
+        self.decorative = true;
+        self
+    }
+
     pub fn build(self, t: &Tokens) -> El {
         let c = &t.colors;
         let (w, h, knob, off, on) = self.size.metrics();
@@ -87,8 +106,13 @@ impl Switch {
             _ => track,
         };
         let inset = (h - knob) / 2.0;
+        // The knob sits at its off place in layout and slides by an offset, so a change of
+        // `checked` animates without a commit of its own: paint and hit testing follow the shift.
+        let slide = if reduced_motion() { Anim::INSTANT } else { quick(t).into() };
         let mut knob_el = el()
-            .absolute(if self.checked { on } else { off }, inset)
+            .absolute(off, inset)
+            .offset(if self.checked { on - off } else { 0.0 }, 0.0)
+            .offset_motion(slide)
             .w(knob)
             .h(knob)
             .radius(PILL)
@@ -96,33 +120,49 @@ impl Switch {
         if self.size == SwitchSize::Ios {
             knob_el = crate::paint::shadows(knob_el, &t.shadows.switch_thumb_shadow);
         }
-        let mut e = row()
-            .role("switch")
-            .checked(self.checked)
-            .w(w)
-            .h(h)
-            .radius(PILL)
-            .fill(fill)
-            .focusable(!self.disabled)
-            .disabled(self.disabled)
-            .focus_ring(2.0, 0.0, c.focus_ring)
-            .child(knob_el);
+        // On a coarse pointer an invisible box 12 px larger all round holds the role, focus and
+        // press (Rune hit-tests the element with the handler); the track keeps its fill.
+        let wrapped = coarse() && !self.decorative;
+        let mut track_el = row().w(w).h(h).radius(PILL).fill(fill).child(knob_el);
         if !self.disabled && self.pin == SwitchPin::None {
-            e = e.hover(hover).press(active);
+            track_el = if wrapped || self.decorative {
+                // Hover through the box's group (a decorative switch: the row's); a press fill
+                // would draw on the whole box.
+                track_el.group_fill(hover)
+            } else {
+                track_el.hover(hover).press(active)
+            };
         }
         if self.pin == SwitchPin::Focus {
-            e = e.box_shadow(rune::Shadow {
+            // The focus ring drawn at rest: the same 2 px `focus-ring`, no offset.
+            track_el = track_el.box_shadow(rune::Shadow {
                 x: 0.0,
                 y: 0.0,
                 blur: 0.0,
-                spread: 1.0,
-                color: c.foreground,
+                spread: 2.0,
+                color: c.focus_ring,
                 inset: false,
             });
         }
+        if self.decorative {
+            return track_el.focusable(false).a11y_hidden();
+        }
+        let mut e = if wrapped {
+            hit_area(track_el, w, h, w + 2.0 * TOUCH_SLOP, h + 2.0 * TOUCH_SLOP)
+                .focus_ring(2.0, -TOUCH_SLOP, c.focus_ring)
+                .focus_ring_radius(h / 2.0 + 2.0)
+                .hover_group_pointer()
+        } else {
+            track_el.focus_ring(2.0, 0.0, c.focus_ring)
+        };
+        e = e.role("switch").checked(self.checked).focusable(!self.disabled).disabled(self.disabled);
         if let Some(l) = self.label {
             e = e.label(l);
         }
         e
     }
 }
+
+#[cfg(test)]
+#[path = "switch_tests.rs"]
+mod tests;

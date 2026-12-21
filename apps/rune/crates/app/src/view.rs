@@ -160,6 +160,11 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     s.rail.drag.geometry.replace(std::rc::Rc::new(ui::workspace::drop_geometry(&s.session.workspace, cx)));
     s.rail.drag.still.set(cx.is_reduced_motion());
     ui::base::shimmer_text::sync_reduced_motion(cx.is_reduced_motion());
+    // `pointer: coarse` from the pointer itself, not the width: a narrow window can still have a
+    // mouse, and a wide tablet a finger (`Cx::touch_controls` reads the web's `(pointer: coarse)`
+    // and the native primary pointer).
+    ui::pointer::sync_coarse(cx.touch_controls());
+    ui::overlay::mobile_sheet::sync_safe_area_bottom(cx.safe_area()[2]);
     s.session.chat.motion.observe(cx.is_reduced_motion());
     s.rail.drag.desktop.set(!phone);
     let mut root = row().key(ROOT).w_full().h_full().fill(t.colors.background);

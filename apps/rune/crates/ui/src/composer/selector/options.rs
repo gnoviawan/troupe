@@ -43,13 +43,22 @@ pub fn flyout_focus_keys(panel_key: &str, id: &str) -> (String, String) {
 
 /// `flyoutMotion` (`animated-menu-content.tsx`): it slides 4 points out of its row and fades
 /// in over `--duration-quick` (150 ms), and fades out in two thirds of that, both on
-/// `--ease-smooth-out`. Reduced motion: no animation at all.
-fn flyout_motion() -> Transition {
+/// `--ease-smooth-out`. A `Transition` runs on springs only, so critically damped smooth springs
+/// of those token durations stand in for the curve. Reduced motion: no animation at all.
+fn flyout_motion(t: &Tokens) -> Transition {
     if crate::base::shimmer_text::reduced_motion() {
         return Transition::none();
     }
     Transition::asymmetric(Transition::offset(-4.0, 0.0).combined(Transition::opacity()), Transition::opacity())
-        .springs(SpringPair::new(Spring::smooth(0.15, 0.0), Spring::smooth(0.1, 0.0)))
+        .springs(SpringPair::new(Spring::smooth(secs(t.numbers.duration_quick), 0.0), Spring::smooth(secs(t.numbers.duration_quick * EXIT_RATIO), 0.0)))
+}
+
+/// The flyout's exit runs two thirds of its entrance (`flyoutMotion`); no token is that short.
+const EXIT_RATIO: f32 = 2.0 / 3.0;
+
+/// A token's milliseconds as a spring's seconds.
+fn secs(ms: f32) -> f32 {
+    (ms / 1000.0).max(0.001)
 }
 
 /// The item focus starts on when the list keyed `key` opens: the checked choice, else the
@@ -173,7 +182,7 @@ pub(super) fn option_flyout<S: 'static>(
         // The sheet is modal (`Sheet`): a press on its scrim only closes it.
         let dismiss = move |s: &mut S| close(s, SelectorAct::ToggleFlyout(None), &mut Tx::default());
         let sheet = crate::overlay::modal(sheet, true, dismiss);
-        layer.push(crate::overlay::scrim(format!("{}-scrim", list.key), c.overlay.alpha(0.8)));
+        layer.push(crate::overlay::scrim_animated(t, format!("{}-scrim", list.key), c.overlay.alpha(0.8)));
         layer.push(
             col()
                 .key(format!("{}-layer", list.key))
@@ -202,7 +211,7 @@ pub(super) fn option_flyout<S: 'static>(
             .child(menu),
         &t.shadows.rail_hover_panel_shadow,
     );
-    let surface = surface.offset(0.0, -4.0).transition(flyout_motion());
+    let surface = surface.offset(0.0, -4.0).transition(flyout_motion(t));
     crate::overlay::at_anchor(anchor_key, Placement::RightStart, 8.0, surface, layer);
 }
 
@@ -362,9 +371,8 @@ fn choice_list<S: 'static>(
                     .size(SwitchSize::Sm)
                     .disabled(disabled)
                     .label(label.clone())
-                    .build(t)
-                    .focusable(false)
-                    .a11y_hidden();
+                    .decorative()
+                    .build(t);
                 let mut item = row()
                     .key(me.clone())
                     .role("menuitemcheckbox")

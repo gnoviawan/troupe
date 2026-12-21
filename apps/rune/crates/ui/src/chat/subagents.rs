@@ -655,17 +655,16 @@ pub fn group<S: 'static>(t: &'static Tokens, state: &S, session: &str, tools: &[
         // `CollapseExpandMotion motion="chat"`: the list opens and shuts on the 250 ms tween.
         frame = frame.child(card.key(format!("{key}-body")).mt(4.0).transition(super::turn::fold_body(still)));
     }
-    // A folded, settled group dims to 0.6 (`transition-opacity`, 150 ms).
+    // A folded, settled group dims to 0.6 (`transition-opacity`).
     let dim = if !open && !live { DIMMED } else { 1.0 };
     let frame = frame.opacity(dim);
-    let fade = if still { rune::Anim::INSTANT } else { rune::Anim::new(rune::Curve::tween(DIM_SECS, rune::Easing::cubic(0.4, 0.0, 0.2, 1.0))) };
+    // A colour-like change: `--duration-quick` on `--ease-out` (`motion.md`).
+    let fade = if still { rune::Anim::INSTANT } else { rune::Anim::new(crate::motion::quick(t)) };
     frame.opacity_motion(fade)
 }
 
 /// A folded, settled group's opacity (`opacity-60`).
 pub const DIMMED: f32 = 0.6;
-/// Tailwind's `transition-opacity`: 150 ms on `cubic-bezier(0.4, 0, 0.2, 1)`.
-pub const DIM_SECS: f32 = 0.15;
 
 impl super::Reader {
     /// Whether the subagent row `row` in `session` last laid out under 36rem (576 pt). A row

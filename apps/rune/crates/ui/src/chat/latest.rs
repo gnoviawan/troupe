@@ -37,6 +37,27 @@ pub fn badge(new: usize) -> String {
     if new > 99 { "99+".to_owned() } else { new.to_string() }
 }
 
+/// `animate-ping`'s beat: once a second, forever. Reduced motion (`motion-reduce:animate-none`):
+/// none, so the disc sits still behind the arrow.
+#[must_use]
+pub(crate) fn ping_loop(reduced: bool) -> Option<LoopSpec> {
+    (!reduced).then(|| LoopSpec::opacity(1.0, 0.0, 0.0, 1.0))
+}
+
+/// The `foreground/30` disc behind the arrow while rows are unread; it beats unless `reduced`.
+fn ping(t: &Tokens, reduced: bool) -> El {
+    let disc = el()
+        .size(40.0, 40.0)
+        .radius(PILL)
+        .fill(t.colors.foreground.alpha(0.3))
+        .pin(Some(0.0), Some(0.0), None, None)
+        .a11y_hidden();
+    match ping_loop(reduced) {
+        Some(beat) => disc.looping(beat),
+        None => disc,
+    }
+}
+
 /// The arrow; `new` rows arrived since the reader left the end.
 pub fn scroll_to_latest<S: 'static>(t: &'static Tokens, session_id: &str, new: usize) -> El {
     let c = &t.colors;
@@ -57,15 +78,7 @@ pub fn scroll_to_latest<S: 'static>(t: &'static Tokens, session_id: &str, new: u
         .on_press(move |_s: &mut S, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()));
     let mut holder = el().key(format!("chat-latest-holder-{session_id}")).size(40.0, 40.0);
     if has_new {
-        // `animate-ping`: a `foreground/30` disc behind the arrow, beating once a second.
-        holder = holder.child(
-            el().size(40.0, 40.0)
-                .radius(PILL)
-                .fill(c.foreground.alpha(0.3))
-                .pin(Some(0.0), Some(0.0), None, None)
-                .a11y_hidden()
-                .looping(LoopSpec::opacity(1.0, 0.0, 0.0, 1.0)),
-        );
+        holder = holder.child(ping(t, crate::motion::reduced_motion()));
     }
     holder = holder.child(shadows(button, &t.shadows.shadow_control).pin(Some(0.0), Some(0.0), None, None));
     if has_new {
@@ -87,3 +100,7 @@ pub fn scroll_to_latest<S: 'static>(t: &'static Tokens, session_id: &str, new: u
     }
     row().w_full().justify_center().pin(Some(0.0), None, Some(0.0), Some(16.0)).child(holder)
 }
+
+#[cfg(test)]
+#[path = "latest_tests.rs"]
+mod tests;

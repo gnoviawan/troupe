@@ -42,11 +42,14 @@ pub mod toast;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "reach_tests.rs"]
+mod reach_tests;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use rune::{Align, Color, El, Side, el};
+use rune::{Align, Anim, Color, Curve, Edge, El, Side, Transition, Vec2, el};
 use theme::Tokens;
 
 pub use command::{Command, CommandItem};
@@ -123,14 +126,146 @@ pub(crate) fn scrim(key: String, color: Color) -> El {
     el().key(key).absolute(0.0, 0.0).w_full().h_full().fill(color).a11y_hidden()
 }
 
+/// [`scrim`], fading in and out with the dialog it sits under ([`OverlayMotion::Scrim`]).
+pub(crate) fn scrim_animated(t: &Tokens, key: String, color: Color) -> El {
+    animate(scrim(key, color), OverlayMotion::Scrim, t)
+}
+
+/// How an overlay surface enters and leaves (`index.css`'s popper, dialog and sheet keyframes,
+/// `motion.md`). Every kind answers reduced motion with a plain fade.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OverlayMotion {
+    /// Menus, the Select listbox, popovers and hover cards: a fade and a `scale-medium` (0.97)
+    /// grow from `anchor` (the corner nearest the trigger, unit coordinates), 250 ms on
+    /// `--ease-smooth-out` in, a 150 ms fade out.
+    Popper { anchor: Vec2 },
+    /// A tooltip: a fade and `--tt-scale` over `--tt-in-dur` on `--ease-out`, out over
+    /// `--tt-out-dur`. `warm` (another tooltip closed under 300 ms ago) fades without the scale.
+    Tooltip { anchor: Vec2, warm: bool },
+    /// Dialogs, alert dialogs, confirms, modals and the command dialog: a fade, `scale-large`
+    /// (0.96) and an 8 px rise, 200 ms on `--ease-out` in, 140 ms out.
+    Dialog,
+    /// The wash under a modal: a fade on the dialog's curves.
+    Scrim,
+    /// A side sheet or the phone's bottom sheet: in from `edge` by its own size, 300 ms on
+    /// `--ease-drawer`, out in 200 ms.
+    Sheet { edge: Edge },
+    /// A toast: an 8 px rise and a fade, `--duration-fast` in and `--duration-quick` out on
+    /// `--ease-out`.
+    Toast,
+}
+
+/// The transition and its enter and exit curves for `kind`. Under reduced motion every kind is
+/// an opacity fade of `--duration-quick` both ways.
+pub fn motion(kind: OverlayMotion, t: &Tokens) -> (Transition, Curve, Curve) {
+    let n = &t.numbers;
+    let e = &t.easings;
+    let tween = crate::motion::tween;
+    if crate::motion::reduced_motion() {
+        let fade = tween(n.duration_quick, e.ease_out);
+        return (Transition::opacity(), fade, fade);
+    }
+    match kind {
+        OverlayMotion::Popper { anchor } => (
+            Transition::scale_anchor(n.scale_medium, anchor),
+            tween(n.duration_fast, e.ease_smooth_out),
+            tween(n.duration_quick, e.ease_out),
+        ),
+        OverlayMotion::Tooltip { anchor, warm } => {
+            let tx = if warm { Transition::opacity() } else { Transition::scale_anchor(n.tt_scale, anchor) };
+            (tx, tween(n.tt_in_dur, e.ease_out), tween(n.tt_out_dur, e.ease_out))
+        }
+        OverlayMotion::Dialog => (
+            Transition::scale(n.scale_large).combined(Transition::offset(0.0, 8.0)),
+            tween(DIALOG_IN_MS, e.ease_out),
+            tween(DIALOG_OUT_MS, e.ease_out),
+        ),
+        OverlayMotion::Scrim => (Transition::opacity(), tween(DIALOG_IN_MS, e.ease_out), tween(DIALOG_OUT_MS, e.ease_out)),
+        OverlayMotion::Sheet { edge } => (
+            Transition::move_edge(edge).fade_last(0.01),
+            tween(SHEET_IN_MS, e.ease_drawer),
+            tween(SHEET_OUT_MS, e.ease_drawer),
+        ),
+        OverlayMotion::Toast => (
+            Transition::offset(0.0, 8.0).combined(Transition::opacity()),
+            tween(n.duration_fast, e.ease_out),
+            tween(n.duration_quick, e.ease_out),
+        ),
+    }
+}
+
+/// A dialog's entrance and exit (`motion.md`: 200 ms in, 140 ms out).
+const DIALOG_IN_MS: f32 = 200.0;
+const DIALOG_OUT_MS: f32 = 140.0;
+/// A sheet's slide (`motion.md`: 300 ms in, 200 ms out on `--ease-drawer`).
+const SHEET_IN_MS: f32 = 300.0;
+const SHEET_OUT_MS: f32 = 200.0;
+
+/// `e` entering and leaving as `kind` does ([`motion`]).
+pub fn animate(e: El, kind: OverlayMotion, t: &Tokens) -> El {
+    let (tx, enter, exit) = motion(kind, t);
+    e.transition(tx).transition_motion(enter, exit)
+}
+
+/// The curve a stack's layout changes (a toast pile spreading) run on: 250 ms on
+/// `--ease-smooth-out`, or at once under reduced motion.
+pub(crate) fn layout_curve(t: &Tokens) -> Anim {
+    if crate::motion::reduced_motion() {
+        Anim::INSTANT
+    } else {
+        crate::motion::tween(t.numbers.duration_fast, t.easings.ease_smooth_out).into()
+    }
+}
+
+/// The corner of a surface nearest its trigger at `placement`, in unit coordinates: where a
+/// popper grows from (`--radix-*-content-transform-origin`).
+pub(crate) fn placement_anchor(placement: floating::Placement) -> Vec2 {
+    let (side, align) = placement.split();
+    let along = match align {
+        Align::Start => 0.0,
+        Align::End => 1.0,
+        _ => 0.5,
+    };
+    match side {
+        Side::Bottom => Vec2::new(along, 0.0),
+        Side::Top => Vec2::new(along, 1.0),
+        Side::Right => Vec2::new(0.0, along),
+        Side::Left => Vec2::new(1.0, along),
+    }
+}
+
 /// The ✕ every surface closes with, keyed `close`: the ghost icon [`crate::Button`] (hover wash,
 /// pressed wash, pointer, the theme's focus ring, in the Tab order), `side` points square with a
 /// 16 px glyph. 28 is the smallest a surface uses; a dialog's corner takes the 32 px icon size.
+///
+/// The drawing (fill, washes, focus ring) stays `side` square; only the hit box grows. Below
+/// 32 it is `icon-xs`, which [`crate::Button`] wraps in its own hit box (40 with a mouse, 44 on
+/// a coarse pointer). The dialog's 32 px `icon-sm` is not wrapped by `Button`, so on a coarse
+/// pointer it is drawn as `icon-xs` at 32 to get the same 44 pt wrap. Nothing is sized after
+/// `build`: on a wrapped button that would land on the hit box, not the drawing.
 pub(crate) fn close_button(t: &Tokens, label: &str, side: f32) -> El {
     let x = theme::icons::named("X").expect("bundled icon");
-    let size = if side >= 32.0 { crate::ButtonSize::IconSm } else { crate::ButtonSize::IconXs };
-    let button = crate::Button::icon_only(x, label, size).variant(crate::ButtonVariant::Ghost).build(t).key("close");
-    button.size(side, side).radius(if side >= 32.0 { 8.0 } else { 6.0 })
+    let wrap = side < 32.0 || (crate::pointer::coarse() && side < crate::pointer::TOUCH_TARGET);
+    let size = if wrap { crate::ButtonSize::IconXs } else { crate::ButtonSize::IconSm };
+    crate::Button::icon_only(x, label, size).variant(crate::ButtonVariant::Ghost).side(side).build(t).key("close")
+}
+
+/// The window's height as the overlay root last laid out, for a modal that must fit it.
+pub(crate) fn window_height() -> Option<f32> {
+    rune::memo::layout_size("overlay-root").map(|[_, h]| h).filter(|h| *h > 0.0)
+}
+
+/// The full-window layer a centred modal sits in, 16 px in from every edge. With the window's
+/// height `fit` known, a card taller than the window scrolls in the layer instead of running off
+/// screen (its most is the window less 32); one that fits stays centred.
+pub(crate) fn centred_layer(key: String, card: El, fit: Option<f32>) -> El {
+    let layer = rune::col().key(key).absolute(0.0, 0.0).w_full().h_full();
+    match fit {
+        Some(h) => layer
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(rune::col().key("fit").w_full().min_h(h).padding(16.0).center().child(card)),
+        None => layer.padding(16.0).center().child(card),
+    }
 }
 
 /// The popover surface (`bg-popover border shadow-md`) at `radius`.

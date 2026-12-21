@@ -327,8 +327,8 @@ impl<S: 'static> Ctx<S> {
 }
 
 fn ghost_icon(t: &Tokens, glyph: &'static rune::Icon, label: &str, key: String, phone: bool, disabled: bool) -> El {
-    let b = Button::icon_only(glyph, label, ButtonSize::IconXs).variant(ButtonVariant::Ghost).ink(t.colors.muted_foreground).disabled(disabled).build(t).key(key);
-    if phone { b.size(44.0, 44.0) } else { b }
+    // On a phone the 44 pt square itself (`pointer-coarse:size-11`), not a 24 px drawing in a box.
+    Button::icon_only(glyph, label, if phone { ButtonSize::Touch } else { ButtonSize::IconXs }).variant(ButtonVariant::Ghost).ink(t.colors.muted_foreground).disabled(disabled).build(t).key(key)
 }
 
 /// The question batch of request `id`, at the step `form` holds.
@@ -548,7 +548,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     if can_answer && !phone {
         let count = q.options.len() + usize::from(other_ok);
         let picks = if count > 1 { format!("1–{count}") } else { "1".to_owned() };
-        let hints = [("↑↓".to_owned(), "move"), (picks, "pick"), ("esc".to_owned(), "close")]
+        let hints = [("up+down".to_owned(), "move"), (picks, "pick"), ("esc".to_owned(), "close")]
             .map(|(k, w)| row().gap(6.0).items_center().child(kbd(t, k)).child(text(w).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground.alpha(0.7))));
         footer = footer.child(row().gap(14.0).items_center().min_w(0.0).children(hints).a11y_hidden());
     }

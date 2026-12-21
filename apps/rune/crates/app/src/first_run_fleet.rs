@@ -269,14 +269,14 @@ fn host_row(s: &State, t: &'static Tokens, phone: bool, host: &FleetHostRecord, 
         out = out.child(touch(open, phone));
     }
     let key = menu_key(&id);
-    let side = if phone { 44.0 } else { 28.0 };
+    // `size-7` (44 on a phone) through `side`: a size set after `build` lands on the icon-xs
+    // hit box, not the button.
     let trigger = Button::icon_only(glyph("MoreHorizontal"), fill("home.menu.more", &[("name", &host.display_name)]), ButtonSize::IconXs)
         .variant(ButtonVariant::Ghost)
         .disabled(s.troupe_connect.removing_hosts.contains(&id))
+        .side(if phone { 44.0 } else { 28.0 })
         .build(t)
         .key(format!("token-fleet-more-{id}"))
-        .w(side)
-        .h(side)
         .on_press({
             let key = key.clone();
             move |s: &mut State| s.overlays.open(key.clone())

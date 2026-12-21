@@ -132,9 +132,10 @@ fn commit_help(s: &State, cwd: &str) -> &'static str {
 fn summary_field(s: &State, t: &'static Tokens, touch: bool, kp: &str, cwd: &str) -> El {
     let g = &s.session.git;
     let placeholder = if s.git_amend(cwd) { "Update commit message" } else { "Summary (required)" };
-    let field = ui::base::panel_styles::panel_field(t, s.git_summary(cwd), placeholder, touch).key(format!("{kp}summary")).label("Commit summary".to_owned());
-    if g.committing || g.generating {
-        field.disabled(true)
+    let busy = g.committing || g.generating;
+    let field = ui::base::panel_styles::panel_field_state(t, s.git_summary(cwd), placeholder, touch, busy).key(format!("{kp}summary")).label("Commit summary".to_owned());
+    if busy {
+        field
     } else {
         let (edit, submit) = (cwd.to_owned(), cwd.to_owned());
         field
@@ -448,7 +449,7 @@ fn branch_button(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, 
         let cwd = cwd.to_owned();
         menu = menu.item(menu_gated(
             s,
-            MenuItem::new(branch.clone()).checked(here).disabled(generating).on_select(move |s: &mut State| {
+            MenuItem::new(branch.clone()).picked(here).disabled(generating).on_select(move |s: &mut State| {
                 if here {
                     s.close(id);
                 } else {

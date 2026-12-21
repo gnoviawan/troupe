@@ -656,7 +656,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         // `pickCount`: the digit after the last option focuses Other.
         let count = options.len() + usize::from(free);
         let picks = if count > 1 { format!("1–{count}") } else { "1".to_owned() };
-        let hints = [("↑↓".to_owned(), "move"), (picks, "pick"), ("esc".to_owned(), "close")].map(|(k, w)| {
+        let hints = [("up+down".to_owned(), "move"), (picks, "pick"), ("esc".to_owned(), "close")].map(|(k, w)| {
             row()
                 .gap(6.0)
                 .items_center()
@@ -707,8 +707,8 @@ pub fn resume_key(question_id: &str) -> String {
 
 /// A header window button (minimise, `×`): ghost, 44 points on a phone (`pointer-coarse:size-11`).
 pub(super) fn window_button(t: &Tokens, glyph: &'static rune::Icon, label: &str, key: String, phone: bool) -> El {
-    let b = Button::icon_only(glyph, label, ButtonSize::IconXs).variant(ButtonVariant::Ghost).ink(t.colors.muted_foreground).build(t).key(key);
-    if phone { b.size(44.0, 44.0) } else { b }
+    // On a phone the 44 pt square itself (`pointer-coarse:size-11`), not a 24 px drawing in a box.
+    Button::icon_only(glyph, label, if phone { ButtonSize::Touch } else { ButtonSize::IconXs }).variant(ButtonVariant::Ghost).ink(t.colors.muted_foreground).build(t).key(key)
 }
 
 /// `Resume` with its chevron, on the minimised bar.

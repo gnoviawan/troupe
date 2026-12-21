@@ -723,7 +723,7 @@ fn options_card<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, hooks: &Sh
             ChoiceSection::Toggle { id, option_id, label, checked } => {
                 let toggle = SheetAct::Selector(SelectorAct::ToggleOption { option_id, checked: !checked });
                 let mut r = Row::new(t, format!("{KEY}-option-{id}"), label.clone());
-                r.value = Some(Switch::new(checked).size(SwitchSize::Ios).disabled(disabled).label(label).build(t));
+                r.value = Some(Switch::new(checked).size(SwitchSize::Ios).disabled(disabled).decorative().build(t));
                 r.disabled = disabled;
                 r.build(t, Some(send(hooks, toggle)), None).checked(checked)
             }

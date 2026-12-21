@@ -217,7 +217,7 @@
     --muted: 0.234 0.002 247.9;
     --muted-foreground: 0.649 0.015 262.4;
     /* Quieter than muted text. Disabled controls use this token, not opacity. */
-    --disabled-foreground: 0.607 0.001 286.4;
+    --disabled-foreground: 0.524 0.002 247.9;
 
     /* Accent for highlights — same fill step as primary */
     --accent: 0.5558 0.1622 252.2;
@@ -443,11 +443,12 @@
     --ghost-hover-foreground: oklch(var(--foreground));
     --elevation-2xs: 0 1px rgb(0 0 0 / 0.05);
     --elevation-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-    --elevation-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
-    --elevation-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
-    --elevation-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
-    --elevation-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
-    --elevation-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+    /* Troupe dark's ladder (termul-dark-chrome.ts): a light edge plus a dense drop. */
+    --elevation-sm: 0 0 0 1px #ffffff0f, 0 1px 2px #00000080;
+    --elevation-md: 0 0 0 1px #ffffff17, 0 4px 12px #0000008c;
+    --elevation-lg: 0 0 0 1px #ffffff1a, 0 8px 20px #00000099;
+    --elevation-xl: 0 0 0 1px #ffffff1f, 0 16px 32px #000000a6;
+    --elevation-2xl: 0 0 0 1px #ffffff24, 0 24px 48px #000000b3;
     --elevation-pill: 0 4px 16px oklch(0 0 0 / 0.4);
     --elevation-panel: 0 12px 32px oklch(0 0 0 / 0.45);
     --elevation-menu: 0 12px 32px oklch(0 0 0 / 0.6);

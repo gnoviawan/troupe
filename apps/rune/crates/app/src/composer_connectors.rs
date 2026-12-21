@@ -110,7 +110,7 @@ pub(crate) fn sheet_view(s: &State, t: &Tokens) -> Vec<El> {
             .map(|r| {
                 let subtitle = if r.needs_sign_in { "Needs sign-in" } else { "" };
                 // `SheetSwitchRow`: the whole row is the switch; the mark only draws it.
-                let mark = ui::Switch::new(r.on).size(ui::SwitchSize::Ios).build(t).focusable(false).a11y_hidden();
+                let mark = ui::Switch::new(r.on).size(ui::SwitchSize::Ios).decorative().build(t);
                 sheet_row(t, &format!("connector-{}", r.id), server_mark(t, &r.name, r.icon.as_ref(), 18.0), &r.name, subtitle, false)
                     .role("switch")
                     .checked(r.on)

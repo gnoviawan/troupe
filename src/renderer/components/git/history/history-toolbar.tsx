@@ -108,9 +108,7 @@ export function HistoryToolbar({
           onKeyDown={onFilterKeyDown}
         />
         {!query && (
-          <Kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 px-1.5 py-px">
-            /
-          </Kbd>
+          <Kbd keys="/" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
         )}
       </div>
 

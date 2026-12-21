@@ -400,6 +400,9 @@ fn select_wrap_options_bounds_listbox_to_trigger_and_wraps_while_default_stays_s
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.016);
+    // The listbox grows in from 0.97; measure it where it lands.
+    rt.settle_all();
+    rt.frame(0.0);
 
     let trigger = rect_of(&rt, "wrapped-trigger");
     let listbox = rect_of(&rt, "wrapped-listbox");
@@ -421,6 +424,8 @@ fn select_wrap_options_bounds_listbox_to_trigger_and_wraps_while_default_stays_s
     rt.pointer_down(cx, cy);
     rt.pointer_up(cx, cy);
     rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.0);
     let compact_opt = rect_of(&rt, "option1");
     assert!(compact_opt[3] <= 33.0, "default compact option stays single-line (<=32px): {compact_opt:?}");
 }

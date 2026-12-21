@@ -284,12 +284,9 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
             .child(text(name.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).grow(1.0))
             .child(text(token_count(n)).font(sans(12.0, 400.0, 16.0).features("'tnum' 1")).color(c.muted_foreground))
     };
-    // `RollingText`: the digits roll to their new value in 300 ms (the ceiling for a live readout);
-    // reduced motion lands the value at once (`motion-reduce:transition-none`).
-    let kit = theme::kit(&t.family, t.dark);
-    let rolling = |name: String, label: String, ink: rune::Color| {
-        rune_kit::RollingText::new(name, label).font(sans(12.0, 400.0, 16.0).features("'tnum' 1")).color(ink).duration(0.3).reduced_motion(crate::base::shimmer_text::reduced_motion()).build(kit)
-    };
+    // A live readout. `motion.md`: "A value changes in a figure → no animation", so the new
+    // value lands at once; tabular figures keep its width steady as the digits change.
+    let rolling = |name: String, label: String, ink: rune::Color| text(label).key(name).font(sans(12.0, 400.0, 16.0).features("'tnum' 1")).color(ink);
     let card = col()
         .key(format!("{key}-context-card"))
         .w_full()
