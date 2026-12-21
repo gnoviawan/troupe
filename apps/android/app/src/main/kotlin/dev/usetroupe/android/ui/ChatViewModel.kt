@@ -454,7 +454,7 @@ class ChatViewModel(
             is WorkEvent.AskToFix -> if (subagentId == null) {
                 val ws = sessions.workspace.value ?: return
                 val id = chatId.value?.let(::SessionId) ?: return
-                send(ws, id, event.text)
+                sendText(ws, id, event.text)
             }
             // The subagent screen pops itself; this client has no editor (`canOpenFiles` is false).
             WorkEvent.OpenParent, is WorkEvent.OpenFile -> Unit
@@ -594,6 +594,11 @@ class ChatViewModel(
         }
     }
 
+    /** Sends plain [text] (a retry or "ask to fix"), which comes back into the composer if it does not go out. */
+    private fun sendText(ws: HostWorkspace, id: SessionId, text: String) {
+        if (text.isNotBlank()) send(ws, id, OutgoingPrompt(text), restore = ComposerDraft(text))
+    }
+
     /** Sends [prompt]; when it does not go out, [restore] comes back into the composer. */
     private fun send(ws: HostWorkspace, id: SessionId, prompt: OutgoingPrompt, restore: ComposerDraft) {
         local.update { it.copy(draft = ComposerDraft(), sending = true, localError = null, dismissedError = null, localErrorTitle = SEND_FAILED) }
@@ -639,7 +644,7 @@ class ChatViewModel(
         val id = chatId.value?.let(::SessionId) ?: return
         val text = transcriptModel()?.items?.lastOrNull { it is TranscriptItem.UserMessage }
             ?.let { (it as TranscriptItem.UserMessage).text }?.takeIf { it.isNotBlank() } ?: return
-        send(ws, id, OutgoingPrompt(text), restore = ComposerDraft(text))
+        sendText(ws, id, text)
     }
 
     private fun loadOlder() {
