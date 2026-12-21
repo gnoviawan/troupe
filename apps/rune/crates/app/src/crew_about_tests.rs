@@ -532,6 +532,30 @@ fn reselecting_memory_rereads_while_the_old_list_stays_visible() {
 }
 
 #[test]
+fn reselecting_memory_while_a_read_is_pending_reads_again_after_it() {
+    let (mut s, first) = memory_reading();
+
+    s.select_about_tab(AboutTab::Job);
+    s.select_about_tab(AboutTab::Memory);
+    assert_eq!(
+        raw_calls(&s, "crew_member_memory").len(),
+        1,
+        "the first read stays single while it is on the wire"
+    );
+    s.apply(Output::Reply { call: first, result: Ok(Some(memory_payload())) });
+    s.crew_about_tick(None);
+    assert_eq!(
+        raw_calls(&s, "crew_member_memory").len(),
+        2,
+        "the answer that predated the second selection is followed by a fresh read"
+    );
+    assert!(
+        matches!(s.crew_ui.memory.status, MemoryStatus::Ready(_)),
+        "the first answer's list stays visible through the follow-up read"
+    );
+}
+
+#[test]
 fn closing_and_reopening_about_rereads_memory() {
     let (mut s, call) = memory_reading();
     s.apply(Output::Reply { call, result: Ok(Some(memory_payload())) });

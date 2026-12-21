@@ -601,6 +601,9 @@ impl State {
             return;
         }
         self.crew_ui.memory.pending = None;
+        // Selecting Memory again while this command was on the wire asked for a newer read.
+        // This answer predates that selection, so keep the stale mark for the next tick.
+        let reread = self.crew_ui.memory.stale;
         let outcome = result.and_then(|v| v.ok_or_else(|| WsError {
             code: "empty".into(),
             message: "The host returned no memory.".into(),
@@ -625,7 +628,7 @@ impl State {
             Ok(value) => match crew::parse_memory(&value) {
                 Ok(view) => {
                     log::info!("[crew.about] memory list updated");
-                    self.crew_ui.memory.stale = false;
+                    self.crew_ui.memory.stale = reread;
                     if pending != MemoryPending::Read {
                         self.crew_ui.memory.add_error = None;
                     }
@@ -636,6 +639,9 @@ impl State {
                 }
                 Err(message) => {
                     log::warn!("[crew.about] memory reply could not be read");
+                    if pending == MemoryPending::Read {
+                        self.crew_ui.memory.stale = false;
+                    }
                     if pending != MemoryPending::Read
                         && matches!(self.crew_ui.memory.status, MemoryStatus::Ready(_))
                     {
@@ -647,6 +653,9 @@ impl State {
             },
             Err(error) => {
                 log::warn!("[crew.about] memory command refused: {}", error.code);
+                if pending == MemoryPending::Read {
+                    self.crew_ui.memory.stale = false;
+                }
                 let failure = memory_failure(&error);
                 if pending != MemoryPending::Read
                     && matches!(self.crew_ui.memory.status, MemoryStatus::Ready(_))
