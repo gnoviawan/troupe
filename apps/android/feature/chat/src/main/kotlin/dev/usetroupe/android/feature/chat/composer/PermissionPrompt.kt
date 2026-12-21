@@ -4,222 +4,225 @@ import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeIcons
-import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
 
-/** How an approval option is drawn (`PermissionPrompt.tsx:122-152`). */
-enum class PermissionButtonKind { PrimaryAllow, SecondaryAllow, Other, Reject }
+/** The reject button: an option's id, or null to cancel the request when the agent offered no reject. */
+@Immutable
+data class RejectAction(val optionId: String?, val label: String)
 
-/** The approval's buttons in order: allow options, then the rest, then reject options. */
-@androidx.compose.runtime.Immutable
-data class PermissionLayout(
-    val buttons: List<Pair<PermissionChoice, PermissionButtonKind>>,
-    /** No reject option: a ghost `Cancel request` that sends no option id. */
-    val showCancel: Boolean,
-    /** The footnote shows only when a reject option exists. */
-    val showFooter: Boolean,
+/**
+ * The decision card's ranking (mockup `approval`): one blue [primary], a [reject] of the same
+ * size beside it, and every other option as a quieter line under the pair.
+ */
+@Immutable
+data class DecisionLayout(
+    val primary: PermissionChoice?,
+    val reject: RejectAction,
+    val quiet: List<PermissionChoice>,
 )
 
 private val PermissionKind.isAllow get() = this == PermissionKind.AllowOnce || this == PermissionKind.AllowAlways
 private val PermissionKind.isReject get() = this == PermissionKind.RejectOnce || this == PermissionKind.RejectAlways
 
-fun permissionLayout(options: List<PermissionChoice>): PermissionLayout {
-    val allows = options.filter { it.kind.isAllow }
-    val rejects = options.filter { it.kind.isReject }
-    val others = options.filter { !it.kind.isAllow && !it.kind.isReject }
-    // The primary is `allow_once` when offered, else the first allow option.
-    val primary = allows.firstOrNull { it.kind == PermissionKind.AllowOnce } ?: allows.firstOrNull()
-    val buttons = allows.map { it to if (it == primary) PermissionButtonKind.PrimaryAllow else PermissionButtonKind.SecondaryAllow } +
-        others.map { it to PermissionButtonKind.Other } +
-        rejects.map { it to PermissionButtonKind.Reject }
-    return PermissionLayout(buttons, showCancel = rejects.isEmpty(), showFooter = rejects.isNotEmpty())
+/**
+ * The primary is `allow_once`, else the first allow, else the first option of another kind: the
+ * narrowest grant is the one blue button. Reject is `reject_once`, else the first reject, else a
+ * cancel. The rest keep the agent's order.
+ */
+fun decisionLayout(options: List<PermissionChoice>): DecisionLayout {
+    val primary = options.firstOrNull { it.kind == PermissionKind.AllowOnce }
+        ?: options.firstOrNull { it.kind.isAllow }
+        ?: options.firstOrNull { !it.kind.isReject }
+    val rejectOption = options.firstOrNull { it.kind == PermissionKind.RejectOnce } ?: options.firstOrNull { it.kind.isReject }
+    val reject = RejectAction(rejectOption?.optionId, rejectOption?.name ?: REJECT)
+    val quiet = options.filter { it != primary && it != rejectOption }
+    return DecisionLayout(primary, reject, quiet)
 }
+
+/** "Always" grants ask to confirm first; other quiet options answer at once. */
+fun PermissionChoice.needsConfirm(): Boolean = kind == PermissionKind.AllowAlways
+
+/** Who is paused, as the card's second line says it. */
+fun pausedLine(request: PermissionRequest): String {
+    val who = request.subagent?.let { "${it.name} sub-agent" } ?: request.agentName
+    return "$who is paused until you choose."
+}
+
+private const val REJECT = "Reject"
 
 /** Taps within 400ms of a request appearing are ignored on a phone (`PermissionPrompt.tsx:33`, `:82-97`). */
 const val PERMISSION_ACTIVATION_GUARD_MS = 400L
 
 fun permissionTapAllowed(shownAtMs: Long, nowMs: Long): Boolean = nowMs - shownAtMs >= PERMISSION_ACTIVATION_GUARD_MS
 
+internal val DecisionCardShape = RoundedCornerShape(18.dp)
+
 /**
- * The tool approval (`PermissionPrompt.tsx`). [embedded]: inside the composer card, a
- * `warning`/3.5% band with a `warning`/20 hairline under it. Standalone: a radius-16 `card` with a
- * `warning`/25 edge. There is no dismiss: the agent waits until an option is picked.
+ * The decision card above the composer (mockup `approval`): the question with a `warning` glyph
+ * (warning means it needs you), who is paused, the full tool title in mono, Reject and the one
+ * primary at the same size, then quieter options. There is no dismiss: the agent waits.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEvent) -> Unit, embedded: Boolean) {
+internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEvent) -> Unit) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
-    val layout = remember(request.options) { permissionLayout(request.options) }
+    val layout = remember(request.options) { decisionLayout(request.options) }
     val shownAt = remember(request.requestId) { SystemClock.uptimeMillis() }
-    fun choose(optionId: String?) {
-        if (!permissionTapAllowed(shownAt, SystemClock.uptimeMillis())) return
-        onEvent(ComposerEvent.RespondPermission(request.requestId, optionId))
+    fun guarded(event: ComposerEvent) {
+        if (permissionTapAllowed(shownAt, SystemClock.uptimeMillis())) onEvent(event)
     }
-    val chrome = if (embedded) {
+    Column(
         Modifier
-            .background(colors.warning.copy(alpha = 0.035f))
-            .drawBehind {
-                val stroke = 1.dp.toPx()
-                drawLine(colors.warning.copy(alpha = 0.20f), Offset(0f, size.height - stroke / 2f), Offset(size.width, size.height - stroke / 2f), stroke)
-            }
-    } else {
-        Modifier
-            .troupeShadow(TroupeTheme.shadows.sm, TroupeRadii.XxlShape, fill = colors.card)
-            .border(1.dp, colors.warning.copy(alpha = 0.25f), TroupeRadii.XxlShape)
-    }
-    Column(chrome.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(
-                Modifier
-                    .padding(top = 2.dp)
-                    .size(24.dp)
-                    .background(colors.warning.copy(alpha = 0.15f), TroupeRadii.MdShape)
-                    .border(1.dp, colors.warning.copy(alpha = 0.30f), TroupeRadii.MdShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(TroupeIcons.ShieldAlert, contentDescription = null, tint = colors.warning, modifier = Modifier.size(13.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Approval needed",
-                        style = type.row.copy(lineHeight = 20.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.foreground,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    request.subagent?.let { child ->
-                        Text("·", style = type.row.copy(lineHeight = 20.sp), color = colors.mutedForeground)
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            AgentGlyph(size = 14.dp)
-                            Text(child.title, style = type.row.copy(lineHeight = 20.sp), color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-                PermissionBody(request)
-            }
-        }
-        if (request.options.isEmpty()) {
-            Text(
-                "The agent provided no choices. Cancel the request to keep this action blocked.",
-                style = type.body.copy(lineHeight = 24.4.sp),
-                color = colors.mutedForeground,
-                modifier = Modifier.padding(start = 32.dp, top = 8.dp),
-            )
-        }
-        FlowRow(
-            Modifier
-                .padding(top = 10.dp)
-                .semantics { contentDescription = "Permission options" },
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            layout.buttons.forEach { (option, kind) -> OptionButton(option.name, kind) { choose(option.optionId) } }
-            if (layout.showCancel) {
-                ComposerButton(
-                    onClick = { choose(null) },
-                    style = ComposerButtonStyle.Ghost,
-                    horizontalPadding = 10.dp,
-                    contentColor = colors.mutedForeground,
-                ) {
-                    Icon(TroupeIcons.ShieldAlert, contentDescription = null, modifier = Modifier.size(16.dp))
-                    ButtonLabel("Cancel request")
-                }
-            }
-        }
-        if (layout.showFooter) {
-            Text(
-                "Choose an option to resume the agent. This request stays here until you respond.",
-                style = type.caption.copy(lineHeight = 18.75.sp),
-                color = colors.mutedForeground,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        }
-    }
-}
-
-/** The sentence with the tool chip inline: words flow, the chip wraps as one piece. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PermissionBody(request: PermissionRequest) {
-    val colors = TroupeTheme.colors
-    val style = TroupeTheme.typography.body.copy(lineHeight = 24.4.sp)
-    val child = request.subagent
-    val lead = if (child != null) "${child.name} sub-agent wants to run" else "The agent is waiting for permission to run"
-    val tail = if (child?.inWorktree == true) " in its worktree." else "."
-    val words = lead.split(' ')
-    FlowRow(
-        Modifier
-            .padding(top = 2.dp)
-            .semantics(mergeDescendants = true) {},
+            .fillMaxWidth()
+            .testTag("decision-card")
+            .decisionChrome()
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 12.dp),
     ) {
-        words.forEach { word -> Text("$word ", style = style, color = colors.mutedForeground, modifier = Modifier.align(Alignment.CenterVertically)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(request.tool.glyph(), contentDescription = null, tint = colors.warning, modifier = Modifier.size(18.dp))
+            Text(
+                request.tool.question,
+                style = type.field.copy(lineHeight = 22.sp),
+                fontWeight = FontWeight.Medium,
+                color = colors.foreground,
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+        }
+        Text(
+            pausedLine(request),
+            style = type.row.copy(lineHeight = 20.sp),
+            color = colors.secondaryForeground,
+            modifier = Modifier.padding(top = 8.dp),
+        )
         Text(
             request.toolTitle,
-            style = TroupeTheme.typography.code,
-            color = colors.foreground,
+            style = type.code.copy(fontSize = 13.sp, lineHeight = 19.sp),
+            color = colors.secondaryForeground,
             modifier = Modifier
-                .align(Alignment.CenterVertically)
-                .background(colors.muted.copy(alpha = 0.6f), TroupeRadii.SmShape)
-                .border(1.dp, colors.border.copy(alpha = 0.5f), TroupeRadii.SmShape)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .padding(top = 8.dp, bottom = 12.dp)
+                .fillMaxWidth()
+                .background(colors.muted, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         )
-        tail.split(' ').filter { it.isNotEmpty() }.forEach { word ->
-            Text(" $word", style = style, color = colors.mutedForeground, modifier = Modifier.align(Alignment.CenterVertically))
+        if (request.options.isEmpty()) {
+            Text(
+                "The agent gave no choices. Reject keeps this action blocked.",
+                style = type.row.copy(lineHeight = 20.sp),
+                color = colors.mutedForeground,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().semantics { contentDescription = "Permission options" },
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DecisionButton(
+                label = layout.reject.label,
+                primary = false,
+                modifier = Modifier.weight(1f),
+                onClick = { guarded(ComposerEvent.RespondPermission(request.requestId, layout.reject.optionId)) },
+            )
+            layout.primary?.let { option ->
+                DecisionButton(
+                    label = option.name,
+                    primary = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = { guarded(ComposerEvent.RespondPermission(request.requestId, option.optionId)) },
+                )
+            }
+        }
+        layout.quiet.forEach { option ->
+            QuietOption(option.name) {
+                guarded(
+                    if (option.needsConfirm()) {
+                        ComposerEvent.AskAlways(request.requestId, option.optionId, option.name, request.toolTitle)
+                    } else {
+                        ComposerEvent.RespondPermission(request.requestId, option.optionId)
+                    },
+                )
+            }
         }
     }
 }
 
-/**
- * An option button on a phone: 44dp, radius 8, 12dp sides, 15 medium, a 16dp shield. Primary
- * allow is filled; other allows sit on `secondary`/30 with the control edge; rejects are muted.
- */
+/** The card chrome shared by decisions: `card`, radius 18, the large shadow and a `warning`/35% ring. */
 @Composable
-private fun OptionButton(label: String, kind: PermissionButtonKind, onClick: () -> Unit) {
+internal fun Modifier.decisionChrome(): Modifier {
     val colors = TroupeTheme.colors
-    val icon = when (kind) {
-        PermissionButtonKind.PrimaryAllow, PermissionButtonKind.SecondaryAllow -> TroupeIcons.ShieldCheck
-        PermissionButtonKind.Reject -> TroupeIcons.ShieldAlert
-        PermissionButtonKind.Other -> null
-    }
-    val style = if (kind == PermissionButtonKind.PrimaryAllow) ComposerButtonStyle.Primary else ComposerButtonStyle.Secondary
+    return this
+        .troupeShadow(TroupeTheme.shadows.lg, DecisionCardShape, fill = colors.card)
+        .border(1.dp, colors.warning.copy(alpha = 0.35f), DecisionCardShape)
+}
+
+private fun DecisionTool.glyph(): ImageVector = when (this) {
+    DecisionTool.Command -> TroupeIcons.Terminal
+    DecisionTool.Edit, DecisionTool.Delete, DecisionTool.Move -> TroupeIcons.FileEdit
+    DecisionTool.Fetch -> TroupeIcons.Globe
+    DecisionTool.Other -> TroupeIcons.ShieldAlert
+}
+
+/** A 48dp, radius-12 button: the primary is filled with the emboss, the other is the raised control. */
+@Composable
+internal fun DecisionButton(label: String, primary: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     ComposerButton(
         onClick = onClick,
-        style = style,
-        fill = when (kind) {
-            PermissionButtonKind.SecondaryAllow, PermissionButtonKind.Other -> colors.secondary.copy(alpha = 0.3f)
-            else -> null
-        },
-        contentColor = if (kind == PermissionButtonKind.Reject) colors.mutedForeground else null,
+        style = if (primary) ComposerButtonStyle.Primary else ComposerButtonStyle.Secondary,
+        height = 48.dp,
+        horizontalPadding = 12.dp,
+        shape = RoundedCornerShape(12.dp),
+        enabled = enabled,
         contentDescription = label,
+        modifier = modifier,
+    ) { ButtonLabel(label) }
+}
+
+@Composable
+private fun QuietOption(label: String, onClick: () -> Unit) {
+    ComposerButton(
+        onClick = onClick,
+        style = ComposerButtonStyle.Quiet,
+        height = 44.dp,
+        shape = RoundedCornerShape(12.dp),
+        contentColor = TroupeTheme.colors.secondaryForeground,
+        contentDescription = label,
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 44.dp),
     ) {
-        if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-        ButtonLabel(label)
+        Text(
+            label,
+            style = TroupeTheme.typography.row,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }

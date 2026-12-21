@@ -124,9 +124,12 @@ object ShellMapping {
             onScreen.quick -> ShellTitles.QUICK_CHAT
             else -> state.projects.firstOrNull { it.id == onScreen.projectId }?.name ?: HomeChat.NO_PROJECT
         }
-        val agent = onScreen?.agentConfigId?.let { id -> entries.firstOrNull { it.configId == id }?.name }
-        return listOfNotNull(agent, place).joinToString(" \u00B7 ")
+        return listOfNotNull(agentName(onScreen, entries), place).joinToString(" \u00B7 ")
     }
+
+    /** The chat's agent as the catalog names it. */
+    fun agentName(onScreen: ChatSummary?, entries: List<ComposerAgentEntry>): String? =
+        onScreen?.agentConfigId?.let { id -> entries.firstOrNull { it.configId == id }?.name }
 
     /** Where Home's composer starts a chat: the picked project, a quick chat, or the active project. */
     fun composerTarget(filter: ChatFilter, state: ProjectsState): ComposerTarget {

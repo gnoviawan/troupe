@@ -140,3 +140,13 @@ data class DeviceAuthenticateReply(
 /** `get_auth_status` reply: the only data a pending device may read (`payloads.rs` `DeviceAuthStatus`). */
 @Serializable
 data class DeviceAuthStatus(val deviceId: DeviceId, val approval: DeviceApproval, val access: DeviceAccess)
+
+/**
+ * `devices.request_changes` reply (`payloads.rs` `DevicesRequestChangesReply`). [approvalCode]
+ * is the six-digit code the owner checks on the computer; asking again while the request is
+ * open returns the same code. It stays out of toString like the host's `Debug` impl.
+ */
+@Serializable
+data class DevicesRequestChangesReply(val deviceId: DeviceId, val approvalCode: String) {
+    override fun toString(): String = "DevicesRequestChangesReply(deviceId=$deviceId, approvalCode=$REDACTED)"
+}

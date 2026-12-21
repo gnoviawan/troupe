@@ -146,6 +146,17 @@ class RequestGoldenTest {
     }
 
     @Test
+    fun questionAnswerCarriesTheValuesAndACancelOmitsThem() {
+        val answer = roundTrip("answer_question", WsMethods.AnswerQuestion) as AnswerQuestionPayload
+        assertEquals("q-fcb73ba4-6296-4998-b80e-4691d48d5994", answer.questionId)
+        assertEquals(AgentId("e57cf051-ca37-42f1-ba67-7be8bfeb93c0"), answer.agentId)
+        assertEquals(listOf("yes"), answer.values)
+        assertEquals(CommandId("fixture-answer"), request("answer_question").commandId, "answer_question is ledgered")
+        val cancel = WsMethods.AnswerQuestion.request("q", AnswerQuestionPayload(questionId = "q-1")).payload.jsonObject
+        assertEquals(setOf("questionId"), cancel.keys, "a cancel omits values")
+    }
+
+    @Test
     fun sessionControlsNameTheirTargets() {
         assertEquals("opus-5-5", (roundTrip("set_model", WsMethods.SetModel) as SetModelPayload).modelId)
         assertEquals("plan", (roundTrip("set_mode", WsMethods.SetMode) as SetModePayload).modeId)
@@ -210,6 +221,7 @@ object V1 {
         "cancel_prompt" to WsMethods.CancelPrompt,
         "stop_subagent" to WsMethods.StopSubagent,
         "respond_permission" to WsMethods.RespondPermission,
+        "answer_question" to WsMethods.AnswerQuestion,
         "store_read" to WsMethods.StoreRead,
         "list_acp_catalog" to WsMethods.ListAcpCatalog,
         "get_acp_agent_overlay" to WsMethods.GetAcpAgentOverlay,
@@ -224,6 +236,7 @@ object V1 {
         "delete_session" to WsMethods.DeleteSession,
         "close_session" to WsMethods.CloseSession,
         "set_default_project" to WsMethods.SetDefaultProject,
+        "devices.request_changes" to WsMethods.DevicesRequestChanges,
         "http.invoke" to WsMethods.HttpInvoke,
     )
 
@@ -255,6 +268,8 @@ object V1 {
         "mode_update" to SessionEvent.ModeUpdated::class,
         "config_options_update" to SessionEvent.ConfigOptionsUpdated::class,
         "background_commands" to SessionEvent.BackgroundCommandsUpdated::class,
+        "question_request" to SessionEvent.QuestionRequested::class,
+        "question_cancelled" to SessionEvent.QuestionCancelled::class,
     )
 
     /** ws-watch labels this model types. */

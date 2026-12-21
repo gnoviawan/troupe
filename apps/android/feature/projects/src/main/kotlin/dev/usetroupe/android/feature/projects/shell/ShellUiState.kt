@@ -281,6 +281,8 @@ data class ShellUiState(
     val title: String = ShellTitles.NO_TAB,
     /** The chat on screen's `agent · project` line. */
     val subtitle: String = HomeChat.NO_PROJECT,
+    /** The chat on screen's agent name, kept when a status word replaces the place. */
+    val agentName: String? = null,
     /** Chats that need the user, other than the one on screen: the amber count on Chats. */
     val attentionCount: Int = 0,
     val canNewChat: Boolean = true,

@@ -3,7 +3,9 @@ package dev.usetroupe.android.session
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.domain.TranscriptCache
 import dev.usetroupe.android.core.data.session.HostSessionManager
+import dev.usetroupe.android.core.data.session.requestChanges
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -26,6 +28,18 @@ interface SessionPort {
 
     /** The chats on screen, first first: resubscribed before the rest after a reconnect. */
     fun setVisibleChats(hostId: String, chatIds: List<SessionId>)
+
+    /**
+     * THIS device's request to make changes, per host, for the view-only card ([DeviceChangesStore]).
+     * No entry means there is nothing to show.
+     */
+    val deviceChanges: StateFlow<Map<String, DeviceChangesBannerUi>>
+
+    /** "Ask to make changes" on [hostId]. Does nothing unless the card offers it, so a double tap sends one request. */
+    fun askToMakeChanges(hostId: String)
+
+    /** The "You can make changes" snackbar for [hostId] was shown. */
+    fun acknowledgeChangesApproved(hostId: String)
 }
 
 /**
@@ -49,6 +63,10 @@ class AppSessions(
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     override val activeHostId: StateFlow<String?> get() = manager.activeHostId
+
+    private val changes = DeviceChangesStore(manager.states, manager::requestChanges, scope)
+
+    override val deviceChanges: StateFlow<Map<String, DeviceChangesBannerUi>> get() = changes.banners
 
     override val workspace: StateFlow<HostWorkspace?> =
         combine(manager.activeHostId, manager.states) { hostId, states ->
@@ -75,6 +93,10 @@ class AppSessions(
     }
 
     override fun setVisibleChats(hostId: String, chatIds: List<SessionId>) = manager.setVisibleChats(hostId, chatIds)
+
+    override fun askToMakeChanges(hostId: String) = changes.ask(hostId)
+
+    override fun acknowledgeChangesApproved(hostId: String) = changes.acknowledgeApproved(hostId)
 
     private fun workspaceFor(hostId: String): HostWorkspace {
         workspaces[hostId]?.let { return it.first }

@@ -46,20 +46,23 @@ appId: ${APP_ID}
       - extendedWaitUntil:
           visible: "Agent prompt"
           timeout: 10000
-      # The agent pill reads "<agent>. <agent>", with the effort and mode between when the
-      # agent has them: the only label under the prompt with a ". " in it.
+      # New chat's agent chip opens the agent sheet. With more agents than its row holds, the
+      # fake agent sits in the full list behind "More agents".
       - tapOn:
-          text: "(?s).+\\. .+"
+          text: "Agent .*, change agent"
           below: "Agent prompt"
-      - tapOn: "(?s).*Provider.*"
-      # The providers list is alphabetical and the fake agent sits below the fold.
-      - tapOn: "Search providers.*"
-      - inputText: "Fake"
-      - hideKeyboard
-      - tapOn: "(?s).*Fake Longrun.*"
+      - runFlow:
+          when:
+            visible: "More agents"
+          commands:
+            - tapOn: "More agents"
+            - tapOn: "Search agents.*"
+            - inputText: "Fake"
+            - hideKeyboard
+      - tapOn: "(?s)Fake Longrun.*"
       - pressKey: back
       - extendedWaitUntil:
-          notVisible: "Select model"
+          notVisible: "Model"
           timeout: 5000
       - pressKey: back
       - extendedWaitUntil:

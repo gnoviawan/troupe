@@ -83,6 +83,9 @@ import kotlinx.coroutines.launch
 /** `CHAT_GUTTER_X` at 412dp: 20dp each side (`chat-layout.ts`, `@[400px]:px-5`). */
 internal val ChatGutter = 20.dp
 
+/** The thinking row's list key; never a row key (row keys come from the transcript). */
+internal const val THINKING_ROW_KEY = "transcript:thinking"
+
 /** The reader's place relative to the live edge. Plain state, owned by the list. */
 @Stable
 internal class FollowState(rowCount: Int) {
@@ -211,6 +214,9 @@ internal fun TranscriptList(
                 .nestedScroll(connection),
         ) {
             items(rows, key = { it.key }, contentType = { it::class }) { item -> row(item) }
+            state.thinking?.let { thinking ->
+                item(key = THINKING_ROW_KEY, contentType = THINKING_ROW_KEY) { ThinkingRow(thinking, state.agent) }
+            }
         }
         EdgeFade(Modifier.align(Alignment.TopCenter), top = true, color = colors.terminalBg)
         EdgeFade(Modifier.align(Alignment.BottomCenter), top = false, color = colors.terminalBg)

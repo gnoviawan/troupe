@@ -102,8 +102,7 @@ object ComposerFakes {
         QueuedPrompt("q3", "", textOnly = false),
     )
 
-    val composerQueueCollapsed = composerBusy.copy(queue = queue)
-    val composerQueueExpanded = composerQueueCollapsed.copy(queueExpanded = true)
+    val composerQueue = composerBusy.copy(queue = queue)
 
     val composerError = composerEmpty.copy(
         notice = ComposerNotice.TurnError(
@@ -200,4 +199,64 @@ object ComposerFakes {
     val launcherProjects = launcher.copy(sheet = LauncherSheet.Projects)
     val launcherWorkspace = launcher.copy(sheet = LauncherSheet.Workspace)
     val launcherQuick = launcher.copy(projectName = null, workspace = null)
+
+    /** The mockup's chat: Claude Code on Sonnet 4.5 in troupe-web. */
+    private val sonnet = claude.copy(agentName = "Claude Code", label = "Sonnet 4.5")
+    private val mockupChat = ComposerUiState(picker = sonnet, agentName = "Claude Code")
+
+    /** `chat-working`: a turn runs, the draft is empty, Stop is the round button. */
+    val working = mockupChat.copy(busy = true)
+
+    /** `approval`: run this command? Reject and Allow once side by side, Always allow quieter. */
+    val approval = mockupChat.copy(
+        busy = true,
+        permission = PermissionRequest(
+            requestId = "perm-approval",
+            toolTitle = "bun test src/settings --reporter=dot",
+            tool = DecisionTool.Command,
+            agentName = "Claude Code",
+            options = listOf(
+                PermissionChoice("reject-once", "Reject", PermissionKind.RejectOnce),
+                PermissionChoice("allow-always", "Always allow", PermissionKind.AllowAlways),
+                PermissionChoice("allow-once", "Allow once", PermissionKind.AllowOnce),
+            ),
+        ),
+    )
+
+    val approvalConfirm = approval.copy(sheet = ComposerSheet.ConfirmAlways("perm-approval", "allow-always", "Always allow", "bun test src/settings --reporter=dot"))
+
+    /** `c-question`: question 1 of 2 with Vitest picked. */
+    val question = mockupChat.copy(
+        busy = true,
+        question = AgentQuestion(
+            requestId = "q-mockup",
+            steps = listOf(
+                QuestionStep(
+                    heading = "Which test runner should the new auth tests use?",
+                    allowFreeText = true,
+                    options = listOf(
+                        QuestionOption("vitest", "Vitest (Recommended)", "Matches the rest of the web package"),
+                        QuestionOption("jest", "Jest", "Needs a second config"),
+                        QuestionOption("bun", "Bun test", "Fastest, fewer mocks"),
+                    ),
+                    selected = setOf("vitest"),
+                ),
+                QuestionStep("Where should the fixtures live?", listOf(QuestionOption("tests", "tests/fixtures"))),
+            ),
+        ),
+    )
+
+    val questionHidden = question.copy(question = question.question?.copy(minimized = true))
+
+    /** `c-queue`: two queued, a draft typed, Stop beside Queue. */
+    val queued = mockupChat.copy(
+        busy = true,
+        draft = ComposerDraft("and check the mobile layout too"),
+        queue = listOf(QueuedPrompt("q1", "Also cover the logout path"), QueuedPrompt("q2", "Then run the whole auth suite")),
+    )
+
+    /** `c-view-only` and its requested and refused states. */
+    val viewOnly = mockupChat.copy(enabled = false, busy = true, viewOnly = ViewOnlyCard("Studio"))
+    val viewOnlyRequested = viewOnly.copy(viewOnly = ViewOnlyCard("Studio", ChangesRequest.Requested("482913")))
+    val viewOnlyRefused = viewOnly.copy(viewOnly = ViewOnlyCard("Studio", ChangesRequest.Refused("The owner said no on Studio. You can ask again later.")))
 }

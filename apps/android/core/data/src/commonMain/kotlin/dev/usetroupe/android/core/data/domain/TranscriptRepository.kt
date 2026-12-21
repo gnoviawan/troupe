@@ -236,6 +236,22 @@ class TranscriptRepository(
         return OlderResult.Loaded(added.size)
     }
 
+    /**
+     * Drops [questionId] from whichever open chat holds it: this device's answer landed, or the
+     * host no longer holds the question. The host sends no event for an answer
+     * (`web/permissions/questions.rs` `settle`), so nothing else would take the card down here.
+     */
+    fun settleQuestion(questionId: String) {
+        scope.launch {
+            for (entry in opened.values) {
+                val model = entry.state.value
+                if (model.pendingQuestions.any { it.questionId == questionId }) {
+                    entry.state.value = TranscriptFold.settleQuestion(model, questionId)
+                }
+            }
+        }
+    }
+
     /** Closes the stream of [chatId] and persists its cursor; the model stays readable. */
     fun close(chatId: SessionId) {
         val entry = opened.remove(chatId.value) ?: return
@@ -275,16 +291,17 @@ class TranscriptRepository(
         when (update) {
             is SessionUpdate.Event -> applyEvent(chatId, entry, update.seq, update.event)
             is SessionUpdate.Reset -> {
-                val events = update.snapshot.events.map { it.seq to it.decode() }
-                entry.state.value = TranscriptFold.fromSnapshot(
-                    entry.state.value,
-                    update.snapshot.logEpoch,
-                    update.snapshot.watermark,
-                    events,
-                )
+                val snapshot = update.snapshot
+                val events = snapshot.events.map { it.seq to it.decode() }
+                val rebuilt = TranscriptFold.fromSnapshot(entry.state.value, snapshot.logEpoch, snapshot.watermark, events)
+                entry.state.value = snapshot.pendingQuestions
+                    ?.let { TranscriptFold.restoreQuestions(rebuilt, it, snapshot.headSeq) }
+                    ?: rebuilt
                 cache(chatId, update.snapshot.events)
                 persistRow(chatId, entry.state.value)
             }
+            is SessionUpdate.PendingQuestions ->
+                entry.state.value = TranscriptFold.restoreQuestions(entry.state.value, update.questions, update.headSeq)
             SessionUpdate.Gone -> {
                 entry.state.value = entry.state.value.copy(gone = true, runState = RunState.Idle, openTurn = null)
                 entry.stream?.close()

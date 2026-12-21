@@ -822,6 +822,7 @@ class HostSessionManager(
         val JOURNALED: Map<String, WsMethod<*, *>> = listOf(
             WsMethods.SendPrompt,
             WsMethods.RespondPermission,
+            WsMethods.AnswerQuestion,
             WsMethods.CancelPrompt,
             WsMethods.CreateSession,
             WsMethods.SpawnAgent,

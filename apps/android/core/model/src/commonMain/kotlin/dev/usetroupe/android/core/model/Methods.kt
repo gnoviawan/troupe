@@ -20,7 +20,7 @@ class WsMethod<P, R> internal constructor(
 ) {
     /**
      * The request frame. Pass [commandId] on ledgered mutating requests (`send_prompt`,
-     * `respond_permission`, `create_session`, `spawn_agent`, `load_session`, `resume_session`,
+     * `respond_permission`, `answer_question`, `create_session`, `spawn_agent`, `load_session`, `resume_session`,
      * `close_session`);
      * on `send_prompt` it must equal the payload's `turnId`.
      */
@@ -127,6 +127,12 @@ object WsMethods {
         Empty.serializer(),
     )
 
+    val AnswerQuestion = WsMethod(
+        WsRequestType.AnswerQuestion,
+        AnswerQuestionPayload.serializer(),
+        Empty.serializer(),
+    )
+
     val StoreRead = WsMethod(WsRequestType.StoreRead, StoreReadPayload.serializer(), StoreReadReply.serializer())
 
     val ListAcpCatalog = WsMethod(
@@ -193,5 +199,17 @@ object WsMethods {
         WsRequestType.SetDefaultProject,
         SetDefaultProjectPayload.serializer(),
         Empty.serializer(),
+    )
+
+    /**
+     * A view-only Troupe Connect device asks the owner to let it make changes
+     * (`src-tauri/src/web/ws/devices.rs` `handle_devices_request_changes`). The payload is
+     * `{}` (`payloads.rs` `DevicesRequestChangesPayload`). Not ledgered (`command_ledger/class.rs`
+     * `Replay::Never`), so it carries no command id.
+     */
+    val DevicesRequestChanges = WsMethod(
+        WsRequestType.DevicesRequestChanges,
+        Empty.serializer(),
+        DevicesRequestChangesReply.serializer(),
     )
 }
