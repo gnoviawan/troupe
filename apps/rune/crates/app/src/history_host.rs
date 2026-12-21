@@ -6,7 +6,7 @@
 
 use client::cursor::Cursor;
 use client::ws::Command;
-use model::acp::window::{HISTORY_TAIL_MESSAGES, PayloadRead, live_turn_floor};
+use model::acp::window::{HISTORY_TAIL_MESSAGES, PayloadRead};
 use model::acp::{Effect, Event};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -132,9 +132,7 @@ impl State {
             }
         };
         let found = matches!(outcome, Ok(Some(_)));
-        let installed = outcome.as_ref().ok().and_then(Option::as_ref);
-        let epoch = installed.and_then(log_epoch);
-        let floor = installed.and_then(live_turn_floor);
+        let epoch = outcome.as_ref().ok().and_then(Option::as_ref).and_then(log_epoch);
         // Pages and full tails carry only a slice of the session (never a full snapshot);
         // cache only whole transcripts so a slice never shrinks or overwrites a cached one.
         // A tail shorter than its limit is the whole conversation.
@@ -156,7 +154,7 @@ impl State {
         // A tail the model set aside for a whole read installs nothing yet: follow once
         // that read lands, from the watermark it installs.
         if let Some((session_id, _)) = opened.filter(|(_, open)| found && !self.reading_whole_history(*open)) {
-            self.follow_history(&session_id, epoch, floor);
+            self.follow_history(&session_id, epoch);
         }
     }
 
@@ -169,23 +167,19 @@ impl State {
         })
     }
 
-    /// Follows the chat's log from the end of the history it installed, or from just
-    /// before a turn that may still run. Without the payload's log epoch the client
+    /// Follows the chat's log from the end of the history it installed, or from the
+    /// replay floor the model noted when it attached to the turn still running: the payload
+    /// only summarizes that turn's tool calls, so the log replays them. Without the payload's log epoch the client
     /// cannot check that cursor, so it recovers a snapshot: the whole durable log,
     /// folded again over the installed history.
-    fn follow_history(&mut self, session_id: &str, log_epoch: Option<String>, floor: Option<f64>) {
+    fn follow_history(&mut self, session_id: &str, log_epoch: Option<String>) {
         self.session.chat.requested.insert(session_id.to_owned());
         if !self.session.chat.loaded.insert(session_id.to_owned()) {
             return;
         }
-        let watermark = self.session.chat.acp.book.history_watermarks.get(session_id).copied().unwrap_or(0.0);
-        let seq = match floor.filter(|floor| *floor < watermark) {
-            Some(floor) => {
-                self.acp_step(Event::NoteLiveTurnReplayFloor(session_id.to_owned(), floor));
-                floor
-            }
-            None => watermark,
-        } as u64;
+        let book = &self.session.chat.acp.book;
+        let watermark = book.history_watermarks.get(session_id).copied().unwrap_or(0.0);
+        let seq = book.live_turn_replay_floors.get(session_id).map_or(watermark, |floor| floor.min(watermark)) as u64;
         log::info!("[chat] following {session_id} from seq {seq}");
         let cursor = Cursor { log_epoch, last_seq: seq, head_seq: seq };
         self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor });

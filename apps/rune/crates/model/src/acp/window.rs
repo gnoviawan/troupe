@@ -22,24 +22,6 @@ pub const HISTORY_TAIL_MESSAGES: usize = 50;
 /// Tool calls a session keeps live, summaries aside (`MAX_LIVE_TOOL_CALLS`).
 pub const MAX_LIVE_TOOL_CALLS: usize = 500;
 
-/// The seq a chat opened from `payload` follows its log after when its last turn may still
-/// run: just before that turn's prompt. The payload carries only summaries of the turn's
-/// tool calls, so the log replays them in full (`attachLiveTurn`'s cursor).
-#[must_use]
-pub fn live_turn_floor(payload: &Value) -> Option<f64> {
-    if payload.pointer("/metadata/turnActive") == Some(&Value::Bool(false)) {
-        return None;
-    }
-    let prompt = payload
-        .get("messages")?
-        .as_array()?
-        .iter()
-        .rev()
-        .find(|message| message.get("role").and_then(Value::as_str) == Some("user"))?;
-    let prompt: super::types::ChatMessage = serde_json::from_value(prompt.clone()).ok()?;
-    super::history_install::open_turn_prompt_seq(std::slice::from_ref(&prompt)).map(|seq| seq - 1.0)
-}
-
 const PATH_KEYS: [&str; 10] = [
     "path",
     "filePath",
