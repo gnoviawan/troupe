@@ -10,6 +10,7 @@ use super::panel::selector_panel;
 use super::rows::{agent_glyph, agent_glyph_or_bot, tab_icon_data};
 use super::{NavKey, SelectorAct, SelectorHooks, SelectorSpec};
 use crate::overlay::{Placement, Popover};
+use crate::Spinner;
 use crate::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_XS};
 
 /// The composer's agent/model trigger pill, its `SelectorPanelV2` popover (or phone sheet
@@ -222,6 +223,37 @@ pub(super) fn search_bar<S: 'static>(
         )
         .child(col().grow(1.0).min_w(0.0).child(input));
 
+    if spec.can_refresh_models {
+        let name = spec
+            .projection
+            .view_tab
+            .as_ref()
+            .map_or_else(|| "this agent".to_owned(), |tab| tab.name.clone());
+        let on = hooks.act.clone();
+        let glyph: El = if spec.models_refreshing {
+            Spinner::new().size(if spec.touch { 16.0 } else { 13.0 }).decorative().build(c.muted_foreground, false)
+        } else {
+            icon(&i::REFRESH_CW, if spec.touch { 16.0 } else { 13.0 }).color(c.muted_foreground).a11y_hidden()
+        };
+        let mut refresh = row()
+            .key(format!("{}-selector-refresh", spec.key))
+            .role("button")
+            .label(format!("Refresh {name} models"))
+            .w(if spec.touch { 44.0 } else { 24.0 })
+            .h(if spec.touch { 44.0 } else { 24.0 })
+            .center()
+            .radius(6.0)
+            .disabled(spec.disabled || spec.models_refreshing)
+            .child(glyph);
+        if !spec.disabled && !spec.models_refreshing {
+            refresh = refresh.hover(c.foreground.alpha(0.06)).focusable(true).on_press(move |s: &mut S, tx: &mut Tx| {
+                on(s, SelectorAct::RefreshModels, tx);
+            });
+        } else {
+            refresh = refresh.opacity(0.5);
+        }
+        bar = bar.child(refresh);
+    }
     if let PanelView::Search { count, .. } = &spec.projection.view {
         bar = bar.child(
             text(count.to_string())

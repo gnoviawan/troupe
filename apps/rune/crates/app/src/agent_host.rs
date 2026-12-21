@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 use crate::State;
+use crate::chat::DeferredHistoryFollow;
 use crate::sync::Pending;
 
 /// The `record_agent_switch` fields of a switch marker.
@@ -208,6 +209,10 @@ impl State {
         if let Effect::DisposeEphemeralSession { session_id, .. } = &effect {
             self.forget_oneshot_session(session_id);
         }
+        let deferred_follow = match &effect {
+            Effect::ListHostAgents { open } => self.session.chat.deferred_history_follows.remove(open),
+            _ => None,
+        };
         let authenticate = matches!(effect, Effect::Authenticate { .. });
         let sign_in_response = match &effect {
             Effect::RespondElicitation { agent_id, request_id, action } => Some((agent_id.clone(), request_id.clone(), action.clone())),
@@ -253,6 +258,12 @@ impl State {
                 self.accounts_ui.auth_rejection = false;
                 self.agent_auth.response_rejection = false;
             }
+        }
+        if let Some(follow) = deferred_follow
+            && self.deferred_history_follow_current(&follow)
+        {
+            let DeferredHistoryFollow { session_id, log_epoch, .. } = follow;
+            self.follow_history(&session_id, log_epoch);
         }
     }
 

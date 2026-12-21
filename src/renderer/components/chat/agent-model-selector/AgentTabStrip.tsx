@@ -9,6 +9,8 @@ import { PICKER_ROW_SELECTED } from './selector-tokens'
 const EASE_OUT = [0.22, 1, 0.36, 1] as const
 export const quick = (reduced: boolean) => ({ duration: reduced ? 0 : 0.15, ease: EASE_OUT })
 
+export type TabSelection = 'focus' | 'activate'
+
 export interface TabItem {
   key: string
   label: string
@@ -17,7 +19,7 @@ export interface TabItem {
   title: string
   /** Sits at the track's far end (right, or bottom in the rail): "More". */
   end?: boolean
-  onSelect: () => void
+  onSelect: (reason: TabSelection) => void
 }
 
 const TAB_KEYS = {
@@ -79,7 +81,7 @@ export function AgentTabStrip({
     if (next == null) return
     event.preventDefault()
     tabs[next]?.focus()
-    if (followFocus) items[next]?.onSelect()
+    if (followFocus) items[next]?.onSelect('focus')
   }
   return (
     <div
@@ -112,7 +114,7 @@ export function AgentTabStrip({
           tabIndex={index === stop ? 0 : -1}
           disabled={disabled}
           data-testid={`agent-tab-${item.key}`}
-          onClick={item.onSelect}
+          onClick={() => item.onSelect('activate')}
           className={cn(
             'relative flex items-center justify-center transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-60',
             vertical

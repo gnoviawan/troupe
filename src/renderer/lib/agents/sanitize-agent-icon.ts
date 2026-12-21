@@ -53,8 +53,13 @@ function getIconPurifier(): Purifier {
   return purifier
 }
 
+const sanitizedIcons = new Map<string, string>()
+const MAX_CACHED_ICONS = 64
+
 /** Sanitize inline agent SVG before rendering with dangerouslySetInnerHTML. */
 export function sanitizeInlineAgentSvg(svg: string): string | null {
+  const cached = sanitizedIcons.get(svg)
+  if (cached !== undefined) return cached
   const cleaned = getIconPurifier().sanitize(svg, {
     USE_PROFILES: { svg: true, svgFilters: true },
     FORBID_TAGS: FORBIDDEN_ICON_TAGS
@@ -63,5 +68,9 @@ export function sanitizeInlineAgentSvg(svg: string): string | null {
   const rootTag = rootSvgOpeningTag(normalized)
   if (!rootTag) return null
   if (!/\bviewBox\s*=/i.test(rootTag)) return null
+  if (svg.length <= 64 * 1024) {
+    if (sanitizedIcons.size >= MAX_CACHED_ICONS) sanitizedIcons.clear()
+    sanitizedIcons.set(svg, normalized)
+  }
   return normalized
 }

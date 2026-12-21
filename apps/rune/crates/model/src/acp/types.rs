@@ -81,7 +81,13 @@ pub const OPENCODE_DETAIL_MAX: usize = 120;
 /// ellipsis.
 #[must_use]
 pub fn opencode_detail(text: Option<&str>) -> Option<String> {
-    let line = text.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+    // JavaScript's `\s`: U+FEFF is whitespace, U+0085 is not (`crate::js_trim`).
+    let line = text
+        .unwrap_or_default()
+        .split(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     if line.is_empty() {
         return None;
     }

@@ -10,6 +10,7 @@ import {
   readComposerOptions
 } from '@/stores/acp-store/composer-options'
 import { shouldShowSessionUsage } from '../context-usage-utils'
+import type { TabSelection } from './AgentTabStrip'
 import {
   type FavoriteKey,
   type FavoriteModel,
@@ -39,7 +40,12 @@ import {
 } from './selector-model'
 import type { SelectorModelStatus } from './selector-source'
 import type { SwitchModelPick } from './use-agent-switch'
-import { loadPersistedCatalog, useKnownCatalogs, useOtherAgentCatalog } from './use-model-catalog'
+import {
+  loadPersistedCatalog,
+  useCatalogRefresh,
+  useKnownCatalogs,
+  useOtherAgentCatalog
+} from './use-model-catalog'
 
 const NO_IDS: readonly string[] = []
 const NO_FAVORITES: readonly FavoriteModel[] = []
@@ -137,8 +143,11 @@ export interface SelectorPanelState {
    * snapshots the live values, another its saved ones, else none.
    */
   favoriteKeyFor: (configId: string, modelId: string) => FavoriteKey
-  openAgent: (tab: AgentTab) => void
+  openAgent: (tab: AgentTab, reason?: TabSelection) => void
   showMore: () => void
+  /** Refresh the viewed provider's cached catalog; null where a live session owns the list. */
+  refreshModels: (() => void) | null
+  modelsRefreshing: boolean
   /** The busy confirmation's two answers. */
   waitForTurn: () => void
   cancelAndSwitch: () => void
@@ -187,17 +196,24 @@ export function useSelectorPanelState(
      */
     stableTabCapacity?: number
     favorites?: readonly FavoriteModel[]
+    /**
+     * False while the picker UI is closed. The phone sheet stays mounted when
+     * closed (unlike the desktop popover, which unmounts), so without this gate
+     * a mere composer mount would re-read stale catalogs in the background and
+     * cancel the launcher's warm session before the user ever opens the picker.
+     */
+    active?: boolean
   }
 ): SelectorPanelState {
   const { source: sw, modelOption, onClose, escapeRef } = props
   const favorites = options.favorites ?? NO_FAVORITES
   const [query, setQueryState] = useState('')
-  const [view, setView] = useState<string | null>(null)
+  const [view, setView] = useState<{ id: string; reason: TabSelection } | null>(null)
   const [confirm, setConfirm] = useState<{ configId: string; pick: SwitchModelPick } | null>(null)
 
   const effectiveId = sw.armedConfigId ?? sw.currentConfigId
-  const showingMore = view === MORE_AGENTS_VIEW
-  const viewId = showingMore ? null : (view ?? effectiveId)
+  const showingMore = view?.id === MORE_AGENTS_VIEW
+  const viewId = showingMore ? null : (view?.id ?? effectiveId)
   const searching = query.trim().length > 0
 
   const { reserveMoreTab, stableTabCapacity } = options
@@ -257,8 +273,21 @@ export function useSelectorPanelState(
   const other = useOtherAgentCatalog(
     sw.workspace,
     !searching && viewKind === 'other' && viewReady ? viewId : null,
-    true
+    view?.reason === 'focus'
   )
+  // A live chat session owns its own advertised list; refreshing its cache cannot
+  // change that process. The launcher and other agents read the cache/warm pool,
+  // so those views may re-check the provider.
+  const active = options.active !== false
+  const refreshTarget =
+    active &&
+    !searching &&
+    !showingMore &&
+    viewReady &&
+    (viewKind === 'other' || sw.kind === 'draft')
+      ? viewId
+      : null
+  const catalogRefresh = useCatalogRefresh(sw.workspace, refreshTarget, view?.reason === 'focus')
 
   // Other agents' known lists: every tab while searching, starred agents on
   // the effective view.
@@ -358,7 +387,7 @@ export function useSelectorPanelState(
     }
     if (sw.blocked) {
       setQueryState('')
-      setView(configId)
+      setView({ id: configId, reason: 'activate' })
       setConfirm({ configId, pick: choice })
       return
     }
@@ -370,19 +399,19 @@ export function useSelectorPanelState(
 
   // Launcher: a tab or an agent row selects that agent for the new chat.
   // Chat: it only shows that agent's models.
-  const openAgent = (tab: AgentTab): void => {
+  const openAgent = (tab: AgentTab, reason: TabSelection = 'activate'): void => {
     setConfirm(null)
     if (sw.selectAgent) {
       sw.selectAgent(tab)
       setView(null)
       return
     }
-    setView(agentTabViewId(tab, sw.currentConfigId))
+    setView({ id: agentTabViewId(tab, sw.currentConfigId), reason })
   }
 
   const showMore = (): void => {
     setConfirm(null)
-    setView(MORE_AGENTS_VIEW)
+    setView({ id: MORE_AGENTS_VIEW, reason: 'activate' })
   }
   const waitForTurn = (): void => {
     setConfirm(null)
@@ -543,6 +572,8 @@ export function useSelectorPanelState(
     contextUsage: shouldShowSessionUsage(props.usage ?? null, props.messages ?? []),
     pick,
     favoriteKeyFor,
+    refreshModels: refreshTarget ? catalogRefresh.refresh : null,
+    modelsRefreshing: refreshTarget != null && catalogRefresh.refreshing,
     openAgent,
     showMore,
     waitForTurn,

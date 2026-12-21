@@ -1,16 +1,18 @@
-//! A chat tab reopens through the model's history open (`openHistorySession`): the payload
-//! read (`get_session_payload`), the agent, then `load_session` or `resume_session`, and the
-//! end of the replay window. A switched chat's reopen follows its markers to the session the
-//! conversation continues in, so its tab moves there with the whole transcript.
+//! A chat tab reopens through the model's history open (`openHistorySession`): the tail
+//! read (`get_session_payload_tail`, the whole `get_session_payload` when it misses), the
+//! agent, then `load_session` or `resume_session`, and the end of the replay window. A
+//! switched chat's reopen follows its markers to the session the conversation continues in,
+//! so its tab moves there with the whole transcript.
 
 use client::cursor::Cursor;
 use client::ws::Command;
-use model::acp::window::PayloadRead;
+use model::acp::window::{HISTORY_TAIL_MESSAGES, PayloadRead};
 use model::acp::{Effect, Event};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 use crate::State;
+use crate::chat::DeferredHistoryFollow;
 use crate::sync::Pending;
 
 impl State {
@@ -58,6 +60,10 @@ impl State {
                     let payload = json!({ "sessionId": session_id });
                     self.call(WsRequestType::GetSessionPayload, payload, Pending::Payload(Box::new(effect)));
                 }
+            }
+            Effect::ReadSessionPayload { session_id, read: PayloadRead::HistoryTail(_) } => {
+                let payload = json!({ "sessionId": session_id, "limit": HISTORY_TAIL_MESSAGES });
+                self.call(WsRequestType::GetSessionPayloadTail, payload, Pending::Payload(Box::new(effect)));
             }
             Effect::ReadSessionPayload { session_id, .. } => {
                 let payload = json!({ "sessionId": session_id });
@@ -114,7 +120,13 @@ impl State {
             }
         }
         let opened = match &effect {
-            Effect::ReadSessionPayload { session_id, read: PayloadRead::History(_) } => Some(session_id.clone()),
+            Effect::ReadSessionPayload { session_id, read: PayloadRead::History(open) | PayloadRead::HistoryTail(open) } => {
+                Some((session_id.clone(), *open))
+            }
+            _ => None,
+        };
+        let walk = match &effect {
+            Effect::ReadSessionPayload { read: PayloadRead::Walk(open), .. } => Some(*open),
             _ => None,
         };
         let outcome = match result {
@@ -125,31 +137,116 @@ impl State {
             }
         };
         let found = matches!(outcome, Ok(Some(_)));
-        // Paginated `get_session_payload_before` replies carry only an older slice (never
-        // a full session snapshot); cache only full `get_session_payload` replies so a
-        // page never shrinks or overwrites a cached full transcript.
+        let epoch = outcome.as_ref().ok().and_then(Option::as_ref).and_then(log_epoch);
+        // Pages and full tails carry only a slice of the session (never a full snapshot);
+        // cache only whole transcripts so a slice never shrinks or overwrites a cached one.
+        // A tail shorter than its limit is the whole conversation.
+        let tail = matches!(&effect, Effect::ReadSessionPayload { read: PayloadRead::HistoryTail(_), .. });
+        let cut = |payload: &Value| {
+            payload
+                .get("messages")
+                .and_then(Value::as_array)
+                .is_some_and(|messages| messages.len() >= HISTORY_TAIL_MESSAGES)
+        };
         if !page
             && let (Effect::ReadSessionPayload { session_id, .. }, Ok(Some(payload))) =
                 (&effect, &outcome)
+            && !(tail && cut(payload))
         {
             self.cache_session_payload(session_id, payload);
         }
         self.acp_step(Event::SessionPayloadRead(effect, outcome));
-        if let Some(session_id) = opened.filter(|_| found) {
-            self.follow_history(&session_id);
+        if let Some(open) = walk {
+            self.settle_deferred_history_follow(open);
+        }
+        // A tail the model set aside for a whole read installs nothing yet: follow once
+        // that read lands, from the watermark it installs.
+        if let Some((session_id, open)) = opened.filter(|(_, open)| found && !self.reading_whole_history(*open)) {
+            let turn_live = self.session.chat.acp.sessions.get(&session_id).is_some_and(|session| session.active_turn);
+            let waiting_for_owner = self.owner_lookup_pending(open);
+            let walking_sources = self.session.chat.acp.history_resplicing_switch(open);
+            if turn_live && (waiting_for_owner || walking_sources) {
+                let generation = self.session.chat.acp.history_reopen_generation(&session_id);
+                let indexed = self.history_indexed(&session_id);
+                self.session.chat.requested.insert(session_id.clone());
+                self.session.chat.deferred_history_follows.insert(
+                    open,
+                    DeferredHistoryFollow { session_id, log_epoch: epoch, generation, indexed },
+                );
+            } else {
+                self.follow_history(&session_id, epoch);
+            }
         }
     }
 
-    fn follow_history(&mut self, session_id: &str) {
+    fn owner_lookup_pending(&self, open: u64) -> bool {
+        self.session.sync.pending.values().any(|pending| {
+            matches!(pending, Pending::Agent(effect) if matches!(
+                &**effect,
+                Effect::ListHostAgents { open: id } if *id == open
+            ))
+        })
+    }
+
+    /// A source walk is over once its last payload lands. When it did not hand the open to
+    /// an owner lookup, the model has already chosen the reopen path, so the cursor is final.
+    fn settle_deferred_history_follow(&mut self, open: u64) {
+        if self.owner_lookup_pending(open) || self.session.chat.acp.history_resplicing_switch(open) {
+            return;
+        }
+        let Some(follow) = self.session.chat.deferred_history_follows.remove(&open) else {
+            return;
+        };
+        if self.deferred_history_follow_current(&follow) {
+            let DeferredHistoryFollow { session_id, log_epoch, .. } = follow;
+            self.follow_history(&session_id, log_epoch);
+        }
+    }
+
+    /// A deferred follow is moot once a newer reopen, close or delete supersedes it, or once
+    /// the indexed chat it opened leaves the index.
+    pub(crate) fn deferred_history_follow_current(&self, follow: &DeferredHistoryFollow) -> bool {
+        self.session.chat.acp.history_reopen_generation(&follow.session_id) == follow.generation
+            && (!follow.indexed || self.history_indexed(&follow.session_id))
+    }
+
+    fn history_indexed(&self, session_id: &str) -> bool {
+        self.session.chat.acp.session_index.iter().any(|entry| {
+            entry.get("id").and_then(Value::as_str) == Some(session_id)
+        })
+    }
+
+    fn reading_whole_history(&self, open: u64) -> bool {
+        self.session.sync.pending.values().any(|pending| {
+            matches!(pending, Pending::Payload(effect) if matches!(
+                &**effect,
+                Effect::ReadSessionPayload { read: PayloadRead::History(id), .. } if *id == open
+            ))
+        })
+    }
+
+    /// Follows the chat's log from the end of the history it installed, or from the
+    /// replay floor the model noted when it attached to the turn still running: the payload
+    /// only summarizes that turn's tool calls, so the log replays them. Without the payload's log epoch the client
+    /// cannot check that cursor, so it recovers a snapshot: the whole durable log,
+    /// folded again over the installed history.
+    pub(crate) fn follow_history(&mut self, session_id: &str, log_epoch: Option<String>) {
         self.session.chat.requested.insert(session_id.to_owned());
         if !self.session.chat.loaded.insert(session_id.to_owned()) {
             return;
         }
-        let seq = self.session.chat.acp.book.history_watermarks.get(session_id).copied().unwrap_or(0.0) as u64;
+        let book = &self.session.chat.acp.book;
+        let watermark = book.history_watermarks.get(session_id).copied().unwrap_or(0.0);
+        let seq = book.live_turn_replay_floors.get(session_id).map_or(watermark, |floor| floor.min(watermark)) as u64;
         log::info!("[chat] following {session_id} from seq {seq}");
-        let cursor = Cursor { last_seq: seq, head_seq: seq, ..Cursor::default() };
+        let cursor = Cursor { log_epoch, last_seq: seq, head_seq: seq };
         self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor });
     }
+}
+
+/// The log incarnation a history payload's seqs belong to.
+fn log_epoch(payload: &Value) -> Option<String> {
+    payload.pointer("/metadata/logEpoch").and_then(Value::as_str).map(str::to_owned)
 }
 
 /// A page reply that means this host has no page route.

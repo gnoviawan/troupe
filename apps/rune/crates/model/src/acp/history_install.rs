@@ -44,10 +44,16 @@ fn boundary(message: &ChatMessage) -> bool {
 /// `partitionTranscriptTurns`: the visible messages and the seq intervals
 /// of the hidden turns, whose tool cards do not render either.
 pub(super) fn visible_only(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
-    partition(messages).0
+    partition(messages, true).0
 }
 
-fn partition(messages: Vec<ChatMessage>) -> (Vec<ChatMessage>, Vec<(f64, f64)>) {
+/// A hidden turn that opens a `head_anchored` transcript hides every card before it.
+/// In a tail window those earlier cards are the rest of the session's, so its interval
+/// starts at its own seq.
+fn partition(
+    messages: Vec<ChatMessage>,
+    head_anchored: bool,
+) -> (Vec<ChatMessage>, Vec<(f64, f64)>) {
     let mut visible: Vec<ChatMessage> = Vec::new();
     let mut hidden = Vec::new();
     let mut hidden_turn = false;
@@ -78,11 +84,13 @@ fn partition(messages: Vec<ChatMessage>) -> (Vec<ChatMessage>, Vec<(f64, f64)>) 
         if start.is_none()
             && let Some(seq) = message.seq
         {
-            start = Some(if visible.is_empty() && hidden.is_empty() {
-                0.0
-            } else {
-                seq
-            });
+            start = Some(
+                if head_anchored && visible.is_empty() && hidden.is_empty() {
+                    0.0
+                } else {
+                    seq
+                },
+            );
         }
     }
     if let Some(open) = start {
@@ -97,7 +105,7 @@ pub(crate) fn renderable_rows(payload: &Value) -> Vec<ChatMessage> {
     let messages: Vec<ChatMessage> =
         serde_json::from_value(payload.get("messages").cloned().unwrap_or(json!([])))
             .unwrap_or_default();
-    let (mut visible, _) = partition(messages);
+    let (mut visible, _) = partition(messages, true);
     for message in &mut visible {
         super::turn::normalize_user_message(message);
     }
@@ -226,10 +234,15 @@ fn scan_plan_fence(messages: &[ChatMessage]) -> Option<Vec<PlanEntry>> {
 
 /// `installableTranscript`: the payload's watermark noted, then its
 /// projection.
-fn installable_transcript(state: &mut State, session_id: &str, payload: &Value) -> Option<Band> {
+fn installable_transcript(
+    state: &mut State,
+    session_id: &str,
+    payload: &Value,
+    head_anchored: bool,
+) -> Option<Band> {
     let history: HistoryPayload = serde_json::from_value(payload.clone()).ok()?;
     state.note_history_watermark(session_id, &history);
-    project_transcript(state, payload)
+    project_payload(state, payload, head_anchored)
 }
 
 /// `projectTranscript` for a payload that starts at the conversation head:
@@ -237,10 +250,16 @@ fn installable_transcript(state: &mut State, session_id: &str, payload: &Value) 
 /// switch splice reads its sources with this and notes their watermarks only
 /// once the splice applies.
 pub(crate) fn project_transcript(state: &mut State, payload: &Value) -> Option<Band> {
+    project_payload(state, payload, true)
+}
+
+/// `projectTranscript`. A tail window may start mid-turn (not `head_anchored`): its
+/// leading agent rows belong to a turn whose prompt lies before the window and stay.
+fn project_payload(state: &mut State, payload: &Value, head_anchored: bool) -> Option<Band> {
     serde_json::from_value::<HistoryPayload>(payload.clone()).ok()?;
     let messages: Vec<ChatMessage> =
         serde_json::from_value(payload.get("messages").cloned().unwrap_or(json!([]))).ok()?;
-    let (mut visible, hidden) = partition(messages);
+    let (mut visible, hidden) = partition(messages, head_anchored);
     for message in &mut visible {
         super::turn::normalize_user_message(message);
     }
@@ -264,7 +283,7 @@ pub(crate) fn project_transcript(state: &mut State, payload: &Value) -> Option<B
             .ingest(call.clone())
         })
         .collect();
-    if visible.is_empty() {
+    if head_anchored && visible.is_empty() {
         calls.clear();
     } else {
         calls.retain(|call| {
@@ -340,11 +359,12 @@ impl State {
         &mut self,
         session_id: &str,
         payload: &Value,
+        head_anchored: bool,
         fx: &mut Vec<Effect>,
     ) -> Option<Installed> {
         let meta = payload.get("metadata")?.clone();
         let controls = self.reopen_controls(session_id, payload, fx);
-        let projected = installable_transcript(self, session_id, payload)?;
+        let projected = installable_transcript(self, session_id, payload, head_anchored)?;
         let turn_active = meta.get("turnActive").and_then(Value::as_bool);
         let open_turn = derive_open_turn(&projected.messages, turn_active);
         let turn_live = turn_active == Some(true)
@@ -581,9 +601,11 @@ impl State {
         &mut self,
         session_id: &str,
         payload: &Value,
+        head_anchored: bool,
         fx: &mut Vec<Effect>,
     ) {
-        let Some(projected) = installable_transcript(self, session_id, payload) else {
+        let Some(projected) = installable_transcript(self, session_id, payload, head_anchored)
+        else {
             return;
         };
         self.messages

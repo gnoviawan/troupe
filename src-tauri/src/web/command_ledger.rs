@@ -400,6 +400,8 @@ mod class_tests;
 #[cfg(test)]
 mod http_tests;
 #[cfg(test)]
+mod model_props_tests;
+#[cfg(test)]
 mod terminal_tests;
 #[cfg(test)]
 pub(crate) mod test_clock;

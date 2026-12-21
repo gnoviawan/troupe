@@ -8,7 +8,11 @@ export const OPENCODE_DETAIL_MAX = 120
 export function opencodeDetail(text: string | undefined): string | null {
   const line = (text ?? '').replace(/\s+/g, ' ').trim()
   if (!line) return null
-  return line.length > OPENCODE_DETAIL_MAX ? `${line.slice(0, OPENCODE_DETAIL_MAX - 1)}…` : line
+  // By code point, so an emoji at the limit is never split (Rune counts chars).
+  const chars = Array.from(line)
+  return chars.length > OPENCODE_DETAIL_MAX
+    ? `${chars.slice(0, OPENCODE_DETAIL_MAX - 1).join('')}…`
+    : line
 }
 
 const withDetail = (head: string, detail: string | undefined): string => {
@@ -53,7 +57,13 @@ export function useOpencodeStatusLine(notice: OpenCodeSessionNotice | undefined)
   const retryAt = notice?.retryAttempt != null ? (notice.retryAt ?? null) : null
   const [, setTick] = useState(0)
   useEffect(() => {
-    if (retryAt == null || retryAt <= Date.now()) return
+    if (retryAt == null) return
+    if (retryAt <= Date.now()) {
+      // It passed between the render and this effect: one more render drops
+      // the countdown that render painted. `retryAt` is unchanged, so no loop.
+      setTick((tick) => tick + 1)
+      return
+    }
     const timer = setInterval(() => {
       setTick((tick) => tick + 1)
       if (Date.now() >= retryAt) clearInterval(timer)

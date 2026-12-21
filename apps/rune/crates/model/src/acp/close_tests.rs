@@ -133,7 +133,7 @@ fn a_delete_stops_an_open_of_a_chat_the_index_never_held() {
     let id = fx
         .iter()
         .find_map(|e| match e {
-            Effect::ReadSessionPayload { read: super::window::PayloadRead::History(id), .. } => Some(*id),
+            Effect::ReadSessionPayload { read: super::window::PayloadRead::HistoryTail(id), .. } => Some(*id),
             _ => None,
         })
         .expect("an open in flight");

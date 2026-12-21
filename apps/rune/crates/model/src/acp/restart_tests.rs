@@ -50,7 +50,7 @@ fn kill(effects: &[Effect]) -> Option<Effect> {
 }
 
 fn reads_history(effects: &[Effect], id: &str) -> bool {
-    effects.iter().any(|e| matches!(e, Effect::ReadSessionPayload { session_id, read: PayloadRead::History(_) } if session_id == id))
+    effects.iter().any(|e| matches!(e, Effect::ReadSessionPayload { session_id, read: PayloadRead::History(_) | PayloadRead::HistoryTail(_) } if session_id == id))
 }
 
 fn toast(effects: &[Effect]) -> Option<&str> {
