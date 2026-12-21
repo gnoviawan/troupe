@@ -3,7 +3,8 @@
 //! starting, while a standalone server still refuses a bad root.
 //!
 //! A file is generated as parts: projects whose root is an existing folder, a missing path,
-//! a file, or empty; archived or not; a default project id; a schema version. The oracle is
+//! a file, or empty, sometimes spelled through `..`; archived or not; a default project id;
+//! a schema version. The oracle is
 //! the documented rule set of `load_with`:
 //!
 //! * `Strict` fails on the first root that is not an existing folder, naming its project, and
@@ -34,6 +35,8 @@ enum Root {
 struct Project {
     root: Root,
     archived: bool,
+    /// Stored as `project-i/../project-i`: a spelling canonicalization changes.
+    roundabout: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -48,8 +51,9 @@ fn project() -> impl Strategy<Value = Project> {
     (
         prop_oneof![5 => Just(Root::Folder), 2 => Just(Root::Missing), 1 => Just(Root::File), 1 => Just(Root::Empty)],
         proptest::bool::weighted(0.25),
+        any::<bool>(),
     )
-        .prop_map(|(root, archived)| Project { root, archived })
+        .prop_map(|(root, archived, roundabout)| Project { root, archived, roundabout })
 }
 
 fn default_choice() -> impl Strategy<Value = DefaultId> {
@@ -73,7 +77,11 @@ fn lay_out(dir: &Path, projects: &[Project]) -> Vec<PathBuf> {
                 Root::Missing => {}
                 Root::Empty => return PathBuf::new(),
             }
-            path
+            if project.roundabout {
+                path.join("..").join(format!("project-{i}"))
+            } else {
+                path
+            }
         })
         .collect()
 }
@@ -183,7 +191,13 @@ proptest! {
             body["projects"] = json!({ "byId": body["projects"].take() });
             std::fs::write(&file, serde_json::to_vec(&body).expect("json")).expect("write");
         }
-        let before: Vec<_> = std::fs::read_dir(dir.path()).expect("list").map(|e| e.expect("entry").file_name()).collect();
+        let listing = || {
+            let mut names: Vec<_> = std::fs::read_dir(dir.path()).expect("list").map(|e| e.expect("entry").file_name()).collect();
+            names.sort();
+            names
+        };
+        let before = listing();
+        let bytes = std::fs::read(&file).expect("read");
         match FileProjectRegistry::load_with(&file, check) {
             Err(ProjectRegistryError::BadSchemaVersion { expected, found }) => {
                 prop_assert_eq!(expected, SCHEMA_VERSION);
@@ -191,7 +205,8 @@ proptest! {
             }
             other => prop_assert!(false, "{:?}", other.map(|r| ids_and_paths(&r))),
         }
-        let after: Vec<_> = std::fs::read_dir(dir.path()).expect("list").map(|e| e.expect("entry").file_name()).collect();
-        prop_assert_eq!(before.len(), after.len(), "no backup was written");
+        // Nothing was written, renamed or rewritten: same names, same bytes.
+        prop_assert_eq!(listing(), before, "the directory changed");
+        prop_assert!(std::fs::read(&file).expect("read") == bytes, "the file was rewritten");
     }
 }
