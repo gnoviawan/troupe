@@ -259,3 +259,19 @@ fn handed_off_answers_stay_visible_after_attribution_write_failure() {
     assert_eq!(view["requests"][0]["answer"]["edited"], true);
     assert_eq!(view["requests"][0]["answer"]["deviceId"], "phone");
 }
+
+#[test]
+fn unsynced_automatic_history_expires_before_manual_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let mut member = member(); member.approvals = SubagentApprovals::AllowAll;
+    store.upsert_member(member, None).unwrap();
+    let mut entry = request();
+    crate::acp::atomic_file::sync_fault::during(dir.path(), || {
+        // Force only the request-ledger sync to fail by pre-saving unchanged
+        // rule state: AllowAll needs no Crew record mutation.
+        assert!(store.approve_request(&mut entry, &GuardContext::from_raw(Some(&json!({}))), &registry()).is_err());
+        assert!(store.requests.is_expired(&entry.request_id));
+    });
+    assert_eq!(store.requests.view()["requests"][0]["state"], "expired");
+}

@@ -34,7 +34,7 @@
 //! request without an allow-once option still go to the chat, so the
 //! profile's mode holds.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
 
 use agent_client_protocol::schema::v1::{
@@ -114,6 +114,7 @@ pub(super) struct ToolPolicies {
     seen_calls: HashMap<String, HashMap<String, SeenCall>>,
     // ACP session-scoped identities; root policy ownership must not namespace calls.
     crew_calls: HashMap<String, HashMap<String, SeenCall>>,
+    crew_order: VecDeque<(String, String)>,
     /// Orchestrated child sessions whose sub-agent profile allows every
     /// tool, keyed by the child's own session id, with the kind each of
     /// their tool calls reported.
@@ -129,11 +130,13 @@ struct SeenCall {
     kind: Option<ToolKind>,
     paths: Vec<PathBuf>,
     name: Option<String>,
+    title: Option<String>,
     guard: crate::crew::approvals::GuardContext,
 }
 
 impl ToolPolicies {
     pub(super) fn set(&mut self, session_id: String, allowlist: ToolAllowlist) {
+        self.seen_calls.remove(&session_id);
         self.sessions.insert(
             session_id,
             SessionPolicy {
@@ -145,7 +148,7 @@ impl ToolPolicies {
     pub(super) fn forget(&mut self, session_id: &str) {
         self.sessions.remove(session_id);
         self.seen_calls.remove(session_id);
-        self.crew_calls.remove(session_id);
+        self.forget_crew(session_id);
         self.auto_approved.remove(session_id);
     }
 
@@ -201,6 +204,7 @@ impl ToolPolicies {
         paths: Option<Vec<PathBuf>>,
         name: Option<&str>,
     ) {
+        if !self.sessions.contains_key(session_id) { return; }
         let seen = self.seen_calls.entry(session_id.to_string()).or_default().entry(tool_call_id.to_string()).or_default();
         if kind.is_some() {
             seen.kind = kind;
@@ -213,20 +217,39 @@ impl ToolPolicies {
         }
     }
 
-    pub(super) fn note_crew_call(&mut self, session: &str, id: &str, kind: Option<ToolKind>, name: Option<&str>, raw: Option<&serde_json::Value>) {
+    pub(super) fn note_crew_call(&mut self, session: &str, id: &str, kind: Option<ToolKind>, name: Option<&str>, title: Option<&str>, raw: Option<&serde_json::Value>) {
+        if !self.crew_calls.get(session).is_some_and(|calls| calls.contains_key(id)) {
+            // Old context may be forgotten, but a sparse request then asks.
+            if self.crew_order.len() >= 4096 {
+                if let Some((old_session, old_call)) = self.crew_order.pop_front() {
+                    if let Some(calls) = self.crew_calls.get_mut(&old_session) {
+                        calls.remove(&old_call);
+                        if calls.is_empty() { self.crew_calls.remove(&old_session); }
+                    }
+                }
+            }
+            self.crew_order.push_back((session.to_string(), id.to_string()));
+        }
         let seen = self.crew_calls.entry(session.to_string()).or_default().entry(id.to_string()).or_default();
         if kind.is_some() { seen.kind = kind; }
         if let Some(name) = name { seen.name = Some(name.to_string()); }
+        if let Some(title) = title.filter(|title| !title.trim().is_empty()) { seen.title = Some(title.to_string()); }
         if raw.is_some() { seen.guard = crate::crew::approvals::GuardContext::from_raw(raw); }
     }
 
-    pub(super) fn details(&self, session: &str, call: &ToolCallUpdate) -> (Option<ToolKind>, Option<String>, crate::crew::approvals::GuardContext) {
+    pub(super) fn forget_crew(&mut self, session: &str) {
+        self.crew_calls.remove(session);
+        self.crew_order.retain(|(owner, _)| owner != session);
+    }
+
+    pub(super) fn details(&self, session: &str, call: &ToolCallUpdate) -> (Option<ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
         let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
         let guard = if call.fields.raw_input.is_some() {
             crate::crew::approvals::GuardContext::from_raw(call.fields.raw_input.as_ref())
         } else { seen.map(|s| s.guard.clone()).unwrap_or_default() };
         (call.fields.kind.or_else(|| seen.and_then(|s| s.kind)),
-         claude_tool_name(call.meta.as_ref()).map(str::to_string).or_else(|| seen.and_then(|s| s.name.clone())), guard)
+         claude_tool_name(call.meta.as_ref()).map(str::to_string).or_else(|| seen.and_then(|s| s.name.clone())),
+         call.fields.title.as_ref().filter(|title| !title.trim().is_empty()).cloned().or_else(|| seen.and_then(|s| s.title.clone())), guard)
     }
 
     /// `None` when the session has no allowlist. `root` is the session's

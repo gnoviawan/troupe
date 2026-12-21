@@ -613,13 +613,13 @@ impl DriverState {
         let Ok(notification) = serde_json::from_value::<SessionNotification>(raw.clone()) else { return; };
         let session = notification.session_id.0.as_ref();
         match &notification.update {
-            SessionUpdate::ToolCall(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), call.raw_input.as_ref()),
-            SessionUpdate::ToolCallUpdate(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), call.fields.kind, claude_tool_name(call.meta.as_ref()), call.fields.raw_input.as_ref()),
+            SessionUpdate::ToolCall(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), Some(&call.title), call.raw_input.as_ref()),
+            SessionUpdate::ToolCallUpdate(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), call.fields.kind, claude_tool_name(call.meta.as_ref()), call.fields.title.as_deref(), call.fields.raw_input.as_ref()),
             _ => {}
         }
     }
 
-    pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>, crate::crew::approvals::GuardContext) {
+    pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
         self.tool_policies.details(session, call)
     }
 
@@ -688,7 +688,9 @@ impl DriverState {
         self.promotable_sessions.remove(session_id);
         self.tool_policies.forget(session_id);
         self.last_commands.forget(session_id);
-        self.subagents.forget_root(session_id);
+        for child in self.subagents.forget_root(session_id) {
+            self.tool_policies.forget_crew(&child);
+        }
         self.subagent_records.forget_root(session_id);
         // A closed or deleted session no longer works. A close tells clients
         // with `session_closed`; a delete reports `agent_working` itself.

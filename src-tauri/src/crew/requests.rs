@@ -131,7 +131,7 @@ impl RequestStore {
         if ids.is_empty() { return Ok(()); }
         let expire = |ledger: &mut Ledger| {
             for request in &mut ledger.requests {
-                if request.state == RequestState::Pending && ids.contains(&request.request_id) {
+                if matches!(request.state, RequestState::Pending | RequestState::AutoAllowed) && ids.contains(&request.request_id) {
                     request.state = RequestState::Expired;
                     request.resolved_at = Some(now_ms());
                 }

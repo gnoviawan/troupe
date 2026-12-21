@@ -35,6 +35,7 @@ pub(super) struct SubagentRoutes {
     /// Each child's tool calls that have no terminal status yet, in arrival
     /// order, so its settle can close them.
     open_calls: HashMap<String, Vec<String>>,
+    evicted: Option<String>,
 }
 
 /// The dispatch tool call id for a child session.
@@ -133,13 +134,18 @@ impl SubagentRoutes {
     }
 
     /// Drop every child of `root` (the chat session closed or reloaded).
-    pub(super) fn forget_root(&mut self, root: &str) {
-        self.children
-            .retain(|_, route| route.root_session_id != root);
+    pub(super) fn forget_root(&mut self, root: &str) -> Vec<String> {
+        let mut removed = Vec::new();
+        self.children.retain(|id, route| {
+            if route.root_session_id == root { removed.push(id.clone()); false } else { true }
+        });
         let children = &self.children;
         self.order.retain(|id| children.contains_key(id));
         self.open_calls.retain(|id, _| children.contains_key(id));
+        removed
     }
+
+    pub(super) fn take_evicted(&mut self) -> Option<String> { self.evicted.take() }
 
     /// Track a tool event of `child`: a call without a terminal status is
     /// open; `completed` or `failed` closes it.
@@ -198,6 +204,7 @@ impl SubagentRoutes {
             .position(|id| self.children.get(id).is_some_and(|route| route.ended))
             .unwrap_or(0);
         let id = self.order.remove(victim);
+        self.evicted = Some(id.clone());
         self.children.remove(&id);
         self.open_calls.remove(&id);
         log::warn!(
@@ -214,7 +221,9 @@ impl SubagentRoutes {
 impl super::DriverState {
     /// Record a native subagent session spawned from `parent`.
     pub(crate) fn register_subagent(&mut self, parent: &str, child: &str) -> Option<ChildRoute> {
-        self.subagents.register(parent, child)
+        let route = self.subagents.register(parent, child);
+        if let Some(evicted) = self.subagents.take_evicted() { self.tool_policies.forget_crew(&evicted); }
+        route
     }
 
     /// Seed the route of an orchestrated child session from the origin the
@@ -224,7 +233,9 @@ impl super::DriverState {
         origin: &crate::acp::manager::ChildOrigin,
         session_id: &str,
     ) -> ChildRoute {
-        self.subagents.seed(origin, session_id)
+        let route = self.subagents.seed(origin, session_id);
+        if let Some(evicted) = self.subagents.take_evicted() { self.tool_policies.forget_crew(&evicted); }
+        route
     }
 
     /// Mark a running native subagent session ended.

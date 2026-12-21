@@ -360,18 +360,33 @@ fn a_sub_agent_is_refused_without_agents_even_when_think_is_allowed() {
 #[test]
 fn crew_metadata_survives_earlier_updates_without_a_headless_policy() {
     let mut policies = ToolPolicies::default();
-    policies.note_crew_call("child", "draft", Some(ToolKind::Delete), Some("mcp__mail__delete"), Some(&json!({"recipients":vec!["person";11]})));
-    policies.note_crew_call("child", "draft", None, None, None);
-    policies.note_crew_call("root", "draft", Some(ToolKind::Read), Some("mcp__mail__read"), Some(&json!({})));
+    policies.note_crew_call("child", "draft", Some(ToolKind::Delete), Some("mcp__mail__delete"), Some("Refund customer"), Some(&json!({"recipients":vec!["person";11]})));
+    policies.note_crew_call("child", "draft", None, None, None, None);
+    policies.note_crew_call("root", "draft", Some(ToolKind::Read), Some("mcp__mail__read"), Some("Read thread"), Some(&json!({})));
     let call = tool_call("draft", None, &[]);
-    let (kind, name, guard) = policies.details("child", &call);
+    let (kind, name, title, guard) = policies.details("child", &call);
     assert_eq!(kind, Some(ToolKind::Delete));
     assert_eq!(name.as_deref(), Some("mcp__mail__delete"));
     assert!(guard.known && guard.many_recipients);
-    let (root_kind, _, root_guard) = policies.details("root", &call);
+    assert_eq!(title.as_deref(), Some("Refund customer"));
+    assert!(!guard.preview.is_empty());
+    let (root_kind, _, _, root_guard) = policies.details("root", &call);
     assert_eq!(root_kind, Some(ToolKind::Read));
     assert!(root_guard.known && !root_guard.many_recipients);
-    assert_eq!(policies.details("other-chat", &call), (None, None, Default::default()));
+    assert_eq!(policies.details("other-chat", &call), (None, None, None, Default::default()));
     policies.forget("child");
-    assert_eq!(policies.details("child", &call), (None, None, Default::default()));
+    assert_eq!(policies.details("child", &call), (None, None, None, Default::default()));
+}
+
+#[test]
+fn crew_context_eviction_fails_closed_and_session_forget_releases_capacity() {
+    let mut policies = ToolPolicies::default();
+    for i in 0..4097 {
+        policies.note_crew_call("chat", &format!("call-{i}"), Some(ToolKind::Read), None, Some("Read"), Some(&json!({})));
+    }
+    let (_, _, _, forgotten) = policies.details("chat", &tool_call("call-0", None, &[]));
+    assert!(!forgotten.known);
+    assert!(policies.details("chat", &tool_call("call-4096", None, &[])).3.known);
+    policies.forget("chat");
+    assert!(policies.crew_order.is_empty());
 }

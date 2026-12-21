@@ -55,16 +55,17 @@ pub fn mcp_server(name: &str) -> Option<String> {
     (!server.is_empty() && !tool.is_empty()).then(|| server.to_string())
 }
 
-/// Only the guard result is cached, never raw arguments or credentials.
+/// Cache only guard results and a redacted preview, never raw arguments.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuardContext {
     pub known: bool,
     pub many_recipients: bool,
+    pub preview: String,
 }
 
 impl GuardContext {
     pub fn from_raw(raw: Option<&Value>) -> Self {
-        Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients) }
+        Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), preview: super::requests::preview(raw) }
     }
 }
 
@@ -150,7 +151,14 @@ impl CrewStore {
         let option = request.option("allow_once");
         self.finish(next)?;
         request.state = RequestState::AutoAllowed;
-        self.requests.insert(request.clone())?;
+        request.resolved_at = Some(now_ms());
+        if let Err(error) = self.requests.insert(request.clone()) {
+            // A rename may have landed despite a failed directory sync.
+            if self.requests.expire(std::slice::from_ref(&request.request_id)).is_err() {
+                log::warn!("[crew-approvals] unhanded automatic decision could not be synced");
+            }
+            return Err(error);
+        }
         log::info!("[crew-approvals] request allowed once by host policy");
         Ok(option)
     }

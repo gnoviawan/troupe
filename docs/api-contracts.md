@@ -1163,7 +1163,10 @@ Deletes, unassigned MCP apps, recognizable payment/refund/charge tools or titles
 more than ten recipients (including split recipient arrays), missing input context,
 unknown kinds, mode switches, and missing allow-once options always reach the user.
 Guard summaries are cached under the original ACP session before child traffic
-is re-addressed to its root. MCP assignment checks resolve stored registry ids
+is re-addressed to its root. Sparse requests also recover their title and
+redacted preview from this cache. Context is released with child routes and
+limited to 4096 calls per driver; evicted context requires confirmation.
+MCP assignment checks resolve stored registry ids
 and aliases to the server names exposed to the agent.
 The public-posting category is role guidance; its general semantics cannot be
 recognized reliably by the host. `crew_always_asks` exposes the five fixed

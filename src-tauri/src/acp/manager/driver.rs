@@ -800,7 +800,7 @@ pub(super) async fn drive_connection(
                 let session_string = perm_state.lock().chat_session_for(session_id.0.as_ref());
                 let crew = crate::crew::installed();
                 let member_id = crew.as_ref().and_then(|store| store.member_of_chat(&session_string)).map(|id| id.to_string());
-                let (kind, tool_name, guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
+                let (kind, tool_name, title, guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
                 let mut crew_request = crate::crew::requests::ApprovalRequest {
                     request_id: format!("perm-{}", uuid::Uuid::new_v4()),
                     agent_id: perm_agent_id.0.clone(),
@@ -809,11 +809,11 @@ pub(super) async fn drive_connection(
                     created_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
                     kind: kind.and_then(|k| serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string)),
-                    title: tool_call.fields.title.clone().unwrap_or_default(),
+                    title: title.unwrap_or_default(),
                     mcp_server: tool_name.as_deref().and_then(crate::crew::approvals::mcp_server),
                     tool_name,
                     options: options.iter().filter_map(|o| serde_json::to_value(o).ok()).collect(),
-                    preview: crate::crew::requests::preview(tool_call.fields.raw_input.as_ref()),
+                    preview: guard_context.preview.clone(),
                     state: crate::crew::requests::RequestState::Pending,
                     answer: None,
                     resolved_at: None,
@@ -839,7 +839,13 @@ pub(super) async fn drive_connection(
                         crate::logging::redact_session_id(session_id.0.as_ref()),
                         tool_call.tool_call_id.0
                     );
-                    let _ = responder.respond(RequestPermissionResponse::new(outcome));
+                    if responder.respond(RequestPermissionResponse::new(outcome)).is_err() {
+                        if let Some(store) = crew.as_ref().filter(|_| crew_request.member_id.is_some()) {
+                            if store.requests.expire(std::slice::from_ref(&crew_request.request_id)).is_err() {
+                                log::warn!("[crew-approvals] failed automatic handoff expiry could not be synced");
+                            }
+                        }
+                    }
                     return Ok(());
                 }
                 if perm_state.lock().is_ephemeral(&session_string) {
