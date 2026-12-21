@@ -48,20 +48,28 @@ object GithubItemSamples {
         body = GithubItemBody.Pr(prDetail),
     )
 
+    /** The merge sheet over #128 once its checks pass: the host merges only a clean PR. */
     val prMergeSheet = pr.copy(
+        body = GithubItemBody.Pr(
+            prDetail.copy(
+                checks = GithubChecksRowUi(CheckTone.Passed, "4 passed"),
+                mergeReason = null,
+                merge = prDetail.merge?.copy(enabled = true),
+            ),
+        ),
         mergeSheet = GithubMergeSheetUi(
             title = "Merge #128 into main",
             options = listOf(
-                GithubMergeOptionUi(GithubMergeMethod.Squash, "Squash and merge", "2 commits become one on main", selected = true),
-                GithubMergeOptionUi(GithubMergeMethod.Merge, "Create a merge commit", "Keeps both commits and adds a merge commit", selected = false),
-                GithubMergeOptionUi(GithubMergeMethod.Rebase, "Rebase and merge", "Replays both commits on top of main", selected = false),
+                GithubMergeOptionUi(GithubMergeMethod.Squash, "Squash and merge", "The commits become one on main", selected = true),
+                GithubMergeOptionUi(GithubMergeMethod.Merge, "Create a merge commit", "Keeps the commits and adds a merge commit", selected = false),
+                GithubMergeOptionUi(GithubMergeMethod.Rebase, "Rebase and merge", "Replays the commits on top of main", selected = false),
             ),
             button = "Squash and merge",
             enabled = true,
         ),
     )
 
-    val prReadOnly = pr.copy(readOnlyReason = "This device can read GitHub but not change it.")
+    val prReadOnly = pr.copy(readOnlyReason = "This computer lets this phone read GitHub but not change it.")
 
     private val issueDetail = GithubIssueUi(
         header = GithubHeaderUi(

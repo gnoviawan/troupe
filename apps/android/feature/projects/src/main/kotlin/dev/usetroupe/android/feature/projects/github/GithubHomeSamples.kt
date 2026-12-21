@@ -41,10 +41,10 @@ object GithubHomeSamples {
         number = 128,
         title = "Fix the flaky login test",
         glyph = GithubGlyph.PrOpen,
-        meta = listOf("#128", "by Claude Code", "4m"),
-        checks = GithubChecksWord(ChecksTone.Running, "Checks running · 3 of 4 passed"),
+        meta = listOf("#128", "gn", "4m"),
+        checks = GithubChecksWord(ChecksTone.Running, "Checks running"),
         comments = 1,
-        a11y = "Pull request 128, Fix the flaky login test, by Claude Code, 4 minutes ago, checks running, 3 of 4 passed, 1 comment",
+        a11y = "Pull request 128, Fix the flaky login test, open, by gn, checks running, 1 comment",
     )
 
     private val pr127 = GithubRowUi(
@@ -52,9 +52,9 @@ object GithubHomeSamples {
         number = 127,
         title = "Add dark mode to settings",
         glyph = GithubGlyph.PrDraft,
-        meta = listOf("#127", "by Claude Code", "Draft", "1d"),
+        meta = listOf("#127", "gn", "Draft", "1d"),
         comments = 0,
-        a11y = "Draft pull request 127, Add dark mode to settings, by Claude Code, 1 day ago, no comments",
+        a11y = "Pull request 127, Add dark mode to settings, draft, by gn, 0 comments",
     )
 
     private val pr126 = GithubRowUi(
@@ -62,9 +62,9 @@ object GithubHomeSamples {
         number = 126,
         title = "Write the release notes",
         glyph = GithubGlyph.PrMerged,
-        meta = listOf("#126", "by Gemini CLI", "merged 6:40"),
+        meta = listOf("#126", "gn", "merged 2d"),
         dim = true,
-        a11y = "Merged pull request 126, Write the release notes, by Gemini CLI, merged at 6:40",
+        a11y = "Pull request 126, Write the release notes, merged, by gn",
     )
 
     private val issue131 = GithubRowUi(
@@ -138,8 +138,8 @@ object GithubHomeSamples {
                     "Running",
                     listOf(
                         pr127.copy(
-                            checks = GithubChecksWord(ChecksTone.Running, "Checks running · 2 of 4 passed"),
-                            a11y = "Draft pull request 127, Add dark mode to settings, checks running, 2 of 4 passed",
+                            checks = GithubChecksWord(ChecksTone.Running, "Checks running"),
+                            a11y = "Pull request 127, Add dark mode to settings, draft, by gn, checks running, 0 comments",
                         ),
                     ),
                 ),
