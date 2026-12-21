@@ -3,8 +3,9 @@
 //! live in the state dir, and none of them resolves relative to the working directory.
 //!
 //! Every combination of `XDG_STATE_HOME` and `HOME` (unset, empty, absolute, relative) is
-//! tried. Each runs in a child process of this test binary with its own environment, so this
-//! process's environment never changes and tests that read it without a lock are not raced.
+//! tried. Each runs in a child process of this test binary that starts from an empty
+//! environment, so this process's environment never changes, tests that read it without a lock
+//! are not raced, and no variable another test set for itself reaches the child.
 //! The combinations with a relative value that `service_account_state_dir` still accepts are
 //! #3296 and are checked by an ignored test.
 
@@ -16,13 +17,6 @@ use super::{default_projects_file, default_sessions_dir, ServerConfig};
 /// Set in a child process: [`probe`] prints the three defaults instead of returning.
 const PROBE_ENV: &str = "TERMUL_PATHS_PROPS_PROBE";
 const PROBE_MARK: &str = "paths-probe:";
-/// Path overrides that would bypass the defaults, under both env prefixes.
-const OVERRIDES: [&str; 4] = [
-    "TROUPE_SESSIONS_DIR",
-    "TERMUL_SESSIONS_DIR",
-    "TROUPE_PROJECTS_FILE",
-    "TERMUL_PROJECTS_FILE",
-];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Value {
@@ -80,9 +74,12 @@ fn resolve(xdg: Value, home: Value, root: &Path) -> Defaults {
             "--nocapture",
             "--test-threads=1",
         ])
+        // An empty environment: no path override, no `TERMUL_PROJECT_ROOT` a parallel test set
+        // for itself, nothing but the variables under test and the temp dir the parent sees.
+        .env_clear()
         .env(PROBE_ENV, "1");
-    for key in OVERRIDES {
-        child.env_remove(key);
+    if let Some(tmp) = std::env::var_os("TMPDIR") {
+        child.env("TMPDIR", tmp);
     }
     for (key, value, absolute) in [
         ("XDG_STATE_HOME", xdg, root.join("xdg")),
