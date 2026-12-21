@@ -232,7 +232,7 @@ impl ToolPolicies {
         }
         let seen = self.crew_calls.entry(session.to_string()).or_default().entry(id.to_string()).or_default();
         if kind.is_some() { seen.kind = kind; }
-        if let Some(name) = name { seen.name = Some(name.to_string()); }
+        if let Some(name) = name.filter(|name| !name.trim().is_empty()) { seen.name = Some(name.to_string()); }
         if let Some(title) = title.filter(|title| !title.trim().is_empty()) { seen.title = Some(title.to_string()); }
         if raw.is_some() { seen.guard = crate::crew::approvals::GuardContext::from_raw(raw); }
     }
@@ -248,7 +248,7 @@ impl ToolPolicies {
             crate::crew::approvals::GuardContext::from_raw(call.fields.raw_input.as_ref())
         } else { seen.map(|s| s.guard.clone()).unwrap_or_default() };
         (call.fields.kind.or_else(|| seen.and_then(|s| s.kind)),
-         claude_tool_name(call.meta.as_ref()).map(str::to_string).or_else(|| seen.and_then(|s| s.name.clone())),
+         claude_tool_name(call.meta.as_ref()).filter(|name| !name.trim().is_empty()).map(str::to_string).or_else(|| seen.and_then(|s| s.name.clone())),
          call.fields.title.as_ref().filter(|title| !title.trim().is_empty()).cloned().or_else(|| seen.and_then(|s| s.title.clone())), guard)
     }
 

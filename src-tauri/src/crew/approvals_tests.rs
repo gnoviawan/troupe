@@ -197,6 +197,9 @@ fn sparse_unknown_input_and_mode_switches_always_ask() {
     entry.title.clear();
     assert!(guarded(&member, &entry, None));
     entry.title = "Reply in thread".into();
+    entry.tool_name = None;
+    assert!(guarded(&member, &entry, None));
+    entry.tool_name = Some("mcp__mail__reply".into());
     assert!(guarded(&member, &entry, Some(&json!({"toRecipients":vec!["one";6], "ccRecipients":vec!["two";6]}))));
     // Registry id differs from the name exposed to the agent.
     assert!(!guarded(&member, &entry, None));

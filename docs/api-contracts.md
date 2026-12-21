@@ -1160,7 +1160,7 @@ non-pending ids and invalid fields return `VALIDATION_ERROR`.
 
 Host auto-approval checks the fixed guard before rules and member AllowAll.
 Deletes, unassigned MCP apps, recognizable payment/refund/charge tools or titles,
-more than ten recipients (including split recipient arrays), missing input or title context,
+more than ten recipients (including split recipient arrays), missing tool, input or title context,
 unknown kinds, mode switches, and missing allow-once options always reach the user.
 Guard summaries are cached under the original ACP session before child traffic
 is re-addressed to its root. Sparse requests also recover their title and
