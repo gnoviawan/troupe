@@ -48,10 +48,13 @@ import kotlinx.serialization.json.longOrNull
  * - `agent_working` is busy outside a turn; `agent_error` is non-fatal.
  *
  * - `commands_update` replaces the slash-command list the composer's `/` menu offers.
+ * - `agent_switch` adds the marker once, by key or by content ([SwitchChain.upsert]); a handoff
+ *   `user_prompt` shows only the user's draft, and a summary-only one is a boundary with no text
+ *   (`src-tauri/src/acp/session_payload.rs` `fold_session_records`).
  *
  * Events this model does not draw (`models_update`, `mode_update`, `config_options_update`,
- * `session_created`, `usage_update`, `agent_switch`, unknown and malformed payloads) are
- * ignored here; [PickerRepository] owns the first three.
+ * `session_created`, `usage_update`, unknown and malformed payloads) are ignored here;
+ * [PickerRepository] owns the first three.
  */
 object TranscriptFold {
     /**
@@ -70,14 +73,16 @@ object TranscriptFold {
                 val key = event.turnId?.let { "turn:${it.value}" } ?: "user:seq-$seq"
                 if (items.none { it.key == key }) {
                     closeStreams(items)
+                    val blocks = SwitchChain.displayBlocks(event.content)
                     items.add(
                         TranscriptItem.UserMessage(
                             key = key,
                             seq = seq,
                             turnId = event.turnId,
-                            blocks = event.content,
-                            text = event.content.blockText(),
+                            blocks = blocks,
+                            text = blocks.blockText(),
                             atMs = atMs,
+                            handoffBoundary = blocks.isEmpty() && event.content.isNotEmpty(),
                         ),
                     )
                 }
@@ -207,6 +212,20 @@ object TranscriptFold {
 
             is SessionEvent.SessionCreated -> next = next.copy(agentId = next.agentId ?: event.agentId)
 
+            is SessionEvent.AgentSwitched -> {
+                closeStreams(items)
+                val marker = SwitchMarker(
+                    key = "switch:seq-$seq",
+                    seq = seq,
+                    fromConfigId = event.fromConfigId,
+                    toConfigId = event.toConfigId,
+                    newSessionId = event.newSessionId,
+                    summaryText = event.summaryText,
+                    atMs = atMs,
+                )
+                next = next.copy(switches = SwitchChain.upsert(next.switches, marker))
+            }
+
             else -> Unit
         }
         return next.copy(items = items.toList(), lastSeq = maxOf(next.lastSeq, seq)).recompute()
@@ -261,8 +280,10 @@ object TranscriptFold {
         watermark: Long,
         events: List<Pair<Long, SessionEvent>>,
     ): TranscriptModel {
+        // The earlier session drawn above the chat is not in this chat's log: it stays.
         val fresh = model.copy(
-            items = emptyList(),
+            items = model.items.filter { it.spliced },
+            switches = model.switches.filter { it.key.startsWith(SwitchChain.SPLICE_PREFIX) },
             completedTurns = emptySet(),
             openTurn = null,
             agentWorking = false,
@@ -302,7 +323,8 @@ object TranscriptFold {
      * A restored history page (`get_session_payload_tail` / `_before`): messages and the
      * path-level tool summaries, interleaved by seq. Restored cards carry the host's diff stat,
      * never diff text (`session_payload.rs:26-48`), and a restored chat has no permission cards:
-     * those come from the `subscribe` pending list.
+     * those come from the `subscribe` pending list. A summary-only handoff row is a boundary
+     * (`handoffBoundary`), and the page's agent-switch markers sit beside the items.
      */
     fun fromHistory(
         chatId: SessionId,
@@ -322,6 +344,7 @@ object TranscriptFold {
                     blocks = message.blocks,
                     text = message.blocks.blockText(),
                     atMs = message.timestamp,
+                    handoffBoundary = message.handoffBoundary,
                 )
                 ChunkRole.Thought -> TranscriptItem.Thought(
                     key = key,
@@ -380,6 +403,8 @@ object TranscriptFold {
             hasOlder = payload.exhausted != true,
             fromCache = false,
             commands = payload.restoredCommands(),
+            continuedFrom = meta.continuedFrom,
+            switches = payload.switches.orEmpty().map(SwitchChain::marker),
         ).recompute()
     }
 

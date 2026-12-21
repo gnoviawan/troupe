@@ -73,7 +73,8 @@ object ChatMapping {
     /**
      * The transcript screen's state. [agent] names the thinking row and marks a reply's quote;
      * [canWrite] (`ShellMapping.canWrite`) is false on a view-only link, which hides Retry and Edit
-     * as a running turn does; [chatTitle] seeds the error screen's new-chat draft.
+     * as a running turn does; [chatTitle] seeds the error screen's new-chat draft; [agentNames]
+     * names the agents of a switch divider by stored config id.
      */
     fun transcript(
         model: TranscriptModel?,
@@ -85,6 +86,7 @@ object ChatMapping {
         agent: TranscriptAgent? = null,
         canWrite: Boolean = false,
         chatTitle: String? = null,
+        agentNames: Map<String, String> = emptyMap(),
     ): ChatTranscriptUiState {
         val hero = EmptyHero(projectName = projectName, quick = quick)
         val phase = when {
@@ -99,10 +101,12 @@ object ChatMapping {
         val thinking = thinking(model)
         val writable = canWrite && !model.busy
         val retryable = writable && lastPrompt?.text?.isNotBlank() == true
-        val all = WorkMapping.rows(model, projection ?: WorkMapping.project(model))
+        val all = WorkMapping.rows(model, projection ?: WorkMapping.project(model), agentNames::get)
         val lastPromptRow = all.indexOfLast { it is TranscriptRow.User }
+        // A summary-only handoff turn has no prompt row: it starts at the switch divider.
+        val turnStart = all.indexOfLast { it is TranscriptRow.User || it is TranscriptRow.AgentSwitch }
         // Before the first output the turn's rows are an empty work header and caret: the thinking row stands in.
-        val shown = if (thinking != null && lastPromptRow >= 0) all.take(lastPromptRow + 1) else all
+        val shown = if (thinking != null && turnStart >= 0) all.take(turnStart + 1) else all
         // Retry sends the last prompt again, so only a reply to that prompt offers it.
         val rows = shown.mapIndexed { index, row ->
             if (row is TranscriptRow.Assistant && row.lastReply) row.copy(retryOffered = retryable && index > lastPromptRow) else row
@@ -111,7 +115,7 @@ object ChatMapping {
             phase = phase,
             rows = rows,
             runningIndicator = model.busy,
-            olderHistory = OlderHistory(phase = olderPhase, atHead = !model.hasOlder),
+            olderHistory = OlderHistory(phase = olderPhase, atHead = !model.canLoadOlder),
             hero = hero,
             notesEnabled = false,
             filePathLinks = false,

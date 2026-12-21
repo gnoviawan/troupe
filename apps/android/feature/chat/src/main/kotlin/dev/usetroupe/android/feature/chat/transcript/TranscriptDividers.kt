@@ -46,11 +46,18 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 
-/** The summary without its `# Conversation handoff` header (`AgentSwitchSeparator.tsx:63`). */
+private val HANDOFF_PREAMBLE = Regex("^You are taking over a conversation previously handled by .+ Summary of the prior conversation:$")
+
+/**
+ * The summary without its `# Conversation handoff` header and the one-line preamble under it: the
+ * chip already names both agents (`stripHandoffHeader`, `components/chat/handoff-summary.ts`).
+ */
 internal fun handoffSummaryBody(summary: String?): String? {
     val text = summary?.trim() ?: return null
     val body = text.removePrefix("# Conversation handoff").trimStart('\n', ' ')
-    return body.ifBlank { null }
+    val firstBreak = body.indexOf("\n\n")
+    val turns = if (firstBreak >= 0 && HANDOFF_PREAMBLE.matches(body.substring(0, firstBreak))) body.substring(firstBreak + 2) else body
+    return turns.ifBlank { null }
 }
 
 /**

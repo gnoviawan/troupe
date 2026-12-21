@@ -12,6 +12,7 @@ import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.SubmitResult
+import dev.usetroupe.android.core.data.domain.SwitchChain
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.workspace.AgentSkill
@@ -248,6 +249,7 @@ class ChatViewModel(
             agent = agentEntry(i)?.let { TranscriptAgent(it.name, ChatMapping.logo(it)) },
             canWrite = ShellMapping.canWrite(linkState),
             chatTitle = i.chat?.displayTitle,
+            agentNames = agentNames(i.entries),
         )
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
@@ -379,8 +381,15 @@ class ChatViewModel(
         }
     }
 
-    /** Shows [id] (null: no chat). Idempotent for the same chat. */
-    fun show(id: String?) {
+    /**
+     * Shows [requested] (null: no chat). Idempotent for the same chat. A chat that switched agents
+     * shows as its newest session, the one the chat list's row stands for, with the earlier ones
+     * drawn above it; when the list has not named it yet, the chat's own switch marker does.
+     */
+    fun show(requested: String?) = show(requested, hops = 0)
+
+    private fun show(requested: String?, hops: Int) {
+        val id = requested?.let(::newestOf)
         if (chatId.value == id && opening.value !is ChatMapping.Opening.Failed) return
         val previous = chatId.value
         if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
@@ -398,7 +407,13 @@ class ChatViewModel(
             lastPlace.save(place.copy(hostId = ws.hostId, chatId = id))
             sessions.setVisibleChats(ws.hostId, listOf(SessionId(id)))
             try {
-                modelSource.value = ws.openTranscript(SessionId(id))
+                val model = ws.openTranscript(SessionId(id))
+                val forward = SwitchChain.forwardOf(model.value)?.takeIf { hops < SwitchChain.MAX_HOPS }
+                if (forward != null) {
+                    show(forward.value, hops + 1)
+                    return@launch
+                }
+                modelSource.value = model
                 opening.value = ChatMapping.Opening.Open
             } catch (e: CancellationException) {
                 throw e
@@ -661,6 +676,14 @@ class ChatViewModel(
     }
 
     private fun transcriptModel(): TranscriptModel? = modelSource.value?.value
+
+    /** The session the chat list's row for [id] stands for: [id] itself unless it switched agents. */
+    private fun newestOf(id: String): String =
+        sessions.workspace.value?.chats?.value?.firstOrNull { row -> row.chainIds.any { it.value == id } }?.id?.value ?: id
+
+    /** Agent names by stored config id and catalog id, for the switch divider. */
+    private fun agentNames(entries: List<ComposerAgentEntry>): Map<String, String> =
+        entries.flatMap { listOf(it.configId to it.name, it.id to it.name) }.toMap()
 
     /** The chat's agent as the picker lists it. */
     private fun agentEntry(i: ChatInputs): ComposerAgentEntry? =
