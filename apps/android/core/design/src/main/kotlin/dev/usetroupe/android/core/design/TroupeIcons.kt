@@ -1078,6 +1078,18 @@ object TroupeIcons {
       )
     }
 
+    /** The composer's Queue glyph: lines with a plus (Lucide `list-plus`), so Queue never reads as Send. */
+    val ListPlus: ImageVector by lazy {
+      icon(
+        "ListPlus",
+        p("M16 6H3", join = StrokeJoin.Miter),
+        p("M11 12H3", join = StrokeJoin.Miter),
+        p("M16 18H3", join = StrokeJoin.Miter),
+        p("M18 9V15"),
+        p("M21 12H15"),
+      )
+    }
+
     /** Web `Loader2` = Hugeicons `Loading02Icon`. */
     val Loader2: ImageVector by lazy {
       icon(
@@ -1893,6 +1905,7 @@ object TroupeIcons {
         "BlockQuote" to { BlockQuote },
         "List" to { List },
         "ListChecks" to { ListChecks },
+        "ListPlus" to { ListPlus },
         "Loader2" to { Loader2 },
         "LoaderCircle" to { LoaderCircle },
         "Maximize2" to { Maximize2 },

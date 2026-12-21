@@ -170,7 +170,7 @@ data class QueuedPrompt(
     val textOnly: Boolean = true,
 )
 
-/** A tool approval waiting on the user (`PermissionPrompt`). */
+/** A tool approval waiting on the user (`PermissionPrompt`), drawn as the decision card. */
 @Immutable
 data class PermissionRequest(
     val requestId: String,
@@ -179,7 +179,21 @@ data class PermissionRequest(
     val options: List<PermissionChoice>,
     /** Set when a sub-agent asks: its name and whether it runs in a worktree. */
     val subagent: AskingSubagent? = null,
+    /** What the tool does, from ACP `ToolKind`: it picks the card's question and glyph. */
+    val tool: DecisionTool = DecisionTool.Other,
+    /** Who is paused: the chat's agent name. */
+    val agentName: String = "The agent",
 )
+
+/** The decision card's question per ACP `ToolKind` (`crates/troupe-protocol` `ToolKind`). */
+enum class DecisionTool(val question: String) {
+    Command("Run this command?"),
+    Edit("Edit this file?"),
+    Delete("Delete this file?"),
+    Move("Move this file?"),
+    Fetch("Open this page?"),
+    Other("Allow this action?"),
+}
 
 @Immutable
 data class AskingSubagent(val name: String, val title: String, val inWorktree: Boolean = false)
@@ -243,11 +257,38 @@ data class QuestionStep(
 @Immutable
 data class QuestionOption(val value: String, val label: String, val description: String? = null)
 
-/** Sheets the composer opens over the screen. */
+/** Sheets and dialogs the composer opens over the screen. */
 @Immutable
 sealed interface ComposerSheet {
     data object Add : ComposerSheet
+
+    /** "Always allow" asks first: it names the scope the agent will stop asking about. */
+    @Immutable
+    data class ConfirmAlways(val requestId: String, val optionId: String, val label: String, val scope: String) : ComposerSheet
 }
+
+/**
+ * THIS phone's request to make changes on a view-only link (`lib/device-changes-request.ts`
+ * `DeviceChangesStatus`). The card in the composer slot reads it.
+ */
+@Immutable
+sealed interface ChangesRequest {
+    /** The host does not take requests from this device: the card only explains. */
+    data object Unavailable : ChangesRequest
+    data object Available : ChangesRequest
+    data object Asking : ChangesRequest
+
+    /** [code] is the six-digit code the owner checks on the computer; null while unknown. */
+    @Immutable
+    data class Requested(val code: String?) : ChangesRequest
+
+    @Immutable
+    data class Refused(val reason: String) : ChangesRequest
+}
+
+/** The view-only card that replaces the composer (mockup `c-view-only`). */
+@Immutable
+data class ViewOnlyCard(val hostName: String, val request: ChangesRequest = ChangesRequest.Available)
 
 /**
  * Everything the chat composer draws. Plain immutable data: the wiring unit maps the session
@@ -260,26 +301,39 @@ data class ComposerUiState(
     /** False while the chat is closed or restarting: the placeholder says why. */
     val enabled: Boolean = true,
     val disabledPlaceholder: String = "Composer unavailable",
-    /** A turn is running: the beam shows and send turns into Stop (or Queue with a draft). */
+    /** A turn is running: Stop shows, and a draft goes to the queue. */
     val busy: Boolean = false,
     /** A send is in flight: the editor dims and send is disabled. */
     val sending: Boolean = false,
     val queue: List<QueuedPrompt> = emptyList(),
-    val queueExpanded: Boolean = false,
     val permission: PermissionRequest? = null,
     val notice: ComposerNotice? = null,
     val question: AgentQuestion? = null,
     val sheet: ComposerSheet? = null,
+    /** The chat's agent, named by the idle placeholder. */
+    val agentName: String = "Agent",
+    /** Set on a view-only link: this card replaces the composer, the queue and the decisions. */
+    val viewOnly: ViewOnlyCard? = null,
 ) {
-    val placeholder: String get() = if (enabled) PLACEHOLDER else disabledPlaceholder
+    val placeholder: String get() = when {
+        !enabled -> disabledPlaceholder
+        permission != null -> DECIDING_PLACEHOLDER
+        busy -> QUEUE_PLACEHOLDER
+        else -> "Message $agentName…"
+    }
     val sendMode: SendMode get() = sendMode(busy = busy, hasDraft = !draft.isBlank, enabled = enabled, sending = sending)
 
     companion object {
         const val PLACEHOLDER = "Ask anything…"
+        const val QUEUE_PLACEHOLDER = "Add to the queue…"
+        const val DECIDING_PLACEHOLDER = "Or tell it what to do instead…"
     }
 }
 
-/** What the send button is right now (`ComposerSendButton`). */
+/**
+ * The composer's trailing action. [Queue] draws Stop beside it, so a running turn can always be
+ * stopped (mockup `c-queue`); [Stop] alone is the round Stop of `chat-working`.
+ */
 enum class SendMode(val label: String, val enabled: Boolean) {
     SendDisabled("Send message", false),
     Send("Send message", true),
@@ -287,7 +341,7 @@ enum class SendMode(val label: String, val enabled: Boolean) {
     Stop("Cancel turn", true),
 }
 
-/** `busy && !canSend` is Stop, `busy` with a draft is Queue, otherwise Send. */
+/** `busy && !canSend` is Stop, `busy` with a draft is Queue (with Stop beside it), otherwise Send. */
 fun sendMode(busy: Boolean, hasDraft: Boolean, enabled: Boolean, sending: Boolean): SendMode {
     val canSend = hasDraft && enabled && !sending
     return when {

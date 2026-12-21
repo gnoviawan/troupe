@@ -22,7 +22,10 @@ sealed interface ModelPickerEvent {
     data class ListAction(val label: String) : ModelPickerEvent
 }
 
-/** Events from an agent question. Picks and paging are local; [Submit], [Cancel] go to the host. */
+/**
+ * Events from an agent question. Picks and paging are local; [Submit] and [Cancel] go to the host.
+ * The card sends [Cancel] for "Skip question" when nothing would be answered (see [skipEvent]).
+ */
 sealed interface QuestionEvent {
     data class Pick(val value: String) : QuestionEvent
     data class OtherTextChanged(val text: String) : QuestionEvent
@@ -45,7 +48,7 @@ sealed interface ComposerEvent {
     /** `@` or `/` from the Add sheet, inserted at the caret as plain text. */
     data class InsertTrigger(val trigger: String) : ComposerEvent
 
-    data object ToggleQueue : ComposerEvent
+    /** "Send next now": stop the turn and send this queued prompt first. */
     data class SendQueuedNow(val id: String) : ComposerEvent
 
     /** Moves the prompt's text back into the draft; the host drops it from the queue. */
@@ -54,8 +57,14 @@ sealed interface ComposerEvent {
     data class MoveQueued(val from: Int, val to: Int) : ComposerEvent
     data object ClearQueue : ComposerEvent
 
-    /** [optionId] null is `Cancel request` (the agent offered no reject option). */
+    /** [optionId] null rejects by cancelling the request (the agent offered no reject option). */
     data class RespondPermission(val requestId: String, val optionId: String?) : ComposerEvent
+
+    /** "Always allow" opens a confirm naming [scope] before it answers. */
+    data class AskAlways(val requestId: String, val optionId: String, val label: String, val scope: String) : ComposerEvent
+
+    /** View-only: ask the computer's owner to let this phone make changes (`devices.request_changes`). */
+    data object AskToMakeChanges : ComposerEvent
 
     data object RetryTurn : ComposerEvent
     data object DismissError : ComposerEvent
@@ -73,7 +82,8 @@ fun ComposerUiState.reduce(event: ComposerEvent): ComposerUiState = when (event)
     ComposerEvent.OpenAddSheet -> copy(sheet = ComposerSheet.Add)
     ComposerEvent.CloseSheet -> copy(sheet = null)
     is ComposerEvent.InsertTrigger -> copy(sheet = null, draft = draft.insert(event.trigger))
-    ComposerEvent.ToggleQueue -> copy(queueExpanded = !queueExpanded)
+    is ComposerEvent.AskAlways -> copy(sheet = ComposerSheet.ConfirmAlways(event.requestId, event.optionId, event.label, event.scope))
+    is ComposerEvent.RespondPermission -> if (sheet is ComposerSheet.ConfirmAlways) copy(sheet = null) else this
     ComposerEvent.ToggleErrorDetails -> when (val n = notice) {
         is ComposerNotice.TurnError -> copy(notice = n.copy(detailsOpen = !n.detailsOpen))
         else -> this
@@ -142,3 +152,17 @@ fun QuestionStep.typeOther(text: String): QuestionStep =
 /** What a submit sends for one step: the picks plus the trimmed typed answer. */
 fun QuestionStep.answers(): List<String> =
     options.map { it.value }.filter { it in selected } + listOfNotNull(otherText.trim().takeIf { it.isNotEmpty() })
+
+/** "Skip question": on the last step with nothing answered it cancels the question, else it skips the step. */
+fun AgentQuestion.skipEvent(): QuestionEvent {
+    val last = index >= steps.lastIndex
+    val anyAnswered = steps.withIndex().any { (i, step) -> i != index && step.answered }
+    return if (last && !anyAnswered) QuestionEvent.Cancel else QuestionEvent.Skip
+}
+
+/** The answer button: enabled when this step is answered, or on the last step once any step is. */
+fun AgentQuestion.canAnswer(): Boolean {
+    val step = steps.getOrNull(index) ?: return false
+    if (submitting) return false
+    return step.answered || (index == steps.lastIndex && steps.any { it.answered })
+}
