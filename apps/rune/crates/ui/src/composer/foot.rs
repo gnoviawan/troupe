@@ -386,7 +386,7 @@ pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, on: &OnWo
     match foot {
         Foot::Member { name } => row().key("crew-member-folder").h(28.0).px(6.0).gap(8.0).items_center()
             .child(icon(&i::FOLDER,14.0).color(c.muted_foreground))
-            .child(text(format!("{name}'s folder")).font(sans(12.0,400.0,16.0)).color(c.muted_foreground)),
+            .child(text(format!("{name}'s folder")).font(TEXT_XS).color(c.muted_foreground)),
         Foot::Chat { worktree, branch } => {
             let name = worktree.as_deref().unwrap_or("Current checkout");
             let label = match branch {
