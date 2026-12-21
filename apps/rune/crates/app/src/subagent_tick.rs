@@ -31,7 +31,11 @@ impl State {
             };
             // An OpenCode retry counting down on the chat's "Working…" line ticks the same
             // way: its shown seconds join the compared list (#2951).
-            let notice = self.session.chat.acp.sessions.get(&session_id).and_then(|s| s.opencode_notice.as_ref());
+            // Only while the turn runs: the line is hidden otherwise, and a failed or closed
+            // turn keeps its notice.
+            let notice = ui::chat::turn_active(&self.session.chat.acp, &session_id)
+                .then(|| self.session.chat.acp.sessions.get(&session_id).and_then(|s| s.opencode_notice.as_ref()))
+                .flatten();
             if let Some(tick) = notice.and_then(|n| n.next_tick_ms(wall)) {
                 let left = notice.and_then(|n| n.retry_at).map_or(0.0, |at| ((at - wall) / 1000.0).ceil());
                 shown.push(left as u64);
