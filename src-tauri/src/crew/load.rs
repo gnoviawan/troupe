@@ -215,7 +215,7 @@ pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
         }
     }
     let mut next = CrewState {
-        version: state.version,
+        version: state.version.max(CREW_SCHEMA_VERSION),
         rules: state.rules,
         members,
         groups: Vec::new(),

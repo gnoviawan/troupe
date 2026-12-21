@@ -132,3 +132,19 @@ async fn responder_expiry_publishes_to_all_request_watchers() {
         assert!(rx.try_recv().is_err());
     }
 }
+
+#[test]
+fn legacy_crew_migrates_rules_under_the_existing_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("crew.json");
+    std::fs::write(&path, serde_json::to_vec(&json!({"version":1,"members":[member()]})).unwrap()).unwrap();
+    let store = CrewStore::open(dir.path());
+    assert_eq!(store.state().version, 2);
+    assert!(store.state().rules.is_empty());
+    store.rule_from_request(&request(), None, None).unwrap();
+    let disk: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(disk["version"], 2);
+    assert_eq!(disk["rules"][0]["memberId"], "ana");
+    store.let_go("ana").unwrap();
+    assert!(store.state().rules.is_empty());
+}
