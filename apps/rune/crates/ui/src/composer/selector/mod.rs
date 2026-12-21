@@ -119,6 +119,10 @@ pub struct SelectorSpec<'a> {
     pub not_set_up: BTreeSet<String>,
     /// Configs with an available registry update.
     pub update_agent_ids: BTreeSet<String>,
+    /// The viewed provider may re-read its cached catalog.
+    pub can_refresh_models: bool,
+    /// A model-catalog refresh for the viewed provider is in flight.
+    pub models_refreshing: bool,
     /// Highlighted row index in search results.
     pub highlight: usize,
     pub empty_chat: bool,
@@ -176,6 +180,7 @@ pub enum SelectorAct {
         checked: bool,
     },
     RetryModels,
+    RefreshModels,
     StatusSignIn,
     SignInMethod {
         config_id: String,

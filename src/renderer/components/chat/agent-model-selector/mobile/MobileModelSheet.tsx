@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect } from 'react'
 import { toast } from 'sonner'
-import { Star } from '@/components/icons'
+import { RefreshCw, Star } from '@/components/icons'
 import {
   MobileSheetContent,
   SheetGroup,
@@ -109,6 +109,30 @@ function StarToggle({
       )}
     >
       <Star size={16} aria-hidden="true" className={cn(on && '[&_path]:fill-current')} />
+    </button>
+  )
+}
+
+function RefreshModelsToggle({
+  name,
+  refreshing,
+  disabled,
+  onRefresh
+}: {
+  name: string
+  refreshing: boolean
+  disabled: boolean
+  onRefresh: () => void
+}): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      aria-label={`Refresh ${name} models`}
+      disabled={disabled || refreshing}
+      onClick={onRefresh}
+      className="flex w-11 shrink-0 items-center justify-center text-muted-foreground transition-colors duration-150 ease-out focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      {refreshing ? <Spinner size={16} decorative /> : <RefreshCw size={16} aria-hidden="true" />}
     </button>
   )
 }
@@ -416,6 +440,16 @@ export function MobileModelSheet(props: MobileModelSheetProps): React.JSX.Elemen
           <>
             <span className="block text-xs text-muted-foreground">Provider</span> {viewTab.name}
           </>
+        }
+        aside={
+          state.refreshModels ? (
+            <RefreshModelsToggle
+              name={viewTab.name}
+              refreshing={state.modelsRefreshing}
+              disabled={disabled}
+              onRefresh={state.refreshModels}
+            />
+          ) : undefined
         }
         {...(allTabs.length > 1
           ? {

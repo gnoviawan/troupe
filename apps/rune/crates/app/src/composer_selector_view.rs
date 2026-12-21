@@ -435,6 +435,10 @@ impl State {
             Host::Launcher(_) => true,
         };
         let disabled = self.composer_locked(host);
+        let refresh_target = self.selector_refresh_target(&ctx, &projection);
+        let models_refreshing = refresh_target
+            .as_ref()
+            .is_some_and(|target| self.session.chat.acp.prepare_status(target, &ctx.cwd).preparing);
         Some(SelectorSpec {
             key: host.key(),
             open: draft.agent_open,
@@ -460,6 +464,8 @@ impl State {
             badges: pill.badges,
             not_set_up: pill.not_set_up,
             update_agent_ids: BTreeSet::new(),
+            can_refresh_models: refresh_target.is_some(),
+            models_refreshing,
             highlight: draft.selector.highlight,
             empty_chat,
             turn_busy,

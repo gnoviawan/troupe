@@ -323,6 +323,30 @@ impl State {
 
     /// `prepare`: start the agent in the composer's folder; a retry drops the recorded failure.
     pub(crate) fn selector_setup_prepare(&mut self, host: &Host, config_id: &str, fresh: bool) {
+        self.selector_setup_prepare_with(host, config_id, fresh, true);
+    }
+
+    /// A manual catalog refresh is the user's new intent, so its spawn failure may surface.
+    pub(crate) fn selector_refresh_prepare(&mut self, host: &Host, config_id: &str) {
+        self.selector_setup_prepare_with(host, config_id, true, false);
+        let cwd = self.selector_ctx(host).cwd;
+        if !cwd.is_empty()
+            && self
+                .session
+                .chat
+                .acp
+                .preparing_chat_keys
+                .contains_key(&model::acp::State::prepare_key(config_id, &cwd))
+        {
+            self.session
+                .composer
+                .selector
+                .manual_catalog_refreshes
+                .insert(model::acp::State::prepare_key(config_id, &cwd));
+        }
+    }
+
+    fn selector_setup_prepare_with(&mut self, host: &Host, config_id: &str, fresh: bool, silent: bool) {
         let cwd = self.selector_ctx(host).cwd;
         if cwd.is_empty() || !self.session.composer.agents.iter().any(|a| a.id == config_id) {
             return;
@@ -337,7 +361,7 @@ impl State {
             cwd,
             None,
             self.project_of(host),
-            Some(PrepareOptions { silent: true }),
+            Some(PrepareOptions { silent }),
         );
         self.acp_step(Event::PrepareChat(request));
     }
