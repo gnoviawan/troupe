@@ -173,6 +173,11 @@ async function snap(name) {
   return file
 }
 
+async function snapSettled(name) {
+  await sleep(500)
+  return snap(name)
+}
+
 async function xdotool(args) {
   try {
     return (await execFileAsync('xdotool', args)).stdout.trim()
@@ -448,13 +453,13 @@ async function run() {
     await clickKey('crew-member-about')
     await poll('the About page', { key: 'crew-about-page' }, 10_000)
     await poll('the Job tab role editor', { key: 'crew-about-role' }, 10_000)
-    const job = await snap('about-job')
+    const job = await snapSettled('about-job')
     await clickKey('crew-about-tab-brain')
     await poll('the Brain tab card', { key: 'crew-brain-runs-card' }, 10_000)
-    const brain = await snap('about-brain')
+    const brain = await snapSettled('about-brain')
     await clickKey('crew-about-tab-abilities')
     await poll('the Abilities apps card', { key: 'crew-about-apps-card' }, 10_000)
-    const abilities = await snap('about-abilities')
+    const abilities = await snapSettled('about-abilities')
     await clickKey('crew-about-tab-memory-and-files')
     await poll('the Memory tab folder card', { key: 'crew-memory-folder-card' }, 10_000)
     // Wait for the host round trip before shooting: either the memory list or
@@ -468,7 +473,7 @@ async function run() {
       ],
       10_000
     )
-    const memory = await snap('about-memory')
+    const memory = await snapSettled('about-memory')
     // The fixture's host pre-dates the memory commands, so the list falls back
     // to its newer-server state; the pause steps return to the Job tab.
     await clickKey('crew-about-tab-job')

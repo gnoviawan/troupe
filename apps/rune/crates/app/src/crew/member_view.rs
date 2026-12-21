@@ -227,7 +227,16 @@ pub fn unavailable(t: &Tokens, reason: &str, phone: bool) -> El {
 }
 
 pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Vec<El>) -> El {
+    let place = if s.crew_ui.about {
+        format!("about-{:?}", s.crew_ui.about_tab)
+    } else {
+        "chat".to_owned()
+    };
+    let swap = ui::workspace::swapped("crew-member-pane", format!("{id}:{place}"));
     let mut out = col().key("crew-member-chat").grow(1.0).w_full().min_h(0.0);
+    if swap {
+        out = out.instant_changes();
+    }
     let Some(m) = s.crew.members.iter().find(|m| m.id == id) else {
         if let Some(reason) = &s.crew.unavailable {
             return out.child(unavailable(t, reason, phone).px(16.0).py(16.0));
