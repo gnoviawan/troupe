@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 45, tested 20, todo 796.
+Progress on rows that aren't skipped: no property 2, partial 48, tested 20, todo 793.
 
 ## Rows
 
@@ -95,7 +95,7 @@ Progress on rows that aren't skipped: no property 2, partial 45, tested 20, todo
 | `e9092902e` | 2026-12-14 | #2918 | terminal-ws | in scope | todo |  |  | fix(terminal-ws): send keepalive pings so proxies keep idle terminals open (#2918) |
 | `59c442628` | 2026-12-14 | #2895 | rune | in scope | todo |  |  | fix(rune): gate Git and GitHub writes on a read-only server and port the worktree write block (#2895) |
 | `c86cf17e7` | 2026-12-14 | #2894 | rune | in scope | todo |  |  | fix(rune): send LF for Shift+Enter in the terminal and toast a failed write once (#2894) |
-| `d1de4e05e` | 2026-12-13 | #2867 | rune | in scope | todo |  |  | fix(rune): list Computer Use in Troupe tools, with each tool's icon and line (#2867) |
+| `d1de4e05e` | 2026-12-13 | #2867 | rune | in scope | partial | Rune's composer tools match React's TERMUL_TOOLS: each of the five tools (Computer Use included) sends React's wire text, its wire text and the legacy termul wording read back as its chip, and a prompt's chips among plain text read back as sent (tested against React's table, printed with Bun). The menu icons and lines: not covered | `each_tool_sends_and_reads_back_as_react_does`, `tool_chips_read_back_as_sent` in `apps/rune/crates/model/src/acp/tool_chips_props_tests.rs` | fix(rune): list Computer Use in Troupe tools, with each tool's icon and line (#2867) |
 | `67e59a931` | 2026-12-13 | #2866 | connect | in scope | todo | the model part is copy only; the poll sign-in flow lives in the client crate: P1.3 |  | fix(connect): web sign-in on self-hosted hosts uses the poll flow (#2866) |
 | `dda1e13b3` | 2026-12-13 | #2757 | browser | in scope | todo |  |  | fix(browser): move the annotation crop write off the async runtime (#2757) |
 | `e990b278d` | 2026-12-13 | #2641 | terminal | needs Rune check | todo |  |  | fix(terminal): mark terminal disconnected on exit in primary init effect (#2641) |
