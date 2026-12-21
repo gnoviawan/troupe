@@ -5,7 +5,7 @@
 #   answers "Unit tests" and the agent writes `[ANSWERED question unit]`;
 # - a message typed while that turn runs goes to the labelled queue (Stop stays beside Queue);
 # - Stop ends the turn, then the queued prompt runs and is stopped too;
-# - a long press on the reply opens the message actions.
+# - a long press on the newest (stopped) reply opens the message actions.
 # Pass screenshots: approval, approval-answered, question, question-answered, queue-typing,
 # queued, stopped, actions.
 appId: ${APP_ID}
@@ -76,7 +76,8 @@ appId: ${APP_ID}
     notVisible: "Cancel turn"
     timeout: 30000
 - takeScreenshot: stopped
-- longPressOn: "(?s).*ANSWERED question unit.*"
+# The newest reply is the stopped one; the long press opens its actions.
+- longPressOn: "(?s).*CANCELLED after.*"
 - extendedWaitUntil:
     visible: "Copy"
     timeout: 10000
