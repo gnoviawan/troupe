@@ -337,22 +337,6 @@ async function fillComposer(base, text) {
 async function sendComposer(base, text) {
   await fillComposer(base, text)
   await clickKey(`${base}-send`)
-  try {
-    await poll('a streamed fake-agent chunk', { contains: 'chunk-1' }, 10_000)
-    return
-  } catch (firstTimeout) {
-    const field = findElement(await tree(), { key: `${base}-field` })
-    const draftHeld = field && visible(field.text).includes(text)
-    if (!draftHeld) {
-      await poll('a late streamed fake-agent chunk', { contains: 'chunk-1' }, 10_000)
-      return
-    }
-    log(
-      `first send did not start a turn: ${firstTimeout.message}; trying the enabled composer again`
-    )
-    await clickKey(`${base}-send`)
-    await poll('a streamed fake-agent chunk after the retry', { contains: 'chunk-1' }, 20_000)
-  }
 }
 
 async function writeSummary(finalError) {
@@ -428,7 +412,11 @@ async function run() {
   await step('send “hello” and receive the fake agent reply', async () => {
     const base = await waitForComposerReady()
     await sendComposer(base, 'hello')
-    await poll('the completed fake-agent reply', { contains: '[DONE after' }, 20_000)
+    // The tree is the last painted frame, and a debug build under software
+    // rendering paints each streamed chunk slowly, so the reply can trail the
+    // agent by many seconds. Wait for it; never click Send again on a stale
+    // tree, which would stack a click behind the busy frame.
+    await poll('the completed fake-agent reply', { contains: '[DONE after' }, 90_000)
     return await snap('member-chat-reply')
   })
 

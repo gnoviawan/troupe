@@ -37,11 +37,12 @@ export const SEED = {
     command: 'bun',
     args: [FAKE_AGENT],
     env: {
-      // A turn answers quickly and finishes, so the transcript has both stream
-      // chunks and a stable completion line the driver can assert on.
-      DURATION_SEC: '3',
-      RATE: '5',
-      CHUNK_CHARS: '80'
+      // A turn streams two short chunks and finishes, so the transcript has a
+      // stable completion line the driver can assert on, and the debug build
+      // repaints only a few times while the reply streams.
+      DURATION_SEC: '2',
+      RATE: '1',
+      CHUNK_CHARS: '40'
     } as Record<string, string>,
     allowTerminal: false
   }
