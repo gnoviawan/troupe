@@ -545,6 +545,11 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     let label = format!("{} {}", summary.verb, summary.primary).trim().to_owned();
     let font = sans(12.0, 400.0, 16.0);
     let in_background = shown.background.filter(|b| b.running);
+    // A command left running is a filled card of its own (Wonder S15), not a row.
+    if let Some(bg) = in_background {
+        let ring = shown.ring.map(|nonce| reveal_ring(t, key, nonce));
+        return super::tool_call_background::card(t, key, tool, bg, &shown, actions, ring);
+    }
     // `<Spinner size={13} decorative />` while the command runs on: the shared comet ring, which
     // turns (the runtime holds it still under reduced motion and off screen).
     let mark = match in_background {

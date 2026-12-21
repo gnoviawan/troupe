@@ -75,8 +75,9 @@ impl State {
     }
 
     /// Each frame: closes a full-window table or diagram, reads the skill index, drops a prompt
-    /// suggestion of a chat no longer shown, and lets a selection of a chat no longer shown go. Returns whether a table, its Download menu or a
-    /// diagram closed, and when the tick wants to run next (never).
+    /// suggestion of a chat no longer shown, and lets a selection of a chat no longer shown go.
+    /// Returns whether a table, its Download menu or a diagram closed, and when the tick wants to
+    /// run next (never).
     pub(crate) fn selection_tick(&mut self) -> (bool, Option<f64>) {
         let changed = self.table_zoom_tick() | self.diagram_zoom_tick();
         self.suggestion_left_tick();

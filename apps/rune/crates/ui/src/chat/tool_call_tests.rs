@@ -248,7 +248,7 @@ mod drawn {
         let tool = json!({ "toolCallId": "x", "kind": "execute", "status": "completed", "rawInput": { "command": "bun dev &" } });
         let (rt, _) = draw(tool.clone(), Some(900.0), Some(bg.clone()), false);
         let shown = texts(&rt);
-        assert!(shown.contains(&"Running in background bun dev".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"Running in background".to_owned()) && shown.contains(&"bun dev".to_owned()), "{shown:?}");
         assert!(shown.contains(&"1m 05s".to_owned()), "background elapsed, not the call's duration: {shown:?}");
         let help: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
         assert!(help.contains(&"bun dev".to_owned()), "{help:?}");
@@ -258,6 +258,38 @@ mod drawn {
         let (rt, _) = draw(tool, Some(900.0), Some(ended), false);
         let shown = texts(&rt);
         assert!(shown.contains(&"Ran bun dev &".to_owned()) && shown.contains(&"12s".to_owned()), "an ended command keeps its total: {shown:?}");
+    }
+
+    /// Wonder S15, `Background Tool Card`: a filled card at radius 12 with a 40-point header, and
+    /// the output on the page's `background` under a hairline once open.
+    #[test]
+    fn a_command_left_running_is_a_filled_card_with_its_output_under_a_hairline() {
+        let t = theme::tokens("termul", true);
+        let bg = Command { tool_call_id: "x".into(), title: "Dev server".into(), command: Some("bun run dev".into()), running: true, started_ms: 5_000.0, ended_ms: None };
+        let tool = json!({ "toolCallId": "x", "kind": "execute", "status": "completed", "rawInput": { "command": "bun run dev &" }, "terminalOutput": "$ bun run dev\nVITE v6.2.1 ready in 812 ms\nLocal: http://localhost:5173/" });
+        let (rt, _) = draw(tool.clone(), None, Some(bg.clone()), false);
+        let find = |rt: &Runtime<S>, key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key));
+        let card = find(&rt, "tool-x").expect("the card");
+        assert_eq!((card.radius, card.fill), (12.0, t.colors.card), "a filled card at radius 12");
+        assert!(card.clips, "the output's corners follow the card's");
+        assert_eq!(find(&rt, "tool-x-toggle").expect("the header").rect[3], 40.0, "h-10");
+        assert!(find(&rt, "tool-x-output").is_none(), "closed: the header alone");
+        let (rt, _) = draw(tool.clone(), None, Some(bg.clone()), true);
+        let output = find(&rt, "tool-x-output").expect("open: the output");
+        assert_eq!(output.fill, t.colors.background, "on the page's ground");
+        assert_eq!(output.border_color, Some(t.colors.border), "under a hairline");
+        let shown = texts(&rt);
+        let ink = |words: &str| rt.elements().into_iter().find(|e| e.text.as_deref() == Some(words)).and_then(|e| e.text_color);
+        assert_eq!((ink("$ bun run dev"), ink("VITE v6.2.1 ready in 812 ms")), (Some(t.colors.muted_foreground), Some(t.colors.foreground)), "the echoed command is muted, what it printed is not");
+        for want in ["$ bun run dev", "VITE v6.2.1 ready in 812 ms", "Local: http://localhost:5173/"] {
+            assert!(shown.contains(&want.to_owned()), "{want}: {shown:?}");
+        }
+        let header = find(&rt, "tool-x-toggle").expect("the header").rect;
+        assert!((output.rect[1] - (header[1] + header[3])).abs() < 0.5, "the output starts where the header ends");
+        // An ended command is a plain row again.
+        let ended = Command { running: false, ended_ms: Some(17_000.0), ..bg };
+        let (rt, _) = draw(tool, Some(900.0), Some(ended), false);
+        assert_eq!(find(&rt, "tool-x").expect("the row").fill, rune::Color::TRANSPARENT, "no card once it has ended");
     }
 
     #[test]
