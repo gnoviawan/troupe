@@ -153,7 +153,7 @@ fn picking_its_own_account_restarts_the_chat_on_an_agent_keyed_to_it() {
         if !calls(&rt.state, WsRequestType::SpawnAgent).is_empty() {
             break;
         }
-        answer(&mut rt, WsRequestType::GetSessionPayload, payload.clone());
+        answer(&mut rt, WsRequestType::GetSessionPayloadTail, payload.clone());
     }
     let (_, spawn) = calls(&rt.state, WsRequestType::SpawnAgent).pop().expect("the reopen starts a fresh agent");
     assert_eq!(spawn["config"]["configId"], CLAUDE);
@@ -277,7 +277,7 @@ pub(crate) fn reopen(rt: &mut Runtime<State>, agent: &str) {
         if calls(&rt.state, WsRequestType::SpawnAgent).len() > spawns {
             break;
         }
-        answer(rt, WsRequestType::GetSessionPayload, payload.clone());
+        answer(rt, WsRequestType::GetSessionPayloadTail, payload.clone());
     }
     assert!(calls(&rt.state, WsRequestType::SpawnAgent).len() > spawns, "the reopen starts a fresh agent");
     answer(rt, WsRequestType::SpawnAgent, json!({ "agentId": agent, "capabilities": { "loadSession": true }, "authMethods": [] }));
@@ -426,7 +426,7 @@ fn a_chat_reopening_from_history_when_the_project_account_changes_restarts_once_
         if !calls(&rt.state, WsRequestType::SpawnAgent).is_empty() {
             break;
         }
-        answer(&mut rt, WsRequestType::GetSessionPayload, payload.clone());
+        answer(&mut rt, WsRequestType::GetSessionPayloadTail, payload.clone());
     }
     answer(&mut rt, WsRequestType::SpawnAgent, json!({ "agentId": "agent-2", "capabilities": { "loadSession": true }, "authMethods": [] }));
     assert!(rt.state.session.chat.acp.history_opening(CHAT), "the chat is still opening");
@@ -508,10 +508,10 @@ fn a_close_that_outlives_the_restart_frees_the_chip_and_still_reopens_the_chat()
     });
     settle(&mut rt);
     assert!(!switching(&rt, &chat), "the chip is free once the restart stops waiting");
-    let payloads = calls(&rt.state, WsRequestType::GetSessionPayload).len();
+    let payloads = calls(&rt.state, WsRequestType::GetSessionPayloadTail).len();
     // The close lands late: the chat is not left closed, it reopens.
     answer(&mut rt, WsRequestType::CloseSession, json!({}));
-    assert!(calls(&rt.state, WsRequestType::GetSessionPayload).len() > payloads, "the closed chat opens again from its history");
+    assert!(calls(&rt.state, WsRequestType::GetSessionPayloadTail).len() > payloads, "the closed chat opens again from its history");
     reopen(&mut rt, "agent-2");
     assert!(rt.state.session.composer.account_chips.restarts.is_empty());
 }
