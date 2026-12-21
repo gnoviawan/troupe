@@ -111,6 +111,77 @@ fn field_menu(c: &Ctx) -> El {
         .child(text("Right-click the field for Copy, Cut, Paste and Select All.").font(TEXT_XS).color(t.colors.muted_foreground).wrap())
 }
 
+fn avatars(c: &Ctx) -> El {
+    let t = c.t;
+    let mut head = row().gap(8.0).items_center().child(el_gap(44.0));
+    for status in AvatarStatus::ALL {
+        head = head.child(
+            row().w(80.0).justify_center().child(
+                text(status.label())
+                    .font(TEXT_XS)
+                    .color(t.colors.muted_foreground)
+                    .single_line(),
+            ),
+        );
+    }
+    let mut matrix = col().gap(10.0).child(head);
+    for size in AvatarSize::ALL {
+        let mut line = row().gap(8.0).items_center().child(
+            text(format!("{} px", size.px() as u32))
+                .font(MONO_XS)
+                .color(t.colors.muted_foreground)
+                .w(44.0),
+        );
+        for status in AvatarStatus::ALL {
+            line = line.child(
+                row().w(80.0).justify_center().child(
+                    Avatar::new(status.label())
+                        .size(size)
+                        .status(status)
+                        .build(t),
+                ),
+            );
+        }
+        matrix = matrix.child(line);
+    }
+    matrix
+}
+
+fn content_tabs(c: &Ctx) -> El {
+    let t = c.t;
+    let tabs = [
+        ContentTab::new("Overview"),
+        ContentTab::new("Memory").count(3),
+        ContentTab::new("Runs").count(12),
+    ];
+    let selected = c.s.sink_tab.min(tabs.len() - 1);
+    col()
+        .w(360.0)
+        .gap(8.0)
+        .child(ContentTabs::new("Crew member sections", &tabs, selected).build(
+            t,
+            "sink-content-tabs",
+            |s: &mut State, i| s.sink_tab = i,
+        ))
+        .child(
+            text("Each ContentTab can carry a count; arrows move focus and Enter or Space selects.")
+                .font(TEXT_XS)
+                .color(t.colors.muted_foreground)
+                .wrap(),
+        )
+}
+
+fn mention_chip(c: &Ctx) -> El {
+    let t = c.t;
+    row()
+        .flex_wrap()
+        .items_center()
+        .gap(3.0)
+        .child(text("Ask").font(TEXT_SM).color(t.colors.foreground))
+        .child(MentionChip::new("Mia Chen").build(t))
+        .child(text("to review the draft.").font(TEXT_SM).color(t.colors.foreground))
+}
+
 /// The three switch sizes on one state: default (desktop), sm (dense rows), ios (phone).
 fn switch_sizes(c: &Ctx) -> El {
     let t = c.t;
@@ -189,6 +260,9 @@ pub fn section(c: &Ctx) -> El {
         .flex_wrap()
         .gap(32.0)
         .items_start()
+        .child(cell(t, "Avatar · AvatarSize × AvatarStatus", avatars(c)))
+        .child(cell(t, "ContentTabs · ContentTab", content_tabs(c)))
+        .child(cell(t, "MentionChip", mention_chip(c)))
         .child(cell(t, "ConfirmDialog", confirm_dialogs(c)))
         .child(cell(t, "Modal", modal(c)))
         .child(cell(t, "DateTimeField", datetime(c)))

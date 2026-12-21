@@ -80,6 +80,7 @@ pub struct State {
     pub command_query: TextEdit,
     /// Kitchen sink: which motion tiles sit at their far end, one bit per tile.
     pub motion_tiles: u32,
+    pub sink_tab: usize,
     pub sink_when: Minute,
     pub sink_when_open: bool,
     pub sink_name: TextEdit,
@@ -131,6 +132,7 @@ impl Default for State {
             command_inline: TextEdit::new(""),
             command_query: TextEdit::new(""),
             motion_tiles: 0,
+            sink_tab: 1,
             sink_when: Minute { year: 2026, month: 12, day: 21, hour: 9, minute: 30 },
             sink_when_open: false,
             sink_name: TextEdit::new("api-server"),
