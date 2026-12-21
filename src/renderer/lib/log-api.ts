@@ -15,6 +15,14 @@ import { invoke } from '@tauri-apps/api/core'
 import { isTauriContext } from './tauri-runtime'
 import { webServerLog } from './web-server-api'
 
+/** One frame of a JS stack, parsed so the host can report it without the raw text. */
+export interface StackFrame {
+  function?: string
+  filename: string
+  lineno: number
+  colno: number
+}
+
 export interface FrontendErrorPayload {
   /**
    * Severity routed to the backend logger. Defaults to 'error'. 'info' is
@@ -31,6 +39,41 @@ export interface FrontendErrorPayload {
   stack?: string
   /** React component stack, for ErrorBoundary-caught errors. */
   componentStack?: string
+  /** `Error.name`, such as `TypeError`. */
+  errorType?: string
+  /** Parsed `stack`. Derived from `stack` when absent and the level is `error`. */
+  frames?: StackFrame[]
+}
+
+const MAX_STACK_FRAMES = 30
+/** Chromium: `    at fn (url:1:2)` or `    at url:1:2`. */
+const V8_FRAME = /^\s*at (?:(.+?) \()?(.+?):(\d+):(\d+)\)?\s*$/
+/** WebKit and Firefox: `fn@url:1:2` or `@url:1:2`. */
+const AT_SIGN_FRAME = /^\s*(.*?)@(.+?):(\d+):(\d+)\s*$/
+
+/** Parse a JS `Error.stack` into frames, innermost first. */
+export function parseStackFrames(stack: string | undefined): StackFrame[] | undefined {
+  if (!stack) {
+    return undefined
+  }
+  const frames: StackFrame[] = []
+  for (const line of stack.split('\n')) {
+    const match = V8_FRAME.exec(line) ?? AT_SIGN_FRAME.exec(line)
+    if (!match) {
+      continue
+    }
+    const [, fn, filename, lineno, colno] = match
+    frames.push({
+      ...(fn ? { function: fn } : {}),
+      filename,
+      lineno: Number(lineno),
+      colno: Number(colno)
+    })
+    if (frames.length === MAX_STACK_FRAMES) {
+      break
+    }
+  }
+  return frames.length > 0 ? frames : undefined
 }
 
 /**
@@ -44,21 +87,28 @@ export interface FrontendErrorPayload {
  */
 export async function logFrontendError(payload: FrontendErrorPayload): Promise<void> {
   try {
+    const level = payload.level ?? 'error'
+    const frames =
+      payload.frames ?? (level === 'error' ? parseStackFrames(payload.stack) : undefined)
     if (isTauriContext()) {
       await invoke('log_frontend_error', {
-        level: payload.level ?? 'error',
+        level,
         message: payload.message,
         source: payload.source ?? 'renderer',
         stack: payload.stack ?? null,
-        componentStack: payload.componentStack ?? null
+        componentStack: payload.componentStack ?? null,
+        errorType: payload.errorType ?? null,
+        frames: frames ?? null
       })
     } else {
       await webServerLog.frontendError({
-        level: payload.level ?? 'error',
+        level,
         message: payload.message,
         source: payload.source ?? 'renderer',
         stack: payload.stack,
-        componentStack: payload.componentStack
+        componentStack: payload.componentStack,
+        errorType: payload.errorType,
+        frames
       })
     }
   } catch {
@@ -67,9 +117,9 @@ export async function logFrontendError(payload: FrontendErrorPayload): Promise<v
 }
 
 /** Normalize an unknown thrown value into a message + optional stack. */
-function describeError(value: unknown): { message: string; stack?: string } {
+function describeError(value: unknown): { message: string; stack?: string; errorType?: string } {
   if (value instanceof Error) {
-    return { message: value.message, stack: value.stack }
+    return { message: value.message, stack: value.stack, errorType: value.name }
   }
   if (typeof value === 'string') {
     return { message: value }
@@ -118,7 +168,8 @@ export function installGlobalErrorForwarding(): void {
     void logFrontendError({
       source: 'window.onerror',
       message: described.message,
-      stack: described.stack
+      stack: described.stack,
+      errorType: described.errorType
     })
   })
 
@@ -127,7 +178,8 @@ export function installGlobalErrorForwarding(): void {
     void logFrontendError({
       source: 'unhandledrejection',
       message: described.message,
-      stack: described.stack
+      stack: described.stack,
+      errorType: described.errorType
     })
   })
 }

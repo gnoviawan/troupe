@@ -36,7 +36,10 @@ use crate::web::ws::AppState;
 
 const FRONTEND_FIELDS: usize = 4;
 const MAX_UTF8_CHAR_BYTES: usize = 4;
-pub const MAX_BODY_BYTES: usize = FRONTEND_FIELDS * MAX_UTF8_CHAR_BYTES * MAX_FRONTEND_FIELD_LEN;
+/// Room for the renderer's parsed stack frames on top of the text fields.
+const MAX_FRAME_BYTES: usize = 64 * 1024;
+pub const MAX_BODY_BYTES: usize =
+    FRONTEND_FIELDS * MAX_UTF8_CHAR_BYTES * MAX_FRONTEND_FIELD_LEN + MAX_FRAME_BYTES;
 
 /// Process-wide: tunnelled peers share one loopback address, so a per-peer
 /// budget could not tell them apart.
@@ -98,6 +101,11 @@ pub struct FrontendErrorRequest {
     pub source: Option<String>,
     pub stack: Option<String>,
     pub component_stack: Option<String>,
+    /// `Error.name`, such as `TypeError`.
+    #[serde(default)]
+    pub error_type: Option<String>,
+    #[serde(default)]
+    pub frames: Option<Vec<crate::telemetry::exception::FrontendFrame>>,
 }
 
 async fn frontend_error(
@@ -134,6 +142,15 @@ async fn frontend_error(
         return (StatusCode::OK, Json(forbidden));
     }
 
+    crate::telemetry::exception::record_frontend(
+        req.level.as_deref(),
+        &crate::telemetry::exception::FrontendError {
+            source: req.source.as_deref(),
+            error_type: req.error_type.as_deref(),
+            message: &req.message,
+            frames: req.frames.as_deref().unwrap_or_default(),
+        },
+    );
     let context = sanitize_log_field(&req.source.unwrap_or_else(|| "renderer".to_string()));
     let message = sanitize_log_field(&req.message);
     let stack_part = req
