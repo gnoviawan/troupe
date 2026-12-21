@@ -47,8 +47,8 @@ data class TranscriptAgent(val name: String, val logo: AgentLogoSpec)
 
 /**
  * The thinking row under the user's message. [startedAtMs] is the prompt's arrival in epoch ms
- * (`user_prompt`, `TranscriptItem.UserMessage.atMs`); null when unknown, and the row counts from
- * when it first shows.
+ * (the `user_prompt` event, `crates/troupe-protocol/src/ws/payloads.rs`, folded into
+ * `TranscriptItem.UserMessage.atMs`); null when unknown, and the row shows no time.
  */
 @Immutable
 data class Thinking(val startedAtMs: Long?)
