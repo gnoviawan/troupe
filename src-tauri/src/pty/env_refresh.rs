@@ -483,4 +483,6 @@ pub fn shell_wants_login_arg(shell_path: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
+mod props_tests;
+#[cfg(test)]
 mod tests;
