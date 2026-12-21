@@ -128,6 +128,7 @@ impl RequestStore {
     }
 
     pub fn answer(&self, id: &str, option: Option<String>, device: Option<(String, Option<String>)>, edited: bool) -> Result<(), CrewError> {
+        if !self.ledger.lock().requests.iter().any(|r| r.request_id == id) { return Ok(()); }
         self.change(|ledger| {
             if let Some(request) = ledger.requests.iter_mut().find(|r| r.request_id == id) {
                 if request.state == RequestState::Pending {

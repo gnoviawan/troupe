@@ -30,3 +30,80 @@ async fn approval_reads_round_trip_and_mutations_require_command_ids() {
     let reply = handle_crew_approvals("unknown".into(), "crew_request_edit", &json!({"requestId":"missing", "text":"replacement"}), &env).await;
     assert_eq!(reply.err.unwrap().code, "VALIDATION_ERROR");
 }
+
+#[tokio::test]
+async fn edit_rejects_before_follow_up_and_records_device() {
+    use crate::crew::requests::{ApprovalRequest, RequestState};
+    use crate::web::auth::principal::DevicePrincipal;
+    use crate::web::permissions::PermissionRendezvous;
+    let store = crate::crew::installed_for_test();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    let capture = acp.install_approval_test_agent(crate::acp::AgentId("edit-agent".into()), "edit-chat");
+    let rendezvous = Arc::new(PermissionRendezvous::new(acp.clone()));
+    relay.set_rendezvous(rendezvous.clone());
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, _rx) = test_outbound();
+    let subs = Arc::new(Subscriptions::default());
+    let env = test_env(&acp, &relay, &registry, &tx, &subs);
+    env.principal.set(DevicePrincipal::HostLocal {device_id:"edit-device".into()}).unwrap();
+    let entry = ApprovalRequest {
+        request_id:"edit-test-request".into(), agent_id:"edit-agent".into(), session_id:"edit-chat".into(),
+        member_id:None, created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(),
+        tool_name:None, mcp_server:None, options:vec![json!({"optionId":"reject", "kind":"reject_once"})],
+        preview:String::new(), state:RequestState::Pending, answer:None,
+    };
+    store.requests.insert(entry).unwrap();
+    rendezvous.register_event(&json!({"requestId":"edit-test-request", "agentId":"edit-agent", "sessionId":"edit-chat", "toolCall":{"toolCallId":"draft", "title":"Draft"}, "options":[{"optionId":"reject", "name":"Reject", "kind":"reject_once"}]}));
+    let reply = handle_crew_approvals("edit".into(), "crew_request_edit", &json!({"requestId":"edit-test-request", "text":"Updated draft"}), &env).await;
+    assert!(reply.ok, "{reply:?}");
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while capture.lock().len() < 2 { tokio::task::yield_now().await; }
+    }).await.unwrap();
+    let events = capture.lock();
+    assert_eq!(events[0]["permission"]["optionId"], "reject");
+    assert_eq!(events[1]["prompt"][0]["text"], "Use this version instead of what you drafted:\n\nUpdated draft");
+    drop(events);
+    let view = store.requests.view();
+    let request = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == "edit-test-request").unwrap();
+    assert_eq!(request["answer"]["edited"], true);
+    assert_eq!(request["answer"]["deviceId"], "edit-device");
+    let reply = handle_crew_approvals("again".into(), "crew_request_edit", &json!({"requestId":"edit-test-request", "text":"Again"}), &env).await;
+    assert_eq!(reply.err.unwrap().code, "VALIDATION_ERROR");
+}
+
+#[tokio::test]
+async fn rule_from_request_allows_once_and_toggle_delete_round_trip() {
+    use crate::crew::requests::{ApprovalRequest, RequestState};
+    use crate::web::permissions::PermissionRendezvous;
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member("rule-ws-member"), None).unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    let capture = acp.install_approval_test_agent(crate::acp::AgentId("rule-agent".into()), "rule-chat");
+    let rendezvous = Arc::new(PermissionRendezvous::new(acp.clone()));
+    relay.set_rendezvous(rendezvous.clone());
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, _rx) = test_outbound();
+    let subs = Arc::new(Subscriptions::default());
+    let env = test_env(&acp, &relay, &registry, &tx, &subs);
+    let entry = ApprovalRequest {
+        request_id:"rule-ws-request".into(), agent_id:"rule-agent".into(), session_id:"rule-chat".into(),
+        member_id:Some("rule-ws-member".into()), created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Reply".into(),
+        tool_name:Some("mcp__mail__reply".into()), mcp_server:Some("mail".into()),
+        options:vec![json!({"optionId":"once", "kind":"allow_once"}), json!({"optionId":"always", "kind":"allow_always"})],
+        preview:String::new(), state:RequestState::Pending, answer:None,
+    };
+    store.requests.insert(entry.clone()).unwrap();
+    rendezvous.register_event(&json!({"requestId":entry.request_id, "agentId":entry.agent_id, "sessionId":entry.session_id, "toolCall":{"toolCallId":"draft", "title":"Reply"}, "options":entry.options}));
+    let reply = handle_crew_approvals("rule".into(), "crew_rule_from_request", &json!({"requestId":entry.request_id, "label":"Reply in existing threads"}), &env).await;
+    assert!(reply.ok, "{reply:?}");
+    assert_eq!(capture.lock()[0]["permission"]["optionId"], "once");
+    let rule_id = reply.payload.unwrap()["rule"]["id"].as_str().unwrap().to_string();
+    let reply = handle_crew_approvals("disable".into(), "crew_rule_set_enabled", &json!({"ruleId":rule_id, "enabled":false}), &env).await;
+    assert!(reply.ok);
+    assert!(!store.state().rules.iter().find(|r| r.id == rule_id).unwrap().enabled);
+    let reply = handle_crew_approvals("delete".into(), "crew_rule_delete", &json!({"ruleId":rule_id}), &env).await;
+    assert!(reply.ok);
+    assert!(store.state().rules.iter().all(|r| r.id != rule_id));
+}

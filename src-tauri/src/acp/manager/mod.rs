@@ -3559,3 +3559,6 @@ mod tests;
 mod time_limits_tests;
 #[cfg(test)]
 mod worktree_branch_tests;
+
+#[cfg(test)]
+mod approval_test_agent;

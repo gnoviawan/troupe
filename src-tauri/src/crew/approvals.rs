@@ -97,19 +97,19 @@ impl CrewStore {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
         let member = request.member_id.as_ref().filter(|id| next.member(id).is_some())
-            .ok_or_else(|| CrewError::Invalid("request has no current crew member".into()))?;
+            .cloned().ok_or_else(|| CrewError::Invalid("request has no current crew member".into()))?;
         if request.tool_name.is_none() && request.mcp_server.is_none() {
             return Err(CrewError::Invalid("request has no recognizable tool or MCP server".into()));
         }
         let label = label.unwrap_or(&request.title).trim();
         if label.is_empty() || label.len() > 512 { return Err(CrewError::Invalid("label must contain 1 to 512 bytes".into())); }
         let matcher = RuleMatch { tool_name: request.tool_name.clone(), mcp_server: request.mcp_server.clone(), kind: request.kind.clone() };
-        let rule = if let Some(rule) = next.rules.iter_mut().find(|r| r.member_id == *member && r.matcher == matcher) {
+        let rule = if let Some(rule) = next.rules.iter_mut().find(|r| r.member_id == member && r.matcher == matcher) {
             rule.enabled = true;
             rule.clone()
         } else {
             if next.rules.len() >= 1000 { return Err(CrewError::Invalid("too many approval rules".into())); }
-            let rule = ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member.clone(), label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: true };
+            let rule = ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: true };
             next.rules.push(rule.clone());
             rule
         };
