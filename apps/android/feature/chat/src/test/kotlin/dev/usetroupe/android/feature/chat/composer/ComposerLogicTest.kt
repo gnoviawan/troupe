@@ -26,7 +26,7 @@ class ComposerLogicTest {
         val state = ComposerFakes.composerEmpty.copy(draft = ComposerDraft("  \n "))
         assertEquals(SendMode.SendDisabled, state.sendMode)
         assertEquals("Composer unavailable", state.copy(enabled = false).placeholder)
-        assertEquals("Ask anything…", state.placeholder)
+        assertEquals("Message Agent…", state.placeholder)
     }
 
     @Test
@@ -41,56 +41,14 @@ class ComposerLogicTest {
     }
 
     @Test
-    fun permissionButtonsOrderAllowsThenOthersThenRejects() {
-        val layout = permissionLayout(
-            listOf(
-                PermissionChoice("r", "Reject", PermissionKind.RejectOnce),
-                PermissionChoice("x", "Explain", PermissionKind.Other),
-                PermissionChoice("a", "Always allow", PermissionKind.AllowAlways),
-                PermissionChoice("o", "Allow once", PermissionKind.AllowOnce),
-            ),
-        )
-        assertEquals(listOf("a", "o", "x", "r"), layout.buttons.map { it.first.optionId })
-        assertEquals(
-            listOf(PermissionButtonKind.SecondaryAllow, PermissionButtonKind.PrimaryAllow, PermissionButtonKind.Other, PermissionButtonKind.Reject),
-            layout.buttons.map { it.second },
-        )
-        assertFalse(layout.showCancel)
-        assertTrue(layout.showFooter)
-    }
-
-    @Test
-    fun withoutAllowOnceTheFirstAllowIsPrimaryAndNoRejectMeansCancel() {
-        val layout = permissionLayout(listOf(PermissionChoice("a", "Always allow", PermissionKind.AllowAlways)))
-        assertEquals(PermissionButtonKind.PrimaryAllow, layout.buttons.single().second)
-        assertTrue(layout.showCancel)
-        assertFalse(layout.showFooter)
-        assertTrue(permissionLayout(emptyList()).showCancel)
-    }
-
-    @Test
     fun permissionTapsInsideTheGuardAreIgnored() {
         assertFalse(permissionTapAllowed(shownAtMs = 1_000, nowMs = 1_399))
         assertTrue(permissionTapAllowed(shownAtMs = 1_000, nowMs = 1_400))
     }
 
     @Test
-    fun queueDropIndexTakesASlotPastTheMidline() {
-        val rows = listOf(44f, 44f, 44f, 44f)
-        assertEquals(0, queueDropIndex(0, 21f, rows))
-        assertEquals(1, queueDropIndex(0, 23f, rows))
-        assertEquals(2, queueDropIndex(0, 67f, rows))
-        assertEquals(3, queueDropIndex(0, 500f, rows))
-        assertEquals(3, queueDropIndex(3, -21f, rows))
-        assertEquals(2, queueDropIndex(3, -23f, rows))
-        assertEquals(0, queueDropIndex(3, -500f, rows))
-        assertEquals(1, queueDropIndex(1, 0f, rows))
-        assertEquals(7, queueDropIndex(7, 50f, rows))
-    }
-
-    @Test
     fun queuedSummaryFallsBack() {
-        assertEquals("(queued message)", queuedSummary(QueuedPrompt("1", " ")))
+        assertEquals("Message with attachments", queuedSummary(QueuedPrompt("1", " ")))
         assertEquals("hi", queuedSummary(QueuedPrompt("1", "hi")))
     }
 
@@ -121,11 +79,11 @@ class ComposerLogicTest {
         assertEquals("2 selected", questionStatus(q))
         val last = q.reduce(QuestionEvent.Next)
         assertEquals(2, last.index)
-        assertEquals("Submit 2 answers", questionPrimaryLabel(last))
+        assertEquals("Send answers", questionPrimaryLabel(last))
         val skipped = last.reduce(QuestionEvent.Skip)
         assertEquals(2, skipped.index)
         assertEquals("1 skipped", questionStatus(skipped))
-        assertEquals("Submit", questionPrimaryLabel(ComposerFakes.questionSingle))
+        assertEquals("Send answer", questionPrimaryLabel(ComposerFakes.questionSingle))
         // Next does nothing until the step is answered.
         val unanswered = q.copy(index = 2)
         assertEquals(2, unanswered.reduce(QuestionEvent.Next).index)
@@ -184,9 +142,7 @@ class ComposerLogicTest {
 
     @Test
     fun composerReducerHandlesLocalEvents() {
-        var s = ComposerFakes.composerQueueCollapsed
-        s = s.reduce(ComposerEvent.ToggleQueue)
-        assertTrue(s.queueExpanded)
+        var s = ComposerFakes.composerQueue
         s = s.reduce(ComposerEvent.EditQueued("q1"))
         assertEquals("Also cover the logout path", s.draft.text)
         // Prompts with attachments cannot be edited back into the draft.

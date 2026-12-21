@@ -438,8 +438,9 @@ internal fun initials(login: String?): String? =
 @Composable
 private fun ChatRoute(vms: AppViewModels, onShell: (ShellEvent) -> Unit, onBack: () -> Unit) {
     val shell by vms.shell.state.collectAsStateWithLifecycle()
+    val status by vms.chat.status.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
-        ChatTopBar(state = shell, onBack = onBack, onEvent = onShell)
+        ChatTopBar(state = shell, onBack = onBack, onEvent = onShell, status = status)
         LinkStrip(vms)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             ChatPane(vms.chat)

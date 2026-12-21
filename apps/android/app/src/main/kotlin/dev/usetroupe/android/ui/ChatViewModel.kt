@@ -14,6 +14,7 @@ import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.feature.chat.composer.ChangesRequest
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
@@ -22,7 +23,9 @@ import dev.usetroupe.android.feature.chat.composer.ComposerUiState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
+import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
 import dev.usetroupe.android.feature.chat.composer.reduce
+import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
@@ -32,6 +35,7 @@ import dev.usetroupe.android.feature.chat.work.FileDiffUiState
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.hosts.ConnectionBannerUiState
+import dev.usetroupe.android.feature.projects.shell.ChatStatusWord
 import dev.usetroupe.android.feature.hosts.TransportState
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.HostWorkspace
@@ -103,7 +107,6 @@ data class SubagentScreenState(
 /** The composer state this device owns: the draft and the sheet/picker navigation. */
 private data class ComposerLocal(
     val draft: ComposerDraft = ComposerDraft(),
-    val queueExpanded: Boolean = false,
     val sheet: ComposerSheet? = null,
     val pickerOpen: Boolean = false,
     val pickerPath: List<ModelSheetRoute> = emptyList(),
@@ -213,10 +216,14 @@ class ChatViewModel(
         val i = p.inputs
         val projectName = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid }?.name }
         ChatMapping.transcript(i.model, open, olderPhase, projectName, quick = i.chat?.quick == true, projection = p.projection)
-    }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = dev.usetroupe.android.feature.chat.transcript.ChatPhase.Restoring))
+    }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
     val composer: StateFlow<ComposerUiState> = combine(inputs, local, link) { i, l, link -> composerOf(i, l, link) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ComposerUiState(picker = emptyPicker()))
+
+    /** The status word in the chat's top bar: a failed restore, else a decision waiting on the user. */
+    val status: StateFlow<ChatStatusWord?> = combine(transcript, composer) { t, c -> headerStatus(t.phase, c) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** The clock the work rows read: ticks every second while the turn or a subagent runs. */
     private val ticks: Flow<Long> = inputs
@@ -455,7 +462,6 @@ class ChatViewModel(
         local.update { l ->
             l.copy(
                 draft = next.draft,
-                queueExpanded = next.queueExpanded,
                 sheet = next.sheet,
                 pickerOpen = next.picker.sheetOpen,
                 pickerPath = next.picker.path,
@@ -621,16 +627,24 @@ class ChatViewModel(
             busy = busy,
             sending = l.sending,
             queue = ChatMapping.queue(i.prompt),
-            queueExpanded = l.queueExpanded,
-            permission = i.model?.pendingPermissions?.firstOrNull()?.let(ChatMapping::permission),
+            permission = i.model?.pendingPermissions?.firstOrNull()?.let { ChatMapping.permission(it, agentName) },
             notice = notice,
             sheet = l.sheet,
+            agentName = agentName,
+            viewOnly = if (viewOnly) ViewOnlyCard(hostName = VIEW_ONLY_HOST, request = ChangesRequest.Unavailable) else null,
         )
     }
 
     companion object {
+        fun headerStatus(phase: ChatPhase, composer: ComposerUiState): ChatStatusWord? = when {
+            phase is ChatPhase.RestoreFailed || phase == ChatPhase.SessionGone -> ChatStatusWord.CouldntOpen
+            composer.viewOnly == null && (composer.permission != null || composer.question != null) -> ChatStatusWord.WaitingForYou
+            else -> null
+        }
+
         const val RECONNECT_GRACE_MS = 1_000L
-        const val VIEW_ONLY = "View only on this computer"
+        const val VIEW_ONLY = "Messages are off on this phone"
+        const val VIEW_ONLY_HOST = "this computer"
         const val READ_ONLY = "This agent cannot resume chats, so this chat is read only."
         const val SEND_FAILED = "The message was not sent."
         const val STOP_FAILED = "Couldn't stop the subagent"

@@ -1,12 +1,10 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -26,10 +25,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.usetroupe.android.core.design.TroupeDurations
-import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupePhoneModal
+import dev.usetroupe.android.core.design.TroupeShadow
+import dev.usetroupe.android.core.design.pressScale
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
 
@@ -56,10 +60,10 @@ fun ComposerScreen(
 }
 
 /**
- * The phone composer dock (`ChatInputBar.tsx:681-905`): 12dp gutter, 12dp top, 16dp above the
- * keyboard or navigation bar. Inside the radius-20 popover card, top to bottom: the notice band,
- * queued prompts, the approval prompt, the input row and the toolbar. A pending agent question
- * replaces the card (`AgentChatPanel.tsx:1091-1130`).
+ * The phone composer dock: 12dp gutter, 16dp above the keyboard or navigation bar. Top to bottom:
+ * the decision cards (approval, question), the labelled queue, then the composer card (mockups
+ * `approval`, `c-question`, `c-queue`). The composer stays usable under every card. On a
+ * view-only link one card replaces all of it (`c-view-only`).
  */
 @Composable
 fun ChatComposer(
@@ -68,59 +72,49 @@ fun ChatComposer(
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
 ) {
-    val question = state.question
     Column(
-        modifier.fillMaxWidth().padding(composerRootPadding(ChatGutter)),
+        modifier.fillMaxWidth().padding(composerRootPadding(ChatGutter, top = 6.dp)),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (question != null) {
-            // Path B: the error gets its own card, the approval stands alone, the question last.
-            state.notice?.let { notice ->
-                Box(Modifier.fillMaxWidth().troupeShadow(TroupeTheme.shadows.composer, TroupeTheme.radii.XxlShape, fill = TroupeTheme.colors.card).clip(TroupeTheme.radii.XxlShape)) {
-                    NoticeDock(notice, onEvent)
-                }
-            }
-            state.permission?.let { PermissionPrompt(it, onEvent, embedded = false) }
-            QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) })
-        } else {
-            ComposerCard(busy = state.busy) {
-                state.notice?.let { NoticeDock(it, onEvent) }
-                if (state.queue.isNotEmpty()) {
-                    PromptQueuePanel(state.queue, expanded = state.queueExpanded, onEvent = onEvent)
-                }
-                state.permission?.let { PermissionPrompt(it, onEvent, embedded = true) }
-                ComposerInput(
-                    draft = state.draft,
-                    placeholder = state.placeholder,
-                    enabled = state.enabled,
-                    sending = state.sending,
-                    contentDescription = "Message",
-                    editor = editor,
-                    onDraftChange = { onEvent(ComposerEvent.DraftChanged(it)) },
-                    onSubmitShortcut = { if (state.sendMode == SendMode.Send || state.sendMode == SendMode.Queue) onEvent(ComposerEvent.Send) },
-                )
-                ComposerToolbar(
-                    onAdd = { onEvent(ComposerEvent.OpenAddSheet) },
-                    picker = state.picker,
-                    onPicker = { onEvent(ComposerEvent.Picker(it)) },
-                ) {
-                    SendButton(
-                        mode = state.sendMode,
-                        onClick = {
-                            when (state.sendMode) {
-                                SendMode.Stop -> onEvent(ComposerEvent.Stop)
-                                SendMode.Send, SendMode.Queue -> onEvent(ComposerEvent.Send)
-                                SendMode.SendDisabled -> Unit
-                            }
-                        },
-                    )
+        val viewOnly = state.viewOnly
+        if (viewOnly != null) {
+            ViewOnlyComposer(viewOnly, onEvent)
+            return@Column
+        }
+        state.permission?.let { PermissionPrompt(it, onEvent) }
+        state.question?.let { question -> QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }) }
+        if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
+        ComposerCard {
+            state.notice?.let { NoticeDock(it, onEvent) }
+            ComposerInput(
+                draft = state.draft,
+                placeholder = state.placeholder,
+                enabled = state.enabled,
+                sending = state.sending,
+                contentDescription = "Message",
+                editor = editor,
+                onDraftChange = { onEvent(ComposerEvent.DraftChanged(it)) },
+                onSubmitShortcut = { if (state.sendMode == SendMode.Send || state.sendMode == SendMode.Queue) onEvent(ComposerEvent.Send) },
+            )
+            ComposerToolbar(
+                onAdd = { onEvent(ComposerEvent.OpenAddSheet) },
+                picker = state.picker,
+                onPicker = { onEvent(ComposerEvent.Picker(it)) },
+            ) {
+                when (state.sendMode) {
+                    SendMode.Queue -> {
+                        StopButton(prominent = false, onClick = { onEvent(ComposerEvent.Stop) })
+                        QueueButton(onClick = { onEvent(ComposerEvent.Send) })
+                    }
+                    SendMode.Stop -> StopButton(prominent = true, onClick = { onEvent(ComposerEvent.Stop) })
+                    SendMode.Send, SendMode.SendDisabled -> SendButton(mode = state.sendMode, onClick = { onEvent(ComposerEvent.Send) })
                 }
             }
         }
     }
 }
 
-/** The composer's sheets. Place last in a full-screen Box so they cover the screen. */
+/** The composer's sheets and dialogs. Place last in a full-screen Box so they cover the screen. */
 @Composable
 fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
     ComposerAddSheet(
@@ -129,19 +123,29 @@ fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
         onEvent = onEvent,
     )
     ModelSheet(state.picker, onEvent = { onEvent(ComposerEvent.Picker(it)) })
+    val confirm = state.sheet as? ComposerSheet.ConfirmAlways
+    TroupePhoneModal(
+        visible = confirm != null,
+        onDismissRequest = { onEvent(ComposerEvent.CloseSheet) },
+        title = confirm?.label ?: "",
+        message = confirm?.let { alwaysAllowMessage(state.agentName, it.scope) },
+        confirmLabel = confirm?.label ?: "",
+        onConfirm = { confirm?.let { onEvent(ComposerEvent.RespondPermission(it.requestId, it.optionId)) } },
+    )
 }
 
-/** The radius-20 card: `bg-popover`, `shadow-control`, and the beam while a turn runs. */
+/** The confirm's sentence: what the agent stops asking about. */
+fun alwaysAllowMessage(agentName: String, scope: String): String =
+    "$agentName will remember this and stop asking before it does this again: $scope"
+
+/** The composer card (mockup `.cmp`): `card`, radius 22, the large shadow. */
 @Composable
-internal fun ComposerCard(busy: Boolean, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val colors = TroupeTheme.colors
-    val beam = rememberBeamAngle(busy)
+internal fun ComposerCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier
             .fillMaxWidth()
-            .troupeShadow(TroupeTheme.shadows.control, ComposerCardShape, fill = colors.popover)
-            .clip(ComposerCardShape)
-            .borderBeam(beam, colors.foreground),
+            .troupeShadow(TroupeTheme.shadows.lg, ComposerCardShape, fill = TroupeTheme.colors.card)
+            .clip(ComposerCardShape),
         content = content,
     )
 }
@@ -166,7 +170,7 @@ internal fun ComposerInput(
         Modifier
             .fillMaxWidth()
             .clickable(interactionSource = null, indication = null, enabled = enabled) { focusRequester.requestFocus() }
-            .padding(start = 16.dp, end = 14.dp, top = 11.dp, bottom = 2.dp),
+            .padding(start = 16.dp, end = 14.dp, top = 13.dp, bottom = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         editor.Content(
@@ -199,7 +203,7 @@ internal fun ComposerToolbar(
 ) {
     val focus = LocalFocusManager.current
     Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -227,38 +231,60 @@ internal fun ComposerToolbar(
 }
 
 /**
- * Send / Queue / Stop (`ComposerSendButton.tsx`): 36dp, radius 10, the composer fill with the
- * emboss, muted when disabled. The glyph swaps with a fade and a 0.96 scale over 250ms in, 150ms out.
+ * Send (mockup `.sendb`): a 36dp circle, blue with the emboss once there is something to send,
+ * muted until then. The glyph fades in with a 0.96 scale.
  */
 @Composable
 internal fun SendButton(mode: SendMode, onClick: () -> Unit, label: String = mode.label) {
-    val reduced = TroupeTheme.reducedMotion
     ComposerButton(
         onClick = onClick,
         style = ComposerButtonStyle.Primary,
         height = 36.dp,
         horizontalPadding = 0.dp,
-        shape = ControlShape,
+        shape = CircleShape,
         enabled = mode.enabled,
         contentDescription = label,
         modifier = Modifier.size(36.dp).testTag("composer-send"),
     ) {
-        AnimatedContent(
-            targetState = mode == SendMode.Stop,
-            transitionSpec = {
-                val inMs = if (reduced) 0 else TroupeDurations.FAST
-                val outMs = if (reduced) 0 else TroupeDurations.QUICK
-                (fadeIn(tween(inMs, easing = TroupeEasing.InOut)) + scaleIn(tween(inMs, easing = TroupeEasing.InOut), initialScale = 0.96f)) togetherWith
-                    fadeOut(tween(outMs, easing = TroupeEasing.InOut))
-            },
-            contentAlignment = Alignment.Center,
-            label = "send-glyph",
-        ) { stop ->
-            if (stop) {
-                Icon(TroupeIcons.Stop, contentDescription = null, modifier = Modifier.size(14.dp))
-            } else {
-                Icon(TroupeIcons.ArrowUp, contentDescription = null, modifier = Modifier.size(18.dp))
-            }
-        }
+        Icon(TroupeIcons.ArrowUp, contentDescription = null, modifier = Modifier.size(18.dp))
+    }
+}
+
+/**
+ * Stop, always reachable while a turn runs. [prominent] (no draft, `.sendb.stop`) is a
+ * `foreground` circle; beside Queue (`.c-stopn`) it is the raised neutral control.
+ */
+@Composable
+internal fun StopButton(prominent: Boolean, onClick: () -> Unit) {
+    val colors = TroupeTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .size(36.dp)
+            .pressScale(interaction, true)
+            .troupeShadow(if (prominent) TroupeShadow.None else TroupeTheme.shadows.control, CircleShape, fill = if (prominent) colors.foreground else colors.controlFill)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = SendMode.Stop.label }
+            .testTag("composer-stop"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(if (prominent) 13.dp else 12.dp).background(if (prominent) colors.background else colors.foreground, RoundedCornerShape(2.dp)))
+    }
+}
+
+/** Queue (`.c-qbtn`): the one blue action while a turn runs, labelled, with the list-plus glyph. */
+@Composable
+internal fun QueueButton(onClick: () -> Unit) {
+    ComposerButton(
+        onClick = onClick,
+        style = ComposerButtonStyle.Primary,
+        height = 36.dp,
+        horizontalPadding = 13.dp,
+        shape = CircleShape,
+        contentDescription = SendMode.Queue.label,
+        modifier = Modifier.testTag("composer-queue"),
+    ) {
+        Icon(TroupeIcons.ListPlus, contentDescription = null, modifier = Modifier.size(17.dp))
+        Text("Queue", style = TroupeTheme.typography.row, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }

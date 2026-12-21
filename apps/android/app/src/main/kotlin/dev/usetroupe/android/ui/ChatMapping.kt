@@ -13,10 +13,12 @@ import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.parseAgentBrand
 import dev.usetroupe.android.core.model.AgentBrandColor
 import dev.usetroupe.android.core.model.PermissionOptionKind
+import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.feature.chat.composer.AgentChoice
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
+import dev.usetroupe.android.feature.chat.composer.DecisionTool
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
 import dev.usetroupe.android.feature.chat.composer.ModelChoice
 import dev.usetroupe.android.feature.chat.composer.ModelListState
@@ -88,11 +90,24 @@ object ChatMapping {
         else -> PermissionKind.Other
     }
 
-    fun permission(card: PermissionCard): PermissionRequest = PermissionRequest(
+    /** The decision card for [card]; [agentName] is who is paused (`PermissionRequested`, `SessionEvents.kt`). */
+    fun permission(card: PermissionCard, agentName: String = "The agent"): PermissionRequest = PermissionRequest(
         requestId = card.requestId,
         toolTitle = card.title.ifBlank { card.toolCallId ?: "this action" },
         options = card.options.map { PermissionChoice(it.optionId, it.name, permissionKind(it.kind)) },
+        tool = decisionTool(card.kind),
+        agentName = agentName,
     )
+
+    /** ACP `ToolKind` (`WireNames.kt`) to the card's question. */
+    fun decisionTool(kind: ToolKind): DecisionTool = when (kind) {
+        ToolKind.Execute -> DecisionTool.Command
+        ToolKind.Edit -> DecisionTool.Edit
+        ToolKind.Delete -> DecisionTool.Delete
+        ToolKind.Move -> DecisionTool.Move
+        ToolKind.Fetch -> DecisionTool.Fetch
+        else -> DecisionTool.Other
+    }
 
     /** The failed-turn band: the turn's own error, else a refused send. */
     fun notice(model: TranscriptModel?, prompt: PromptState): ComposerNotice? {
