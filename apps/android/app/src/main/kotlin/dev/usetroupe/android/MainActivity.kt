@@ -9,6 +9,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -16,7 +17,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import dev.usetroupe.android.core.data.session.AppearanceMode
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.TroupeApp
@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            val dark = c.appearance.mode.collectAsStateWithLifecycle().value == AppearanceMode.Dark
+            val dark = c.appearance.mode.collectAsStateWithLifecycle().value.isDark(isSystemInDarkTheme())
             LaunchedEffect(dark) { followTheme(dark) }
             TroupeTheme(dark = dark) {
                 val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats, deviceName = c.deviceName) }

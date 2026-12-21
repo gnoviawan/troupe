@@ -201,6 +201,9 @@ object WsMethods {
         Empty.serializer(),
     )
 
+    /** Renames a project for every device (`projects.rs` `handle_update_project`). */
+    val UpdateProject = WsMethod(WsRequestType.UpdateProject, UpdateProjectPayload.serializer(), Empty.serializer())
+
     /**
      * A view-only Troupe Connect device asks the owner to let it make changes
      * (`src-tauri/src/web/ws/devices.rs` `handle_devices_request_changes`). The payload is

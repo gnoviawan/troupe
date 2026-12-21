@@ -9,11 +9,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 
-/** Light or dark (`AppearanceMode`, `types/settings.ts:64`). The web client has no "system" choice. */
+/**
+ * Light or dark (`AppearanceMode`, `types/settings.ts:64`), or [System]: follow the phone's dark
+ * theme setting. The web client has no system choice; the phone redesign does (mockup `b-settings`).
+ */
 enum class AppearanceMode(val wire: String) {
+    System("system"),
     Dark("dark"),
     Light("light"),
     ;
+
+    /** Whether to draw dark, given the phone's own dark theme setting. */
+    fun isDark(systemDark: Boolean): Boolean = when (this) {
+        System -> systemDark
+        Dark -> true
+        Light -> false
+    }
 
     companion object {
         /** Dark is the default, as on the web client (`types/settings.ts:285`). */

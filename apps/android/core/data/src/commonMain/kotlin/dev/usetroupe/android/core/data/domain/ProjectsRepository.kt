@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.ProjectList
 import dev.usetroupe.android.core.model.ProjectSummary
 import dev.usetroupe.android.core.model.SetDefaultProjectPayload
+import dev.usetroupe.android.core.model.UpdateProjectPayload
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsWatchName
@@ -55,6 +56,13 @@ data class ProjectsState(
 ) {
     val activeProject: Project? get() = projects.firstOrNull { it.id == activeProjectId }
     val selectable: List<Project> get() = projects.filter { !it.archived }
+}
+
+/** What `update_project` answered. */
+sealed interface RenameProjectResult {
+    data object Renamed : RenameProjectResult
+
+    data class Failed(val message: String?) : RenameProjectResult
 }
 
 /**
@@ -109,6 +117,17 @@ class ProjectsRepository(
         if (reply.okOrNull() != null) return SetDefaultResult.Set
         DataLog.warn("set_default_project failed: ${reply.failureLabel()}")
         return SetDefaultResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+    }
+
+    /**
+     * `update_project` with a new name (`projects.rs` `handle_update_project`). As with
+     * [setDefault], the list changes only when the `projects` watch brings it.
+     */
+    suspend fun rename(projectId: ProjectId, name: String): RenameProjectResult {
+        val reply = link.request(WsMethods.UpdateProject, UpdateProjectPayload(projectId, name = name))
+        if (reply.okOrNull() != null) return RenameProjectResult.Renamed
+        DataLog.warn("update_project failed: ${reply.failureLabel()}")
+        return RenameProjectResult.Failed(reply.failureText())
     }
 
     private fun onList(list: ProjectList) {

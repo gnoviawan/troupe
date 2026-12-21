@@ -13,6 +13,7 @@ import dev.usetroupe.android.core.model.RenameSessionReply
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionReopenOutcome
 import dev.usetroupe.android.core.model.SetDefaultProjectPayload
+import dev.usetroupe.android.core.model.UpdateProjectPayload
 import dev.usetroupe.android.core.model.SpawnAgentPayload
 import dev.usetroupe.android.core.model.TitleSource
 import dev.usetroupe.android.core.model.WatchUpdate
@@ -676,6 +677,20 @@ class ChatActionsTest : PlatformTest() {
         runCurrent()
 
         assertEquals(SetDefaultResult.Failed("not_found", "project not found"), projects.setDefault(ProjectId("gone")))
+    }
+
+    @Test
+    fun `renaming a project sends update_project with the name only`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.UpdateProject, Empty)
+        val projects = ProjectsRepository(link, backgroundScope)
+        runCurrent()
+
+        assertEquals(RenameProjectResult.Renamed, projects.rename(projId, "Proj A2"))
+        assertEquals(UpdateProjectPayload(projId, name = "Proj A2"), link.callsOf(WsRequestType.UpdateProject).single().payload)
+
+        link.refuse(WsRequestType.UpdateProject, "not_found", "project not found")
+        assertEquals(RenameProjectResult.Failed("project not found"), projects.rename(ProjectId("gone"), "x"))
     }
 
     /** `list_agents` with the fixture agent owning the fixture chat. */

@@ -191,6 +191,7 @@ class ReplyGoldenTest {
         assertEquals(RenameSessionReply(SessionId("sess-79c4aab6"), "Quick fixture chat"), renamed)
         assertEquals(DeleteSessionReply(deleted = true), roundTrip("delete_session", WsMethods.DeleteSession))
         assertEquals(Empty, roundTrip("set_default_project", WsMethods.SetDefaultProject))
+        assertEquals(Empty, roundTrip("update_project", WsMethods.UpdateProject))
         val close = reply("close_session") as WsReply.Err
         assertEquals(WsErrorCode.Unsupported, close.error.code)
         assertEquals("agent does not support session/close", close.error.message)
