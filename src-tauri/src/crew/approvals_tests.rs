@@ -148,3 +148,25 @@ fn legacy_crew_migrates_rules_under_the_existing_writer() {
     store.let_go("ana").unwrap();
     assert!(store.state().rules.is_empty());
 }
+
+#[test]
+fn recently_answered_old_requests_stay_in_the_resolved_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RequestStore::open(dir.path());
+    let mut old = request(); old.created_at = 1;
+    store.insert(old).unwrap();
+    for i in 0..55 {
+        let mut entry = request();
+        entry.request_id = format!("resolved-{i}");
+        entry.created_at = 100 + i;
+        entry.state = RequestState::AutoAllowed;
+        store.insert(entry).unwrap();
+    }
+    let before = store.view();
+    assert_eq!(before["requests"][0]["requestId"], "permission-one");
+    assert_eq!(before["requests"].as_array().unwrap().len(), 51);
+    store.answer("permission-one", Some("once".into()), None, false).unwrap();
+    let after = store.view();
+    assert_eq!(after["requests"].as_array().unwrap().len(), 50);
+    assert_eq!(after["requests"][0]["requestId"], "permission-one");
+}

@@ -48,6 +48,10 @@ pub struct ApprovalRequest {
 }
 
 impl ApprovalRequest {
+    fn resolved_at(&self) -> u64 {
+        self.answer.as_ref().map_or(self.created_at, |answer| answer.at)
+    }
+
     pub fn option(&self, kind: &str) -> Option<String> {
         self.options.iter().find(|o| o["kind"] == kind)
             .and_then(|o| o["optionId"].as_str()).map(str::to_string)
@@ -167,11 +171,12 @@ impl RequestStore {
         // Keep all pending and the newest 500 resolved entries for at most seven days.
         let mut resolved = 0;
         let cutoff = now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
+        next.requests.sort_by_key(ApprovalRequest::resolved_at);
         next.requests.reverse();
         next.requests.retain(|r| {
             if r.state == RequestState::Pending { return true; }
             resolved += 1;
-            resolved <= 500 && (resolved <= 50 || r.created_at >= cutoff)
+            resolved <= 500 && (resolved <= 50 || r.resolved_at() >= cutoff)
         });
         next.requests.reverse();
         let bytes = serde_json::to_vec(&next).map_err(|_| CrewError::Io("encoding approvals failed".into()))?;
