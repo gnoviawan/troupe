@@ -263,7 +263,7 @@ impl State {
         );
         fx.push(Effect::ReadSessionPayload {
             session_id,
-            read: PayloadRead::History(id),
+            read: PayloadRead::HistoryTail(id),
         });
     }
 
@@ -350,7 +350,59 @@ impl State {
             }
             Ok(Some(payload)) => payload,
         };
-        let Some(installed) = self.install_history(&session_id, &payload, fx) else {
+        self.install_opened(id, session_id, payload, true, fx);
+    }
+
+    /// The answer to a history open's tail read. A tail shorter than the
+    /// limit holds the whole conversation; a missing or failed tail reads the
+    /// whole payload instead.
+    pub(crate) fn on_history_tail(
+        &mut self,
+        id: OpenId,
+        outcome: Result<Option<Value>, String>,
+        fx: &mut Vec<Effect>,
+    ) {
+        let Some(open) = self.open_of(id) else {
+            return;
+        };
+        let session_id = open.session_id.clone();
+        if self.reopen_generation(&session_id) != open.generation {
+            return self.finish_open(id, None, fx);
+        }
+        let payload = match outcome {
+            Ok(Some(payload)) => payload,
+            failed => {
+                if let Err(message) = failed {
+                    fx.push(Effect::warn(
+                        "acp.openHistorySession.tailFetch",
+                        format!("Tail fetch failed for session {session_id}, falling back to full load: {message}"),
+                    ));
+                }
+                return fx.push(Effect::ReadSessionPayload {
+                    session_id,
+                    read: PayloadRead::History(id),
+                });
+            }
+        };
+        let head_anchored = payload
+            .get("messages")
+            .and_then(Value::as_array)
+            .is_none_or(|messages| messages.len() < super::window::HISTORY_TAIL_MESSAGES);
+        self.install_opened(id, session_id, payload, head_anchored, fx);
+    }
+
+    fn install_opened(
+        &mut self,
+        id: OpenId,
+        session_id: String,
+        payload: Value,
+        head_anchored: bool,
+        fx: &mut Vec<Effect>,
+    ) {
+        // The host just served this history, which is all the durability probe asks.
+        // React's read caches the payload, so its trim never probes after an open.
+        self.book.durable_history.insert(session_id.clone());
+        let Some(installed) = self.install_history(&session_id, &payload, head_anchored, fx) else {
             let message = format!("unreadable history for {session_id}");
             return self.finish_open(id, Some(HostError::new(message, None)), fx);
         };

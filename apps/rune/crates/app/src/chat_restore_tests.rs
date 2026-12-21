@@ -27,18 +27,23 @@ fn set(rt: &mut Runtime<State>, f: impl Fn(&mut State)) {
     rt.frame(now + 0.15);
 }
 
-/// The payload reads sent, by call id and chat.
-fn payload_reads(s: &State) -> Vec<(u64, String)> {
+/// The history reads of the type sent, by call id and chat.
+fn reads(s: &State, kind: WsRequestType) -> Vec<(u64, String)> {
     s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call { call, kind: WsRequestType::GetSessionPayload, payload, .. } => {
+            Command::Call { call, kind: sent, payload, .. } if *sent == kind => {
                 Some((*call, payload["sessionId"].as_str().unwrap_or_default().to_owned()))
             }
             _ => None,
         })
         .collect()
+}
+
+/// The history opens sent (each reads its tail first), by call id and chat.
+fn payload_reads(s: &State) -> Vec<(u64, String)> {
+    reads(s, WsRequestType::GetSessionPayloadTail)
 }
 
 fn read_of(s: &State, session: &str) -> Option<u64> {
@@ -49,7 +54,17 @@ fn index(s: &mut State, session: &str) {
     s.session.chat.acp.session_index.push(json!({ "id": session, "agentId": "agent-1" }).as_object().cloned().expect("a row"));
 }
 
+/// Answers an open's tail read. A tail that fails or finds nothing makes the open read the
+/// whole payload, which gets the same answer.
 fn reply(rt: &mut Runtime<State>, call: u64, result: Result<Option<Value>, WsError>) {
+    let full = reads(&rt.state, WsRequestType::GetSessionPayload).len();
+    answer(rt, call, &result);
+    if let Some(&(fallback, _)) = reads(&rt.state, WsRequestType::GetSessionPayload).get(full) {
+        answer(rt, fallback, &result);
+    }
+}
+
+fn answer(rt: &mut Runtime<State>, call: u64, result: &Result<Option<Value>, WsError>) {
     set(rt, |s| {
         s.apply(Output::Reply { call, result: result.clone() });
         s.flush_chat();

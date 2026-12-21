@@ -1,11 +1,12 @@
-//! A chat tab reopens through the model's history open (`openHistorySession`): the payload
-//! read (`get_session_payload`), the agent, then `load_session` or `resume_session`, and the
-//! end of the replay window. A switched chat's reopen follows its markers to the session the
-//! conversation continues in, so its tab moves there with the whole transcript.
+//! A chat tab reopens through the model's history open (`openHistorySession`): the tail
+//! read (`get_session_payload_tail`, the whole `get_session_payload` when it misses), the
+//! agent, then `load_session` or `resume_session`, and the end of the replay window. A
+//! switched chat's reopen follows its markers to the session the conversation continues in,
+//! so its tab moves there with the whole transcript.
 
 use client::cursor::Cursor;
 use client::ws::Command;
-use model::acp::window::PayloadRead;
+use model::acp::window::{HISTORY_TAIL_MESSAGES, PayloadRead};
 use model::acp::{Effect, Event};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -58,6 +59,10 @@ impl State {
                     let payload = json!({ "sessionId": session_id });
                     self.call(WsRequestType::GetSessionPayload, payload, Pending::Payload(Box::new(effect)));
                 }
+            }
+            Effect::ReadSessionPayload { session_id, read: PayloadRead::HistoryTail(_) } => {
+                let payload = json!({ "sessionId": session_id, "limit": HISTORY_TAIL_MESSAGES });
+                self.call(WsRequestType::GetSessionPayloadTail, payload, Pending::Payload(Box::new(effect)));
             }
             Effect::ReadSessionPayload { session_id, .. } => {
                 let payload = json!({ "sessionId": session_id });
@@ -114,7 +119,9 @@ impl State {
             }
         }
         let opened = match &effect {
-            Effect::ReadSessionPayload { session_id, read: PayloadRead::History(_) } => Some(session_id.clone()),
+            Effect::ReadSessionPayload { session_id, read: PayloadRead::History(_) | PayloadRead::HistoryTail(_) } => {
+                Some(session_id.clone())
+            }
             _ => None,
         };
         let outcome = match result {
@@ -125,10 +132,12 @@ impl State {
             }
         };
         let found = matches!(outcome, Ok(Some(_)));
-        // Paginated `get_session_payload_before` replies carry only an older slice (never
-        // a full session snapshot); cache only full `get_session_payload` replies so a
-        // page never shrinks or overwrites a cached full transcript.
+        // Pages and tails carry only a slice of the session (never a full snapshot);
+        // cache only full `get_session_payload` replies so a slice never shrinks or
+        // overwrites a cached full transcript.
+        let tail = matches!(&effect, Effect::ReadSessionPayload { read: PayloadRead::HistoryTail(_), .. });
         if !page
+            && !tail
             && let (Effect::ReadSessionPayload { session_id, .. }, Ok(Some(payload))) =
                 (&effect, &outcome)
         {

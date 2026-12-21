@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use super::types::Object;
-use super::window::{MAX_LIVE_TOOL_CALLS, MAX_LIVE_WINDOW_MESSAGES, trim_live_tool_calls};
+use super::window::{HISTORY_TAIL_MESSAGES, MAX_LIVE_TOOL_CALLS, MAX_LIVE_WINDOW_MESSAGES, PayloadRead, trim_live_tool_calls};
 use super::{Effect, Env, Event, State, step};
 use crate::Ids;
 
@@ -204,5 +204,62 @@ fn a_deleted_chat_proves_its_history_again_before_trimming() {
         state.messages["s1"].len(),
         MAX_LIVE_WINDOW_MESSAGES + 2,
         "nothing trimmed"
+    );
+}
+
+fn payload(messages: usize) -> Value {
+    let messages: Vec<Value> = (0..messages)
+        .map(|index| json!({ "id": format!("m{index}"), "role": "user", "blocks": [{ "type": "text", "text": "hi" }], "streaming": false, "timestamp": 1, "seq": index }))
+        .collect();
+    json!({ "metadata": { "id": "s1", "agentId": "agent-1", "lastSeq": messages.len() }, "messages": messages })
+}
+
+fn read(state: &mut State, read: Effect, outcome: Result<Option<Value>, String>) -> Vec<Effect> {
+    let mut ids = Counter(0);
+    let mut env = Env { now: 1_000.0, ids: &mut ids, server_history: true };
+    step(state, Event::SessionPayloadRead(read, outcome), &mut env)
+}
+
+fn payload_read(effects: Vec<Effect>) -> Effect {
+    effects
+        .into_iter()
+        .find(|effect| matches!(effect, Effect::ReadSessionPayload { .. }))
+        .expect("a payload read")
+}
+
+#[test]
+fn an_open_reads_the_tail_and_only_a_missing_tail_reads_everything() {
+    let mut state = State::default();
+    let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
+    assert!(matches!(tail, Effect::ReadSessionPayload { read: PayloadRead::HistoryTail(_), .. }), "{tail:?}");
+    let full = payload_read(read(&mut state, tail, Ok(None)));
+    assert!(matches!(full, Effect::ReadSessionPayload { read: PayloadRead::History(_), .. }), "{full:?}");
+    let fx = read(&mut state, full, Ok(Some(payload(MAX_LIVE_WINDOW_MESSAGES + 5))));
+    assert_eq!(probes(&fx), 0, "the open's own read already proved the history durable");
+    assert_eq!(state.messages["s1"].len(), MAX_LIVE_WINDOW_MESSAGES, "the window trimmed at once");
+}
+
+#[test]
+fn a_tail_opens_the_chat_without_the_whole_payload() {
+    let mut state = State::default();
+    let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
+    let fx = read(&mut state, tail, Ok(Some(payload(HISTORY_TAIL_MESSAGES))));
+    assert_eq!(probes(&fx), 0, "a tail that answered needs no second read");
+    let ids: Vec<&str> = state.messages["s1"].iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids.len(), HISTORY_TAIL_MESSAGES);
+    assert_eq!((ids[0], ids[HISTORY_TAIL_MESSAGES - 1]), ("m0", "m49"));
+}
+
+#[test]
+fn a_full_tail_keeps_a_turn_its_window_cut_into() {
+    let mut state = State::default();
+    let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
+    let mut page = payload(HISTORY_TAIL_MESSAGES);
+    page["messages"][0] = json!({ "id": "cut-prompt", "role": "user", "blocks": [], "streaming": false, "timestamp": 1, "seq": 0 });
+    page["messages"][1] = json!({ "id": "reply", "role": "agent", "blocks": [{ "type": "text", "text": "the answer" }], "streaming": false, "timestamp": 1, "seq": 1 });
+    read(&mut state, tail, Ok(Some(page)));
+    assert!(
+        state.messages["s1"].iter().any(|m| m.id == "reply"),
+        "a window that starts mid-turn is not read as a hidden turn"
     );
 }
