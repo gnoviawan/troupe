@@ -91,7 +91,7 @@ class SubagentAndDiffMappingTest {
 
         val diff = DiffMapping.file(WorkMapping.toolCalls(model), WorkFixtures.CWD, path)!!
 
-        assertEquals(2, diff.edits.size)
+        assertEquals(listOf("@@ -1,2 +1,2 @@", "@@ -1,2 +1,3 @@"), diff.edits.map { it.single().header })
         assertEquals(1, diff.missing)
         assertEquals(1 to 1, diff.position to diff.total)
         assertNull(DiffMapping.file(WorkMapping.toolCalls(model), WorkFixtures.CWD, "/elsewhere.ts"))

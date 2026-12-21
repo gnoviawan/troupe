@@ -45,6 +45,17 @@ class EventGoldenTest {
     }
 
     @Test
+    fun backgroundCommandsEvent() {
+        val update = event("background_commands") as SessionEvent.BackgroundCommandsUpdated
+        assertEquals(AgentId("agent-fixture"), update.agentId)
+        assertEquals(3L, update.revision)
+        assertEquals(listOf("toolu_fixture", "toolu_fixture_2"), update.commands.map { it.toolCallId })
+        assertEquals(BackgroundCommandState.Running, update.commands[0].state)
+        assertEquals(BackgroundCommandState.Ended, update.commands[1].state)
+        assertEquals(1763884860000L, update.commands[1].endedAtMs)
+    }
+
+    @Test
     fun authEvents() {
         assertEquals(SessionEvent.AuthRequired, event("auth_required"))
         val challenge = (event("authChallenge") as SessionEvent.AuthChallengeReceived).challenge

@@ -23,12 +23,14 @@ fun WorkFake.activity(): Pair<TurnActivityItem, ParentTurn>? {
 }
 
 /**
- * Realistic work states for previews and screenshot tests, mirroring the PWA captures
- * (`09-plan-expanded`, `12a-busy-dock-plan-changes-pill`, `13a-subagents-running`,
- * `13b-subagents-sheet`). Every transcript runs the real grouping pipeline.
+ * Work states for previews and screenshot tests, written from the mockup screens (`chat-working`,
+ * `d-plan`, `d-subagents`, `d-background`, `d-failed-turn`, `d-long-turn`, `d-subagent-detail`).
+ * Every transcript runs the real grouping pipeline.
  */
 object WorkFakes {
     const val NOW = 1_766_140_000_000L
+    const val AGENT = "Claude Code"
+    const val CHAT_TITLE = "Fix the flaky login test"
 
     private fun turn(messages: List<WorkMessage>, tools: List<WorkToolCall>, active: Boolean): List<TurnTimelineItem> =
         groupTurnActivity(consolidateThoughtGroups(buildTimeline(messages, tools)), active)
@@ -37,241 +39,392 @@ object WorkFakes {
         pairs.forEach { (k, v) -> put(k, JsonPrimitive(v)) }
     }
 
-    private fun lines(prefix: String, count: Int) = (1..count).joinToString("\n") { "$prefix $it" }
-
-    // Plan (09, 12a).
-    val planEntries = listOf(
-        PlanItem("Read the auth module", PlanStatus.Completed, PlanPriority.High),
-        PlanItem("Add the token store", PlanStatus.Completed, PlanPriority.High),
-        PlanItem("Wire the session refresh", PlanStatus.Completed, PlanPriority.Medium),
-        PlanItem("Cover login with tests", PlanStatus.InProgress, PlanPriority.Medium),
-        PlanItem("Update the changelog", PlanStatus.Pending, PlanPriority.Low),
+    private fun read(id: String, path: String, start: Long, end: Long, seq: Long) = WorkToolCall(
+        toolCallId = id,
+        title = "Read ${path.substringAfterLast('/')}",
+        kind = ToolKind.Read,
+        status = ToolCallStatus.Completed,
+        rawInput = input("file_path" to path),
+        locations = listOf(ToolCallLocation(path)),
+        timestamp = start,
+        observedEndedAt = end,
+        seq = seq,
     )
 
-    // 12a: a running turn that created 1 file and edited 2, +17 −2.
-    private val dockUser = WorkMessage.text("u-dock", MessageRole.User, "[DOCK] [DURATION:120] Add login tests and refresh-token handling", NOW - 42_000, 1)
-
-    private val createTest = WorkToolCall(
-        toolCallId = "e-create",
-        title = "Write session.test.ts",
-        kind = ToolKind.Edit,
-        status = ToolCallStatus.Completed,
-        content = listOf(ToolCallContent.Diff("src/auth/session.test.ts", null, lines("expect(refresh()).toBe", 12))),
-        locations = listOf(ToolCallLocation("src/auth/session.test.ts")),
-        timestamp = NOW - 38_000,
-        seq = 2,
+    private fun command(id: String, command: String, start: Long, end: Long?, seq: Long, output: String, exit: Int?) = WorkToolCall(
+        toolCallId = id,
+        title = command,
+        kind = ToolKind.Execute,
+        status = when {
+            end == null -> ToolCallStatus.InProgress
+            exit == 0 -> ToolCallStatus.Completed
+            else -> ToolCallStatus.Failed
+        },
+        rawInput = input("command" to command),
+        terminalOutput = output,
+        terminalExitCode = exit,
+        timestamp = start,
+        observedEndedAt = end,
+        seq = seq,
     )
 
-    private val editStore = WorkToolCall(
-        toolCallId = "e-store",
-        title = "Edit token-store.ts",
-        kind = ToolKind.Edit,
-        status = ToolCallStatus.Completed,
-        content = listOf(
-            ToolCallContent.Diff(
-                "src/auth/token-store.ts",
-                "export class TokenStore {\n  get() { return this.token }\n}",
-                "export class TokenStore {\n  get() { return this.token }\n  refresh() { return this.client.refresh() }\n  clear() { this.token = null }\n  expiresAt() { return this.exp }\n}",
-            ),
-        ),
-        locations = listOf(ToolCallLocation("src/auth/token-store.ts", 3)),
-        timestamp = NOW - 34_000,
-        seq = 3,
+    // ---- chat-working: "Fix the flaky login test", 1m 12s in --------------------------------
+
+    val loginPlan = listOf(
+        PlanItem("Find why the login test is flaky", PlanStatus.Completed),
+        PlanItem("Wait for the session cookie instead of a fixed sleep", PlanStatus.Completed),
+        PlanItem("Run the login test 20 times in a row", PlanStatus.InProgress),
+        PlanItem("Explain what changed and why", PlanStatus.Pending),
     )
 
-    private val editSession = WorkToolCall(
-        toolCallId = "e-session",
-        title = "Edit session.ts",
-        kind = ToolKind.Edit,
+    private val loginUser = WorkMessage.text(
+        "u-login",
+        MessageRole.User,
+        "The login test fails one run in five. Can you find out why?",
+        NOW - 73_000,
+        1,
+    )
+
+    private val loginNarration = WorkMessage.text(
+        "a-login",
+        MessageRole.Agent,
+        "The test waits for the redirect with a fixed 500 ms sleep. On a slow run the session cookie " +
+            "lands later, so the assertion reads the old page.",
+        NOW - 72_500,
+        2,
+    )
+
+    private const val SPEC = "tests/e2e/login.spec.ts"
+    private const val HELPER = "tests/e2e/helpers/wait-for-session.ts"
+
+    private val readSpec = read("r-spec", SPEC, NOW - 72_000, NOW - 71_000, 3)
+
+    val searchSleep = WorkToolCall(
+        toolCallId = "q-sleep",
+        title = "Search waitForTimeout",
+        kind = ToolKind.Search,
         status = ToolCallStatus.Completed,
-        content = listOf(
-            ToolCallContent.Diff(
-                "src/auth/session.ts",
-                "import { login } from './api'\nconst session = login()\nexport default session",
-                "import { login } from './api'\nimport { TokenStore } from './token-store'\nconst store = new TokenStore()\nexport default store",
-            ),
-        ),
-        locations = listOf(ToolCallLocation("src/auth/session.ts", 2)),
-        timestamp = NOW - 30_000,
+        rawInput = input("pattern" to "waitForTimeout"),
+        content = listOf(ToolCallContent.Content(ContentBlock.Text("$SPEC:22\ntests/e2e/signup.spec.ts:31\ntests/e2e/checkout.spec.ts:41"))),
+        timestamp = NOW - 70_000,
+        observedEndedAt = NOW - 68_000,
         seq = 4,
     )
 
-    private val dockNarration = WorkMessage.text(
-        "a-dock",
-        MessageRole.Agent,
-        "The token store now refreshes on expiry and the session reads from it. I added a test file " +
-            "for login and refresh, and I am running it next to check the retry path and the logout " +
-            "case before I touch the changelog.",
-        NOW - 20_000,
-        5,
-        streaming = true,
+    private val specBefore = listOf(
+        "import { test, expect } from '@playwright/test'",
+        "",
+        "test('signs in', async ({ page }) => {",
+        "  await page.goto('/login')",
+        "  await page.fill('#email', 'ada@example.com')",
+        "  await page.click('button[type=submit]')",
+        "  await page.waitForTimeout(500)",
+        "  await expect(page).toHaveURL('/dashboard')",
+        "})",
     )
 
-    val dockFiles = listOf(
-        ChangedFile("src/auth/session.test.ts", "src/auth", added = 12, status = ChangedFileStatus.Untracked),
-        ChangedFile("src/auth/token-store.ts", "src/auth", added = 3, status = ChangedFileStatus.Modified),
-        ChangedFile("src/auth/session.ts", "src/auth", added = 2, removed = 2, status = ChangedFileStatus.Modified),
+    private val specAfter = specBefore.take(6) + listOf(
+        "  // Wait for the session cookie, not a fixed time.",
+        "  await waitForSession(page, {",
+        "    cookie: 'session',",
+        "    timeout: 10_000,",
+        "  })",
+        "  const cookies = await page.context().cookies()",
+        "  expect(cookies.some((c) => c.name === 'session')).toBe(true)",
+        "  await page.waitForURL('/dashboard')",
+        "  await expect(page.getByRole('heading')).toHaveText('Dashboard')",
+        "  await page.waitForLoadState('networkidle')",
+        "  await expect(page.getByText('Signed in')).toBeVisible()",
+        "  await page.screenshot({ path: 'signed-in.png' })",
+    ) + specBefore.drop(7)
+
+    val editSpec = WorkToolCall(
+        toolCallId = "e-spec",
+        title = "Edit login.spec.ts",
+        kind = ToolKind.Edit,
+        status = ToolCallStatus.Completed,
+        content = listOf(ToolCallContent.Diff(SPEC, specBefore.joinToString("\n"), specAfter.joinToString("\n"))),
+        locations = listOf(ToolCallLocation(SPEC, 7)),
+        timestamp = NOW - 62_000,
+        observedEndedAt = NOW - 61_000,
+        seq = 5,
     )
 
-    val busyDock = WorkFake(
-        state = ChatWorkUiState(
-            plan = PlanUiState(planEntries),
-            rail = StatusRailUiState(changes = ChangesUiState(files = dockFiles, canDiscard = true, turnActive = true, hasNew = true)),
-            nowMs = NOW,
+    val createHelper = WorkToolCall(
+        toolCallId = "e-helper",
+        title = "Write wait-for-session.ts",
+        kind = ToolKind.Edit,
+        status = ToolCallStatus.Completed,
+        content = listOf(ToolCallContent.Diff(HELPER, null, "export const waitForSession = (page, o) => page.waitForFunction(() => document.cookie.includes(o.cookie), o)")),
+        locations = listOf(ToolCallLocation(HELPER)),
+        timestamp = NOW - 58_000,
+        observedEndedAt = NOW - 57_500,
+        seq = 6,
+    )
+
+    private val runLogin = command("x-login", "bun test login", NOW - 48_000, null, 7, "Running tests 3/4", null)
+
+    val loginFiles = listOf(
+        ChangedFile(SPEC, "tests/e2e", added = 12, removed = 1, status = ChangedFileStatus.Modified, unseen = true),
+        ChangedFile(HELPER, "tests/e2e/helpers", added = 1, status = ChangedFileStatus.Added, unseen = true),
+    )
+
+    private val finder = SubagentRowState(
+        "s-sleep",
+        "Find other tests that sleep",
+        SubagentStatus.Running,
+        detail = "Reading signup.spec.ts",
+        elapsedMs = 32_000,
+        canStop = true,
+    )
+
+    private val working = ChatWorkUiState(
+        plan = loginPlan,
+        status = StripStatus.Working("Running bun test login", sinceMs = NOW - 48_000),
+        subagents = listOf(finder),
+        changes = ChangesUiState(files = loginFiles),
+        agentName = AGENT,
+        nowMs = NOW,
+    )
+
+    val chatWorking = WorkFake(
+        state = working,
+        items = turn(listOf(loginUser, loginNarration), listOf(readSpec, searchSleep, editSpec, createHelper, runLogin), active = true),
+    )
+
+    // ---- d-subagents: one running, two done ----------------------------------------------
+
+    val subagentsSheet = working.copy(
+        subagents = listOf(
+            finder,
+            SubagentRowState("s-ci", "Check CI history for the flake", SubagentStatus.Done, detail = "Failed 6 of 30 runs", elapsedMs = 65_000),
+            SubagentRowState("s-cookie", "Read how the cookie is set", SubagentStatus.Done, detail = "Set after the redirect", elapsedMs = 41_000),
         ),
-        items = turn(listOf(dockUser, dockNarration), listOf(createTest, editStore, editSession), active = true),
     )
 
-    val planExpanded = busyDock.copy(
-        state = busyDock.state.copy(plan = PlanUiState(planEntries, defaultCollapsed = false), rail = StatusRailUiState()),
+    // ---- d-background: a dev server and a finished test run --------------------------------
+
+    val backgroundCommands = listOf(
+        BackgroundCommand("x-dev", "Dev server", "bun run dev", NOW - 12 * 60_000, BackgroundCommandState.Running),
+        BackgroundCommand("x-auth", "Auth tests", "bun test src/auth", NOW - 3 * 60_000 - 2_310, BackgroundCommandState.Ended, NOW - 3 * 60_000),
     )
 
-    // 13a / 13b: two background reviewers running.
-    private val reviewUser = WorkMessage.text("u-review", MessageRole.User, "[SUBAGENTS:60] Review the auth module with two reviewers", NOW - 12_000, 1)
-
-    private val reviewNarration = WorkMessage.text("a-review", MessageRole.Agent, "I will run two reviewers in the background.", NOW - 11_000, 2)
-
-    private fun reviewer(id: String, title: String, detail: String, seq: Long) = WorkToolCall(
-        toolCallId = id,
-        title = title,
-        kind = ToolKind.Other,
-        status = ToolCallStatus.InProgress,
-        timestamp = NOW - 10_000,
-        seq = seq,
-        subagent = SubagentInfo(
-            title = title,
-            activity = SubagentActivity.Running,
-            canStop = true,
-            startedAt = NOW - 10_000,
-            detail = detail,
-        ),
-    )
-
-    private val reviewStore = reviewer("s-store", "Review the store", "Read chat.ts · 3 tools", 3)
-    private val reviewHost = reviewer("s-host", "Review the host", "Read client.rs · 2 tools", 4)
-
-    private fun subagentsFake(nowMs: Long, store: WorkToolCall, host: WorkToolCall): WorkFake {
-        val calls = listOf(store, host)
-        return WorkFake(
-            state = ChatWorkUiState(
-                rail = StatusRailUiState(
-                    subagents = calls.map { subagentRowState(it, SubagentStatus.Running, nowMs) },
-                ),
-                nowMs = nowMs,
+    val backgroundSheet = working.copy(
+        background = listOf(
+            BackgroundRow(
+                backgroundCommands[0],
+                output = "\$ vite\n✓ Ready on http://localhost:5173\nGET /login 200 in 18 ms\nGET /dashboard 200 in 41 ms",
             ),
-            items = turn(listOf(reviewUser, reviewNarration), calls, active = true),
+            BackgroundRow(
+                backgroundCommands[1],
+                output = "bun test v1.3.4\n✓ session.test.ts (9)\n✓ cookie.test.ts (5)\n14 pass · 0 fail · exit 0 [2.31s]",
+                exitCode = 0,
+            ),
+        ),
+    )
+
+    // ---- d-failed-turn: lint fails after the edit -----------------------------------------
+
+    val failedLint = command(
+        "x-lint",
+        "bun run lint",
+        NOW - 45_000,
+        NOW - 42_000,
+        6,
+        "\$ eslint tests\n$HELPER\n  1:14  error  Missing return type on function\n\n✖ 1 problem (1 error, 0 warnings)\nerror: script \"lint\" exited with code 1",
+        1,
+    )
+
+    private val failedReply = WorkMessage.text(
+        "a-lint",
+        MessageRole.Agent,
+        "Lint failed after my edit, so I stopped before running the tests.",
+        NOW - 40_000,
+        7,
+    )
+
+    val failedTurn = WorkFake(
+        state = working.copy(
+            plan = loginPlan.mapIndexed { i, e -> if (i == 1) e.copy(status = PlanStatus.InProgress) else if (i > 1) e.copy(status = PlanStatus.Pending) else e },
+            status = StripStatus.Failed("bun run lint failed"),
+            subagents = emptyList(),
+        ),
+        items = turn(
+            listOf(loginUser.copy(timestamp = NOW - 140_000), failedReply),
+            listOf(
+                readSpec.copy(timestamp = NOW - 139_000, observedEndedAt = NOW - 138_000),
+                editSpec.copy(seq = 4),
+                createHelper.copy(seq = 5),
+                failedLint,
+            ),
+            active = false,
+        ).map { if (it is TurnActivityItem) it.copy(durationMs = 100_000) else it },
+    )
+
+    // ---- d-long-turn: a folded earlier turn, then 4m 10s of work summed up -------------------
+
+    private const val LONG_START = NOW - 260_000
+
+    private val earlierTurn: Pair<List<WorkMessage>, List<WorkToolCall>> = run {
+        val user = WorkMessage.text("u-where", MessageRole.User, "Where does the theme live?", LONG_START - 60_000, 1)
+        val reads = (1..6).map { i -> read("r-theme-$i", "src/theme/part$i.ts", LONG_START - 58_000 + i * 5_000L, LONG_START - 57_000 + i * 5_000L, 1L + i) }
+        val reply = WorkMessage.text("a-where", MessageRole.Agent, "The theme lives in src/theme, and the settings page reads it from theme-store.ts.", LONG_START - 22_000, 8)
+        listOf(user, reply) to reads
+    }
+
+    private val folders = listOf("src/settings", "src/theme", "src/app", "src/lib", "src/hooks", "src/styles", "tests/unit")
+
+    private fun restoredEdit(id: String, path: String, added: Int, removed: Int, start: Long, seq: Long) = WorkToolCall(
+        toolCallId = id,
+        title = "Edit ${path.substringAfterLast('/')}",
+        kind = ToolKind.Edit,
+        status = ToolCallStatus.Completed,
+        rawInput = input("file_path" to path),
+        locations = listOf(ToolCallLocation(path)),
+        diffStat = LineStat(added, removed),
+        timestamp = start,
+        observedEndedAt = start + 1_000,
+        seq = seq,
+    )
+
+    val longTurn: WorkFake = run {
+        val user = WorkMessage.text(
+            "u-dark",
+            MessageRole.User,
+            "Add a dark mode switch to the settings page, and keep the choice after a reload.",
+            LONG_START,
+            20,
+        )
+        val thought = WorkMessage.text(
+            "t-dark",
+            MessageRole.Thought,
+            "The theme store already has a **mode** field. Read the settings page and the store first.",
+            LONG_START + 1_000,
+            21,
+        )
+        // Reads 0:09 to 1:57, edits 1:58 to 3:31, commands 3:32 to 4:13.
+        val reads = (0 until 44).map { i ->
+            val start = LONG_START + 9_000 + i * 2_500L
+            read("r-dark-$i", "${folders[i % folders.size]}/file$i.ts", start, start + 1_000, 22L + i)
+        }
+        val editsStart = LONG_START + 118_000
+        val edits = listOf(
+            restoredEdit("e-page", "src/settings/settings-page.tsx", 49, 9, editsStart, 70),
+            restoredEdit("e-store", "src/theme/theme-store.ts", 34, 3, editsStart + 46_000, 71),
+            restoredEdit("e-css", "src/settings/settings.css", 3, 0, editsStart + 92_000, 72),
+        )
+        val commandsStart = LONG_START + 212_000
+        val commands = listOf(
+            command("x-tsc", "bun x tsc --noEmit", commandsStart, commandsStart + 24_000, 73, "", 0),
+            command("x-lint-ok", "bun run lint", commandsStart + 25_000, commandsStart + 41_000, 74, "", 0),
+        )
+        val reply = WorkMessage.text(
+            "a-dark",
+            MessageRole.Agent,
+            "Settings now has a Dark mode switch. The choice is saved, so a reload keeps it. I haven't run the tests yet.",
+            LONG_START + 250_000,
+            80,
+        )
+        val (earlierMessages, earlierReads) = earlierTurn
+        val items = turn(earlierMessages + listOf(user, thought, reply), earlierReads + reads + edits + commands, active = false)
+        val activities = items.filterIsInstance<TurnActivityItem>()
+        WorkFake(
+            state = ChatWorkUiState(
+                changes = ChangesUiState(
+                    files = listOf(
+                        ChangedFile("src/settings/settings-page.tsx", "src/settings", 49, 9, ChangedFileStatus.Modified),
+                        ChangedFile("src/theme/theme-store.ts", "src/theme", 34, 3, ChangedFileStatus.Modified),
+                        ChangedFile("src/settings/settings.css", "src/settings", 3, 0, ChangedFileStatus.Modified),
+                    ),
+                ),
+                agentName = AGENT,
+                nowMs = NOW,
+            ),
+            items = items.map { item ->
+                when (item) {
+                    activities.first() -> (item as TurnActivityItem).copy(durationMs = 38_000)
+                    activities.last() -> (item as TurnActivityItem).copy(durationMs = 250_000)
+                    else -> item
+                }
+            },
         )
     }
 
-    val subagentsRunning = subagentsFake(NOW - 2_000, reviewStore, reviewHost)
+    // ---- d-subagent-detail: the finder as a chat of its own ---------------------------------
 
-    val subagentsSheet = subagentsFake(
-        NOW,
-        reviewStore.copy(subagent = reviewStore.subagent?.copy(detail = "Read chat.ts · 4 tools")),
-        reviewHost.copy(subagent = reviewHost.subagent?.copy(detail = "Read client.rs · 3 tools")),
+    val subagentDetail: WorkFake = run {
+        val start = NOW - 32_000
+        val prompt = WorkMessage.text(
+            "u-finder",
+            MessageRole.User,
+            "Search tests/ for other tests that use waitForTimeout or a fixed sleep. List each file and line, " +
+                "and say if it waits for a redirect. Don't edit anything.",
+            start,
+            1,
+        )
+        val search = searchSleep.copy(
+            toolCallId = "q-finder",
+            content = listOf(ToolCallContent.Content(ContentBlock.Text((1..7).joinToString("\n") { "tests/e2e/spec$it.ts:$it" }))),
+            timestamp = start + 1_000,
+            observedEndedAt = start + 3_000,
+            seq = 2,
+        )
+        val calls = listOf(
+            search,
+            read("r-checkout", "tests/e2e/checkout.spec.ts", start + 4_000, start + 5_000, 3),
+            read("r-profile", "tests/e2e/profile.spec.ts", start + 6_000, start + 7_000, 4),
+            read("r-signup", "tests/e2e/signup.spec.ts", NOW - 4_000, NOW - 4_000, 6).copy(status = ToolCallStatus.InProgress, observedEndedAt = null),
+        )
+        val note = WorkMessage.text(
+            "a-finder",
+            MessageRole.Agent,
+            "So far 2 of 7 hits wait for a redirect: checkout.spec.ts:41 and profile.spec.ts:18. The rest sleep before an animation.",
+            start + 8_000,
+            5,
+            streaming = false,
+        )
+        WorkFake(
+            state = ChatWorkUiState(
+                status = StripStatus.Working("Reading signup.spec.ts", sinceMs = NOW - 4_000),
+                parent = CHAT_TITLE,
+                agentName = AGENT,
+                nowMs = NOW,
+            ),
+            items = turn(listOf(prompt, note), calls, active = true),
+        )
+    }
+
+    // ---- Empty sheet tabs -----------------------------------------------------------------
+
+    val emptyWork = ChatWorkUiState(status = StripStatus.Working("Thinking", sinceMs = NOW - 3_000), agentName = AGENT, nowMs = NOW)
+
+    // ---- Single cards ---------------------------------------------------------------------
+
+    val commandDone = command(
+        "x-tests",
+        "bun test src/auth",
+        NOW - 66_000,
+        NOW - 63_600,
+        3,
+        "bun test v1.3.4\n\nsrc/auth/session.test.ts:\n✓ logs in [4.12ms]\n✓ refreshes an expired token [1.88ms]\n✓ clears on logout [0.41ms]\n\n 3 pass\n 0 fail\nRan 3 tests across 1 file. [182.00ms]",
+        0,
     )
 
-    // A finished turn: 1m 5s, the reply below, the activity folded.
-    private val doneUser = WorkMessage.text("u-done", MessageRole.User, "Run the auth tests", NOW - 70_000, 1)
-    private val doneThought = WorkMessage.text("t-done", MessageRole.Thought, "The suite lives under **src/auth**. Run it with `bun test` first.", NOW - 69_000, 2)
-
-    private val runTests = WorkToolCall(
-        toolCallId = "x-tests",
-        title = "bun test src/auth",
-        kind = ToolKind.Execute,
-        status = ToolCallStatus.Completed,
-        rawInput = input("command" to "bun test src/auth"),
-        terminalOutput = "bun test v1.3.4\n\nsrc/auth/session.test.ts:\n✓ logs in [4.12ms]\n✓ refreshes an expired token [1.88ms]\n✓ clears on logout [0.41ms]\n\n 3 pass\n 0 fail\nRan 3 tests across 1 file. [182.00ms]",
-        terminalExitCode = 0,
-        timestamp = NOW - 66_000,
-        observedEndedAt = NOW - 63_600,
-        seq = 3,
+    val runningCommand = command(
+        "x-dev",
+        "bun run dev",
+        NOW - 75_000,
+        null,
+        3,
+        "\$ vite\n  VITE v6.0.3  ready in 412 ms\n  ➜  Local:   http://localhost:5173/",
+        null,
     )
 
-    private val readSession = WorkToolCall(
-        toolCallId = "r-session",
-        title = "Read session.ts",
-        kind = ToolKind.Read,
-        status = ToolCallStatus.Completed,
-        rawInput = input("file_path" to "src/auth/session.ts"),
-        locations = listOf(ToolCallLocation("src/auth/session.ts")),
-        timestamp = NOW - 64_000,
-        seq = 4,
-    )
-
-    private val doneReply = WorkMessage.text("a-done", MessageRole.Agent, "All 3 auth tests pass.", NOW - 5_000, 6)
-
-    val turnDone = WorkFake(
-        state = ChatWorkUiState(nowMs = NOW),
-        items = turn(listOf(doneUser, doneThought, doneReply), listOf(runTests, editStore.copy(seq = 4), readSession.copy(seq = 5)), active = false)
-            .let { items ->
-                // Pin the timing the PWA would show: started at the first item, ended at the reply.
-                items.map { if (it is TurnActivityItem) it.copy(durationMs = 65_000) else it }
-            },
-    )
-
-    // A turn that ended on a failed command: folded, "needs attention".
-    val failedCommand = WorkToolCall(
-        toolCallId = "x-lint",
-        title = "bun run lint",
-        kind = ToolKind.Execute,
-        status = ToolCallStatus.Failed,
-        rawInput = input("command" to "bun run lint"),
-        terminalOutput = "src/auth/session.ts:4:7 lint/style/useConst\n  × This let declares a variable that is only assigned once.\n\nFound 1 error.",
-        terminalExitCode = 1,
-        timestamp = NOW - 9_000,
-        observedEndedAt = NOW - 7_800,
-        seq = 3,
-    )
-
-    val turnAttention = WorkFake(
-        state = ChatWorkUiState(nowMs = NOW),
-        items = turn(
-            listOf(WorkMessage.text("u-lint", MessageRole.User, "Lint the auth module", NOW - 10_000, 1)),
-            listOf(failedCommand),
-            active = false,
-        ).map { if (it is TurnActivityItem) it.copy(durationMs = 4_000) else it },
-    )
-
-    // A long turn: 45 reads, so the step window hides the first 5.
-    val turnLong = WorkFake(
-        state = ChatWorkUiState(nowMs = NOW),
-        items = turn(
-            listOf(
-                WorkMessage.text("u-long", MessageRole.User, "Map the repo", NOW - 200_000, 1),
-                WorkMessage.text("a-long-0", MessageRole.Agent, "Reading every module first.", NOW - 199_000, 2),
-            ) + (1..44).map { i ->
-                WorkMessage.text("a-long-$i", MessageRole.Agent, "Module $i read.", NOW - 199_000 + i * 2_000L + 1_000, 3L + i * 2 + 1)
-            },
-            (1..44).map { i ->
-                readSession.copy(toolCallId = "r-$i", rawInput = input("file_path" to "src/mod$i.ts"), seq = 3L + i * 2, timestamp = NOW - 199_000 + i * 2_000L)
-            },
-            active = true,
-        ),
-    )
-
-    // Single cards.
-    val runningCommand = runTests.copy(
-        toolCallId = "x-dev",
-        title = "bun run dev",
-        status = ToolCallStatus.InProgress,
-        rawInput = input("command" to "bun run dev"),
-        terminalOutput = "\$ vite\n  VITE v6.0.3  ready in 412 ms\n  ➜  Local:   http://localhost:5173/",
-        terminalExitCode = null,
-        observedEndedAt = null,
-        timestamp = NOW - 75_000,
-    )
-
-    val commandDone = runTests
-    val readCall = readSession
-    val editCall = editStore
-    val createCall = createTest
-
-    val backgroundCommands = listOf(
-        BackgroundCommand("x-dev", "Dev server", "bun run dev", NOW - 75_000, BackgroundCommandState.Running),
-        BackgroundCommand("x-watch", "Type check", "bun x tsc --watch --noEmit", NOW - 140_000, BackgroundCommandState.Ended, NOW - 20_000),
-        BackgroundCommand("x-build", "Build", "bun run build", NOW - 300_000, BackgroundCommandState.Ended, NOW - 252_000),
-    )
+    val readCall = readSpec
+    val editCall = editSpec
+    val createCall = createHelper
+    val failedCommand = failedLint
+    val searchCall = searchSleep
 
     val thoughtsStreaming = listOf(
         WorkMessage.text(
@@ -287,72 +440,17 @@ object WorkFakes {
 
     val thoughtsSettled = thoughtsStreaming.map { it.copy(streaming = false) }
 
-    // Status sheets.
-    private val manyFiles = dockFiles + listOf(
-        ChangedFile("src/auth/api.ts", "src/auth", added = 8, removed = 1, status = ChangedFileStatus.Modified),
-        ChangedFile("src/auth/legacy.ts", "src/auth", removed = 42, status = ChangedFileStatus.Deleted),
-        ChangedFile("src/auth/types.ts", "src/auth/models", status = ChangedFileStatus.Renamed),
-    )
-
-    val changesRows = ChatWorkUiState(
-        rail = StatusRailUiState(changes = ChangesUiState(files = manyFiles, canDiscard = true)),
-        nowMs = NOW,
-    )
-
-    val changesLoading = ChatWorkUiState(rail = StatusRailUiState(changes = ChangesUiState(phase = ChangesPhase.Loading)), nowMs = NOW)
-
-    val changesEmpty = ChatWorkUiState(rail = StatusRailUiState(changes = ChangesUiState()), nowMs = NOW)
-
-    val changesError = ChatWorkUiState(
-        rail = StatusRailUiState(
-            changes = ChangesUiState(files = dockFiles, error = "fatal: not a git repository (or any of the parent directories): .git", gitFailed = true),
-        ),
-        nowMs = NOW,
-    )
-
-    val changesConfirm = ChatWorkUiState(
-        rail = StatusRailUiState(changes = ChangesUiState(files = dockFiles, canDiscard = true)),
-        nowMs = NOW,
-    )
-
-    val changesDiscarding = ChatWorkUiState(
-        rail = StatusRailUiState(changes = ChangesUiState(files = dockFiles, canDiscard = true, discarding = true)),
-        nowMs = NOW,
-    )
-
-    val background = ChatWorkUiState(rail = StatusRailUiState(backgroundCommands = backgroundCommands), nowMs = NOW)
-
-    /** All three segments: 3 subagents (1 failed), 1 running command, 3 changed files with new ones. */
-    val railAll = ChatWorkUiState(
-        rail = StatusRailUiState(
-            subagents = listOf(
-                SubagentRowState("s-1", "Review the store", SubagentStatus.Running, detail = "Read chat.ts · 3 tools", elapsedMs = 8_000, canStop = true),
-                SubagentRowState("s-2", "Review the host", SubagentStatus.Done, detail = "6 tools", elapsedMs = 41_000),
-                SubagentRowState("s-3", "Check the docs", SubagentStatus.Failed, detail = "Rate limited", detailFailed = true, elapsedMs = 3_000),
-            ),
-            waitingBackground = 1,
-            backgroundCommands = backgroundCommands.take(1),
-            changes = ChangesUiState(files = dockFiles, hasNew = true),
-        ),
-        nowMs = NOW,
-    )
-
-    val planWithDetail = PlanUiState(
-        planEntries.mapIndexed { i, entry ->
-            if (i == 3) entry.copy(detail = "Cover the expired-token retry and the logout race; mock the refresh endpoint.") else entry
-        },
-        defaultCollapsed = false,
-    )
-
-    /** Content with an unknown block, for the expanded card's text result. */
-    val searchCall = WorkToolCall(
-        toolCallId = "q-refresh",
-        title = "Search refresh(",
-        kind = ToolKind.Search,
-        status = ToolCallStatus.Completed,
-        rawInput = input("pattern" to "refresh("),
-        content = listOf(ToolCallContent.Content(ContentBlock.Text("src/auth/token-store.ts:3\nsrc/auth/session.ts:12\nsrc/api/client.ts:88"))),
-        timestamp = NOW - 50_000,
-        observedEndedAt = NOW - 49_700,
-    )
+    /** Two subagents launched together, for the transcript's subagent group. */
+    val reviewers: List<WorkToolCall> = listOf("Review the store" to "Read chat.ts · 3 tools", "Review the host" to "Read client.rs · 2 tools")
+        .mapIndexed { i, (title, detail) ->
+            WorkToolCall(
+                toolCallId = "s-review-$i",
+                title = title,
+                kind = ToolKind.Other,
+                status = ToolCallStatus.InProgress,
+                timestamp = NOW - 10_000,
+                seq = 3L + i,
+                subagent = SubagentInfo(title = title, activity = SubagentActivity.Running, canStop = true, startedAt = NOW - 10_000, detail = detail),
+            )
+        }
 }

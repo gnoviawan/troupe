@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +50,7 @@ import dev.usetroupe.android.core.model.ToolCallStatus
 /** Hugeicons per tool icon name (`ICONS`, `ToolCallCard.tsx:63-79`). */
 internal fun ToolIconName.vector(): ImageVector = when (this) {
     ToolIconName.Read -> TroupeIcons.FileText
+    ToolIconName.Create -> TroupeIcons.FilePlus
     ToolIconName.Edit -> TroupeIcons.FilePen
     ToolIconName.Delete -> TroupeIcons.Trash2
     ToolIconName.Move -> TroupeIcons.FolderInput
@@ -97,10 +97,6 @@ fun ToolCallCard(call: WorkToolCall, modifier: Modifier = Modifier, initiallyOpe
     val durationMs = if (call.observedEndedAt != null && call.timestamp != null) call.observedEndedAt - call.timestamp else null
 
     var open by rememberSaveable(call.toolCallId) { mutableStateOf(initiallyOpen) }
-    val reveal = env.reveal
-    LaunchedEffect(reveal?.nonce) {
-        if (reveal != null && reveal.toolCallId == call.toolCallId && hasDetail) open = true
-    }
 
     Column(modifier.fillMaxWidth()) {
         if (inlineDiff) {

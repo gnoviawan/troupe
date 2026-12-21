@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.BackgroundCommand
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.PlanEntry
@@ -48,6 +49,8 @@ data class TranscriptModel(
     val openTurn: TurnId? = null,
     /** `agent_working.working`: busy outside a prompt turn. */
     val agentWorking: Boolean = false,
+    /** The newest `background_commands` list heard live. */
+    val backgroundCommands: HeldBackgroundCommands? = null,
 ) {
     /** The transcript split at each user message; items before the first prompt form a leading turn. */
     val turns: List<Turn>
@@ -286,3 +289,10 @@ data class TranscriptError(
     val code: Long? = null,
     val providerCode: String? = null,
 )
+
+/** One agent's background commands in a chat as of [revision] (`HeldBackgroundCommands` in the web store). */
+data class HeldBackgroundCommands(val agentId: AgentId, val revision: Long, val commands: List<BackgroundCommand>) {
+    /** Of two lists, [next] from another agent replaces this one; from the same agent the higher revision wins. */
+    fun newer(next: HeldBackgroundCommands?): HeldBackgroundCommands =
+        if (next == null || (next.agentId == agentId && next.revision <= revision)) this else next
+}
