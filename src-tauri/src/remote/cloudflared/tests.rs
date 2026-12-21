@@ -339,7 +339,7 @@ async fn named_mode_reports_the_stable_url_through_three_start_stop_cycles() {
 
     for _ in 0..3 {
         let started_at = std::time::Instant::now();
-        let mut started = start_configured_tunnel_inner(&mode, 8191, Some(binary))
+        let mut started = start_configured_tunnel_with(&mode, 8191, Some(binary))
             .await
             .unwrap();
         assert!(
