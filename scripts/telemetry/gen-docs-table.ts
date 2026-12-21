@@ -11,13 +11,12 @@ export const END_MARKER = '{/* telemetry-events:end */}'
 
 const SYSTEM_PREFIX = '$'
 const EXCEPTION_LIST = 'exception_list'
-/** Longer value lists are summarised so one row stays readable. */
-const LISTED_CHOICES = 8
+const MAX_LISTED_CHOICES = 8
 
 function describeProperty(key: string, type: PropertyType): string {
   if (type === EXCEPTION_LIST) return `\`${key}\` (error message and stack trace)`
   if (typeof type === 'string') return `\`${key}\``
-  if (type.length > LISTED_CHOICES) return `\`${key}\` (one of ${type.length} fixed values)`
+  if (type.length > MAX_LISTED_CHOICES) return `\`${key}\` (one of ${type.length} fixed values)`
   const values = type.map((value) => `\`${value}\``)
   const last = values.pop()
   const choices = values.length === 0 ? last : `${values.join(', ')} or ${last}`

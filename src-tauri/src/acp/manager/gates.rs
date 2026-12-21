@@ -533,7 +533,6 @@ pub(super) struct AgentRuntimeProfile {
     /// How long the agent may take to exit after its protocol ends
     /// ([`agent_exit_grace`]).
     pub(super) exit_grace: Duration,
-    /// Which agent an error report names.
     pub(super) telemetry_agent: crate::telemetry::catalog::AgentKind,
 }
 

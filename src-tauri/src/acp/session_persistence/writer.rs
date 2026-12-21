@@ -152,14 +152,12 @@ fn close_writer(
     }
 }
 
-/// Marks the writer unhealthy. The first mark of a healthy writer also
-/// reports `writer_unhealthy`, once per reason per process, since one full
-/// disk latches every open chat.
 pub(super) fn latch_unhealthy(
     unhealthy: &Arc<Mutex<Option<String>>>,
     error: &SessionPersistenceError,
 ) {
     use crate::telemetry::catalog::{TelemetryEvent, WriterFailure};
+    /// Once per reason per process: one full disk latches every open chat.
     static REPORTED: [std::sync::atomic::AtomicBool; 3] = [
         std::sync::atomic::AtomicBool::new(false),
         std::sync::atomic::AtomicBool::new(false),

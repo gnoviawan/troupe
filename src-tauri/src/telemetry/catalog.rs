@@ -25,9 +25,8 @@ impl Tier {
 pub enum PropType {
     Semver,
     OneOf(&'static [&'static str]),
-    /// Built from catalog enums only, never from free text.
-    Text,
-    /// PostHog's `$exception_list`: scrubbed messages and stack frames.
+    /// `agent:class:stage` of an [`AgentFailure`].
+    Fingerprint,
     ExceptionList,
 }
 
@@ -36,7 +35,7 @@ impl PropType {
         match self {
             Self::Semver => "semver".into(),
             Self::OneOf(values) => values.iter().copied().collect(),
-            Self::Text => "string".into(),
+            Self::Fingerprint => "string".into(),
             Self::ExceptionList => "exception_list".into(),
         }
     }
@@ -121,7 +120,7 @@ const AGENT_FAILED: EventSpec = EventSpec {
         ("agent", PropType::OneOf(AgentKind::VALUES)),
         ("class", PropType::OneOf(AgentFailureClass::VALUES)),
         ("stage", PropType::OneOf(AgentStage::VALUES)),
-        ("fingerprint", PropType::Text),
+        ("fingerprint", PropType::Fingerprint),
     ],
 };
 
@@ -232,7 +231,6 @@ pub struct AgentFailure {
 }
 
 impl AgentFailure {
-    /// One PostHog group per failure kind.
     pub fn fingerprint(self) -> String {
         format!(
             "{}:{}:{}",
@@ -412,8 +410,6 @@ wire_enum!(AgentKind {
 impl AgentKind {
     pub const REGISTRY_PREFIX: &'static str = "acp-registry:";
 
-    /// A registry agent this list does not name is `registry_other`; an
-    /// agent the user configured by command is `custom`.
     pub fn of_config_id(config_id: Option<&str>) -> Self {
         let Some(id) = config_id.and_then(|id| id.strip_prefix(Self::REGISTRY_PREFIX)) else {
             return Self::Custom;

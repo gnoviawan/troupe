@@ -316,7 +316,6 @@ pub async fn check_and_apply_update(opts: &UpdateOptions) -> Result<UpdateOutcom
     })
 }
 
-/// Only troupe-server updates itself; the desktop bundle owns its binary.
 fn report_update_failure(stage: crate::telemetry::catalog::UpdateStage) {
     crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::UpdateFailed {
         stage,

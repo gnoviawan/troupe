@@ -76,8 +76,6 @@ static UUID_RE: LazyLock<Regex> = LazyLock::new(|| {
 static LONG_TOKEN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9_=+-]{32,}").expect("long token pattern"));
 
-/// Text that went through [`message`]. Error payloads carry only this type,
-/// so no unscrubbed string can reach an `$exception`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scrubbed(String);
 
@@ -119,7 +117,6 @@ fn truncate_chars(text: &str, max: usize) -> String {
     }
 }
 
-/// Compiles every pattern so the first scrub inside a panic hook is cheap.
-pub fn warm() {
+pub fn precompile_for_panic_hook() {
     let _ = message("/warm C:\\warm 00000000-0000-0000-0000-000000000000");
 }

@@ -101,7 +101,6 @@ pub struct FrontendErrorRequest {
     pub source: Option<String>,
     pub stack: Option<String>,
     pub component_stack: Option<String>,
-    /// `Error.name`, such as `TypeError`.
     #[serde(default)]
     pub error_type: Option<String>,
     #[serde(default)]

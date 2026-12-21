@@ -15,7 +15,6 @@ import { invoke } from '@tauri-apps/api/core'
 import { isTauriContext } from './tauri-runtime'
 import { webServerLog } from './web-server-api'
 
-/** One frame of a JS stack, parsed so the host can report it without the raw text. */
 export interface StackFrame {
   function?: string
   filename: string
@@ -39,7 +38,6 @@ export interface FrontendErrorPayload {
   stack?: string
   /** React component stack, for ErrorBoundary-caught errors. */
   componentStack?: string
-  /** `Error.name`, such as `TypeError`. */
   errorType?: string
   /** Parsed `stack`. Derived from `stack` when absent and the level is `error`. */
   frames?: StackFrame[]

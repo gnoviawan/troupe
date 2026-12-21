@@ -12,17 +12,14 @@ use super::exception::ExceptionReport;
 use super::sender::{Queued, SendOutcome, Transport};
 
 pub const PREFIX: &str = "crash-";
-/// Every crash record is gone after this, sent or not.
 pub const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-/// The most crash records kept; a panic loop must not fill the disk.
 pub const MAX_FILES: usize = 20;
 pub const TEST_PANIC_ENV: &str = "TROUPE_TELEMETRY_TEST_PANIC";
 
 static WRITTEN_THIS_RUN: AtomicUsize = AtomicUsize::new(0);
 
-/// A panic written to disk by the hook and sent by a later drain. The stamp
-/// is the error-report consent at capture time: a crash captured before the
-/// user turned error reports on is never sent, even after they do.
+/// A crash captured before error reports were granted is never sent, even
+/// after a later grant.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CrashRecord {
     pub allowed_at_capture: bool,
@@ -68,8 +65,6 @@ impl Panic {
     }
 }
 
-/// Logs every panic through `log` and writes a crash record when telemetry
-/// is running. The record is written first, synchronously, with no network.
 pub fn install_panic_hook(log: fn(&Panic)) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -140,9 +135,6 @@ pub struct CrashDrain {
     pub stalled: bool,
 }
 
-/// Sends each record stamped allowed while error reports are allowed now,
-/// and deletes it on any answer but a retry. Removes unreadable records,
-/// records past [`MAX_AGE`] and all but the newest [`MAX_FILES`].
 pub async fn drain(dir: &Path, transport: &Transport, errors_allowed: bool) -> CrashDrain {
     let mut drained = CrashDrain::default();
     let now_ms = Utc::now().timestamp_millis();
@@ -189,8 +181,6 @@ pub async fn drain(dir: &Path, transport: &Transport, errors_allowed: bool) -> C
     drained
 }
 
-/// Debug builds only: panics at once when [`TEST_PANIC_ENV`] is `1`, so a
-/// live check can force a crash record.
 pub fn test_panic_if_requested() {
     #[cfg(debug_assertions)]
     if std::env::var(TEST_PANIC_ENV).is_ok_and(|value| value.trim() == "1") {

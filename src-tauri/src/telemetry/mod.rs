@@ -185,9 +185,8 @@ impl Telemetry {
         }
     }
 
-    /// The install id and whether error reports are allowed, for a crash
-    /// record. `try_lock`: the panic may have struck while this thread held
-    /// a lock, and blocking on it inside the hook would hang the process.
+    /// `try_lock`: the panic may have struck while this thread held a lock;
+    /// blocking in the hook would hang the process.
     fn crash_stamp(&self) -> Option<(InstallId, bool)> {
         let state = self.state.try_lock()?;
         let env = self.env.try_lock()?;
@@ -280,7 +279,7 @@ impl Telemetry {
     pub async fn run(self: Arc<Self>) {
         let config_off = self.config_off;
         let env = tokio::task::spawn_blocking(move || {
-            scrub::warm();
+            scrub::precompile_for_panic_hook();
             EnvSwitches::resolve(
                 |name| process_var(name).or_else(|| crate::pty::env_refresh::login_shell_var(name)),
                 config_off,

@@ -179,8 +179,7 @@ pub fn build_log_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
 
 /// Install a global panic hook that routes panic payloads + a captured
 /// backtrace to the `log` facade, so panics land in the file sink instead of a
-/// discarded stderr, and writes a crash record for error reports. Chains to
-/// the previously installed hook.
+/// discarded stderr.
 pub fn install_panic_hook() {
     crate::telemetry::crash::install_panic_hook(|panic| {
         log::error!("[PANIC] [run {}] {}", run_id(), panic.log_line());

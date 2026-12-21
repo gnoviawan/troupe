@@ -52,8 +52,6 @@ impl Frame {
     }
 }
 
-/// One error as PostHog's `$exception` carries it. Every string in it is
-/// [`Scrubbed`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceptionReport {
     error_type: Scrubbed,
@@ -64,7 +62,6 @@ pub struct ExceptionReport {
 }
 
 impl ExceptionReport {
-    /// A Rust panic. `backtrace` is the `Display` text of a std backtrace.
     pub fn panic(message: &str, location: &str, backtrace: &str) -> Self {
         let mut frames: Vec<Frame> = rust_frames(backtrace);
         if frames.is_empty() {
@@ -110,17 +107,14 @@ impl ExceptionReport {
     }
 }
 
-/// Keeps the [`MAX_FRAMES`] innermost frames of an innermost-first list and
-/// flips it to the order PostHog reads.
 fn outermost_first(mut innermost_first: Vec<Frame>) -> Vec<Frame> {
     innermost_first.truncate(MAX_FRAMES);
     innermost_first.reverse();
     innermost_first
 }
 
-/// Frames that only the panic path runs. Every frame above the last of them
-/// is the hook or the backtrace capture. `std::panicking::try` is left out on
-/// purpose: it is the outer `catch_unwind` of a thread or task.
+/// `std::panicking::try` is left out: it is the outer `catch_unwind` of a
+/// thread or task.
 const PANIC_MACHINERY: &[&str] = &[
     "core::panicking::",
     "rust_begin_unwind",
@@ -231,7 +225,6 @@ fn location_frame(location: &str) -> Option<Frame> {
     })
 }
 
-/// Where Troupe's own sources sit inside a checkout.
 const APP_ROOTS: &[&str] = &["src-tauri/", "apps/rune/", "crates/"];
 
 /// `src/` is this crate's own source as rustc names it when built in place.
@@ -239,10 +232,6 @@ fn is_app_file(file: &str) -> bool {
     file.starts_with("src/") || APP_ROOTS.iter().any(|root| file.starts_with(root))
 }
 
-/// A source path as the build machine saw it, cut to the part that names
-/// the source: `src-tauri/src/...` for Troupe, `<crate>-<version>/...` for a
-/// dependency, `rustc/library/...` for std. Anything else is left for
-/// [`scrub::message`] to mask.
 fn rust_file(path: &str) -> String {
     let unified = path.replace('\\', "/");
     let path = unified.strip_prefix("./").unwrap_or(&unified);
@@ -268,7 +257,6 @@ fn rust_file(path: &str) -> String {
     path.to_string()
 }
 
-/// A stack frame the renderer parsed from `Error.stack`.
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FrontendFrame {
@@ -289,8 +277,6 @@ pub struct FrontendError<'a> {
     pub frames: &'a [FrontendFrame],
 }
 
-/// Schemes the app's own bundle loads from. Only their path is kept, so the
-/// host name a browser used never leaves.
 const APP_SCHEMES: &[&str] = &["http", "https", "tauri", "asset"];
 
 fn web_frame(frame: &FrontendFrame) -> Frame {
@@ -317,7 +303,6 @@ fn position(value: f64) -> Option<u32> {
         .then_some(value as u32)
 }
 
-/// `https://host:port/assets/index-abc.js?v=1` becomes `assets/index-abc.js`.
 fn web_file(url: &str) -> (String, bool) {
     let Some((scheme, rest)) = url.split_once("://") else {
         return (url.to_string(), false);
@@ -330,8 +315,6 @@ fn web_file(url: &str) -> (String, bool) {
     (path.to_string(), true)
 }
 
-/// A renderer error forwarded at level `error` also becomes an `$exception`;
-/// warn and info lines stay in the log only.
 pub fn record_frontend(level: Option<&str>, error: &FrontendError<'_>) {
     if matches!(level, Some("warn" | "info")) {
         return;
