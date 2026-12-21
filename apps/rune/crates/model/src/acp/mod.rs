@@ -71,6 +71,8 @@ mod mcp_install;
 mod mcp_oauth;
 #[cfg(test)]
 mod mcp_tests;
+#[cfg(test)]
+mod mcp_read_props_tests;
 mod older;
 pub mod older_chat;
 #[cfg(test)]
