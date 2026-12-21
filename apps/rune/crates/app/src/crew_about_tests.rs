@@ -588,6 +588,19 @@ fn a_memory_write_retried_after_a_reconnect_reuses_its_command_id() {
 }
 
 #[test]
+fn another_host_does_not_inherit_memory_or_about() {
+    let (mut s, call) = memory_reading();
+    s.apply(Output::Reply { call, result: Ok(Some(memory_payload())) });
+
+    s.host_switcher.active_host_id = "this-host".into();
+    s.crew.host = Some("another-host".into());
+    s.begin();
+    assert!(!s.crew_ui.about, "About is screen state of the old host's member page");
+    assert_eq!(s.crew_ui.memory.member, None);
+    assert!(matches!(s.crew_ui.memory.status, MemoryStatus::Idle));
+}
+
+#[test]
 fn truncated_memory_refuses_writes_before_the_wire() {
     let (mut s, call) = memory_reading();
     let mut full = memory_payload();

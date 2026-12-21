@@ -427,27 +427,41 @@ impl State {
         // The host's Crew view and pending edits are read again on every link. This
         // device's place survives a reconnect to the same host, so the screen keeps it.
         let kept = self.crew.relink(&self.host_switcher.active_host_id);
-        // About and its unsaved ROLE.md drafts are screen state, not link state: a host
-        // replacement must not throw away text the user typed before the blur save can run
-        // again. Memory and the mutation flags do re-read or settle on the new link.
-        let role = std::mem::take(&mut self.crew_ui.role);
-        let about = self.crew_ui.about;
-        let about_tab = self.crew_ui.about_tab;
-        let mut memory = std::mem::take(&mut self.crew_ui.memory);
+        // About and its unsaved ROLE.md drafts are screen state, not link state: replacing
+        // the link to the same host must not throw away text the user typed before the blur
+        // save can run again. Memory and the mutation flags do re-read or settle on the new
+        // link. Another host's members may reuse ids, so none of this crosses hosts.
+        let role = if kept {
+            std::mem::take(&mut self.crew_ui.role)
+        } else {
+            crate::crew::about_state::RoleEdit::default()
+        };
+        let about = kept && self.crew_ui.about;
+        let about_tab = if kept {
+            self.crew_ui.about_tab
+        } else {
+            crate::crew::about_state::AboutTab::Job
+        };
+        let mut memory = if kept {
+            std::mem::take(&mut self.crew_ui.memory)
+        } else {
+            crate::crew::about_state::MemoryUi::default()
+        };
         // A read orphaned with the old link never settles; drop its handle so the fresh link
         // reads again. A write stays pending until `settle_orphaned_calls` answers it `closed`,
         // which keeps its command id available for the user's retry.
-        if memory
-            .pending
-            .as_ref()
-            .is_some_and(|(_, pending, _)| *pending == crate::crew::about_state::MemoryPending::Read)
+        if kept
+            && memory
+                .pending
+                .as_ref()
+                .is_some_and(|(_, pending, _)| *pending == crate::crew::about_state::MemoryPending::Read)
         {
             memory.pending = None;
             if matches!(&memory.status, crate::crew::about_state::MemoryStatus::Loading) {
                 memory.status = crate::crew::about_state::MemoryStatus::Idle;
             }
         }
-        memory.stale = true;
+        memory.stale = kept;
         self.crew_ui = crate::crew::members::Ui {
             place_loaded: kept && self.crew_ui.place_loaded,
             about,
