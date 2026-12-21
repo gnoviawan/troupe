@@ -108,6 +108,8 @@ class TranscriptRepository(
     private val clock: () -> Long = ::epochMillis,
     private val pageSize: Int = DEFAULT_PAGE_SIZE,
     private val compute: CoroutineContext = Dispatchers.Default,
+    /** Every history page the host returns, for the controls it carries ([HostDomain] seeds the picker). */
+    private val onHistoryPage: (SessionId, AgentId?, MaterializedSessionPayload) -> Unit = { _, _, _ -> },
 ) {
     private class OpenChat(
         val state: MutableStateFlow<TranscriptModel>,
@@ -190,6 +192,7 @@ class TranscriptRepository(
             DataLog.warn("get_session_payload_tail ${chatId.value} failed: ${reply.failureLabel()}")
             return entry.state.value
         }
+        onHistoryPage(chatId, agentId ?: entry.state.value.agentId ?: page.metadata.agentId, page)
         val history = withContext(compute) { TranscriptFold.fromHistory(chatId, page, agentId ?: entry.state.value.agentId) }
         // Read after the round trip: live events that landed meanwhile are part of the model.
         val current = entry.state.value
@@ -224,6 +227,7 @@ class TranscriptRepository(
         )
         val payload = reply.okOrNull()
             ?: return OlderResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+        onHistoryPage(chatId, current.agentId, payload)
         val page = withContext(compute) { TranscriptFold.fromHistory(chatId, payload, current.agentId) }
         // Prepend to the model as it is now, not as it was before the round trip: live events that
         // arrived while the page loaded stay.
