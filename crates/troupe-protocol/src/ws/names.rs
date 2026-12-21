@@ -219,6 +219,13 @@ wire_enum! {
         // `VALIDATION_ERROR`, `not_found`, `CREW_READ_ONLY` or
         // `CREW_WRITE_FAILED`.
         CrewList = "crew_list",
+        CrewRequests = "crew_requests",
+        CrewRequestEdit = "crew_request_edit",
+        CrewRules = "crew_rules",
+        CrewRuleSetEnabled = "crew_rule_set_enabled",
+        CrewRuleDelete = "crew_rule_delete",
+        CrewRuleFromRequest = "crew_rule_from_request",
+        CrewAlwaysAsks = "crew_always_asks",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",
         CrewGroupUpsert = "crew_group_upsert",

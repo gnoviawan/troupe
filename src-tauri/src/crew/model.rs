@@ -237,6 +237,7 @@ impl CrewState {
         if self.members.len() == before {
             return false;
         }
+        self.rules.retain(|rule| rule.member_id != id);
         for member in &mut self.members {
             member.can_ask.retain(|other| other != id);
         }

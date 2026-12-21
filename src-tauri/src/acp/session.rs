@@ -490,6 +490,7 @@ impl DriverState {
             .filter(|(_, p)| self.parked_for(session_id, &p.session_id))
             .map(|(id, _)| id.clone())
             .collect();
+        Self::expire_crew_permissions(&ids);
         let drained: Vec<PendingPermission> = ids
             .into_iter()
             .filter_map(|id| self.pending_permissions.remove(&id))
@@ -506,7 +507,17 @@ impl DriverState {
     /// Used on shutdown / disconnect so no responder (and no agent-side
     /// `session/request_permission`) is left dangling.
     pub(crate) fn drain_all(&mut self) -> Vec<PendingPermission> {
+        let ids = self.pending_permissions.keys().cloned().collect::<Vec<_>>();
+        Self::expire_crew_permissions(&ids);
         self.pending_permissions.drain().map(|(_, p)| p).collect()
+    }
+
+    fn expire_crew_permissions(ids: &[String]) {
+        if let Some(store) = crate::crew::installed() {
+            if store.requests.expire(ids).is_err() {
+                log::warn!("[crew-approvals] responder expiry could not be saved");
+            }
+        }
     }
 
     /// Record the canonicalized workspace root for a session. Agent `fs`

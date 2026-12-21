@@ -2829,5 +2829,96 @@
         "truncated": false
       }
     }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_requests",
+    "_handwritten": true,
+    "source": "B9 host approval WS contract",
+    "frame": {
+      "id": "req-crew_requests",
+      "type": "crew_requests",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_request_edit",
+    "_handwritten": true,
+    "source": "B9 host approval WS contract",
+    "frame": {
+      "id": "req-crew_request_edit",
+      "type": "crew_request_edit",
+      "payload": {
+        "requestId": "approval-one",
+        "text": "Updated draft"
+      },
+      "commandId": "cmd-crew_request_edit"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_rules",
+    "_handwritten": true,
+    "source": "B9 host approval WS contract",
+    "frame": {
+      "id": "req-crew_rules",
+      "type": "crew_rules",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_rule_set_enabled",
+    "_handwritten": true,
+    "source": "B9 host approval WS contract",
+    "frame": {
+      "id": "req-crew_rule_set_enabled",
+      "type": "crew_rule_set_enabled",
+      "payload": {
+        "ruleId": "rule-one",
+        "enabled": false
+      },
+      "commandId": "cmd-crew_rule_set_enabled"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_rule_delete",
+    "_handwritten": true,
+    "source": "B9 host approval WS contract",
+    "frame": {
+      "id": "req-crew_rule_delete",
+      "type": "crew_rule_delete",
+      "payload": {
+        "ruleId": "rule-one"
+      },
+      "commandId": "cmd-crew_rule_delete"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_rule_from_request",
+    "_handwritten": true,
+    "source": "B9 host approval WS contract",
+    "frame": {
+      "id": "req-crew_rule_from_request",
+      "type": "crew_rule_from_request",
+      "payload": {
+        "requestId": "approval-one"
+      },
+      "commandId": "cmd-crew_rule_from_request"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_always_asks",
+    "_handwritten": true,
+    "source": "B9 host approval WS contract",
+    "frame": {
+      "id": "req-crew_always_asks",
+      "type": "crew_always_asks",
+      "payload": {}
+    }
   }
 ]

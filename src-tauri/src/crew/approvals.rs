@@ -131,9 +131,9 @@ impl CrewStore {
             rule.last_used_at = Some(now_ms());
         } else if !allow_all { return Ok(None); }
         let option = request.option("allow_once");
+        self.finish(next)?;
         request.state = RequestState::AutoAllowed;
         self.requests.insert(request.clone())?;
-        self.finish(next)?;
         log::info!("[crew-approvals] request allowed once by host policy");
         Ok(option)
     }

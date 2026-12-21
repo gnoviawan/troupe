@@ -3,7 +3,12 @@ use super::*;
 
 pub(super) fn approval_device(env: &HandlerEnv) -> Option<(String, Option<String>)> {
     let id = env.principal.get()?.device_id().to_string();
-    let name = env.remote_auth().and_then(|auth| auth.device(&id)).map(|d| d.name);
+    let name = env.remote_auth().and_then(|auth| {
+        auth.device(&id).map(|d| d.name).or_else(|| {
+            matches!(env.principal.get(), Some(crate::web::auth::principal::DevicePrincipal::HostLocal { .. }))
+                .then(|| auth.host().display_name)
+        })
+    });
     Some((id, name))
 }
 

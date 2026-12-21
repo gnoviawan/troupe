@@ -105,3 +105,30 @@ fn preview_never_copies_secrets_and_is_bounded() {
     assert_eq!(mcp_server("mcp__mail__reply").as_deref(), Some("mail"));
     assert_eq!(mcp_server("mcp__mail__"), None);
 }
+
+#[tokio::test]
+async fn responder_expiry_publishes_to_all_request_watchers() {
+    use std::sync::Arc;
+    use crate::web::watch::WatchKind;
+    use crate::web::ws::{outbound_channel, Outbound};
+    let dir = tempfile::tempdir().unwrap();
+    let relay = Arc::new(crate::web::WsRelaySink::new());
+    let store = CrewStore::open(dir.path());
+    crate::crew::attach_watch(&store, relay.clone());
+    let (a, mut a_rx) = outbound_channel(16, 15);
+    let (b, mut b_rx) = outbound_channel(16, 15);
+    for out in [&a, &b] {
+        relay.watches().subscribe(WatchKind::Crew, "requests", out, || store.requests.view()).unwrap();
+    }
+    store.requests.insert(request()).unwrap();
+    store.requests.expire(&["permission-one".into()]).unwrap();
+    for rx in [&mut a_rx, &mut b_rx] {
+        let Ok(Outbound::Watch(reset)) = rx.try_recv() else { panic!("initial state"); };
+        assert_eq!(reset.state_value().unwrap()["requests"], json!([]));
+        let Ok(Outbound::Watch(pending)) = rx.try_recv() else { panic!("pending delta"); };
+        assert_eq!(pending.delta_value().unwrap()["requests"][0]["state"], "pending");
+        let Ok(Outbound::Watch(expired)) = rx.try_recv() else { panic!("expiry delta"); };
+        assert_eq!(expired.delta_value().unwrap()["requests"][0]["state"], "expired");
+        assert!(rx.try_recv().is_err());
+    }
+}

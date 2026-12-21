@@ -120,6 +120,18 @@ impl RequestStore {
             .cloned().ok_or_else(|| CrewError::Invalid("unknown or non-pending requestId".into()))
     }
 
+    pub fn expire(&self, ids: &[String]) -> Result<(), CrewError> {
+        if ids.is_empty() { return Ok(()); }
+        self.change(|ledger| {
+            for request in &mut ledger.requests {
+                if request.state == RequestState::Pending && ids.contains(&request.request_id) {
+                    request.state = RequestState::Expired;
+                }
+            }
+            Ok(())
+        })
+    }
+
     pub fn insert(&self, request: ApprovalRequest) -> Result<(), CrewError> {
         self.change(|ledger| {
             ledger.requests.push(request);
@@ -163,20 +175,21 @@ impl RequestStore {
         });
         next.requests.reverse();
         let bytes = serde_json::to_vec(&next).map_err(|_| CrewError::Io("encoding approvals failed".into()))?;
-        match atomic_file::replace_tracked(&self.path, &bytes) {
-            Ok(()) => {},
+        let durable = match atomic_file::replace_tracked(&self.path, &bytes) {
+            Ok(()) => true,
             Err(error) if error.landed => {
                 log::warn!("[crew-approvals] replacement visible but sync failed");
+                false
             }
             Err(_) => {
                 log::warn!("[crew-approvals] ledger write failed");
                 return Err(CrewError::Io("saving approvals failed".into()));
             }
-        }
+        };
         *self.ledger.lock() = next;
         let view = self.view();
         for listener in self.listeners.lock().iter() { listener(&view); }
-        Ok(())
+        if durable { Ok(()) } else { Err(CrewError::Io("approval replacement could not be synced".into())) }
     }
 }
 
@@ -186,10 +199,10 @@ pub fn preview(raw: Option<&Value>) -> String {
     fn summarize(v: &Value, depth: usize) -> Value {
         if depth > 3 { return json!("[nested]"); }
         match v {
-            Value::Object(map) => Value::Object(map.iter().filter(|(k, _)| {
+            Value::Object(map) => Value::Array(map.iter().filter(|(k, _)| {
                 let k = k.to_ascii_lowercase();
                 !["token", "password", "key", "secret", "authorization", "credential"].iter().any(|s| k.contains(s))
-            }).take(12).map(|(k, v)| (format!("[field: {} bytes]", k.len()), summarize(v, depth + 1))).collect()),
+            }).take(12).map(|(k, v)| json!({"fieldBytes": k.len(), "value": summarize(v, depth + 1)})).collect()),
             Value::Array(values) => json!({"items": values.len()}),
             Value::String(s) => json!(format!("[text: {} bytes]", s.len())),
             _ => json!("[scalar]"),

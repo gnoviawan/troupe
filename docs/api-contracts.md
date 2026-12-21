@@ -1132,7 +1132,8 @@ edited: boolean}`. Device identity comes from the authenticated principal and
 name from the host registry. Answers without device identity remain supported.
 The list contains pending entries first, then at most 50 resolved entries,
 newest first. The separate schema 1 `crew-requests.json` ledger uses atomic
-replacement and prunes old resolved entries; boot expires pending responders.
+replacement and prunes old resolved entries; boot expires pending responders. Turn cancellation, completion and driver shutdown
+also expire exactly the drained request ids.
 Preview contains only argument shapes and sizes (never free text values), drops
 obvious secret fields, and is bounded to 2048 UTF-8 bytes.
 
