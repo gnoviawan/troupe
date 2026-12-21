@@ -49,6 +49,7 @@ value class WsRequestType(val value: String) {
         val CloseSession = WsRequestType("close_session")
         val SetDefaultProject = WsRequestType("set_default_project")
         val DevicesRequestChanges = WsRequestType("devices.request_changes")
+        val HttpInvoke = WsRequestType("http.invoke")
     }
 }
 

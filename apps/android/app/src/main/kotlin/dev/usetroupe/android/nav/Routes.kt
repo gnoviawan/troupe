@@ -47,8 +47,24 @@ sealed interface Route {
     /** One changed file of [chatId] full screen; [subagentId] scopes the file list to a subagent's. */
     data class Diff(val chatId: String, val path: String, val subagentId: String? = null) : Route
 
+    /** A file of the Files tab's checkout in the viewer; [line] is where a search hit or link points. */
+    data class FileView(val path: String, val line: Int? = null) : Route
+
+    data object FileSearch : Route
+
+    /** A changed file's diff from the Changes segment; [path] is relative to the repository root. */
+    data class GitDiff(val path: String, val staged: Boolean) : Route
+
+    data object GitHistory : Route
+
+    data class Commit(val hash: String) : Route
+
+    data class CommitDiff(val hash: String, val path: String) : Route
+
     /** A screen of the shell: the chat on screen follows it ([chatOnScreen], null for none). */
-    val inWorkspace: Boolean get() = this is TabRoot || this is Chat || this is Launcher || this == Search
+    val inWorkspace: Boolean
+        get() = this is TabRoot || this is Chat || this is Launcher || this == Search || this is FileView ||
+            this == FileSearch || this is GitDiff || this == GitHistory || this is Commit || this is CommitDiff
 
     /** The chat this route shows or sits on: the chat screen keeps it open underneath. */
     val chatOnScreen: String?
@@ -82,6 +98,12 @@ sealed interface Route {
             Settings -> "settings"
             is Subagent -> "subagent:${parts(route.chatId, route.toolCallId)}"
             is Diff -> "diff:${parts(route.chatId, route.path, route.subagentId.orEmpty())}"
+            is FileView -> "file:${parts(route.path, route.line?.toString().orEmpty())}"
+            FileSearch -> "file-search"
+            is GitDiff -> "git-diff:${parts(route.path, route.staged.toString())}"
+            GitHistory -> "git-history"
+            is Commit -> "commit:${route.hash}"
+            is CommitDiff -> "commit-diff:${parts(route.hash, route.path)}"
         }
 
         fun decode(value: String): Route? = when {
@@ -99,6 +121,12 @@ sealed interface Route {
             value == "settings" -> Settings
             value.startsWith("subagent:") -> split(value.removePrefix("subagent:"), 2)?.let { (chat, call) -> Subagent(chat, call) }
             value.startsWith("diff:") -> split(value.removePrefix("diff:"), 3)?.let { (chat, path, sub) -> Diff(chat, path, sub.ifEmpty { null }) }
+            value.startsWith("file:") -> split(value.removePrefix("file:"), 2)?.let { (path, line) -> FileView(path, line.toIntOrNull()) }
+            value == "file-search" -> FileSearch
+            value.startsWith("git-diff:") -> split(value.removePrefix("git-diff:"), 2)?.let { (path, staged) -> GitDiff(path, staged == "true") }
+            value == "git-history" -> GitHistory
+            value.startsWith("commit:") -> value.removePrefix("commit:").takeIf { it.isNotEmpty() }?.let(::Commit)
+            value.startsWith("commit-diff:") -> split(value.removePrefix("commit-diff:"), 2)?.let { (hash, path) -> CommitDiff(hash, path) }
             else -> null
         }
 
@@ -148,6 +176,9 @@ object BackStack {
         if (stack.lastOrNull() is Route.Diff) stack.dropLast(1) + diff else push(stack, diff)
 
     fun pop(stack: List<Route>): List<Route> = if (stack.size > 1) stack.dropLast(1) else stack
+
+    /** Previous and Next on a diff swap the screen on top instead of stacking another. */
+    fun replaceTop(stack: List<Route>, route: Route): List<Route> = if (stack.size > 1) stack.dropLast(1) + route else push(stack, route)
 
     fun toRoot(stack: List<Route>): List<Route> = stack.take(1)
 

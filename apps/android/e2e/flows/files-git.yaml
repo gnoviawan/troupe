@@ -1,0 +1,129 @@
+# U08: the Files tab against the fixture's alpha-app, a git repository with one commit
+# (`server-fixture.ts` seedRepo). Browse to README.md, read it as Preview and as Source, edit
+# and save it, see the change under Changes, stage and commit it, and find the commit in the
+# history and its detail.
+# Pass screenshots:
+# - files-tree (the project's folder with README.md, docs and src);
+# - file-preview (README.md rendered as Markdown), file-source (the same file as text);
+# - file-editing (the editor with a change, "Not saved"), file-saved ("Saved");
+# - file-changed (the viewer's Git strip with "See changes" after the save);
+# - changes (README.md under Changes), staged (under Staged with a commit message),
+#   committed ("Committed to main", nothing left to commit);
+# - history (the new commit heads Git history), commit-detail (its README.md change).
+# The review video (U08-review.mp4, in the logs artifact) covers the whole flow.
+# It runs on alpha-app and leaves it committed, so a second run starts clean.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+# A project chip makes that project the active one, which the Files tab shows.
+- tapOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "Start a task in alpha-app.*"
+    timeout: 15000
+
+- startRecording: U08-review
+- tapOn: "Files"
+- extendedWaitUntil:
+    visible: "README.md, file.*"
+    timeout: 30000
+- assertVisible: "docs, folder.*"
+- takeScreenshot: files-tree
+
+# The viewer: Markdown opens as Preview with the chat's renderer, Source shows the text.
+- tapOn: "README.md, file.*"
+- extendedWaitUntil:
+    visible: "Preview"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "Alpha app"
+    timeout: 15000
+- takeScreenshot: file-preview
+- tapOn: "Source"
+- extendedWaitUntil:
+    visible: "(?s).*# Alpha app.*"
+    timeout: 10000
+- takeScreenshot: file-source
+
+# Edit and save. Save sends the hash the file was read with, so the host writes it.
+- tapOn: "Edit"
+- extendedWaitUntil:
+    visible: "Edit README.md"
+    timeout: 10000
+- tapOn: "Edit README.md"
+- inputText: "U08 phone edit "
+- extendedWaitUntil:
+    visible: "Not saved"
+    timeout: 10000
+- takeScreenshot: file-editing
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "Saved"
+    timeout: 15000
+- takeScreenshot: file-saved
+# Back closes a saved editor without asking; the viewer now shows the file's Git change.
+- tapOn: "Back"
+- runFlow:
+    when:
+      visible: "Edit README.md"
+    commands:
+      - tapOn: "Back"
+- extendedWaitUntil:
+    visible: "See changes"
+    timeout: 15000
+- takeScreenshot: file-changed
+
+# Changes: stage README.md, write the message and commit.
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Changes, 1 changed file"
+    timeout: 15000
+- tapOn: "Changes, 1 changed file"
+- extendedWaitUntil:
+    visible: "Stage README.md"
+    timeout: 15000
+- takeScreenshot: changes
+- tapOn: "Stage README.md"
+- extendedWaitUntil:
+    visible: "Unstage README.md"
+    timeout: 15000
+- tapOn: "Commit message"
+- inputText: "U08 edit README from the phone"
+- hideKeyboard
+- takeScreenshot: staged
+- tapOn: "Commit to main"
+- extendedWaitUntil:
+    visible: "Committed to main"
+    timeout: 20000
+- extendedWaitUntil:
+    notVisible: "Unstage README.md"
+    timeout: 10000
+- takeScreenshot: committed
+
+# History: the commit heads the list, and opens to its files.
+- tapOn: "More file actions"
+- tapOn: "Git history"
+- extendedWaitUntil:
+    visible: "(?s).*U08 edit README from the phone.*"
+    timeout: 15000
+- takeScreenshot: history
+- tapOn: "(?s).*U08 edit README from the phone.*"
+- extendedWaitUntil:
+    visible: "Commit [0-9a-f]{7}.*"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "README.md, Modified.*"
+    timeout: 15000
+- takeScreenshot: commit-detail
+- stopRecording
+
+# Back through history to the Files tab, and from its root to Chats.
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Git history"
+    timeout: 10000
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "More file actions"
+    timeout: 10000
+- back
+- runFlow: common/home.yaml

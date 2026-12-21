@@ -118,6 +118,9 @@ object WsMethods {
 
     val StopSubagent = WsMethod(WsRequestType.StopSubagent, StopSubagentPayload.serializer(), StopSubagentReply.serializer())
 
+    /** A workspace HTTP request (files, git, search) carried inside `/ws` (`ws/http_bridge.rs`). */
+    val HttpInvoke = WsMethod(WsRequestType.HttpInvoke, HttpInvokeRequest.serializer(), HttpInvokeReply.serializer())
+
     val RespondPermission = WsMethod(
         WsRequestType.RespondPermission,
         RespondPermissionPayload.serializer(),

@@ -1,0 +1,46 @@
+package dev.usetroupe.android.feature.chat.files
+
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.design.TroupeTheme
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** The file viewer, Markdown preview, editor and conflict card at the PWA's 412x915 dp phone viewport. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
+class FileViewScreenshotTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun capture(name: String, state: FileViewUiState, dark: Boolean = true) {
+        composeRule.setContent {
+            TroupeTheme(dark = dark, reducedMotion = true) { FileViewScreen(state, onEvent = {}) }
+        }
+        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/files/$name.png")
+    }
+
+    @Test fun viewer() = capture("f_viewer_dark", FileViewSamples.viewer)
+
+    @Test fun viewerNoWrap() = capture("f_viewer_nowrap_dark", FileViewSamples.viewerNoWrap)
+
+    @Test fun markdown() = capture("f_markdown_dark", FileViewSamples.markdownPreview)
+
+    @Test fun markdownLight() = capture("f_markdown_light", FileViewSamples.markdownPreview, dark = false)
+
+    @Test fun markdownSource() = capture("f_markdown_source_dark", FileViewSamples.markdownSource)
+
+    @Test fun editor() = capture("f_editor_dark", FileViewSamples.editor)
+
+    @Test fun conflict() = capture("f_conflict_dark", FileViewSamples.conflict)
+
+    @Test fun leaveConfirm() = capture("f_leave_confirm_dark", FileViewSamples.leaveConfirm)
+
+    @Test fun unsupported() = capture("f_unsupported_dark", FileViewSamples.unsupported)
+}
