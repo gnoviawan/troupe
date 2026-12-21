@@ -21,6 +21,7 @@ object GithubHomeSamples {
         repo = REPO,
         pullCount = 3,
         issueCount = 2,
+        listing = true,
         filters = filters,
         footer = "Updated just now · pull down to refresh",
     )
@@ -123,14 +124,15 @@ object GithubHomeSamples {
 
     fun checks(): GithubHomeUiState = base.copy(
         segment = GithubSegment.Checks,
+        filters = null,
         body = GithubHomeBody.Items(
             sections = listOf(
                 GithubSectionUi(
-                    "Failed",
+                    "Failing",
                     listOf(
                         pr128.copy(
-                            checks = GithubChecksWord(ChecksTone.Failed, "1 failed · e2e (chromium)"),
-                            a11y = "Pull request 128, Fix the flaky login test, 1 check failed, e2e chromium",
+                            checks = GithubChecksWord(ChecksTone.Failed, "Checks failed"),
+                            a11y = "Pull request 128, Fix the flaky login test, open, by gn, checks failed, 1 comment",
                         ),
                     ),
                 ),

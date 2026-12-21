@@ -125,7 +125,7 @@ fun GithubHomeScreen(
     val colors = TroupeTheme.colors
     // The ⋯ menu is a transient view choice with no effect outside this screen.
     var menuOpen by remember { mutableStateOf(false) }
-    val listing = state.filters != null
+    val listing = state.listing
     BackHandler(enabled = state.searchOpen) { onEvent(GithubHomeEvent.SearchOpen(false)) }
     Box(modifier.fillMaxSize().background(colors.background)) {
         Column(
@@ -150,13 +150,15 @@ fun GithubHomeScreen(
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).fillMaxWidth(),
                 )
             }
-            state.filters?.let { filters ->
+            if (listing) {
                 Segments(
                     current = state.segment,
                     pullCount = state.pullCount,
                     issueCount = state.issueCount,
                     onSelect = { onEvent(GithubHomeEvent.Segment(it)) },
                 )
+            }
+            state.filters?.let { filters ->
                 FilterChips(filters = filters, onOpen = { onEvent(GithubHomeEvent.OpenSheet(it)) })
             }
             state.notice?.let { FilesNote(text = it) }

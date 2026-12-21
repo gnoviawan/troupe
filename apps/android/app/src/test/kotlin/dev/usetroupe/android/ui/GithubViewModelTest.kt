@@ -110,6 +110,8 @@ class GithubViewModelTest {
         h.vm.onEvent(GithubHomeEvent.Segment(GithubSegment.Checks))
         val state = h.vm.state.value
         assertNull(state.filters)
+        // The segments stay, so the user can switch back to Pull requests or Issues.
+        assertTrue(state.listing)
         val sections = h.items().sections
         assertEquals(listOf("Running", "Passed"), sections.map { it.title })
         h.vm.onEvent(GithubHomeEvent.Open(sections[0].rows.single()))
@@ -155,6 +157,7 @@ class GithubViewModelTest {
         assertEquals("Sign in to GitHub on Studio", setup.title)
         assertEquals("gh auth login --hostname github.com --web", setup.command)
         assertTrue(h.vm.state.value.signedOut)
+        assertFalse(h.vm.state.value.listing)
         assertFalse(gh.calls.contains("items"))
 
         h.vm.onEvent(GithubHomeEvent.CopyCommand(setup.command!!))
@@ -163,6 +166,7 @@ class GithubViewModelTest {
         gh.auth = GithubAuth.Connected("github.com", "gn", emptyList(), emptyList(), tokenFromEnv = false)
         h.vm.poll()
         assertTrue(h.vm.state.value.body is GithubHomeBody.Items)
+        assertTrue(h.vm.state.value.listing)
     }
 
     @Test

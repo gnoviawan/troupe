@@ -2,8 +2,9 @@
 # avatar, the project chips, one chat list across projects, the one-line composer and the tab
 # bar (Chats, Terminal, Files, GitHub). A chat opens full screen under its own top bar.
 # Pass screenshots:
-# - shell-home; tab-terminal, tab-github (each stub tab says "<Tab> is coming to the phone
-#   app"), tab-files (the Files tab, U08); tab-chats (the Chats tab is Home again);
+# - shell-home; tab-terminal (the stub tab says "Terminal is coming to the phone app"),
+#   tab-files (the Files tab, U08), tab-github (the GitHub tab, U09); tab-chats (the Chats
+#   tab is Home again);
 # - settings-avatar (the avatar opens Settings);
 # - needs-you (a chat waiting on a permission heads Home under "Needs you" and the Chats tab
 #   counts it), needs-you-open (its row opens the chat), needs-you-answered (its turn ended,
@@ -85,7 +86,7 @@ appId: ${APP_ID}
 - takeScreenshot: tab-files
 - tapOn: "GitHub"
 - extendedWaitUntil:
-    visible: "GitHub is coming to the phone app"
+    visible: "More GitHub actions"
     timeout: 10000
 - takeScreenshot: tab-github
 - tapOn: "Chats.*"

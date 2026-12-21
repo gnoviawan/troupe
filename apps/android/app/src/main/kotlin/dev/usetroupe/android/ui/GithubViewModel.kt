@@ -384,6 +384,7 @@ class GithubViewModel(
             segment = m.segment,
             pullCount = openPulls?.items?.size,
             issueCount = openIssues?.items?.size,
+            listing = true,
             filters = filtersUi(m),
             refreshing = m.refreshing,
             footer = if (body is GithubHomeBody.Items) GithubMapping.footer(primary?.list?.fetchedAt, now) else null,

@@ -107,7 +107,9 @@ data class GithubHomeUiState(
     val segment: GithubSegment = GithubSegment.Pulls,
     val pullCount: Int? = null,
     val issueCount: Int? = null,
-    /** Null hides the segment and the chips (setup, no project). */
+    /** Signed in on a GitHub repo: the segments and search show. False for setup and no project. */
+    val listing: Boolean = false,
+    /** The filter chips; null on the Checks segment and whenever [listing] is false. */
     val filters: GithubFiltersUi? = null,
     val refreshing: Boolean = false,
     /** `Updated just now · pull down to refresh`. */
