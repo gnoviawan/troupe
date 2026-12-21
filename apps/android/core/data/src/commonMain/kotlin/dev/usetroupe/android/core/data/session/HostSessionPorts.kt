@@ -88,8 +88,9 @@ internal class ProbeCredentials(private val delegate: HostCredentialStore) : Hos
  * A probe is a full `/ws` sign-in on one route (connect-relay §3.2 step 4): E2EE pinned to the
  * host key on a relay, `authChallenge` naming the pinned host, signed `authenticate`, and a
  * reply whose `host.id` and `host.publicSpki` match the pin (all enforced by [HostConnection]).
- * Approved or pending both prove the host; a refusal or a drop is the route's failure. The
- * connection is closed on any failure and on cancellation.
+ * Approved or pending both prove the host. A device with no credential sends no secret on a
+ * probe: the challenge alone proves the route ([ProbeOutcome.Answered]). Any other refusal or a
+ * drop is the route's failure. The connection is closed on any failure and on cancellation.
  */
 internal class ConnectionProbe(
     private val factory: HostConnectionFactory,
@@ -115,12 +116,13 @@ internal class ConnectionProbe(
                     keep = true
                     ProbeOutcome.Authenticated(pin.hostId, pin.hostPublicSpki, connection, pending = true)
                 }
-                is ConnectionState.Refused -> ProbeOutcome.Failed(
-                    when (val reason = state.reason) {
-                        is RefusalReason.HostIdMismatch -> RouteFailure.Reason.WrongHost(reason.actual)
-                        else -> RouteFailure.Reason.Refused(reason)
-                    },
-                )
+                is ConnectionState.Refused -> when (val reason = state.reason) {
+                    // The socket checks the challenge names the pinned host before it looks for a
+                    // credential (`DeviceSignIn.prepare`), so this refusal proves the route.
+                    RefusalReason.NoCredential -> ProbeOutcome.Answered(pin.hostId)
+                    is RefusalReason.HostIdMismatch -> ProbeOutcome.Failed(RouteFailure.Reason.WrongHost(reason.actual))
+                    else -> ProbeOutcome.Failed(RouteFailure.Reason.Refused(reason))
+                }
                 is ConnectionState.Reconnecting -> ProbeOutcome.Failed(RouteFailure.Reason.Dropped(state.reason))
                 else -> error("unreachable probe state $state")
             }

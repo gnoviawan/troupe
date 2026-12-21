@@ -26,6 +26,12 @@ sealed interface ProbeOutcome<out C> {
         val pending: Boolean = false,
     ) : ProbeOutcome<C>
 
+    /**
+     * The route answered with a challenge naming [hostId], and this device holds no credential
+     * to sign in with. The route reaches the host; nothing secret was sent on it.
+     */
+    data class Answered(val hostId: String) : ProbeOutcome<Nothing>
+
     data class Failed(val failure: RouteFailure.Reason) : ProbeOutcome<Nothing>
 }
 
@@ -53,9 +59,10 @@ fun interface RouteProbe<C> {
 
 /** How a race ended. */
 sealed interface RaceResult<out C> {
+    /** [connection] is null when the winner only [ProbeOutcome.Answered]. */
     data class Won<C>(
         val route: StoredRoute,
-        val connection: C,
+        val connection: C?,
         val pending: Boolean,
         val failures: List<RouteFailure>,
     ) : RaceResult<C>
@@ -80,7 +87,8 @@ data class RaceTiming(
  * - Delayed candidates may start [RaceTiming.fallbackDelayMs] after the race starts. While one
  *   waits, the last free slot is kept for it so slow direct routes cannot starve the fallback.
  * - Each probe has [RaceTiming.probeTimeoutMs]. The first probe that authenticates as the
- *   pinned host id **and** key wins; the others are cancelled. A wrong-host answer is a
+ *   pinned host id **and** key wins, or, for a device with no credential, the first that
+ *   answers as the pinned host id; the others are cancelled. A wrong-host answer is a
  *   failure and its connection is closed; so is a winner that arrives after the race is decided.
  */
 class RouteRacer<C>(
@@ -169,11 +177,15 @@ class RouteRacer<C>(
                                 closeQuietly(outcome.connection)
                                 RouteFailure.Reason.WrongHost(outcome.hostId)
                             }
+                            outcome is ProbeOutcome.Answered && outcome.hostId != pin.hostId -> RouteFailure.Reason.WrongHost(outcome.hostId)
                             else -> null
                         }
                         if (failure == null) {
-                            val won = outcome as ProbeOutcome.Authenticated
-                            result = RaceResult.Won(event.candidate.route, won.connection, won.pending, failures.toList())
+                            val route = event.candidate.route
+                            result = when (outcome) {
+                                is ProbeOutcome.Authenticated -> RaceResult.Won(route, outcome.connection, outcome.pending, failures.toList())
+                                else -> RaceResult.Won(route, null, pending = false, failures = failures.toList())
+                            }
                         } else {
                             failures += RouteFailure(event.candidate.route, failure)
                             completed++

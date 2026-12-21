@@ -1,6 +1,7 @@
 package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.host.SavedHost
+import dev.usetroupe.android.feature.hosts.ConnectCopy
 import dev.usetroupe.android.feature.hosts.DevicePendingStatus
 import dev.usetroupe.android.feature.hosts.DevicePendingUiState
 import dev.usetroupe.android.feature.hosts.HostRowUi
@@ -62,10 +63,15 @@ object ConnectMapping {
         }
     }
 
-    /** Connect says the computer is offline: the row reads Offline. Otherwise it just isn't answering. */
+    /**
+     * Connect says the computer is offline: the row reads Offline. Otherwise it just isn't
+     * answering, and when plain http routes were skipped the reason says how to try them.
+     */
     private fun unreachable(shown: Shown, link: LinkState.Reconnecting): OfflineWhy {
         val row = shown.rows.firstOrNull { it.id == shown.host?.hostId }
-        return if (row?.status == HostStatusWord.Offline) OfflineWhy.Offline(row.lastSeenLabel) else OfflineWhy.CantReach(link.detail)
+        if (row?.status == HostStatusWord.Offline) return OfflineWhy.Offline(row.lastSeenLabel)
+        val plain = link.plainRoutesOff.takeIf { it.isNotEmpty() }?.let(ConnectCopy::plainRoutesOff)
+        return OfflineWhy.CantReach(listOfNotNull(link.detail, plain).joinToString(". ").ifEmpty { null })
     }
 
     private fun offline(shown: Shown, why: OfflineWhy): HostCover.Offline {

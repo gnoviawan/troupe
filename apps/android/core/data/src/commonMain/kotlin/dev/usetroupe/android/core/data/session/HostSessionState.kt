@@ -49,7 +49,9 @@ sealed interface HostStatus {
 /**
  * One host in [HostSessionManager.states]. [route] is the route the session socket uses (or is
  * about to use); [write] mirrors `capabilities.write`, false while not connected, so mutating
- * actions hide; [approvalCode] is set while [HostStatus.PendingApproval].
+ * actions hide; [approvalCode] is set while [HostStatus.PendingApproval]; [plainRoutesOff] are
+ * the host's plain `http://` LAN and tailnet routes that "Allow plain LAN connections" being
+ * off keeps this phone from trying.
  */
 data class HostSessionState(
     val hostId: String,
@@ -57,8 +59,9 @@ data class HostSessionState(
     val route: StoredRoute?,
     val write: Boolean,
     val approvalCode: String?,
+    val plainRoutesOff: List<StoredRoute> = emptyList(),
 ) {
     override fun toString(): String =
         "HostSessionState(hostId=$hostId, status=$status, route=${route?.url}, write=$write, " +
-            "approvalCode=${approvalCode?.let { "<set>" }})"
+            "approvalCode=${approvalCode?.let { "<set>" }}, plainRoutesOff=${plainRoutesOff.map { it.url }})"
 }

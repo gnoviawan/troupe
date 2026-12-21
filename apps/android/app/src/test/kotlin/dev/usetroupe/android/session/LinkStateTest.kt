@@ -60,4 +60,20 @@ class LinkStateTest {
         )
         assertEquals(LinkState.Reconnecting(2, "Handshake timed out"), of(DisconnectReason.HandshakeTimeout, null))
     }
+
+    @Test
+    fun aRetryNamesTheKindsOfPlainRouteItSkips() {
+        val relay = StoredRoute(url = "https://connect.example.dev", kind = ConnectRouteKind.RELAY)
+        val off = listOf(
+            StoredRoute(url = "http://100.100.118.254:8080", kind = ConnectRouteKind.TAILNET),
+            StoredRoute(url = "http://172.17.0.1:8080", kind = ConnectRouteKind.LAN),
+            StoredRoute(url = "http://45.8.133.206:8080", kind = ConnectRouteKind.LAN),
+        )
+        val state = HostSessionState(
+            "h", HostStatus.Reconnecting(5, DisconnectReason.HttpRefused(503, retryAfterMs = null)), relay,
+            write = false, approvalCode = null, plainRoutesOff = off,
+        )
+
+        assertEquals(LinkState.Reconnecting(5, "Relay refused (503 computer offline)", listOf("Tailnet", "LAN")), LinkState.of(state))
+    }
 }
