@@ -261,6 +261,19 @@ async fn member_apps_reach_the_recipe_and_only_ids_are_saved() {
     let stored = serde_json::to_string(&host.persistence.metadata(&chat).unwrap()).unwrap();
     assert!(!stored.contains("fixture-memory-token"));
     assert!(!stored.contains("notes-mcp"));
+    fn check_disk(path: &std::path::Path) {
+        for entry in std::fs::read_dir(path).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                check_disk(&path);
+            } else if path.file_name().is_some_and(|name| name == "metadata.json") {
+                let text = std::fs::read_to_string(path).unwrap();
+                assert!(!text.contains("fixture-memory-token"));
+                assert!(!text.contains("notes-mcp"));
+            }
+        }
+    }
+    check_disk(host.persistence.root());
     member.mcp_servers.clear();
     store.upsert_member(member.clone(), None).unwrap();
     open_member_chat(&host.acp, &store, &member.id, &resolve).await.unwrap();

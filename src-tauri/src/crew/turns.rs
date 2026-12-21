@@ -220,6 +220,10 @@ impl CrewStore {
     /// Blocking.
     #[must_use]
     pub fn role_block(&self, admitted: &AdmittedTurn) -> Option<String> {
+        if self.homes().removable_home(&admitted.member).is_err() {
+            log::warn!("[crew] refused turn context for an unsafe member home");
+            return None;
+        }
         let role = self.homes().read_role(&admitted.member);
         let memory = self.homes().read_memory(&admitted.member).unwrap_or_else(|_| {
             log::warn!("[crew] memory could not be read for an admitted turn");

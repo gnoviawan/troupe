@@ -382,7 +382,13 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         // Crew: the host-owned record of members and groups (`crate::crew`).
         "crew_list" => handle_crew_list(id),
         "crew_member_upsert" => handle_crew_member_upsert(id, &req.payload, acp).await,
-        "crew_member_memory" | "crew_member_memory_add" | "crew_member_memory_remove" => {
+        "crew_member_memory" => {
+            handle_crew_member_memory(id, &req.type_, &req.payload)
+        }
+        "crew_member_memory_add" => {
+            handle_crew_member_memory(id, &req.type_, &req.payload)
+        }
+        "crew_member_memory_remove" => {
             handle_crew_member_memory(id, &req.type_, &req.payload)
         }
         "crew_member_let_go" => handle_crew_member_let_go(id, &req.payload),
